@@ -194,8 +194,9 @@ describe("/admin/dataskydd", () => {
               periods: { ATTENDANCE: 12, DEPARTED_PEOPLE: 12 },
               cutoffs: { ATTENDANCE: "2025-10-21", DEPARTED_PEOPLE: "2025-10-21" },
               counts: { ATTENDANCE: 10, DEPARTED_PEOPLE: 2 },
-              complete: { ATTENDANCE: false, DEPARTED_PEOPLE: true },
-              waiting: { DEPARTED_PEOPLE_LOGIN_PARKED: 2, ATTENDANCE_REFUSED: 1 },
+              // Not complete: two for rows the database refuses, one for the night's cap alone.
+              complete: { ATTENDANCE: false, NOTIFICATIONS: false, CHANGE_LOGS: false, DEPARTED_PEOPLE: true },
+              waiting: { DEPARTED_PEOPLE_LOGIN_PARKED: 2, ATTENDANCE_REFUSED: 1, CHANGE_LOGS_REFUSED: 3 },
             },
           ],
         });
@@ -206,7 +207,7 @@ describe("/admin/dataskydd", () => {
     const table = await screen.findByRole("table", { name: "Senaste gallringar" });
     const cells = within(table).getAllByRole("cell").map((cell) => cell.textContent ?? "");
     expect(cells[3]).toBe(
-      "2 inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt · Närvaro: 1 rad kan inte tas bort, databasen vägrar den, och lämnas kvar · Närvaro fortsätter nästa natt",
+      "2 inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt · Närvaro: 1 rad går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Ändringsloggar: 3 rader går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Notiser fortsätter nästa natt",
     );
   });
 

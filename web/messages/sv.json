@@ -8705,7 +8705,7 @@
     "runWaitingScb": "{count, plural, one {# lärare väntar på SCB-filen} other {# lärare väntar på SCB-filen}}",
     "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen nästa natt} other {# inloggningar kunde inte tas bort och försöks igen nästa natt}}",
     "runWaitingParked": "{count, plural, one {# inloggning är parkerad: leverantören har inte tagit bort den på sju nätter, och någon behöver rätta det hos leverantören. Den frågas bara var fjortonde natt} other {# inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt}}",
-    "runRefused": "{kind}: {count, plural, one {# rad kan inte tas bort, databasen vägrar den, och lämnas kvar} other {# rader kan inte tas bort, databasen vägrar dem, och lämnas kvar}}",
+    "runRefused": "{kind}: {count, plural, one {# rad går inte att ta bort automatiskt och behöver ses över} other {# rader går inte att ta bort automatiskt och behöver ses över}}; resten av slaget fortsätter nästa natt",
     "runContinues": "{kinds} fortsätter nästa natt",
     "historyTitle": "Beslutshistorik",
     "historyDescription": "Varje beslut som har sparats här, det senaste först.",

@@ -39,13 +39,14 @@ export function RunsCard({ runs, timeZone }: { runs: GallringRun[]; timeZone: st
               const taken = RETENTION_DATA_TYPES.filter((kind) => (run.counts[kind] ?? 0) > 0).map(
                 (kind) => `${kindName(kind)} ${number.format(run.counts[kind] ?? 0)}`,
               );
-              const unfinished = RETENTION_DATA_TYPES.filter((kind) => run.complete[kind] === false).map(kindName);
+              // A kind with rows the database refuses is not complete either: its own line says so, and that the rest of it goes on.
+              const unfinished = RETENTION_DATA_TYPES.filter((kind) => run.complete[kind] === false && !run.waiting[`${kind}_REFUSED`]).map(kindName);
               const waiting = [
                 run.waiting["DEPARTED_PEOPLE_SCB"] ? t("runWaitingScb", { count: run.waiting["DEPARTED_PEOPLE_SCB"] }) : null,
                 run.waiting["DEPARTED_PEOPLE_LOGIN"] ? t("runWaitingLogin", { count: run.waiting["DEPARTED_PEOPLE_LOGIN"] }) : null,
                 // A login the provider has not removed in seven nights is a human's to put right (the provider is then asked only every fourteenth night).
                 run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] ? t("runWaitingParked", { count: run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] }) : null,
-                // Rows the database refuses to remove (a rule of its own forbids it) are left, and said by kind: the kind is not complete.
+                // Rows the database refuses to remove (a rule of its own forbids it) are left, and said by kind: somebody has to look at those rows.
                 ...RETENTION_DATA_TYPES.filter((kind) => run.waiting[`${kind}_REFUSED`]).map((kind) =>
                   t("runRefused", { kind: kindName(kind), count: run.waiting[`${kind}_REFUSED`] ?? 0 }),
                 ),

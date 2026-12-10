@@ -8705,7 +8705,7 @@
     "runWaitingScb": "{count, plural, one {# teacher waits for the SCB return} other {# teachers wait for the SCB return}}",
     "runWaitingLogin": "{count, plural, one {# login could not be removed and is retried next night} other {# logins could not be removed and are retried next night}}",
     "runWaitingParked": "{count, plural, one {# login is parked: the provider has not removed it in seven nights, and somebody has to put it right with the provider. It is asked about only every fourteenth night} other {# logins are parked: the provider has not removed them in seven nights, and somebody has to put it right with the provider. They are asked about only every fourteenth night}}",
-    "runRefused": "{kind}: {count, plural, one {# row cannot be removed, the database refuses it, and is left} other {# rows cannot be removed, the database refuses them, and are left}}",
+    "runRefused": "{kind}: {count, plural, one {# row cannot be removed automatically and needs to be looked at} other {# rows cannot be removed automatically and need to be looked at}}; the rest of the kind continues next night",
     "runContinues": "{kinds} continue next night",
     "historyTitle": "Decision history",
     "historyDescription": "Every decision saved here, newest first.",
