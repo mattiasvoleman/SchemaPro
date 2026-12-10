@@ -16,7 +16,9 @@ import { ApiError } from "@/lib/api";
 import { applyFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
+import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
 import { fillPreview } from "@/lib/fill-store";
+import { Link } from "@/i18n/navigation";
 import { fillVersionName } from "@/lib/version-name";
 
 /*
@@ -89,6 +91,15 @@ const LOCK_SUBJECTS_SHOWN = 4;
 /** The classes with no lunch break that the dialog names: the rest are "och fler", and a school with that many has more to mend than a notice says. */
 const NO_BREAK_SHOWN = 4;
 
+/** A fill of more bricks than a proposal holds (E7c): its rounds, which one is next, and what each Ta in laid, so that the last can be taken back from the dialog. */
+interface FillRun {
+  /** The scope the run is of (`SCHOOL|`, `GRADE|9`): chosen another, the run waits until it is chosen again. */
+  key: string;
+  rounds: FillRound[];
+  at: number;
+  taken: Array<{ at: number; versionId: string; laid: number; asked: number; moved: number }>;
+}
+
 export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [] }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
@@ -96,7 +107,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const tEngine = useTranslations("engineMessages");
   const queryClient = useQueryClient();
   const tTray = useTranslations("boardTray");
-  const { data: tray, isLoading: trayLoading, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
+  const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
   const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
   const [classId, setClassId] = useState("");
@@ -119,6 +130,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const asking = useRef<AbortController | null>(null);
   /** The versions whose Ångra has been pressed. Sonner keeps a toast and its button for 200 ms after a press, so a double click pressed it twice: two restores of one version, and a safety version for each. */
   const spent = useRef(new Set<string>());
+  const [run, setRun] = useState<FillRun | null>(null);
+  /** The dialog's own Ångra of a round is on its way. */
+  const [restoring, setRestoring] = useState(false);
 
   // The classes that have a brick left, and the years they are in, with their counts: what the gateway counts for each, read from the tray.
   const classes = useMemo(
@@ -145,14 +159,31 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const layable = useMemo(() => (tray?.bricks ?? []).filter((brick) => !brick.cannotPlace), [tray]);
   // The marked bricks are the tray's of now (it lets a mark go with its brick). With none left, the scope of the marked bricks is gone, and the class's stands.
   const scope: FillScope = chosenScope === "BRICKS" && bricks.length === 0 ? "CLASS" : chosenScope;
+  const inGrade = (brick: TrayBrick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade);
+  // A year or the school with more bricks than a proposal holds goes in rounds (lib/fill-rounds.ts), and stays in them while its run does.
+  const scopeBricks = scope === "SCHOOL" ? layable : scope === "GRADE" ? layable.filter(inGrade) : [];
+  const runKey = `${scope}|${scope === "GRADE" ? chosenGrade : ""}`;
+  const running = run !== null && run.key === runKey ? run : null;
+  const inRounds = running !== null || scopeBricks.length > FILL_MAX_BRICKS;
+  const rounds = running?.rounds ?? (inRounds ? planRounds(scopeBricks, groupById, FILL_MAX_BRICKS) : []);
+  const at = running?.at ?? 0;
+  /** The round that is next; null when they are all done, and what is left over is asked. */
+  const round = inRounds ? (rounds[at] ?? null) : null;
+  const roundBricks = !inRounds ? [] : round !== null ? bricksOfRound(round, scopeBricks, FILL_MAX_BRICKS) : scopeBricks.slice(0, FILL_MAX_BRICKS);
   const scopeLeft =
     scope === "BRICKS"
       ? bricks.length
       : scope === "CLASS"
       ? layable.filter((brick) => brick.studentGroupId === chosenClass).length
-      : scope === "GRADE"
-        ? layable.filter((brick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade)).length
-        : layable.length;
+      : inRounds
+        ? roundBricks.length
+        : scopeBricks.length;
+  /** The bricks of the scope that no fill lays, said beside it: a post with no teacher, listed by post with the way to it, and a parallel block's. */
+  const outOfReach = (tray?.bricks ?? []).filter(
+    (brick) => brick.cannotPlace && (scope === "SCHOOL" || (scope === "GRADE" && inGrade(brick)) || (scope === "CLASS" && brick.studentGroupId === chosenClass)),
+  );
+  const noTeacher = [...outOfReach.filter((brick) => brick.cannotPlace === "NO_TEACHER").reduce((posts, brick) => posts.set(brick.postId, { ...brick, count: (posts.get(brick.postId)?.count ?? 0) + 1 }), new Map<string, TrayBrick & { count: number }>()).values()];
+  const inBlocks = outOfReach.filter((brick) => brick.cannotPlace === "BLOCK").length;
   /** The board's layer did not arrive, so the proposal is not drawn: the dialog does not say that it is (g529 L-7). */
   const drawFailed = useSyncExternalStore(fillPreview.subscribe, fillPreview.drawFailed, () => false);
 
@@ -174,6 +205,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    * it is data that a colleague on the other language reads too, and Versioner words it for each reader (lib/version-name.ts, g529 L-10).
    */
   const versionNameOf = (body: FillRequest): string | null => {
+    // A round is named by its year; the school's own name when its classes have none, and for what is left over.
+    if (inRounds) return fillVersionName(round !== null && round.grade !== null ? { kind: "GRADE", grade: round.grade } : scope === "GRADE" ? { kind: "GRADE", grade: Number(chosenGrade) } : { kind: "SCHOOL" });
     if (body.scope === "CLASS") return fillVersionName({ kind: "CLASS", name: groupById.get(body.studentGroupId ?? "")?.name ?? "" });
     if (body.scope === "GRADE") return fillVersionName({ kind: "GRADE", grade: body.gradeLevel ?? 0 });
     // The marked bricks have no name of their own: the gateway's ("Före påfyllning") stands.
@@ -187,8 +220,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const capNumber = Math.min(FILL_MAY_MOVE_MAX, Math.max(1, Math.floor(Number(cap)) || FILL_MAY_MOVE_DEFAULT));
   const request = (): FillRequest | null => {
     const moving = mayMove ? { mayMove: { max: capNumber } } : {};
+    const named = (list: readonly TrayBrick[]) => list.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth }));
+    // A round names its bricks: the gateway takes the list as it takes the marked ones.
+    if (inRounds) return roundBricks.length === 0 ? null : { academicYearId: yearId, scope: "BRICKS", bricks: named(roundBricks), ...moving };
     // More marked than a proposal holds is not asked at all (the gateway refuses the list), and the dialog says why.
-    if (scope === "BRICKS") return bricks.length > FILL_MAX_BRICKS ? null : { academicYearId: yearId, scope, bricks: bricks.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth })), ...moving };
+    if (scope === "BRICKS") return bricks.length > FILL_MAX_BRICKS ? null : { academicYearId: yearId, scope, bricks: named(bricks), ...moving };
     if (scope === "CLASS") return chosenClass === "" ? null : { academicYearId: yearId, scope, studentGroupId: chosenClass, ...moving };
     if (scope === "GRADE") return chosenGrade === "" ? null : { academicYearId: yearId, scope, gradeLevel: Number(chosenGrade), ...moving };
     return { academicYearId: yearId, scope, ...moving };
@@ -218,6 +254,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     asking.current?.abort();
     const controller = new AbortController();
     asking.current = controller;
+    if (inRounds && running === null) setRun({ key: runKey, rounds, at: 0, taken: [] });
     setPhase("asking");
     setError(null);
     setAnswer(null);
@@ -317,6 +354,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     }
   };
 
+  /** A round the reader does not want (or that has nothing to lay): on to the next, with nothing written. */
+  const skipRound = () => {
+    discard();
+    setRun({ key: runKey, rounds, at: at + 1, taken: running?.taken ?? [] });
+  };
+
   const discard = () => {
     asking.current?.abort();
     show(null);
@@ -343,8 +386,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    * `laid` is the number of lessons the Ta in put in: what the Ångra took back of them, which the toast says (the version's own size is the whole year's lessons); `movedBack` is
    * the number of lessons it moved ("får flytta"), which the restore puts where they stood.
    */
-  const undo = async (versionId: string, laid: number, movedBack: number) => {
-    if (spent.current.has(versionId)) return;
+  const undo = async (versionId: string, laid: number, movedBack: number): Promise<boolean> => {
+    if (spent.current.has(versionId)) return false;
     spent.current.add(versionId);
     // The status line is up while the restore runs, when it takes long enough to need one: in a school with many published lessons it takes seconds, up to half a minute, and
     // the toast the reader pressed is gone (Versioner has its status line under its question). It is put up when the restore has gone on for STATUS_LINE_AFTER_MS, since one
@@ -381,7 +424,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           // The numbers are asked again if they have moved since the reader accepted them: the count sent back is the gateway's own, never one the reader did not see.
           if (!(await askHandWork(work))) {
             toast.message(t("undoNotDone"));
-            return;
+            spent.current.delete(versionId);
+            return false;
           }
           confirmed = work.handChanged;
         }
@@ -397,7 +441,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const told = result.calendar?.told ?? 0;
       const description = [moved > 0 ? t("undoneMoved", { count: moved }) : "", taken > 0 ? t("undoneCalendar", { count: taken }) : "", told > 0 ? t("undoneTold", { count: told }) : ""].filter(Boolean).join(" ");
       toast.success(movedBack > 0 ? t("undoneWithMoves", { count: laid, moved: movedBack }) : t("undone", { count: laid }), description === "" ? undefined : { description });
+      return true;
     } catch (failure) {
+      // Nothing was restored, so it can be asked again (a round's Ångra stays in the dialog).
+      spent.current.delete(versionId);
       // The school said no to its question (Avbryt): the toast is gone and nothing was restored, which is said once.
       if (declined?.(failure)) toast.message(t("undoNotDone"));
       // The year's regeneration lock: a Generera, an apply of a schemaförslag or another restore is rewriting the year right now.
@@ -405,6 +452,19 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       // A restore that asks what only Versioner can, with no one to ask (the page gave no `askHandWork`): nothing was restored.
       else if (failure instanceof ApiError && failure.status === 409 && (failure.code === "RESTORE_LOSES_HAND_WORK" || failure.code === "DIRECT_REACH_UNANSWERED")) toast.error(t("undoAsksInVersions"));
       else toast.error(apiErrorText(failure, tCommon));
+      return false;
+    }
+  };
+
+  /** The Ångra of a round: the restore of the version before it, and the run steps back to the round. Only the last round's is offered: an earlier one's would take the later ones with it. */
+  const takeBack = async (entry: FillRun["taken"][number]) => {
+    setRestoring(true);
+    try {
+      if (await undo(entry.versionId, entry.laid, entry.moved)) {
+        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, taken: current.taken.slice(0, -1) } : current));
+      }
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -417,15 +477,24 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
       if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
       const movedNow = answer.moved?.length ?? 0;
+      const entry = { at, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow };
       lastTakenToast = toast.success(movedNow > 0 ? t("takenMoved", { count: answer.laid.length, moved: movedNow }) : t("taken", { count: answer.laid.length }), {
         description: t("takenNote"),
         duration: UNDO_TOAST_MS,
-        action: { label: t("undo"), onClick: () => void undo(answer.versionId, answer.laid.length, movedNow) },
+        action: { label: t("undo"), onClick: () => void takeBack(entry) },
       });
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
+      setAnswer(null);
       onApplied?.();
-      onClose();
+      // A run goes on to its next round, so the dialog stays; a single proposal is done.
+      // Started here too: what Fråga motorn laid can be taken in before any round was proposed.
+      if (inRounds) {
+        setRun((current) => {
+          const base = current?.key === runKey ? current : { key: runKey, rounds, at: 0, taken: [] };
+          return { ...base, at: base.at + 1, taken: [...base.taken, entry] };
+        });
+      } else onClose();
     } catch (failure) {
       // The reader said no to the question before a change in Direkt: the proposal stands as it was, and nothing is said.
       if (declined?.(failure)) return;
@@ -547,10 +616,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               {t("scopeSchool", { count: left })}
             </label>
             <p className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
-            {scopeLeft > FILL_MAX_BRICKS ? (
+            {!inRounds && scopeLeft > FILL_MAX_BRICKS ? (
               <Notice tone="warning" role="status">
                 {t(scope === "BRICKS" ? "tooManyMarked" : "tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
               </Notice>
+            ) : null}
+            {inRounds && running === null ? (
+              <Notice tone="neutral" role="status">
+                {t("roundsPlan", { count: scopeBricks.length, rounds: rounds.length })}
+              </Notice>
+            ) : null}
+            {inRounds && round !== null ? (
+              <p className="font-medium">
+                {t(round.grade === null ? "roundNoGrade" : "roundOfGrade", { at: at + 1, of: rounds.length, grade: round.grade ?? 0, count: roundBricks.length })}
+              </p>
             ) : null}
             <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
               <input type="checkbox" name="fill-may-move" checked={mayMove} onChange={(event) => setMayMove(event.target.checked)} aria-describedby="fill-may-move-hint" />
@@ -566,10 +645,15 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               </label>
             ) : null}
             <div>
-              <Button type="button" size="sm" className="min-h-11" onClick={() => void propose()} disabled={phase !== "idle" || request() === null} data-writes="SCHEMALAGGNING DRIFT">
+              <Button type="button" size="sm" className="min-h-11" onClick={() => void propose()} disabled={phase !== "idle" || request() === null || (inRounds && trayFetching)} data-writes="SCHEMALAGGNING DRIFT">
                 {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
-                {phase === "asking" ? t("proposing") : proposal ? t("proposeAgain") : t("propose")}
+                {phase === "asking" ? t("proposing") : proposal ? t("proposeAgain") : !inRounds ? t("propose") : round !== null ? t("proposeRound", { at: at + 1, of: rounds.length }) : t("proposeLeftOver")}
               </Button>
+              {running !== null && round !== null ? (
+                <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={skipRound} disabled={phase !== "idle"}>
+                  {t("skipRound")}
+                </Button>
+              ) : null}
             </div>
             <div className="grid gap-1">
               <div>
@@ -584,6 +668,44 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             </div>
           </fieldset>
         ) : null}
+
+        {running !== null && running.taken.length > 0 ? (
+          <div className="grid gap-1 text-sm">
+            <ul className="list-none text-muted-foreground">
+              {running.taken.map((entry) => (
+                <li key={entry.versionId}>{t(entry.at < rounds.length ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}</li>
+              ))}
+            </ul>
+            {round === null ? <p role="status" className="font-medium">{t("roundsDone", { laid: running.taken.reduce((sum, entry) => sum + entry.laid, 0), left: scopeBricks.length })}</p> : null}
+            <div>
+              <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void takeBack(running.taken.at(-1)!)} disabled={restoring || phase !== "idle"} aria-describedby="fill-undo-round-hint" data-writes="SCHEMALAGGNING DRIFT">
+                {restoring ? <Loader2 className="animate-spin" /> : null}
+                {t(running.taken.at(-1)!.at < rounds.length ? "undoRound" : "undoLeftOver", { at: running.taken.at(-1)!.at + 1 })}
+              </Button>
+              <p id="fill-undo-round-hint" className="text-xs text-muted-foreground">{t("undoRoundHint")}</p>
+            </div>
+          </div>
+        ) : null}
+
+        {noTeacher.length > 0 ? (
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">{t("noTeacherTitle", { count: noTeacher.reduce((sum, post) => sum + post.count, 0) })}</summary>
+            <p className="text-xs text-muted-foreground">{t("noTeacherHint")}</p>
+            <ul className="mt-1 max-h-40 overflow-y-auto pl-1">
+              {noTeacher
+                .map((post) => ({ post, label: labelOf(post.subjectId, post.studentGroupId) }))
+                .sort((a, b) => a.label.localeCompare(b.label, "sv"))
+                .map(({ post, label }) => (
+                  <li key={post.postId}>
+                    <Link className="underline underline-offset-2" href={`/admin/requirements?year=${encodeURIComponent(yearId)}&post=${encodeURIComponent(post.postId)}`}>
+                      {t("noTeacherLine", { lesson: label, count: post.count })}
+                    </Link>
+                  </li>
+                ))}
+            </ul>
+          </details>
+        ) : null}
+        {inRounds && inBlocks > 0 ? <p className="text-xs text-muted-foreground">{t("blockBricks", { count: inBlocks })}</p> : null}
 
         <div aria-live="polite" className="grid gap-2 text-sm">
           {figures && proposal ? (
