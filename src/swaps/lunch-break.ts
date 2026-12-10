@@ -1,5 +1,6 @@
 import { ClassLunch, type ClassFrame, type ClassLunchRule, type ClassLunchWorld, type ClassReservation, type ClassServing, type ClassWithoutBreak, type LunchLock, type PlacedMeal } from '../common/class-lunch';
 import { toNioarigSpan } from '../common/grade-numbering';
+import { corridorOfSpan } from './changeover';
 import type { SchoolDays } from '../calendar/school-weeks';
 import { gradeSpanOf, type Rosters } from '../optimization/room-eligibility';
 import { heldPeriodsOf, withPeriodDates, yearPeriodsOf, type HeldWindow, type YearPeriods } from '../optimization/year-periods';
@@ -128,6 +129,11 @@ export interface LunchBreakFacts {
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
   reach: ReadonlyMap<string, readonly string[]>;
   locks: readonly WindowedLock[];
+  /**
+   * The minutes after a group's lesson that a break may not start in (changeover.ts: the group's corridor), asked of every lock and of every landing by its first group, the lesson's own.
+   * Absent: none, as a school that wrote no changeover.
+   */
+  corridorOfGroup?: (groupId: string) => number;
   /** The meals the school placed by hand: a meal with dates is `dated` (it pins its class's day and lies on nothing), as the gateway sends it, whole läsår, to the engine (the proxy's lunchPlacements). */
   meals: readonly PlacedMeal[];
   /** The entries the engine cuts the läsår by besides the locks and the landings above (CutEntry): what the caller read of the other weekdays and the posts, when the weekday asked has weeks of its own. */
@@ -194,6 +200,12 @@ export class LunchBreakRule {
     this.standing_ = this.build([], new Set());
   }
 
+  /** What the break may not start in after a lesson of these groups: its first group's corridor (changeover.ts), the lesson's own. */
+  private corridorOfLock(groupIds: readonly string[]): { corridorMinutes?: number } {
+    const minutes = groupIds[0] === undefined ? 0 : this.facts.corridorOfGroup?.(groupIds[0]) ?? 0;
+    return minutes > 0 ? { corridorMinutes: minutes } : {};
+  }
+
   /**
    * The world with these landings and without the locks that leave, in the cut of ITS windows: the periods the engine would cut the läsår into once the change is written, the masks of
    * every lock, meal and landing in them, and the arithmetic over them. A lock that leaves takes its window with it: a merge of two halves, which makes the weeks one period, is the
@@ -214,7 +226,7 @@ export class LunchBreakRule {
     const locks = staying.map(({ window, ...lock }, index): LunchLock => {
       // The engine takes a lock of one parity out of a period that has no week of it (heldPeriodsOf), and reads a lock of either parity as the period's.
       const held = heldPeriodsOf(periods, mask(index), window?.recurrence);
-      return { ...lock, ...(held ? { periods: held } : {}) };
+      return { ...lock, ...this.corridorOfLock(lock.groupIds), ...(held ? { periods: held } : {}) };
     });
     const landingMasks = landings.map((landing, index) => heldPeriodsOf(periods, mask(staying.length + index), landing.window?.recurrence));
     const arriving = landings.map((landing, index): LunchLock => {
@@ -225,6 +237,7 @@ export class LunchBreakRule {
         startMinutes: landing.slot.startMinutes,
         endMinutes: landing.slot.endMinutes,
         groupIds: landing.groupIds,
+        ...this.corridorOfLock(landing.groupIds),
         ...(held ? { periods: held } : {}),
       };
     });
@@ -265,6 +278,7 @@ export class LunchBreakRule {
         startMinutes: landing.slot.startMinutes,
         endMinutes: landing.slot.endMinutes,
         groupIds: landing.groupIds,
+        ...this.corridorOfLock(landing.groupIds),
       }));
       return this.standing_.lunch.introducedBy(arriving, leaving).map((entry) => this.verdictOf(entry, null));
     }
@@ -339,6 +353,22 @@ function spansOfClasses(data: SwapData, eating: ReadonlySet<string>): Map<string
   return spans;
 }
 
+/** Each group's corridor in the school's world (changeover.ts), computed when asked and kept; zero for a group with no known years or no frame with a changeover. */
+function corridorsOfData(data: SwapData): (groupId: string) => number {
+  const known = new Map<string, number>();
+  const any = data.frames.some((frame) => (frame.changeover ?? 0) > 0);
+  return (groupId) => {
+    if (!any) return 0;
+    let minutes = known.get(groupId);
+    if (minutes === undefined) {
+      const span = toNioarigSpan(gradeSpanOf(data.rosters, [groupId]), data.gradeNumbering);
+      minutes = corridorOfSpan(data.frames, span ? [span.min, span.max] : null);
+      known.set(groupId, minutes);
+    }
+    return minutes;
+  };
+}
+
 /** The engine's lunch refusal for a school's world, or null when the school has no lunch rule the engine would read, or no class that eats. */
 export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
   if (data.lunch === null) return null;
@@ -357,6 +387,7 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
     servings: data.servings.map((serving): ClassServing => ({ minGrade: serving.min, maxGrade: serving.max, dayOfWeek: serving.day, startMinutes: serving.start, endMinutes: serving.end })),
     spans: data.frames.length === 0 && data.servings.length === 0 ? new Map() : spansOfClasses(data, eating),
     names: new Map(data.groups.map((group) => [group.id, group.name])),
+    corridorOfGroup: corridorsOfData(data),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
     // The lessons Generera keeps, and the förläggningar with a room, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).
     locks: [
