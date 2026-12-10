@@ -34,9 +34,19 @@ export interface PlannedItem {
    * is never "taken" (so the order is as it was), and it is what tells a ring from two lessons that happen to stand over each other's places (`ringOf`).
    */
   holds?: { from: readonly string[]; to: readonly string[] };
+  /**
+   * The minutes the ramtid's changeover leaves after a lesson's place (changeover.ts): a lesson stands in `[start, end + corridor)` for its teacher and its pupils, so a place within them of
+   * another lesson is a place that lesson is in the way of. The widest any ramtid writes, which is never narrower than the lesson's own: the order only needs to know that a lesson waits, and a
+   * wait too many costs nothing. Absent: none, and every answer is the one it was.
+   */
+  corridor?: number;
 }
 
 const overlaps = (a: PlannedSlot, b: PlannedSlot): boolean => a.dayOfWeek === b.dayOfWeek && a.startMinutes < b.endMinutes && b.startMinutes < a.endMinutes;
+
+/** The overlap of two places each with its lesson's corridor after it: what the judge refuses a lesson for when it stands too close (CHANGEOVER), and a plain overlap when neither has one. */
+const closeTo = (a: PlannedSlot, aCorridor: number | undefined, b: PlannedSlot, bCorridor: number | undefined): boolean =>
+  a.dayOfWeek === b.dayOfWeek && a.startMinutes < b.endMinutes + (bCorridor ?? 0) && b.startMinutes < a.endMinutes + (aCorridor ?? 0);
 
 /** Whether `item` takes a resource that `other` holds in the place `item` stands in and lets go of (by moving in time or by changing that resource). */
 function takesWhatLeaves(item: PlannedItem, other: PlannedItem): boolean {
@@ -54,11 +64,11 @@ function takesWhatLeaves(item: PlannedItem, other: PlannedItem): boolean {
  */
 export function couldHaveMadeRoom(item: PlannedItem, wentThrough: readonly PlannedItem[]): boolean {
   const asks = item.to ?? item.from;
-  return wentThrough.some((other) => overlaps(asks, other.from));
+  return wentThrough.some((other) => closeTo(asks, item.corridor, other.from, other.corridor));
 }
 
 /** Whether `item` is to be written after `other`: it moves into the place `other` leaves, or takes what `other` lets go of where they both stand. */
-const waitsFor = (item: PlannedItem, other: PlannedItem): boolean => (item.to !== null ? overlaps(item.to, other.from) : takesWhatLeaves(item, other));
+const waitsFor = (item: PlannedItem, other: PlannedItem): boolean => (item.to !== null ? closeTo(item.to, item.corridor, other.from, other.corridor) : takesWhatLeaves(item, other));
 
 /** Whether two lessons could clash with each other at all: they are held against one of the same things (a teacher, a room, a class). Not said for a lesson: taken to. */
 function couldClash(a: PlannedItem, b: PlannedItem): boolean {
@@ -70,7 +80,7 @@ function couldClash(a: PlannedItem, b: PlannedItem): boolean {
 /** Whether two lessons end up clashing with EACH OTHER: they stand over one place at the end and are held against one of the same things in it. No order and no swap makes a timetable of those. */
 function endClashing(a: PlannedItem, b: PlannedItem): boolean {
   if (!a.holds || !b.holds) return false;
-  return overlaps(a.to ?? a.from, b.to ?? b.from) && a.holds.to.some((key) => b.holds!.to.includes(key));
+  return closeTo(a.to ?? a.from, a.corridor, b.to ?? b.from, b.corridor) && a.holds.to.some((key) => b.holds!.to.includes(key));
 }
 
 /**

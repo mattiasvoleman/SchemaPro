@@ -34,6 +34,8 @@ export interface FrameRow {
   dayOfWeek: number | null;
   startMinutes: number;
   endMinutes: number;
+  /** A ramtid's `changeoverMinutes` (changeover.ts); absent for a serving, and for a frame with none. */
+  changeover?: number;
 }
 
 export interface LunchYearReads {
@@ -76,7 +78,7 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
       FROM "AvailabilityConstraints" c
      WHERE c."schoolId" = ${schoolId}::uuid AND c."resourceType" = 'STUDENT_GROUP' AND c."type" = 'UNAVAILABLE' AND c."date" IS NULL AND c."studentGroupId" IS NOT NULL
     UNION ALL
-    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text
+    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", f."changeoverMinutes", NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text
       FROM "FrameTimes" f
      WHERE f."schoolId" = ${schoolId}::uuid
     UNION ALL
@@ -95,7 +97,8 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
     } else if (row.kind === 'R') {
       out.reservations.push({ groupId: row.studentGroupId!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!) });
     } else if (row.kind === 'F') {
-      out.frames.push({ minGrade: row.low!, maxGrade: row.high!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!) });
+      // `minutes` is the placement's length in a 'P' row and a frame's changeover in an 'F' row: one column of the union, so that the statement reads what it read.
+      out.frames.push({ minGrade: row.low!, maxGrade: row.high!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!), ...((row.minutes ?? 0) > 0 ? { changeover: row.minutes! } : {}) });
     } else if (row.kind === 'S') {
       out.servings.push({ minGrade: row.low!, maxGrade: row.high!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!) });
     } else if (row.kind === 'N') {

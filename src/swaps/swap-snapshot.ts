@@ -69,6 +69,11 @@ export interface SwapFrame {
   day: number | null;
   start: number;
   end: number;
+  /**
+   * `FrameTimes.changeoverMinutes`: the minutes a body needs between two lessons of the stage (changeover.ts). Absent is 0, which is every frame of a
+   * school that has written no number, and the servings (lunchsittningar), which are not a stage's day and have none.
+   */
+  changeover?: number;
 }
 
 export interface SwapSitting {
@@ -218,7 +223,7 @@ export async function readSwapData(
       }),
       tx.frameTime.findMany({
         where: { school: { academicYears: { some: { id: academicYearId } } } },
-        select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
+        select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, changeoverMinutes: true },
       }),
       tx.lunchSetting.findUnique({
         where: { schoolId },

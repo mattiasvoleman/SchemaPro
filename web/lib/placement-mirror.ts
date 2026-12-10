@@ -38,6 +38,9 @@ import { timeToMinutes } from "@/lib/utils";
  * its `Placement`, held against the school's constraints, ramtider, grade rules
  * and the meals placed by hand.
  *
+ * VÄXLINGSTIDEN (CHANGEOVER) is held here from the week's ramtider: the engine keeps it for every lesson it lays, so a förläggning within
+ * the minutes of another is one Generera cannot keep. The förläggning's own judge does not ask it yet, so the ghost is the stricter here.
+ *
  * IT IS NOT THE JUDGE (planens risk 7). It lacks other schools' bookings, the
  * post's demand (OVER_DEMAND) and the names of the pupils a kept lesson was opened
  * to (the week names none), so it can be MILDER there, and the gateway answers at
@@ -262,6 +265,7 @@ export const REASON_OF_HIT: Readonly<Record<ConflictHit["kind"], PlacementRefusa
   ROOM: "ROOM",
   GROUP: "GROUP",
   AVAILABILITY: "AVAILABILITY",
+  CHANGEOVER: "CHANGEOVER",
   FRAME: "FRAME",
   LUNCH: "LUNCH",
   // The school's room lock is not a rule of a förläggning's judge (it holds no subject room locks); not asked.

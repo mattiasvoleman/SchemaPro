@@ -5835,7 +5835,9 @@ async function runChecks(
           // writer that holds several lessons in id order (lockLessons) queues behind the change and does not cross it. One statement, whatever the number of rows ((pb)
           // pins that), and none for a PATCH that writes or takes no row of the calendar. Counted at pg, the statement right before the UPDATE of the rows is the whole difference:
           // the lists of these three paths on the tree before the hold and on this one differ by that one line.
-          'PATCH a new teacher': 42,
+          // +1 on this one since växlingstiden (F1, changeover.ts): the new teacher's lesson stands within an hour of another, so the clash rule asks the school's ramtider whether a margin
+          // holds between them (one SELECT, once for the transaction). A school whose ramtider write none stops there. The drags read the same rows for the board and send no more.
+          'PATCH a new teacher': 43,
           // +1 each since Ämnesfördelning: a drag to another weekday asks the
           // lesson's timplanspost for its distribution rule (one indexed
           // SELECT), and stops there when the post has none, as here. A

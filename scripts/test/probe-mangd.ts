@@ -1527,7 +1527,8 @@ async function main() {
         subjects: ['Ma'],
         lessons,
         unavailable: [],
-        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        // Växlingstid (F1): the school the caps must hold in writes minutes between two lessons, which costs the judge its reads of them once a request (g681).
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00', changeover: 5 }],
         meals: [],
         pupils: classes.flatMap((cls) => Array.from({ length: pupilsPerClass }, (_, index) => ({ key: `${cls}:${index}`, class: cls }))),
       });
@@ -1620,7 +1621,8 @@ async function main() {
           subjects: ['Ma'],
           lessons,
           unavailable: [],
-          frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+          // Växlingstid (F1): the school the caps must hold in writes minutes between two lessons, which costs the judge its reads of them once a request (g681).
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00', changeover: 5 }],
           meals: [],
           pupils: classes.flatMap((cls) => Array.from({ length: 28 }, (_, index) => ({ key: `${cls}:${index}`, class: cls }))),
           ...(variant.sibling ? { loans: [{ room: 'X1', day: 5, start: '14:00', end: '15:00' }] } : {}),

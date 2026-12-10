@@ -90,6 +90,9 @@ function reasonOf(
       // The grid says a closed hour as one kind; the row that closed it says whose it is, and a year rule is the judge's GRADE_RULE.
       // With no rules to ask (`rules` left out), the sentence for "some resource of the lesson" (the sentence's `other`).
       return { kind: hit.kind, values: closedBy(closing) };
+    case "CHANGEOVER":
+      // Whose minutes and how many, and the lesson that stands too close, as the judge sends them (lesson-judge.ts clashRefusalOf).
+      return { kind: hit.kind, values: { reason: hit.kind, resource: hit.resource!, minutes: hit.minutes!, ...otherOf(other, names) } };
     case "FRAME":
     case "LUNCH":
       return { kind: hit.kind, values: { reason: hit.kind } };

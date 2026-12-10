@@ -233,6 +233,24 @@ describe("MASTER_LESSON_REFUSED, said reason by reason", () => {
       "Pupils of the class are also in another group that has Kemi with 8B, Wednesday 13:10–14:10.",
     ],
     ["GROUP", { ...other, pupilTime: 1, note: "Klassen är upptagen med ombyte eller dusch." }, "Klassen är upptagen med ombyte eller dusch kring Kemi med 8B, måndag 13:10–14:10.", "The class is busy changing or showering around Kemi with 8B, Monday 13:10–14:10."],
+    [
+      "CHANGEOVER",
+      { ...other, resource: "TEACHER", minutes: 10 },
+      "Läraren behöver 10 minuter mellan lektionerna, och Kemi med 8B, måndag 13:10–14:10 står för nära.",
+      "The teacher needs 10 minutes between lessons, and Kemi with 8B, Monday 13:10–14:10 stands too close.",
+    ],
+    [
+      "CHANGEOVER",
+      { ...other, day: 2, resource: "ROOM", minutes: 5 },
+      "Salen behöver 5 minuter mellan lektionerna, och Kemi med 8B, tisdag 13:10–14:10 står för nära.",
+      "The room needs 5 minutes between lessons, and Kemi with 8B, Tuesday 13:10–14:10 stands too close.",
+    ],
+    [
+      "CHANGEOVER",
+      { ...other, day: 3, resource: "GROUP", minutes: 15 },
+      "Klassen behöver 15 minuter mellan lektionerna, och Kemi med 8B, onsdag 13:10–14:10 står för nära.",
+      "The class needs 15 minutes between lessons, and Kemi with 8B, Wednesday 13:10–14:10 stands too close.",
+    ],
     ["AVAILABILITY", { resource: "TEACHER" }, "Läraren är markerad som inte tillgänglig då.", "The teacher is marked as unavailable then."],
     ["AVAILABILITY", { resource: "ROOM" }, "Salen är markerad som inte tillgänglig då.", "The room is marked as unavailable then."],
     ["AVAILABILITY", { resource: "GROUP" }, "Klassen är markerad som inte tillgänglig då.", "The class is marked as unavailable then."],
@@ -266,6 +284,9 @@ describe("MASTER_LESSON_REFUSED, said reason by reason", () => {
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "TEACHER" }), swedish)).toBe(DETAIL);
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "PUPILS", reasons: "PUPILS" }), english)).toBe(DETAIL);
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "OTHER_SCHOOL" }), swedish)).toBe(DETAIL);
+    // The corridor with no minutes, or with no lesson it is about, is no sentence either.
+    expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "CHANGEOVER", ...other }), swedish)).toBe(DETAIL);
+    expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "CHANGEOVER", minutes: 10 }), swedish)).toBe(DETAIL);
     // The rules that name no lesson are said without one.
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "FRAME" }), swedish)).toBe("Tiden ligger utanför ramtiden för klassens stadium.");
   });

@@ -215,8 +215,10 @@ export function findOpenSlots(options: {
    * Whether the lesson may stand in the slot at all: the caller's own judge, asked of every slot the classes are free in. The slot
    * finder knew the clash rule's weekly rows and the classes' own hours and none of the board's, and offered a time the class eats in or
    * its stage's ramtid closes, which the create refuses (E1: the same judge as a drag's).
+   *
+   * Asked once more with the teacher about to be offered: the teacher's växlingstid is the judge's, and teacherFreeAt reads the clock only.
    */
-  allows?: (slot: { dayOfWeek: number; startMinutes: number; endMinutes: number }) => boolean;
+  allows?: (slot: { dayOfWeek: number; startMinutes: number; endMinutes: number; teacherId?: string }) => boolean;
   studentGroupIds: string[];
   /** Individual students who must also be free (their class + electives). */
   participantStudentIds?: string[];
@@ -281,9 +283,11 @@ export function findOpenSlots(options: {
         );
       if (participantBusy) continue;
 
-      const freePrimary = primary.find((teacherId) =>
-        teacherFreeAt(teacherId, day, start, end, options.placements, options.constraints),
-      );
+      const teacherFits = (teacherId: string): boolean =>
+        teacherFreeAt(teacherId, day, start, end, options.placements, options.constraints) &&
+        (options.allows?.({ dayOfWeek: day, startMinutes: start, endMinutes: end, teacherId }) ?? true);
+
+      const freePrimary = primary.find(teacherFits);
       if (freePrimary) {
         primaryMatches.push({
           dayOfWeek: day,
@@ -295,9 +299,7 @@ export function findOpenSlots(options: {
         continue;
       }
 
-      const freeFallback = fallback.find((teacherId) =>
-        teacherFreeAt(teacherId, day, start, end, options.placements, options.constraints),
-      );
+      const freeFallback = fallback.find(teacherFits);
       if (freeFallback) {
         fallbackMatches.push({
           dayOfWeek: day,
@@ -339,7 +341,7 @@ export function openSlotsFor(
     placements: Placement[];
     constraints: AvailabilityConstraint[];
     /** See findOpenSlots: the page hands the drag control's own judge, for a lesson that is not stored yet. */
-    allows?: (slot: { dayOfWeek: number; startMinutes: number; endMinutes: number }) => boolean;
+    allows?: (slot: { dayOfWeek: number; startMinutes: number; endMinutes: number; teacherId?: string }) => boolean;
   },
 ): OpenSlotMatch[] {
   const groupIds = [draft.studentGroupId, ...draft.extraGroupIds];

@@ -2159,3 +2159,78 @@ function describeBody(candidate: Placement): string {
   if (candidate.roomId) return candidate.roomId;
   return candidate.studentGroupId;
 }
+
+// ---------------------------------------------------------------------------
+// Växlingstiden (F1): a search that offers time keeps the corridor
+// ---------------------------------------------------------------------------
+
+describe("the free windows and växlingstiden", () => {
+  const frame = (min: number, max: number, changeoverMinutes: number) => ({
+    id: `f${min}`,
+    minGradeLevel: min,
+    maxGradeLevel: max,
+    dayOfWeek: null,
+    startTime: "08:00:00",
+    endTime: "16:00:00",
+    changeoverMinutes,
+  });
+  const gradeSpanOf = new Map([["7A", { min: 7, max: 7 }], ["2A", { min: 2, max: 2 }]]);
+  const frameTimes = [frame(7, 9, 10), frame(1, 3, 0)];
+  /** 9–10 on Monday, 7A's, with Anna. */
+  const placements = [lesson({ studentGroupId: "7A", teacherId: "anna", startMinutes: hm(9), endMinutes: hm(10) })];
+  const base = { placements, constraints: [], gradeSpanOf, frameTimes };
+  const windows = (bodies: { studentGroupIds?: string[]; teacherIds?: string[] }) =>
+    findFreeWindows({ ...base, ...bodies, ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]);
+
+  it("starts after the lesson's corridor and ends the new lesson's corridor before the next", () => {
+    expect(windows({ studentGroupIds: ["7A"] })).toEqual([
+      [hm(8), hm(8, 50)],
+      [hm(10, 10), hm(16)],
+    ]);
+  });
+
+  it("takes the widest corridor before a lesson for a teacher alone, whose new class nobody has said", () => {
+    expect(windows({ teacherIds: ["anna"] })).toEqual([
+      [hm(8), hm(8, 50)],
+      [hm(10, 10), hm(16)],
+    ]);
+  });
+
+  it("asks no corridor of a room alone: the engine pads no room, so a room is free the minute its lesson ends", () => {
+    const inRoom = [lesson({ studentGroupId: "7A", roomId: "r1", teacherId: "anna", startMinutes: hm(9), endMinutes: hm(10) })];
+    const rooms = findFreeWindows({ ...base, placements: inRoom, roomIds: ["r1"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]);
+    expect(rooms).toEqual([
+      [hm(8), hm(9)],
+      [hm(10), hm(16)],
+    ]);
+    expect(whoIsFree({ ...base, placements: inRoom, roomIds: ["r1"], dayOfWeek: 1, startMinutes: hm(10), endMinutes: hm(11) })).toMatchObject({ roomIds: ["r1"] });
+  });
+
+  it("is the old answer for a school with no corridor", () => {
+    expect(
+      findFreeWindows({ ...base, frameTimes: [frame(7, 9, 0)], studentGroupIds: ["7A"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]),
+    ).toEqual([
+      [hm(8), hm(9)],
+      [hm(10), hm(16)],
+    ]);
+  });
+
+  it("says nobody is free within the corridor, who would be refused there", () => {
+    const at = (startMinutes: number, endMinutes: number) =>
+      whoIsFree({ ...base, studentGroupIds: ["7A"], teacherIds: ["anna"], dayOfWeek: 1, startMinutes, endMinutes });
+    expect(at(hm(10), hm(11))).toMatchObject({ studentGroupIds: [], teacherIds: [] });
+    expect(at(hm(10, 5), hm(11))).toMatchObject({ studentGroupIds: [], teacherIds: [] });
+    expect(at(hm(10, 10), hm(11))).toMatchObject({ studentGroupIds: ["7A"], teacherIds: ["anna"] });
+    expect(at(hm(8), hm(8, 55))).toMatchObject({ studentGroupIds: [], teacherIds: [] });
+    expect(at(hm(8), hm(8, 50))).toMatchObject({ studentGroupIds: ["7A"], teacherIds: ["anna"] });
+  });
+
+  it("leaves the håltimmar as the time they are: they are measured, not offered", () => {
+    const day = [
+      lesson({ studentGroupId: "7A", startMinutes: hm(9), endMinutes: hm(10) }),
+      lesson({ studentGroupId: "7A", startMinutes: hm(11), endMinutes: hm(12) }),
+    ];
+    const [report] = findIdleGaps({ placements: day, constraints: [], gradeSpanOf, frameTimes, studentGroupIds: ["7A"] });
+    expect(report!.gaps.map((gap) => [gap.startMinutes, gap.endMinutes])).toEqual([[hm(10), hm(11)]]);
+  });
+});
