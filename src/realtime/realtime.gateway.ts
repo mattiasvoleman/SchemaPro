@@ -56,6 +56,15 @@ const isStaff = (profile: SocketProfile): boolean =>
   STAFF_ROLES.includes(profile.role);
 
 /**
+ * Who is in the presence roster, and who is told it: the school's administrators (the `admin:<school>` room), and not the staff room.
+ * The roster is a label ("First L.") and the master lesson each is editing, i.e. a colleague's name and what they are doing right now, and
+ * only an administrator's board sends a pulse (omgång 16, decision 6, mr-8). A teacher's socket used to be sent it, and used to be in it.
+ * A class teacher who moves and splits the template when publishing a draft does it on a page with no socket, and has never been in the roster.
+ * Everyone in `admin:` is in it, whether the board, the cover board or Krisläge opened the connection (a name with no lesson open).
+ */
+const isAdmin = (profile: SocketProfile): boolean => profile.role === 'SCHOOL_ADMIN';
+
+/**
  * Presence rebroadcast coalescing window, in milliseconds.
  *
  * Every presence heartbeat walks every socket in the school room and emits the
@@ -91,8 +100,19 @@ const PRESENCE_COALESCE_MS = 100;
  * refuses to show them, and the presence roster of the admins editing the
  * timetable along with it. The socket is not a side door: it now carries a
  * lesson only to the teachers who teach it, and the timetable-editor traffic
- * only to staff. Both of those are exactly who the clients subscribe from —
- * the wire events are unchanged and no client needed a line altered.
+ * only to the staff who can open the editor. Both of those are exactly who
+ * the clients subscribe from — the wire events are unchanged and no client
+ * needed a line altered.
+ *
+ * The timetable-editor traffic is the admins' alone since omgång 16
+ * (`admin:<schoolId>`, decision 6): the presence roster (who is editing which
+ * lesson) and the change signal (`master_timetable_updated`, which names
+ * lessons). Only the timetable board's page (/admin/timetable) and the cover
+ * board hear them, and /admin/* is the admins'; a teacher has no use for a
+ * colleague's name and what they have open, or for which lessons were just
+ * changed. A class teacher moves and splits the template when publishing a
+ * draft (class-teacher-engine.ts) with no socket of their own: nothing of
+ * theirs is waiting for the signal.
  *
  * CORS reuses the HTTP `CORS_ORIGINS` allowlist, applied by `CorsIoAdapter`
  * (registered in main.ts) at socket.io server-construction time. The decorator
@@ -210,7 +230,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     // Rooms are cleaned up automatically by socket.io; peers just need a
     // fresh roster without the departed editor.
     const profile = client.data['profile'] as SocketProfile | undefined;
-    if (profile && isStaff(profile)) {
+    if (profile && isAdmin(profile)) {
       // Fire after socket.io finishes removing the socket from its rooms.
       setImmediate(() => this.schedulePresence(profile.schoolId));
     }
@@ -227,10 +247,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     @MessageBody() body: { editingLessonId?: string | null } | undefined,
   ): Promise<void> {
     const profile = client.data['profile'] as SocketProfile | undefined;
-    // Silently ignored rather than answered with an error: a pupil's client
-    // never sends this, so anything that does is either a stale build or
-    // somebody probing, and neither deserves a reply that confirms the room.
-    if (!profile || !isStaff(profile)) return;
+    // Silently ignored rather than answered with an error: a pupil's or a
+    // teacher's client never sends this (only an admin's timetable board
+    // does), so anything that does is either a stale build or somebody
+    // probing, and neither deserves a reply that confirms the room.
+    if (!profile || !isAdmin(profile)) return;
     // The huvudman's reader edits nothing, so holds no lesson.
     profile.editingLessonId =
       typeof body?.editingLessonId === 'string' && !profile.reader ? body.editingLessonId : null;
@@ -259,9 +280,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.pendingPresence.set(schoolId, timer);
   }
 
-  /** Roster of connected users per school + what each one is editing. */
+  /** Roster of the school's connected admins + what each one is editing, to the admins (see isAdmin). */
   private async broadcastPresence(schoolId: string): Promise<void> {
-    const sockets = await this.server.in(`staff:${schoolId}`).fetchSockets();
+    const sockets = await this.server.in(`admin:${schoolId}`).fetchSockets();
     const peers: TimetablePeer[] = [];
     const seen = new Set<string>();
     for (const socket of sockets) {
@@ -274,24 +295,23 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         editingLessonId: profile.editingLessonId,
       });
     }
-    this.server.to(`staff:${schoolId}`).emit(TIMETABLE_PRESENCE_EVENT, { peers });
+    this.server.to(`admin:${schoolId}`).emit(TIMETABLE_PRESENCE_EVENT, { peers });
   }
 
   /**
-   * Notifies a school that the master timetable changed (clients refetch).
-   * `admin`: a draft edit, announced to the school's admins only.
+   * Notifies a school's ADMINS that the master timetable changed (clients refetch). It went to the whole staff room for a change in Direkt and to the admins
+   * for a draft; since omgång 16 (P2b, g672 F1) it goes to the admins in both. It names lessons (`lessonIds`, opaque ids), when a change touched a few, and
+   * nobody in the staff room listens: the web hears it only under /admin/* (the timetable board, the cover board), the app not at all, and a class teacher's
+   * page (/teacher/klass-schema) has no socket. A teacher's socket learned which lessons and when an administrator (or a class teacher, publishing a draft)
+   * had just changed them, a live stream no teacher has a use for.
    */
-  emitMasterTimetableUpdated(
-    schoolId: string,
-    audience: 'staff' | 'admin' = 'staff',
-    lessonIds?: readonly string[],
-  ): void {
+  emitMasterTimetableUpdated(schoolId: string, lessonIds?: readonly string[]): void {
     const payload: MasterTimetableUpdatedPayload = { changedAt: new Date().toISOString() };
     // Which lessons, when it is a few (MasterTimetableUpdatedPayload).
     if (lessonIds !== undefined && lessonIds.length > 0 && lessonIds.length <= MASTER_TIMETABLE_IDS_MAX) {
       payload.lessonIds = [...new Set(lessonIds)];
     }
-    this.server.to(`${audience}:${schoolId}`).emit(MASTER_TIMETABLE_UPDATED_EVENT, payload);
+    this.server.to(`admin:${schoolId}`).emit(MASTER_TIMETABLE_UPDATED_EVENT, payload);
   }
 
   /**

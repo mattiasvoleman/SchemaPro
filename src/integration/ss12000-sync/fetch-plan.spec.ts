@@ -167,7 +167,9 @@ describe('fetchRoster: the fetch plan against a local TLS mock provider', () => 
     // k7: the move from 7B to 7A modifies the groups, not the Person.
     const MOVED = 'bbbbbbbb-0000-4000-8000-000000000003';
     provider.world.persons.push(s1Pupil(MOVED, 'Flytt', 'Ad', 'flytt@skola.se', ORG, { modified: '2026-01-01T10:00:00Z' }));
-    provider.world.groups = [s1Group(CLASS, '7A', 'Klass', ORG, [MOVED], { modified: '2026-10-09T10:00:00Z' })];
+    // The membership is dated like `today` above (2026-10-10), not like the mock's default (the real day minus 60): an incremental read counts a
+    // member only on a membership open on `today`, and the default moved past 2026-10-10 on 2026-12-10.
+    provider.world.groups = [s1Group(CLASS, '7A', 'Klass', ORG, [MOVED], { startDate: '2026-08-01', modified: '2026-10-09T10:00:00Z' })];
     const roster = await fetchRoster(
       client,
       input({
