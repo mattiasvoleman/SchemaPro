@@ -3150,6 +3150,7 @@
     "trayEmpty": "No parked lessons.",
     "park": "Park",
     "putBack": "Put back",
+    "parkedAll": "{lesson} parked for every week, not only the period",
     "parked": "{lesson} parked",
     "putBackDone": "{lesson} back on the grid",
     "putBackCalendar": "{count, plural, one {# calendar lesson moved along} other {# calendar lessons moved along}}",

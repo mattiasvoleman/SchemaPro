@@ -24,6 +24,7 @@ import { LESSON_SELECT, lessonIsPlaced, MasterLessonsService, toResult, type Mas
 import { addDays, dayOf, parseDay } from './school-weeks';
 import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
 import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
+import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 
 /**
  * DELA EN LEKTION FRÅN EN VECKA, OCH SLÅ IHOP IGEN (E6-2, Veckor på brädet).
@@ -245,7 +246,7 @@ export class LessonSplitService {
         logs.push({ id: created.id, before: null, after: toResult(created) });
         const shortened = await tx.masterLesson.update({
           where: { id: lesson.id },
-          data: { endDate: asDate(result.before.endDate!) },
+          data: { endDate: asDate(result.before.endDate!), isGenerated: false },
           select: LESSON_SELECT,
         });
         beforeResult = toResult(shortened);
@@ -254,7 +255,7 @@ export class LessonSplitService {
         // Nothing before: the lesson is the middle, and only its end can change (a period that cuts it short).
         await tx.masterLesson.update({
           where: { id: lesson.id },
-          data: { startDate: result.middle.startDate ? asDate(result.middle.startDate) : null, endDate: result.middle.endDate ? asDate(result.middle.endDate) : null },
+          data: { startDate: result.middle.startDate ? asDate(result.middle.startDate) : null, endDate: result.middle.endDate ? asDate(result.middle.endDate) : null, isGenerated: false },
         });
       }
       let afterId: string | null = null;
@@ -299,7 +300,8 @@ export class LessonSplitService {
       this.announce(tx, lesson.schoolId, [lesson.id, middleId, ...(afterId ? [afterId] : [])]);
       // THE CHANGE (E6-3), written on the part that applies from `from`, as a PATCH of it in this transaction: judged, asked the school's question in Direkt, propagated and logged by the hand edit's own
       // write, after the rows have followed their dates. A refusal throws, and the whole cut is rolled back with it.
-      const changed = dto.change ? await this.lessons.updateIn(tx, middleId, dto.change, user) : undefined;
+      // A change from a week is a hand change that the next Generera must leave (g684 F3): the part is locked, and somebody's. The lock the change put on is said as a move's is.
+      const changed = dto.change ? await this.changePart(tx, middleId, dto.change, lesson.isLocked, user) : undefined;
       return {
         before: result.before !== null ? beforeResult : null,
         middle: changed ?? middleResult,
@@ -308,6 +310,16 @@ export class LessonSplitService {
         ...(changed ? { changed } : {}),
       };
     });
+  }
+
+  /**
+   * The change written on the part from the week, as a PATCH of it that locks it (E6-3, g684 F3): judged as a lock too (the class's break). The part is no longer
+   * Generera's, also when nothing stood before the week and the part is the lesson itself. `lockedByMove` when the lesson was not locked before.
+   */
+  async changePart(tx: PrismaClient, id: string, change: UpdateMasterLessonDto, wasLocked: boolean, user: AuthenticatedUser): Promise<UpdateMasterLessonResult> {
+    const written = await this.lessons.updateIn(tx, id, { ...change, isLocked: true }, user);
+    await tx.masterLesson.update({ where: { id }, data: { isGenerated: false }, select: { id: true } });
+    return wasLocked ? written : { ...written, lockedByMove: true as const };
   }
 
   // ---------------------------------------------------------------------
@@ -502,7 +514,8 @@ export class LessonSplitService {
         endTime: lesson.endTime,
         isLocked: lesson.isLocked,
         isParked: lesson.isParked,
-        isGenerated: lesson.isGenerated,
+        // Never Generera's: a cut writes windows, which the engine cannot plan, so a half it replaced would stand again for the whole year beside the one it kept.
+        isGenerated: false,
         fromPlacement: false,
         exemptFrom: lesson.exemptFrom,
         // The band to the lesson it is cut from (E6-2b), whatever the lesson was cut from itself: a publication follows it up to a lesson it has published.
