@@ -20,6 +20,7 @@
     { "key": "timetable.viewCombined", "where": "Vy", "owner": "page" },
     { "key": "timetable.viewResources", "where": "Vy", "owner": "page" },
     { "key": "timetable.viewOverview", "where": "Vy", "owner": "page" },
+    { "key": "timetable.viewList", "where": "Vy", "owner": "page" },
     { "key": "timetable.viewPerLabel", "where": "Filterraden", "owner": "page" },
     { "key": "timetable.viewByGroup", "where": "Per", "owner": "page" },
     { "key": "timetable.viewByTeacher", "where": "Per", "owner": "page" },
@@ -52,10 +53,17 @@
     { "key": "timetable.bulkLock", "where": "Raden för markerade", "owner": "selectionBar" },
     { "key": "timetable.bulkUnlock", "where": "Raden för markerade", "owner": "selectionBar" },
     { "key": "timetable.bulkDelete", "where": "Raden för markerade", "owner": "selectionBar" },
+    { "key": "timetable.bulkSameSubject", "where": "Raden för markerade", "owner": "selectionBar" },
     { "key": "timetable.bulkClear", "where": "Raden för markerade", "owner": "selectionBar" },
     { "key": "swaps.dropOffers.room", "where": "På en upptagen tid", "owner": "dropDialog" }
   ],
   "alsoOnThePage": [
+    {
+      "pattern": "^(Måndag|Tisdag|Onsdag|Torsdag|Fredag|Lördag|Söndag): markera alla lektioner$",
+      "what": "Dagens namn i brädets huvud, en knapp för varje dag med lektioner",
+      "manual": "Dagarnas namn i brädets huvud är för den som får ändra också knappar",
+      "count": 4
+    },
     {"pattern": "^<läsår> \\((aktivt|nästa, inte aktiverat)\\)$", "what": "Läsårsknapparna (sidhuvudet)", "manual": "Läsårsknapparna", "count": 2},
     {"pattern": "^Utkast: \\d+ ändring(ar)? ej publicerade$", "what": "Utkast-märket under sidhuvudet", "manual": "märket Utkast", "count": 1},
     {"pattern": "^Att lägga \\d+$", "what": "Att lägga med antalet som är kvar", "manual": "antalet som är kvar", "count": 1},

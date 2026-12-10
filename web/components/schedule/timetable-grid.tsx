@@ -165,6 +165,8 @@ interface TimetableGridProps {
   selectedIds?: ReadonlySet<string>;
   /** Shift+click toggles selection instead of opening the editor. */
   onToggleSelect?: (id: string) => void;
+  /** Marks the lessons given, or all that the view shows when none are: the day's name in the board's header and Ctrl+A on it (E5b). Absent: neither marks. */
+  onSelectMany?: (ids?: readonly string[], toggle?: boolean) => void;
   /** Click on an empty slot (create-lesson affordance). */
   onSlotClick?: (dayOfWeek: number, startMinutes: number) => void;
   /**
@@ -808,6 +810,7 @@ function TimetableGridInner({
   handleRef,
   selectedIds,
   onToggleSelect,
+  onSelectMany,
   onSlotClick,
   dayEndMinutes: drawnToMinutes,
   onBandMove,
@@ -1475,7 +1478,11 @@ function TimetableGridInner({
                     isToday ? "text-accent-foreground" : "text-muted-foreground",
                   )}
                 >
-                  {t(DAY_KEYS[i] as string)}
+                  {keys && onSelectMany ? (
+                    <keys.DayName day={i + 1} name={t(DAY_KEYS[i] as string)} lessons={lessons} selectedIds={selectedIds} onSelectMany={onSelectMany} />
+                  ) : (
+                    t(DAY_KEYS[i] as string)
+                  )}
                 </div>
                 {date ? (
                   <div
@@ -1673,6 +1680,7 @@ function TimetableGridInner({
         onLessonChange={onLessonChange}
         onInvalidDrop={onInvalidDrop}
         onLessonCommand={onLessonCommand}
+        onSelectMany={onSelectMany}
         setRoving={setRoving}
         setPicked={setPickedId}
         followFocus={(id) => {

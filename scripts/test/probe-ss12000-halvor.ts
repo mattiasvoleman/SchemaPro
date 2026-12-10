@@ -276,7 +276,8 @@ async function main(): Promise<void> {
   };
   /** The halves' weeks, set by the owner: today is the real day, and the year is in 2096. */
   const weeks = async (halves: Array<[string, string | null, string | null]>) => {
-    for (const [id, from, to] of halves) await owner.masterLesson.update({ where: { id }, data: { startDate: from ? day(from) : null, endDate: to ? day(to) : null } });
+    // In one transaction: after one half is changed and before the other the two stand in the same weeks, and the database judges the state at COMMIT (D1, 20270331090000).
+    await owner.$transaction(halves.map(([id, from, to]) => owner.masterLesson.update({ where: { id }, data: { startDate: from ? day(from) : null, endDate: to ? day(to) : null } })));
   };
   const given = async (suffix: string, mode: 'DIRECT' | 'DRAFT'): Promise<School> => {
     const s = await givenSchool(owner, suffix);

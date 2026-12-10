@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MASS_EDIT_ANSWER_CHANGED, MASS_EDIT_CAPS, MASS_EDIT_HAS_CLASHES, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_RING_SENTENCE, MASS_EDIT_TIMED_OUT } from "@/lib/mass-edit";
+import { MASS_DELETE_CAP, MASS_EDIT_ANSWER_CHANGED, MASS_EDIT_CAPS, MASS_EDIT_HAS_CLASHES, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_RING_SENTENCE, MASS_EDIT_TIMED_OUT } from "@/lib/mass-edit";
 
 /*
  * FLERA PÅ EN GÅNG (E5b): the web's mirror of the gateway's route, held to the source.
@@ -35,6 +35,11 @@ describe("lib/mass-edit.ts held to the gateway", () => {
     expect(MASS_EDIT_CAPS).toEqual(gateway);
     // The kinds are the ones the service classifies a patch as, and the sentence that says the cap names each.
     expect(Object.keys(gateway).sort()).toEqual(["park", "room", "shift", "teacher"]);
+  });
+
+  it("takes as many lessons for Ta bort as the gateway does: as many as Parkera", () => {
+    expect(DTO).toContain("export const MASS_DELETE_CAP = MASS_EDIT_CAPS.park;");
+    expect(MASS_DELETE_CAP).toBe(MASS_EDIT_CAPS.park);
   });
 
   it("takes as many units of a request that changes the lock alone as the gateway does, and counts a lesson with an exemption as two as it does", () => {

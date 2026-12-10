@@ -30,6 +30,9 @@ const DROP_ORDER: readonly StartDropReason[] = [
   "AMBIGUOUS",
   "NOT_STARTABLE",
   "MORE_THAN_ASKED",
+  "OTHER_LENGTH",
+  "TEACHER_CHANGED",
+  "BLOCK_OPEN",
 ];
 
 export interface StartFromCardProps {
@@ -93,6 +96,7 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
   }[] = [
     { key: "NONE", label: t("startNone"), body: t("startNoneBody") },
     { key: "CURRENT", label: t("startCurrent"), body: t("startCurrentBody") },
+    { key: "HOLD_REST", label: t("startHold"), body: t("startHoldBody") },
     {
       key: "PREVIOUS_YEAR",
       label: t("startPrevious"),
@@ -190,6 +194,24 @@ export function StartedFromNote({ startedFrom }: { startedFrom: StartedFrom }) {
         });
   const droppedTotal = DROP_ORDER.reduce((sum, reason) => sum + (startedFrom.dropped[reason] ?? 0), 0);
   const total = (startedFrom.held ?? 0) + (startedFrom.moved ?? 0) + (startedFrom.laid ?? 0);
+  // Håll resten with nothing to hold is a run from the start, and the line says so: the school that stands with an empty grundschema is told what happened, not refused.
+  // Not when the grundschema had lessons and every one was let go (offered): then there was something to hold, and the line says what was held and what was let go.
+  if (startedFrom.source === "HOLD_REST" && startedFrom.held === 0 && startedFrom.offered === 0) {
+    return (
+      <div className="max-w-prose space-y-1 text-sm" data-testid="generate-started-from">
+        <p className="font-medium">{t("startNoteHoldNone", { laid: startedFrom.laid ?? 0 })}</p>
+      </div>
+    );
+  }
+  // The same for a run that wrote nothing (a TIMEOUT, a refusal of the engine): with nothing to hold the engine was given the whole week, and the line says that and not that "0 lessons were
+  // given to the engine as a start", which is what a school with an empty grundschema would otherwise read after the very run this choice was built for.
+  if (startedFrom.source === "HOLD_REST" && startedFrom.held === null && startedFrom.offered === 0) {
+    return (
+      <div className="max-w-prose space-y-1 text-sm" data-testid="generate-started-from">
+        <p className="font-medium">{t("startNoteHoldNoneNoTimetable")}</p>
+      </div>
+    );
+  }
   return (
     <div className="max-w-prose space-y-1 text-sm" data-testid="generate-started-from">
       {/* An engine that could not start from the schedule did not: the line says what was asked for, not that the week started from it. */}
@@ -198,12 +220,17 @@ export function StartedFromNote({ startedFrom }: { startedFrom: StartedFrom }) {
         <p className="text-foreground">{t("startNoteOlder")}</p>
       ) : startedFrom.held === null || startedFrom.moved === null || startedFrom.laid === null ? (
         <p className="text-muted-foreground">{t("startNoteNoTimetable", { used: startedFrom.used })}</p>
+      ) : startedFrom.source === "HOLD_REST" ? (
+        // A held lesson is a fixed one: none moved, so the sentence says what was held and what was laid beside it.
+        <p>{t("startNoteHoldCounts", { held: startedFrom.held, laid: startedFrom.laid })}</p>
       ) : (
         <p>{t("startNoteCounts", { total, held: startedFrom.held, moved: startedFrom.moved, laid: startedFrom.laid })}</p>
       )}
       {reasons.length > 0 ? (
         <p className="text-muted-foreground">
-          {t("startNoteDropped", { count: droppedTotal, reasons: reasons.join("; ") })}
+          {/* A lesson Håll resten did not hold is not one that "could not be used as a start": it was let go, and the engine laid the post's lesson in its place. */}
+          {/* A run that wrote nothing (held is null: a TIMEOUT, a refusal of the engine) let nothing go: the lessons it would have let go all stand. */}
+          {t(startedFrom.source !== "HOLD_REST" ? "startNoteDropped" : startedFrom.held === null ? "startNoteHoldReleasedUnwritten" : "startNoteHoldReleased", { count: droppedTotal, reasons: reasons.join("; ") })}
         </p>
       ) : null}
     </div>

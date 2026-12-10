@@ -129,6 +129,10 @@ describe('PlacementWriteInService', () => {
       return { count: 3 };
     });
     tx['scheduleChangeLog']!['createMany']!.mockImplementation(async () => void order.push('log'));
+    tx['calendarLesson']!['count']!.mockImplementation(async () => {
+      order.push('count');
+      return 14;
+    });
     (enterGrundschemaWrite as jest.Mock).mockReset().mockImplementation(async () => {
       order.push('mode');
       return 'DIRECT';
@@ -247,11 +251,52 @@ describe('PlacementWriteInService', () => {
   it('writes nothing for a preview, and says what a write would do', async () => {
     existing = [existingOf()];
     const result = await service.preview(YEAR, user);
-    expect(result).toMatchObject({ preview: true, lessonsWritten: 1, lessonsReplaced: 1, calendarLessonsRemoved: 0, safetyVersionId: null });
-    expect(order).toEqual(['judge']);
+    expect(result).toMatchObject({ preview: true, lessonsWritten: 1, lessonsReplaced: 1, calendarLessonsRemoved: 14, safetyVersionId: null });
+    expect(order).toEqual(['judge', 'count']);
     expect(enterGrundschemaWrite).not.toHaveBeenCalled();
     expect(lockYearForRegeneration).not.toHaveBeenCalled();
     expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+  });
+
+  describe('the preview counts the dated lessons a write would take off the calendar', () => {
+    it('counts exactly what the write\'s sweep deletes: the same lessons, from the school\'s today', async () => {
+      existing = [existingOf()];
+      await service.preview(YEAR, user);
+      await service.write(YEAR, user);
+      const counted = tx['calendarLesson']!['count']!.mock.calls[0]![0] as { where: unknown };
+      const swept = tx['calendarLesson']!['deleteMany']!.mock.calls[0]![0] as { where: unknown };
+      expect(counted.where).toEqual(swept.where);
+      expect(counted.where).toMatchObject({ masterLessonId: { in: ['old-1'] }, status: 'SCHEDULED', date: { gte: new Date('2026-11-26T00:00:00.000Z') } });
+    });
+
+    it('is 0 in a draft, which sweeps nothing, and counts nothing there', async () => {
+      tx['$queryRaw']!.mockResolvedValue([{ mode: 'DRAFT' }]);
+      existing = [existingOf()];
+      await expect(service.preview(YEAR, user)).resolves.toMatchObject({ calendarLessonsRemoved: 0, lessonsReplaced: 1 });
+      expect(tx['calendarLesson']!['count']).not.toHaveBeenCalled();
+    });
+
+    it('counts the lessons it replaces and no lesson it keeps (a kept lesson has dated lessons too)', async () => {
+      rows = [rowOf(), rowOf({ id: 'row-2', dayOfWeek: 2 })];
+      verdicts = [{ index: 0, ok: true }, { index: 1, ok: true }];
+      existing = [existingOf(), existingOf({ id: 'kept-1', dayOfWeek: 2, roomId: ROOM })];
+      await expect(service.preview(YEAR, user)).resolves.toMatchObject({ lessonsReplaced: 1, lessonsWritten: 1, calendarLessonsRemoved: 14 });
+      expect(tx['calendarLesson']!['count']).toHaveBeenCalledWith({ where: expect.objectContaining({ masterLessonId: { in: ['old-1'] } }) });
+    });
+
+    it('reads the mode and the day of the caller\'s own school, as the write does: the answer is the school\'s, not any other id\'s', async () => {
+      existing = [existingOf()];
+      await service.preview(YEAR, user);
+      expect((tx['$queryRaw']!.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([SCHOOL]);
+      expect(regenerationSweepDay).toHaveBeenCalledWith(tx, SCHOOL);
+    });
+
+    it('asks the database nothing when nothing would be replaced: not the mode, not the day, not a count', async () => {
+      await expect(service.preview(YEAR, user)).resolves.toMatchObject({ calendarLessonsRemoved: 0, lessonsReplaced: 0 });
+      expect(tx['$queryRaw']).not.toHaveBeenCalled();
+      expect(regenerationSweepDay).not.toHaveBeenCalled();
+      expect(tx['calendarLesson']!['count']).not.toHaveBeenCalled();
+    });
   });
 
   it('does not sweep the calendar in a draft, and tells a draft\'s change', async () => {

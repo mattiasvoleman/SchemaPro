@@ -53,6 +53,9 @@
  *          lektion till är en 400 (E5a, efter g551);
  *   (mg-an) samma Ångra två gånger skriver inget (ingen version, ingen loggrad, ingen lektion ändrad), en lektion en kollega tagit bort är en 404 med kod och id (g563 L-1, L-4);
  *   (mg-ak) en lektion som står på Parkering och ska läggas tillbaka där den krockar ställs inte undan igen av PARK, och dess ångra lyfter den inte av Parkering (g563);
+ *   (mg-del) Ta bort i mängd är en transaktion med en version och de publicerade lektionerna borta; Ångra lägger tillbaka dem ur versionen under sina egna id:n med alla fält (undantag, genererad, parkerad, band), eller inget (finns redan,
+ *          versionen inte den senaste, tiden tagen), och i Utkast får de sina publicerade lektioner tillbaka (g683 F2, g683b);
+ *   (mg-del-tak) en borttagning på sitt tak med ett publicerat år, och dess Ångra, ryms i satsbudgeten (g683 F2);
  *
  *   (mg-am) en begäran av varje slag (flytta, sal, lärare, parkera, lås) på sitt tak i en skola med fyra klasser, lunchregel, lektioner Generera lagt, vårdnadshavare att underrätta och ett år som ligger helt framför (alla 43 rader skrivs om): frågan, skrivningen och ångran ryms i satsbudgeten. Det är världen taken ska hålla i, och den där #558 behövs (g563);
  *
@@ -61,13 +64,16 @@
 import { BadRequestException } from '@nestjs/common';
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
+import { ahead, YEAR_AHEAD } from './year-ahead';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
+import { DraftService } from '../../src/publication/draft.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
+import { MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
+import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
 
 
@@ -92,6 +98,8 @@ async function statementsDuring(body: () => Promise<unknown>): Promise<number> {
 }
 
 const SLUG = 'probe-mangd';
+/** `plant`, in the läsår that lies ahead of the real day (year-ahead.ts): a batch change moves only the published rows that are ahead, and tells the class only then. Every date of this file is moved with it. */
+const plantAhead = (owner: Client, slug: string, world: World) => plant(owner, slug, { year: YEAR_AHEAD, ...world });
 const WORLD: World = {
   classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
   teachers: ['T1', 'T2', 'T3'],
@@ -148,8 +156,8 @@ const KORT: World = {
 const KORT3: World = { ...KORT, lessons: [...KORT.lessons, { key: 'S5', class: '9C', subject: 'Språk', teacher: 'T3', room: 'R3', day: 2, start: '09:00', minutes: 60 }] };
 
 /** A term split: the autumn block's card (7A:Sp1 and 8B:Fr1) and the spring block's (7A:Sp2 and 8B:Fr2), which takes the autumn's times, both Tuesday 08:00 in their own weeks. */
-const HOST = { startDate: '2026-08-15', endDate: '2026-12-20' };
-const VAR = { startDate: '2027-01-04', endDate: '2027-06-11' };
+const HOST = { startDate: ahead('2026-08-15'), endDate: ahead('2026-12-20') };
+const VAR = { startDate: ahead('2027-01-04'), endDate: ahead('2027-06-11') };
 const DELAD: World = {
   classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
   teachers: ['T1', 'T2'],
@@ -205,7 +213,7 @@ async function main() {
     }
   };
   try {
-    const a = await plant(owner, SLUG, WORLD);
+    const a = await plantAhead(owner, SLUG, WORLD);
     const q = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
     const count = async (table: string): Promise<number> => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1`, [a.school]))[0]!.n);
     const id = (key: string) => a.lessonId.get(key)!;
@@ -220,12 +228,21 @@ async function main() {
     const original = await state();
     /** The world as planted, written by the owner: the checks that follow start from it. */
     const putBack = async () => {
-      for (const key of ['A1', 'A2', 'A3', 'B1', 'B2', 'C1']) {
-        const was = original[key]!;
-        await owner.query(
-          `UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`,
-          [id(key), was.dayOfWeek, was.startTime, was.roomId, was.teacherId, was.isLocked, was.isParked],
-        );
+      // In one transaction: the rule of D1 (a teacher, a room and a class once at a time) is judged when it commits, and the lessons put back one at a time pass through places that clash
+      // (A1 back with T1 while B1 still has T1), which the write that undoes a swap does not.
+      await owner.query('BEGIN');
+      try {
+        for (const key of ['A1', 'A2', 'A3', 'B1', 'B2', 'C1']) {
+          const was = original[key]!;
+          await owner.query(
+            `UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`,
+            [id(key), was.dayOfWeek, was.startTime, was.roomId, was.teacherId, was.isLocked, was.isParked],
+          );
+        }
+        await owner.query('COMMIT');
+      } catch (error) {
+        await owner.query('ROLLBACK');
+        throw error;
       }
     };
     let lastChoices: string | undefined;
@@ -243,7 +260,7 @@ async function main() {
     };
     /** A world with a block: one post for each of `classes` (the teacher of its lessons), all in one block `Språkval`. */
     const plantBlock = async (world: World, classes: string[]) => {
-      const k = await plant(owner, `${SLUG}-kort`, world);
+      const k = await plantAhead(owner, `${SLUG}-kort`, world);
       const block = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Språkval', now()) RETURNING id`, [k.school, k.year])).rows[0]!.id;
       for (const cls of classes) {
         const teacher = world.lessons.find((lesson) => lesson.class === cls && lesson.subject === 'Språk')!.teacher;
@@ -306,7 +323,7 @@ async function main() {
     });
 
     await check('(mg-l) two lessons that swap times, one taking the other\'s room: no order settles a ring and the second pass does, from both orders of the list', async () => {
-      const r = await plant(owner, `${SLUG}-ring`, {
+      const r = await plantAhead(owner, `${SLUG}-ring`, {
         classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
         teachers: ['T1', 'T2'],
         rooms: ['R1', 'R2'],
@@ -377,7 +394,7 @@ async function main() {
     });
 
     await check('(mg-j) three lessons with published lessons are moved: the class is told once, after the writes, and a question tells nobody', async () => {
-      const g = await plant(owner, `${SLUG}-besked`, {
+      const g = await plantAhead(owner, `${SLUG}-besked`, {
         classes: [{ key: '7A', grade: 7 }],
         teachers: ['T1', 'T2', 'T3'],
         rooms: ['R1', 'R2', 'R3'],
@@ -387,7 +404,7 @@ async function main() {
         frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
         meals: [],
       });
-      await new CalendarService(api).publish({ academicYearId: g.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, g.caller);
+      await new CalendarService(api).publish({ academicYearId: g.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, g.caller);
       // L0 first, the worst order: each moves an hour on, into the place the next one leaves.
       const items = ['L0', 'L1', 'L2'].map((key, index) => ({ lessonId: g.lessonId.get(key)!, patch: { startTime: `${9 + index}:00`.padStart(5, '0'), endTime: `${10 + index}:00`.padStart(5, '0') } }));
       sent.length = 0;
@@ -539,8 +556,9 @@ async function main() {
       const r2 = a.roomId.get('R2')!;
       const done = await mass.edit({ items: [{ lessonId: a2, patch: { roomId: r3 } }, { lessonId: a3, patch: { roomId: r3 } }] } as never, a.caller);
       assert.equal(done.going, 2);
-      // A colleague gives A2 another room.
-      await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]);
+      // A colleague gives A2 another room: B2's, at the same hour, which a writer is not let do any more (the rule of D1, 20270331090000, refuses it at commit). The change is the premise of the
+      // check, a lesson changed since, and the undo that is asked refuses it before it writes: the rule is off for this one statement and on when the undo is asked.
+      await withoutTheBookingRule((statement) => owner.query(statement), () => owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [a2, r2]));
       const versions = await count('ScheduleVersions');
       assert.deepEqual(await refusal(mass.edit({ items: done.undo } as never, a.caller)), {
         status: 409,
@@ -627,7 +645,7 @@ async function main() {
     await check('(mg-z) a card whose lessons have published lessons: the calendar follows and the people are told once for the card, and not once for each lesson of it', async () => {
       const k = await plantBlock(KORT, ['7A', '8B']);
       const kid = (key: string) => k.lessonId.get(key)!;
-      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, k.caller);
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
       sent.length = 0;
       const card = ['S1', 'S2'].map((key) => ({ lessonId: kid(key), patch: { startTime: '09:00', endTime: '10:00' } }));
       const asked = await mass.edit({ items: card, dryRun: true } as never, k.caller);
@@ -691,7 +709,7 @@ async function main() {
     });
 
     await check('(mg-aa) both halves of a term split named together and sent to two days: each goes where it was sent and the card takes no named half along, and the undo puts both back (g545)', async () => {
-      const k = await plant(owner, `${SLUG}-delad`, DELAD);
+      const k = await plantAhead(owner, `${SLUG}-delad`, DELAD);
       const kid = (key: string) => k.lessonId.get(key)!;
       const block = async (name: string, posts: Array<[string, string]>) => {
         const id = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [k.school, k.year, name])).rows[0]!.id;
@@ -738,7 +756,7 @@ async function main() {
     });
 
     await check('(mg-g) three lessons in a row of rooms (each takes the next one\'s room, the last a free one) go whole from the worst order of the list, and the undo puts the rooms back', async () => {
-      const g = await plant(owner, `${SLUG}-rum`, RUM);
+      const g = await plantAhead(owner, `${SLUG}-rum`, RUM);
       const room = (key: string) => g.roomId.get(key)!;
       const roomsNow = async () => Object.fromEntries(await Promise.all(['A', 'B', 'C'].map(async (key) => [key, (await q<{ roomId: string }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [g.lessonId.get(key)!]))[0]!.roomId])));
       const was = await roomsNow();
@@ -779,7 +797,7 @@ async function main() {
     });
 
     await check('(mg-af) KEEP leaves what clashes where it stands: a lesson that waits for the place of one that stays clashes too, nothing is booked twice, and the same lessons without a clash go whole from the worst order (g553)', async () => {
-      const k = await plant(owner, `${SLUG}-kedja`, RUM);
+      const k = await plantAhead(owner, `${SLUG}-kedja`, RUM);
       const [ka, kb, kc] = ['A', 'B', 'C'].map((key) => k.lessonId.get(key)!) as [string, string, string];
       const [r2, r3, r4] = ['R2', 'R3', 'R4'].map((key) => k.roomId.get(key)!) as [string, string, string];
       const kt1 = k.teacherId.get('T1')!;
@@ -825,7 +843,7 @@ async function main() {
         frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
         meals: [],
       };
-      const w = await plant(owner, `${SLUG}-slump`, SLUMP);
+      const w = await plantAhead(owner, `${SLUG}-slump`, SLUMP);
       const keys = [...w.lessonId.keys()];
       const idOf = (key: string) => w.lessonId.get(key)!;
       const teachers = [...w.teacherId.values()];
@@ -842,7 +860,15 @@ async function main() {
           )
         ).rows.map((row) => row.what);
       const reset = async () => {
-        for (const row of baseline) await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`, [row.id, row.dayOfWeek, row.start, row.roomId, row.teacherId, row.isLocked, row.isParked]);
+        // In one transaction: the rule of D1 is judged at commit, and the lessons put back one at a time pass through places that clash.
+        await owner.query('BEGIN');
+        try {
+          for (const row of baseline) await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3::time, "endTime" = ($3::time + interval '1 hour')::time, "roomId" = $4, "teacherId" = $5, "isLocked" = $6, "isParked" = $7 WHERE id = $1`, [row.id, row.dayOfWeek, row.start, row.roomId, row.teacherId, row.isLocked, row.isParked]);
+          await owner.query('COMMIT');
+        } catch (error) {
+          await owner.query('ROLLBACK');
+          throw error;
+        }
       };
       const baseline = await table();
       // A seeded generator: the same worlds every run, so that a failure can be run again.
@@ -859,11 +885,15 @@ async function main() {
         const asked = question.lessons.filter((lesson) => lesson.status !== 'APPLIED').map((lesson) => lesson.lessonId);
         // A colleague changes one or two lessons (the room or the teacher, or the hour) between the question and the write.
         const changes = next() < 0.75 ? 1 + Math.floor(next() * 2) : 0;
-        for (let step = 0; step < changes; step += 1) {
-          const key = pick(keys);
-          if (next() < 0.5) await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [idOf(key), pick(roomIds)]);
-          else await owner.query(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [idOf(key), pick(teachers)]);
-        }
+        // The colleague's change is the premise: made past the judge, by the owner, with the rule of D1 (a teacher, a room and a class held once at a time, 20270331090000) off while it is
+        // made (it may double a room or a teacher, as data from before the rule may), and on again when the write under test is asked.
+        await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+          for (let step = 0; step < changes; step += 1) {
+            const key = pick(keys);
+            if (next() < 0.5) await owner.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [idOf(key), pick(roomIds)]);
+            else await owner.query(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [idOf(key), pick(teachers)]);
+          }
+        });
         const before = await table();
         const versionsBefore = await versions();
         const doublesBefore = await doubles();
@@ -963,7 +993,7 @@ async function main() {
       // One lesson to each class, day and hour (the class, its teacher and its room are the same number), so that nothing stands against anything but the frame.
       for (let i = 0; i < 42; i += 1) late.push({ key: `E${i}`, class: classes[Math.floor(i / 5) % 5]!, subject: 'Ma', teacher: `T${(Math.floor(i / 5) % 5) + 1}`, room: `R${(Math.floor(i / 5) % 5) + 1}`, day: (i % 5) + 1, start: `${String(15 + Math.floor(i / 25)).padStart(2, '0')}:30`, minutes: 50 });
       const base: World = { classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })), teachers: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6'], rooms: ['R1', 'R2', 'R3', 'R4', 'R5'], subjects: ['Ma'], lessons: wide, unavailable: [], frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }], meals: [] };
-      const w = await plant(owner, `${SLUG}-las`, base);
+      const w = await plantAhead(owner, `${SLUG}-las`, base);
       // Generera laid them and nobody has taken them over, and the school has a lunch rule whose window (11:00-14:00) the lessons of 11:00 and 12:00 stand in and leave the break after them: a lock is a lesson the engine counts from now on, and the class's break is asked of it (#557), which a lock did not cost before.
       await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true WHERE "schoolId" = $1`, [w.school]);
       await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '14:00', 30, now())`, [w.school]);
@@ -991,7 +1021,7 @@ async function main() {
       const moves = ids.slice(0, 21).map((lessonId) => ({ lessonId, patch: { roomId: null } }));
       assert.ok((await mass.edit({ items: moves } as never, w.caller).then(() => null, (error: unknown) => error)) instanceof BadRequestException);
       // A lesson with an exemption counts two: 12 of them are 24 of the 25 units, and the undo of their unlock (which says the exemption again, and asks the judge) fits the same statements.
-      const e = await plant(owner, `${SLUG}-las-sen`, { ...base, lessons: late });
+      const e = await plantAhead(owner, `${SLUG}-las-sen`, { ...base, lessons: late });
       await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE "schoolId" = $1`, [e.school]);
       const eids = [...e.lessonId.values()];
       let unlocked!: Awaited<ReturnType<typeof mass.edit>>;
@@ -1025,8 +1055,8 @@ async function main() {
         frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
         meals: [],
       };
-      const w = await plant(owner, `${SLUG}-publicerad`, world);
-      await new CalendarService(api).publish({ academicYearId: w.year, fromDate: '2026-08-17', toDate: '2027-06-11' } as never, w.caller);
+      const w = await plantAhead(owner, `${SLUG}-publicerad`, world);
+      await new CalendarService(api).publish({ academicYearId: w.year, fromDate: ahead('2026-08-17'), toDate: ahead('2027-06-11') } as never, w.caller);
       const published = Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "CalendarLessons" WHERE "schoolId" = $1`, [w.school])).rows[0]!.n);
       assert.equal(published / 25, 43, 'a published year: 43 calendar lessons for each lesson');
       const ids = [...w.lessonId.values()];
@@ -1055,7 +1085,7 @@ async function main() {
     });
 
     await check('(mg-ak) a lesson that stands on the tray and is asked to be put back where it clashes is not set aside again by PARK, and its undo does not lift it off the tray (g563)', async () => {
-      const k = await plant(owner, `${SLUG}-bricka`, WORLD);
+      const k = await plantAhead(owner, `${SLUG}-bricka`, WORLD);
       const kid = (key: string) => k.lessonId.get(key)!;
       // C1 stands on the tray (it remembers Wednesday 08:00); the request puts it back on Tuesday 08:00, where its class has B1: it clashes there. A3 goes to another room.
       await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('C1')]);
@@ -1072,8 +1102,153 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bricka`]);
     });
 
+    /** Every column of the school's lessons but the stamp of the last change, with their extra groups, by id: what an Ångra of a removal must give back (the day made to the millisecond). */
+    const wholeRows = async (school: string) =>
+      (
+        await owner.query<{ row: Record<string, unknown> }>(
+          `SELECT to_jsonb(m) - 'updatedAt' - 'createdAt' || jsonb_build_object('madeAt', date_trunc('milliseconds', m."createdAt"), 'groups', (SELECT coalesce(jsonb_agg(g."studentGroupId" ORDER BY g."studentGroupId"), '[]'::jsonb) FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m.id)) AS row
+             FROM "MasterLessons" m WHERE m."schoolId" = $1 ORDER BY m.id`,
+          [school],
+        )
+      ).rows.map((entry) => entry.row);
+
+    await check('(mg-del) Ta bort of many: one transaction, one version and the published lessons gone; the Ångra puts the lessons back from that version under their own ids with every column, or not at all; in Utkast the published lessons are theirs again (g683 F2, g683b F1-F3)', async () => {
+      const k = await plantAhead(owner, `${SLUG}-bort`, WORLD);
+      const kid = (key: string) => k.lessonId.get(key)!;
+      const count = async (table: string, where = '', params: unknown[] = []) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1 ${where}`, [k.school, ...params])).rows[0]!.n);
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      // What a lesson of its own could not say: made by Generera, set aside on the tray, an exemption on purpose, an extra class, and a half cut from one that is removed.
+      await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "fromPlacement" = true, "isLocked" = true WHERE id = $1`, [kid('B1')]);
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = $1`, [kid('B2')]);
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = true, "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [kid('A3')]);
+      await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [k.school, kid('C1'), k.classId.get('7A')]);
+      await owner.query(`UPDATE "MasterLessons" SET "splitOfId" = $2 WHERE id = $1`, [kid('A2'), kid('A1')]);
+      const ids = [kid('A1'), kid('A3'), kid('B1'), kid('B2'), kid('C1')];
+      const before = await wholeRows(k.school);
+      const [calendar, versions, deletions] = [await count('CalendarLessons'), await count('ScheduleVersions'), await count('ScheduleChangeLogs', `AND action = 'DELETE'`)];
+
+      const done = await mass.removeMany({ lessonIds: ids } as never, k.caller);
+      assert.equal(done.deleted, 5);
+      assert.ok(done.removedCalendarLessons > 0, 'the published lessons that had not begun went with their masters');
+      assert.equal(await count('MasterLessons'), before.length - 5);
+      assert.equal(await count('CalendarLessons'), calendar - done.removedCalendarLessons);
+      assert.equal(await count('ScheduleVersions'), versions + 1, 'one safety version for the whole removal');
+      assert.equal(await count('ScheduleChangeLogs', `AND action = 'DELETE'`), deletions + 5);
+
+      const back = await mass.createMany({ versionId: done.versionId, lessonIds: ids } as never, k.caller);
+      assert.deepEqual(back.lessonIds, ids, 'under their own ids');
+      assert.deepEqual(await wholeRows(k.school), before, 'every column as it was, the half its band again');
+      assert.equal(await count('CalendarLessons'), calendar - done.removedCalendarLessons, 'in Direkt the published lessons come back when the calendar is next published');
+      const again = await refusal(mass.createMany({ versionId: done.versionId, lessonIds: ids } as never, k.caller));
+      assert.deepEqual([again.status, again.code], [409, 'RESTORE_ALREADY_BACK']);
+
+      // Removed again: the older version is not the latest for them any more.
+      const pair = [kid('A1'), kid('B1')];
+      const second = await mass.removeMany({ lessonIds: pair } as never, k.caller);
+      const outdated = await refusal(mass.createMany({ versionId: done.versionId, lessonIds: pair } as never, k.caller));
+      assert.deepEqual([outdated.status, outdated.code], [409, 'RESTORE_VERSION_OUTDATED']);
+      // A lesson takes A1's place meanwhile: D1 refuses at COMMIT, and nothing is put back.
+      const a1 = before.find((row) => row['id'] === kid('A1'))!;
+      const taker = await masters.create({ academicYearId: k.year, subjectId: a1['subjectId'], studentGroupId: a1['studentGroupId'], teacherId: k.teacherId.get('T3'), roomId: k.roomId.get('R3'), dayOfWeek: a1['dayOfWeek'], startTime: '08:00', endTime: '09:00' } as never, k.caller);
+      const taken = await refusal(mass.createMany({ versionId: second.versionId, lessonIds: pair } as never, k.caller));
+      assert.deepEqual([taken.status, taken.code], [409, 'RESTORE_SLOT_TAKEN']);
+      assert.equal(await count('MasterLessons', 'AND id = ANY($2)', [pair]), 0, 'nothing of the refused request stands');
+      await masters.remove(taker.id, k.caller);
+      await mass.createMany({ versionId: second.versionId, lessonIds: pair } as never, k.caller);
+      assert.equal(await count('MasterLessons'), before.length);
+
+      // Only the lessons named come back: the version holds A2 too, and a lesson the school has changed since is not written over by it. A2 is a half of A1: it comes back with its band.
+      const halves = await mass.removeMany({ lessonIds: [kid('A1'), kid('A2')] } as never, k.caller);
+      await masters.update(kid('A3'), { roomId: k.roomId.get('R3') } as never, k.caller);
+      await mass.createMany({ versionId: halves.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(await count('MasterLessons', 'AND id = $2', [kid('A2')]), 0, 'A2 was not named');
+      assert.equal(await count('MasterLessons', 'AND id = $2 AND "roomId" = $3', [kid('A3'), k.roomId.get('R3')]), 1, 'A3 stands as the colleague left it');
+      await mass.createMany({ versionId: halves.versionId, lessonIds: [kid('A2')] } as never, k.caller);
+      assert.equal(await count('MasterLessons', 'AND id = $2 AND "splitOfId" = $3', [kid('A2'), kid('A1')]), 1, 'the half comes back with its band');
+      await masters.update(kid('A3'), { roomId: k.roomId.get('R1') } as never, k.caller);
+
+      // A version that is not the one the removal saved: a version saved before it does not name the lesson (B2 is in no band), and another school's version is not found at all.
+      const manual = await new ScheduleVersionsService(api, notifications as never).create(k.year, 'manuell', k.caller);
+      const removedB2 = await mass.removeMany({ lessonIds: [kid('B2')] } as never, k.caller);
+      const stray = await refusal(mass.createMany({ versionId: manual.id, lessonIds: [kid('B2')] } as never, k.caller));
+      assert.deepEqual([stray.status, stray.code], [409, 'RESTORE_VERSION_OUTDATED']);
+      const other = await plantAhead(owner, `${SLUG}-bort2`, WORLD);
+      const foreign = await refusal(mass.createMany({ versionId: removedB2.versionId, lessonIds: [kid('B2')] } as never, other.caller));
+      assert.equal(foreign.status, 404, 'another school does not see the version');
+      await mass.createMany({ versionId: removedB2.versionId, lessonIds: [kid('B2')] } as never, k.caller);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort2`]);
+      assert.equal(await count('MasterLessons'), before.length);
+
+      // A lesson a colleague has taken away: a 404 with a code and the id, and no version.
+      await masters.remove(kid('C1'), k.caller);
+      const kept = await count('ScheduleVersions');
+      const gone = await refusal(mass.removeMany({ lessonIds: [kid('C1'), kid('A1')] } as never, k.caller));
+      assert.deepEqual([gone.status, gone.code], [404, 'MASS_EDIT_LESSON_GONE']);
+      assert.equal(await count('ScheduleVersions'), kept);
+
+      // Direkt, a day a school has cancelled (g683c F1): the removal leaves the row without a lesson, the Ångra knits it to the lesson again, and the next publication lays
+      // no second lesson on that day.
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      const dayRows = async (calendarLessonId: string) =>
+        (await owner.query<{ id: string; masterLessonId: string | null; status: string }>(
+          `SELECT c.id, c."masterLessonId", c.status::text AS status FROM "CalendarLessons" c, "CalendarLessons" d
+            WHERE d.id = $1 AND c."schoolId" = d."schoolId" AND c.date = d.date AND c."startsAt" = d."startsAt" AND c."studentGroupId" = d."studentGroupId" ORDER BY c.id`,
+          [calendarLessonId],
+        )).rows;
+      const [cancelled] = (await owner.query<{ id: string }>(`SELECT id FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY date LIMIT 1`, [kid('A1')])).rows;
+      await owner.query(`UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = $1`, [cancelled!.id]);
+      const direct = await mass.removeMany({ lessonIds: [kid('A1')] } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.masterLessonId, row.status]), [[cancelled!.id, null, 'CANCELLED']], 'the cancelled row stays, without a lesson');
+      await mass.createMany({ versionId: direct.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.masterLessonId]), [[cancelled!.id, kid('A1')]], 'knit to its lesson again');
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      assert.deepEqual((await dayRows(cancelled!.id)).map((row) => [row.id, row.status]), [[cancelled!.id, 'CANCELLED']], 'one row on that day, the cancelled one: no second lesson beside it');
+
+      // Utkast: the published lessons stay and are recorded for the removed lessons, and the Ångra makes them theirs again.
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
+      const drafts = new DraftService(api, new CalendarService(api), new ScheduleVersionsService(api, notifications as never), realtime as never);
+      await drafts.switchMode('DRAFT', k.caller);
+      const rowsOf = async (lessonId: string) => count('CalendarLessons', 'AND "masterLessonId" = $2', [lessonId]);
+      const published = await rowsOf(kid('A1'));
+      assert.ok(published > 0, 'A1 has published lessons');
+      const draft = await mass.removeMany({ lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(draft.removedCalendarLessons, 0, 'in Utkast nothing leaves the calendar');
+      assert.equal(await rowsOf(kid('A1')), 0);
+      assert.ok((await count('PublicationPendingRemovals', 'AND "masterLessonId" = $2', [kid('A1')])) > 0);
+      await mass.createMany({ versionId: draft.versionId, lessonIds: [kid('A1')] } as never, k.caller);
+      assert.equal(await rowsOf(kid('A1')), published, 'its published lessons are its own again');
+      assert.equal(await count('PublicationPendingRemovals', 'AND "masterLessonId" = $2', [kid('A1')]), 0);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort`]);
+    });
+
+    await check('(mg-del-tak) a removal at its cap with a published year (43 rows for each lesson), and its Ångra, fit the statement budget (g683 F2)', async () => {
+      const classes = ['7A', '7B', '7C', '8A', '8B'];
+      const lessons: World['lessons'] = [];
+      for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, room: `R${c + 1}`, day, start: '08:00', minutes: 50 });
+      const w = await plantAhead(owner, `${SLUG}-bort-tak`, {
+        classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
+        teachers: classes.map((_, c) => `T${c + 1}`),
+        rooms: classes.map((_, c) => `R${c + 1}`),
+        subjects: ['Ma'],
+        lessons,
+        unavailable: [],
+        frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+        meals: [],
+      });
+      await new CalendarService(api).publish({ academicYearId: w.year, fromDate: ahead('2026-08-17'), toDate: ahead('2027-06-11') } as never, w.caller);
+      const ids = [...w.lessonId.values()].slice(0, MASS_DELETE_CAP);
+      let removed!: Awaited<ReturnType<typeof mass.removeMany>>;
+      const deleting = await statementsDuring(async () => { removed = await mass.removeMany({ lessonIds: ids } as never, w.caller); });
+      const making = await statementsDuring(async () => { assert.equal((await mass.createMany({ versionId: removed.versionId, lessonIds: ids } as never, w.caller)).lessonIds.length, MASS_DELETE_CAP); });
+      assert.equal(removed.removedCalendarLessons, MASS_DELETE_CAP * 43);
+      console.log(`      (mg-del-tak) statements at ${MASS_DELETE_CAP}, the removal / the Ångra: ${deleting}/${making}, budget ${MASS_EDIT_STATEMENT_BUDGET}`);
+      assert.ok(deleting <= MASS_EDIT_STATEMENT_BUDGET, `the removal sent ${deleting} statements`);
+      assert.ok(making <= MASS_EDIT_STATEMENT_BUDGET, `the Ångra sent ${making} statements`);
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-bort-tak`]);
+    });
+
     await check('(mg-an) the same Ångra sent a second time writes nothing: no version, no line of the log, and the lessons as they were; and a lesson a colleague has taken away is a 404 with a code and the id (g563 L-1, L-4)', async () => {
-      const k = await plant(owner, `${SLUG}-tva`, WORLD);
+      const k = await plantAhead(owner, `${SLUG}-tva`, WORLD);
       const kid = (key: string) => k.lessonId.get(key)!;
       const count = async (table: string) => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "${table}" WHERE "schoolId" = $1`, [k.school])).rows[0]!.n);
       const done = await mass.edit({ items: [{ lessonId: kid('A3'), patch: { roomId: k.roomId.get('R3')! } }, { lessonId: kid('B1'), patch: { isLocked: true } }] } as never, k.caller);
@@ -1102,7 +1277,7 @@ async function main() {
     await check('(mg-ab) a card whose undo cannot take the lock off (a colleague has set a lesson of the block aside) is refused whole, and nobody is told of its lessons: a move that was rolled back is no notice (g545)', async () => {
       const k = await plantBlock(KORT, ['7A', '8B']);
       const kid = (key: string) => k.lessonId.get(key)!;
-      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: '2026-12-01', toDate: '2027-01-31' } as never, k.caller);
+      await new CalendarService(api).publish({ academicYearId: k.year, fromDate: ahead('2026-12-01'), toDate: ahead('2027-01-31') } as never, k.caller);
       const done = await mass.edit({ items: [...['S1', 'S2'].map((key) => ({ lessonId: kid(key), patch: { startTime: '09:00', endTime: '10:00' } })), { lessonId: kid('X'), patch: { startTime: '11:00', endTime: '12:00' } }] } as never, k.caller);
       assert.equal(done.going, 3);
       // The card's lock was put on the whole block: S3 is a lesson of its other card, and a colleague sets it aside.
@@ -1140,7 +1315,7 @@ async function main() {
     });
 
     await check('(mg-ad) the undo of what PARK set aside, and of a request that set lessons aside itself, puts the whole row back: the lock too, which the hand edit sets by the move of a lesson lifted off the tray (g553; needs the restoresTheTray rule of #554)', async () => {
-      const g = await plant(owner, `${SLUG}-parkera`, {
+      const g = await plantAhead(owner, `${SLUG}-parkera`, {
         classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }],
         teachers: ['T1', 'T2', 'T3', 'T4'],
         rooms: ['R1', 'R2', 'R3', 'R4'],
@@ -1203,7 +1378,7 @@ async function main() {
       const spare = Array.from({ length: 40 }, (_, index) => index + 1);
       const lessons: World['lessons'] = [];
       for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (let hour = 8; hour < 12; hour += 1) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50 });
-      const heavy = await plant(owner, `${SLUG}-tung`, {
+      const heavy = await plantAhead(owner, `${SLUG}-tung`, {
         classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
         teachers: [...classes.map((_, c) => `T${c + 1}`), ...spare.map((i) => `Z${i}`)],
         rooms: spare.map((i) => `X${i}`),
@@ -1220,8 +1395,8 @@ async function main() {
       for (const [index, pupil] of [...heavy.pupilId.values()].entries()) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [heavy.school, guardians[Math.floor(index / 4) % guardians.length], pupil]);
       await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [heavy.school]);
       await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [heavy.school]);
-      await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2027-08-14', "endDate" = '2028-06-10' WHERE id = $1`, [heavy.year]);
-      await new CalendarService(api).publish({ academicYearId: heavy.year, fromDate: '2027-08-16', toDate: '2028-06-09' } as never, heavy.caller);
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2, "endDate" = $3 WHERE id = $1`, [heavy.year, ahead('2027-08-14'), ahead('2028-06-10')]);
+      await new CalendarService(api).publish({ academicYearId: heavy.year, fromDate: ahead('2027-08-16'), toDate: ahead('2028-06-09') } as never, heavy.caller);
       // The real notification service: the guardians a write finds and the notices it writes are statements, and the stub above leaves them out.
       const real = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
       const heavyMass = new MassEditService(api, new MasterLessonsService(api, realtime as never, real), new ScheduleVersionsService(api, real));
@@ -1272,11 +1447,11 @@ async function main() {
         const spare = Array.from({ length: 40 }, (_, index) => index + 1);
         const lessons: World['lessons'] = [];
         // The dated world: a lesson of the odd weekdays runs in the autumn, one of the even in the spring (the weeks between hold none), so that the läsår is cut in three and every lesson is a lock or a landing in one period.
-        const autumn = { startDate: '2027-08-16', endDate: '2027-12-19' };
-        const spring = { startDate: '2028-01-10', endDate: '2028-06-09' };
+        const autumn = { startDate: ahead('2027-08-16'), endDate: ahead('2027-12-19') };
+        const spring = { startDate: ahead('2028-01-10'), endDate: ahead('2028-06-09') };
         for (const [c, cls] of classes.entries()) for (let day = 1; day <= 5; day += 1) for (const hour of variant.hours) lessons.push({ key: `L${lessons.length}`, class: cls, subject: 'Ma', teacher: `T${c + 1}`, day, start: `${String(hour).padStart(2, '0')}:00`, minutes: 50, ...(variant.named ? { participants: [0, 1, 2, 3].map((n) => `${cls}:${n}`) } : {}), ...(variant.placed ? { room: `X${c + 1}` } : {}), ...(variant.dated ? (day % 2 === 1 ? autumn : spring) : {}) });
         const slug = `${SLUG}-ao-${variant.name}`;
-        const school = await plant(owner, slug, {
+        const school = await plantAhead(owner, slug, {
           classes: classes.map((key) => ({ key, grade: key.startsWith('7') ? 7 : 8 })),
           teachers: [...classes.map((_, c) => `T${c + 1}`), ...spare.map((i) => `Z${i}`)],
           rooms: spare.map((i) => `X${i}`),
@@ -1315,8 +1490,8 @@ async function main() {
           await owner.query(`UPDATE "MasterLessons" SET "fromPlacement" = true WHERE "schoolId" = $1`, [school.school]);
         }
         await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [school.school]);
-        await owner.query(`UPDATE "AcademicYears" SET "startDate" = '2027-08-14', "endDate" = '2028-06-10' WHERE id = $1`, [school.year]);
-        await new CalendarService(api).publish({ academicYearId: school.year, fromDate: '2027-08-16', toDate: '2028-06-09' } as never, school.caller);
+        await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2, "endDate" = $3 WHERE id = $1`, [school.year, ahead('2027-08-14'), ahead('2028-06-10')]);
+        await new CalendarService(api).publish({ academicYearId: school.year, fromDate: ahead('2027-08-16'), toDate: ahead('2028-06-09') } as never, school.caller);
         const real = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);
         const heavyMass = new MassEditService(api, new MasterLessonsService(api, realtime as never, real), new ScheduleVersionsService(api, real));
         const per = variant.hours.length * 5;

@@ -27,6 +27,7 @@ import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { HuvudmanGuard } from './auth/huvudman.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { LessonExclusionInterceptor } from './calendar/lesson-exclusion';
 import { WindowedThrottlerStorage } from './common/windowed-throttler-storage';
 import { OptimizationModule } from './optimization/optimization.module';
 import { AttendanceModule } from './attendance/attendance.module';
@@ -233,6 +234,12 @@ import type { ThrottleConfig } from './config/configuration';
     {
       provide: APP_INTERCEPTOR,
       useClass: ClassSerializerInterceptor,
+    },
+    // D1: the database's refusal of a double booking (ML409, at the end of whichever write was running) is told as the hand edit tells a clash, with the other
+    // lesson named, on every route (src/calendar/lesson-exclusion.ts).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: LessonExclusionInterceptor,
     },
   ],
 })

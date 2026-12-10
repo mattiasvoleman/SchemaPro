@@ -426,10 +426,13 @@ export default function TimetablePage() {
   // view comes back when it is taken in or thrown away (their choice is not touched).
   const proposalShown = useProposalShown();
   const wanted: ViewKind = chosenView ?? defaultView(counted?.key === weekKey ? counted.lanes : widestLanes, screen);
-  const shownView: ViewKind = proposalShown && wanted === "overview" ? "board" : wanted;
+  const shownView: ViewKind = proposalShown && (wanted === "overview" || wanted === "list") ? "board" : wanted;
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
+  // The list of lessons (E5b), as the overview: its own module, fetched when it is chosen.
+  const [listFailed, setListFailed] = useState(false);
+  const listModule = useLazyModule(() => import("@/components/schedule/lesson-list"), () => setListFailed(true), shownView === "list");
   // What stands where a piece that is fetched when it is first wanted has not come yet, or did not come.
   const waiting = (failed: boolean, failedText: string, loadingText: string) =>
     failed ? (
@@ -854,11 +857,32 @@ export default function TimetablePage() {
     });
   }, []);
 
+  /** The lessons a card stands for: its own, or a block's. A lesson marked in the list is its card's when the whole block is asked for. */
+  const lessonsOf = (id: string, whole = false) => blockKit?.lessonIdsOf(whole ? (blockKit.cardIdOf(id) ?? id) : id, whole) ?? [id];
+
   /** The selected lessons, a card's by its lessons, each once; `whole`: a card's whole block. */
   const selectedLessons = (whole = false) =>
-    [...new Set([...selectedIds].flatMap((id) => blockKit?.lessonIdsOf(id, whole) ?? [id]))]
+    [...new Set([...selectedIds].flatMap((id) => lessonsOf(id, whole)))]
       .map((id) => lessonById.get(id))
       .filter((lesson): lesson is MasterLesson => Boolean(lesson));
+
+  /** Every card the view shows. */
+  const viewIds = () => (resourceBoards?.flatMap((board) => board.lessons) ?? gridLessons).map((card) => card.id);
+
+  /** Marks the cards given (all the view shows, when none are), or unmarks them when `toggle` and every one of them is marked (E5b). */
+  const markMany = (ids: readonly string[] = viewIds(), toggle?: boolean) =>
+    setSelectedIds((marked) => {
+      const off = toggle && ids.every((id) => marked.has(id));
+      const next = new Set(marked);
+      for (const id of ids) if (off) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const markSameSubject = () => {
+    const wanted = new Set(selectedLessons().map((lesson) => lesson.subjectId));
+    markMany(viewIds().filter((id) => lessonsOf(id).some((member) => wanted.has(lessonById.get(member)?.subjectId ?? ""))));
+  };
 
   // -------------------------------------------------------------------
   // Versions
@@ -1360,9 +1384,10 @@ export default function TimetablePage() {
             <SelectItem value="board">{t("viewCombined")}</SelectItem>
             <SelectItem value="resources">{t("viewResources")}</SelectItem>
             <SelectItem value="overview">{t("viewOverview")}</SelectItem>
+            <SelectItem value="list">{t("viewList")}</SelectItem>
           </SelectContent>
         </Select>
-        {shownView === "board" ? null : (
+        {shownView === "board" || shownView === "list" ? null : (
           <Select
             value={per}
             onValueChange={(value) => {
@@ -1580,14 +1605,13 @@ export default function TimetablePage() {
             <SelectionBar
               shown={selectedIds.size > 0}
               selectedLessons={selectedLessons}
-              deleteLesson={deleteLesson}
-              createLesson={createLesson}
               history={history}
               showError={showError}
               guard={directReach.ask}
               lessonName={lessonName}
               lastDay={(lessons ?? []).some((lesson) => lesson.dayOfWeek > 5) ? 7 : 5}
               onClear={() => setSelectedIds(new Set())}
+              onSameSubject={shownView === "list" ? undefined : markSameSubject}
               // Handed in rather than imported there: every admin page with a
               // delete button shares this icon, and taking it out of this
               // route's first load re-sliced their chunks (/admin/people
@@ -1689,6 +1713,24 @@ export default function TimetablePage() {
         ) : (
           waiting(overviewFailed, t("overviewFailed"), t("overviewLoading"))
         )
+      ) : shownView === "list" ? (
+        listModule ? (
+          <listModule.LessonList
+            lessons={filtered}
+            groupLabel={groupLabel}
+            subjects={subjectById}
+            names={overviewNames}
+            conflicts={conflictMap}
+            exempt={exemptionMap}
+            inBlock={(id) => Boolean(blockKit?.cardIdOf(id))}
+            selectedIds={selectedIds}
+            onSelectMany={markMany}
+            onClear={() => setSelectedIds(new Set())}
+            onOpen={readOnly ? undefined : openEditor}
+          />
+        ) : (
+          waiting(listFailed, t("listFailed"), t("listLoading"))
+        )
       ) : resourceBoards ? (
         <div className="space-y-6">
           {resourceBoards.map((board) => (
@@ -1711,6 +1753,7 @@ export default function TimetablePage() {
                 onDropOutside={handleDropOutside}
                 selectedIds={selectedIds}
                 onToggleSelect={toggleSelect}
+                onSelectMany={markMany}
                 onSlotClick={
                   lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate
                 }
@@ -1736,6 +1779,7 @@ export default function TimetablePage() {
           onDropOutside={handleDropOutside}
           selectedIds={selectedIds}
           onToggleSelect={toggleSelect}
+          onSelectMany={markMany}
           onSlotClick={lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate}
           behind={boardBehind}
           bands={lunchBands}

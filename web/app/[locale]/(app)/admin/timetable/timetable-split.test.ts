@@ -111,6 +111,8 @@ describe("the timetable page's split", () => {
     // The overview of the whole school (E8): all of it is one module, fetched when it is shown (components/schedule/overview/overview.modules.test.ts walks the rest, and says that
     // nothing but this module reaches its model).
     "@/components/schedule/overview/overview",
+    // The list of lessons (E5b, resten): one module, fetched when the view Lista is chosen.
+    "@/components/schedule/lesson-list",
     // The view beside the board (E8): one module, fetched the first time a lesson is shown beside the board (components/schedule/beside/beside.modules.test.ts).
     "@/components/schedule/beside/beside",
     // The colour key (E8 PR 3): one module, fetched when the cards are first coloured by a teacher or a room.

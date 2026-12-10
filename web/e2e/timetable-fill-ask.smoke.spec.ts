@@ -61,7 +61,7 @@ test("Fråga motorn: a question the gateway refuses because the kept lessons wou
   await dialog(page).getByRole("combobox").selectOption({ label: "8A (1 kvar)" });
   await dialog(page).getByRole("button", { name: "Fråga motorn", exact: true }).click();
 
-  await expect(dialog(page).getByRole("alert")).toContainText("Hålls de 2 lektionerna som står fast som lås i frågan får klass 8A ingen lunchrast (Måndag: Matematik 8A 12:00–12:30; Svenska 8A 12:30–13:00). Generera med Håll resten i stället, eller flytta en av dem.");
+  await expect(dialog(page).getByRole("alert")).toContainText("Hålls de 2 lektionerna som står fast som lås i frågan får klass 8A ingen lunchrast (Måndag: Matematik 8A 12:00–12:30; Svenska 8A 12:30–13:00). Generera med Årets grundschema som det är i stället, eller flytta en av dem.");
   await expect(page.locator("[data-fill-box]")).toHaveCount(0);
   expect(asked[0]).toMatchObject({ scope: "CLASS" });
   expect(misses, MISSES).toEqual([]);

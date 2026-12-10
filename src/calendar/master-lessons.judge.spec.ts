@@ -184,12 +184,17 @@ describe('MasterLessonsService, domaren med ord', () => {
       await expect(refusalOf(moveTo('12:10', '13:10'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER' } });
     });
 
-    it('lets it stand five minutes away, and lets everything stand where the school writes no minutes', async () => {
+    it('lets it stand five minutes away', async () => {
       frames(5);
       dayLessons = [theOther({ teacherId: TEACHER })];
       await expect(moveTo('14:15', '15:15')).resolves.toBeDefined();
       await expect(moveTo('12:05', '13:05')).resolves.toBeDefined();
+    });
+
+    // A test of its own: the ramtider are read once for a transaction, and this fake transaction is one for the whole test.
+    it('lets everything stand where the school writes no minutes', async () => {
       frames(0);
+      dayLessons = [theOther({ teacherId: TEACHER })];
       await expect(moveTo('14:10', '15:10')).resolves.toBeDefined();
     });
 

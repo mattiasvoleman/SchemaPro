@@ -5835,7 +5835,9 @@ async function runChecks(
           // writer that holds several lessons in id order (lockLessons) queues behind the change and does not cross it. One statement, whatever the number of rows ((pb)
           // pins that), and none for a PATCH that writes or takes no row of the calendar. Counted at pg, the statement right before the UPDATE of the rows is the whole difference:
           // the lists of these three paths on the tree before the hold and on this one differ by that one line.
-          'PATCH a new teacher': 42,
+          // +1 on this one since växlingstiden (F1, changeover.ts): the new teacher's lesson stands within an hour of another, so the clash rule asks the school's ramtider whether a margin
+          // holds between them (one SELECT, once for the transaction). A school whose ramtider write none stops there. The drags read the same rows for the board and send no more.
+          'PATCH a new teacher': 43,
           // +1 each since Ämnesfördelning: a drag to another weekday asks the
           // lesson's timplanspost for its distribution rule (one indexed
           // SELECT), and stops there when the post has none, as here. A
@@ -9463,6 +9465,8 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
       );
       // What Generera does to a lesson it lays again: a new row with the same content, the old one deleted (its published rows are recorded by the trigger).
       const old = (await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1`)).map((row) => row.id);
+      // In ONE transaction: for a moment each lesson stands beside its own twin, and the database judges the state at COMMIT (D1, 20270331090000).
+      await owner.query('BEGIN');
       await owner.query(
         `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "roomId", "dayOfWeek", "startTime", "endTime",
                                      recurrence, "startDate", "endDate", "isLocked", "isParked", "isGenerated", "fromPlacement", "exemptFrom", "updatedAt")
@@ -9472,6 +9476,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
         [old],
       );
       await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1)`, [old]);
+      await owner.query('COMMIT');
       const pending = (await rows(`SELECT count(*)::int AS n FROM "PublicationPendingRemovals" WHERE "schoolId" = $1`))[0].n;
       assert.ok(pending > 30, `${pending} recorded`);
       const outcome = await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);

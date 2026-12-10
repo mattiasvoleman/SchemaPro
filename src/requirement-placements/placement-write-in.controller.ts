@@ -20,7 +20,7 @@ import { PlacementWriteInService } from './placement-write-in.service';
 export class PlacementWriteInController {
   constructor(private readonly writeIn: PlacementWriteInService) {}
 
-  /** What a write would do now: how many lessons, how many replaced, and every förläggning that would be left, with its reason. Writes nothing. */
+  /** What a write would do now: how many lessons, how many replaced, how many dated lessons it would take off the calendar (Direkt, when something is replaced), and every förläggning that would be left, with its reason. Writes nothing. */
   @Get()
   preview(@Query('academicYearId', new ParseUUIDPipe({ version: '4' })) academicYearId: string, @CurrentUser() user: AuthenticatedUser) {
     return this.writeIn.preview(academicYearId, user);

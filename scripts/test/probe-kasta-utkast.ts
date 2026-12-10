@@ -170,23 +170,32 @@ async function main(): Promise<void> {
     // 18 to 30 weekly lessons of every kind, and their calendar rows for six weeks (the rows of a published year, recorded when a lesson goes in Utkast).
     const built = rng(SEED);
     const lessonCount = built.int(18, 30);
+    // A teacher, a room and a class are held once at a time (the trigger of 20270331090000, D1): a lesson takes only what is free at its hour, and goes without the rest.
+    const held = new Set<string>();
     for (let index = 0; index < lessonCount; index += 1) {
       const dayOfWeek = built.int(1, 5);
       const hour = built.int(8, 15);
       const masterId = randomUUID();
       const exemptFrom = built.chance(0.12) ? built.pick([['LUNCH'], ['FRAME'], ['FRAME', 'LUNCH']]) : [];
       const recurrence = built.chance(0.8) ? ('ALL_WEEKS' as const) : built.pick(['ODD_WEEKS', 'EVEN_WEEKS'] as const);
-      const teacherId = built.chance(0.9) ? built.pick(teachers) : null;
-      const roomId = built.chance(0.8) ? built.pick(rooms) : null;
+      const free = (kind: string, id: string | null): string | null => (id !== null && !held.has(`${kind}:${id}:${dayOfWeek}:${hour}`) ? id : null);
+      const teacherId = free('T', built.chance(0.9) ? built.pick(teachers) : null);
+      const roomId = free('R', built.chance(0.8) ? built.pick(rooms) : null);
+      const subjectId = built.pick(subjects);
+      const studentGroupId = built.pick(groups.slice(0, 3));
+      const coTeacherId = free('T', built.chance(0.15) ? built.pick(teachers) : null);
+      if (free('G', studentGroupId) === null) continue;
+      const extraGroup = built.chance(0.25) && free('G', groups[3]!) !== null;
+      for (const [kind, id] of [['T', teacherId], ['T', coTeacherId], ['R', roomId], ['G', studentGroupId], ['G', extraGroup ? groups[3]! : null]] as const) if (id !== null) held.add(`${kind}:${id}:${dayOfWeek}:${hour}`);
       await owner.masterLesson.create({
         data: {
-          id: masterId, schoolId: S, academicYearId: Y, subjectId: built.pick(subjects), studentGroupId: built.pick(groups.slice(0, 3)), teacherId, roomId,
-          coTeacherId: built.chance(0.15) ? built.pick(teachers) : null, dayOfWeek, startTime: clock(hour), endTime: clock(hour + 1), recurrence,
+          id: masterId, schoolId: S, academicYearId: Y, subjectId, studentGroupId, teacherId, roomId,
+          coTeacherId, dayOfWeek, startTime: clock(hour), endTime: clock(hour + 1), recurrence,
           startDate: built.chance(0.1) ? new Date('2096-09-03') : null, endDate: built.chance(0.1) ? new Date('2097-03-01') : null,
           isLocked: built.chance(0.1), isGenerated: built.chance(0.5), isParked: built.chance(0.06), fromPlacement: built.chance(0.05), exemptFrom: exemptFrom as never,
         },
       });
-      if (built.chance(0.25)) await owner.masterLessonGroup.create({ data: { schoolId: S, masterLessonId: masterId, studentGroupId: groups[3]! } });
+      if (extraGroup) await owner.masterLessonGroup.create({ data: { schoolId: S, masterLessonId: masterId, studentGroupId: groups[3]! } });
       if (built.chance(0.15)) await owner.masterLessonStudent.createMany({ data: pupils.slice(0, built.int(1, 3)).map((studentId) => ({ schoolId: S, masterLessonId: masterId, studentId })) });
       for (let week = 0; week < 6; week += 1) {
         const date = addDays('2096-08-13', 7 * week + (dayOfWeek - 1));

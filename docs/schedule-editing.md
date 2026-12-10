@@ -478,6 +478,12 @@ till grundschemat som de lektioner Generera hade skrivit ur dem, och frågar int
 skriva något (varje administratör får läsa det, skrivningen är schemaläggarens som en handredigering). Svaret har `lessonsWritten`, `lessonsReplaced`, `postsWritten`,
 `calendarLessonsRemoved`, `safetyVersionId` och `notWritten`.
 
+**Dörren i webben** (spår E:s rest, PR 2): knappen *Skriv in förläggningarna* överst på Förlägg i veckan, bredvid *Kontrollera veckan* (`web/components/placements/write-in-dialog.tsx`, hämtad lazy med
+sin modul `web/lib/placement-write-in.ts` första gången någon trycker: sidan har inga byte över). Dialogen läser förhandsvisningen (GET, ingenting skrivs) när den öppnas och aldrig sparad, säger den i
+hela meningar (antal lektioner och poster, ersatta, och i Direkt hur många daterade lektioner som tas bort ur kalendern) och namnger varje lämnad förläggning med sitt skäl (domen i brädets ord,
+`BOARD_ROOM_NOT_ALLOWED` med sina fyra skäl, ingen sal, block). Talet om kalendern räknar gatewayen med samma villkor som skrivningens sopning (`calendarSweepWhere`), en räknande sats, bara när något ersätts i Direkt; efter skrivningen säger dialogen hur många som togs, och att de nya läggs dit vid nästa publicering. Skrivningen (POST) går genom Direkt-frågan (`useDirectReachAsk`, som ställs när skolan har en publicerad period och inte har svarat, också när inget tas bort), svarar `SCHEDULE_BUSY` och `DIRECT_REACH_UNANSWERED` med egna meningar
+(ingenting ändrades), säger vid uteblivet svar eller 5xx att det inte är säkert vad som skrevs och läser om, och sidan läser om efteråt. Skrivningen stannar inte en Generera som körs (körningens spara nekas då med `GENERATE_STALE`); dialogen säger det om en körning pågår. Handboken 4.2 beskriver knappen, och `web/lib/manual-write-in.test.ts` håller dess skäl mot dialogens.
+
 - **Vad som skrivs.** En förläggning som veckan håller (samma dom som brädet och Generera ger, `RequirementPlacementsService.judgedYear`, mot de lektioner Generera behåller och mot varandra) och som
   anger en sal. Lektionen är postens vid radens dag, klockslag, sal och veckor, **låst, Genereras egen och märkt från en förläggning** (`placedLessonWritesOf`, den enda platsen utanför hämtningen som gör en
   förläggning till en lektion), så nästa Generera skriver om den ur raderna som de då står och en handredigering kan inte flytta den (`LESSON_IS_PLACED`).
@@ -804,11 +810,10 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   moved, locked and logged as any hand move is, after a safety version, and the undo is the move reversed. Not for a brick only.
 - **Two applies at once (g514 L-6).** Two requests that are each valid alone (two lessons of one class moved to one place at once) are not
   serialised by the shared year lock, as two hand edits are not (measured on real Postgres, two applies and two PATCHes started together each double-booked
-  the class and the teacher every time). Not changed here: the window is the part of one transaction between the clash read and the COMMIT, tens of
-  milliseconds and not a few (about 15 ms for a school of 24 lessons, 40 ms for 600, 80 ms for 600 with a `lay`, the year's safety version and the tray's
-  read being in it) and the same as a hand edit's, the year's exclusive lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`, and the
-  rule that would close it for every writer is an exclusion rule on the master timetable's rows, which does not exist yet (`a_room_is_booked_once` is the rule
-  of `RoomBookings` and says so itself: two admins can still double-book a room or a teacher in the MASTER timetable); it is a phase of its own.
+  the class and the teacher every time). The window is the part of one transaction between the clash read and the COMMIT, tens of milliseconds, and the year's exclusive
+  lock (as Ta in takes it, g517 H-1) would make every hand edit wait for or refuse a swap with `SCHEDULE_BUSY`. **Closed in the database since D1 (20270331090000):**
+  the trigger `MasterLessons_a_lesson_is_booked_once` asks the same question of the rows when the transaction is confirmed and refuses the one that comes second, whichever
+  road wrote it ("Dubbelbokning stängs i databasen" below).
 - **Two applies that put lessons in the same room (g524 L-2, g526 L-1).** Not the same as the above: the room Gör plats gives is "the best free one", so two
   schemaläggare who ask the same question at the same time are given the SAME room for two different lessons, each apply finds it free when it reads, and
   both commit (measured on real Postgres: two lessons in one room, every round that raced). `apply` therefore takes one advisory lock for each room it puts a
@@ -938,6 +943,22 @@ patch has the fields a selection is changed in together and an undo can put back
   15 s. The page's undo list is cleared by Flytta only. The kinds that are judged hold what a request of the kind takes (`MASS_EDIT_CAPS`, one number for each of the four kinds, counted at 20 ms: see the cap above), the bar says which button is off and for how many, and the dialog says the number
   that holds for the kind chosen (`web/lib/mass-edit.contract.test.ts` holds the caps, the units, the codes, the choices and the patch's fields to the gateway's files).
 
+### Ta bort i mängd (g683 F2)
+
+*Ta bort* i markeringsfältet frågar först ("Ta bort N lektioner?") och går sedan genom `POST /api/v1/master-lessons/bulk/delete` `{ lessonIds }`: en transaktion, årets exklusiva lås, en version ("Före borttagning") och varje lektion borttagen med `MasterLessonsService.remove` (publicerade lektioner som inte börjat tas med i Direkt, halvor som klippts ur den byter band, ändringsloggen skrivs). Frågan i Direkt kommer vid den första lektion som når familjer, och då skrivs ingenting. Högst lika många som *Parkera* (`MASS_DELETE_CAP`, 14), och tiden är mängdändringens (15 s, annars 409 `MASS_EDIT_TIMED_OUT`). **Ångra** går genom `POST /api/v1/master-lessons/bulk/restore` `{ versionId, lessonIds }` (g683b): lektionerna läggs tillbaka ur versionen "Före borttagning" (som nämner de borttagna vid deras id och märker dem `removed`, så att bara den versionen duger, g683c F4) under sina egna id:n och med alla fält utom ändrad-tiden (skapad-tiden på millisekunden) (undantag, parkerad, genererad, förläggning, band, extra klasser, elever), med samma skrivning som *Kasta utkast* (`putLessonsBack`) och samma regler som en återställning, inte en ny lektions: ingen domare, men D1:s regel gäller. Inga lektionsfält skickas, så det finns ingen väg förbi domaren. Nekas helt (409, ingenting skrivs): `RESTORE_ALREADY_BACK`, `RESTORE_VERSION_OUTDATED` (något har hänt en av dem sedan versionen utöver borttagningen), `RESTORE_SLOT_TAKEN` (D1) och `RESTORE_REFERENCE_GONE` (en sal, lärare eller klass är borttagen sedan versionen). I Utkast blir de publicerade lektionerna deras igen; i Direkt kommer de borttagna tillbaka först när perioden publiceras igen, och sidan säger det efter Ångra, men de rader borttagningen lämnade utan lektion (inställda, redan började, med närvaro) knyts tillbaka till lektionen (versionens `removed.rows`), så att nästa publicering inte lägger en andra rad samma dag (g683c F1). En version som har tagits bort sedan dess är `404 RESTORE_VERSION_GONE`. Domaren frågas inte, så en lärare eller sal som en annan skola lånat under tiden, och en klasslärares utkast som pekade på lektionen, ses inte (g683c F8).
+
+## Markera många, och lektionslistan (E5b, resten)
+
+Det som återstod av E5b: fler sätt att markera, och en lista för den som inte arbetar i brädet. Markeringen är densamma som förut (`selectedIds` på sidan, markeringsfältet nedanför verktygsraden), och inget nytt skrivs till servern: allt går genom de rutter fältet redan använder.
+
+- **Alla i dagen:** dagens rubrik på brädet är en knapp för den som får skriva. Den markerar dagens lektioner i just det brädet; är alla redan markerade avmarkeras de.
+- **Alla i vyn:** Ctrl+A (Cmd+A på Mac) med fokus i brädet. Utanför brädet gör tangenterna vad webbläsaren gör.
+- **Alla i samma ämne:** en knapp i markeringsfältet lägger till vyns övriga lektioner i de markerade lektionernas ämnen.
+- **Alla brickor:** brickorna i *Att lägga* kan markeras, en och en, alla på en gång eller med Ctrl+A i panelen, och *Lägg det som går* frågar då om just dem (`scope: BRICKS`, högst 80, som gatewayen tar).
+- **Lektionslistan** är en fjärde vy bredvid brädet, *Per resurs* och *Hela skolan*: vyns lektioner, en rad var, med filter på dag, ämne, veckor och tillstånd (låst, fri, utan sal, krock) ovanpå sidans filter på klass, lärare och sal. Raderna markeras med kryssrutor, *Markera alla i listan* tar dem filtren visar, och pilarna går mellan raderna. Listan är en tabell, så en skärmläsare går i den med sina egna tabellkommandon.
+
+Ändras ett filter i listan släpps markeringen, som när sidans filter ändras: det som är markerat ska vara det som syns.
+
 ## Dela en lektion från en vecka, och slå ihop igen (E6-2)
 
 Att ändra en lektion "från vecka N" är att dela dess fönster (`recurrence`, `startDate`, `endDate`) i två, eller med en period i tre, och låta var och en bära sin ändring. Fönstren och när två får slås ihop är den rena modulen `src/calendar/lesson-weeks.ts` (E6-1); skrivningen är `src/calendar/lesson-split.service.ts`, bakom tre rutter (administratör med Schemaläggning och Drift, som resten av grundschemat): `POST /api/v1/master-lessons/:id/split` `{ from, to? }`, `POST /api/v1/master-lessons/merge` `{ firstId, secondId }` och `GET /api/v1/master-lessons/:id/merge-candidates`.
@@ -1062,6 +1083,36 @@ En återställning i Utkast (`replaceKeepingIds` i `src/calendar/schedule-versio
 - **Driftordning.** Inget kräver en ordning: ingen API-yta, ingen webb och ingen migrering ändras.
 
 Provas mot riktig databas i `scripts/test/probe-aterstallning-utkast.ts` (`(ua)` en återställning som inget ändrar rör inget, inte heller SS12000-flödet; `(ub)` en flyttad lektion behåller vikarie och anteckning; `(uc)` undantag; `(ud)` ny och borttagen lektion; `(ue)` kassering efter återställning; `(uf)` varje fält en version bär; `(ug)` två lektioner vars lärare bytt plats; `(uh)` bara medlärare) och i `(pub-b)` i `scripts/test/prisma-adapter-probe.ts` (en återställning behåller id, och adoptionen av en lektion som görs om med samma innehåll, som Generera gör).
+
+## Dubbelbokning stängs i databasen (D1, omgång 16)
+
+En lärare, en sal och en klass hålls en gång i taget av databasen, för varje skribent: handredigeringen (skapa, PATCH, ett blockkort, lås), byten och flyttar, *Ta in*
+och *Lägg det som går*, *Flera på en gång*, återställning av en version, Generera, filimporten, *Skriv in förläggningarna*, *Optimera salar* och ett kastat utkast. Förut prövade
+varje väg krocken i en läsning som inget höll still (`MasterLessonsService.findConflicts`), och två skrivningar som läste samtidigt kunde båda få en ledig tid.
+
+- **Regeln** är en villkorstrigger, `MasterLessons_a_lesson_is_booked_once` och `…_on_update` på `MasterLessons` (den andra bara när en ändring rör det regeln läser, så en skrivning som sätter en kolumn till det värde den har dömer inget) och `MasterLessonGroups_a_lesson_is_booked_once` på de extra klasserna,
+  `DEFERRABLE INITIALLY DEFERRED`: den körs när transaktionen ska bekräftas, tar läsårets lås (`pg_advisory_xact_lock`) och frågar om någon annan lektion av läsåret har samma
+  lärare (eller medlärare), samma sal eller samma klass (eller extra klass) samma dag i en tid som överlappar (halvöppet), i en vecka båda går. Finns en, avslås bekräftelsen
+  med SQLSTATE `ML409`. Att den är uppskjuten är det som gör att en återställning kan lägga de nya lektionerna innan den tar bort de gamla, och att två lektioner kan byta plats i
+  en transaktion: det är läget vid COMMIT som döms. Att låset tas först då gör att den som kommer sist ser den som kom först, och att ingen skrivare köar bakom en annans minutlånga
+  transaktion.
+- **Samma regel som applikationens, och inte mer.** Veckorna är `weeksCanOverlap` (udda mot jämna möts aldrig, två fönster som inte rör varandra inte heller) minus
+  `meetOnlyInClosedWeeks` (två lektioner vars fönster bara möts i veckor utan skola, jullovet mellan en höst- och en vårterminslektion, är ingen dubbelbokning; veckorna läses ur
+  `SchoolBreaks` och klassernas årskurser som `weeksWithSchool` gör det). Parkerade lektioner räknas inte. En sal som skolan markerat delbar (`Rooms.canBeShared`), med en kapacitet, när skolans regel om delade salar är på (SOFT eller HARD), prövas inte: platserna
+  räknas av applikationen (`src/common/shared-rooms.ts`). Med regeln av, eller utan kapacitet, hålls salen som varje annan. Pupilernas ombyte och dusch, halvklassernas par, ersättande grupper, namngivna elever och otillgänglighet prövas bara av
+  applikationen. En EXCLUDE-regel (`btree_gist`) kan inte säga det här, eftersom den jämför en rad med en rad och inte läser `SchoolBreaks`, medlärarens kolumn eller extra klasser.
+- **Svaret** är det handredigeringen ger en krock: 409 `MASTER_LESSON_REFUSED` med `reason` (`TEACHER`, `ROOM`, `GROUP`) och den andra lektionen med klass, ämne, dag och tid
+  (`src/calendar/lesson-exclusion.ts`: `lessonExclusionOf` läser felet ur adapterns COMMIT-fel eller satsens P2010/P2039, och `LessonExclusionInterceptor`, på varje route, namnger
+  lektionen i en egen transaktion). Utan inloggad läsare säger filtret samma 409 utan lektionen. En Generera-körning som nekas slutar `GENERATE_WRITE_CONFLICT` ("kör Generera igen":
+  den lektion som sparades medan motorn löste hålls då som varje lektion skolan själv lagt) och ingenting är skrivet.
+- **Kostnaden:** en skrivning av 750 lektioner (30 klasser) tar 140 ms mer vid COMMIT (0,2 ms per lektion, PG 16 i Docker); en enskild lektion kostar inget att märka.
+- **Hålls av** `scripts/test/probe-dubbelbokning.ts` (mot riktig Postgres som API-rollen: tjugofem fall av regeln mot rader, och loppet självt för två handredigeringar på lärare, sal
+  och klass, *Ta in*:s lektionsskrivning, ett byte och Generera:s skrivning mot en handredigering, och en återställning och *Flera på en gång*, som håller årslåset exklusivt mot varje handredigering, mot en skrivning som låset inte möter; var och en hållen öppen efter sin skrivning medan den andra sparas) och av
+  `src/calendar/lesson-exclusion.spec.ts`. Databasproven (`scripts/test/rls-policies.sql`, sektion 494) har funktionen på listan över dem vars text nämner `TEACHER` utan att
+  vara en roll.
+- **Det som redan är dubbelbokat** rörs inte: triggern frågar bara om de rader som skrivs. En befintlig dubbelbokning nekar ingen skrivning förrän någon flyttar en av de två lektionerna i
+  tid eller ger den en annan lärare, medlärare, sal eller klass: en flytt i tid frågar allt (som `findConflicts`), annars frågas bara det skrivningen gav, så att en sal som tas bort
+  (främmande nyckels SET NULL) eller byts av Optimera salar inte nekas för en dubbelbokning av en annan art.
 
 ## Migration
 

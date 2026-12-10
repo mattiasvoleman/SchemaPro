@@ -1914,6 +1914,9 @@
       omöjlig, men det betyder att ett första schema kan kräva att du ändrar
       underlaget. Läs tabellen i 5.2 innan du trycker på
       <span class="ui">Generera schema</span>, och kapitel 9 om tiden tar slut.
+      Det motorn inte hann lägga går också att lägga på brädet (5.3), och
+      <span class="ui">Håll resten</span> (5.2) låter en ny körning behålla
+      motorns egna lektioner och lägga bara det som saknas, runt dem.
     </p>
   </div>
   <table>
@@ -4306,6 +4309,33 @@
       kan visa att en vecka är omöjlig eller trång, aldrig att ett schema
       finns (5.2). Under svaret på en trång vecka finns också frågan vad
       lärarval skulle ge (5.2). Knappen syns för dem som får köra Generera.</li>
+    <li><strong>Skriv in förläggningarna.</strong> Knappen överst, bredvid
+      <span class="ui">Kontrollera veckan</span>, för en skola som har förlagt
+      lektioner och inte får Generera att gå klart: den skriver förläggningarna
+      till grundschemat som lektioner, utan att fråga motorn, så att du har ett
+      schema att arbeta i på brädet (5.3). Dialogen räknar först vad en
+      skrivning skulle göra och skriver ingenting: hur många lektioner som
+      skrivs in och för hur många poster, hur många lektioner som en tidigare
+      körning skrev ur förläggningar som ersätts (en rad du har flyttat skrivs
+      inte bredvid sin gamla lektion) och, i Direkt, hur många daterade
+      lektioner som tas bort ur kalendern från idag. Det som skrivs är
+      förläggningarna som veckan håller, med samma dom som brädet ger, och som
+      anger en sal som generatorn tar. Resten lämnas, och dialogen säger varje
+      med sitt skäl: veckan håller inte raden (domen står som på kortet),
+      generatorn tar inte salen (för få platser, en annan sorts sal än ämnet
+      kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
+      nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
+      sådan lektion) eller raden hör till ett parallellt block (blockets
+      lektioner läggs av Generera). Lektionerna blir låsta, och Generera skriver
+      om dem ur raderna nästa gång, så en rad du flyttar efteråt följer med.
+      Före skrivningen tas en version av schemat som det är nu (5.5), så att det
+      går att ta tillbaka. Efteråt står hur många daterade lektioner som försvann
+      ur kalendern; de nya kommer dit vid nästa publicering (5.6). I Direkt får
+      du, om skolan har en publicerad period och inte har svarat än, frågan om
+      besked till familjer (5.7) innan något skrivs. Körs Generera säger dialogen
+      det: den körningen sparar då inget. Skriver något annat om schemat just nu
+      får du veta det, och ingenting ändras: försök igen. Knappen syns för dem
+      som får köra Generera.</li>
     <li><strong>Varningar.</strong> Medan du lägger visar sidan, på rutan och på
       posten, vad det som ligger fast redan bryter: läraren går över sitt tak
       per dag, sitt antal undervisningsdagar eller sin gräns för undervisning i
@@ -6697,7 +6727,8 @@
     börjar. Som förval lägger motorn hela veckan från början
     (<span class="ui">Från början</span>), och schemat som finns används bara
     som ledtråd, så att så mycket som möjligt hamnar där det låg. De andra
-    valen låter motorn börja <em>från</em> ett schema som finns: den lägger
+    valen, utom <span class="ui">Håll resten</span>, låter motorn börja
+    <em>från</em> ett schema som finns: den lägger
     tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan
     som den är nu och lägger det som saknas. Det är inget lås. En lektion
     stannar tills veckan visar att den inte kan stå kvar, och låsta och
@@ -6709,6 +6740,31 @@
       lärare, en sal eller en klass har ändrats, och en oförändrad vecka ger
       samma schema tillbaka. Har läsåret inget schema än finns inget att utgå
       från, och körningen nekas innan motorn startar.</li>
+    <li><span class="ui">Håll resten</span>: det enda valet som <em>låser</em>.
+      Lektionerna som Generera annars ersätter, de motorn lagt och ingen tagit
+      över, står kvar som de är, som lås för motorn. Den lägger bara det som
+      saknas, runt dem, och flyttar ingen. Det är motorns egna lektioner som
+      skiljer valet från de andra: låsta och handlagda lektioner är kvar
+      vilket val du än gör. Det passar när motorn har lagt det mesta och resten
+      ska läggas. En lektion hålls bara så länge den stämmer med sin post: har
+      posten fått en annan lärare, en annan lektionslängd, andra veckor (udda
+      eller jämna, eller andra datum), en annan period (till exempel bara
+      vårterminen) eller färre lektioner, eller är posten borttagen, släpps
+      lektionen och motorn lägger det som posten sedan saknar; är det för många
+      lektioner är det de senare i veckan som släpps. Det gäller också en
+      lektion som du har dragit längre eller kortare på brädet utan att låsa
+      den. Likaså ett parallellt block där något
+      saknas eller har ändrats: dess lektioner släpps, och motorn lägger hela
+      blocket (ett block som du själv har låst delvis nekas som förut, 5.3).
+      Det som inte längre får plats i veckan, till exempel en lektion vars
+      lärare har fått en ny frånvarotid, står kvar ändå och syns som en krock på
+      brädet (5.3): vill du att motorn flyttar det, välj
+      <span class="ui">Årets grundschema som det är</span> i stället. Har
+      läsåret inga lektioner som motorn lagt än, eller är alla låsta eller
+      lagda för hand, finns inget att hålla och motorn lägger hela veckan som
+      vid <span class="ui">Från början</span>; körningens rad säger det. Går
+      körningen fel efter att motorn har svarat kan svaret inte skrivas in
+      efteråt (<span class="ui">Skriv in det</span>): kör om.</li>
     <li><span class="ui">Förra läsårets schema</span>: bara för ett läsår som
       är skapat ur ett tidigare (8.1). Varje klass får förra årets lektioner
       under sin efterträdare, så 7A:s lektioner blir 8A:s. Klasser som inte har
@@ -6723,12 +6779,18 @@
   <p>
     När körningen är klar står under <span class="ui">Senaste körning</span>
     hur det gick: till exempel ”Av 180 lektioner hölls 171 där de låg, 9
-    flyttades och 0 lades nya”. <em>Hölls</em> är lektioner som står på samma
+    flyttades och 0 lades nya”. Efter <span class="ui">Håll resten</span> står i
+    stället ”171 lektioner hölls kvar på sin plats, och motorn lade 9
+    lektioner till”, eftersom ingen lektion flyttas, och fanns inget att hålla
+    står ”Inget låg ännu att hålla kvar, så motorn lade hela veckan”. <em>Hölls</em> är lektioner som står på samma
     dag och tid som i schemat du utgick från, <em>flyttades</em> är lektioner
     som schemat hade men som nu ligger på en annan tid, och <em>lades nya</em>
     är lektioner som schemat inte hade något för. Raden säger också hur många
     av schemats lektioner som inte gick att använda och varför, till exempel
-    för att klassen inte har någon efterträdare. Är schemamotorn äldre än resten
+    för att klassen inte har någon efterträdare. Efter <span class="ui">Håll
+    resten</span> säger raden i stället hur många av de lagda lektionerna som
+    släpptes och varför, till exempel ”2 hade en annan lärare än den posten har
+    nu”. Är schemamotorn äldre än resten
     av tjänsten kan den inte utgå från ett schema: veckan läggs då från början
     som vanligt, och raden säger det i stället för att låta det se ut som om
     schemat hölls. Det går ofta mycket fortare att utgå från ett schema, men
@@ -6855,6 +6917,24 @@
       <em>inte räknad</em>, vilket inte är detsamma som att den ligger under
       85 %. Ett TIMEOUT från före kortet, eller från en motor som inte har det,
       visar samma korta mening som förut.
+    </p>
+  </div>
+  <div class="note">
+    <span class="label">Efter en timeout eller en vägran: brädet och Håll resten</span>
+    <p>
+      Efter en timeout, och efter en vägran som motorn har gjort, står under
+      resultatet en rad och länken <span class="ui">Öppna brädet</span>. Det motorn
+      inte lade går att lägga där: varje lektion som saknas ligger som en bricka
+      i <span class="ui">Att lägga</span>, och <span class="ui">Lägg det som
+      går</span> och <span class="ui">Fråga motorn</span> lägger många på en gång
+      (5.3). Det du har lagt för hand står kvar när du kör Generera igen, vilket
+      val du än gör under <span class="ui">Utgå från ett schema</span>. Håll
+      resten (5.2) behövs när det är motorns egna lektioner som ska stå kvar. Efter en
+      vägran som körningen gjorde själv, innan motorn frågades (en post utan
+      lärare, ett block som är delvis låst, en förläggning som inte kan stå kvar
+      eller fler klasspar än motorn tar), finns ingen sådan länk: motorn lade
+      ingenting och lämnade ingenting, och ingen av dem läggs någonstans förrän
+      det som nekades är rättat.
     </p>
   </div>
   <div class="note">
@@ -7168,6 +7248,8 @@
     nästa läsår att planera. Knappen du trycker på är det läsår som brädet
     visar och ändrar. I utkastläge står också märket <em>Utkast: 3 ändringar ej
     publicerade</em> under sidhuvudet; det öppnar granskningen (5.7).
+    Dagarnas namn i brädets huvud är för den som får ändra också knappar, som
+    markerar dagens lektioner (avsnittet om att markera många).
   </p>
   <table class="delbar">
     <thead><tr><th style="width:24%">Knapp</th><th style="width:16%">Var</th><th>Vad den gör</th></tr></thead>
@@ -7178,7 +7260,7 @@
       <tr><td class="k"><span class="ui">Publicera till kalender</span></td><td>Verktygsraden</td><td>Öppnar publiceringen (5.6).</td></tr>
       <tr><td class="k"><span class="ui">Ångra</span>, <span class="ui">Gör om</span></td><td>Filterraden, först</td><td>Ett steg i taget i den här sidans historik. Ctrl+Z och Ctrl+Skift+Z gör samma sak (avsnittet om att justera enskilda lektioner).</td></tr>
       <tr><td class="k"><span class="ui">Grupper</span>, <span class="ui">Lärare</span>, <span class="ui">Salar</span></td><td>Filterraden</td><td>Väljare som tar flera på en gång och smalnar av tillsammans. En vald klass eller lärare visas som brädets vecka; flera visas som en kombinerad vy.</td></tr>
-      <tr><td class="k"><span class="ui">Vy</span></td><td>Filterraden</td><td><span class="ui">Kombinerad vy</span> ritar de valda lektionerna på ett bräde, <span class="ui">Per resurs</span> ett bräde för varje klass, lärare eller sal, och <span class="ui">Översikt</span> hela skolans vecka på en sida.</td></tr>
+      <tr><td class="k"><span class="ui">Vy</span></td><td>Filterraden</td><td><span class="ui">Kombinerad vy</span> ritar de valda lektionerna på ett bräde, <span class="ui">Per resurs</span> ett bräde för varje klass, lärare eller sal, <span class="ui">Översikt</span> hela skolans vecka på en sida och <span class="ui">Lista</span> vyns lektioner som en tabell (avsnittet om att markera många).</td></tr>
       <tr><td class="k"><span class="ui">Per</span></td><td>Filterraden</td><td>Visas i <span class="ui">Per resurs</span> och <span class="ui">Översikt</span>: <span class="ui">Per klass</span>, <span class="ui">Per lärare</span> eller <span class="ui">Per sal</span> avgör vad varje rad eller bräde är.</td></tr>
       <tr><td class="k"><span class="ui">Färg</span></td><td>Filterraden</td><td><span class="ui">Efter ämne</span> (förvalet), <span class="ui">Efter lärare</span> eller <span class="ui">Efter sal</span>: vad korten färgas efter (avsnittet om adressen och färgen). Efter lärare eller sal står en färgförklaring ovanför brädet.</td></tr>
       <tr><td class="k"><span class="ui">Placera lunch</span>, <span class="ui">Klar med lunchen</span></td><td>Filterraden</td><td>Visas när precis en klass är vald och skolan har lunch på: lägger klassens lunch för hand (avsnittet om att lägga lunchen själv).</td></tr>
@@ -7187,7 +7269,7 @@
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
       <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Där finns också reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>.</td></tr>
       <tr><td class="k"><span class="ui">Parkering</span>, <span class="ui">Sätt tillbaka</span></td><td>Under brädet</td><td>Dra en lektion hit för att lyfta ut den tillfälligt, till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Du drar tillbaka den till brädet i den kombinerade vyn, och <span class="ui">Sätt tillbaka</span> på kortet, som finns i alla vyer, lägger den där den stod.</td></tr>
-      <tr><td class="k"><span class="ui">Byt plats</span>, <span class="ui">Flytta</span>, <span class="ui">Byt sal</span>, <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>, <span class="ui">Lås</span>, <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span>, <span class="ui">Rensa</span></td><td>Raden för markerade</td><td>Visas så snart en lektion är markerad (skift-klick, eller skift-Enter), med antalet markerade. <span class="ui">Byt plats</span> kräver exakt två; <span class="ui">Rensa</span> tar bort markeringen; de andra gäller alla markerade på en gång (avsnitten om att flytta flera lektioner på en gång och om att byta sal eller lärare, parkera och låsa flera på en gång).</td></tr>
+      <tr><td class="k"><span class="ui">Byt plats</span>, <span class="ui">Flytta</span>, <span class="ui">Byt sal</span>, <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>, <span class="ui">Lås</span>, <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span>, <span class="ui">Markera samma ämne</span>, <span class="ui">Rensa</span></td><td>Raden för markerade</td><td>Visas så snart en lektion är markerad (skift-klick, eller skift-Enter), med antalet markerade. <span class="ui">Byt plats</span> kräver exakt två; <span class="ui">Markera samma ämne</span> lägger till vyns lektioner i samma ämnen; <span class="ui">Rensa</span> tar bort markeringen; de andra gäller alla markerade på en gång (avsnitten om att flytta flera lektioner på en gång och om att byta sal eller lärare, parkera och låsa flera på en gång).</td></tr>
       <tr><td class="k"><span class="ui">Gör plats</span></td><td>På en upptagen tid</td><td>När tiden du släpper på är upptagen: erbjuder att flytta det som står där (avsnittet om att göra plats när tiden är upptagen).</td></tr>
       <tr><td class="k"><span class="ui">Visa bredvid</span>, <span class="ui">Stäng</span></td><td>I lektionens dialog, och i vyn</td><td>Visar lektionens klass, lärare och sal bredvid brädet, och tar bort vyn (avsnittet om vyn bredvid brädet).</td></tr>
     </tbody>
@@ -7222,6 +7304,7 @@
       <tr><td class="k">B</td><td>Visar lektionens klass, lärare och sal som tre veckor bredvid brädet, där de går att ändra.</td></tr>
       <tr><td class="k">Enter</td><td>Öppnar lektionen.</td></tr>
       <tr><td class="k">Skift+Enter eller Skift+mellanslag</td><td>Lägger lektionen till de markerade, eller tar bort den därifrån.</td></tr>
+      <tr><td class="k">Ctrl/Cmd+A</td><td>Markerar alla lektioner som visas.</td></tr>
       <tr><td class="k">Ctrl/Cmd+Z, Ctrl/Cmd+Skift+Z</td><td>Ångrar och gör om.</td></tr>
     </tbody>
   </table>
@@ -7450,7 +7533,9 @@
     den tidigare lektionens, och för eleverna läggs de till ombyte och dusch. En lektion som redan
     står tätare, till exempel i ett schema som lagts före regeln, får stå och kan låsas, och att ge
     den en annan sal eller lärare prövas bara mot den nya salens eller lärarens lektioner. Flyttar du
-    den prövas allt. Krocklistan visar de lektioner som står för tätt.
+    den prövas allt. Krocklistan visar de lektioner som står för tätt. Två vägar prövar inte
+    minuterna: en förläggning som sparas i sin dialog eller skrivs in i grundschemat (att dra den i
+    veckan prövar dem), och ett schema som läses in från en fil.
   </p>
   <p>
     Har skolan skolområden med restid (3.3) varnar sparandet när ändringen
@@ -7782,6 +7867,51 @@
     publiceringen nämner den (5.6). En lektion som redan stod utanför blocket
     kan du flytta utan att något delas.
   </p>
+  <h4>Markera många, och lektionslistan</h4>
+  <p>
+    Det du markerar står i raden ovanför schemat, och det raden gör gäller alla
+    markerade. Utöver skift-klick och skift-Enter finns det fler sätt att
+    markera:
+  </p>
+  <ul>
+    <li><strong>Hela dagen:</strong> tryck på dagens namn överst i brädet.
+      Dagens lektioner i det brädet markeras, och är alla redan markerade
+      avmarkeras de.</li>
+    <li><strong>Allt som visas:</strong> Ctrl+A (Cmd+A på Mac) när du står på en
+      lektion i brädet. I <span class="ui">Per resurs</span> markeras alla
+      brädena. Det du har filtrerat bort markeras inte.</li>
+    <li><strong>Samma ämne:</strong> markera en lektion och tryck
+      <span class="ui">Markera samma ämne</span> i raden, så tillkommer vyns
+      övriga lektioner i det ämnet.</li>
+    <li><strong>Brickorna:</strong> i <span class="ui">Att lägga</span> har
+      varje bricka som går att lägga en ruta, och
+      <span class="ui">Markera alla</span> (eller Ctrl+A i panelen) tar alla som
+      visas. <span class="ui">Lägg det som går för de markerade</span> frågar
+      sedan om just dem, högst 80. Byter du klass i panelen, eller stänger den,
+      släpps markeringen.</li>
+    <li><strong>Ta bort:</strong> <span class="ui">Ta bort</span> frågar först och
+      tar sedan bort alla i en ändring, högst 14. Versionen
+      <em>Före borttagning</em> sparas, och <span class="ui">Ångra</span> lägger
+      tillbaka alla eller ingen. I Direkt tas även publicerade lektioner som
+      inte börjat bort; de kommer tillbaka vid nästa publicering.</li>
+  </ul>
+  <p>
+    Under <span class="ui">Vy</span> finns också <span class="ui">Lista</span>:
+    vyns lektioner som en tabell, en rad var, med dag, tid, ämne, klass, lärare,
+    sal, veckor och läge. Sidans filter på klass, lärare och sal gäller, och
+    listan har egna filter på dag, ämne, veckor och läge
+    (<span class="ui">Låst</span>, <span class="ui">Fri</span>,
+    <span class="ui">Utan sal</span>, <span class="ui">Krock</span>). Rutan
+    <span class="ui">Markera alla i listan</span> tar det filtren visar, och
+    radens egen ruta en lektion. Ändrar du ett av listans filter släpps
+    markeringen, så att det som är markerat är det som syns. Ett klick på ämnet
+    öppnar lektionen. Med tangentbordet går pil upp, pil ned, Home och End mellan
+    raderna, Skift med en pil markerar på vägen, mellanslag markerar en rad och
+    Ctrl+A alla. Med en skärmläsare går du i listan med skärmläsarens egna
+    tabellkommandon. På en smal skärm rullar tabellen i sidled. Den som bara får
+    läsa ser listan utan rutor.
+  </p>
+
   <h4>Flytta flera lektioner på en gång</h4>
   <p>
     Markera lektionerna med skift-klick (eller Skift+Enter på en lektion med
@@ -7793,7 +7923,8 @@
     åt gången.</em> Taket beror på vad som ändras, för en lektion kostar vad
     dess publicerade lektioner kostar: högst 12 lektioner åt gången vid en flytt,
     högst 16 vid ett byte av sal, högst 14 vid ett byte av lärare och högst 14
-    vid en parkering. Rutan säger det tak som gäller för det du valt.
+    vid en parkering eller en borttagning. Rutan säger det tak som gäller för
+    det du valt.
     I rutan väljer du <span class="ui">Dagar</span> (plus är framåt i veckan,
     minus bakåt) och <span class="ui">Minuter</span> (plus är senare på dagen,
     minus tidigare). Lektionernas längd ändras inte. En förskjutning som tar en
@@ -8074,7 +8205,8 @@
     ingen knapp. Dialogen öppnas nere i hörnet och täcker inte veckan. Välj
     <span class="ui">En klass</span>, <span class="ui">En årskurs</span> eller
     <span class="ui">Hela skolan</span>, var och en med hur många brickor som är
-    kvar, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 80
+    kvar, eller, när du har markerat brickor i Att lägga,
+    <em>De markerade brickorna</em>, och tryck <span class="ui">Föreslå</span>. Ett förslag rymmer högst 80
     brickor, eftersom <span class="ui">Ta in</span> skriver allt i ett steg som
     måste hinna före sin tidsgräns och varje lektion är ett fyrtiotal anrop till
     databasen. Är det fler säger dialogen det redan under valen, och sidan ber
@@ -8359,8 +8491,8 @@
     eftersom deras poster inte kan hålla dem på annat sätt. De flyttas inte.</em>
     Ett lås kan ta en klass enda lunchrast, och då går frågan inte att ställa:
     <em>Hålls en lektion som står fast som lås i frågan får klass 7A ingen
-    lunchrast (Måndag: Matematik 7A 12:00–12:30). Generera med Håll resten i
-    stället, eller flytta en av dem.</em> Veckan måste också vara en som Generera
+    lunchrast (Måndag: Matematik 7A 12:00–12:30). Generera med Årets grundschema
+    som det är i stället, eller flytta en av dem.</em> Veckan måste också vara en som Generera
     tar emot: nekar Generera den före motorn (en post utan lärare, eller en klass
     som redan saknar lunchrast: <em>Generera lägger inte om veckan så länge det är
     så</em>) går den inte att fråga om heller.
@@ -13793,7 +13925,7 @@
       <tr>
         <td class="k">Lösaren hann inte klart</td>
         <td>Problemet är stort men inte nödvändigtvis olösbart. Kortet <span class="ui">Så gick tiden</span> säger var tiden gick, hur länge sökningen fick och den sannolika orsaken.</td>
-        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare. Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
+        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare, eller välj det under <span class="ui">Utgå från ett schema</span> (5.2). Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och restiden mellan skolområdena är påslagen</td>

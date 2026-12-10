@@ -86,6 +86,11 @@
       "LESSON_LOG_TOPIC_ONE_LINE": "Ämnet ska vara en enda rad.",
       "MASS_EDIT_TIMED_OUT": "Ändringen hann inte på {seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.",
       "MASS_EDIT_ANSWER_CHANGED": "Sedan du prövade har schemat ändrats: {going} går nu och {clashing} krockar. Svaret gäller inte längre för: {names}. Ingenting ändrades. Pröva igen.",
+      "RESTORE_ALREADY_BACK": "En eller flera av lektionerna finns redan igen, så Ångra går inte.",
+      "RESTORE_REFERENCE_GONE": "Något som en lektion hänvisar till (en sal, lärare, klass, elev eller ett ämne) har tagits bort, så Ångra går inte.",
+      "RESTORE_SLOT_TAKEN": "En av tiderna är upptagen, så Ångra går inte. Versionen ”Före borttagning” i Versioner har lektionerna.",
+      "RESTORE_VERSION_GONE": "Versionen som sparades före borttagningen har tagits bort, så Ångra går inte.",
+      "RESTORE_VERSION_OUTDATED": "Lektionerna har ändrats sedan de togs bort, så Ångra går inte. Versionen ”Före borttagning” i Versioner har dem.",
       "MASS_EDIT_LESSON_GONE": "Någon har tagit bort en eller flera av de markerade lektionerna. Ingenting ändrades. Markera lektionerna igen.",
       "MASTER_LESSON_REFUSED": "{reason, select, SCHOOL_DAY {Lektionen ligger utanför skoldagen: måndag till fredag} FRAME {Tiden ligger utanför ramtiden för klassens stadium} LUNCH {{noBreak, select, 1 {{className} får ingen lunchrast {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}: {merged, select, 1 {sammanslagningen} other {{cut, select, 1 {delningen} other {lektionen}}}}{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} minuter ledigt mellan {windowStart} och {windowEnd}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå} other {{onMeal, select, 1 {Tiden ligger på lunchen för {className}{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}} other {Tiden ligger på klassens lunch}}}}} CHANGEOVER {{resource, select, TEACHER {Läraren} ROOM {Salen} other {Klassen}} behöver {minutes} minuter mellan lektionerna, och {subjectName} med {className}, {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} 6 {lördag} 7 {söndag} other {dag {day}}} {start}–{end} står för nära} GRADE_RULE {Tiden är stängd för klassens årskurs} OTHER_SCHOOL {Tiden är upptagen av {schools}} AVAILABILITY {{resource, select, TEACHER {Läraren} ROOM {Salen} GROUP {Klassen} other {Läraren, salen eller klassen}} är markerad som inte tillgänglig då} other {{pupilTime, select, 1 {Klassen är upptagen med ombyte eller dusch kring} other {{reason, select, TEACHER {Läraren har redan} ROOM {Salen är redan upptagen av} PUPILS {Elever i klassen är också med i en annan grupp som har} other {Klassen har redan}}}} {subjectName} med {className}, {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} 6 {lördag} 7 {söndag} other {dag {day}}} {start}–{end}}}.",
       "NOTIFICATION_TYPE_NOT_OFFERED": "Den notistypen finns inte för dig, så den går inte att ställa in.",
@@ -2145,11 +2150,13 @@
     "run": "Generera schema",
     "running": "Optimerar… detta kan ta flera minuter",
     "startTitle": "Utgå från ett schema",
-    "startHint": "Motorn kan börja från ett schema som redan finns i stället för från noll. Den lägger tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan som den är nu och lägger det som saknas. Det är inget lås: en lektion stannar tills veckan visar att den inte kan stå kvar. Låsta och handlagda lektioner är kvar som de är, vilket val du än gör. Valet gäller knappen Generera schema. Schemaförslagen längre ner utgår inte från ett schema.",
+    "startHint": "Motorn kan börja från ett schema som redan finns i stället för från noll. Den lägger tillbaka varje lektion där den låg, flyttar bara det som krockar med veckan som den är nu och lägger det som saknas. Det är inget lås: en lektion stannar tills veckan visar att den inte kan stå kvar. Håll resten är det enda valet som låser: lektionerna står kvar som de är, också när veckan inte längre har plats för dem. Låsta och handlagda lektioner är kvar som de är, vilket val du än gör. Valet gäller knappen Generera schema. Schemaförslagen längre ner utgår inte från ett schema.",
     "startNone": "Från början",
     "startNoneBody": "Motorn lägger hela veckan. Schemat som finns används bara som ledtråd, så att så mycket som möjligt hamnar där det låg.",
     "startCurrent": "Årets grundschema som det är",
     "startCurrentBody": "Lektionerna som Generera annars ersätter hålls där de ligger. Det som krockar med veckan flyttas och det som saknas läggs. Bra efter att en lärare, en sal eller en klass har ändrats.",
+    "startHold": "Håll resten",
+    "startHoldBody": "Lektionerna som Generera annars ersätter står kvar som de är, som lås för motorn: den lägger bara det som saknas, runt dem, och flyttar ingen. En lektion hålls bara så länge den stämmer med sin post: har posten fått en annan lärare, en annan lektionslängd, andra veckor, en annan period eller färre lektioner, eller är den borttagen, släpps lektionen och motorn lägger det posten sedan saknar, och ett parallellt block där något saknas läggs helt av motorn. Det som inte längre får plats i veckan står kvar ändå och syns som en krock på brädet. Bra när det mesta är lagt och det som återstår ska läggas, eller när en körning från början inte hinner. Ligger inget ännu lägger motorn hela veckan, som vid Från början.",
     "startPrevious": "Förra läsårets schema",
     "startPreviousBody": "Varje klass får förra årets lektioner under sin efterträdare (7A blir 8A). Klasser utan föregångare, som en ny årskurs 7, och ämnen som inte fanns läggs från noll.",
     "startPreviousNone": "Läsåret är inte skapat ur ett tidigare läsår, så det finns inget schema från förra året att utgå från.",
@@ -2163,13 +2170,19 @@
     "startNoteSource": {
       "CURRENT": "årets grundschema",
       "PREVIOUS_YEAR": "förra läsårets schema",
-      "VERSION": "en sparad version"
+      "VERSION": "en sparad version",
+      "HOLD_REST": "grundschemat, vars lektioner hölls kvar"
     },
     "startNoteSourceNamed": "den sparade versionen ”{name}”",
     "startNoteCounts": "Av {total, plural, one {# lektion} other {# lektioner}} hölls {held} där de låg, {moved} flyttades och {laid} lades nya.",
+    "startNoteHoldCounts": "{held, plural, one {# lektion} other {# lektioner}} hölls kvar på sin plats, och motorn lade {laid, plural, one {# lektion} other {# lektioner}} till.",
+    "startNoteHoldNone": "Inget låg ännu att hålla kvar, så motorn lade hela veckan: {laid, plural, one {# lektion} other {# lektioner}}.",
+    "startNoteHoldNoneNoTimetable": "Inget låg ännu att hålla kvar, så motorn fick hela veckan att lägga, men den lade inget schema.",
     "startNoteNoTimetable": "{used, plural, one {# lektion} other {# lektioner}} gavs motorn som start, men den lade inget schema.",
     "startNoteOlder": "Schemamotorn är äldre än resten av tjänsten och kunde inte utgå från ett schema, så veckan lades från början som vanligt.",
     "startNoteDropped": "{count, plural, one {# lektion} other {# lektioner}} i schemat gick inte att använda som start: {reasons}.",
+    "startNoteHoldReleased": "{count, plural, one {# lektion} other {# lektioner}} av de lagda släpptes: {reasons}. Det posterna sedan saknade fick motorn att lägga.",
+    "startNoteHoldReleasedUnwritten": "{count, plural, one {# lektion} other {# lektioner}} av de lagda skulle ha släppts: {reasons}. Motorn lade inget schema, så ingen lektion är borttagen: allt står kvar som förut.",
     "startDrop": {
       "NO_SUCCESSOR": "{count} hörde till klasser som inte har någon efterträdare i det här läsåret",
       "NO_POST": "{count} saknar timplanspost i det här läsåret",
@@ -2177,7 +2190,10 @@
       "OTHER_WEEKS": "{count} gick i andra veckor än postens (udda eller jämna veckor, eller datum)",
       "AMBIGUOUS": "{count} kunde höra till flera poster",
       "NOT_STARTABLE": "{count} hör till poster med egna lärare per lektion, fästa lektioner eller flera klasser",
-      "MORE_THAN_ASKED": "{count} var fler än veckan ber om"
+      "MORE_THAN_ASKED": "{count} var fler än veckan ber om",
+      "OTHER_LENGTH": "{count} hade en längd som posten inte ber om längre",
+      "TEACHER_CHANGED": "{count} hade en annan lärare än den posten har nu",
+      "BLOCK_OPEN": "{count} hörde till ett parallellt block där något saknades eller ändrats, så motorn lade hela blocket"
     },
     "placed": {
       "fixed": "{count, plural, one {# lektion ligger fast.} other {# lektioner ligger fast.}}",
@@ -2336,6 +2352,8 @@
     "notesSupersededUnnamed": "Ett schemaförslag har tillämpats sedan körningen, så önskemålen körningen inte kunde hålla gäller inte längre schemat.",
     "notesSupersededCompare": "Jämförelsen visar vilka önskemål förslaget inte håller.",
     "notesSupersededLink": "Till jämförelsen",
+    "toTheBoard": "Det motorn inte lade går att lägga på brädet: varje lektion som saknas ligger som en bricka i Att lägga, och där lägger Lägg det som går många på en gång medan Fråga motorn avgör en del som motorn kan bevisa.",
+    "toTheBoardLink": "Öppna brädet",
     "viewTimetable": "Granska schemat",
     "warnings": "Varningar",
     "profileTitle": "Optimeringsprofil",
@@ -2555,6 +2573,10 @@
     }
   },
   "boardTray": {
+    "markAll": "Markera alla ({count})",
+    "markLabel": "Markera {lesson}",
+    "marked": "{count, plural, one {# bricka markerad} other {# brickor markerade}}",
+    "fillMarked": "Lägg det som går för de markerade ({count})",
     "button": "Att lägga",
     "head": "{laid} av {of} lektioner lagda",
     "headPlaced": "{laid} av {of} lektioner lagda, {placed} förlagda",
@@ -2628,6 +2650,8 @@
     }
   },
   "fillDialog": {
+    "scopeBricks": "De markerade brickorna ({count})",
+    "tooManyMarked": "Du har markerat {count} brickor, och ett förslag rymmer högst {max}. Avmarkera några, eller ta en klass eller en årskurs i taget.",
     "button": "Lägg det som går",
     "title": "Lägg det som går",
     "description": "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas om du inte själv väljer det nedan.",
@@ -2722,18 +2746,97 @@
       "unknown": "Svaret från servern kom inte fram, så det är inte säkert att förslaget togs in. Brädet läses om: titta efter vad som ligger, och föreslå igen om något saknas.",
       "askBusyGenerate": "Generera pågår. Vänta tills den är klar och fråga sedan.",
       "askBusyOther": "En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.",
-      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Håll resten i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Håll resten.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Håll resten i stället.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
+      "askCannotHold": "{reason, select, LUNCH {Hålls {lessons, plural, one {en lektion som står} other {de # lektionerna som står}} fast som lås i frågan får klass {className} ingen lunchrast ({day}: {named}). Generera med Årets grundschema som det är i stället, eller flytta en av dem.} REFUSED {{refusal, select, PLACEMENTS_REFUSED_SUMMARY {En förläggning på timplanen kan inte stå kvar när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast. Flytta eller ta bort förläggningen, eller generera med Årets grundschema som det är.} other {Veckan nekas när {lessons, plural, one {# lektion som står} other {# lektioner som står}} hålls fast ({refusal}). Generera med Årets grundschema som det är i stället: då får motorn flytta dem.}}} PROPOSAL {{lessons, plural, one {# bricka som förslaget lade går} other {# brickor som förslaget lade går}} inte att hålla stilla i en fråga till motorn: deras poster har ingen plats av den längden kvar. Fråga om dem igen utan förslaget.} other {{lessons, plural, one {# lektion som står går} other {# lektioner som står går}} inte att hålla stilla i en fråga till motorn, ens när de andra hålls fast. Generera med Håll resten i stället.}}",
       "askWeekRefused": "{lunch, select, 1 {Klass {className} får ingen lunchrast ({day}), och motorn kan inte svara på en fråga om en vecka som Generera nekar. Generera lägger inte om veckan så länge det är så: rätta det först.} other {Veckan kan inte genereras som den är, och motorn kan inte svara på en fråga om den. Rätta det Generera nekar för först.}}",
       "askEngineFault": "Motorns svar höll inte mot frågan, och ingenting föreslås av det. Försök igen.",
       "askFailed": "Frågan gick inte att ställa. Försök igen."
     }
+  },
+  "writeIn": {
+    "openButton": "Skriv in förläggningarna",
+    "title": "Skriv in förläggningarna",
+    "description": "Det här skriver in förläggningarna för läsåret {year} som lektioner i grundschemat, utan att fråga motorn: de som veckan håller och som anger en sal. Lektionerna blir låsta, och Generera skriver om dem ur raderna nästa gång. Det du har förlagt utan sal, och blockens förläggningar, lämnas till Generera.",
+    "loading": "Räknar vad en skrivning skulle göra",
+    "previewFailed": "Det gick inte att räkna vad en skrivning skulle göra. Stäng och försök igen.",
+    "willWrite": "{lessons, plural, one {# lektion skrivs} other {# lektioner skrivs}} in, för {posts, plural, one {# post} other {# poster}}.",
+    "willReplace": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersätts. En rad som du har flyttat skrivs alltså inte bredvid sin gamla lektion.",
+    "willRemoveCalendar": "{count, plural, one {# daterad lektion} other {# daterade lektioner}} tas bort ur kalendern från idag, och de når elever och vårdnadshavare som har dem där. Har du inte svarat på frågan om det än får du den innan något skrivs.",
+    "willRestorePoint": "Först tas en version av schemat som det är nu, så att det går att ta tillbaka i Versioner.",
+    "nothingToWrite": "Inget går att skriva in just nu: ingen förläggning som veckan håller anger en sal som inte redan är inskriven.",
+    "confirm": "Skriv in",
+    "writing": "Skriver in…",
+    "leftTitle": "{count, plural, one {# förläggning skrivs inte in} other {# förläggningar skrivs inte in}}",
+    "leftTitleWritten": "{count, plural, one {# förläggning skrevs inte in} other {# förläggningar skrevs inte in}}",
+    "left": {
+      "REFUSED": "Veckan håller inte raden.",
+      "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
+      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den."
+    },
+    "roomNotAllowed": {
+      "SEATS": "Generatorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal.",
+      "TYPE": "Generatorn tar inte salen: den är av en annan sort än ämnet kräver.",
+      "YEARS": "Generatorn tar inte salen: den är avstängd för klassens årskurser.",
+      "LOCK": "Generatorn tar inte salen: skolans regel för ämnet nämner andra salar.",
+      "OTHER": "Generatorn tar inte salen."
+    },
+    "written": "{lessons, plural, one {# lektion skrevs} other {# lektioner skrevs}} in, för {posts, plural, one {# post} other {# poster}}.",
+    "nothingChanged": "Inget ändrades: lektionerna fanns redan precis som förläggningarna ger dem.",
+    "replaced": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersattes.",
+    "calendarRemoved": "{count, plural, one {# daterad lektion} other {# daterade lektioner}} togs bort ur kalendern från idag. De nya lektionerna läggs dit vid nästa publicering.",
+    "unknown": "Inget svar kom från tjänsten, så det är inte säkert om förläggningarna skrevs in. Förhandsvisningen läses på nytt och visar vad som återstår att skriva.",
+    "runningNote": "Generera körs för läsåret just nu. Du kan skriva in ändå, men då sparar körningen inget: grundschemat har ändrats under tiden, och den får köras om.",
+    "restorePoint": "Schemat som det var före skrivningen finns som en version i Versioner.",
+    "busy": "Schemat skrivs om av något annat just nu (en körning, en återställning eller en annan skrivning). Ingenting ändrades. Försök igen om en stund.",
+    "reachUnanswered": "Skrivningen når publicerade lektioner och skolan har inte svarat på frågan om det än. Ingenting ändrades. Försök igen.",
+    "failed": "Det gick inte att skriva in förläggningarna. Ingenting ändrades. Försök igen.",
+    "toTheBoard": "Öppna brädet"
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, utan sal",
     "movedHere": "{lesson} flyttas hit {from}"
   },
+  "lessonList": {
+    "caption": "Vyns lektioner",
+    "filterDay": "Dag",
+    "allDays": "Alla dagar",
+    "filterSubject": "Ämne",
+    "allSubjects": "Alla ämnen",
+    "filterWeeks": "Veckor",
+    "allWeeks": "Alla veckor",
+    "weeksEvery": "Varje vecka",
+    "weeksOdd": "Udda veckor",
+    "weeksEven": "Jämna veckor",
+    "weeksPeriod": "Del av året",
+    "filterState": "Läge",
+    "allStates": "Alla lägen",
+    "stateLocked": "Låst",
+    "stateFree": "Fri",
+    "stateNoRoom": "Utan sal",
+    "stateClash": "Krock",
+    "stateExempt": "Undantag",
+    "stateBlock": "Block",
+    "count": "{count, plural, one {# lektion} other {# lektioner}} av {total}",
+    "markAll": "Markera alla i listan ({count})",
+    "marked": "{count, plural, one {# lektion markerad} other {# lektioner markerade}}",
+    "keys": "Pil upp och ned går mellan raderna, med Skift markerar de, och Ctrl+A markerar alla.",
+    "empty": "Inga lektioner passar filtren.",
+    "colMark": "Markering",
+    "colDay": "Dag",
+    "colTime": "Tid",
+    "colSubject": "Ämne",
+    "colGroup": "Klass",
+    "colTeacher": "Lärare",
+    "colRoom": "Sal",
+    "colWeeks": "Veckor",
+    "colState": "Läge",
+    "markRow": "Markera {subject} {group}, {day} {time}",
+    "open": "{subject} {group}, {day} {time}: justera"
+  },
   "boardKeys": {
+    "dayAll": "{day}: markera alla lektioner",
+    "dayAllHint": "Markera dagens lektioner",
+    "allMarked": "Markerade alla lektioner som visas.",
     "clash": "Krock",
     "blockDialog": "{lesson} är ett block: blockets egen ruta öppnas, där lås, parkera och ta bort gäller hela blocket.",
     "dayPicker": "Visa en dag",
@@ -2814,6 +2917,10 @@
         "keys": "Skift+Enter eller Skift+mellanslag",
         "does": "Lägger lektionen till de markerade, eller tar bort den därifrån."
       },
+      "selectAll": {
+        "keys": "Ctrl/Cmd+A",
+        "does": "Markerar alla lektioner som visas."
+      },
       "undo": {
         "keys": "Ctrl/Cmd+Z, Ctrl/Cmd+Skift+Z",
         "does": "Ångrar och gör om."
@@ -2821,6 +2928,10 @@
     }
   },
   "timetable": {
+    "listFailed": "Lektionslistan kunde inte hämtas. Ladda om sidan.",
+    "listLoading": "Hämtar lektionslistan …",
+    "viewList": "Lista",
+    "bulkSameSubject": "Markera samma ämne",
     "title": "Grundschema",
     "subtitle": "Den återkommande veckomallen som AI-motorn tagit fram",
     "publish": "Publicera till kalender",
@@ -2926,7 +3037,10 @@
     "bulkPark": "Parkera",
     "bulkRoom": "Byt sal",
     "bulkTeacher": "Byt lärare",
-    "bulkDeleted": "{count} lektioner togs bort",
+    "bulkDeleteTitle": "Ta bort {count, plural, one {# lektion} other {# lektioner}}?",
+    "bulkDeleteHint": "Lektionerna tas bort ur grundschemat. I Direkt tas också publicerade lektioner som inte har börjat bort ur kalendern, och det som har hänt står kvar. En version sparas först, och Ångra lägger tillbaka lektionerna. Publicerade lektioner som togs bort kommer tillbaka vid nästa publicering.",
+    "bulkRestoredNotPublished": "{count, plural, one {Lektionerna är tillbaka. # publicerad lektion kommer tillbaka när perioden publiceras igen.} other {Lektionerna är tillbaka. # publicerade lektioner kommer tillbaka när perioden publiceras igen.}}",
+    "bulkDeleted": "{count, plural, one {# lektion togs bort} other {# lektioner togs bort}}",
     "selectionReleased": "Raden för de markerade lektionerna kunde inte hämtas, så markeringen släpptes. Markera igen för att försöka på nytt.",
     "viewCombined": "Kombinerad vy",
     "viewByTeacher": "Per lärare",
@@ -8705,7 +8819,9 @@
     },
     "runNothing": "Inget",
     "runWaitingScb": "{count, plural, one {# lärare väntar på SCB-filen} other {# lärare väntar på SCB-filen}}",
-    "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen} other {# inloggningar kunde inte tas bort och försöks igen}}",
+    "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen nästa natt} other {# inloggningar kunde inte tas bort och försöks igen nästa natt}}",
+    "runWaitingParked": "{count, plural, one {# inloggning är parkerad: leverantören har inte tagit bort den på sju nätter, och någon behöver rätta det hos leverantören. Den frågas bara var fjortonde natt} other {# inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt}}",
+    "runRefused": "{kind}: {count, plural, one {# rad går inte att ta bort automatiskt och behöver ses över} other {# rader går inte att ta bort automatiskt och behöver ses över}}; resten av slaget fortsätter nästa natt",
     "runContinues": "{kinds} fortsätter nästa natt",
     "historyTitle": "Beslutshistorik",
     "historyDescription": "Varje beslut som har sparats här, det senaste först.",
@@ -11910,7 +12026,8 @@
         "FRAME": "Tiden ligger utanför stadiets ramtid",
         "LUNCH": "Tiden ligger på klassens lunch",
         "GRADE_RULE": "Tiden är stängd för klassens årskurs",
-        "EXCEPTION": "Lektionen är redan ändrad för ett datum (dag, tid eller sal), och ändringen skulle skriva över det"
+        "EXCEPTION": "Lektionen är redan ändrad för ett datum (dag, tid eller sal), och ändringen skulle skriva över det",
+        "CHANGEOVER": "Marginalen mellan lektionerna blir för liten"
       },
       "with": "{kind}: {lesson}, {when}"
     },
@@ -12499,6 +12616,7 @@
       "CHECKLIST_DATE_INVALID": "Dagen finns inte.",
       "CONSENT_ASK_NEEDS_ALL": "Frågan till vårdnadshavarna måste kräva att alla bekräftar. Försök igen.",
       "CONSENT_ASK_ALREADY_ANSWERED": "Frågan har redan bekräftats av en vårdnadshavare och gäller något annat. Försök igen.",
+      "CONSENT_ASK_NOT_NEW": "Frågan är inte ny, så den går inte att koppla till listan. Fråga vårdnadshavarna på nytt från listan.",
       "CHECKLIST_INSTRUCTOR_IS_NOT_STAFF": "Den som gav instruktionen måste vara personal vid skolan.",
       "CHECKLIST_REASON_NEEDED": "Skriv en kort orsak till varför bocken upphävs.",
       "CONSENT_LIST_CLOSED": "Listan är avslutad. Det går inte att skriva mer i den.",
@@ -12901,6 +13019,10 @@
     "dropped": "{count, plural, one {# kolumn som ser ut som personnummer släpptes} other {# kolumner som ser ut som personnummer släpptes}}. Ingenting av dem lämnar webbläsaren.",
     "emptied": "{count, plural, one {# rad har inget i de kolumner som läses och hoppas över} other {# rader har inget i de kolumner som läses och hoppas över}}.",
     "held": "{count, plural, one {Rad {rows} har} other {Rader {rows} har}} sekretessmarkering i filen (en skyddad identitet i Rastra) och läses inte in, som i Skola24. Resten av filen läses.",
+    "suspectedMark": "Kolumnen {name} kan vara en sekretessmarkering under ett annat namn: {rows, plural, one {en rad har} other {# rader har}} ett värde som skulle markera. {rows, plural, one {Raden läses} other {Raderna läses}} in. Är det en sekretessmarkering, välj ”Behandla som sekretessmarkering”, så läses de inte in.",
+    "treatAsMark": "Behandla som sekretessmarkering",
+    "treatedMark": "Kolumnen {name} behandlas som en sekretessmarkering: raderna med ett värde i den läses inte in.",
+    "readAnyway": "Läs raderna ändå",
     "format": {
       "label": "Filen kommer från Skola24",
       "auto": "Känn igen på rubrikerna",
@@ -12930,7 +13052,7 @@
       "unread": {
         "school": "Läses inte: importen gäller skolan du är inloggad på, så skolans namn behövs inte.",
         "department": "Läses inte: Rastra har ingen avdelning (Skola24:s grupp i förskola och fritids).",
-        "confidentialMark": "Läses inte: en rad med siffran 1 här läses inte in alls.",
+        "confidentialMark": "Läses inte: en rad där cellen inte är tom eller ett nej (1, Ja, X …) läses inte in alls.",
         "needsPost": "Läses inte: Rastra sparar signaturen på lärarens tjänst och vägrar en signatur utan tjänstgöringsgrad, som filen inte har. Välj fältet om du ändå vill, och du får importens egna ord.",
         "noImport": "Läses inte: Rastra har ingen import av den här uppgiften."
       }

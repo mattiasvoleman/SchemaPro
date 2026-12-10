@@ -31,13 +31,31 @@ describe("the catalogue of Utgå från ett schema", () => {
   });
 
   it("has a sentence for every reason a lesson of the schedule can be left out", () => {
-    for (const reason of ["NO_SUCCESSOR", "NO_POST", "NOT_IN_WEEK", "OTHER_WEEKS", "AMBIGUOUS", "NOT_STARTABLE", "MORE_THAN_ASKED"]) {
+    for (const reason of ["NO_SUCCESSOR", "NO_POST", "NOT_IN_WEEK", "OTHER_WEEKS", "AMBIGUOUS", "NOT_STARTABLE", "MORE_THAN_ASKED", "OTHER_LENGTH", "TEACHER_CHANGED", "BLOCK_OPEN"]) {
       for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
         const said = say(messages, locale, ["startDrop", reason], { count: 8 });
         expect(said, `${locale} ${reason}`).toContain("8");
         expect(said).not.toMatch(/[{}]/);
       }
     }
+  });
+
+  it("says of a run that wrote nothing that no lesson was removed: what it would have let go stands as before", () => {
+    const reasons = say(sv, "sv", ["startDrop", "TEACHER_CHANGED"], { count: 2 });
+    expect(say(sv, "sv", ["startNoteHoldReleasedUnwritten"], { count: 2, reasons })).toBe(
+      "2 lektioner av de lagda skulle ha släppts: 2 hade en annan lärare än den posten har nu. Motorn lade inget schema, så ingen lektion är borttagen: allt står kvar som förut.",
+    );
+    expect(say(en, "en", ["startNoteHoldReleasedUnwritten"], { count: 1, reasons: "x" })).toContain("1 lesson of those laid would have been let go: x. The engine laid no timetable, so no lesson was removed");
+  });
+
+  it("says the lessons Håll resten let go of as lessons let go, with the plural of one right, and the reasons in the sentence", () => {
+    const reasons = say(sv, "sv", ["startDrop", "TEACHER_CHANGED"], { count: 2 });
+    expect(say(sv, "sv", ["startNoteHoldReleased"], { count: 3, reasons })).toBe(
+      "3 lektioner av de lagda släpptes: 2 hade en annan lärare än den posten har nu. Det posterna sedan saknade fick motorn att lägga.",
+    );
+    expect(say(sv, "sv", ["startNoteHoldReleased"], { count: 1, reasons })).toContain("1 lektion av de lagda släpptes: ");
+    expect(say(en, "en", ["startNoteHoldReleased"], { count: 1, reasons: "x" })).toContain("1 lesson of those laid was let go: x.");
+    expect(say(en, "en", ["startNoteHoldReleased"], { count: 4, reasons: "x" })).toContain("4 lessons of those laid were let go: x.");
   });
 
   it("does not say that a post the run does not lay is locked: a post placed by hand or following another block is not in the week either", () => {
@@ -60,8 +78,30 @@ describe("the catalogue of Utgå från ett schema", () => {
     expect(say(en, "en", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Of 1 lesson,");
   });
 
+  it("says what Håll resten did in whole sentences, with the plural of one lesson right and nothing about lessons that moved", () => {
+    expect(say(sv, "sv", ["startNoteHoldCounts"], { held: 171, laid: 9 })).toBe("171 lektioner hölls kvar på sin plats, och motorn lade 9 lektioner till.");
+    expect(say(sv, "sv", ["startNoteHoldCounts"], { held: 1, laid: 1 })).toBe("1 lektion hölls kvar på sin plats, och motorn lade 1 lektion till.");
+    expect(say(en, "en", ["startNoteHoldCounts"], { held: 171, laid: 9 })).toBe("171 lessons were held in place, and the engine laid 9 lessons more.");
+    expect(say(en, "en", ["startNoteHoldCounts"], { held: 1, laid: 1 })).toBe("1 lesson was held in place, and the engine laid 1 lesson more.");
+  });
+
+  it("says that Håll resten found nothing to hold and the engine laid the whole week, with the plural of one lesson right, and that the choice itself says it comes to the same as From the start", () => {
+    expect(say(sv, "sv", ["startNoteHoldNone"], { laid: 180 })).toBe("Inget låg ännu att hålla kvar, så motorn lade hela veckan: 180 lektioner.");
+    expect(say(sv, "sv", ["startNoteHoldNone"], { laid: 1 })).toBe("Inget låg ännu att hålla kvar, så motorn lade hela veckan: 1 lektion.");
+    expect(say(en, "en", ["startNoteHoldNone"], { laid: 180 })).toBe("Nothing was laid yet to hold, so the engine laid the whole week: 180 lessons.");
+    expect(generate(sv)["startHoldBody"]).toMatch(/Ligger inget ännu lägger motorn hela veckan, som vid Från början/);
+    expect(generate(en)["startHoldBody"]).toMatch(/If nothing is laid yet the engine lays the whole week, as with From nothing/);
+  });
+
+  it("says that Håll resten is the choice that locks, and that what no longer fits stays and shows as a clash", () => {
+    expect(generate(sv)["startHint"]).toMatch(/Håll resten är det enda valet som låser/);
+    expect(generate(en)["startHint"]).toMatch(/Hold the rest is the one choice that locks/);
+    expect(generate(sv)["startHoldBody"]).toMatch(/krock på brädet/);
+    expect(generate(en)["startHoldBody"]).toMatch(/clash on the board/);
+  });
+
   it("names what a run started from, and the saved version by the name the school gave it", () => {
-    for (const source of ["CURRENT", "PREVIOUS_YEAR", "VERSION"]) {
+    for (const source of ["CURRENT", "PREVIOUS_YEAR", "VERSION", "HOLD_REST"]) {
       expect(say(sv, "sv", ["startNoteSource", source], {})).toBeTruthy();
       expect(say(en, "en", ["startNoteSource", source], {})).toBeTruthy();
     }

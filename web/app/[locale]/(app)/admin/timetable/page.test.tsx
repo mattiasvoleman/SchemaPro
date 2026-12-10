@@ -2566,33 +2566,25 @@ describe("the selection's bar", () => {
     // One lock changes no lesson of the page by hand, and the page's own steps go on from where they were: the lock was not one of them.
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
-    // Ta bort: the selection goes with the lessons it named.
+    // Ta bort: asked first, then one request; the selection goes with the lessons it named.
     noMutation.mutateAsync.mockClear();
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 1, removedCalendarLessons: 0, versionId: "v-1" });
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
-    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith("l-slojd"));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "timetable.bulkDelete" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
     await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
     expect(toasts.success).toHaveBeenCalledWith("timetable.bulkDeleted(1)");
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
-    // Undo puts the lesson back with the fields a restore keeps; redo deletes
-    // the lesson undo made.
-    noMutation.mutateAsync.mockClear();
+    // Undo puts the lesson back from the version the removal saved, in one request; redo removes it again.
+    blockApi.post.mockResolvedValueOnce({ lessonIds: ["l-slojd"] });
     await user.click(screen.getByRole("button", { name: "timetable.undo" }));
-    await waitFor(() =>
-      expect(noMutation.mutateAsync).toHaveBeenCalledWith(
-        expect.objectContaining({
-          academicYearId: "y-1",
-          subjectId: "s-sl",
-          studentGroupId: "g-51",
-          dayOfWeek: 1,
-          startTime: "11:00",
-          endTime: "12:00",
-          recurrence: "ALL_WEEKS",
-        }),
-      ),
-    );
-    noMutation.mutateAsync.mockClear();
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/restore", { versionId: "v-1", lessonIds: ["l-slojd"] }));
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 1, removedCalendarLessons: 0, versionId: "v-2" });
     await user.click(screen.getByRole("button", { name: "timetable.redo" }));
-    await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith("x"));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
   });
 });
 
@@ -4522,8 +4514,6 @@ describe("a parallel block (Block i schemat)", () => {
     // Slöjd's second lesson stands apart at 15:00: the block's, not the card's.
     state.lessons = [...LESSONS, ...BLOCK_LESSONS, lesson("l-sv3", "s-sl", "g-ma1", "15:00")];
     const user = userEvent.setup();
-    const ids = () =>
-      noMutation.mutateAsync.mock.calls.map(([body]) => (typeof body === "string" ? body : (body as { id: string }).id)).sort();
     showPage();
     // The apart lesson names the block too; the card is the one with 4ma2.
     const drawn = (await screen.findAllByRole("button", { name: /Språkval åk 4/ })).find((el) =>
@@ -4538,9 +4528,14 @@ describe("a parallel block (Block i schemat)", () => {
     await user.click(await screen.findByRole("button", { name: "massEdit.applyAll(lock|3)" }));
     await waitFor(() => expect(bulkIds()).toEqual(["l-sv1", "l-sv2", "l-sv3"]));
 
-    noMutation.mutateAsync.mockClear();
+    blockApi.post.mockClear();
+    blockApi.post.mockResolvedValueOnce({ deleted: 2 });
     await user.click(screen.getByRole("button", { name: "timetable.bulkDelete" }));
-    await waitFor(() => expect(ids()).toEqual(["l-sv1", "l-sv2"]));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "timetable.bulkDelete" }));
+    await waitFor(() => expect(blockApi.post).toHaveBeenCalled());
+    const [path, body] = blockApi.post.mock.calls[0]! as [string, { lessonIds: string[] }];
+    expect(path).toBe("/api/v1/master-lessons/bulk/delete");
+    expect([...body.lessonIds].sort()).toEqual(["l-sv1", "l-sv2"]);
   });
 
   it("drops the selection when the view changes, as a filter does", async () => {
@@ -6421,5 +6416,90 @@ describe("the address and the colour of the cards (E8 PR 3)", () => {
     await user.click(colourBox());
     await user.click(await screen.findByRole("option", { name: "timetable.colourSubject" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: /timetable\.colourKey/ })).toBeNull());
+  });
+});
+
+describe("marking many on the board (E5b)", () => {
+  const card = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!;
+  const marked = (count: number) => screen.findByText(`timetable.bulkSelected(${count})`);
+
+  it("marks the day's lessons from its name in the header, and unmarks them with the next press", async () => {
+    render(<TimetablePage />);
+    const monday = await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    expect(monday).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(monday);
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    expect(monday).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(monday);
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+  });
+
+  it("marks the rest of the day when only some of it is marked, and unmarks only when every lesson of it is (g683)", async () => {
+    const { container } = render(<TimetablePage />);
+    const monday = await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-ma1"), { key: "Enter", shiftKey: true });
+    expect(await marked(1)).toBeInTheDocument();
+    fireEvent.click(monday);
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    fireEvent.click(monday);
+    await waitFor(() => expect(screen.queryByText(/timetable\.bulkSelected/)).toBeNull());
+  });
+
+  it("marks all the view shows with Ctrl+A on the board, and only what a filter leaves", async () => {
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+  });
+
+  it("marks all of every board in the view per resource", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "boardKeys.dayAll(days.1)" }).length).toBeGreaterThan(1));
+    fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+  });
+
+  it("adds the view's other lessons of the marked lessons' subjects", async () => {
+    const { container } = render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    fireEvent.keyDown(card(container, "l-ma1"), { key: "Enter", shiftKey: true });
+    expect(await marked(1)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "timetable.bulkSameSubject" }));
+    expect(await marked(2)).toBeInTheDocument();
+    // A second press adds nothing and takes nothing away.
+    fireEvent.click(screen.getByRole("button", { name: "timetable.bulkSameSubject" }));
+    expect(await marked(2)).toBeInTheDocument();
+  });
+
+  it("lists the lessons the board shows and no other: a parked lesson is in the tray, not in the list (g683)", async () => {
+    state.lessons = LESSONS.map((l) => (l.id === "l-ma1" ? { ...l, isParked: true } : l));
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewList" }));
+    const table = await screen.findByRole("table", { name: "lessonList.caption" });
+    // The header row and one row for each lesson that is not parked.
+    expect(within(table).getAllByRole("row")).toHaveLength(LESSONS.length);
+    fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length - 1})` }));
+    expect(await marked(LESSONS.length - 1)).toBeInTheDocument();
+  });
+
+  it("shows the view's lessons as a list when that view is chosen, marks them into the same bar, and has no button there for the subject", async () => {
+    const user = userEvent.setup();
+    render(<TimetablePage />);
+    await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewList" }));
+    expect(await screen.findByRole("table", { name: "lessonList.caption" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "timetable.viewPerLabel" })).toBeNull();
+    expect(window.location.search).toContain("view=list");
+    fireEvent.click(screen.getByRole("checkbox", { name: `lessonList.markAll(${LESSONS.length})` }));
+    expect(await marked(LESSONS.length)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "timetable.bulkSameSubject" })).toBeNull();
   });
 });

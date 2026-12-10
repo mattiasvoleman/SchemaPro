@@ -21,6 +21,7 @@
  *
  * The seed is fixed (PROBE_SEED overrides it), and a world that differs is named by its number and seed.
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
@@ -221,8 +222,12 @@ interface Placed {
   length: number;
 }
 
+/** The world's lessons are a random state of the school's tables: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again when the plans are read. */
+const buildWorld = (owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => buildWorldRows(owner, s, rng, w, mode));
+
 /** One world, written as the owner: returns the batch and, for a narrowed plan, the lessons it is narrowed to. */
-async function buildWorld(owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> {
+async function buildWorldRows(owner: Client, s: Setup, rng: ReturnType<typeof generator>, w: number, mode: 'OFF' | 'SOFT' | 'HARD'): Promise<{ batchId: string; only: Set<string> | null }> {
   const day = addDays(FIRST_DAY, w);
   const yearIndex = w < 250 ? 0 : 1;
   const yearId = s.years[yearIndex]!;
@@ -353,8 +358,12 @@ async function buildWorld(owner: Client, s: Setup, rng: ReturnType<typeof genera
   return { batchId, only };
 }
 
+/** The world's lessons are a random state of the school's tables: planted with the rule of D1 (20270331090000) off (booking-rule.ts), which is on again when the plans are read. */
+const plainWorld = (owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> =>
+  withoutTheBookingRule((statement) => owner.query(statement), () => plainWorldRows(owner, s, w, count, hall));
+
 /** A world of `count` cancelled lessons that all run where they stood, each with a room of its own and nobody beside it. */
-async function plainWorld(owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> {
+async function plainWorldRows(owner: Client, s: Setup, w: number, count: number, hall = false): Promise<string> {
   const day = addDays(FIRST_DAY, w);
   const yearId = s.years[w < 250 ? 0 : 1]!;
   const group = s.groups[w < 250 ? 0 : 1]![0]!;

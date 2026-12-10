@@ -27,6 +27,7 @@ import { strict as assert } from 'node:assert';
 import 'reflect-metadata';
 import { Client } from 'pg';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
 
 const SLUG = 'probe-judgelaid-orakel';
@@ -303,10 +304,13 @@ async function main(): Promise<void> {
             }
             const otherTeacher = [...planted.teacherId.values()].find((id) => id !== target.teacherId)!;
             const otherSubject = [...planted.subjectId.values()].find((id) => id !== target.subjectId)!;
-            await owner.query(
-              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
-               VALUES ($1, $2, $3, $4, $5, $6, '09:00', $7, false, true, now())`,
-              [planted.school, planted.year, otherSubject, target.studentGroupId, otherTeacher, day, clock(540 + length)],
+            // The lesson stands where the world's own lessons may stand twice (a random teacher, at 09:00), so it is planted with the rule of D1 off: the proposal is what is asked, not the write.
+            await withoutTheBookingRule((statement) => owner.query(statement), () =>
+              owner.query(
+                `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+                 VALUES ($1, $2, $3, $4, $5, $6, '09:00', $7, false, true, now())`,
+                [planted.school, planted.year, otherSubject, target.studentGroupId, otherTeacher, day, clock(540 + length)],
+              ),
             );
             const moveDto = { academicYearId: planted.year, scope: 'BRICKS' as const, bricks: [{ postId: target.postId, teacherId: target.teacherId, minutes: target.minutes, nth: target.nth }], mayMove: { max: 2 } };
             let movedWithout = '';

@@ -1,0 +1,122 @@
+import { BadRequestException } from '@nestjs/common';
+import { PIPES_METADATA } from '@nestjs/common/constants';
+import { ImportController } from './import.controller';
+import { DOOR_MAX_ROWS, ImportBodyDoor } from './import-body-door.pipe';
+
+const door = new ImportBodyDoor();
+const BODY = { type: 'body' } as const;
+const messageOf = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(BadRequestException);
+    return (error as BadRequestException).message;
+  }
+  throw new Error('the door let it through');
+};
+const row = (over: Record<string, unknown> = {}) => ({ firstName: 'Anna', lastName: 'Berg', email: 'anna@skola.example', phone: '070-123 45 67', ...over });
+
+describe('ImportBodyDoor: no personnummer and no NUL in any value of an import (g383-O-1, g433-L-3)', () => {
+  it('lets a clean import through as it is, the same object', () => {
+    const body = { rows: [row(), row({ firstName: 'Bo' })], rowNumbers: [2, 3] };
+    expect(door.transform(body, BODY)).toBe(body);
+  });
+
+  it.each([
+    ['a personnummer with a hyphen', '19900101-1234'],
+    ['ten digits with a hyphen', '900101-1234'],
+    ['twelve digits without', '199001011234'],
+    ['a samordningsnummer (day plus 60)', '19900161-1234'],
+    ['a TF number', '19900103TF01'],
+    ['a TF number in lower case with a blank', '19900103 tf 01'.replace(' tf ', ' tf')],
+    ['a number in a sentence', 'Se även 900101-1234 i pärmen'],
+    ['a number with a no-break space', '900101 1234'],
+    ['a number in fullwidth digits', '９００１０１-１２３４'],
+  ])('refuses %s in any field, by row and never by value', (_what, value) => {
+    for (const field of ['note', 'firstName', 'email', 'name', 'className']) {
+      const body = { rows: [row(), row({ [field]: value })] };
+      const message = messageOf(() => door.transform(body, BODY));
+      expect(message).toMatch(/^Rad 2 har något som ser ut som ett personnummer eller ett TF-nummer\./);
+      // The sentence has no digit run of the number, whatever its spelling: nothing is echoed.
+      expect(message).not.toMatch(/\d{4}/);
+      expect(message).not.toContain(value);
+    }
+  });
+
+  it('names the rows by the numbers of the file when it sends them, and by position when it does not', () => {
+    const bad = row({ note: '900101-1234' });
+    expect(messageOf(() => door.transform({ rows: [row(), bad, row(), bad], rowNumbers: [2, 3, 4, 7] }, BODY))).toMatch(/^Raderna 3 och 7 har /);
+    expect(messageOf(() => door.transform({ rows: [row(), bad, row(), bad] }, BODY))).toMatch(/^Raderna 2 och 4 har /);
+    // A position without a number (a list shorter than rows) falls back to its place.
+    expect(messageOf(() => door.transform({ rows: [row(), bad], rowNumbers: [5] }, BODY))).toMatch(/^Rad 2 har /);
+  });
+
+  it('lists at most twenty rows and counts the rest, in the order of the file', () => {
+    const rows = Array.from({ length: DOOR_MAX_ROWS + 14 }, () => row({ note: '900101-1234' }));
+    const message = messageOf(() => door.transform({ rows }, BODY));
+    expect(message).toMatch(new RegExp(`^Raderna 1, 2, [0-9, ]+, ${DOOR_MAX_ROWS} och 14 till har `));
+    expect(message.length).toBeLessThan(400);
+  });
+
+  it('names a row once, however many of its values are numbers', () => {
+    const message = messageOf(() => door.transform({ rows: [row({ note: '900101-1234', firstName: '19900101-1234' })] }, BODY));
+    expect(message).toMatch(/^Rad 1 har /);
+  });
+
+  it('looks in a list inside a row too, to a depth, as a row of a timplan or a requirement may carry one', () => {
+    const body = { rows: [{ label: 'x', cells: [{ hours: 2, note: '900101-1234' }], codes: ['A', ['19900101-1234']] }] };
+    expect(messageOf(() => door.transform(body, BODY))).toMatch(/^Rad 1 har något som ser ut som ett personnummer/);
+  });
+
+  it('refuses a NUL in any value, by row, with its own sentence, and a personnummer first when a file has both', () => {
+    const nul = row({ note: 'a\u0000b' });
+    expect(messageOf(() => door.transform({ rows: [row(), nul] }, BODY))).toBe(
+      'Rad 2 har ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet ur filen och läs in den igen.',
+    );
+    const both = { rows: [nul, row({ note: '900101-1234' })] };
+    expect(messageOf(() => door.transform(both, BODY))).toMatch(/^Rad 2 har något som ser ut som ett personnummer/);
+  });
+
+  it('does not take a date, a period, a time, a phone number written with hyphens or a name for a personnummer', () => {
+    const body = {
+      rows: [
+        row({ note: '2026-08-17' }),
+        row({ note: '2026-08-17-2026-12-18' }),
+        row({ note: '2026-08-17 2026-12-18' }),
+        row({ note: '08:00-08:40' }),
+        row({ phone: '08-123 456 78' }),
+        row({ phone: '+46 70 123 45 67' }),
+        row({ firstName: 'Ö'.repeat(60) }),
+        row({ note: 'Grupp 7A, sal 112, 2 x 40 min' }),
+      ],
+    };
+    expect(door.transform(body, BODY)).toBe(body);
+  });
+
+  it('lets a bare telephone number through in a phone field, as the browser does, and nowhere else (isBareTelephone)', () => {
+    // More than half of the numbers that begin 070 read as a date and four digits: the browser holds no row back for one in the telephone column (web/lib/column-mapping.ts),
+    // so a file with them imports today and the door must not refuse the whole file for them.
+    const bare = { rows: [row({ phone: '0701234567' }), row({ phone: '070 123 45 67' }), row({ phone: '0709012345' }), row({ phone: '0812345678' })] };
+    expect(door.transform(bare, BODY)).toBe(bare);
+    // Another field is no telephone field; a number that is not the national form is a personnummer in the phone field too; a NUL is a NUL anywhere.
+    for (const dirty of [row({ note: '0701234567' }), row({ phone: '900101-1234' }), row({ phone: '9001011234' }), row({ phone: '19900101-1234' }), row({ phone: '0701234567 ' + '900101-1234' })]) {
+      expect(messageOf(() => door.transform({ rows: [dirty] }, BODY))).toMatch(/^Rad 1 har något som ser ut som ett personnummer/);
+    }
+    expect(messageOf(() => door.transform({ rows: [row({ phone: '070123\u00004567' })] }, BODY))).toMatch(/^Rad 1 har ett nolltecken/);
+  });
+
+  it('is a door on the body only, and on a body that has rows', () => {
+    const dirty = { rows: [row({ note: '900101-1234' })] };
+    expect(door.transform(dirty, { type: 'query' })).toBe(dirty);
+    expect(door.transform(dirty, { type: 'custom' })).toBe(dirty);
+    expect(door.transform(null, BODY)).toBeNull();
+    expect(door.transform('900101-1234', BODY)).toBe('900101-1234');
+    const noRows = { note: '900101-1234' };
+    expect(door.transform(noRows, BODY)).toBe(noRows);
+  });
+
+  it('is on every route of the import controller, as the controller\'s own pipe', () => {
+    const pipes = Reflect.getMetadata(PIPES_METADATA, ImportController) as unknown[];
+    expect(pipes).toContain(ImportBodyDoor);
+  });
+});

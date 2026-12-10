@@ -74,6 +74,29 @@ describe("the words of the file, and the words of the app", () => {
     );
   });
 
+  it("says of a column that may be a mark what it is and how many rows, that they are read, and the way out that holds them, in both languages", () => {
+    const swedish = say(sv, "sv", ["suspectedMark"], { name: "Sekretess", rows: 1 });
+    const english = say(en, "en", ["suspectedMark"], { name: "Sekretess", rows: 1 });
+    expect(swedish).toBe(
+      "Kolumnen Sekretess kan vara en sekretessmarkering under ett annat namn: en rad har ett värde som skulle markera. Raden läses in. Är det en sekretessmarkering, välj ”Behandla som sekretessmarkering”, så läses de inte in.",
+    );
+    expect(english).toBe(
+      "The column Sekretess may be a confidential mark under another name: one row has a value that would mark. The row is read. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
+    );
+    expect(say(sv, "sv", ["suspectedMark"], { name: "Skydd", rows: 3 })).toMatch(/: 3 rader har ett värde som skulle markera\. Raderna läses in\./);
+    expect(say(en, "en", ["suspectedMark"], { name: "Skydd", rows: 3 })).toMatch(/: 3 rows have a value that would mark\. The rows are read\./);
+    // The words of the way out are the words of the button: the sentence names it as the button says it.
+    expect(swedish).toContain(`”${say(sv, "sv", ["treatAsMark"])}”`);
+    expect(english).toContain(`“${say(en, "en", ["treatAsMark"])}”`);
+  });
+
+  it("says of a column the user has said is a mark that its rows are not read, and has a button that reads them again, in both languages", () => {
+    expect(say(sv, "sv", ["treatedMark"], { name: "Sekretess" })).toBe("Kolumnen Sekretess behandlas som en sekretessmarkering: raderna med ett värde i den läses inte in.");
+    expect(say(en, "en", ["treatedMark"], { name: "Sekretess" })).toBe("The column Sekretess is treated as a confidential mark: the rows with a value in it are not read.");
+    expect(say(sv, "sv", ["readAnyway"])).toBe("Läs raderna ändå");
+    expect(say(en, "en", ["readAnyway"])).toBe("Read the rows anyway");
+  });
+
   it("names the file's mark and the app's word for it in one sentence, in both languages", () => {
     const swedish = say(sv, "sv", ["held"], { count: 1, rows: "2" });
     const english = say(en, "en", ["held"], { count: 1, rows: "2" });

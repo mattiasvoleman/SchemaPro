@@ -150,6 +150,9 @@ describe('the active year’s statement budget', () => {
       'masterLesson.findMany › extraGroups',
       'masterLesson.findMany › participants',
       'teachingRequirement.findMany',
+      // Växlingstiden (F1, changeover.ts): a lesson of the day stands within an hour, so the clash rule asks the school's ramtider whether a margin holds between them. This school writes
+      // none, and the board's facts below take the same rows: no statement more than before, only earlier.
+      'frameTime.findMany',
       // Veckor utan skoldag (school-weeks.ts): two lessons share the hour, so the rule asks whether they can meet only
       // in the weeks of a lov — the year's breaks and, this school having some, the year's days and its groups' years.
       // A school with no break pays the first only; a day nothing overlaps on pays none.
@@ -173,7 +176,6 @@ describe('the active year’s statement budget', () => {
       // or a lesson edited on the tray asks none of them.
       'academicYear.findUnique',
       'studentGroup.findMany',
-      'frameTime.findMany',
       'lunchSitting.findMany',
       'availabilityConstraint.findMany',
       'user.findMany',

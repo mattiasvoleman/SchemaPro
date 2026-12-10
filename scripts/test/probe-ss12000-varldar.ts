@@ -11,6 +11,7 @@
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' WORLDS=60 SEED=2 \
  *   ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-ss12000-varldar.ts
  */
+import { withoutTheBookingRule } from './booking-rule';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -60,8 +61,9 @@ async function main(): Promise<void> {
       for (let world = 1; world <= worlds; world += 1) await db.query('CALL ss12000_h.run_world($1, $2)', [world, seed]);
       return new Map((await db.query('SELECT w, md5 FROM ss12000_h.dump ORDER BY w')).rows.map((row) => [row.w as number, row.md5 as string]));
     };
-    const before = await run(OLD);
-    const after = await run(NEW);
+    // The worlds are random states of the tables, not timetables: the rule that a teacher, a room and a class are held once (D1) is off for them (booking-rule.ts). No write path of
+    // the product writes a master lesson here: the harness's own random writes are the premise the SS12000 triggers react to, and what is compared is their trace.
+    const [before, after] = await withoutTheBookingRule((statement) => db.query(statement), async () => [await run(OLD), await run(NEW)] as const);
     assert.equal(before.size, worlds, 'every world was run with the old functions');
     const differing = [...before].filter(([world, hash]) => after.get(world) !== hash).map(([world]) => world);
     assert.deepEqual(differing, [], `the trace differs in world(s) ${differing.slice(0, 5).join(', ')} (seed ${seed}): read ss12000_h.dump with the old functions installed and then with the new`);

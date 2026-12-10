@@ -76,6 +76,19 @@ export interface PersonDump {
    * another's rights (GDPR art. 15.4), and the row is the registrar's act, not the hirer's data.
    */
   thirdParty?: readonly string[];
+  /**
+   * Columns that hold WHO ASKED for a row (the member of staff who started a run) in a table whose rows are the extract's because json
+   * names the person (`inside`), not because the person asked. A teacher named only in the notes of a run the rektor started is in the
+   * extract with her own entries (narrowToPersons); the rektor's id is not hers, and the cell is empty unless the one who asked is one of the
+   * persons asked for (g431-L-5). Counted in the manifest like every cell the extract empties.
+   */
+  askedBy?: readonly string[];
+  /**
+   * Columns written empty in every row, and counted: an id that points at another person's row and tells the person nothing (the id of the
+   * absence a pass was confirmed against, which the three tables of K7b empty too: g504-L-3). A cell that held an empty list counts: it held a value
+   * (a candidate's `lessons` is NOT NULL DEFAULT '[]'), and a null does not.
+   */
+  hidden?: readonly string[];
   kind: AccessKind;
 }
 
@@ -121,6 +134,14 @@ const aboutColleague = (decision: PersonTableDecision, column: string, hides: re
 /** The rows hold somebody else's data in these columns: see PersonDump.thirdParty. */
 const withThirdParty = (decision: PersonTableDecision, columns: readonly string[]): PersonTableDecision =>
   'dump' in decision ? { dump: { ...decision.dump, thirdParty: columns } } : decision;
+
+/** The rows are a run's: `columns` say who asked, and the person asked for stands in the run's json (see PersonDump.askedBy). */
+const askedBy = (decision: PersonTableDecision, columns: readonly string[]): PersonTableDecision =>
+  'dump' in decision ? { dump: { ...decision.dump, askedBy: columns } } : decision;
+
+/** `columns` are empty in every row: see PersonDump.hidden. */
+const withHidden = (decision: PersonTableDecision, columns: readonly string[]): PersonTableDecision =>
+  'dump' in decision ? { dump: { ...decision.dump, hidden: columns } } : decision;
 
 const staff = (columns: readonly string[], through?: PersonDump['through']) => dump(columns, 'EMPLOYMENT', through);
 const away = (columns: readonly string[], through?: PersonDump['through']) => dump(columns, 'STAFF_ABSENCES', through);
@@ -237,7 +258,9 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   SubstitutePoolMembers: away(['userId', 'createdByUserId']),
   SubstituteAvailabilities: away(['userId']),
   CoverRequestRecipients: away(['userId']),
-  CoverConfirmations: away(['userId']),
+  // The vikarie's tap on a pass: which lesson and when are theirs. The absence the pass belongs to is the colleague's (the tables of K7b
+  // empty it), and an id that tells the vikarie nothing is not handed over (g504-L-3).
+  CoverConfirmations: withHidden(away(['userId']), ['absenceId']),
   CoverRequestLessons: away([], [['absenceId', 'TeacherAbsences', 'userId']]),
   CoverRequests: dump(['requestedByUserId', 'acceptedByUserId']),
   // Kvittens (20270117091000): what a guardian was asked and when they confirmed (and the pupil it was about), and the
@@ -292,6 +315,8 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
     excluded:
       'En liggare över vilka lektioner en lärare påmints om. Ingen roll kan läsa tabellen (bara databasens påminnelsefunktion rör den), så en administratör kan inte lämna ut den; raderna följer med personen när hen tas bort.',
   },
+  // Gallringens minne av en inloggning som fastnat (20270330090000): hur många nätter leverantören inte velat radera en avgången persons inloggning, och de två dagarna.
+  GallringLoginFailures: dump(['userId']),
   // Krisläge (20270113091000): who started and ended an alarm, the teacher on a call, the pupil on its list and the state they
   // were reported in, and the reports themselves. A person who is removed keeps their rows without them; the rows are theirs.
   CrisisAlarms: dump(['startedByUserId', 'endedByUserId']),
@@ -304,12 +329,28 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   PersonProtectionEvents: dump(['userId', 'actorId']),
   IntegrationApiKeys: dump(['createdById']),
   // A run keeps teacher ids in json too: subjectIds in its conflicts, notes and the params of its summary and its failure, and teacherIds
-  // and resourceIds in the analysis that offers changes (the review of #385, L-9). Read as StaffingSearchRuns' checkpoint is.
+  // in the analysis that offers changes (the review of #385, L-9; its resourceIds are the rules', not persons': g431-L-3). Read as
+  // StaffingSearchRuns' checkpoint is.
   // And the engine's answer a run keeps for 24 hours (E9, 20270326090000): a lesson of a shared post carries its own teacher's id.
-  OptimizationJobs: dump(['actorId'], 'PEOPLE', [], ['conflicts', 'notes', 'suggestions', 'conflictSummaryParams', 'errorParams', 'answer']),
-  ScheduleCandidateRuns: dump(['createdById']),
+  // The one who asked (actorId) is the extract's only when it is one of the persons asked for: a teacher named only in the json of a
+  // run the rektor started is not handed the rektor's id (g431-L-5).
+  OptimizationJobs: askedBy(
+    dump(['actorId'], 'PEOPLE', [], ['conflicts', 'notes', 'suggestions', 'conflictSummaryParams', 'errorParams', 'answer']),
+    ['actorId'],
+  ),
+  // The free-day wishes the draft the run was solved from breaks (draftNotes, g670 L1): conflict-shaped entries that name teachers in subjectIds, a whole
+  // school's of them. A teacher named only there is in the extract with her own entries, and the one who asked for the candidates (createdById) is not the
+  // extract's unless asked for, as for a Generera run.
+  ScheduleCandidateRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['draftNotes', 'errorParams']), ['createdById']),
+  // A candidate of those runs: no person column and no key, the teachers named only in the json of what could not be kept (notes, the
+  // rules that gave way in deviations, conflicts, the values of a failure's sentence: subjectIds, server-side). A week at most, with its
+  // run. Its lessons and lunches are the school's whole timetable as one candidate laid it, a requirement, a room and a class to each,
+  // never a person (lessonsForStorage, lunchesForStorage): they are what the candidate is, not what it says about the person, and are
+  // empty (g431 uppföljning 2).
+  ScheduleCandidates: withHidden(dump([], 'PEOPLE', [], ['conflicts', 'notes', 'deviations', 'errorParams']), ['lessons', 'lunches']),
   // Lärarval F3 (20270227090000): who asked for a search, and the moves it kept (a lead's teacher id, in json) for a day.
-  StaffingSearchRuns: dump(['createdById'], 'PEOPLE', [], ['checkpoint']),
+  // errorParams too (g670 L2): the code writes only { code } there today, and a value that names a teacher would come through whole.
+  StaffingSearchRuns: askedBy(dump(['createdById'], 'PEOPLE', [], ['checkpoint', 'errorParams']), ['createdById']),
   ScheduleChangeLogs: dump(['actorId']),
   ScheduleVersions: dump(['createdById']),
   Ss12000Sources: dump(['createdById']),
@@ -365,6 +406,16 @@ export const WITHOUT_KEY: Readonly<Record<string, readonly string[]>> = {
   TeacherAbsenceCovers: ['removedTeachers'],
   TeacherEmploymentLogs: ['actorId'],
   UserRoleChanges: ['actorId'],
+};
+
+/**
+ * The tables that name a person ONLY in json: no person column, no key to Users, and so neither in the removal's inventory nor in
+ * WITHOUT_KEY (whose columns the probe finds by their names). Each is dumped by the json columns listed here (`inside`), narrowed to the
+ * person as every json column is (narrowToPersons). scripts/test/probe-school-export.ts (k-i1) holds the columns to the catalogue: each
+ * exists and is json.
+ */
+export const NAMED_IN_JSON: Readonly<Record<string, readonly string[]>> = {
+  ScheduleCandidates: ['conflicts', 'notes', 'deviations', 'errorParams'],
 };
 
 /** Columns the probe's catalogue scan finds by name that do not hold a user of the school, and why. */
@@ -529,6 +580,31 @@ export function emptyPupilPart(file: TableFile, rows: Array<Record<string, unkno
     for (const column of [pupil.column, ...pupil.hides, ...elsewhere]) {
       if (row[column] !== null && row[column] !== undefined) emptied += 1;
       row[column] = null;
+    }
+  }
+  return emptied;
+}
+
+/**
+ * The cells of a table that are not the persons asked for's, emptied in place: the id of whoever asked for a run, where the persons
+ * asked for are named only in the run's json (PersonDump.askedBy), and the columns that are empty in every row (PersonDump.hidden).
+ * Returns how many cells that held something were emptied, for the manifest.
+ */
+export function emptyForeignCells(file: TableFile, rows: Array<Record<string, unknown>>, asked: ReadonlySet<string>): number {
+  const { askedBy: askers = [], hidden = [] } = file.dump;
+  if (askers.length === 0 && hidden.length === 0) return 0;
+  let emptied = 0;
+  for (const row of rows) {
+    for (const column of askers) {
+      const who = row[column];
+      if (typeof who !== 'string' || asked.has(who.toLowerCase())) continue;
+      row[column] = null;
+      emptied += 1;
+    }
+    for (const column of hidden) {
+      if (row[column] === null || row[column] === undefined) continue;
+      row[column] = null;
+      emptied += 1;
     }
   }
   return emptied;

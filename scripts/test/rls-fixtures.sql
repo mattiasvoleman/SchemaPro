@@ -2760,7 +2760,8 @@ BEGIN
       ('fe000000-0000-4000-8000-000000002750'::uuid, 4, time '13:00', time '14:00', 'ODD_WEEKS', date '2030-09-02', date '2030-12-20', false, false),
       ('fe000000-0000-4000-8000-000000002750'::uuid, 3, time '09:00', time '10:00', 'ALL_WEEKS', NULL, NULL, true, false),
       ('fe000000-0000-4000-8000-000000002750'::uuid, 5, time '08:00', time '09:00', 'ALL_WEEKS', NULL, NULL, false, true),
-      ('fe000000-0000-4000-8000-000000002754'::uuid, 1, time '09:00', time '10:00', 'ALL_WEEKS', NULL, NULL, false, false),
+      -- Monday 16:00: the class of M's other fixture lessons has a lesson at 09:00, and a class is held once at a time (the trigger of 20270331090000).
+      ('fe000000-0000-4000-8000-000000002754'::uuid, 1, time '16:00', time '17:00', 'ALL_WEEKS', NULL, NULL, false, false),
       ('fe000000-0000-4000-8000-000000002753'::uuid, 1, time '11:00', time '12:00', 'ALL_WEEKS', NULL, NULL, false, false),
       ('fe000000-0000-4000-8000-000000002752'::uuid, 1, time '13:00', time '14:00', 'ALL_WEEKS', NULL, NULL, false, false),
       ('fe000000-0000-4000-8000-000000002755'::uuid, 2, time '13:00', time '14:00', 'ALL_WEEKS', NULL, NULL, false, false),
@@ -3461,6 +3462,22 @@ BEGIN
   VALUES (s2, 'rg-annan-t@example.invalid', 'Annan', 'Lärare', 'TEACHER', '00000000-0000-4000-8000-f20000000032', true, now());
   INSERT INTO "TeacherReportingDays" ("schoolId", "teacherId", "day", held, reported)
   SELECT s2, "id", '2026-09-15', 4, 3 FROM "Users" WHERE "schoolId" = s2 AND "email" = 'rg-annan-t@example.invalid';
+END $$;
+
+-- Gallring's memory of a login that stuck (20270330090000): a row for the deactivated teacher of the Rapporteringsgrad school and one for the other school's
+-- teacher, so the policy (a school's administrators read their own school's) can be shown to admit one and to refuse every other reader; and one for a teacher
+-- of the matrix school, so the role matrix (section 116) has a row of the table to probe.
+DO $$
+BEGIN
+  INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn")
+  SELECT u."id", u."schoolId", 2, current_date
+    FROM "Users" u WHERE u."email" IN ('rg-t4@example.invalid', 'rg-annan-t@example.invalid')
+  ON CONFLICT ("userId") DO NOTHING;
+  INSERT INTO "GallringLoginFailures" ("userId", "schoolId", failures, "lastFailedOn")
+  SELECT t."id", t."schoolId", 2, current_date
+    FROM (SELECT u."id", u."schoolId" FROM "Users" u JOIN "Schools" sc ON sc."id" = u."schoolId"
+           WHERE sc."slug" = 'rls-roller-school' AND u."role" = 'TEACHER' ORDER BY u."createdAt", u."id" LIMIT 1) t
+  ON CONFLICT ("userId") DO NOTHING;
 END $$;
 
 -- The matrix school's rows for Rapporteringsgrad (20270112090100), so the role
@@ -4665,7 +4682,11 @@ BEGIN
   LOOP
     INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId", "createdAt") VALUES (req, m, pupil, guardian, now() - interval '3 days');
   END LOOP;
+  -- The request is three days old on purpose, and the guard refuses a link to a question that is more than ten minutes old (20270329090000),
+  -- which no route does: the fixture writes the link as the owner, with the guard off for the one row.
+  ALTER TABLE "ConsentAsks" DISABLE TRIGGER "ConsentAsks_guard";
   INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (req, m, lst);
+  ALTER TABLE "ConsentAsks" ENABLE TRIGGER "ConsentAsks_guard";
 END $$;
 
 -- Lokal (20270204091000), sections 440-444: a school of its own, with its people and

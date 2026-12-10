@@ -99,6 +99,9 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Från ett annat program": "scheduleExchange.table.title",
   Förutsättningar: "generate.prerequisites",
   "Generera schema": "generate.run",
+  // 3.7: the choice on Generera that lays only what is missing (Håll resten), and the link to the board after a run that laid nothing (Öppna brädet).
+  "Håll resten": "generate.startHold",
+  "Öppna brädet": "generate.toTheBoardLink",
   Importera: "csvImport.import",
   "Kom igång": "setup.title",
   "Kontrollera veckan": "weekCheck.button",
