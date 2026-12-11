@@ -2,6 +2,7 @@ import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import * as holds from '../calendar/hold-lesson-rows';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
 import type { PossibleTimesService } from '../calendar/possible-times.service';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
@@ -65,10 +66,11 @@ const keyOf = (entry: TrayBrick): string => `${entry.postId}|${entry.teacherId ?
 describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production database)', () => {
   /**
    * What a write costs where it costs most, measured since Väg A and E12 (scripts/bench/ta-in-satser.ts with TA_IN_CHANGEOVER=5): a lesson of the tray put back in a school that publishes in Direkt,
-   * 13 statements a write (14 with a sister school in the huvudman), some 200 fixed (250 here), and 0.2 s of the computers' own time a write on a loaded machine. The time of a Ta in at a round trip
-   * of `ms` is the sum.
+   * 13 statements a write (14 with a sister school in the huvudman), some 200 fixed (250 here). That is the bench's school: with the lessons naming pupils (a teaching group's: +5 or 6 a write, the
+   * same for two pupils as for ten) and the lunch window over the whole day (+2 or 3) it is 22 a write (g697: 3 560 to 3 590 statements and 85 s for 160 at 20 ms, in a school published for the
+   * whole year), and 0.1 s of the computers' own time a write on a loaded machine. The time of a Ta in at a round trip of `ms` is the sum.
    */
-  const WORST = { statementsPerWrite: 14, fixedStatements: 250, ownSecondsPerWrite: 0.2 };
+  const WORST = { statementsPerWrite: 23, fixedStatements: 250, ownSecondsPerWrite: 0.1 };
   /** What a write cost before Väg A, the figures the time given was raised for (g584): kept for the proof below that the numbers changed for a reason. */
   const BEFORE_VAG_A = { statementsPerWrite: 58, fixedStatements: 59, ownSecondsPerWrite: 0.16 };
   const secondsAt = (writes: number, roundTripMs: number, cost = WORST): number => (cost.fixedStatements + cost.statementsPerWrite * writes) * (roundTripMs / 1000) + cost.ownSecondsPerWrite * writes;
@@ -92,8 +94,8 @@ describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production d
       }
     }
     expect(tooSlow).toEqual([]);
-    // The most a Ta in can be (160 writes of the dearest kind) takes about 82 s at 20 ms: under the ceiling, with a quarter to spare and more.
-    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan((FILL_APPLY_CEILING_MS / 1000) * 0.75);
+    // The most a Ta in can be (160 writes of the dearest kind) takes about 95 s at 20 ms: under the ceiling, with a fifth to spare.
+    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan((FILL_APPLY_CEILING_MS / 1000) * 0.85);
   });
 
   it('was not enough before Väg A: a second a write, and 90 bricks with 30 moved, ran out from 28 writes of the dearest kind at 20 ms (the proof that the time a write is given changed for a reason)', () => {
@@ -385,6 +387,8 @@ describe('BoardFillService', () => {
       const [, , laid, , given] = (fillByMoving as jest.Mock).mock.calls[0] as [unknown, unknown, unknown[], unknown, FillMoveOptions];
       expect(laid).toHaveLength(2);
       expect(given.maxMoved).toBe(4);
+      // The bricks and the lessons moved are one count, FILL_MAX_WRITES, in the move round as in Ta in (g697: with 80 written here the round stopped at half of what Ta in takes, and no test said so).
+      expect(given.maxWrites).toBe(FILL_MAX_WRITES);
       expect(given.deadline).toBeGreaterThanOrEqual(before + service.budgetMs);
       expect(given.deadline).toBeLessThanOrEqual(Date.now() + service.budgetMs);
       expect(proposal.moved).toEqual([movedRecord]);
@@ -520,6 +524,18 @@ describe('BoardFillService', () => {
         expect(Math.max(...masters.updateIn.mock.invocationCallOrder)).toBeLessThan(tray.writeBrick.mock.invocationCallOrder[0]!);
         expect(versions.snapshotInTransaction.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
+      });
+
+      // The published rows of every lesson Ta in moves or lays back are held in id order before the first is written (hold-lesson-rows.ts), so that it queues with a writer that holds
+      // rows of two of them (g576 L-1). scripts/test/probe-radlas.ts proves the same hold against a database for the other writers of several lessons.
+      it('holds the published rows of the lessons it moves and lays back, together, before the first of them is written', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
+        const hold = jest.spyOn(holds, 'holdRowsOfLessons');
+        await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
+        expect(hold).toHaveBeenCalledTimes(1);
+        expect(hold.mock.calls[0]!.slice(0, 3)).toEqual([tx, 'DIRECT', [L1, L2]]);
+        expect(hold.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+        hold.mockRestore();
       });
 
       it('writes a lesson that is moved with its own length at the new place, whatever the length is: a lesson of 45 minutes is 45 minutes there (g567)', async () => {

@@ -10,9 +10,11 @@ export type FillScope = (typeof FILL_SCOPES)[number];
 /**
  * The most bricks one question is asked for, which is the most lessons one Ta in lays. Ta in writes them in ONE transaction that has to end before its time (applyTimeoutMs, at most 120 s), and the
  * statements are measured with scripts/bench/ta-in-satser.ts (the high school, with a changeover of five minutes and a lunch window over the whole day, TA_IN_CHANGEOVER=5): since Väg A and E12 a write
- * costs 7 to 8 statements and the dearest, a lesson of the tray put back in a school that publishes in Direkt, 13, beside some 200 for the transaction. At the 20 ms a statement takes to the
- * production database and back (17 ms measured, every limit must hold at 20), measured with that wait before every statement and the machine loaded: 160 bricks with 30 lessons moved took 38 s and 160
- * lessons put back in Direkt 54 s, of the 120. So 160, with half the time to spare; a year of the school's shape (some 126 bricks, M10) fits one round (E7c). It was 80 while a write was 39 to 53.
+ * costs 7 to 8 statements, a lesson of the tray put back in a school that publishes in Direkt 13, and the dearest, such a lesson that names pupils with a lunch window over the whole day,
+ * 22 to 23 (g697: the named pupils, the other classes and the class's own pupils are read for each), beside some 200 for the transaction. At the 20 ms a statement takes to the
+ * production database and back (17 ms measured, every limit must hold at 20), measured with that wait before every statement and the machine loaded: 130 bricks with 30 lessons moved (160 writes: bricks and moves are one count) took 24 s and 160
+ * lessons put back in Direkt 54 s, and 160 of the dearest 85 s, of the 120. So 160: the dearest is some 1.4 times under the limit, which it reaches at some 30 ms a statement (65 to 75 s at the 17 ms of today),
+ * and a year of the school's shape (some 126 bricks, M10) fits one round (E7c). It was 80 while a write was 39 to 53.
  */
 export const FILL_MAX_BRICKS = 160;
 

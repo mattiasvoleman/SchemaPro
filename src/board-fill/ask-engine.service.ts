@@ -41,7 +41,7 @@ export const FILL_ASK_MAX_BRICKS = 80;
  * school got the filter's anonymous 500 for an answer that was laid. Ten seconds and half a second for each brick (50 s for 80) was sized to that. The judge now begins a batch (write-batch.ts,
  * `BoardFillService.judgeLaid`) and reads what no brick can change once for the whole question: 80 bricks are 91 statements, some 2 s at 20 ms, and a question in which every brick is refused
  * (each refusal names the lesson in the way) about 230 and 5 s. The time is not lowered: a limit is not moved by a change that makes a read cheaper, and what the batch is worth for the number of
- * bricks (FILL_MAX_BRICKS) is for a measurement of the judge's own processor time, which nobody has made.
+ * bricks (FILL_ASK_MAX_BRICKS) is for a measurement of the judge's own processor time, which nobody has made.
  */
 export const askJudgeTimeoutMs = (bricks: number): number => Math.max(15_000, 10_000 + bricks * 500);
 /** The engine's own time for a question, in seconds (SearchOptions.maxSeconds): the answer comes inside it, TIMEOUT when it does not. */
