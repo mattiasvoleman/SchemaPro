@@ -17,6 +17,10 @@
  * A school above the database's bind limit (32 767 parameters, one per row for each relation the read loads) used to fail on the read; a school above ~16 000 rows
  * used to fail on the time (one UPDATE per row, 7 ms each, in a 120 s transaction).
  *
+ * With KEPT over 0 that percent of the lessons are not made again: they keep their ids and get a room of their own, so the publication carries them (hold-lesson-rows.ts,
+ * holdRowsForCarry) while the rest of the school's rows wait as pending removals (g692 L-3: with every lesson made again the publication holds nothing of its own, and
+ * the plan of the hold over a record without statistics was never run).
+ *
  * With CHANGED over 0 every third row of the lessons that are going to change is cancelled: a cancelled row ahead is adopted by the lesson made again and given its participants
  * (rewriteCopies, E9, g561 L-5: no row of this probe did that before), and the probe asserts that each is still cancelled and carries the new lesson's classes.
  *
@@ -44,6 +48,9 @@ import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.servi
 
 const variant = process.env['VARIANT'] ?? 'x';
 const changedPct = Number(process.env['CHANGED'] ?? '0');
+const keptPct = Number(process.env['KEPT'] ?? '0');
+/** The lessons KEPT keeps (by their id, so the same ones every time the SQL asks). */
+const kept = (column: string) => `abs(hashtext(${column}::text)) % 100 < ${keptPct}`;
 const classes = Number(process.env['CLASSES'] ?? '8');
 const MARKER = 'probe-stor-skola';
 const YEAR_START = '2096-08-13';
@@ -188,7 +195,7 @@ async function main(): Promise<void> {
     // A regeneration: every lesson made again under a new id (CHANGED % of them with another extra class), the old ones deleted (the trigger records their rows).
     await owner.$transaction(
       async (tx) => {
-        await tx.$executeRawUnsafe(`CREATE TEMP TABLE scale_map ON COMMIT DROP AS SELECT "id" AS "old", gen_random_uuid() AS "new" FROM "MasterLessons" WHERE "schoolId"='${S}'`);
+        await tx.$executeRawUnsafe(`CREATE TEMP TABLE scale_map ON COMMIT DROP AS SELECT "id" AS "old", gen_random_uuid() AS "new" FROM "MasterLessons" WHERE "schoolId"='${S}' AND NOT (${kept('"id"')})`);
         await tx.$executeRawUnsafe(`
           INSERT INTO "MasterLessons" ("id","schoolId","academicYearId","subjectId","studentGroupId","teacherId","dayOfWeek","startTime","endTime","updatedAt")
           SELECT x."new",m."schoolId",m."academicYearId",m."subjectId",m."studentGroupId",m."teacherId",m."dayOfWeek",m."startTime",m."endTime",now() FROM "MasterLessons" m JOIN scale_map x ON x."old"=m."id"`);
@@ -202,12 +209,18 @@ async function main(): Promise<void> {
              WHERE abs(hashtext(x."old"::text)) % 100 < ${changedPct} AND NOT EXISTS (SELECT 1 FROM "MasterLessonGroups" e WHERE e."masterLessonId" = x."old")`);
         }
         await tx.$executeRawUnsafe(`DELETE FROM "MasterLessons" WHERE "id" IN (SELECT "old" FROM scale_map)`);
+        if (keptPct > 0) {
+          await tx.$executeRawUnsafe(`INSERT INTO "Rooms" ("id","schoolId","name","capacity","updatedAt") SELECT gen_random_uuid(),'${S}','Egen '||m."id",30,now() FROM "MasterLessons" m WHERE m."schoolId"='${S}' AND ${kept('m."id"')}`);
+          await tx.$executeRawUnsafe(`UPDATE "MasterLessons" m SET "roomId" = r."id" FROM "Rooms" r WHERE r."schoolId"='${S}' AND r."name" = 'Egen '||m."id"`);
+        }
       },
       { timeout: 600_000 },
     );
     const [pending] = await owner.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM "PublicationPendingRemovals" WHERE "schoolId"='${S}'`);
     console.log(`[${variant}] recorded rows to settle: ${pending!.n}`);
-    assert.equal(Number(pending!.n), rows, 'every upcoming row is recorded');
+    const [keptRows] = await owner.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM "CalendarLessons" c WHERE c."schoolId"='${S}' AND c."masterLessonId" IN (SELECT m."id" FROM "MasterLessons" m WHERE m."schoolId"='${S}' AND m."roomId" IS NOT NULL)`);
+    assert.equal(Number(pending!.n), rows - Number(keptRows!.n), 'every upcoming row of a lesson made again is recorded');
+    assert.ok(keptPct === 0 || Number(keptRows!.n) > 0, 'KEPT keeps some lessons');
 
     if (process.env['EXPLAIN']) {
       // A diagnosis: the plan of the first chunk of the read, as the API role (row security adds its own conditions to every table the read touches).
@@ -265,10 +278,15 @@ async function main(): Promise<void> {
       assert.equal(Number(cancelled!.same), Number(cancelled!.n), "and carries the classes of the lesson it belongs to now");
       console.log(`[${variant}] cancelled rows adopted and given the new classes: ${cancelled!.n}`);
     }
-    assert.equal(outcome.draft!.adopted + outcome.draft!.removed, rows, 'every recorded row was adopted or taken');
+    assert.equal(outcome.draft!.adopted + outcome.draft!.removed, Number(pending!.n), 'every recorded row was adopted or taken');
+    if (keptPct > 0) {
+      assert.equal(outcome.draft!.moved, Number(keptRows!.n), 'the rows of the lessons kept are carried to their new rooms');
+      // The hold of the carry (settlePendingRemovals locks inside a count, so this one alone begins the statement).
+      assert.ok(sent.some((text) => text.startsWith('SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(')), 'the publication held the rows it carries with the pending ones');
+    }
     assert.equal(Number(after!.rows), rows, 'and the calendar has as many rows as before (the taken ones are laid out again)');
     if (changedPct === 0) {
-      assert.equal(outcome.draft!.adopted, rows, 'a regeneration that changes nothing adopts every row');
+      assert.equal(outcome.draft!.adopted, Number(pending!.n), 'a regeneration that changes nothing adopts every row');
       assert.equal(outcome.draft!.removed, 0);
       assert.equal(Number(after!.noted), Number(built!.noted), 'and every note stands');
     }

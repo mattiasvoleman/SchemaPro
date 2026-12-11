@@ -93,13 +93,13 @@ describe("the most a proposal holds, which is the most Ta in lays (the protectio
     for (const text of [sv.fillDialog.takeInLimit, sv.fillDialog.tooManyForTakeIn, en.fillDialog.takeInLimit, en.fillDialog.tooManyForTakeIn]) expect(text).toContain("{max}");
   });
 
-  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: 1.4 s a write from 10 s, the ceiling 120 s, and 80 writes, bricks and moved lessons together, of the dearest kind", () => {
+  it("is what the time of a Ta in holds at the 20 ms every limit is to hold at: 1.4 s a write from 10 s, the ceiling 120 s, and 160 writes, bricks and moved lessons together, of the dearest kind", () => {
     expect(SERVICE).toContain("Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400))");
     expect(SERVICE).toContain("export const FILL_APPLY_CEILING_MS = 120_000;");
     const writes = Number(/export const FILL_MAX_WRITES = (\d+);/.exec(DTO)?.[1]);
     expect(writes).toBe(FILL_MAX_BRICKS);
-    // The most writes against the most the ceiling lets a write cost, at the worst the measurement found (58 statements and 59 fixed at 20 ms, and 0.16 s of the gateway's own).
-    expect((59 + 58 * writes) * 0.02 + 0.16 * writes).toBeLessThan(120);
+    // The most writes against the ceiling, at the worst the measurement found since Väg A (13 statements a write and some 200 fixed at 20 ms, and 0.2 s of the gateway's own for a write).
+    expect((200 + 14 * writes) * 0.02 + 0.2 * writes).toBeLessThan(120);
   });
 });
 
@@ -165,9 +165,10 @@ describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to
   const ASK_PURE = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.ts"), "utf8");
 
   it("has the numbers the gateway holds: a question is about no more than Ta in takes in, held bricks included, and the engine's seconds", () => {
-    expect(ASK).toContain("export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;");
+    // A question's own number, never more than Ta in takes in.
+    expect(ASK).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+    expect(ASK_MAX_BRICKS).toBeLessThanOrEqual(FILL_MAX_BRICKS);
     expect(ASK).toContain("if (bricks.length > FILL_ASK_MAX_BRICKS) {");
-    expect(ASK_MAX_BRICKS).toBe(FILL_MAX_BRICKS);
     expect(ASK).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
     expect(ASK_WARN_BRICKS).toBeLessThan(ASK_MAX_BRICKS);
   });

@@ -8,14 +8,15 @@ const TIME = /^\d{2}:\d{2}$/;
 
 /**
  * The most lessons a card is cut with from a week alone (no `to`), the card of a block on the same times included: each is cut as well as moved, in one transaction, and the statements are held to the
- * budget (probe-blockdelning.ts (bd-i): 493/484 statements at 8 and 531/514 with pupils named on lessons somebody has taken over, of 585).
+ * budget (probe-blockdelning.ts (bd-i): 496/487 statements at 8 and 534/517 with pupils named on lessons somebody has taken over, of 585; with the hold of the card's published rows, g576 L-1).
  */
 export const BLOCK_SPLIT_CAP = 8;
 
 /**
  * The most lessons a card is cut with in a PERIOD (`to`), which is what the board sends: every lesson is cut in three and the Ångra puts them together with two merges, and a merge is the
  * dearest statement of the lot. Measured with a published year and four pupils named on lessons somebody has taken over, the split / the Ångra (probe-blockdelning.ts (bd-j)), of 585:
- * 5 lessons 398/487, 4+1 430/517, 3+2 428/515; 6 lessons 472/577 alone but 499/602 and 503/606 with the other block's; 7 lessons 547/668; 8 lessons 623/760.
+ * 5 lessons 400/489, 4+1 432/519, 3+2 431/518; 6 lessons 472/577 alone but 499/602 and 503/606 with the other block's; 7 lessons 547/668; 8 lessons 623/760 (6 and more
+ * measured before the hold, which is two or three statements more).
  */
 export const BLOCK_SPLIT_PERIOD_CAP = 5;
 

@@ -48,7 +48,7 @@ const trayOf = (counts: Array<[group: string, layable: number, blocked?: number]
 };
 const TRAY: BoardTray = trayOf([
   ["g1", 30],
-  ["g2", 150],
+  ["g2", FILL_MAX_BRICKS + 70],
 ]);
 const groups = new Map([
   ["g1", { name: "7A", gradeLevel: 7 }],
@@ -88,17 +88,17 @@ describe("the most a proposal holds", () => {
     expect(screen.getByText(`A proposal holds at most ${FILL_MAX_BRICKS} bricks, because Ta in writes everything in one step that has to finish before its time limit. A year and the whole school are filled in rounds when there are more.`)).toBeTruthy();
   });
 
-  it("says by name that a scope is over it, and only the scope that is: a class of 30 is not, the school of 180 and the class of 150 are", async () => {
+  it("says by name that a scope is over it, and only the scope that is: a class of 30 is not, the school of 260 and the class of 230 are", async () => {
     open();
     await screen.findByRole("option", { name: "7A (30 kvar)" });
     // The first class, 7A with 30 left: no notice.
     expect(screen.queryByText(/ett förslag rymmer högst/)).toBeNull();
-    // The class of 150 left.
-    fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: screen.getByRole("option", { name: "8A (150 kvar)" }).getAttribute("value") } });
-    expect(screen.getByRole("status").textContent).toBe(`Det är 150 brickor kvar, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Ta en klass eller en årskurs i taget.`);
-    // The whole school goes in rounds: year 8's 150 in two, then year 7's 30.
-    fireEvent.click(screen.getByRole("radio", { name: "Hela skolan (180 kvar)" }));
-    expect(screen.getByRole("status").textContent).toBe("180 brickor går i 3 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.");
+    // The class of 230 left.
+    fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: screen.getByRole("option", { name: "8A (230 kvar)" }).getAttribute("value") } });
+    expect(screen.getByRole("status").textContent).toBe(`Det är 230 brickor kvar, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Ta en klass eller en årskurs i taget.`);
+    // The whole school goes in rounds: year 8's 230 in two, then year 7's 30.
+    fireEvent.click(screen.getByRole("radio", { name: "Hela skolan (260 kvar)" }));
+    expect(screen.getByRole("status").textContent).toBe("260 brickor går i 3 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.");
     // A year with 30 left is under it again.
     fireEvent.click(screen.getByRole("radio", { name: "En årskurs" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: "7" } });

@@ -17,6 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons, type LostDayOperation } from './propagate-template';
+import { holdRowsOfLessons } from './hold-lesson-rows';
 import { tellFamilies } from './restore-calendar';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
@@ -1836,6 +1837,8 @@ export class MasterLessonsService {
       }
       const moving = [...lessons, ...followers];
       const movingIds = moving.map((lesson) => lesson.id);
+      // The published rows of every lesson of the card, in id order, before the first lesson's are written (hold-lesson-rows.ts).
+      if (dto.propagate !== false) await holdRowsOfLessons(tx, mode, movingIds);
 
       const rosters = await rostersOfYear(tx, user, leader.academicYearId, {
         settledCurrent: leader.school._count.academicYears > 0,

@@ -6,8 +6,11 @@ import { dayOperationsOf } from '../calendar/lost-day-operations';
 import {
   carriesDayOperation,
   propagateTemplateChange,
+  writeCollectedLeads,
+  type LeadWrites,
   type LostDayOperation,
 } from '../calendar/propagate-template';
+import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
@@ -139,13 +142,33 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   const split = new Set<string>();
   const changed = new Set<string>();
 
+  // Every segment's snapshot first: which lessons the publication can write, so that their rows are held in one statement, in id order, before the first of them is
+  // written (hold-lesson-rows.ts), and then read together instead of lesson by lesson (g631 F2: two reads and a hold a lesson were three quarters of a big publication).
+  const snapshots = new Map<string, Awaited<ReturnType<typeof tx.publishedLesson.findMany>>>();
+  for (const { publicationId } of segments) {
+    if (!snapshots.has(publicationId)) {
+      snapshots.set(publicationId, await tx.publishedLesson.findMany({ where: { publicationId }, orderBy: { masterLessonId: 'asc' } }));
+    }
+  }
+  const carried = new Set<string>();
+  for (const snapshot of snapshots.values()) {
+    for (const band of bandedHalves(snapshot, window.masters)) carried.add(band.half.id).add(band.donorId);
+    for (const { half, donor } of mergedBackHalves(snapshot, window.masters)) carried.add(half.masterLessonId).add(donor.id);
+    for (const before of snapshot) {
+      const after = byId.get(before.masterLessonId);
+      if (after && (slotChanged(before, after) || audienceChanged({ groupIds: before.extraGroupIds, studentIds: before.studentIds }, audienceOf(after)))) {
+        carried.add(before.masterLessonId);
+      }
+    }
+  }
+  await holdRowsForCarry(tx, { academicYearId: window.academicYearId, masterLessonIds: [...carried], from: window.validFrom, to: window.validTo, now: window.now });
+  // The lead teachers of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
+  const leads: LeadWrites = { rewrite: [], create: [] };
+
   for (const segment of segments) {
     const from = segment.from < window.validFrom ? window.validFrom : segment.from;
     const to = segment.to > window.validTo ? window.validTo : segment.to;
-    const snapshot = await tx.publishedLesson.findMany({
-      where: { publicationId: segment.publicationId },
-      orderBy: { masterLessonId: 'asc' },
-    });
+    const snapshot = snapshots.get(segment.publicationId)!;
     // A lesson that was cut from another in the draft, and that the snapshot lacks, is the weeks of that lesson from the cut (split-band.ts): it takes the lesson's row as its own
     // and the rows of its weeks, which keep their ids and what hangs on them, and the loop below sees it as a lesson that has changed, or not, like any. Nothing is told of a cut.
     const bands = bandedHalves(snapshot, window.masters);
@@ -203,6 +226,18 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       published.filter(onlyWeeks).map((row) => byId.get(row.masterLessonId)!),
       { from, to },
     );
+    // The rows of the lessons this segment moves, read together now that the band has given its rows to the halves. A donor that took a half back is read by the move
+    // itself: its rows were just written.
+    const gaveBack = new Set(back.map((entry) => entry.donor.id));
+    const ahead = await readRowsAhead(
+      tx,
+      published.flatMap((before) => {
+        const after = byId.get(before.masterLessonId);
+        const moves = !!after && slotChanged(before, after) && !(onlyWeeks(before) && !toClean.has(after.id));
+        return moves && !gaveBack.has(before.masterLessonId) ? [before.masterLessonId] : [];
+      }),
+      { from, to },
+    );
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after || !slotChanged(before, after)) continue;
@@ -230,6 +265,8 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           range: { from, to },
           landing,
           now: window.now,
+          ahead: ahead.get(before.masterLessonId),
+          leads: ahead.has(before.masterLessonId) ? leads : undefined,
         },
       );
       // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
@@ -255,10 +292,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after) continue;
-      const now: Audience = {
-        groupIds: after.extraGroups.map((entry) => entry.studentGroupId),
-        studentIds: after.participants.map((entry) => entry.studentId),
-      };
+      const now = audienceOf(after);
       if (!audienceChanged({ groupIds: before.extraGroupIds, studentIds: before.studentIds }, now)) continue;
       // The snapshot's arrays remember a class or a pupil that has since gone, and the rows lost them with the person (ON DELETE CASCADE): what is compared is
       // what exists, else every row of such a lesson would look as if somebody had changed its copy by hand and none would be rewritten.
@@ -287,6 +321,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     }
   }
 
+  await writeCollectedLeads(tx, window.schoolId, leads);
   const pending = await settlePendingRemovals(tx, window, segments);
   await releasePublishedPast(tx, window);
   carry.adopted = pending.adopted;
@@ -305,6 +340,14 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   }
   carry.publishedBefore = [...laid.values()];
   return carry;
+}
+
+/** The extra classes and named pupils a lesson of the draft has. */
+function audienceOf(lesson: PublishedMaster): Audience {
+  return {
+    groupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+    studentIds: lesson.participants.map((entry) => entry.studentId),
+  };
 }
 
 /** Which of these classes and pupils still exist: the snapshot's arrays are not cleaned when one is deleted, the rows' copies are (a cascade). */

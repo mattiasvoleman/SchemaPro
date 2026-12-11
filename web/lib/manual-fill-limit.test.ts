@@ -36,7 +36,7 @@ describe("anvandarmanual 5.3, Lägg det som går: the most a proposal holds", ()
     expect(DOCS).toContain(`\`FILL_MAX_MOVED\` = ${DTO.match(/export const FILL_MAX_MOVED = (\d+);/)?.[1]}`);
   });
 
-  it("tells the school, in the manual, how many database calls a lesson is, in the order of what was measured (36 to 57 a write): some forty", () => {
-    expect(MANUAL).toContain("ett fyrtiotal anrop till databasen");
+  it("tells the school, in the manual, how many database calls a lesson is, in the order of what was measured (7 to 23 a write since Väg A, g697): ten to twenty", () => {
+    expect(MANUAL).toContain("tio till tjugo anrop till databasen");
   });
 });

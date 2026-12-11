@@ -9,14 +9,14 @@
  *   node_modules/.bin/ts-node --transpile-only scripts/test/probe-fraga-motorn.ts
  *
  * Utan AI_ENGINE_URL (eller med PROBE_NO_ENGINE=1) körs bara det som behöver databasen (det är så CI kör det: Database-jobbet har ingen motor) och stegen som frågar motorn hoppas över.
- * (fm-i): en motor som lägger det största en fråga får fråga om (`FILL_MAX_BRICKS`, en falsk motor som lägger brickorna där de stod) hinner domen i sin transaktion vid 20 ms för varje sats; utan motor, och satserna räknade.
+ * (fm-i): en motor som lägger det största en fråga får fråga om (`FILL_ASK_MAX_BRICKS`, en falsk motor som lägger brickorna där de stod) hinner domen i sin transaktion vid 20 ms för varje sats; utan motor, och satserna räknade.
  *
  * Skolan är högstadiet i scripts/fixtures/hogstadium-week.ts (klasserna A och B), vars lektioner är genererade och olåsta. En egen skola, som rivs.
  *
  *   (fm-a) motorn: fyra lektioner ur en klass tas ut; frågan lägger dem alla, ingen annan lektion rörs och ingenting skrivs; det som domaren släpper igenom tas in med Ta in, och inget krockar;
  *   (fm-b) motorn: en bricka vars lärare är stängd utom en timme som en annan lektion upptar är bevisat omöjlig, och beviset namnger den lektionen;
  *   (fm-c) två frågor samtidigt för en skola: den andra nekas, `BOARD_FILL_ASK_BUSY`;
- *   (fm-d) fler brickor än Ta in tar emot (`FILL_MAX_BRICKS`) nekas före motorn, `BOARD_FILL_ASK_TOO_MANY`;
+ *   (fm-d) fler brickor än en fråga rymmer (`FILL_ASK_MAX_BRICKS`) nekas före motorn, `BOARD_FILL_ASK_TOO_MANY`;
  *   (fm-e) motorn: en lektion som står och som veckan inte har en plats av dess längd för hålls som ett lås (`stats.fixed`), och frågan om resten läggs ändå, utan att något skrivs;
  *   (fm-h) en lektion som måste hållas som lås och som tar en klass enda lunchrast nekas före motorn, `BOARD_FILL_ASK_CANNOT_HOLD` med klass, dag och lektioner;
  *   (fm-f) medan Generera pågår nekas frågan, `BOARD_FILL_ASK_BUSY` med skälet GENERATE;
@@ -31,7 +31,7 @@ import 'reflect-metadata';
 import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
-import { FILL_MAX_BRICKS } from '../../src/board-fill/dto/fill.dto';
+import { FILL_ASK_MAX_BRICKS } from '../../src/board-fill/ask-engine.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
 const SLUG = 'probe-fraga-motorn';
@@ -231,16 +231,16 @@ async function main(): Promise<void> {
         assert.equal((await refusal(ask.ask(dto, admin))).code, 'NOT_REFUSED');
       });
 
-      await check('(fm-d) fler brickor än Ta in tar emot nekas före motorn, med talen som platta värden', false, async () => {
+      await check('(fm-d) fler brickor än en fråga rymmer nekas före motorn, med talen som platta värden', false, async () => {
         const { seeded, admin } = await school('d');
         const all: Array<{ id: string }> = [];
         for (const cls of seeded.classes) all.push(...(await freeLessonsOf(seeded.year, cls.id)));
-        const over = FILL_MAX_BRICKS + 1;
-        assert.ok(all.length > over, `the fixture has more lessons than Ta in takes in to take out: ${all.length}`);
+        const over = FILL_ASK_MAX_BRICKS + 1;
+        assert.ok(all.length > over, `the fixture has more lessons than a question holds to take out: ${all.length}`);
         await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [all.slice(0, over).map((row) => row.id)]);
         const refused = await refusal(ask.ask({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin));
         assert.deepEqual([refused.status, refused.code], [400, 'BOARD_FILL_ASK_TOO_MANY']);
-        assert.deepEqual(refused.body?.['params'], { asked: over, max: FILL_MAX_BRICKS });
+        assert.deepEqual(refused.body?.['params'], { asked: over, max: FILL_ASK_MAX_BRICKS });
       });
 
       await check('(fm-e) motorn: en lektion som står och som veckan inte har en plats av dess längd för hålls som ett lås, och frågan om resten läggs ändå', true, async () => {
@@ -330,8 +330,8 @@ async function main(): Promise<void> {
             )),
           );
         }
-        assert.ok(rows.length >= FILL_MAX_BRICKS, `the fixture has the most a question may ask about to take out: ${rows.length}`);
-        const taken = rows.slice(0, FILL_MAX_BRICKS);
+        assert.ok(rows.length >= FILL_ASK_MAX_BRICKS, `the fixture has the most a question may ask about to take out: ${rows.length}`);
+        const taken = rows.slice(0, FILL_ASK_MAX_BRICKS);
         await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [taken.map((row) => row.id)]);
         const posts = await q<{ id: string; groupId: string; subjectId: string }>(`SELECT id, "studentGroupId" AS "groupId", "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [seeded.year]);
         const stood = new Map<string, typeof taken>();
@@ -375,12 +375,12 @@ async function main(): Promise<void> {
         const began = Date.now();
         try {
           const answer = await ask.ask({ academicYearId: seeded.year, scope: 'SCHOOL' }, admin);
-          console.log(`        (fm-i) ${FILL_MAX_BRICKS} bricks: ${answer.outcome}, placed ${answer.placed.length}, refused ${answer.refused.length}; the judge sent ${sent} statements (${((sent - 60) / FILL_MAX_BRICKS).toFixed(1)} for each brick); ${Date.now() - began} ms at 20 ms a statement`);
+          console.log(`        (fm-i) ${FILL_ASK_MAX_BRICKS} bricks: ${answer.outcome}, placed ${answer.placed.length}, refused ${answer.refused.length}; the judge sent ${sent} statements (${((sent - 60) / FILL_ASK_MAX_BRICKS).toFixed(1)} for each brick); ${Date.now() - began} ms at 20 ms a statement`);
           assert.equal(answer.outcome, 'LAID');
-          assert.equal(answer.placed.length + answer.refused.length, FILL_MAX_BRICKS);
+          assert.equal(answer.placed.length + answer.refused.length, FILL_ASK_MAX_BRICKS);
           // The judge begins a batch (write-batch.ts: judgeLaid) that reads what no brick can change once for each weekday: 91 statements for 80 bricks, where the judge that asked for every brick
           // sent 786 (some nine for each). A bound of twelve for each brick (960 here) let the batch go without anything failing; two for each brick (220) is what it must still keep.
-          assert.ok(sent <= 60 + 2 * FILL_MAX_BRICKS, `the judge's statements are some sixty and a few for each weekday, not nine for each brick (the batch of the judge is not working): ${sent}`);
+          assert.ok(sent <= 60 + 2 * FILL_ASK_MAX_BRICKS, `the judge's statements are some sixty and a few for each weekday, not nine for each brick (the batch of the judge is not working): ${sent}`);
         } finally {
           prototype.query = query;
           (proxy as unknown as { callAiEngine: unknown }).callAiEngine = original;
