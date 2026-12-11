@@ -132,7 +132,7 @@ export function LeaveRowExtras({
   leave,
   name,
   span,
-  filedByMe = false,
+  mayWithdraw = false,
   school = "",
 }: {
   leave: LeaveRequest;
@@ -140,8 +140,8 @@ export function LeaveRowExtras({
   span: string;
   /** The school the signed-in person is at, named on a saved decision (K6b). */
   school?: string;
-  /** The signed-in person filed this request: while it waits they may take it back (K6). */
-  filedByMe?: boolean;
+  /** The signed-in person may take this request back while it waits (K6): they filed it, or they are the pupil of age it is about. */
+  mayWithdraw?: boolean;
 }) {
   const t = useTranslations("guardian");
   const tCommon = useTranslations("common");
@@ -239,7 +239,7 @@ export function LeaveRowExtras({
         </div>
       ) : null}
 
-      {open && filedByMe ? (
+      {open && mayWithdraw ? (
         taking ? (
           <div className="space-y-2 rounded-md border bg-muted/40 p-3" role="group" aria-label={t("withdraw.title")}>
             <p ref={takeTitle} tabIndex={-1} className="font-medium">

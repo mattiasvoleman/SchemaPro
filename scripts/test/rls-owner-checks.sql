@@ -8533,12 +8533,12 @@ BEGIN
     PERFORM pg_temp.ut_expect('590o ' || t || ' is a table for PUBLIC to leave alone', (SELECT count(*)::text FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name = t AND grantee = 'PUBLIC'), '0');
   END LOOP;
 
-  -- The eleven doors: definer, a pinned search path, the API's role alone.
+  -- The twelve doors: definer, a pinned search path, the API's role alone.
   FOREACH fn IN ARRAY ARRAY[
     'app.outbound_enqueue(uuid, boolean, jsonb, uuid[], uuid[])', 'app.outbound_claim(text, boolean, interval)', 'app.outbound_plan(uuid, text, jsonb, interval)',
     'app.outbound_advance(uuid, text, interval, integer, integer, integer, integer, integer, integer)', 'app.outbound_finish(uuid, text, text, text)',
     'app.outbound_release(uuid, text, interval)', 'app.outbound_slot(text, integer)', 'app.outbound_sweep()', 'app.outbound_addresses(uuid, uuid[])',
-    'app.outbound_closed_leave_requests(uuid, uuid[])', 'app.outbound_school_name(uuid)'] LOOP
+    'app.outbound_closed_leave_requests(uuid, uuid[])', 'app.outbound_school_name(uuid)', 'app.outbound_hidden_leave_notices(uuid, uuid[])'] LOOP
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is a definer with a pinned search path',
       (SELECT concat_ws('|', p.prosecdef, array_to_string(p.proconfig, ',')) FROM pg_proc p WHERE p.oid = fn::regprocedure), 't|search_path=public, pg_temp');
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is the API role''s alone',
@@ -8859,6 +8859,351 @@ BEGIN
     coalesce(app.outbound_school_name(ps), '-'), (SELECT name FROM "Schools" WHERE id = ps));
   PERFORM pg_temp.ut_expect('595o ... and no school at all has no name', coalesce(app.outbound_school_name(gen_random_uuid()), '-'), '-');
   RAISE NOTICE 'ut 595o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 596o ----------------------------------------------------------------------
+-- En myndig elev (K6b, 20270402090000): dagen i PupilAdultDates, vem som läser och skriver den, vad loggen säger, och vems ledigheten är före
+-- och efter den dagen. Två egna skolor planteras som ägaren; sedan agerar var och en genom API-rollen med sina egna claims.
+-- Allt rullas tillbaka.
+--
+--   * dagen läses av skolans administratörer och synken och ingen annan: inte av eleven själv, en lärare, en vårdnadshavare, en annan
+--     skolas administratör eller PostgRESTs roll; eleven får ja eller nej som ett fält på sin egen rad (ofAge), ingen annan får det;
+--   * dagen skrivs av expeditionen, en fullständig administratör och synken; en elev, en lärare, en vårdnadshavare och en annan
+--     skolas administratör, en schemaläggare utan PERSONAL, en läsare och en integrationsnyckel nekas;
+--   * loggen säger vem och från vad till vad, dagen kräver en elev och försvinner med elevrollen;
+--   * dagen före: eleven ansöker inte, vårdnadshavaren ansöker, läser och samtycker, och godkännandet väntar på samtycket;
+--   * på dagen: eleven ansöker, vårdnadshavaren läser ingen ansökan (inte heller sin egen eller en äldre), skriver ingen (ansökan,
+--     samtycke, tillbakadragande), ser inte frånvaron en beviljad ledighet skrev eller notiserna om ledigheten, samtycket håller
+--     inte ansökan, beslutet går till eleven och inget mejl eller push går till vårdnadshavaren;
+--   * en väntande ansökan som en vårdnadshavare lämnat får den myndiga eleven dra tillbaka, och ingen före den dagen;
+--   * en annan skolas myndiga elev ansöker inte i skolan.
+BEGIN;
+-- The statement that sets (or, with no day, takes away) a pupil's day, to run as whoever is acting.
+CREATE FUNCTION pg_temp.k6b_day(p_pupil uuid, p_school uuid, p_day date) RETURNS text LANGUAGE sql AS $f$
+  SELECT CASE WHEN p_day IS NULL THEN format('DELETE FROM "PupilAdultDates" WHERE "userId" = %L', p_pupil)
+         ELSE format('INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (%L, %L, %L) '
+                     || 'ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom"', p_pupil, p_school, p_day) END
+$f$;
+DO $$
+DECLARE
+  a uuid; b uuid;
+  admin uuid; planner uuid; expedition uuid; reader uuid; teacher uuid; g1 uuid; g2 uuid; p1 uuid; p2 uuid; admin_b uuid; pupil_b uuid;
+  r1 uuid; r2 uuid;
+  decided uuid; other uuid; asked uuid; r3 uuid;
+  subs jsonb := '{}'::jsonb;
+  who text;
+  touched bigint;
+  stmt text;
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS myndig A', 'rls-myndig-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS myndig B', 'rls-myndig-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['admin', 'planner', 'expedition', 'reader', 'teacher', 'g1', 'g2', 'p1', 'p2', 'admin_b', 'pupil_b']) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who IN ('admin_b', 'pupil_b') THEN b ELSE a END, 'rls-myndig-' || who || '@example.invalid', 'M', who,
+            (CASE WHEN who IN ('admin', 'planner', 'expedition', 'reader', 'admin_b') THEN 'SCHOOL_ADMIN' WHEN who = 'teacher' THEN 'TEACHER'
+                  WHEN who IN ('g1', 'g2') THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            (CASE who WHEN 'planner' THEN 'SCHEMALAGGARE' WHEN 'expedition' THEN 'EXPEDITION' WHEN 'reader' THEN 'LASARE' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+  END LOOP;
+  SELECT id INTO admin FROM "Users" WHERE "authId" = (subs ->> 'admin')::uuid;
+  SELECT id INTO planner FROM "Users" WHERE "authId" = (subs ->> 'planner')::uuid;
+  SELECT id INTO expedition FROM "Users" WHERE "authId" = (subs ->> 'expedition')::uuid;
+  SELECT id INTO reader FROM "Users" WHERE "authId" = (subs ->> 'reader')::uuid;
+  SELECT id INTO teacher FROM "Users" WHERE "authId" = (subs ->> 'teacher')::uuid;
+  SELECT id INTO g1 FROM "Users" WHERE "authId" = (subs ->> 'g1')::uuid;
+  SELECT id INTO g2 FROM "Users" WHERE "authId" = (subs ->> 'g2')::uuid;
+  SELECT id INTO p1 FROM "Users" WHERE "authId" = (subs ->> 'p1')::uuid;
+  SELECT id INTO p2 FROM "Users" WHERE "authId" = (subs ->> 'p2')::uuid;
+  SELECT id INTO pupil_b FROM "Users" WHERE "authId" = (subs ->> 'pupil_b')::uuid;
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, g1, p1), (a, g2, p1);
+  INSERT INTO "LeavePolicies" ("schoolId", "requireAllGuardians") VALUES (a, true);
+  -- The owner writes: a seed or a correction by hand, with no person and no principal.
+  PERFORM pg_temp.ut_expect('596o the owner sets a pupil''s day', pg_temp.ut_try(pg_temp.k6b_day(pupil_b, b, today - 1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... on a pupil, and no one else',
+    pg_temp.ut_try(pg_temp.k6b_day(teacher, a, today)), '23514 PupilAdultDates_only_a_pupil');
+  PERFORM pg_temp.ut_expect('596o the rule: from the day on, in Europe/Stockholm',
+    concat_ws('/', app.pupil_is_of_age(today - 1)::text, app.pupil_is_of_age(today)::text, app.pupil_is_of_age(today + 1)::text, app.pupil_is_of_age(NULL)::text),
+    'true/true/false/false');
+  -- The rule at chosen instants, so that it is the Stockholm day and not the UTC day that counts, also in the hours between them: the
+  -- last second before the Stockholm midnight, the midnight itself, an hour when UTC is still the day before, both changes of the clock
+  -- and 29 February.
+  PERFORM pg_temp.ut_expect('596o the rule at chosen instants, in Stockholm and not in UTC',
+    (SELECT string_agg(app.pupil_is_of_age_at(v.d::date, v.t::timestamptz)::text, '/' ORDER BY v.n) FROM (VALUES
+       (1, '2027-04-02', '2027-04-01T21:59:59Z'), (2, '2027-04-02', '2027-04-01T22:00:00Z'), (3, '2027-04-02', '2027-04-01T23:30:00Z'),
+       (4, '2027-02-10', '2027-02-09T22:59:59Z'), (5, '2027-02-10', '2027-02-09T23:00:00Z'),
+       (6, '2027-03-28', '2027-03-27T22:59:59Z'), (7, '2027-03-28', '2027-03-27T23:00:00Z'),
+       (8, '2027-10-31', '2027-10-30T21:59:59Z'), (9, '2027-10-31', '2027-10-30T22:00:00Z'),
+       (10, '2028-02-29', '2028-02-28T22:59:59Z'), (11, '2028-02-29', '2028-02-28T23:00:00Z'),
+       (12, NULL, '2027-04-02T00:00:00Z')) AS v(n, d, t)),
+    'false/true/true/false/true/false/true/false/true/false/true/false');
+
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('596o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+
+  -- p2 has a day, so there is a row to read, change and take away.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'expedition')::text, true);
+  PERFORM pg_temp.ut_expect('596o the expedition writes a day', pg_temp.ut_try(pg_temp.k6b_day(p2, a, today + 40)), 'ok');
+  FOREACH who IN ARRAY ARRAY['p1', 'p2', 'teacher', 'g1', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' reads no day, also not their own',
+      (SELECT count(*)::text FROM "PupilAdultDates" WHERE "userId" = p2), '0');
+    UPDATE "PupilAdultDates" SET "adultFrom" = today WHERE "userId" = p2;
+    GET DIAGNOSTICS touched = ROW_COUNT;
+    PERFORM pg_temp.ut_expect('596o ' || who || ' changes none', touched::text, '0');
+    DELETE FROM "PupilAdultDates" WHERE "userId" = p2;
+    GET DIAGNOSTICS touched = ROW_COUNT;
+    PERFORM pg_temp.ut_expect('596o ' || who || ' takes none away', touched::text, '0');
+    PERFORM pg_temp.ut_expect('596o ' || who || ' writes none', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), '42501');
+  END LOOP;
+  -- A schemaläggare and a läsare read the register and write no day.
+  FOREACH who IN ARRAY ARRAY['planner', 'reader'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' reads the day',
+      (SELECT "adultFrom"::text FROM "PupilAdultDates" WHERE "userId" = p2), (today + 40)::text);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' without PERSONAL writes none', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), '42501');
+    DELETE FROM "PupilAdultDates" WHERE "userId" = p2;
+    GET DIAGNOSTICS touched = ROW_COUNT;
+    PERFORM pg_temp.ut_expect('596o ' || who || ' without PERSONAL takes none away', touched::text, '0');
+  END LOOP;
+  -- PostgREST's role, which the web and the app read with, reaches the table not at all.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  RESET ROLE;
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.ut_expect('596o PostgREST''s role reads no day, not even an administrator''s',
+    pg_temp.ut_try('SELECT count(*) FROM "PupilAdultDates"'), '42501');
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+  -- An integration key is refused; the register's sync, a principal with no person, reads and writes (the import).
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('app.service_school_id', a::text, true);
+  PERFORM pg_temp.ut_expect('596o an integration key reads none', (SELECT count(*)::text FROM "PupilAdultDates"), '0');
+  PERFORM pg_temp.ut_expect('596o ... and is refused', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), '42501');
+  PERFORM set_config('app.service_school_id', '', true);
+  PERFORM set_config('app.sync_school_id', a::text, true);
+  PERFORM pg_temp.ut_expect('596o the sync reads the days of its school', (SELECT count(*)::text FROM "PupilAdultDates"), '1');
+  PERFORM pg_temp.ut_expect('596o ... writes a pupil''s day', pg_temp.ut_try(pg_temp.k6b_day(p2, a, today + 400)), 'ok');
+  DELETE FROM "PupilAdultDates" WHERE "userId" = p2;
+  GET DIAGNOSTICS touched = ROW_COUNT;
+  PERFORM pg_temp.ut_expect('596o ... and takes none away', touched::text, '0');
+  PERFORM set_config('app.sync_school_id', '', true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'expedition')::text, true);
+  PERFORM pg_temp.ut_expect('596o the expedition takes it away', pg_temp.ut_try(pg_temp.k6b_day(p2, a, NULL)), 'ok');
+
+  -- The expedition sets, the administrator moves and takes away: each logged with who.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'expedition')::text, true);
+  PERFORM pg_temp.ut_expect('596o the expedition sets the day', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today + 1)), 'ok');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o a full administrator takes it away', pg_temp.ut_try(pg_temp.k6b_day(p1, a, NULL)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... and sets it again', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today + 1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o the log says who, from what to what, and when',
+    (SELECT string_agg(concat_ws('|', coalesce("fromAdultFrom"::text, '-'), coalesce("toAdultFrom"::text, '-'), CASE "actorId" WHEN expedition THEN 'expedition' WHEN admin THEN 'admin' ELSE '?' END,
+                                 "fromRole", "toRole", ("createdAt" > now() - interval '1 minute')), ';' ORDER BY "createdAt")
+       FROM "UserRoleChanges" WHERE "userId" = p1),
+    format('-|%1$s|expedition|STUDENT|STUDENT|t;%1$s|-|admin|STUDENT|STUDENT|t;-|%1$s|admin|STUDENT|STUDENT|t', today + 1));
+  -- A statement of its own for each: a subquery in the update's own statement would read the log as it stood before it.
+  PERFORM pg_temp.ut_expect('596o writing the day it has', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today + 1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... is no log row', (SELECT count(*)::text FROM "UserRoleChanges" WHERE "userId" = p1), '3');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o the pupil reads no log, not even their own', (SELECT count(*)::text FROM "UserRoleChanges" WHERE "userId" = p1), '0');
+  -- The pupil's yes or no is a field of their own row, for PostgREST's role; of anybody else's row it says no.
+  RESET ROLE;
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.ut_expect('596o the day before, the pupil is not of age', (SELECT public."ofAge"(u)::text FROM "Users" u WHERE u.id = p1), 'false');
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+
+  -- THE DAY BEFORE (adultFrom is tomorrow): the pupil files nothing, the guardians file, read and consent.
+  PERFORM pg_temp.ut_expect('596o the day before, the pupil files nothing', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-06'', ''2034-03-06'', ''596o före'')', a, p1, p1)), '42501');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  r1 := gen_random_uuid();
+  INSERT INTO "LeaveRequests" (id, "schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (r1, a, p1, g1, '2034-03-07', '2034-03-07', '596o vårdnad');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  r2 := gen_random_uuid();
+  INSERT INTO "LeaveRequests" (id, "schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (r2, a, p1, admin, '2034-03-08', '2034-03-08', '596o admin');
+  PERFORM pg_temp.ut_expect('596o ... a request waits for the other guardian', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET status = ''APPROVED'', "decidedById" = %L, "decidedAs" = ''ADMIN'', "decidedAt" = now() WHERE id = %L', admin, r1)), 'LV412');
+  PERFORM pg_temp.ut_expect('596o ... and the decision would go to who applied', app.leave_decision_recipient(r1)::text, g1::text);
+  -- What a granted leave writes, what a guardian reports, and the notices a guardian has: planted by the owner.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type, note, "grantedLeave")
+  VALUES (a, p1, admin, '2034-03-01', 'OTHER', 'Approved leave', true), (a, p1, g1, '2034-03-02', 'SICK', NULL, false);
+  INSERT INTO "Notifications" ("schoolId", "userId", type, meta) VALUES
+    (a, g1, 'LEAVE_DECIDED', jsonb_build_object('status', 'APPROVED', 'startDate', '2034-03-07', 'endDate', '2034-03-07')) RETURNING id INTO decided;
+  INSERT INTO "Notifications" ("schoolId", "userId", type, meta) VALUES (a, g1, 'LESSON_CANCELLED', '{}') RETURNING id INTO other;
+  SELECT id INTO asked FROM "Notifications" WHERE "userId" = g2 AND type = 'LEAVE_CONSENT_REQUESTED' AND meta ->> 'leaveRequestId' = r1::text;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  -- Three notices: the decision and the lesson planted, and the request for consent to the administrator's filing.
+  PERFORM pg_temp.ut_expect('596o the day before, the guardian reads the requests, the absences and the notices',
+    concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT count(*) FROM "Notifications" WHERE "userId" = g1),
+              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '2/2/3/1');
+
+  -- A guardian whose link has gone since they were asked is sent no request for consent; one still linked is (the delivery asks).
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = g2 AND "studentId" = p1;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('596o no request for consent goes to a guardian who is no longer the pupil''s',
+    (SELECT string_agg(CASE h.notification_id WHEN asked THEN 'gone' ELSE 'linked' END, ',' ORDER BY 1)
+       FROM app.outbound_hidden_leave_notices(a, ARRAY[asked,
+         (SELECT id FROM "Notifications" WHERE "userId" = g1 AND type = 'LEAVE_CONSENT_REQUESTED' AND meta ->> 'leaveRequestId' = r2::text)]) h), 'gone');
+  RESET ROLE;
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, g2, p1);
+  SET LOCAL ROLE app_authenticated;
+
+  -- ON THE DAY (adultFrom is today): the leave is the pupil's.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o the day comes', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), 'ok');
+  -- An old decision names no request: one about a child who is not of age, on the same days as the one of age, is that child's.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (a, p2, g1, '2034-03-07', '2034-03-07', '596o syskon');
+  PERFORM pg_temp.ut_expect('596o an old decision is hidden for the child of age and not for the one who is not',
+    concat_ws('/', app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('studentName', 'M p2', 'startDate', '2034-03-07', 'endDate', '2034-03-07'))::text,
+              app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('studentName', 'M p1', 'startDate', '2034-03-07', 'endDate', '2034-03-07'))::text,
+              app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('startDate', '2034-03-07', 'endDate', '2034-03-07'))::text),
+    'false/true/true');
+  DELETE FROM "LeaveRequests" WHERE reason = '596o syskon';
+  RESET ROLE;
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o ... the pupil reads yes on their own row', (SELECT public."ofAge"(u)::text FROM "Users" u WHERE u.id = p1), 'true');
+  -- That role reads no row but the signed-in person's own. The API's role reads others', and is told no about them.
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+  FOREACH who IN ARRAY ARRAY['g1', 'teacher', 'admin'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' is told nothing about the pupil''s row', (SELECT public."ofAge"(u)::text FROM "Users" u WHERE u.id = p1), 'false');
+  END LOOP;
+  -- The gateway's yes or no answers about the asker and the asker's own children alone: nobody else is told even that.
+  FOR who IN SELECT unnest(ARRAY['p1', 'g1', 'g2', 'p2', 'teacher', 'admin', 'reader', 'admin_b']) LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o leave_pupil_of_age, asked by ' || who, app.leave_pupil_of_age(p1)::text,
+      CASE WHEN who IN ('p1', 'g1', 'g2') THEN 'true' ELSE 'false' END);
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('596o on the day, the guardian reads no request, also their own; the reported absence stands; the leave notice is gone',
+    concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT string_agg(type::text, ',') FROM "Notifications" WHERE "userId" = g1),
+              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '0/1/LESSON_CANCELLED/0');
+  PERFORM pg_temp.ut_expect('596o ... files nothing', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o sent'')', a, p1, g1)), '42501');
+  PERFORM pg_temp.ut_expect('596o ... takes nothing back, also what they filed', app.leave_request_withdraw(r1)::text, 'false');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g2')::text, true);
+  PERFORM pg_temp.ut_expect('596o ... and the other guardian consents to nothing', pg_temp.ut_try(format('SELECT count(*) FROM app.leave_consent_answer(%L, false)', r1)), 'LV410');
+  PERFORM pg_temp.ut_expect('596o ... nor sees the notice that asked', (SELECT count(*)::text FROM "Notifications" WHERE id = asked), '0');
+  -- The same from PostgREST's role, which the web and the app read the inbox with.
+  RESET ROLE;
+  SET LOCAL ROLE authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('596o PostgREST''s role reads the inbox without the leave notice',
+    (SELECT string_agg(type::text, ',') FROM "Notifications"), 'LESSON_CANCELLED');
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+  -- The delivery asks as a job, with no login: the guardians' notices about the leave do not go.
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM pg_temp.ut_expect('596o no mail or push about it goes to a guardian',
+    (SELECT string_agg(CASE h.notification_id WHEN decided THEN 'decided' WHEN asked THEN 'asked' ELSE 'other' END, ',' ORDER BY 1)
+       FROM app.outbound_hidden_leave_notices(a, ARRAY[decided, asked, other]) h), 'asked,decided');
+  PERFORM pg_temp.ut_expect('596o ... asked about in another school, none', (SELECT count(*)::text FROM app.outbound_hidden_leave_notices(b, ARRAY[decided, asked])), '0');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o the consent that is missing no longer holds the request', app.leave_consent_met(r1)::text, 'true');
+  PERFORM pg_temp.ut_expect('596o what is decided goes to the pupil where a guardian applied, and to the administrator who did',
+    concat_ws('/', app.leave_decision_recipient(r1) = p1, app.leave_decision_recipient(r2) = admin), 't/t');
+  PERFORM pg_temp.ut_expect('596o ... and it is approved', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET status = ''APPROVED'', "decidedById" = %L, "decidedAs" = ''ADMIN'', "decidedAt" = now() WHERE id = %L', admin, r1)), 'ok');
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (a, p1, admin, '2034-03-13', '2034-03-13', '596o admin myndig');
+
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o a pupil of age files for themselves', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-14'', ''2034-03-14'', ''596o egen'')', a, p1, p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... not for another pupil of the school', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-15'', ''2034-03-15'', ''596o annans'')', a, p2, p1)), '42501');
+  PERFORM pg_temp.ut_expect('596o ... and reads all their leave, also what a guardian filed',
+    (SELECT string_agg(reason || '=' || "consentRequired"::text, ', ' ORDER BY reason) FROM "LeaveRequests"),
+    '596o admin=true, 596o admin myndig=false, 596o egen=false, 596o vårdnad=true');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p2')::text, true);
+  PERFORM pg_temp.ut_expect('596o a pupil with no day files nothing', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-15'', ''2034-03-15'', ''596o p2'')', a, p2, p2)), '42501');
+
+  -- Another school's pupil of age: in school A neither about themselves nor about a pupil of the school.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'pupil_b')::text, true);
+  FOREACH stmt IN ARRAY ARRAY[
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-16'', ''2034-03-16'', ''596o b om sig'')', a, pupil_b, pupil_b),
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-16'', ''2034-03-16'', ''596o b om p1'')', a, p1, pupil_b),
+    format('INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-16'', ''2034-03-16'', ''596o b som p1'')', a, p1, p1)] LOOP
+    PERFORM pg_temp.ut_expect('596o another school''s pupil of age is refused here', pg_temp.ut_try(stmt), '42501');
+  END LOOP;
+  PERFORM pg_temp.ut_expect('596o ... and files in their own school', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-16'', ''2034-03-16'', ''596o b i b'')', b, pupil_b, pupil_b)), 'ok');
+
+  -- The day moved back to tomorrow: the guardian reads again, so it is the day that decides and nothing was lost.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o the day is moved', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today + 1)), 'ok');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('596o ... and the guardian reads it all again',
+    concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT count(*) FROM "Notifications" WHERE "userId" = g1)), '4/2/3');
+
+  -- A request a guardian filed and that still waits: the pupil's to take back from the day on, and nobody's else.
+  r3 := gen_random_uuid();
+  INSERT INTO "LeaveRequests" (id, "schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (r3, a, p1, g1, '2034-03-17', '2034-03-17', '596o väntar');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o the day before, the pupil takes back no guardian''s request', app.leave_request_withdraw(r3)::text, 'false');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o the day comes again', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), 'ok');
+  FOREACH who IN ARRAY ARRAY['p2', 'teacher', 'g1', 'g2', 'admin'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('596o ' || who || ' takes back nothing of it', app.leave_request_withdraw(r3)::text, 'false');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);
+  PERFORM pg_temp.ut_expect('596o the pupil of age takes back what the guardian filed', app.leave_request_withdraw(r3)::text, 'true');
+  PERFORM pg_temp.ut_expect('596o ... and it is taken back', (SELECT status::text FROM "LeaveRequests" WHERE id = r3), 'WITHDRAWN');
+
+  -- The day goes with the pupil's role, and the log says it.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('596o a pupil becomes a guardian', pg_temp.ut_try(format('UPDATE "Users" SET role = ''GUARDIAN'' WHERE id = %L', p1)), 'ok');
+  PERFORM pg_temp.ut_expect('596o ... and loses the day, which the log says',
+    (SELECT count(*)::text FROM "PupilAdultDates" WHERE "userId" = p1) || '/' ||
+    (SELECT string_agg(concat_ws('|', "fromRole", "toRole", coalesce("fromAdultFrom"::text, '-'), coalesce("toAdultFrom"::text, '-')), ';' ORDER BY "createdAt")
+       FROM (SELECT * FROM "UserRoleChanges" WHERE "userId" = p1 ORDER BY "createdAt" DESC LIMIT 2) last),
+    format('0/STUDENT|GUARDIAN|-|-;GUARDIAN|GUARDIAN|%s|-', today));
+  PERFORM pg_temp.ut_expect('596o a pupil with a day who is removed takes it along', pg_temp.ut_try(pg_temp.k6b_day(p2, a, today)), 'ok');
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  DELETE FROM "Users" WHERE id = p2;
+  PERFORM pg_temp.ut_expect('596o ... and leaves no day behind', (SELECT count(*)::text FROM "PupilAdultDates" WHERE "userId" = p2), '0');
+  SET LOCAL ROLE app_authenticated;
+  RESET ROLE;
+  PERFORM pg_temp.ut_expect('596o the trigger and the helpers are nobody''s to call',
+    (SELECT string_agg(has_function_privilege('app_authenticated', f, 'EXECUTE')::text, ',')
+       FROM unnest(ARRAY['app.pupil_adult_dates_are_a_pupils()', 'app.pupil_adult_dates_are_logged()', 'app.users_the_adult_date_follows_the_pupil()',
+                         'app.pupil_is_of_age_at(date, timestamptz)', 'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_custody_open(uuid, uuid, uuid)',
+                         'app.leave_notice_is_hidden(uuid, uuid, text, jsonb)']) f),
+    'false,false,false,false,false,false,false,false');
+  PERFORM pg_temp.ut_expect('596o no view and no publication (realtime reads one) carries the days',
+    concat_ws('/',
+      (SELECT count(*) FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+        WHERE d.classid = 'pg_rewrite'::regclass AND d.refobjid = '"PupilAdultDates"'::regclass AND r.ev_class <> d.refobjid),
+      (SELECT count(*) FROM pg_publication_tables WHERE tablename = 'PupilAdultDates'),
+      (SELECT count(*) FROM pg_publication WHERE puballtables)),
+    '0/0/0');
+  PERFORM pg_temp.ut_expect('596o ... PostgREST''s roles may not ask the gateway''s yes or no',
+    concat_ws('/', has_function_privilege('authenticated', 'app.leave_pupil_of_age(uuid)', 'EXECUTE'),
+              has_function_privilege('anon', 'app.leave_pupil_of_age(uuid)', 'EXECUTE')), 'f/f');
+  PERFORM pg_temp.ut_expect('596o ... anon may not ask ofAge', has_function_privilege('anon', 'public."ofAge"("Users")', 'EXECUTE')::text, 'false');
+  PERFORM pg_temp.ut_expect('596o ... and no new function is PUBLIC''s',
+    (SELECT count(*)::text FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+      WHERE p.pronamespace = 'app'::regnamespace AND acl.grantee = 0
+        AND p.proname IN ('pupil_adult_dates_are_a_pupils', 'pupil_adult_dates_are_logged', 'users_the_adult_date_follows_the_pupil', 'pupil_is_of_age', 'pupil_is_of_age_at',
+                          'pupil_has_come_of_age', 'leave_pupil_of_age', 'current_guardian_adult_child_ids', 'leave_custody_open',
+                          'leave_decision_recipient', 'leave_notice_is_hidden', 'current_hidden_leave_notice_ids', 'outbound_hidden_leave_notices')), '0');
+  RAISE NOTICE 'ut 596o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
 

@@ -107,6 +107,8 @@ export interface OutboundStore {
   addresses(schoolId: string, userIds: readonly string[]): Promise<Map<string, string>>;
   /** The leave requests among `requestIds` that no longer wait for a decision: decided, taken back, ended or gone. */
   closedLeaveRequests(schoolId: string, requestIds: readonly string[]): Promise<Set<string>>;
+  /** The notifications among `notificationIds` that are a guardian's about the leave of a pupil of age: not to be sent. */
+  hiddenLeaveNotices(schoolId: string, notificationIds: readonly string[]): Promise<Set<string>>;
   /** The school's name, or null when there is no such school. */
   schoolName(schoolId: string): Promise<string | null>;
 }
@@ -253,6 +255,15 @@ export class OutboundQueue implements OutboundStore {
       ),
     );
     return new Set((rows ?? []).map((row) => row.request_id));
+  }
+
+  async hiddenLeaveNotices(schoolId: string, notificationIds: readonly string[]): Promise<Set<string>> {
+    const rows = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<Array<{ notification_id: string }>>(
+        Prisma.sql`SELECT notification_id::text AS notification_id FROM app.outbound_hidden_leave_notices(${schoolId}::uuid, ${notificationIds}::uuid[])`,
+      ),
+    );
+    return new Set((rows ?? []).map((row) => row.notification_id));
   }
 
   async schoolName(schoolId: string): Promise<string | null> {

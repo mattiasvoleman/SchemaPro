@@ -46,6 +46,7 @@ const person = (
   isActive: true,
   invitedAt,
   studentGroupId,
+  adultFrom: undefined as string | undefined,
 });
 
 const people = [
@@ -647,6 +648,70 @@ describe("People page", () => {
       expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
       await user.type(screen.getByLabelText(/^email/), "ny@skolan.se");
       expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
+    });
+
+    it("sets the day a pupil comes of age from the dialog, and sends it only when it was changed (K6b)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      const field = screen.getByRole("textbox", { name: /^adultFrom/ });
+      expect(field).toHaveValue("");
+      expect(screen.queryByRole("button", { name: "adultFromClear" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.not.objectContaining({ adultFrom: expect.anything() }));
+
+      await user.click(editButton("Alma Berg"));
+      await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2027-05-01");
+      expect(screen.queryByText("adultFromPast")).toBeNull();
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultFrom: "2027-05-01" }));
+    });
+
+    it("warns that a day today or in the past makes the pupil of age at once, and not for the stored one left alone (K6b)", async () => {
+      const user = userEvent.setup();
+      const alma = people[0]!;
+      render(<PeoplePage />);
+      await user.click(editButton("Alma Berg"));
+      await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2020-01-01");
+      expect(screen.getByText("adultFromPast")).toHaveAttribute("role", "status");
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+
+      alma.adultFrom = "2020-01-01";
+      try {
+        await user.click(editButton("Alma Berg"));
+        expect(screen.getByRole("textbox", { name: /^adultFrom/ })).toHaveValue("2020-01-01");
+        expect(screen.queryByText("adultFromPast")).toBeNull();
+      } finally {
+        alma.adultFrom = undefined;
+      }
+    });
+
+    it("takes a stored day away, and sends null", async () => {
+      const user = userEvent.setup();
+      const alma = people[0]!;
+      alma.adultFrom = "2027-05-01";
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.getByRole("textbox", { name: /^adultFrom/ })).toHaveValue("2027-05-01");
+        await user.click(screen.getByRole("button", { name: "adultFromClear" }));
+        await user.click(screen.getByRole("button", { name: "save" }));
+        expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultFrom: null }));
+      } finally {
+        alma.adultFrom = undefined;
+      }
+    });
+
+    it("offers the day of age for a pupil already in the register alone: not for a teacher, and not in the add dialog", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Karin Ek"));
+      expect(screen.queryByRole("textbox", { name: /^adultFrom/ })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      expect(screen.queryByRole("textbox", { name: /^adultFrom/ })).toBeNull();
     });
 
     it("is given an address by editing, which is saved as the address and nothing else, and can invite at once", async () => {

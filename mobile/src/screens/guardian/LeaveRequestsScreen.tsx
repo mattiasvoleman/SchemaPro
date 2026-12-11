@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -127,7 +127,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
     setChildren(kids);
     setLeaves(rows);
     if (read) setPolicy(read);
-    setSelectedChild((current) => current ?? kids[0]?.id ?? null);
+    // A child of age applies for their own leave (K6b): the form never stands on one.
+    setSelectedChild((current) => (kids.some((kid) => kid.id === current && !kid.ofAge) ? current : (kids.find((kid) => !kid.ofAge)?.id ?? null)));
   }, [authState.teacherId]);
 
   // A tab stays mounted once opened, and a push about a request opens it: read again whenever it is seen.
@@ -154,6 +155,9 @@ export function LeaveRequestsScreen(): React.JSX.Element {
     },
     [children, t],
   );
+
+  const leaveChildren = useMemo(() => children.filter((child) => !child.ofAge), [children]);
+  const ofAgeNames = children.filter((child) => child.ofAge).map((child) => child.firstName);
 
   // The child's today is its school's (schoolToday), not the phone's.
   const today = schoolDate(children.find((entry) => entry.id === selectedChild)?.schoolToday);
@@ -300,9 +304,12 @@ export function LeaveRequestsScreen(): React.JSX.Element {
 
           <View style={wide ? styles.split : null}>
           <View style={[styles.card, wide && styles.half]}>
+            {ofAgeNames.length > 0 ? (
+              <Text style={styles.headerSubtitle}>{t('leave.childrenOfAge', { names: ofAgeNames.join(', ') })}</Text>
+            ) : null}
             <Text style={styles.label}>{t('leave.child')}</Text>
             <View style={styles.chipRow}>
-              {children.map((child) => (
+              {leaveChildren.map((child) => (
                 <TouchableOpacity
                   key={child.id}
                   accessibilityRole="button"

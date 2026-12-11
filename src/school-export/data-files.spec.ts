@@ -76,12 +76,12 @@ describe('the data files', () => {
   describe('personer.csv', () => {
     it('writes yes and no, empty for nothing, and names the persons it lists for the läslogg', async () => {
       const h = harness([[
-        { id: PUPIL, role: 'STUDENT', first: 'Alma', last: 'Sjö', email: 'alma@x', phone: null, active: false, klass: null, created: '2026-01-01T00:00:00Z', deactivated: '2026-06-01T00:00:00Z', pseudonymised: null, profile: null, hr: false },
-        { id: OTHER, role: 'SCHOOL_ADMIN', first: 'Rek', last: 'Tor', email: 'r@x', phone: '070', active: true, klass: null, created: '2026-01-01T00:00:00Z', deactivated: null, pseudonymised: null, profile: 'REKTOR', hr: true },
+        { id: PUPIL, role: 'STUDENT', first: 'Alma', last: 'Sjö', email: 'alma@x', phone: null, active: false, klass: null, created: '2026-01-01T00:00:00Z', deactivated: '2026-06-01T00:00:00Z', pseudonymised: null, profile: null, hr: false, adultFrom: '2026-05-04' },
+        { id: OTHER, role: 'SCHOOL_ADMIN', first: 'Rek', last: 'Tor', email: 'r@x', phone: '070', active: true, klass: null, created: '2026-01-01T00:00:00Z', deactivated: null, pseudonymised: null, profile: 'REKTOR', hr: true, adultFrom: null },
       ]]);
       expect(await rowsOf(PERSONER, h.env)).toEqual([
-        [PUPIL, 'STUDENT', 'Alma', 'Sjö', 'alma@x', '', 'nej', '', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '', '', 'nej'],
-        [OTHER, 'SCHOOL_ADMIN', 'Rek', 'Tor', 'r@x', '070', 'ja', '', '2026-01-01T00:00:00Z', '', '', 'REKTOR', 'ja'],
+        [PUPIL, 'STUDENT', 'Alma', 'Sjö', 'alma@x', '', 'nej', '', '2026-01-01T00:00:00Z', '2026-06-01T00:00:00Z', '', '', 'nej', '2026-05-04'],
+        [OTHER, 'SCHOOL_ADMIN', 'Rek', 'Tor', 'r@x', '070', 'ja', '', '2026-01-01T00:00:00Z', '', '', 'REKTOR', 'ja', ''],
       ]);
       expect(h.named).toEqual([['PEOPLE', [PUPIL, OTHER]]]);
     });

@@ -11856,9 +11856,9 @@ ROLLBACK;
 --
 -- POST /leave-requests lets a STUDENT file for themselves, and the table had
 -- no arm for it, so every pupil's request was a 42501 and a 500. The arm
--- leave_requests_student_insert lets an active pupil, through the API's role,
--- file one undecided request about themselves, in their own school, as its
--- requester. Every narrowing is asserted from the side it refuses: another
+-- leave_requests_student_insert lets an active pupil of age (20270402090000),
+-- through the API's role, file one undecided request about themselves, in
+-- their own school, as its requester. Every narrowing is asserted from the side it refuses: another
 -- pupil, another school, another requester, each decided column on its own,
 -- PostgREST's role, and a teacher or a guardian naming themselves as the
 -- pupil. Then the request reaches the people who see it: the pupil, their
@@ -11892,6 +11892,28 @@ BEGIN
   PERFORM set_config('app.test_rls34_guardian', guardian::text, true);
   PERFORM set_config('app.test_rls34_child_sub', (SELECT "authId"::text FROM "Users" WHERE id = child), true);
   PERFORM set_config('app.test_rls34_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
+END $$;
+
+-- 34a2: the arm asks that the pupil is of age (20270402090000): a pupil with no day of age files nothing, and the
+-- administrator who sets one is what lets them (596o holds who may write it).
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls34_child_sub'))::text, true);
+DO $$
+DECLARE me uuid := app.current_user_id();
+BEGIN
+  BEGIN
+    INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+    VALUES (app.current_school_id(), me, me, DATE '2095-05-25', DATE '2095-05-25', 'rls34 omärkt');
+    RAISE EXCEPTION 'student leave: a pupil who is not of age filed a request';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE n bigint;
+BEGIN
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = current_setting('app.test_rls34_child')::uuid;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'student leave: the admin marked % pupil(s), not the child', n; END IF;
 END $$;
 
 -- 34b: through the API's role the pupil files their own request, undecided,
@@ -11976,10 +11998,10 @@ BEGIN
     RAISE EXCEPTION 'student leave: a guardian filed a request about themselves';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  -- 34e: the guardian reads the request their child filed.
+  -- 34e: the child is of age, so the guardian reads nothing of their leave (20270402090000; 596o holds the day before).
   SELECT count(*) INTO n FROM "LeaveRequests"
    WHERE "studentId" = current_setting('app.test_rls34_child')::uuid AND reason = 'rls34 elevens egen';
-  IF n <> 1 THEN RAISE EXCEPTION 'student leave: the guardian reads % of the request their child filed', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'student leave: the guardian reads % of the request their child of age filed', n; END IF;
 END $$;
 
 -- 34f: the admin reads it and decides it. The pupil's one request is the
@@ -18492,11 +18514,12 @@ BEGIN
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'app' AND p.proname LIKE 'leave\_%' AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')) <> 15 THEN
+       WHERE n.nspname = 'app' AND p.proname LIKE 'leave\_%' AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')) <> 17 THEN
     -- Six of the mentor's delegation, and eight of Ledighetspolicyn (20270205091000): the policy, the
     -- filing check, the policies' question about consent, its facts, the filing's notices, the answer, the job's pass and
-    -- the guardians' answers for the export, and the one of K6 (20270315090100): the person who filed a request takes it back.
-    RAISE EXCEPTION 'functions: the API runs a leave function beyond its fifteen';
+    -- the guardians' answers for the export, the one of K6 (20270315090100): the person who filed a request takes it back,
+    -- and two of K6b (20270402090000): whether a pupil is of age, and who is told what was decided.
+    RAISE EXCEPTION 'functions: the API runs a leave function beyond its seventeen';
   END IF;
   IF (SELECT string_agg(conname || (CASE WHEN convalidated THEN '' ELSE ' (not valid)' END), ',' ORDER BY conname) FROM pg_constraint
        WHERE conrelid = '"LeaveRequests"'::regclass AND contype = 'c')
@@ -20368,6 +20391,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('PublicationSettings', '{PUBLICERING}', '{PUBLICERING}', '{PUBLICERING}', '{}'),
   ('PublishedLessons', '{PUBLICERING}', '{PUBLICERING}', '{}', '{}'),
   ('PublishedLunchSittings', '{PUBLICERING}', '{}', '{}', '{}'),
+  ('PupilAdultDates', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
   ('Rasts', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
   ('ReportingDigests', '{}', '{}', '{}', '{}'),
   ('ReportingSettings', '{DRIFT}', '{DRIFT}', '{}', '{}'),
@@ -32333,7 +32357,9 @@ BEGIN
        ('app', 'staffing_policies_sharing_is_decided'),
        ('app', 'teacher_work_rules_day_is_planned'),
        ('app', 'users_administrators_are_decided'),
-       ('app', 'users_class_moves_are_narrow')
+       ('app', 'users_class_moves_are_narrow'),
+       -- It asks for a principal to refuse it: the day of age is an administrator's and the sync's (596o), a key's never.
+       ('app', 'users_the_adult_date_is_the_registers')
      );
   IF cols IS NOT NULL THEN
     wrong := wrong || format('266k these may write for any service principal, a huvudman''s key too: %s', cols);
@@ -55970,10 +55996,15 @@ BEGIN
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', -3, 5)$q$, 'LV413', 'a guardian for leave that has begun');
   req := pg_temp.k4_file('p1', 7, 1);
   IF (SELECT "shortNotice" FROM "LeaveRequests" WHERE id = req) THEN RAISE EXCEPTION 'ledighetspolicy 445: a request seven days ahead is flagged'; END IF;
-  -- A pupil for themselves meets the same rule.
+  -- A pupil for themselves meets the same rule. A pupil who files is of age (20270402090000), so is given a day here and has it
+  -- taken away again: the administrator's filings below are about a pupil who is not of age.
+  PERFORM pg_temp.k4_as(1);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 3, 1)$q$, 'LV413', 'a pupil three days ahead');
   PERFORM pg_temp.k4_file('p1', 8, 1);
+  PERFORM pg_temp.k4_as(1);
+  DELETE FROM "PupilAdultDates" WHERE "userId" = pg_temp.k4f('p1');
   -- The administrator, who files for a family that rang, is let through, and the request is flagged for the decider.
   PERFORM pg_temp.k4_as(1);
   IF EXISTS (SELECT 1 FROM app.leave_filing_check(app.school_today() + 1, NULL, NULL, NULL)) THEN
@@ -56039,9 +56070,12 @@ BEGIN
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 5, 1)$q$, 'LV414', 'a guardian with no contact');
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName", "contactPhone", "contactRelation")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', '  ', ' ', '')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('g1')), 'LV414', 'a guardian with a blank contact');
+  PERFORM pg_temp.k4_as(1);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 5, 1)$q$, 'LV414', 'a pupil with no contact');
   PERFORM pg_temp.k4_as(1);
+  DELETE FROM "PupilAdultDates" WHERE "userId" = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_file('p1', 5, 1);
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', 'Farmor')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('full')), 'LV415', 'a part of a contact from the administrator');
@@ -56243,12 +56277,11 @@ BEGIN
     RAISE EXCEPTION 'ledighetspolicy 446: a request that ended still waits unread for G2';
   END IF;
 
-  -- A pupil files for themselves: the guardian is asked. A pupil with one guardian who applied, and a pupil with none,
-  -- have nobody to ask, so the consent is there at once.
-  PERFORM pg_temp.k4_as(13);
-  req4 := pg_temp.k4_file('p3', 10, 1);
+  -- The administrator files for a pupil who is not of age: the guardian is asked. A pupil with one guardian who applied, and
+  -- a pupil with none, have nobody to ask, so the consent is there at once.
   PERFORM pg_temp.k4_as(1);
-  PERFORM pg_temp.k4_expect('446 a pupil for themselves', pg_temp.k4_consent(req4), 'WAITING NOT_ASKED 1/0/1');
+  req4 := pg_temp.k4_file('p3', 10, 1);
+  PERFORM pg_temp.k4_expect('446 the administrator for a pupil', pg_temp.k4_consent(req4), 'WAITING NOT_ASKED 1/0/1');
   PERFORM pg_temp.k4_as(23);
   PERFORM pg_temp.k4_expect('446 their guardian', pg_temp.k4_consent(req4), 'WAITING WAITING -/-/-');
   PERFORM count(*) FROM app.leave_consent_answer(req4, true);
@@ -56262,6 +56295,18 @@ BEGIN
   PERFORM pg_temp.k4_expect('446 a pupil with no guardian', pg_temp.k4_consent(req5), 'GIVEN NOT_ASKED 0/0/0');
   UPDATE "LeaveRequests" SET "status" = 'REJECTED', "decidedById" = pg_temp.k4f('full'), "decidedAs" = 'ADMIN', "decidedAt" = now() WHERE id = req5;
   IF (SELECT status FROM "LeaveRequests" WHERE id = req5) <> 'REJECTED' THEN RAISE EXCEPTION 'ledighetspolicy 446: a request nobody has to consent to waits'; END IF;
+
+  -- A pupil of age (20270402090000): nobody holds custody of them, so their own request asks nobody, though the school asks
+  -- every guardian, and their guardian no longer sees it (596o).
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p3');
+  PERFORM pg_temp.k4_as(13);
+  req4 := pg_temp.k4_file('p3', 12, 1);
+  PERFORM pg_temp.k4_expect('446 a pupil of age for themselves', pg_temp.k4_consent(req4), 'NOT_REQUIRED NOT_ASKED -/-/-');
+  PERFORM pg_temp.k4_as(23);
+  PERFORM pg_temp.k4_expect('446 ... and their guardian is not asked, and sees nothing', pg_temp.k4_consent(req4), 'unseen');
+  IF (SELECT count(*) FROM "Notifications" WHERE meta ->> 'leaveRequestId' = req4::text) <> 0 THEN
+    RAISE EXCEPTION 'ledighetspolicy 446: a guardian was told of the request of a pupil of age';
+  END IF;
 END $$;
 ROLLBACK;
 
@@ -56695,11 +56740,16 @@ BEGIN
     IF (SELECT prosrc FROM pg_proc WHERE oid = fn::regprocedure) NOT LIKE '%leave_consent_met_raw%' THEN RAISE EXCEPTION 'ledighetspolicy 449: % does not ask for the consent', fn; END IF;
   END LOOP;
 
-  -- The rule of custody is Kvittens' and nobody else's: the one definition asks it, and the filing's trigger.
-  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_consent_met_raw(uuid, uuid)'::regprocedure) NOT LIKE '%app.ack_receipt_open%' THEN
-    RAISE EXCEPTION 'ledighetspolicy 449: the consent is not decided by the rule of custody Kvittens uses';
+  -- The rule of custody for leave is Kvittens' and the pupil's day of age (20270402090000): one function, which the one definition of
+  -- consent asks, and the filing's trigger.
+  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_custody_open(uuid, uuid, uuid)'::regprocedure) NOT LIKE '%app.ack_receipt_open%app.pupil_has_come_of_age%'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.pupil_has_come_of_age(uuid, uuid)'::regprocedure) NOT LIKE '%app.pupil_is_of_age%' THEN
+    RAISE EXCEPTION 'ledighetspolicy 449: custody for leave is not Kvittens'' and the day of age';
   END IF;
-  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_requests_ask_guardians()'::regprocedure) NOT LIKE '%app.ack_receipt_open%' THEN
+  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_consent_met_raw(uuid, uuid)'::regprocedure) NOT LIKE '%app.leave_custody_open%' THEN
+    RAISE EXCEPTION 'ledighetspolicy 449: the consent is not decided by the rule of custody for leave';
+  END IF;
+  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_requests_ask_guardians()'::regprocedure) NOT LIKE '%app.leave_custody_open%' THEN
     RAISE EXCEPTION 'ledighetspolicy 449: the guardians are asked by another rule of custody';
   END IF;
 
@@ -57458,9 +57508,10 @@ BEGIN
   IF src NOT LIKE '%UPDATE "TeacherEmploymentLogs" SET%jsonb_set("before", ''{payrollNumber}'', ''null''::jsonb)%' THEN
     RAISE EXCEPTION 'lid 464: pseudonymisation leaves the payroll number in the versions of the post';
   END IF;
-  -- 20270206091000's body with the job's guard (20270224090000) as its first statement: the same lines, and one more at the top.
-  IF md5(src) IS DISTINCT FROM 'd852d535cb86226eb97b068fa3984014' THEN
-    RAISE EXCEPTION 'lid 464: app.gallring_pseudonymise is not 20270224090000''s body (md5 %); a release that restates it must carry the lines marked "skyddad identitet" and "Löne-id"', md5(src);
+  -- 20270206091000's body with the job's guard (20270224090000) as its first statement, and the day of age cleared from the pseudonym
+  -- and its log (20270402090000).
+  IF md5(src) IS DISTINCT FROM '90ab7d360cc9418b8fad8db890b434b7' THEN
+    RAISE EXCEPTION 'lid 464: app.gallring_pseudonymise is not 20270402090000''s body (md5 %); a release that restates it must carry the lines marked "skyddad identitet", "Löne-id" and "Of age"', md5(src);
   END IF;
   SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = 'app.teacher_employment_logs_append_only()'::regprocedure;
   IF src NOT LIKE '%IF TG_OP = ''UPDATE'' AND app.gallring_in_progress(OLD."schoolId")%'
@@ -57492,6 +57543,13 @@ BEGIN
   UPDATE "TeacherEmployments" SET "payrollNumber" = 'GONE-1' WHERE id = gone_post;
   UPDATE "TeacherEmployments" SET "payrollNumber" = 'HELD-1' WHERE id = held_post;
   INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (gone, school, 'MANUAL'), (held, school, 'MANUAL');
+  -- The departed pupil has a day of age (20270402090000), which the log records.
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2021-03-04' FROM "Users" u WHERE u."authId" = '00000000-0000-4000-8000-000000000085';
+  IF (SELECT count(*) FROM "UserRoleChanges" c JOIN "Users" u ON u.id = c."userId"
+       WHERE u."authId" = '00000000-0000-4000-8000-000000000085' AND c."toAdultFrom" = DATE '2021-03-04') <> 1 THEN
+    RAISE EXCEPTION 'lid 464: the departed pupil''s day of age is not logged; the clearing would prove nothing';
+  END IF;
+  PERFORM set_config('app.test_lid464_pupil', (SELECT id::text FROM "Users" WHERE "authId" = '00000000-0000-4000-8000-000000000085'), true);
   SELECT count(*) INTO n FROM "PayrollPseudonyms" WHERE "userId" IN (gone, held);
   IF n <> 2 THEN RAISE EXCEPTION 'lid 464: the two marks gave % codes, not two', n; END IF;
   -- The number is in the versions the two writes made, so the night has something to clear.
@@ -57509,9 +57567,10 @@ DECLARE
   run uuid := app.gallring_begin(current_setting('app.test_lid464_school')::uuid, clock_timestamp());
   n integer;
 BEGIN
-  -- Both named; only the departed teacher is due (the SCB's hold is not).
-  n := app.gallring_pseudonymise(run, ARRAY[current_setting('app.test_lid464_gone')::uuid, current_setting('app.test_lid464_held')::uuid]);
-  IF n <> 1 THEN RAISE EXCEPTION 'lid 464: the night pseudonymised % people, not the departed teacher alone', n; END IF;
+  -- All named; the departed teacher and pupil are due (the SCB's hold is not).
+  n := app.gallring_pseudonymise(run, ARRAY[current_setting('app.test_lid464_gone')::uuid, current_setting('app.test_lid464_held')::uuid,
+                                            current_setting('app.test_lid464_pupil')::uuid]);
+  IF n <> 2 THEN RAISE EXCEPTION 'lid 464: the night pseudonymised % people, not the departed teacher and pupil', n; END IF;
 END $$;
 
 SELECT pg_temp.lid_as('00000000-0000-4000-8000-000000000081');
@@ -57525,6 +57584,11 @@ DECLARE
 BEGIN
   IF (SELECT "pseudonymisedAt" FROM "Users" WHERE id = gone) IS NULL THEN RAISE EXCEPTION 'lid 464: the departed teacher is not a pseudonym'; END IF;
   IF (SELECT "pseudonymisedAt" FROM "Users" WHERE id = held) IS NOT NULL THEN RAISE EXCEPTION 'lid 464: the teacher the SCB holds was pseudonymised'; END IF;
+  IF EXISTS (SELECT 1 FROM "PupilAdultDates" WHERE "userId" = current_setting('app.test_lid464_pupil')::uuid) THEN
+    RAISE EXCEPTION 'lid 464: the pseudonym kept its day of age';
+  END IF;
+  SELECT count(*) INTO n FROM "UserRoleChanges" WHERE "userId" = current_setting('app.test_lid464_pupil')::uuid;
+  IF n <> 0 THEN RAISE EXCEPTION 'lid 464: % log rows of the pseudonym''s day of age are left', n; END IF;
   SELECT * INTO e FROM "TeacherEmployments" WHERE "userId" = gone;
   IF NOT FOUND THEN RAISE EXCEPTION 'lid 464: the pseudonym''s post went; it stays for the history'; END IF;
   IF e."payrollNumber" IS NOT NULL THEN RAISE EXCEPTION 'lid 464: the pseudonym''s post kept its payrollNumber %', e."payrollNumber"; END IF;
@@ -61038,6 +61102,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.family_lesson_labels(p_school uuid, p_display "TeacherDisplay", p_lesson_ids uuid[], p_without_protected boolean)', 'ADMIN_TOO'),
     ('app.instruction_proofs_stamp()', 'ADMIN_TOO'),
     ('app.leave_consent_facts(p_requests uuid[])', 'ADMIN_TOO'),
+    ('app.leave_decision_recipient(p_request uuid)', 'ADMIN_TOO'),
     ('app.leave_request_facts(p_requests uuid[])', 'ADMIN_TOO'),
     ('app.leave_requests_tell_new_mentors()', 'ADMIN_TOO'),
     ('app.lesson_move_may(p_student uuid, p_lessons uuid[], p_on date)', 'ADMIN_TOO'),
@@ -65909,7 +65974,8 @@ BEGIN
       ('app.outbound_sweep()', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
       -- K6b: kön frågar vilka ledighetsansökningar som inte längre väntar, och vilken skola mejlet gäller (595o prövar svaren).
       ('app.outbound_closed_leave_requests(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
-      ('app.outbound_school_name(uuid)', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS')
+      ('app.outbound_school_name(uuid)', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
+      ('app.outbound_hidden_leave_notices(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS')
     ) v(door, code, msg)
   LOOP
     guard := format($g$IF nullif(current_setting('request.jwt.claims', true), '') IS NOT NULL OR nullif(current_setting('request.jwt.claim.sub', true), '') IS NOT NULL THEN RAISE EXCEPTION %L USING ERRCODE = %L; END IF;$g$, r.msg, r.code);
@@ -65919,7 +65985,7 @@ BEGIN
     PERFORM pg_temp.dv_expect('520 rights of ' || r.door, pg_temp.dv_acl(r.door), 'true/false/false');
     n_pl := n_pl + 1;
   END LOOP;
-  IF n_pl <> 39 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 39', n_pl; END IF;
+  IF n_pl <> 40 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 40', n_pl; END IF;
 
   -- De nio dörrarna som är LANGUAGE sql har vakten som ett villkor i frågan, så att planen är den samma som förut. Villkoret
   -- står i kroppen (kommentarerna borta, blanka tecken som ett mellanslag), och funktionen är kvar LANGUAGE sql.
@@ -65947,7 +66013,7 @@ BEGIN
     RAISE EXCEPTION 'jobbdörrar 520: login_is_held_elsewhere does not ask for a login';
   END IF;
   PERFORM pg_temp.dv_expect('520 rights of login_is_held_elsewhere', pg_temp.dv_acl('app.login_is_held_elsewhere(uuid, uuid)'), 'true/false/false');
-  RAISE NOTICE 'jobbdörrar 520: the guard of 39 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue and K6b''s 2), the condition of 10 sql doors and the login door''s, and their rights';
+  RAISE NOTICE 'jobbdörrar 520: the guard of 40 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue and K6b''s 3), the condition of 10 sql doors and the login door''s, and their rights';
 END $$;
 ROLLBACK;
 
@@ -66003,7 +66069,8 @@ BEGIN
       ('SS403', $q$SELECT app.ss12000_housekeeping(now())::text$q$),
       ('GQ403', $q$SELECT app.optimization_jobs_sweep()::text$q$),
       ('OB403', $q$SELECT count(*)::text FROM app.outbound_closed_leave_requests(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$),
-      ('OB403', $q$SELECT coalesce(app.outbound_school_name(gen_random_uuid()), 'ingen')$q$)
+      ('OB403', $q$SELECT coalesce(app.outbound_school_name(gen_random_uuid()), 'ingen')$q$),
+      ('OB403', $q$SELECT count(*)::text FROM app.outbound_hidden_leave_notices(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$)
     ) v(code, stmt)
   LOOP
     -- Jobbet och varje inloggning: dörren nekas inte av vakten för jobbet (vad den svarar annars är dess eget), och nekas med
@@ -66017,8 +66084,8 @@ BEGIN
                               jsonb_build_object('door', '^(?!E:' || r.code || '$)', 'login', '^E:' || r.code || '$'), '', roller);
     ran := ran + 1;
   END LOOP;
-  IF ran <> 31 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 31', ran; END IF;
-  RAISE NOTICE 'jobbdörrar 521: 31 plpgsql doors under every setting, and beside each principal';
+  IF ran <> 32 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 32', ran; END IF;
+  RAISE NOTICE 'jobbdörrar 521: 32 plpgsql doors under every setting, and beside each principal';
 END $$;
 ROLLBACK;
 
@@ -70482,7 +70549,8 @@ BEGIN
     $q$SELECT app.outbound_slot('EMAIL', 500)$q$,
     $q$SELECT * FROM app.outbound_sweep()$q$,
     $q$SELECT * FROM app.outbound_closed_leave_requests(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
-    $q$SELECT app.outbound_school_name(app.current_school_id())$q$
+    $q$SELECT app.outbound_school_name(app.current_school_id())$q$,
+    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
   ] LOOP
     PERFORM pg_temp.ut_expect('590 refused to an administrator: ' || left(stmt, 44), pg_temp.ut_try(stmt), 'OB403');
   END LOOP;
@@ -70524,7 +70592,8 @@ BEGIN
     $q$SELECT app.outbound_sweep()$q$, $q$SELECT app.outbound_finish(gen_random_uuid(), 'x', 'DONE', NULL)$q$,
     $q$SELECT * FROM app.outbound_addresses(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
     $q$SELECT * FROM app.outbound_closed_leave_requests(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
-    $q$SELECT app.outbound_school_name(app.current_school_id())$q$
+    $q$SELECT app.outbound_school_name(app.current_school_id())$q$,
+    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
   ] LOOP
     PERFORM pg_temp.ut_expect('591 PostgREST''s role: ' || left(stmt, 50), pg_temp.ut_try(stmt), '42501');
   END LOOP;

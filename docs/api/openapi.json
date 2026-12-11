@@ -39534,6 +39534,10 @@
           },
           "teaches": {
             "type": "boolean"
+          },
+          "adultFrom": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

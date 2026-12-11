@@ -3405,6 +3405,68 @@ describe('UsersService', () => {
       expect(tx.user.create).not.toHaveBeenCalled();
     });
 
+    // Of age (20270402090000): the day a pupil comes of age, which the database lets an administrator and the sync alone write.
+    it('sets a pupil’s day of age, moves it, takes it away, and writes nothing for the day already stored', async () => {
+      stored.role = UserRole.STUDENT;
+      const day = new Date('2027-05-01T00:00:00.000Z');
+      tx.pupilAdultDate.findUnique.mockResolvedValue(null);
+      await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
+      expect(tx.pupilAdultDate.upsert).toHaveBeenCalledWith({
+        where: { userId: USER_ID },
+        create: { userId: USER_ID, schoolId: SCHOOL_ID, adultFrom: day, fromRegister: false },
+        update: { adultFrom: day, fromRegister: false },
+      });
+      // The day is no column of the person's row.
+      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: {} }));
+
+      tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: day });
+      tx.pupilAdultDate.upsert.mockClear();
+      await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
+      expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.deleteMany).not.toHaveBeenCalled();
+
+      await service.update(USER_ID, { adultFrom: null }, expedition);
+      expect(tx.pupilAdultDate.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+    });
+
+    it('refuses a day of age from a profile that does not write the register, a removal too, writing nothing', async () => {
+      stored.role = UserRole.STUDENT;
+      tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: new Date('2027-05-01T00:00:00.000Z') });
+      for (const adminProfile of ['SCHEMALAGGARE', 'LASARE'] as const) {
+        for (const adultFrom of ['2028-01-01', null]) {
+          await expect(service.update(USER_ID, { adultFrom }, testUser({ adminProfile }))).rejects.toMatchObject({
+            status: 403,
+            response: { code: 'AREA_NOT_YOURS' },
+          });
+        }
+      }
+      expect(tx.user.update).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it.each([UserRole.TEACHER, UserRole.GUARDIAN, UserRole.SCHOOL_ADMIN])(
+      'refuses a day of age on a %s, with a code, writing nothing',
+      async (role) => {
+        stored.role = role;
+        if (role === UserRole.SCHOOL_ADMIN) stored.adminProfile = 'EXPEDITION';
+
+        await expect(service.update(USER_ID, { adultFrom: '2027-05-01' }, rektor)).rejects.toMatchObject({
+          status: 400,
+          response: { code: 'ADULT_DATE_NEEDS_A_PUPIL' },
+        });
+        expect(tx.user.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('judges the day of age on the role the row will have', async () => {
+      stored.role = UserRole.STUDENT;
+      await expect(service.update(USER_ID, { role: UserRole.GUARDIAN, adultFrom: '2027-05-01' }, rektor)).rejects.toMatchObject({
+        response: { code: 'ADULT_DATE_NEEDS_A_PUPIL' },
+      });
+      expect(tx.user.update).not.toHaveBeenCalled();
+    });
+
     it("lets the expedition edit a teacher's details, but not their role", async () => {
       await service.update(USER_ID, { phone: '070-1' }, expedition);
       expect(tx.user.update).toHaveBeenCalledTimes(1);

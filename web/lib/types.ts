@@ -74,6 +74,11 @@ export interface Profile {
    * teacher's own pages (the menu group "Min undervisning").
    */
   teaches?: boolean;
+  /**
+   * The signed-in pupil has come of age (public."ofAge", 20270402090000): they file their own leave requests on /student. The
+   * day itself is not read here. Absent or false for everybody else.
+   */
+  ofAge?: boolean;
 }
 
 /**
@@ -383,6 +388,8 @@ export interface Person {
    * web does not send it; `undefined` is false.
    */
   teaches?: boolean;
+  /** The day a pupil is of age (PupilAdultDates, YYYY-MM-DD): GET /users answers an administrator with it. */
+  adultFrom?: string | null;
 }
 
 /** A parallel block of one läsår: "Språkval åk 7". Its posts carry its id. */

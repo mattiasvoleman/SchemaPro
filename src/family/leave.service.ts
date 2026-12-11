@@ -47,6 +47,10 @@ export const LEAVE_CONSENT_REQUEST_ENDED = 'LEAVE_CONSENT_REQUEST_ENDED';
 export const LEAVE_CONSENT_CUSTODY_ENDED = 'LEAVE_CONSENT_CUSTODY_ENDED';
 /** The guardian answered the other way before: an answer is final. */
 export const LEAVE_CONSENT_ANSWERED = 'LEAVE_CONSENT_ANSWERED';
+/** A pupil files their own leave only from the day they are of age (K6b, PupilAdultDates). */
+export const LEAVE_PUPIL_NOT_OF_AGE = 'LEAVE_PUPIL_NOT_OF_AGE';
+/** A guardian files no leave for a pupil of age: the pupil does. */
+export const LEAVE_PUPIL_IS_OF_AGE = 'LEAVE_PUPIL_IS_OF_AGE';
 /** Only the person who filed a request takes it back (K6); anyone else asks the school. */
 export const LEAVE_WITHDRAW_NOT_YOURS = 'LEAVE_WITHDRAW_NOT_YOURS';
 
@@ -256,6 +260,27 @@ function refusalOfState(state: string | null, days: number | null): BadRequestEx
   }
 }
 
+/** Has the pupil come of age? The database's answer: the day itself is read by administrators alone (PupilAdultDates). */
+async function pupilIsOfAge(tx: PrismaClient, studentId: string): Promise<boolean> {
+  const [pupil] = await tx.$queryRaw<Array<{ ofAge: boolean }>>`SELECT app.leave_pupil_of_age(${studentId}::uuid) AS "ofAge"`;
+  return pupil?.ofAge === true;
+}
+
+/**
+ * A pupil files for themselves from the day they are of age, and a guardian only until then. The database's arms ask the same
+ * rule (leave_requests_student_insert, leave_requests_guardian_insert): said here as a 403 with a code, not as their 42501.
+ */
+async function assertWhoseLeaveItIs(tx: PrismaClient, user: AuthenticatedUser, studentId: string): Promise<void> {
+  if (user.role !== Role.STUDENT && user.role !== Role.GUARDIAN) return;
+  const ofAge = await pupilIsOfAge(tx, studentId);
+  if (user.role === Role.STUDENT && !ofAge) {
+    throw new ForbiddenException({ message: 'Only a pupil of age files their own leave request.', code: LEAVE_PUPIL_NOT_OF_AGE });
+  }
+  if (user.role === Role.GUARDIAN && ofAge) {
+    throw new ForbiddenException({ message: 'The pupil is of age and applies for their own leave.', code: LEAVE_PUPIL_IS_OF_AGE });
+  }
+}
+
 const DAY_MS = 86_400_000;
 
 /** Days from `from` to `to`, both yyyy-mm-dd. */
@@ -297,8 +322,8 @@ export class LeaveService {
   // ---------------------------------------------------------------------
 
   /**
-   * A guardian files for a child, a pupil for themselves, an admin for
-   * anyone; at most LEAVE_REQUEST_MAX_DAYS days, and never ending before it
+   * A guardian files for a child who is not of age, a pupil of age for themselves (K6b), an
+   * admin for anyone; at most LEAVE_REQUEST_MAX_DAYS days, and never ending before it
    * starts (LeaveRequests_a_year_at_most holds every other path to the same
    * bound). Both are a 400 with a code, which the family's page words in its
    * own language. When the request is the
@@ -324,6 +349,7 @@ export class LeaveService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
+        await assertWhoseLeaveItIs(tx, user, dto.studentId);
         const schoolId = await schoolIdOf(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same
@@ -472,11 +498,14 @@ export class LeaveService {
       const studentName = `${request.student.firstName} ${request.student.lastName}`;
       const range = `${from} – ${to}`;
       const approved = dto.status === 'APPROVED';
+      // Whoever applied is told, or the pupil where a guardian applied and the pupil has since come of age (K6b).
+      const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [request.requestedById],
+        userIds: [recipient?.userId ?? request.requestedById],
         type: 'LEAVE_DECIDED',
         meta: {
+          leaveRequestId: id,
           status: dto.status,
           studentName,
           startDate: from,
@@ -503,7 +532,7 @@ export class LeaveService {
   /**
    * The person who filed a request takes it back while it waits (K6): a guardian, a pupil, or the administrator who filed it for a
    * family. Only the one who filed it (another guardian of the child reads the request and cannot take it back, a mentor does not read
-   * it) and only before a decision: a request that is decided, ended by a guardian's no, or taken back already is a 409 the page words
+   * it), and the pupil it is about from the day they are of age (also one a guardian filed before that day), and only before a decision: a request that is decided, ended by a guardian's no, or taken back already is a 409 the page words
    * as "already decided", and the family asks the school to undo a granted one. Taking back a request that is already taken back is
    * no news. The database does it (app.leave_request_withdraw): the status, the moment, and the notices that asked somebody something
    * are read, so a mentor's bell and a guardian's request for consent do not wait for a request that is gone. Nobody is told.
@@ -511,10 +540,10 @@ export class LeaveService {
   async withdrawLeaveRequest(id: string, user: AuthenticatedUser): Promise<{ id: string; status: 'WITHDRAWN' }> {
     const me = requireUserId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const request = await tx.leaveRequest.findUnique({ where: { id }, select: { requestedById: true, status: true } });
+      const request = await tx.leaveRequest.findUnique({ where: { id }, select: { requestedById: true, studentId: true, status: true } });
       if (!request) throw new NotFoundException('Leave request not found.');
-      if (request.requestedById !== me) {
-        throw new ForbiddenException({ message: 'Only whoever filed a leave request takes it back.', code: LEAVE_WITHDRAW_NOT_YOURS });
+      if (request.requestedById !== me && !(user.role === Role.STUDENT && request.studentId === me && (await pupilIsOfAge(tx, me)))) {
+        throw new ForbiddenException({ message: 'Only whoever filed a leave request, or the pupil of age it is about, takes it back.', code: LEAVE_WITHDRAW_NOT_YOURS });
       }
       if (request.status === 'WITHDRAWN') return { id, status: 'WITHDRAWN' as const };
       if (request.status !== 'PENDING') throw alreadyDecided();
