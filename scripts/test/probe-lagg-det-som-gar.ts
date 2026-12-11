@@ -42,7 +42,9 @@
  *          a Ta in that names a lesson the generation keeps is refused as stale and writes nothing;
  *   (fp-x) the Ångra of a round (g689 F1): the restore of a Ta in's version, sent with what the Ta in answered as `after`, goes only while the year holds that. Two
  *          rounds are taken back in turn, the last first; the first of them is refused (RESTORE_CHANGED_SINCE) while the second stands, and after a lesson has been
- *          changed, given a named pupil or removed since; a stamp alone is no change.
+ *          changed, given a named pupil or removed since; a stamp alone is no change;
+ *   (fp-y) no Ta in while a Generera of the year goes (g697): 409 BOARD_FILL_GENERATE_RUNNING and nothing written, no version; a run whose lease has run out holds
+ *          nothing off.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -71,7 +73,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -103,7 +105,8 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // as the one is, because what a lesson costs now depends on what the lessons before it have read (a class, a subject, a room that is new to the Ta in costs its first read): TA_IN_THREE_LESSONS
   // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
   // 74 since E7c: one statement more a Ta in, after its last write, reads what it left the year as (grundschema-state.ts), which its Ångra sends back.
-  'Ta in 1 lesson': 74,
+  // 75 since g697: and one before its first, the year's runs of Generera, beside which no Ta in writes.
+  'Ta in 1 lesson': 75,
 };
 /**
  * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
@@ -1117,6 +1120,31 @@ async function main(): Promise<void> {
       // The removed lesson comes back as a new row, so the year is compared without ids.
       const content = (rows: object[]) => rows.map((row) => JSON.stringify({ ...row, id: undefined })).sort();
       assert.deepEqual(content(await stands()), content(beforeFirst));
+    });
+
+    await check('(fp-y) Ta in is refused while a Generera of the year goes, writing nothing, and not by a run whose lease has run out (g697)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[18]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      await takeOutOf(year_, [seeded_.classes[0]!.id], 3);
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: seeded_.classes[0]!.id }, admin_);
+      assert.ok(proposal.placed.length > 0);
+      const standing_ = async () => [
+        Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [year_]))[0]!.n),
+        Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n),
+      ];
+      const apply = () => fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      await owner.query(
+        `INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "leaseUntil") VALUES ($1, $2, 'RUNNING', now() + interval '5 minutes')`,
+        [seeded_.school, year_],
+      );
+      const before = await standing_();
+      const refused = await refusal(apply());
+      assert.deepEqual([refused.status, refused.code], [409, 'BOARD_FILL_GENERATE_RUNNING']);
+      assert.deepEqual(await standing_(), before, 'nothing written, no version');
+      await owner.query(`UPDATE "OptimizationJobs" SET "heartbeatAt" = now() - interval '10 minutes', "leaseUntil" = now() - interval '1 minute' WHERE "academicYearId" = $1`, [year_]);
+      const applied = await apply();
+      assert.equal(applied.laid.length, proposal.placed.length, 'a dead run holds nothing off');
     });
 
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
