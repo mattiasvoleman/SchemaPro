@@ -74,12 +74,14 @@ function applyTx(
     },
     scheduleChangeLog: {
       create: jest.fn(async (args: { data: Record<string, unknown> }) => changeLog.push(args.data)),
-      findMany: jest.fn(async (args: { where: { masterLessonId: { in: string[] } } }) =>
-        args.where.masterLessonId.in.flatMap((id) => {
+      findMany: jest.fn(async (args: { where: { masterLessonId: string | { in: string[] } }; take?: number }) => {
+        const ids = typeof args.where.masterLessonId === 'string' ? [args.where.masterLessonId] : args.where.masterLessonId.in;
+        const rows = ids.flatMap((id) => {
           const logged = lastLog(id);
           return (logged === null ? [] : Array.isArray(logged) ? logged : [logged]).map((row) => ({ masterLessonId: id, ...row }));
-        }),
-      ),
+        });
+        return args.take === undefined ? rows : rows.slice(0, args.take);
+      }),
     },
   };
   return { tx, written, changeLog, calls };
@@ -729,6 +731,24 @@ describe('SwapsService.apply locks what it moves (E4, låset vid flytt)', () => 
       expect(written).toHaveLength(2);
       for (const entry of written) expect(entry.data).toMatchObject({ isLocked: false });
       expect(result.lockedLessonIds).toEqual([]);
+    });
+
+    it('finds the swap of a partner whose log the busiest lesson of the request has not used up: the statement is cut off at the rows of all the lessons together, and a lesson with fewer rows is read on its own', async () => {
+      const { world, now, swap, lesson, logOf } = await afterTheSwap();
+      world.data.lessons = now;
+      const undo = swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from }));
+      const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+      // The picked lesson has been edited more often than the walk reads, and the room only: its own undo is let through only for the lock, so it is the one unlocked by hand.
+      const lastLog = (lessonId: string) => {
+        const row = logOf(lessonId);
+        if (row && lessonId === lesson.id) return [...Array.from({ length: 30 }, () => ({ action: 'UPDATE', before: row['after'], after: row['after'] })), row];
+        return row;
+      };
+      const { tx, written } = applyTx(world, () => now, new Set(), new Map(), lastLog);
+      await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
+      expect(written.find((entry) => entry.where['id'] === partnerId)!.data).toMatchObject({ isLocked: false });
+      // One statement for both lessons, cut off, and one more for the lesson it left with fewer rows than the walk reads.
+      expect(tx.scheduleChangeLog.findMany).toHaveBeenCalledTimes(2);
     });
 
     describe('a partner that was unlocked by hand after the swap (g505 L-1)', () => {

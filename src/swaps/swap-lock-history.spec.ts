@@ -31,6 +31,12 @@ describe('lockOfSwapTakenBack (g505 L-2)', () => {
     expect(lockOfSwapTakenBack([movedLater, swapLock], undo)).toBe(false);
     expect(lockOfSwapTakenBack([{ action: 'DELETE', before: at(A, true), after: null }, swapLock], undo)).toBe(false);
     expect(lockOfSwapTakenBack([{ action: 'UPDATE', before: { dayOfWeek: 2 }, after: at(A, true) }], undo)).toBe(false);
+    // A row that says nothing of the lock on one side is not a lock put by a swap: both sides must say it (a row from before the log held the lock reads as no swap).
+    const withoutLock = (logged: ReturnType<typeof at>) => Object.fromEntries(Object.entries(logged).filter(([key]) => key !== 'isLocked'));
+    const withoutLockBefore = withoutLock(at(B, false));
+    const withoutLockAfter = withoutLock(at(A, true));
+    expect(lockOfSwapTakenBack([{ action: 'UPDATE', before: withoutLockBefore, after: at(A, true) }], undo)).toBe(false);
+    expect(lockOfSwapTakenBack([{ action: 'UPDATE', before: at(B, false), after: withoutLockAfter }], undo)).toBe(false);
   });
 
   it('asks the swap the move it is being undone by: another place than where the swap found the lesson is no undo', () => {
@@ -58,6 +64,8 @@ describe('unlockOfSwapStays (g505 L-1)', () => {
     expect(unlockOfSwapStays([handUnlock], undo)).toBe(false);
     expect(unlockOfSwapStays([handUnlock, update(at(B, false), at({ dayOfWeek: 5, startMinutes: 540, endMinutes: 600 }, true))], undo)).toBe(false);
     expect(unlockOfSwapStays([handUnlock, update(at(B, true), at(A, true))], undo)).toBe(false);
+    // The hand's unlock is followed (further back) by a row that is no update, a lesson made or taken in: nothing says that a swap locked it first, and the walk must not read the row as an update.
+    expect(unlockOfSwapStays([handUnlock, { action: 'CREATE', before: null, after: at(B, false) }], undo)).toBe(false);
   });
 
   it('does not leave unlocked a lesson that the hand unlocked and moved in the same change, or that has been moved since', () => {

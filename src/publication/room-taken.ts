@@ -25,7 +25,13 @@ const columns = (asks: readonly RoomAsk[]) => ({
   ends: asks.map((ask) => ask.endsAt.toISOString()),
 });
 
-/** The lesson ids of `asks` whose room holds another SCHEDULED lesson over their hours. */
+/**
+ * The lesson ids of `asks` whose room holds another SCHEDULED lesson over their hours.
+ *
+ * A WATCH ITEM (g585 L-3): the index is (roomId, startsAt), which bounds `startsAt` from above only, so the cost of the EXISTS follows the room's whole earlier history and not the window it is
+ * asked about. It has been measured reasonable (a room's lessons over some years), and no lower bound is put on `l.startsAt`: one (a day before the ask, say) is an assumption about how long
+ * a lesson or an event may be, and it should be made only after a measurement at a decade of history. If this statement ever shows up slow in the statement log, that is where to look.
+ */
 export async function lessonsMeetingALesson(tx: PrismaClient, asks: readonly RoomAsk[]): Promise<Set<string>> {
   if (asks.length === 0) return new Set();
   const c = columns(asks);

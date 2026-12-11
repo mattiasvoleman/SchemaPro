@@ -242,7 +242,7 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
     const b = await plant(owner, swapSlug, {
       classes: [{ key: '7A', grade: 7 }],
       teachers: ['T1', 'T2'],
-      rooms: ['R1'],
+      rooms: ['R1', 'R2'],
       subjects: ['Matematik', 'Kemi'],
       lessons: [
         { key: 'S1', class: '7A', subject: 'Matematik', teacher: 'T1', day: 1, start: '09:00', minutes: 60 },
@@ -286,6 +286,7 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
       assert.deepEqual([...second.lockedLessonIds].sort(), [S1, S2].sort());
       await masters.update(S2, { roomId: b.roomId.get('R2')! } as never, b.caller);
       assert.deepEqual(await stateOf(S2), { locked: true, day: 1, start: '09:00' }, 'the room edit keeps the lock and the place');
+      assert.equal((await owner.query<{ roomId: string | null }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [S2])).rows[0]!.roomId, b.roomId.get('R2'), 'and the room is a new one (the school has an R2)');
       const undoneAfterRoom = await swaps.apply(body(S1, second.undo), b.caller);
       assert.deepEqual([undoneAfterRoom.lockedLessonIds, undoneAfterRoom.lockedByMove], [[], undefined]);
       assert.deepEqual(await stateOf(S1), { locked: false, day: 1, start: '09:00' });

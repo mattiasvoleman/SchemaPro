@@ -1102,18 +1102,27 @@ export class SwapsService {
     if (!this.prisma.onCommit(tx, async () => say())) say();
   }
 
-  /** The last rows of the change log of each moved lesson, newest first, in one statement (the walk reads a few rows of a lesson: swap-lock-history.ts). */
+  /**
+   * The last rows of the change log of each moved lesson, newest first, in one statement (the walk reads a few rows of a lesson: swap-lock-history.ts). The statement's rows are the
+   * newest of all the lessons together, so a lesson edited more often than the others since can use up the rows of the rest: when the statement was cut off, a lesson that got fewer rows
+   * than the walk reads is read again on its own, and the walk's depth is the lesson's and not the request's.
+   */
   private async recentLogs(tx: PrismaClient, lessonIds: readonly string[]): Promise<Map<string, LoggedRow[]>> {
-    const found = await tx.scheduleChangeLog.findMany({
-      where: { masterLessonId: { in: [...lessonIds] } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      take: LOG_WALK_ROWS * lessonIds.length,
-      select: { masterLessonId: true, action: true, before: true, after: true },
-    });
+    const take = LOG_WALK_ROWS * lessonIds.length;
+    const select = { masterLessonId: true, action: true, before: true, after: true } as const;
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+    const found = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: { in: [...lessonIds] } }, orderBy, take, select });
     const byLesson = new Map<string, LoggedRow[]>();
     for (const row of found) {
       if (row.masterLessonId === null) continue;
       byLesson.set(row.masterLessonId, [...(byLesson.get(row.masterLessonId) ?? []), { action: row.action, before: row.before, after: row.after }]);
+    }
+    if (found.length === take) {
+      for (const lessonId of new Set(lessonIds)) {
+        if ((byLesson.get(lessonId)?.length ?? 0) >= LOG_WALK_ROWS) continue;
+        const own = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: lessonId }, orderBy, take: LOG_WALK_ROWS, select });
+        byLesson.set(lessonId, own.map((row) => ({ action: row.action, before: row.before, after: row.after })));
+      }
     }
     return byLesson;
   }
