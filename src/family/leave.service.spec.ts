@@ -295,7 +295,7 @@ describe('LeaveService', () => {
         expect(entry).toMatchObject({
           schoolId: SCHOOL_ID,
           type: 'LEAVE_CONSENT_REQUESTED',
-          meta: {},
+          meta: { leaveRequestId: REQUEST_ID },
           recipients: [
             { userId: ANNA, notificationId: NOTICE_A },
             { userId: BERTIL, notificationId: NOTICE_B },
@@ -1168,7 +1168,7 @@ describe('LeaveService', () => {
       await expect(service.answerConsent(REQUEST_ID, { consent: false }, guardianUser())).resolves.toEqual({ id: REQUEST_ID, answer: 'REFUSED', state: 'REFUSED' });
 
       const [, entry] = notifications.deliver.mock.calls[0];
-      expect(entry).toMatchObject({ type: 'LEAVE_CONSENT_REFUSED', meta: {}, recipients: [{ userId: GUARDIAN_ID, notificationId: NOTICE_B }] });
+      expect(entry).toMatchObject({ type: 'LEAVE_CONSENT_REFUSED', meta: { leaveRequestId: REQUEST_ID }, recipients: [{ userId: GUARDIAN_ID, notificationId: NOTICE_B }] });
       expect(JSON.stringify(entry)).not.toMatch(/Ella|vårdnadshavare som/i);
     });
 

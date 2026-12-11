@@ -148,7 +148,8 @@ const isConsentKind = (type: string): type is ConsentKind => Object.prototype.ha
 
 /**
  * The delivery's entries for notices the database wrote about a request's consent: one per
- * school and kind (an entry has one school and one type), and the mentors' LEAVE_REQUESTED
+ * school, kind and request (an entry has one school and one type, and is not sent once its
+ * request no longer waits, notifications/leave-delivery.ts), and the mentors' LEAVE_REQUESTED
  * as the filing's are, one per request.
  */
 export function consentNoticeEntries(rows: readonly ConsentNoticeRow[]): OutboxEntry[] {
@@ -156,7 +157,10 @@ export function consentNoticeEntries(rows: readonly ConsentNoticeRow[]): OutboxE
   const others = new Map<string, ConsentNoticeRow[]>();
   for (const row of rows) {
     if (row.type === 'LEAVE_REQUESTED') mentors.set(row.schoolId, [...(mentors.get(row.schoolId) ?? []), row]);
-    else if (isConsentKind(row.type)) others.set(`${row.schoolId}/${row.type}`, [...(others.get(`${row.schoolId}/${row.type}`) ?? []), row]);
+    else if (isConsentKind(row.type)) {
+      const key = `${row.schoolId}/${row.type}/${String(row.meta['leaveRequestId'] ?? '')}`;
+      others.set(key, [...(others.get(key) ?? []), row]);
+    }
   }
   return [
     ...[...mentors].flatMap(([schoolId, told]) => leaveNoticeEntries(schoolId, told)),
@@ -165,7 +169,8 @@ export function consentNoticeEntries(rows: readonly ConsentNoticeRow[]): OutboxE
       return {
         schoolId: told[0]!.schoolId,
         type,
-        meta: {},
+        // Which request it is about, and nothing of it: the delivery asks whether it still waits.
+        meta: { leaveRequestId: told[0]!.meta['leaveRequestId'] },
         recipients: told.map((row) => ({ userId: row.userId, notificationId: row.notificationId })),
         email: {
           subject: CONSENT_MAIL[type].subject,

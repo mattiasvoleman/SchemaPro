@@ -204,7 +204,10 @@ describe("the list's part: where the consent stands", () => {
   it("says nothing of consent on a request already decided", () => {
     for (const status of ["APPROVED", "REJECTED"] as const) {
       const { container, unmount } = row(leave({ status, consent: consentOf("GIVEN", "GIVEN") }));
-      expect(container).toBeEmptyDOMElement();
+      expect(container).not.toHaveTextContent(/samtyck/i);
+      // What a decided request does have is the school's decision to save (K6b), and nothing else.
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      expect(screen.getByRole("button", { name: /^Spara beslutet för/ })).toBeInTheDocument();
       unmount();
     }
   });
@@ -227,7 +230,8 @@ describe("the list's part: where the consent stands", () => {
 
   it("offers no answer on a request that is no longer open, even if the row still says the guardian is waited for", () => {
     row(leave({ status: "APPROVED", consent: consentOf("WAITING", "WAITING") }));
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /samtyck/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Spara beslutet för/ })).toBeInTheDocument();
   });
 
   it("shows the contact the family wrote as a plain line, with its name, relation and phone", () => {
