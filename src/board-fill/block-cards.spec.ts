@@ -62,6 +62,19 @@ describe('the cards of a block that can be laid', () => {
     expect([...result.left]).toEqual([['x', reason]]);
   });
 
+  it('sees that only the LAST post lacks other lessons than the first, with three posts', () => {
+    const three = block({ members: [{ postId: 'p1', shared: false }, { postId: 'p2', shared: false }, { postId: 'p3', shared: false }] });
+    const bricks = [brick('p1', 1), brick('p1', 2), brick('p2', 1), brick('p2', 2), brick('p3', 1), brick('p3', 2, { minutes: 40 })];
+    const result = blockCardsOf([three], bricks, new Set());
+    expect(result.cards).toEqual([]);
+    expect([...result.left]).toEqual([['x', 'UNEVEN']]);
+  });
+
+  it('sees the lessons of the posts as other lengths when their sums are the same (40 + 80 beside 60 + 60)', () => {
+    const bricks = [brick('p1', 1, { minutes: 40 }), brick('p1', 2, { minutes: 80 }), brick('p2', 1), brick('p2', 2)];
+    expect([...blockCardsOf([block()], bricks, new Set()).left]).toEqual([['x', 'UNEVEN']]);
+  });
+
   it('judges each block by itself, in id order', () => {
     const two = [block({ blockId: 'z', members: [{ postId: 'p3', shared: false }] }), block({ placed: true })];
     const result = blockCardsOf(two, [...both, brick('p3', 1, { blockId: 'z' })], new Set());
@@ -75,6 +88,12 @@ describe('the cards among the bricks of a question (cardsAmong)', () => {
 
   it('gives the blocks whole among them, card by card', () => {
     expect(shape(cardsAmong(marked, marked))).toEqual(['p1.1:60 p2.1:60', 'p1.2:60 p2.2:60', 'p3.1:60']);
+  });
+
+  it('knows a block by its mark and not by its block id: the bricks of a block the fill leaves to Generera (no mark) are no cards and cut nothing', () => {
+    const left = [brick('p5', 1, { blockId: 'w' }), brick('p6', 1, { blockId: 'w' })];
+    expect(shape(cardsAmong([...marked, ...left], marked))).toEqual(['p1.1:60 p2.1:60', 'p1.2:60 p2.2:60', 'p3.1:60']);
+    expect(shape(cardsAmong([...marked, ...left], [...marked, ...left]))).toEqual(['p1.1:60 p2.1:60', 'p1.2:60 p2.2:60', 'p3.1:60']);
   });
 
   it('gives none of a block with a card brick left out, even of its other cards', () => {

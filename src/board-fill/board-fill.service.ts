@@ -354,7 +354,9 @@ export class BoardFillService {
         if (dto.mayMove !== undefined) {
           const moving = await fillByMoving(around, window, planned.placed, planned.left, {
             maxMoved: dto.mayMove.max,
-            maxWrites: FILL_MAX_WRITES,
+            // Ta in writes every lesson of the proposal, the block cards' too, and refuses more than FILL_MAX_WRITES: the move round counts the bricks it laid and the lessons it moves, so the cards (which it
+            // never sees) are taken off what it may write, or a proposal of cards, bricks and moves could be one that Ta in answers 400 BOARD_FILL_TOO_MANY.
+            maxWrites: FILL_MAX_WRITES - blocks.placed.length,
             deadline: proposalStart + this.budgetMs,
             stepMinutes: 5,
             starts: 'POINTS',

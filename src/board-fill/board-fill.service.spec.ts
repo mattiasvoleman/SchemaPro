@@ -530,6 +530,25 @@ describe('BoardFillService', () => {
         expect(asked.map((item) => item.alongside.length)).toEqual([1, 1]);
       });
 
+      it('leaves the whole card, both lessons, with the judge\'s reason when the judge refuses one of them', async () => {
+        const refused = { ok: false, refusals: [{ reason: 'CLASH', params: {} }], exempted: [], exemptable: false };
+        (judgeLessons as jest.Mock).mockImplementation(async () => [{ ok: true, refusals: [], exempted: [], exemptable: false }, refused]);
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.placed).toEqual([]);
+        expect(proposal.left.map((entry) => [entry.key, entry.reason])).toEqual(card().map((entry) => [keyOf(entry), 'JUDGE']));
+      });
+
+      it('takes what the card\'s lessons will write off what the move round may write: Ta in refuses more than FILL_MAX_WRITES, cards included', async () => {
+        await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, asAdmin);
+        const [, , , , given] = (fillByMoving as jest.Mock).mock.calls[0] as [unknown, unknown, unknown[], unknown, FillMoveOptions];
+        expect(given.maxWrites).toBe(FILL_MAX_WRITES - 2);
+      });
+
+      it('counts the lessons of the cards among the bricks a proposal holds: a school of 162 of them is told it is over, as one of single bricks is', async () => {
+        bricks = Array.from({ length: 81 }, (_, at) => card().map((entry) => ({ ...entry, nth: at + 1, card: at }))).flat();
+        await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).rejects.toThrow(BadRequestException);
+      });
+
       it('lays no block for one class: its bricks are left to the block', async () => {
         const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
         expect(proposal.placed).toEqual([]);
