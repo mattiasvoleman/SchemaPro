@@ -222,7 +222,7 @@ async function main(): Promise<void> {
               );
               if (done) {
                 row.applied.push('SHARED');
-                const [share] = await q<{ teacherId: string }>(`SELECT s."teacherId" FROM "TeachingRequirementShares" s JOIN "TeachingRequirements" r ON r.id = s."requirementId" WHERE r."academicYearId" = $1 AND r."studentGroupId" = $2 AND r."subjectId" = $3 LIMIT 1`, [seeded.year, klass.id, lesson.subjectId]);
+                const [share] = await q<{ teacherId: string }>(`SELECT s."teacherId" FROM "TeachingRequirementShares" s JOIN "TeachingRequirements" r ON r.id = s."requirementId" WHERE r."academicYearId" = $1 AND r."studentGroupId" = $2 AND r."subjectId" = $3 ORDER BY s.id LIMIT 1`, [seeded.year, klass.id, lesson.subjectId]);
                 if (share) await owner.query(`UPDATE "MasterLessons" SET "teacherId" = $2 WHERE id = $1`, [lesson.id, share.teacherId]);
               }
             }
@@ -232,7 +232,7 @@ async function main(): Promise<void> {
             if (lesson) {
               const withRoom = chance(0.5);
               const [room] = withRoom ? await q<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 ORDER BY id LIMIT 1 OFFSET $2`, [seeded.school, Math.floor(next() * 3)]) : [];
-              const [post] = await q<{ minutes: number }>(`SELECT "minutesPerLesson" AS minutes FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3 AND "blockId" IS NULL LIMIT 1`, [seeded.year, klass.id, lesson.subjectId]);
+              const [post] = await q<{ minutes: number }>(`SELECT "minutesPerLesson" AS minutes FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3 AND "blockId" IS NULL ORDER BY id LIMIT 1`, [seeded.year, klass.id, lesson.subjectId]);
               const slot = post ? await freeSlot(seeded.year, klass.id, lesson.teacherId, post.minutes, next, undefined, undefined, { subjectId: lesson.subjectId, admin, roomId: room?.id ?? null }) : null;
               const done =
                 slot !== null &&
