@@ -457,6 +457,59 @@ describe('RequirementPlacementsService', () => {
         expect(tx['teachingRequirementPlacement']!['createMany']).not.toHaveBeenCalled();
       });
 
+      describe('the ramtid’s minutes between two lessons (F1)', () => {
+        const next = {
+          id: 'kept-near',
+          dayOfWeek: 2,
+          teacherId: TEACHER,
+          coTeacherId: null,
+          roomId: ROOM_2,
+          studentGroupId: 'g-7b',
+          subjectId: 'sub-ma',
+          startTime: time('11:00'),
+          endTime: time('12:00'),
+          recurrence: 'ALL_WEEKS',
+          startDate: null,
+          endDate: null,
+          subject: { name: 'Matematik' },
+          studentGroup: { name: '7B' },
+          extraGroups: [],
+          participants: [],
+        };
+        /** The rule finds the kept lesson a lesson of day 2 stands too close to. */
+        const tight = (masters: { findConflicts: jest.Mock }) =>
+          masters.findConflicts.mockImplementation(async (_tx, _basis, _lesson, candidate: { dayOfWeek: number }, options: { against: Array<{ id: string }> }) =>
+            candidate.dayOfWeek === 2 ? [{ kind: 'TEACHER', corridorMinutes: 5, message: 'x', masterLessonId: options.against[0]!.id }] : [],
+          );
+
+        it('refuses a new or changed row that stands too close, as CHANGEOVER, and writes nothing', async () => {
+          const { tx, masters, service } = setup({ kept: [next], rows: [] });
+          tight(masters);
+          await expect(service.replace(REQ, { placements: [input()] }, user)).rejects.toMatchObject({
+            status: 409,
+            response: { code: 'REQUIREMENT_PLACEMENT_REFUSED', params: { index: 0, reason: 'CHANGEOVER', resource: 'TEACHER', minutes: 5, className: '7B' } },
+          });
+          expect(tx['teachingRequirementPlacement']!['createMany']).not.toHaveBeenCalled();
+        });
+
+        it('lets a row the post has stand, and warns of it', async () => {
+          const { tx, masters, service } = setup({ kept: [next], rows: [stored()] });
+          tight(masters);
+          const saved = await service.replace(REQ, { placements: [input()] }, user);
+          expect(tx['teachingRequirementPlacement']!['createMany']).toHaveBeenCalled();
+          expect(saved.verdicts).toEqual([{ index: 0, ok: true }]);
+          expect(saved.warnings).toEqual([
+            {
+              rowId: 'p-1',
+              requirementId: REQ,
+              code: 'CHANGEOVER',
+              refuses: false,
+              params: { resource: 'TEACHER', minutes: 5, otherKind: 'LESSON', className: '7B', subjectName: 'Matematik', day: 2, start: '11:00', end: '12:00' },
+            },
+          ]);
+        });
+      });
+
       it('refuses a lesson outside the school day, with no params', async () => {
         const { tx, service } = setup();
         await expect(service.replace(REQ, { placements: [input({ startTime: '07:00' })] }, user)).rejects.toMatchObject({
@@ -700,6 +753,19 @@ describe('RequirementPlacementsService.boardOfYear', () => {
     const { tx, service } = board({ year: null });
     await expect(service.boardOfYear(YEAR, user)).rejects.toBeInstanceOf(NotFoundException);
     expect(tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('warns of a row that stands closer than the ramtid’s minutes, and leaves its verdict standing (F1)', async () => {
+    const next = keptLesson({ id: 'kept-near', startTime: time('11:00'), endTime: time('12:00'), studentGroupId: 'g-7b', studentGroup: { name: '7B' } });
+    const { masters, service } = board({ kept: [next], rows: [stored()] });
+    masters.findConflicts.mockImplementation(async (_tx, _basis, _lesson, candidate: { dayOfWeek: number }, options: { against: Array<{ id: string }> }) =>
+      candidate.dayOfWeek === 2 ? [{ kind: 'GROUP', corridorMinutes: 5, message: 'x', masterLessonId: options.against[0]!.id }] : [],
+    );
+    const week = await service.boardOfYear(YEAR, user);
+    expect(week.placements.map((row) => row.verdict)).toEqual([{ ok: true }]);
+    expect(week.warnings.filter((warning) => warning.code === 'CHANGEOVER')).toMatchObject([
+      { rowId: 'p-1', refuses: false, params: { resource: 'GROUP', minutes: 5, className: '7B', start: '11:00' } },
+    ]);
   });
 
   describe('timetable: what the grundschema holds of the förläggningar (A3)', () => {
