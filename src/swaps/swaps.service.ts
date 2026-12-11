@@ -9,6 +9,7 @@ import {
   type MasterLessonResult,
 } from '../calendar/master-lessons.service';
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
+import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
@@ -962,6 +963,8 @@ export class SwapsService {
       let removedCalendarLessons = 0;
       let removedWithDayWork = 0;
       const notices: Array<{ before: (typeof rows)[number]; after: MasterLessonResult }> = [];
+      // The published rows of all the lessons of the swap, in id order, before the first lesson's are written (hold-lesson-rows.ts).
+      if (dto.propagate !== false) await holdRowsOfLessons(tx, mode, ids);
       for (const move of moves) {
         const row = byId.get(move.lessonId)!;
         const startTime = parseTimeString(clockOf(move.to.startMinutes));
