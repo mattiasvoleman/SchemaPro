@@ -260,9 +260,10 @@ function toRow(row: StoredPublication): PublicationRow {
 }
 
 /**
- * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows lesson by lesson, about four statements for each, and a year
- * that was restored in Utkast moves them all. 60 classes with every lesson moved ran past 120 s when the production database's round trip was held on every statement. 240 s is under the 300 s of the
- * platform's public road (DEPLOYMENT.md §5.3). Direkt keeps the 120 s.
+ * What a publication and its dry run get in Utkast (E9, beslutet 2026-12-06): carryDraft moves the published rows of each moved lesson, and a year that was restored in Utkast
+ * moves them all. It holds and reads the rows of all of them first, writes one statement a lesson and the lead teachers of all of them in two (hold-lesson-rows.ts, g631 F2):
+ * lesson by lesson it was about four, 220 s for 60 classes with 20 ms held on each statement. 240 s is under the 300 s of the platform's public road (DEPLOYMENT.md §5.3). Direkt keeps the
+ * 120 s.
  */
 const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
 const PUBLISH_TIMEOUT_MS = 120_000;
