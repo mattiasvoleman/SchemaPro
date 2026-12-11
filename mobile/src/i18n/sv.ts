@@ -154,6 +154,7 @@ export const sv = {
     title: 'Ledighetsansökningar',
     subtitle: 'Rektor eller elevens mentor beslutar',
     child: 'Barn',
+    childrenOfAge: 'Myndiga barn ansöker själva om ledighet, och du ser inte den: {names}.',
     from: 'Från (ÅÅÅÅ-MM-DD)',
     to: 'Till (ÅÅÅÅ-MM-DD)',
     reason: 'Anledning',

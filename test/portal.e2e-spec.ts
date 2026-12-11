@@ -117,11 +117,17 @@ describe('Portal and platform surfaces (e2e)', () => {
         .expect(403);
     });
 
-    it('lets a pupil file their own leave request, never another pupil’s, and never decide one', async () => {
+    it('lets a pupil of age file their own leave request, never another pupil’s, and never decide one', async () => {
       const pupil = asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID });
       harness.tx['user']!['findUnique']!.mockResolvedValue({
         schoolId: SCHOOL_ID,
       });
+      // Whether the pupil is of age is the database's answer (20270402090000).
+      let ofAge = true;
+      const earlier = harness.tx.$queryRaw.getMockImplementation();
+      harness.tx.$queryRaw.mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) =>
+        strings.join('?').includes('app.leave_pupil_of_age(') ? Promise.resolve([{ ofAge }]) : (earlier?.(strings, ...values) ?? Promise.resolve([])),
+      );
       harness.tx['leaveRequest']!['create']!.mockResolvedValue({
         id: RECORD_ID,
         studentId: STUDENT_ID,
@@ -150,6 +156,16 @@ describe('Portal and platform surfaces (e2e)', () => {
         .set('x-test-user', pupil)
         .send(body(GUARDIAN_ID))
         .expect(403);
+      expect(harness.tx['leaveRequest']!['create']).toHaveBeenCalledTimes(1);
+
+      // Not of age (K6b): the pupil files nothing.
+      ofAge = false;
+      const refused = await request(http())
+        .post('/api/v1/leave-requests')
+        .set('x-test-user', pupil)
+        .send(body(STUDENT_ID))
+        .expect(403);
+      expect(refused.body.code).toBe('LEAVE_PUPIL_NOT_OF_AGE');
       expect(harness.tx['leaveRequest']!['create']).toHaveBeenCalledTimes(1);
 
       await request(http())

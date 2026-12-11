@@ -150,6 +150,7 @@ export const en: Messages = {
     title: 'Leave requests',
     subtitle: 'Decided by the principal or the pupil’s mentor',
     child: 'Child',
+    childrenOfAge: 'Children of age apply for their own leave, and you do not see it: {names}.',
     from: 'From (YYYY-MM-DD)',
     to: 'To (YYYY-MM-DD)',
     reason: 'Reason',

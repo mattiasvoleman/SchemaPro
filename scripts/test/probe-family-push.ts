@@ -5,7 +5,7 @@
  * against the public viewer's (ey-b), delivery after the commit as a TEACHER
  * and as an ADMIN with Expo stubbed at fetch (ey-c), the device registry,
  * tickets, receipts and housekeeping through the real functions (ey-d), the
- * guardian's read timed for the record (ey-e), and a pupil's own leave
+ * guardian's read timed for the record (ey-e), and a pupil of age's own leave
  * request through the real LeaveService (ey-f). In a school of its own
  * (slug <marker>-familj), swept whole before and after.
  *
@@ -97,6 +97,8 @@ async function givenFamilySchool(owner: Client, marker: string): Promise<FamilyS
   const t3 = await person('TEACHER', 't3', 'Lena', 'Berg');
   const child = await person('STUDENT', 'child', 'Ella', 'Probesson', classA);
   const sibling = await person('STUDENT', 'sibling', 'Olle', 'Probesson', classB);
+  // Ella files her own leave in (ey-f), so is marked as of age (20270402090000), as an administrator would.
+  await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT id, "schoolId", '2020-01-01' FROM "Users" WHERE id = $1`, [child.id]);
   for (const kid of [child, sibling]) {
     await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school.id, guardian.id, kid.id]);
   }
@@ -493,7 +495,7 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
     });
 
     // 20261015130000: before it, the pupil's own request was a 42501 here, which the gateway answered 500.
-    await check('(ey-f) a pupil files their own leave request through the real LeaveService, never their sibling’s; the guardian reads it, and the admin’s approval writes the absence and tells the pupil alone', async () => {
+    await check('(ey-f) a pupil of age files their own leave request through the real LeaveService, never their sibling’s; the guardian reads none of it, and the admin’s approval writes the absence and tells the pupil alone', async () => {
       const family = new LeaveService(api, notifications);
       const pupil: AuthenticatedUser = { authId: school.child.authId, userId: school.child.id, schoolId: school.schoolId, role: Role.STUDENT };
       // A Monday and its Tuesday: an approval writes absence on skoldagar
@@ -508,7 +510,8 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
       const filed = await owner.query(`SELECT "studentId", "requestedById", status FROM "LeaveRequests" WHERE "schoolId" = $1`, [school.schoolId]);
       assert.deepEqual(filed.rows, [{ studentId: school.child.id, requestedById: school.child.id, status: 'PENDING' }]);
       const seen = await api.withRls(school.guardian, (tx) => tx.leaveRequest.findMany({ select: { id: true } }));
-      assert.deepEqual(seen, [{ id: made.id }], 'the guardian does not read the request their child filed');
+      // The child is of age (20270402090000): their leave is their own, and no guardian's.
+      assert.deepEqual(seen, [], 'a guardian reads the leave of a child who is of age');
       const decided = await family.decideLeaveRequest(made.id, { status: 'APPROVED' }, school.admin);
       await settle();
       assert.equal(decided.absenceDays, 2);

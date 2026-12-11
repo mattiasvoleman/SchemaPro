@@ -38,6 +38,9 @@ export interface RoleChange {
    */
   fromTeaches?: boolean | null;
   toTeaches?: boolean;
+  /** The day a pupil is of age (YYYY-MM-DD) before and after; null where there is none. */
+  fromAdultFrom?: string | null;
+  toAdultFrom?: string | null;
   /** Who made it; null for an import, an upgrade or a writer since removed. */
   actorName: string | null;
   createdAt: string;

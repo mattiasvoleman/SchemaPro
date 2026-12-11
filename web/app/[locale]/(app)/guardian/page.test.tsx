@@ -433,6 +433,28 @@ describe("the children read", () => {
   });
 });
 
+describe("a child of age (K6b)", () => {
+  const options = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.value);
+
+  it("is left out of the leave form, with a line that says why, and stays in the absence report", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true },
+      { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: false },
+    ];
+    render(<GuardianPage />);
+    expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
+    expect(options("leave-child")).toEqual(["c-2"]);
+    expect(options("absence-child")).toEqual(["c-1", "c-2"]);
+  });
+
+  it("leaves no leave form where every child is of age", async () => {
+    state.children = [{ linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true }];
+    render(<GuardianPage />);
+    expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /guardian.leaveSubmit/ })).toBeNull();
+  });
+});
+
 /**
  * The "Schema" card (elev- och vårdnadshavarytan): one card for the
  * guardian's own children, lazily loaded, and none for any other role. What it

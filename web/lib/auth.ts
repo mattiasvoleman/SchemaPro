@@ -170,7 +170,7 @@ export const getSession = cache(async (): Promise<SessionInfo | null> => {
   const profileOf = async (client: ServerClient): Promise<Profile | null> => {
     const { data } = await client
       .from("Users")
-      .select("id, authId, schoolId, role, firstName, lastName, email, studentGroupId, adminProfile, hrRead, teaches")
+      .select("id, authId, schoolId, role, firstName, lastName, email, studentGroupId, adminProfile, hrRead, teaches, ofAge")
       .eq("authId", user.id)
       .maybeSingle();
     return (data as Profile | null) ?? null;

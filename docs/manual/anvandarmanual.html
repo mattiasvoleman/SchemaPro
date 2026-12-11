@@ -254,7 +254,7 @@
       </tr>
       <tr>
         <td class="k">Elev</td>
-        <td>Sitt eget schema och sin egen närvaro.</td>
+        <td>Sitt eget schema och sin egen närvaro. Från den dag eleven är myndig ansöker eleven också om sin egen ledighet (3.5).</td>
         <td>Endast sig själv</td>
       </tr>
     </tbody>
@@ -1581,6 +1581,20 @@
     för att se <span class="ui">Rollhistorik</span>: vad som ändrades, när och
     av vem. Samma dialog har reglaget <span class="ui">Undervisar</span> för en
     administratör som också undervisar (2.6).
+  </p>
+  <p id="myndig-elev">
+    <strong>Myndig elev.</strong> Från den dag en elev fyller 18 ansöker eleven själv om ledighet, och
+    vårdnadshavarna når inte längre elevens ledighet. Den som får ändra personer (rektor, en fullständig
+    administratör och expeditionen) anger dagen: öppna <span class="ui">Redigera</span> på eleven och fyll i
+    <span class="ui">Myndig från</span> med den dag eleven fyller 18. För en elev som är född den 29 februari räknas
+    den 1 mars. Rastra Schema sparar inget födelsedatum, men dagen avslöjar det. Därför ser bara skolans
+    administratörer den: lärare och vårdnadshavare ser den inte, och eleven får bara veta att den är myndig.
+    Dagen kan anges i förväg och verkar när den kommer (svensk tid). Anger du i dag eller en dag som passerat blir
+    eleven myndig direkt, och dialogen säger det innan du sparar.
+    Från den dagen ansöker eleven på <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om
+    samtycke. En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
+    en ansökan som redan väntar ändras inte. Vem som satte, ändrade eller tog bort datumet och när står i
+    <span class="ui">Rollhistorik</span>.
   </p>
   <p id="skyddad-identitet">
     <strong>Skyddad identitet.</strong> Fäll ut personens rad för att se om
@@ -10352,6 +10366,21 @@
     får ingen frånvaro, och inte heller lov och studiedagar som bara gäller
     elevens årskurs.
   </p>
+  <p>
+    En myndig elev (3.5) ansöker själv, under <span class="ui">Ansök om ledighet</span> på
+    <span class="path">Mitt schema</span> på webben. Appen har inte formuläret för elever. Eleven ser alla sina
+    ansökningar där, kan dra tillbaka en som hen själv skickat och som väntar, och spara beslutet. Ansökan beslutas
+    som andra, men ingen vårdnadshavare tillfrågas om samtycke (6.23).
+  </p>
+  <p>
+    <strong>Vårdnadshavarna når inte en myndig elevs ledighet.</strong> Från dagen i <span class="ui">Myndig från</span>
+    ser de ingen av elevens ansökningar eller beslut, inte heller äldre och inte heller dem de själva skickat in. De kan
+    inte ansöka, samtycka eller dra tillbaka, de ser inte frånvaron som en beviljad ledighet skrev, och notiser, mejl och
+    push om ledigheten visas och skickas inte till dem. En ansökan som en vårdnadshavare skickat in före dagen och som
+    ännu väntar beslutas som vanligt: det samtycke som saknas håller den inte längre, och beslutet går till eleven.
+    Vårdnadshavaren kan inte dra tillbaka den. Eleven kan dra tillbaka alla väntande ansökningar om sig själv, också
+    dem skolan lagt in, på <span class="path">Mitt schema</span>.
+  </p>
   <h4>Rektors delegering till mentorn</h4>
   <p>
     Rektor kan låta elevens mentor besluta om kortare ledighet (skollagen
@@ -12020,7 +12049,8 @@
       vårdnad har samtyckt. Den som ansöker räknas som att ha samtyckt; övriga vårdnadshavare får en notis och svarar
       <em>Samtycker</em> eller <em>Samtycker inte</em> i appen eller på webben. En vårdnadshavare vars vårdnad har
       upphört (kopplingen är borttagen, eller hen eller eleven är inaktiv) håller inte upp ansökan, på samma sätt som
-      i Kvittens (6.16). Ett <em>nej</em> avslutar ansökan: den får statusen
+      i Kvittens (6.16). För en myndig elev har ingen vårdnadshavare vårdnaden: en ansökan om eleven frågar
+      ingen (6.7). Ett <em>nej</em> avslutar ansökan: den får statusen
       <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem.
       Svaret kan inte ändras.</li>
     <li><strong>Minsta antal dagar i förväg</strong> (1–90 kalenderdagar, räknade från skolans dag till första dagen).

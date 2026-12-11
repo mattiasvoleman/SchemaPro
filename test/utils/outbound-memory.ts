@@ -37,6 +37,8 @@ export class MemoryOutbound implements OutboundStore {
   readonly directory = new Map<string, string>();
   /** The leave requests that no longer wait (decided, taken back, ended): what app.outbound_closed_leave_requests answers. */
   readonly closed = new Set<string>();
+  /** The notifications app.outbound_hidden_leave_notices answers (a guardian's, about a pupil of age). */
+  readonly hidden = new Set<string>();
   /** The schools' names, as app.outbound_school_name answers; a school that is not here has none. */
   readonly schools = new Map<string, string>();
   /** The questions asked of the closed requests, for what a spec says about when the delivery asks. */
@@ -195,6 +197,11 @@ export class MemoryOutbound implements OutboundStore {
     this.gate('closedLeaveRequests');
     this.closedCalls.push([...requestIds]);
     return new Set(requestIds.filter((id) => this.closed.has(id)));
+  }
+
+  async hiddenLeaveNotices(_schoolId: string, notificationIds: readonly string[]): Promise<Set<string>> {
+    this.gate('hiddenLeaveNotices');
+    return new Set(notificationIds.filter((id) => this.hidden.has(id)));
   }
 
   async schoolName(schoolId: string): Promise<string | null> {

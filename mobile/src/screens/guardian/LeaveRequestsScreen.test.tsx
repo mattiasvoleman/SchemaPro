@@ -214,6 +214,20 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+// A child of age applies for their own leave (K6b): not offered in the form, and the form says why.
+describe('a child of age', () => {
+  const OLIVER: ChildRow = { linkId: 'k2', id: 'c2', firstName: 'Oliver', lastName: 'Svensson', isActive: true, ofAge: true };
+
+  it('is no chip in the form, which stands on the other child and says why', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([OLIVER, ELLA]);
+    tree = await render();
+    expect(hasText(tree, sv('leave.childrenOfAge', { names: 'Oliver' }))).toBe(true);
+    expect(buttonsLabelled(tree, 'Oliver Svensson')).toHaveLength(0);
+    expect(hasText(tree, 'Oliver Svensson')).toBe(false);
+    expect(hasText(tree, 'Ella Svensson')).toBe(true);
+  });
+});
+
 describe('the form under the school’s policy', () => {
   it('is the three fields it was, with no hint and no contact, when the school has chosen nothing', async () => {
     tree = await render();
