@@ -188,6 +188,10 @@ const writesOf = (dto: FillApplyDto): number => dto.items.reduce((count, item) =
 const minutesOfDay = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const clockOfMinutes = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const dateOf = (value: string | null): Date | null => (value ? new Date(`${value}T00:00:00.000Z`) : null);
+/** The teachers the bricks name, as a world reads their day rules (readSwapData's `alsoTeacherIds`). */
+export const teachersOfBricks = (bricks: ReadonlyArray<Pick<TrayBrick, 'teacherId' | 'coTeacherId'>>): string[] =>
+  [...new Set(bricks.flatMap((brick) => [brick.teacherId, brick.coTeacherId]).filter((id): id is string => id !== null))];
+
 export const keyOf = (brick: Pick<TrayBrick, 'postId' | 'teacherId' | 'minutes' | 'nth'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}|${brick.nth}`;
 
 export function viewOf(brick: TrayBrick): FillBrickView {
@@ -281,7 +285,8 @@ export class BoardFillService {
     {
       {
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
-        const data = await readSwapData(tx, user, dto.academicYearId);
+        // The teachers of the bricks too: a teacher none of whose lessons stands is ranked by his day limit as well (g567 L-9).
+        const data = await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) });
         // The snapshot holds every group of the year: the batch need not read them again.
         if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
         const asked = this.bricksAsked(dto, trayOfYear, data);

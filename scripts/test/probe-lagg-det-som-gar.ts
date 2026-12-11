@@ -586,15 +586,15 @@ async function main(): Promise<void> {
       const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'SCHOOL' }, admin_);
       assert.equal(proposal_.placed.length, 3, `the three bricks are laid: ${JSON.stringify(proposal_.left)}`);
       assert.deepEqual([...(await readSubjects())].sort(), gone_.map((row) => row.teacherId).sort(), 'the proposal recorded the read of the post of each of the three teachers whose bricks it costed, and of no one else');
-      // And the other side, which is why the selection above is not left to chance: a teacher none of whose lessons stands has no post that is read (the world reads the posts of the teachers of the
-      // lessons that stand), so there is nothing to record.
+      // And the teacher none of whose lessons stands: his bricks are on the tray, and so the proposal reads his post as well and records the read (g567 L-9: it used to read the posts of the
+      // teachers of the lessons that stand, and a school filled from nothing ranked every teacher with no day limit and recorded nothing). The one of the three that has exactly three lessons.
       const [alone] = await q<{ teacherId: string }>(`SELECT "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "teacherId" IS NOT NULL AND "teacherId" <> ALL($3::uuid[]) GROUP BY "teacherId" HAVING count(*) = 3 ORDER BY "teacherId" LIMIT 1`, [seeded_.year, classes_, gone_.map((row) => row.teacherId)]);
       assert.ok(alone, 'a teacher with exactly three lessons');
       await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2`, [seeded_.year, alone.teacherId]);
       await owner.query(`UPDATE "TeacherEmployments" SET "maxTeachingDaysPerWeek" = 3 WHERE "academicYearId" = $1 AND "userId" = $2`, [seeded_.year, alone.teacherId]);
       const second_ = await fill.propose({ academicYearId: seeded_.year, scope: 'SCHOOL' }, admin_);
       assert.ok(second_.placed.some((entry) => entry.teacherId === alone.teacherId), 'his bricks are laid');
-      assert.ok(!(await readSubjects()).has(alone.teacherId), 'the post of a teacher with no lesson that stands is not read, and so not recorded');
+      assert.ok((await readSubjects()).has(alone.teacherId), 'the post of a teacher with no lesson that stands is read for his bricks, and so recorded');
     });
 
     // ---- the follow-ups of the review (g517 L-1, g520's note, L-5): each in a school of its own. ----

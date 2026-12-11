@@ -19,7 +19,7 @@ import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
-import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs } from './board-fill.service';
+import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
 import { FillReads } from './fill-reads';
@@ -111,6 +111,13 @@ describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production d
     expect(FILL_MAX_BRICKS).toBe(160);
     expect(FILL_MAX_WRITES).toBe(160);
     expect(FILL_MAX_WRITES).toBeLessThanOrEqual(FILL_MAX_BRICKS);
+  });
+});
+
+describe('the teachers a proposal reads the day rules of (g567 L-9)', () => {
+  it('names the teachers and the co-teachers of the bricks, once each, and no brick that has none', () => {
+    expect(teachersOfBricks([{ teacherId: 'T1', coTeacherId: 'T2' }, { teacherId: 'T1', coTeacherId: null }, { teacherId: null, coTeacherId: null }, { teacherId: 'T3', coTeacherId: 'T2' }])).toEqual(['T1', 'T2', 'T3']);
+    expect(teachersOfBricks([])).toEqual([]);
   });
 });
 

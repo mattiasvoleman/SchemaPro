@@ -146,6 +146,11 @@ export async function readSwapData(
   tx: PrismaClient,
   user: AuthenticatedUser,
   academicYearId: string,
+  /**
+   * Teachers whose day rules are read though none of their lessons stands (g567 L-9): the teachers of bricks on the tray, which a proposal lays. Without them a teacher whose lessons are all
+   * out (a school filled from nothing) is ranked with no day limit, and his post is never read, so nothing of it is recorded as read.
+   */
+  options: { alsoTeacherIds?: readonly string[] } = {},
 ): Promise<SwapData> {
   const year = await tx.academicYear.findUnique({
     where: { id: academicYearId },
@@ -293,7 +298,7 @@ export async function readSwapData(
 
   // The teachers' day rules: the cap is the work rule's, every member of staff
   // reads it; the day limit and the limit for teaching in a row are the post's.
-  const teacherIds = [...new Set(lessons.flatMap((l) => [l.teacherId, l.coTeacherId]).filter((id): id is string => id !== null))];
+  const teacherIds = [...new Set([...lessons.flatMap((l) => [l.teacherId, l.coTeacherId]), ...(options.alsoTeacherIds ?? [])].filter((id): id is string => id !== null))];
   const [workRules, posts] = teacherIds.length === 0
     ? [[], []]
     : await Promise.all([

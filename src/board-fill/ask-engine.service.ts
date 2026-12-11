@@ -14,7 +14,7 @@ import { lunchBreakRuleOfData } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { blockersOf, readAnswer, type AnswerLesson, type AskOutcome } from './ask-engine';
 import { pinPlanOf, type AskedBrick, type HeldLesson } from './ask-pins';
-import { BoardFillService, keyOf, stale, viewOf, type FillBrickView, type FillLeftView, type FillLeftViewReason, type FillPlacedView } from './board-fill.service';
+import { BoardFillService, keyOf, stale, teachersOfBricks, viewOf, type FillBrickView, type FillLeftView, type FillLeftViewReason, type FillPlacedView } from './board-fill.service';
 import type { AskEngineDto } from './dto/fill.dto';
 
 /*
@@ -158,7 +158,7 @@ export class AskEngineService {
       const running = await tx.optimizationJob.findFirst({ where: { academicYearId: dto.academicYearId, status: { in: ['PENDING', 'RUNNING'] } }, select: { id: true } });
       if (running) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'Generera pågår. Vänta tills den är klar och fråga sedan.', { reason: 'GENERATE' });
       const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
-      const data = await readSwapData(tx, user, dto.academicYearId);
+      const data = await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) });
       const asked = this.fill.bricksAsked(dto, trayOfYear, data);
       const bricks = asked.filter((brick) => brick.cannotPlace === null);
       // A brick held where a proposal put it is a brick of the selection: a key the selection has not is another picture than the page read.
@@ -230,7 +230,7 @@ export class AskEngineService {
       async (tx) => {
         const trayNow = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         if ((await this.fill.basisOf(tx, dto.academicYearId, trayNow)) !== basis) throw stale();
-        const data = await readSwapData(tx, user, dto.academicYearId);
+        const data = await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayNow.bricks) });
         const standingBricks = [...holding.values()].map((entry) => {
           const brick = bricks.find((candidate) => keyOf(candidate) === entry.key)!;
           const start = clockMinutes(entry.startTime);

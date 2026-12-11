@@ -83,6 +83,14 @@ describe('AskEngineService', () => {
     expect(answer.stats.held).toBe(1);
   });
 
+  it('reads the day rules of the teachers of the bricks, though none of their lessons stands: a school filled from nothing is ranked with the limits of its teachers (g567 L-9)', async () => {
+    tray.trayIn.mockResolvedValue({ bricks: [{ ...bricks[0]!, teacherId: 'T1', coTeacherId: 'T2' }, { ...bricks[0]!, teacherId: 'T1', coTeacherId: null }] });
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson] });
+    await service.ask(dto, asAdmin).catch(() => undefined);
+    expect(readSwapData).toHaveBeenCalled();
+    for (const call of (readSwapData as jest.Mock).mock.calls) expect(call[3]).toEqual({ alsoTeacherIds: ['T1', 'T2'] });
+  });
+
   it('gives the judge\'s transaction a time that grows with the bricks it judges, and holds the most a question may ask about at 20 ms a statement (g570: it was the 15 s every transaction has, which ran out between 60 and 70 bricks)', async () => {
     const times: Array<number | undefined> = [];
     const prisma = createPrismaMock(tx);
