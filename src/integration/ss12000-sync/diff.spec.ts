@@ -26,6 +26,7 @@ function pupil(id: string, given: string, family: string, email: string, patch: 
     responsibles: [],
     modified: null,
     adultFrom: null,
+    birthDateUnusable: false,
     ...patch,
   };
 }
@@ -44,6 +45,7 @@ function adult(id: string, given: string, family: string, email: string, type: '
     responsibles: [],
     modified: null,
     adultFrom: null,
+    birthDateUnusable: false,
     ...patch,
   };
 }
@@ -98,6 +100,7 @@ function user(n: number, patch: Partial<LocalUser> = {}): LocalUser {
     invited: false,
     updatedAt: new Date('2026-09-01T00:00:00Z'),
     adultFrom: null,
+    adultFromRegister: false,
     deactivatedBySync: false,
     ...patch,
   };
@@ -221,14 +224,40 @@ describe('computeDiff: persons', () => {
     expect(only(without.changes, 'PERSON', 'CREATE')[0]!.after).not.toHaveProperty('adultFrom');
   });
 
-  it('moves a linked pupil’s day to the register’s, by itself, over one set by hand, and leaves it where the register gives none', () => {
-    const linked = (adultFrom: string | null) => slice({ users: [user(1, { ss12000Id: ext(1), firstName: 'Ella', lastName: 'Ek', email: 'ella@skola.se', adultFrom })] });
-    const result = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), linked('2027-01-01'));
-    expect(result.changes).toEqual([
-      expect.objectContaining({ op: 'UPDATE', localId: loc(1), before: { adultFrom: '2027-01-01' }, after: { adultFrom: '2028-05-17' }, selected: true, autoApplicable: true, conflictCode: null }),
+  const linkedWith = (adultFrom: string | null, adultFromRegister = false) =>
+    slice({ users: [user(1, { ss12000Id: ext(1), firstName: 'Ella', lastName: 'Ek', email: 'ella@skola.se', adultFrom, adultFromRegister })] });
+  const registerSays = (patch: Partial<S1Person>) => roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', patch)] });
+
+  it.each([
+    ['a pupil with no day is given the register’s', null, false],
+    ['a day that came from the register moves with it', '2027-01-01', true],
+  ])('by itself: %s', (_label, current, fromRegister) => {
+    expect(diff(registerSays({ adultFrom: '2028-05-17' }), linkedWith(current, fromRegister)).changes).toEqual([
+      expect.objectContaining({ op: 'UPDATE', localId: loc(1), before: { adultFrom: current }, after: { adultFrom: '2028-05-17' }, selected: true, autoApplicable: true, conflictCode: null }),
     ]);
-    expect(diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), linked('2028-05-17')).changes).toEqual([]);
-    expect(diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se')] }), linked('2027-01-01')).changes).toEqual([]);
+  });
+
+  it('lets a day set by hand stand, proposes the register’s deselected, and changes nothing where the register agrees or says nothing', () => {
+    expect(diff(registerSays({ adultFrom: '2028-05-17' }), linkedWith('2027-01-01')).changes).toEqual([
+      expect.objectContaining({
+        op: 'UPDATE', localId: loc(1), before: { adultFrom: '2027-01-01' }, after: { adultFrom: '2028-05-17' },
+        conflictCode: 'PERSON_ADULT_DATE_SET_BY_HAND', selected: false, autoApplicable: false,
+      }),
+    ]);
+    expect(diff(registerSays({ adultFrom: '2028-05-17' }), linkedWith('2028-05-17')).changes).toEqual([]);
+    expect(diff(registerSays({}), linkedWith('2027-01-01')).changes).toEqual([]);
+    expect(diff(registerSays({}), linkedWith('2027-01-01', true)).changes).toEqual([]);
+  });
+
+  it('says a birth date no pupil can have, for a pupil with no day alone, and writes nothing from it', () => {
+    const unusable = registerSays({ birthDateUnusable: true });
+    expect(diff(unusable, linkedWith(null)).changes).toEqual([
+      expect.objectContaining({ op: 'INFO', localId: loc(1), conflictCode: 'PERSON_BIRTH_DATE_UNUSABLE', after: { firstName: 'Ella', lastName: 'Ek' }, selected: false, autoApplicable: false }),
+    ]);
+    expect(diff(unusable, linkedWith('2027-01-01')).changes).toEqual([]);
+    expect(diff(unusable, linkedWith('2027-01-01', true)).changes).toEqual([]);
+    const fresh = diff(unusable, slice()).changes;
+    expect(fresh.map((change) => [change.op, change.conflictCode, change.localId])).toEqual([['CREATE', null, null], ['INFO', 'PERSON_BIRTH_DATE_UNUSABLE', null]]);
   });
 
   it('writes the day of a pupil matched by address only if the link beside it is applied, and never on somebody who is no pupil', () => {

@@ -102,6 +102,11 @@ describe('S1 transcription (SS12000 2.1.0)', () => {
     ['2010-02-30', null],
     ['1899-12-31', null],
     ['2027-01-01', null],
+    // Older than 25 on the day of the sync: the registers' placeholders and mistakes. Twenty-five is still a pupil.
+    ['1900-01-01', null],
+    ['1970-01-01', null],
+    ['2000-12-11', null],
+    ['2000-12-12', '2018-12-12'],
     ['17 maj 2010', null],
     [undefined, null],
     [20100517, null],
@@ -146,6 +151,16 @@ describe('S1 transcription (SS12000 2.1.0)', () => {
       expect(staff.ok && staff.value.adultFrom).toBeNull();
       const unknown = parsePerson({ ...raw, birthDate: undefined });
       expect(unknown.ok && unknown.value.adultFrom).toBeNull();
+    });
+
+    it('says that a pupil’s birth date could not be used, never which, and nothing about a missing one or anybody else', () => {
+      const placeholder = parsePerson({ ...raw, birthDate: '1900-01-01' });
+      expect(placeholder.ok && [placeholder.value.adultFrom, placeholder.value.birthDateUnusable]).toEqual([null, true]);
+      expect(JSON.stringify(placeholder)).not.toContain('1900-01-01');
+      for (const over of [{ birthDate: '2010-05-17' }, { birthDate: undefined }, { birthDate: null }, { birthDate: '1970-01-01', enrolments: [] }]) {
+        const parsed = parsePerson({ ...raw, ...over });
+        expect(parsed.ok && parsed.value.birthDateUnusable).toBe(false);
+      }
     });
 
     it('refuses a record missing a required field, naming its id when one could be read', () => {

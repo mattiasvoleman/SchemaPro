@@ -10,11 +10,11 @@ const slice = (): LocalSlice => ({
   users: [
     {
       id: '10000001-0000-4000-8000-000000000000', role: 'STUDENT', firstName: 'Ella', lastName: 'Ek', email: 'Ella@skola.se', isActive: true,
-      studentGroupId: null, ss12000Id: null, invited: false, updatedAt: new Date('2026-09-01T00:00:00Z'), adultFrom: null, deactivatedBySync: false,
+      studentGroupId: null, ss12000Id: null, invited: false, updatedAt: new Date('2026-09-01T00:00:00Z'), adultFrom: null, adultFromRegister: false, deactivatedBySync: false,
     },
     {
       id: '10000002-0000-4000-8000-000000000000', role: 'TEACHER', firstName: 'Tor', lastName: 'Lund', email: 'tor@skola.se', isActive: true,
-      studentGroupId: null, ss12000Id: 'e0000002-0000-4000-8000-000000000000', invited: true, updatedAt: new Date('2026-09-01T00:00:00Z'), adultFrom: null, deactivatedBySync: false,
+      studentGroupId: null, ss12000Id: 'e0000002-0000-4000-8000-000000000000', invited: true, updatedAt: new Date('2026-09-01T00:00:00Z'), adultFrom: null, adultFromRegister: false, deactivatedBySync: false,
     },
   ],
   groups: [{ id: '20000001-0000-4000-8000-000000000000', name: '7A', kind: 'CLASS', academicYearId: YEAR, gradeLevel: 7, ss12000Id: null, updatedAt: new Date() }],
@@ -58,6 +58,10 @@ describe('basisHash', () => {
     expect(basisHash(withDay(null), source)).toBe(base);
     expect(basisHash(withDay('2028-05-17'), source)).not.toBe(base);
     expect(basisHash(withDay('2028-05-18'), source)).not.toBe(basisHash(withDay('2028-05-17'), source));
+    // The same day, set by hand or by the register, is a different basis: the diff judges them apart.
+    const fromRegister = withDay('2028-05-17');
+    fromRegister.users[0]!.adultFromRegister = true;
+    expect(basisHash(fromRegister, source)).not.toBe(basisHash(withDay('2028-05-17'), source));
   });
 
   it('moves when a skolenhet appears or changes, and is what it was before skolenheter for a school without any', () => {

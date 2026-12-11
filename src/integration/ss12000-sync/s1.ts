@@ -29,8 +29,9 @@
  *   DeletedEntities  data.persons, data.groups, data.duties
  *
  * READ AND NOT KEPT: a pupil's birthDate (a person with an enrolment) becomes
- * the day they are of age (`adultFrom`, 18th birthday; Users.adultFrom) and is
- * dropped; of anybody else it is not read.
+ * the day they are of age (`adultFrom`, 18th birthday; PupilAdultDates) and is
+ * dropped; of anybody else it is not read. A birth date no pupil can have gives
+ * no day, only the fact that it could not be used (`birthDateUnusable`).
  *
  * DROPPED AT PARSE, never kept in memory past this module, never in a diff,
  * a log or the database: civicNo, birthDate, sex, addresses, phoneNumbers,
@@ -178,6 +179,8 @@ export interface S1Person {
   modified: string | null;
   /** The day a pupil is of age, from the birth date (adultFromOf); null where there is none or the person is no pupil. */
   adultFrom: string | null;
+  /** A pupil's record carries a birth date that gives no day: the school sets it by hand, and the review says so. */
+  birthDateUnusable: boolean;
 }
 
 export interface S1GroupMembership {
@@ -246,12 +249,21 @@ export function dateOf(value: unknown): string | null {
 }
 
 /**
- * The day somebody born on `birthDate` turns 18, or null for anything that is not a date between 1900 and today. Born 29
- * February, of age on 1 March: 18 years later is never a leap year, and the later day keeps the guardians' reach a day.
+ * The oldest age, on the day of the sync, whose birth date still gives a day. Older is no pupil's: a register's placeholder
+ * for an unknown date (1900-01-01, 1970-01-01) or a mistake, and a day from it would make a child of age over a night.
+ */
+export const OLDEST_PUPIL_AGE = 25;
+
+/**
+ * The day somebody born on `birthDate` turns 18, or null for anything that is not a date, is in the future, or makes them
+ * older than OLDEST_PUPIL_AGE today. Born 29 February, of age on 1 March: 18 years later is never a leap year, and the later
+ * day keeps the guardians' reach a day.
  */
 export function adultFromOf(birthDate: unknown, today: string = new Date().toISOString().slice(0, 10)): string | null {
   const born = dateOf(birthDate);
-  if (born === null || born > today || born < '1900-01-01') return null;
+  // Born on this day or before it: has turned OLDEST_PUPIL_AGE + 1.
+  const tooOld = `${Number(today.slice(0, 4)) - OLDEST_PUPIL_AGE - 1}${today.slice(4)}`;
+  if (born === null || born > today || born <= tooOld) return null;
   const year = String(Number(born.slice(0, 4)) + 18);
   return born.slice(5) === '02-29' ? `${year}-03-01` : `${year}${born.slice(4)}`;
 }
@@ -353,6 +365,7 @@ export function parsePerson(raw: unknown): Parsed<S1Person> {
       modified: isRecord(meta) && typeof meta['modified'] === 'string' ? meta['modified'] : null,
       // Read of a pupil alone, so that no staff birth date is ever derived from.
       adultFrom: enrolments.length > 0 ? adultFromOf(raw['birthDate']) : null,
+      birthDateUnusable: enrolments.length > 0 && raw['birthDate'] !== undefined && raw['birthDate'] !== null && adultFromOf(raw['birthDate']) === null,
     },
   };
 }

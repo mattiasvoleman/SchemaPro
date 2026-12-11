@@ -272,7 +272,7 @@ export async function applyChanges(
   // --- persons --------------------------------------------------------------
   const personCreates = of('PERSON', 'CREATE').filter((change) => change.externalId && change.after);
   // The day a pupil is of age (K6b), where the register gave a birth date: its own table, written after the person.
-  const createdDays: Array<{ userId: string; schoolId: string; adultFrom: Date }> = [];
+  const createdDays: Array<{ userId: string; schoolId: string; adultFrom: Date; fromRegister: true }> = [];
   const personRows = personCreates.map((change) => {
     const id = randomUUID();
     userByExt.set(change.externalId!, id);
@@ -297,7 +297,7 @@ export async function applyChanges(
   for (const [index, change] of personCreates.entries()) {
     const born = str(change.after!['adultFrom']);
     const person = personRows[index]!;
-    if (person.role === 'STUDENT' && born) createdDays.push({ userId: person.id, schoolId, adultFrom: parseUtcDate(born)! });
+    if (person.role === 'STUDENT' && born) createdDays.push({ userId: person.id, schoolId, adultFrom: parseUtcDate(born)!, fromRegister: true });
   }
   for (const rows of chunks(createdDays)) await tx.pupilAdultDate.createMany({ data: rows });
 
@@ -365,11 +365,11 @@ export async function applyChanges(
   for (const rows of chunks(days)) {
     const values = rows.map(({ change, userId }) => Prisma.sql`(${userId}::uuid, ${str(change.after!['adultFrom'])}::date)`);
     await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
-      SELECT u."id", u."schoolId", v.adult_from
+      INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom", "fromRegister")
+      SELECT u."id", u."schoolId", v.adult_from, true
         FROM (VALUES ${Prisma.join(values)}) AS v(id, adult_from)
         JOIN "Users" u ON u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" = 'STUDENT'
-      ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom"`);
+      ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom", "fromRegister" = true`);
     rows.forEach(({ change }) => done(change));
   }
   for (const change of of('PERSON', 'REACTIVATE')) {

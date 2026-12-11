@@ -1592,7 +1592,7 @@
     Dagen kan anges i förväg och verkar när den kommer (svensk tid). Anger du i dag eller en dag som passerat blir
     eleven myndig direkt, och dialogen säger det innan du sparar.
     Från den dagen ansöker eleven på <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om
-    samtycke. Hämtar skolan från elevregistret sätter synken dagen ur födelsedatumet, också över en ändring för hand
+    samtycke. Hämtar skolan från elevregistret sätter synken dagen ur födelsedatumet; en dag du satt för hand står kvar
     (7.2). En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
     en ansökan som redan väntar ändras inte. Vem som satte, ändrade eller tog bort datumet och när står i
     <span class="ui">Rollhistorik</span>.
@@ -12462,12 +12462,17 @@
   </p>
   <p>
     <strong>Myndig från.</strong> Anger registret en elevs födelsedatum
-    föreslår synken dagen eleven fyller 18 (född 29 februari: 1 mars), också
-    över ett datum ni satt för hand. Anger registret inget födelsedatum rörs
-    datumet inte. Förslaget är förvalt, och natten gör det för den som redan
-    är kopplad. Från den dagen är ledigheten elevens egen (6.7). Efter att
-    funktionen kommit till skolan: kör en <span class="ui">Full synk</span> en
-    gång, så får också de elever vars poster inte ändrats sitt datum.
+    föreslår synken dagen eleven fyller 18 (född 29 februari: 1 mars). Saknar
+    eleven ett datum, eller kom det datum eleven har från registret, är
+    förslaget förvalt, och natten gör det för den som redan är kopplad. Ett
+    datum ni satt för hand står kvar: registrets föreslås då utan att vara
+    valt, och natten ändrar det inte. Anger registret inget födelsedatum rörs
+    datumet inte. Ett födelsedatum som inte kan vara en elevs (mer än 25 år
+    tillbaka, till exempel 1900-01-01, i framtiden eller ogiltigt) ger inget
+    datum: granskningen säger det, och ni sätter dagen för hand. Från den
+    dagen är ledigheten elevens egen (6.7). Efter att funktionen kommit till
+    skolan: kör en <span class="ui">Full synk</span> en gång, så får också de
+    elever vars poster inte ändrats sitt datum.
   </p>
   <div class="warn">
     <span class="label">Vårdnadshavare som inte längre anges</span>

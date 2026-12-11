@@ -81,7 +81,7 @@ describe('applyChanges', () => {
     expect(ella).not.toHaveProperty('adultFrom');
     expect(tor).not.toHaveProperty('adultFrom');
     expect(tx.pupilAdultDate.createMany).toHaveBeenCalledWith({
-      data: [{ userId: ella!['id'], schoolId: SCHOOL, adultFrom: new Date('2028-05-17T00:00:00.000Z') }],
+      data: [{ userId: ella!['id'], schoolId: SCHOOL, adultFrom: new Date('2028-05-17T00:00:00.000Z'), fromRegister: true }],
     });
     expect(tx.user.createMany.mock.invocationCallOrder[0]).toBeLessThan(tx.pupilAdultDate.createMany.mock.invocationCallOrder[0]!);
   });
@@ -93,7 +93,7 @@ describe('applyChanges', () => {
     expect(outcome.applied).toEqual([day.id]);
     const [written] = sqlOf(tx);
     expect(written!.text).toContain('INSERT INTO "PupilAdultDates"');
-    expect(written!.text).toContain('ON CONFLICT ("userId") DO UPDATE SET "adultFrom"');
+    expect(written!.text).toContain('ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom", "fromRegister" = true');
     expect(written!.text).toContain(`u."role" = 'STUDENT'`);
     expect(written!.values).toEqual(expect.arrayContaining([loc(1), '2028-05-17', SCHOOL]));
   });
