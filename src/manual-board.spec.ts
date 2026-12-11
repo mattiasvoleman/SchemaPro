@@ -108,8 +108,9 @@ export function positionsOff(markup: string, controls: ReadonlyArray<{ label: st
     // All of the row's buttons that the page draws in the place stand at that end of it, and nothing else does: the first (or last) as many controls as the row has buttons there are the row's own (g668: the first one alone let "Gör om" be drawn after the filters).
     const mine = inPlace.filter((name) => row.names.has(name)).length;
     const end = note === 'först' ? inPlace.slice(0, mine) : inPlace.slice(inPlace.length - mine);
-    const stray = note === 'först' ? end.find((name) => !row.names.has(name)) : [...end].reverse().find((name) => !row.names.has(name));
-    return mine > 0 && stray === undefined ? [] : [`"${[...row.names].join(', ')}" is said to be ${note} in ${place}, and the page ${mine === 0 ? 'draws none of them there' : `has "${stray!}" ${note} there`}`];
+    // Every control that stands there and is not the row's, in the order the page draws them: a row that is wrong in two places is told in one line (g668 I-5).
+    const strays = (note === 'först' ? end : [...end].reverse()).filter((name) => !row.names.has(name));
+    return mine > 0 && strays.length === 0 ? [] : [`"${[...row.names].join(', ')}" is said to be ${note} in ${place}, and the page ${mine === 0 ? 'draws none of them there' : `has ${strays.map((name) => `"${name}"`).join(', ')} ${note} there`}`];
   });
 }
 
@@ -619,6 +620,10 @@ describe('the check itself', () => {
     const tail = '<table><tr><td><span class="ui">Grupper</span>, <span class="ui">Färg</span></td><td>Filterraden, sist</td><td>Två sista.</td></tr></table>';
     expect(positionsOff(tail, controls, ['Versioner', 'Ångra', 'Gör om', 'Färg', 'Grupper'])).toEqual([]);
     expect(positionsOff(tail, controls, ['Versioner', 'Ångra', 'Grupper', 'Gör om', 'Färg'])).toEqual([expect.stringContaining('"Grupper, Färg" is said to be sist in Filterraden, and the page has "Gör om" sist there')]);
+    // Every control in the way is named, not the first of them (g668 I-5): Grupper and Färg both stand before the row's buttons.
+    const crowded = positionsOff(table, controls, ['Versioner', 'Grupper', 'Färg', 'Ångra', 'Gör om']);
+    expect(crowded).toHaveLength(2);
+    expect(crowded[0]).toContain('and the page has "Grupper", "Färg" först there');
     // A place the page draws no control of is a note about nothing.
     expect(positionsOff(table, controls, ['Versioner'])).toHaveLength(2);
   });
