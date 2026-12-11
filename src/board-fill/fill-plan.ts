@@ -231,18 +231,24 @@ function roomAt(possible: PossibleWorld, allowed: readonly RoomFact[], lesson: S
 
 const minutesOfClock = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
 
-/** The times of the day at which something in the school begins or ends: the starts a brick can be told apart on. */
-export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinutes: number }): number[] {
+/**
+ * The times of the day at which something in the school begins or ends: the starts a brick can be told apart on. `brickGroups` are the classes of the bricks to be laid.
+ *
+ * The corridor (changeover.ts) is the EARLIER lesson's own: a brick may start a standing lesson's own minutes after it ends, and must end its own minutes before one starts. Each is
+ * read as the board reads it (SwapContext.corridorOfGroup, by the group's years), so that a school whose stages write different minutes has the earliest start after each lesson and
+ * the latest end before it, and not those the widest minutes give.
+ */
+export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinutes: number }, brickGroups: readonly string[] = []): number[] {
   const points = new Set<number>([window.fromMinutes, window.toMinutes]);
-  // The corridor (changeover.ts): where a school has one, the earliest start after a lesson is its end plus the minutes, and the latest end before it is its start less them, so those
-  // are the starts a brick can be told apart on beside the lesson's own. The widest a frame has: a start that a lesson's own corridor does not need is only probed and refused.
-  const corridor = widestCorridor(data.frames);
+  const context = widestCorridor(data.frames) > 0 ? new SwapContext(data) : null;
+  // The minutes a brick of one of these classes needs after it; with no class named, every standing class's own.
+  const before = context === null ? [] : [...new Set((brickGroups.length > 0 ? brickGroups : data.lessons.map((lesson) => lesson.studentGroupId)).map((group) => context.corridorOfGroup(group)))];
   for (const lesson of data.lessons) {
     points.add(lesson.startMinutes);
     points.add(lesson.endMinutes);
-    if (corridor > 0) {
-      points.add(lesson.endMinutes + corridor);
-      points.add(lesson.startMinutes - corridor);
+    if (context !== null) {
+      points.add(lesson.endMinutes + context.corridorOfGroup(lesson.studentGroupId));
+      for (const corridor of before) points.add(lesson.startMinutes - corridor);
     }
   }
   for (const sitting of data.sittings) {
@@ -370,7 +376,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   let remaining = bricks.filter((brick) => !lockedOutOfEveryRoom.has(brick)).sort(byLongest);
   const judgeTries = options.judgeTries ?? 6;
   const judgeTriesMax = Math.max(judgeTries, options.judgeTriesMax ?? 24);
-  const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  const points = options.starts === 'POINTS' ? pointsOf(world.data, window, [...new Set(remaining.map((brick) => brick.lesson.studentGroupId))]) : null;
   /** The bricks the first round left as JUDGE with starts it did not ask about, in the order they were tried, and the starts it asked about: the second round's. */
   const refused: Array<{ entry: FillLeft; asked: Set<string> }> = [];
 

@@ -804,6 +804,14 @@ describe('the starts asked about', () => {
     expect(pointsOf(data, { fromMinutes: 480, toMinutes: 900 })).toEqual([480, 490, 495, 555, 560, 900]);
   });
 
+  it('takes the standing lesson\u2019s own minutes after it and the brick\u2019s own before it, where the stages write different ones (g681 F9)', () => {
+    const rosters = { ...base.data.rosters, gradeOfGroup: new Map([['c1', 7], ['c2', 8]]) };
+    const frames = [{ min: 7, max: 7, day: null, start: 480, end: 900, changeover: 10 }, { min: 8, max: 9, day: null, start: 480, end: 900, changeover: 5 }];
+    const data = { ...base.data, rosters, lessons: [lessonOf('x', 'c2', 1, 600)], sittings: [], constraints: [], frames };
+    // 10:00-11:00 of an eighth grader (5 minutes after): 11:05 after it. A brick of a seventh grade (10 minutes after) ends by 09:50, and 11:10 is no point of anything.
+    expect(pointsOf(data, { fromMinutes: 480, toMinutes: 900 }, ['c1'])).toEqual([480, 590, 600, 660, 665, 900]);
+  });
+
   it('are the days and the hours the frames give: a school with no frame asks the weekdays, seven to eighteen', () => {
     expect(windowOfFrames({ ...base.data, frames: [] })).toEqual({ days: [1, 2, 3, 4, 5], fromMinutes: 420, toMinutes: 1080 });
     expect(windowOfFrames({ ...base.data, frames: [{ min: 7, max: 9, day: 2, start: 500, end: 800 }, { min: 7, max: 9, day: 4, start: 480, end: 900 }] })).toEqual({ days: [2, 4], fromMinutes: 480, toMinutes: 900 });
