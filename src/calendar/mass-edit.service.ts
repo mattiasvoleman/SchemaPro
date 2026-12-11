@@ -12,7 +12,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
-import { holdRowsOfLessons } from './hold-lesson-rows';
+import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
@@ -740,7 +740,9 @@ export class MassEditService {
     // A lesson the judge refused for a clash is tried once more only when a lesson went through from a place it asks for; what is refused for another reason (LESSON_CHANGED, LESSON_IS_PLACED) is not made any different by the others.
     // The published rows of every lesson that is written, in id order, before the first is (hold-lesson-rows.ts). A request that changes the lock alone writes no row.
     if (!dto.items.every((item) => isLockOnly(item.patch))) {
-      await holdRowsOfLessons(tx, mode, dto.items.flatMap((item) => (item.mergeInto === undefined ? [item.lessonId] : [item.lessonId, item.mergeInto])));
+      // The lessons a card's move takes along are held with them (a follower of a lower id is else taken after the lessons named: g692, probe-radlas (rl-g)).
+      const followers = mode === 'DRAFT' || cards.size === 0 ? [] : await followersOfCards(tx, [...cards.keys()]);
+      await holdRowsOfLessons(tx, mode, [...dto.items.flatMap((item) => (item.mergeInto === undefined ? [item.lessonId] : [item.lessonId, item.mergeInto])), ...followers]);
     }
     const outcome = await writeUntilStill(orderOf(planned), attempt, undefined, (item, refusal, wentThrough) => refusal.code === MASTER_LESSON_REFUSED && couldHaveMadeRoom(item, wentThrough));
 

@@ -14,6 +14,7 @@
  * which lesson the write takes first. With the hold, the write waits holding nothing and the other writer goes through: queued, both times. THE CONTROL replaces the
  * hold with nothing, in the same run, and must meet a deadlock in at least one of the two orders; without that the check proves nothing.
  *
+ * (rl-g), (rl-h) and (rl-i) are Flera på en gång, the card's move and its cut from a week, with a card whose followers (the block on its times) are taken along by the card's move: their rows are held with the lessons named, in the same statement.
  * Ta in (board-fill) holds the same way and is not here: board-fill.service.spec.ts holds it to the call. Its own schools (slug probe-radlas-*), dropped at the end.
  */
 import { strict as assert } from 'node:assert';
@@ -66,6 +67,26 @@ const KORT: World = {
   lessons: [
     { key: 'S1', class: '7A', subject: 'Språk', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60 },
     { key: 'S2', class: '8B', subject: 'Språk', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60 },
+  ],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
+  meals: [],
+};
+
+const HOST = { startDate: ahead('2026-08-15'), endDate: ahead('2026-12-20') };
+const VAR = { startDate: ahead('2027-01-04'), endDate: ahead('2027-06-11') };
+/** A term split (as probe-mangd's DELAD) and a lesson of its own: the autumn card H1+H2 has the spring card V1+V2 as followers (same times). X is the lesson of another item. */
+const DELAD: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '8B', grade: 8 }, { key: '9C', grade: 9 }],
+  teachers: ['T1', 'T2', 'T3'],
+  rooms: ['R1', 'R2', 'R3'],
+  subjects: ['Sp1', 'Fr1', 'Sp2', 'Fr2', 'Ma'],
+  lessons: [
+    { key: 'H1', class: '7A', subject: 'Sp1', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60, ...HOST },
+    { key: 'H2', class: '8B', subject: 'Fr1', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60, ...HOST },
+    { key: 'V1', class: '7A', subject: 'Sp2', teacher: 'T1', room: 'R1', day: 2, start: '08:00', minutes: 60, ...VAR },
+    { key: 'V2', class: '8B', subject: 'Fr2', teacher: 'T2', room: 'R2', day: 2, start: '08:00', minutes: 60, ...VAR },
+    { key: 'X', class: '9C', subject: 'Ma', teacher: 'T3', room: 'R3', day: 2, start: '10:00', minutes: 60 },
   ],
   unavailable: [],
   frames: [{ grades: [7, 9], start: '08:00', end: '15:00' }],
@@ -167,6 +188,26 @@ async function main(): Promise<void> {
 
   const slot = (day: number, start: string, end: string) => ({ dayOfWeek: day, startTime: start, endTime: end });
 
+  /** The term split of DELAD as two blocks, the spring's on the autumn's times, and the whole year published (the followers' rows are in the spring weeks). */
+  const delad = async () => {
+    const k = await school(DELAD);
+    const host = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Hösten', now()) RETURNING id`, [k.school, k.year])).rows[0]!.id;
+    const var_ = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Våren', now()) RETURNING id`, [k.school, k.year])).rows[0]!.id;
+    for (const [block, posts] of [[host, [['7A', 'Sp1', 'T1'], ['8B', 'Fr1', 'T2']]], [var_, [['7A', 'Sp2', 'T1'], ['8B', 'Fr2', 'T2']]]] as const) {
+      for (const [cls, subject, teacher] of posts) {
+        await owner.query(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", $6, now())`,
+          [k.school, k.year, k.subjectId.get(subject), k.classId.get(cls), k.teacherId.get(teacher), block],
+        );
+      }
+    }
+    await owner.query(`UPDATE "TeachingBlocks" SET "sameTimesAsBlockId" = $1 WHERE id = $2`, [host, var_]);
+    await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [k.school]);
+    await calendar.publish({ academicYearId: k.year, fromDate: ahead('2026-08-17'), toDate: ahead('2027-06-11') } as never, k.caller);
+    return k;
+  };
+
   const cases: Array<{ label: string; build: () => Promise<Case> }> = [
     {
       label: "(rl-a) Byt plats: two lessons' published rows",
@@ -229,6 +270,35 @@ async function main(): Promise<void> {
         const [a1, b1] = [k.lessonId.get('A1')!, k.lessonId.get('B1')!];
         await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 4, "updatedAt" = now() WHERE id = ANY($1::uuid[])`, [[a1, b1]]);
         return { school: k.school, caller: k.caller, lessons: [a1, b1], editor: () => publications.publish({ academicYearId: k.year, acknowledgeWarnings: true } as never, k.caller) };
+      },
+    },
+    {
+      label: '(rl-g) Flera på en gång: the autumn card moves and its followers (the spring card) are held inside the card move, with another item X',
+      build: async () => {
+        const k = await delad();
+        const [h1, h2, v1, x] = [k.lessonId.get('H1')!, k.lessonId.get('H2')!, k.lessonId.get('V1')!, k.lessonId.get('X')!];
+        return {
+          school: k.school,
+          caller: k.caller,
+          lessons: [v1, x],
+          editor: () => mass.edit({ items: [{ lessonId: h1, patch: { dayOfWeek: 3 } }, { lessonId: h2, patch: { dayOfWeek: 3 } }, { lessonId: x, patch: { dayOfWeek: 4 } }] } as never, k.caller),
+        };
+      },
+    },
+    {
+      label: "(rl-h) the autumn card is moved: the followers' rows are held with the card's",
+      build: async () => {
+        const k = await delad();
+        const [h1, h2, v1] = [k.lessonId.get('H1')!, k.lessonId.get('H2')!, k.lessonId.get('V1')!];
+        return { school: k.school, caller: k.caller, lessons: [h1, v1], editor: () => masters.moveBlockCard({ lessonIds: [h1, h2], ...slot(3, '08:00', '09:00') } as never, k.caller) };
+      },
+    },
+    {
+      label: "(rl-i) the autumn card is cut from a week and moved from it: the followers' rows are held with the card's",
+      build: async () => {
+        const k = await delad();
+        const [h1, h2, v1] = [k.lessonId.get('H1')!, k.lessonId.get('H2')!, k.lessonId.get('V1')!];
+        return { school: k.school, caller: k.caller, lessons: [h1, v1], editor: () => cards.split({ lessonIds: [h1, h2], from: ahead('2026-09-07'), ...slot(3, '08:00', '09:00') } as never, k.caller) };
       },
     },
   ];

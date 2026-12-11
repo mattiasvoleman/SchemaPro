@@ -32,6 +32,27 @@ export async function holdRowsOfLessons(tx: PrismaClient, mode: PublishMode, mas
 }
 
 /**
+ * The lessons a card move takes along (moveBlockCardWork: the block on the card's times, or whose times the card's block takes), found from the lessons that lead the cards,
+ * so that a request that moves cards holds their rows in the same statement as the lessons it names, in one id order. A card's move holds its followers' rows itself, but by then
+ * the request holds the rows of the lessons it named, and a follower with a lower id is taken after them: a writer that holds that row and asks for a named lesson's waits for
+ * what the request waits for (g692, scripts/test/probe-radlas.ts (rl-g)). The lessons of the linked block (a superset of those standing on the card's time: a lesson held and not
+ * written is no harm), found as holdBlockCard finds the block's other lessons.
+ */
+export async function followersOfCards(tx: PrismaClient, leaderIds: readonly string[]): Promise<string[]> {
+  if (leaderIds.length === 0) return [];
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT DISTINCT ml."id"::text AS "id"
+      FROM "MasterLessons" lead
+      JOIN "TeachingRequirements" own ON own."academicYearId" = lead."academicYearId" AND own."studentGroupId" = lead."studentGroupId" AND own."subjectId" = lead."subjectId"
+      JOIN "TeachingBlocks" b ON b."id" = own."blockId"
+      JOIN "TeachingBlocks" linked ON linked."id" = b."sameTimesAsBlockId" OR linked."sameTimesAsBlockId" = b."id"
+      JOIN "TeachingRequirements" post ON post."blockId" = linked."id"
+      JOIN "MasterLessons" ml ON ml."academicYearId" = post."academicYearId" AND ml."studentGroupId" = post."studentGroupId" AND ml."subjectId" = post."subjectId" AND ml."isParked" = false
+     WHERE lead."id" = ANY(${[...leaderIds]}::uuid[])`;
+  return rows.map((row) => row.id);
+}
+
+/**
  * The rows a publication in Utkast can write: those of the lessons it carries, in its range and not yet begun, and those the draft's deleted lessons left (the
  * pending removals, adopted or taken at the end of it), held in ascending id order before the first write. The rows of one lesson are then read together
  * (readRowsAhead) without being held again. A publication that carries no lesson writes the pending rows alone, and settlePendingRemovals holds those in one order

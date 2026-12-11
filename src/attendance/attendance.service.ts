@@ -185,8 +185,8 @@ export class AttendanceService {
       // närvaro adds holds a save up (20261114090000); what can is an SS12000
       // apply that changes the e-mail of a person this save names, which
       // holds that person's row, which the insert's foreign keys share, until
-      // it commits. So can a publication that moves the lesson's published row: it holds
-      // that row from its start (hold-lesson-rows.ts), which the register lock below takes
+      // it commits. So can a publication that moves or settles the lesson's published row: it
+      // holds that row from its start (hold-lesson-rows.ts), which the register lock below takes
       // FOR SHARE, until the publication commits, and in Utkast that may be 240 s
       // (DEPLOYMENT.md, "A publication's time").
       await tx.$executeRaw`SELECT set_config('lock_timeout', '5s', true)`;

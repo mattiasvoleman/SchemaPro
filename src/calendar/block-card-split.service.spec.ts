@@ -5,6 +5,7 @@ import { PrismaService } from '../database/prisma.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { BlockCardSplitService } from './block-card-split.service';
 import { readLessonBlock } from './block-lessons';
+import * as holds from './hold-lesson-rows';
 import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP } from './dto/block-card-split.dto';
 import type { LessonSplitService } from './lesson-split.service';
 import type { MasterLessonsService } from './master-lessons.service';
@@ -305,6 +306,19 @@ describe('BlockCardSplitService', () => {
     ]);
     expect(requireDirectReachAnswered).toHaveBeenCalledWith(tx, { academicYearId: YEAR, mode: 'DIRECT', reached: 3 });
     expect(result).toEqual({ lessonIds: [id(1), id(2)], propagatedLessons: 2, removedCalendarLessons: 1 });
+  });
+
+  // The merge writes the rows of every half it puts together, and of every part it moves back: all of them are held before the first is written (g576 L-1; g692 L-5: a hold of
+  // the parts alone met no test).
+  it('holds the published rows of every part moved back and every half put together, before the cards are moved', async () => {
+    card = asSplit();
+    const held = jest.spyOn(holds, 'holdRowsOfLessons');
+    await service.merge(undo(), user);
+    expect(held).toHaveBeenCalledTimes(1);
+    expect(held.mock.calls[0]!.slice(0, 2)).toEqual([tx, 'DIRECT']);
+    expect([...new Set(held.mock.calls[0]![2])].sort()).toEqual([id(1), id(2), part(1), part(2), later(1)].sort());
+    expect(held.mock.invocationCallOrder[0]!).toBeLessThan(move.mock.invocationCallOrder[0]!);
+    held.mockRestore();
   });
 
   it('unlocks nothing when the move locked nothing, and writes each owner apart', async () => {

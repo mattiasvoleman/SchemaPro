@@ -49,6 +49,8 @@ const TIME = /^\d{2}:\d{2}$/;
  * school 2 more (room 18, teacher 16, park 14, shift 13); eight classes 1 more to move (shift 13); and a lock or an unlock of lessons inside the class's lunch window asks the judge for the break and costs 23.2 and 24.2 a lesson and
  * 27 fixed, and 631 for the undo of 25 unlocks (24 locks and 23 unlocks fit; with #576 and #568 in, a lesson is 24.2 and 25.2 and 26 fixed, and 23 locks and 22 unlocks fit). #576 adds a statement to every lesson that writes rows (shift, room, teacher) and #568 four for every weekday a move lands in the lunch window
  * (at most 20, and 25 for an unlock): with both in, shift 14 is 600 statements, room 19 593 and teacher 17 601. The numbers below hold with both, and the numbers without them are one more for shift, room and teacher.
+ * H4 (g576 L-1) holds the published rows of all the request's lessons before the first write: one statement more in the write and in the undo, once for the request and not per lesson, and one read more in a
+ * request that moves a card (the lessons its move takes along). The caps are not changed by it (g692 measured the dearest at 523 of 585).
  *
  * Before #558 a lesson that was moved cost 76 statements, one with a new teacher 156, and the caps were 16, 8 and 18 at 10 ms; the same school with #558 in is half that, and the round trip is twice.
  * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
