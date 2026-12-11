@@ -234,7 +234,7 @@
 }
 
 /*
- * Sonner's rich toasts are under 4.5:1 in light: success 4.29, info 4.35, error 4.36 and warning 3.07 (13px text on the toast's own
+ * Sonner's rich toasts are under 4.5:1 in light: success 4.26, info 4.35, error 4.35 and warning 3.08 (13px text on the toast's own
  * background; lib/toast-colors.test.ts reads both sheets). The same hues, darker. `html` in front outweighs the sheet sonner inserts at run time.
  */
 html [data-sonner-toaster][data-sonner-theme="light"] {
