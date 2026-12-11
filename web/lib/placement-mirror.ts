@@ -39,7 +39,7 @@ import { timeToMinutes } from "@/lib/utils";
  * and the meals placed by hand.
  *
  * VÄXLINGSTIDEN (CHANGEOVER) is held here from the week's ramtider: the engine keeps it for every lesson it lays, so a förläggning within
- * the minutes of another is one Generera cannot keep. The förläggning's own judge does not ask it yet, so the ghost is the stricter here.
+ * the minutes of another is one Generera cannot keep. The gateway refuses a new or changed row for it too (CHANGEOVER), and warns of a saved one.
  *
  * IT IS NOT THE JUDGE (planens risk 7). It lacks other schools' bookings, the
  * post's demand (OVER_DEMAND) and the names of the pupils a kept lesson was opened

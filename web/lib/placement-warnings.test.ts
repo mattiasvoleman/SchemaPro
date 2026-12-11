@@ -14,6 +14,7 @@ import {
   warningKeyOf,
   warningsByRow,
   warningsOfRows,
+  tooCloseByRow,
 } from "./placement-warnings";
 import type { PlacementWarning, PlacementWarningCode } from "./requirement-placements";
 
@@ -145,6 +146,19 @@ describe("the sentence for a warning", () => {
   it("names every weekday of the school week, and says an odd number as a number rather than as nothing", () => {
     const days = [1, 2, 3, 4, 5, 6].map((day) => sentenceOfWarning(lookup("sv"), warning("TEACHER_DAY_TOO_LONG", { day, minutes: 1, cap: 1 })));
     expect(days.map((text) => /på (.+?), över/.exec(text)![1])).toEqual(["måndag", "tisdag", "onsdag", "torsdag", "fredag", "dag 6"]);
+  });
+
+  it("says a saved row that stands closer than the ramtid's marginal, with whose minutes and the other lesson (CHANGEOVER)", () => {
+    const params = { resource: "TEACHER", minutes: 5, otherKind: "LESSON", className: "7B", subjectName: "Matematik", day: 2, start: "11:00", end: "12:00" };
+    expect(sentenceOfWarning(lookup("sv"), warning("CHANGEOVER", params))).toBe("Läraren har mindre än 5 min till en lektion som Generera behåller: Matematik med 7B, tisdag 11:00–12:00.");
+    expect(sentenceOfWarning(lookup("sv"), warning("CHANGEOVER", { ...params, resource: "GROUP", otherKind: "PLACEMENT" }))).toBe("Klassen har mindre än 5 min till en annan förlagd lektion: Matematik med 7B, tisdag 11:00–12:00.");
+    expect(sentenceOfWarning(lookup("en"), warning("CHANGEOVER", { ...params, resource: "ROOM" }))).toBe("The room has less than 5 min to a lesson Generera keeps: Matematik with 7B, Tuesday 11:00–12:00.");
+  });
+
+  it("collects the rows that stand too close, each sentence once, and leaves the other warnings out (CHANGEOVER)", () => {
+    const near = (rowId: string, className: string) => warning("CHANGEOVER", { className }, { rowId });
+    const said = tooCloseByRow([near("a", "7B"), near("a", "7B"), near("a", "7C"), near("b", "7B"), warning("NO_ROOM_FREE", {}, { rowId: "c" })], (found) => String(found.params?.["className"]));
+    expect([...said]).toEqual([["a", "7B 7C"], ["b", "7B"]]);
   });
 
   it("reads a code this build has no sentence for as the general one", () => {

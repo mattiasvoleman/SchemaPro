@@ -54,6 +54,19 @@ export function sentenceOfWarning(t: MessageLookup, warning: Pick<PlacementWarni
   return t("UNKNOWN");
 }
 
+/**
+ * The rows that stand closer than the ramtid's marginal (CHANGEOVER), for the list above the week that names them: row id to its sentences, each once. A block's lesson has one for each of
+ * its posts that stands too close.
+ */
+export function tooCloseByRow<W extends Pick<PlacementWarning, "code" | "params" | "refuses" | "rowId">>(warnings: readonly W[] | undefined, sentence: (warning: W) => string): Map<string, string> {
+  const byRow = new Map<string, W[]>();
+  for (const warning of warnings ?? []) {
+    if (warning.code !== "CHANGEOVER") continue;
+    byRow.set(warning.rowId, [...(byRow.get(warning.rowId) ?? []), warning]);
+  }
+  return new Map([...byRow].map(([rowId, list]) => [rowId, itemsOfWarnings(list, sentence).map((item) => item.text).join(" ")]));
+}
+
 /** The warnings of some rows as lines: one per sentence, in the order the rows have them, and the stronger level where two meet. */
 export function itemsOfWarnings<W extends Pick<PlacementWarning, "code" | "params" | "refuses">>(warnings: readonly W[] | undefined, sentence: (warning: W) => string): WarningItem[] {
   const items = new Map<string, WarningItem>();
