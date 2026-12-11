@@ -659,6 +659,8 @@ export default function PlacementsPage() {
   const tooCloseShown = (shown?.placements ?? []).filter((row) => warned.tooClose.has(row.id));
   const tooCloseBlockLessons = shownBlocks.flatMap((block) => block.rows.filter((row) => warned.tooClose.has(row.id)).map((row) => ({ block, row })));
   // Counted over the rows the week has: a warning that names no row of it (a write gave the rows new ids) is not counted as hidden by a filter.
+  // The box says what the rows stand too close to: another lesson, the day's edge, or both (their sentences differ).
+  const tooCloseKey = warned.tooCloseKind === "edge" ? "tooCloseEdge" : warned.tooCloseKind === "both" ? "tooCloseBoth" : "tooClose";
   const tooCloseCount = [...(everything?.placements ?? []), ...(everything?.blocks ?? []).flatMap((block) => block.rows)].filter((row) => warned.tooClose.has(row.id)).length;
   const failed = board.isError && board.data === undefined;
   const running = (jobsQuery.data ?? []).some(
@@ -1439,8 +1441,8 @@ export default function PlacementsPage() {
           ) : null}
 
           {tooCloseCount > 0 ? (
-            <Notice tone="warning" title={t("tooCloseTitle", { count: tooCloseCount })} id="placement-too-close">
-              <p>{t("tooCloseBody")}</p>
+            <Notice tone="warning" title={t(`${tooCloseKey}Title`, { count: tooCloseCount })} id="placement-too-close">
+              <p>{t(`${tooCloseKey}Body`)}</p>
               {tooCloseShown.length + tooCloseBlockLessons.length > 0 ? (
                 <ul className="mt-2 space-y-1.5">
                   {tooCloseShown.map((row) => (

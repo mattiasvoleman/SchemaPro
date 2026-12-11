@@ -143,6 +143,21 @@ describe('a stretch a rule shuts', () => {
     expect(closedAt(world, 3, 660).kind).not.toBe('CLOSED');
   });
 
+  it("is the lesson's own margins across the day's edge, named CHANGEOVER with the day as whose they are (g695)", () => {
+    const world = worldOf({
+      posts: [{ studentGroupId: mover.studentGroupId, subjectId: mover.subjectId, blockId: null, minutesBefore: 10, minutesAfter: 20, distribution: { maxLessonsPerDay: null, minDaysBetween: null } }],
+      frames: [{ min: 1, max: 9, day: null, start: 480, end: 1080, changeover: 5 }],
+    });
+    const shut = { kind: 'CLOSED', code: 'CHANGEOVER', params: { resource: 'DAY' } };
+    const edge = probeStarts(world, subjectOf(world, mover), { days: [3], fromMinutes: 480, toMinutes: 1080, stepMinutes: 5 });
+    // The ombyte before 08:00, and the dusch and the marginal (25 minutes) past 18:00 for a lesson of an hour.
+    expect(at(edge, 3, 480)).toEqual(shut);
+    expect(at(edge, 3, 485)).toEqual(shut);
+    expect(at(edge, 3, 490).kind).not.toBe('CLOSED');
+    expect(at(edge, 3, 17 * 60 - 20)).toEqual(shut);
+    expect(at(edge, 3, 17 * 60 - 25).kind).not.toBe('CLOSED');
+  });
+
   it('is a weekly rule on the årskurs, named GRADE_RULE', () => {
     const row = { resourceType: 'GRADE_LEVEL', userId: null, roomId: null, studentGroupId: null, minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: 5, startMinutes: 780, endMinutes: 840 };
     expect(closedAt(worldOf({ constraints: [row] }), 5, 780)).toEqual({ kind: 'CLOSED', code: 'GRADE_RULE', params: {} });
