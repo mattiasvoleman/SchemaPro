@@ -8533,11 +8533,12 @@ BEGIN
     PERFORM pg_temp.ut_expect('590o ' || t || ' is a table for PUBLIC to leave alone', (SELECT count(*)::text FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name = t AND grantee = 'PUBLIC'), '0');
   END LOOP;
 
-  -- The nine doors: definer, a pinned search path, the API's role alone.
+  -- The eleven doors: definer, a pinned search path, the API's role alone.
   FOREACH fn IN ARRAY ARRAY[
     'app.outbound_enqueue(uuid, boolean, jsonb, uuid[], uuid[])', 'app.outbound_claim(text, boolean, interval)', 'app.outbound_plan(uuid, text, jsonb, interval)',
     'app.outbound_advance(uuid, text, interval, integer, integer, integer, integer, integer, integer)', 'app.outbound_finish(uuid, text, text, text)',
-    'app.outbound_release(uuid, text, interval)', 'app.outbound_slot(text, integer)', 'app.outbound_sweep()', 'app.outbound_addresses(uuid, uuid[])'] LOOP
+    'app.outbound_release(uuid, text, interval)', 'app.outbound_slot(text, integer)', 'app.outbound_sweep()', 'app.outbound_addresses(uuid, uuid[])',
+    'app.outbound_closed_leave_requests(uuid, uuid[])', 'app.outbound_school_name(uuid)'] LOOP
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is a definer with a pinned search path',
       (SELECT concat_ws('|', p.prosecdef, array_to_string(p.proconfig, ',')) FROM pg_proc p WHERE p.oid = fn::regprocedure), 't|search_path=public, pg_temp');
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is the API role''s alone',
@@ -8808,6 +8809,56 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM pg_temp.ut_expect('594o the empty strings a pooled connection reads are none', pg_temp.ut_try($q$SELECT app.outbound_slot('EMAIL', 500)$q$), 'ok');
   RAISE NOTICE 'ut 594o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 595o ----------------------------------------------------------------------
+-- Vad kön får veta om en ledighetsansökan (K6b, 20270401090000): vilka av dem den frågar om som inte längre väntar, i skolan
+-- den frågar för. En beslutad, en tillbakadragen, en en vårdnadshavares nej avslutat och en som inte finns (eller är en annan
+-- skolas) är stängda; bara en som väntar är öppen. Skolans namn är skolans, och ingen för en skola som inte finns.
+BEGIN;
+DO $$
+DECLARE
+  ps uuid := (SELECT id FROM "Schools" WHERE slug <> 'rls-fixture-school' ORDER BY "createdAt" LIMIT 1);
+  other uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-fixture-school');
+  pupil uuid;
+  waiting uuid; approved uuid; rejected uuid; declined uuid; withdrawn uuid; nobody uuid := gen_random_uuid();
+  asked uuid[];
+  got text;
+BEGIN
+  SELECT id INTO STRICT pupil FROM "Users" WHERE "schoolId" = ps AND role = 'STUDENT' AND "isActive" ORDER BY "createdAt", id LIMIT 1;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  -- Ägarens rader: den vanliga vägen till varje status (beslutet, vårdnadshavarens nej, tillbakadragandet) prövar andra
+  -- avsnitt, och här räknas bara vad statusen står på. Vakten tas undan, och allt rullas tillbaka.
+  ALTER TABLE "LeaveRequests" DISABLE TRIGGER "LeaveRequests_gate";
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+  SELECT ps, pupil, pupil, d, d, 'ut 595o' FROM unnest(ARRAY[date '2033-01-10', date '2033-01-11', date '2033-01-12', date '2033-01-13', date '2033-01-14']) d;
+  SELECT id INTO waiting FROM "LeaveRequests" WHERE reason = 'ut 595o' AND "startDate" = date '2033-01-10';
+  SELECT id INTO approved FROM "LeaveRequests" WHERE reason = 'ut 595o' AND "startDate" = date '2033-01-11';
+  SELECT id INTO rejected FROM "LeaveRequests" WHERE reason = 'ut 595o' AND "startDate" = date '2033-01-12';
+  SELECT id INTO declined FROM "LeaveRequests" WHERE reason = 'ut 595o' AND "startDate" = date '2033-01-13';
+  SELECT id INTO withdrawn FROM "LeaveRequests" WHERE reason = 'ut 595o' AND "startDate" = date '2033-01-14';
+  UPDATE "LeaveRequests" SET status = 'APPROVED', "decidedAt" = now(), "decidedAs" = 'ADMIN' WHERE id = approved;
+  UPDATE "LeaveRequests" SET status = 'REJECTED', "decidedAt" = now(), "decidedAs" = 'ADMIN' WHERE id = rejected;
+  -- A request a guardian's no ended is one the school asked every guardian to consent to (a CHECK).
+  UPDATE "LeaveRequests" SET status = 'GUARDIAN_DECLINED', "decidedAt" = now(), "consentRequired" = true WHERE id = declined;
+  UPDATE "LeaveRequests" SET status = 'WITHDRAWN', "decidedAt" = now() WHERE id = withdrawn;
+  asked := ARRAY[waiting, approved, rejected, declined, withdrawn, nobody];
+
+  SELECT string_agg(name, ',' ORDER BY name) INTO got
+    FROM (SELECT CASE r.request_id WHEN waiting THEN 'waiting' WHEN approved THEN 'approved' WHEN rejected THEN 'rejected'
+                                   WHEN declined THEN 'declined' WHEN withdrawn THEN 'withdrawn' WHEN nobody THEN 'nobody' ELSE 'other' END AS name
+            FROM app.outbound_closed_leave_requests(ps, asked) r) a;
+  PERFORM pg_temp.ut_expect('595o all but the one that waits are closed', got, 'approved,declined,nobody,rejected,withdrawn');
+  PERFORM pg_temp.ut_expect('595o in another school none of them waits',
+    (SELECT count(*)::text FROM app.outbound_closed_leave_requests(other, asked)), '6');
+  PERFORM pg_temp.ut_expect('595o asked about none, none are told',
+    (SELECT count(*)::text FROM app.outbound_closed_leave_requests(ps, '{}'::uuid[])), '0');
+  PERFORM pg_temp.ut_expect('595o the school is named',
+    coalesce(app.outbound_school_name(ps), '-'), (SELECT name FROM "Schools" WHERE id = ps));
+  PERFORM pg_temp.ut_expect('595o ... and no school at all has no name', coalesce(app.outbound_school_name(gen_random_uuid()), '-'), '-');
+  RAISE NOTICE 'ut 595o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
 

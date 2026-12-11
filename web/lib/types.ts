@@ -779,6 +779,10 @@ export interface LeaveRequest {
   /** The temporary contact during the leave, for the family that wrote it, rektor and the deciding mentor. */
   contact: LeaveContact | null;
   consent: LeaveConsent;
+  /** The pupil, and who asked and decided, as row security lets the reader know them; absent from a gateway older than the fields. */
+  student?: { id: string; name: string; className: string | null };
+  requestedBy?: string | null;
+  decidedByName?: string | null;
 }
 
 /** What the school asks of a leave request (GET /api/v1/leave-policy, Ledighetspolicy). Off as delivered. */

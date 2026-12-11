@@ -36,7 +36,13 @@ function titleOf(request: LeaveInboxRequest, period: string): React.ReactNode {
   );
 }
 
-export function useLeaveRows(view: "admin" | "mentor", delegation: LeaveDelegation | null, me?: string | null) {
+export function useLeaveRows(
+  view: "admin" | "mentor",
+  delegation: LeaveDelegation | null,
+  me?: string | null,
+  /** What a page adds under a request, given its days as written (rektor's page: the decision to save, K6b). */
+  more?: (request: LeaveInboxRequest, period: string) => React.ReactNode,
+) {
   const t = useTranslations("leaveInbox");
   const tGuardian = useTranslations("guardian");
   const locale = useLocale();
@@ -112,6 +118,7 @@ export function useLeaveRows(view: "admin" | "mentor", delegation: LeaveDelegati
     ];
 
     const name = `${request.student.name}, ${period}`;
+    const added = more?.(request, period);
     return {
       id: request.id,
       title: titleOf(request, period),
@@ -125,6 +132,7 @@ export function useLeaveRows(view: "admin" | "mentor", delegation: LeaveDelegati
         <span key="who" className="text-xs">
           {t("requestedBy", { name: request.requestedBy ?? "—" })} · {asked.format(new Date(request.createdAt))}
         </span>,
+        ...(added ? [added] : []),
       ],
       open,
       // Nobody decides a request that waits for a guardian's consent; the gateway answers 409 LEAVE_AWAITING_CONSENT.

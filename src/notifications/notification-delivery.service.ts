@@ -8,6 +8,7 @@ import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner, type JobCounts } from '../jobs/job-runner';
 import { ExpoPushClient, type ExpoMessage } from './expo-push.client';
 import { OUTBOUND_STORE, OutboundQueue, QueueFullError, type NewNotice, type OutboundStore, type PlannedPush, type QueuedNotice, type StoredEntry } from './notification-queue';
+import { askedRequestOf, namingTheSchool, openPushes, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed } from './leave-delivery';
 import { retryDelayMs, sendMailPacket } from './notification-mail';
 import { RECIPIENT_CHUNK, type OutboxBatch, type OutboxSettled } from './notification-outbox';
 import {
@@ -134,6 +135,9 @@ class Watch {
  * process finishes a row, or when this one stops first: the notices go on, and no word is an answer too. Kvittens' reminder
  * uses it to say "Skickad" only when the mail went.
  *
+ *   - LEAVE REQUESTS (K6b, leave-delivery.ts). A mail or a push that asks something about a request is not sent once the
+ *     request no longer waits, and a leave mail names the school. Nothing else knows what a notice is about.
+ *
  * Configured with `RESEND_API_KEY` + `EMAIL_FROM` (mail) and PUSH_NOTIFICATIONS=expo (push); with neither, nothing is
  * queued, and a process that has neither takes no row (a row waits for one that has). TEACHER_ABSENCE_REPORTED goes as a
  * mail only, never as a push (NEVER_PUSHED, K6). Counts of errors are logged by code; never an address, a token or a text.
@@ -232,7 +236,9 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
   }
 
   private async write(batch: OutboxBatch, settled?: OutboxSettled): Promise<void> {
-    const notices = this.rowsOf(batch);
+    // Only a batch with a mail to name waits: a write that has nothing to read stays as it was, up to its first question of the queue.
+    const schools = this.emailConfigured() ? schoolsToName(batch) : [];
+    const notices = this.rowsOf(schools.length > 0 ? await this.withSchoolNames(batch, schools) : batch);
     if (notices.length === 0) {
       this.tell(settled, true);
       return;
@@ -259,6 +265,26 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
     }
     this.kick();
+  }
+
+  /**
+   * The mails that name the school get its name here, once, as the row is written (a retry reads the same text, which the
+   * idempotency key needs). A name that cannot be read leaves the mail as its caller wrote it: it is not worth a lost mail.
+   */
+  private async withSchoolNames(batch: OutboxBatch, schools: readonly string[]): Promise<OutboxBatch> {
+    const names = new Map<string, string>();
+    for (const schoolId of schools) {
+      try {
+        const name = await this.store.schoolName(schoolId);
+        if (name) names.set(schoolId, name);
+      } catch (error) {
+        this.logger.warn(`The school's name could not be read for its mail [${errorName(error)}]`);
+      }
+    }
+    return batch.map((entry) => {
+      const name = names.get(entry.schoolId);
+      return entry.email && name && SCHOOL_NAMED_TYPES.has(entry.type) ? { ...entry, email: namingTheSchool(entry.email, name) } : entry;
+    });
   }
 
   /** One write, tried again after a short wait if the database was not there (a queue that is full is not asked again). */
@@ -425,9 +451,16 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       return { kind: 'released' };
     }
 
+    // What asks something about a leave request is sent only while the request waits (leave-delivery.ts). Asked again before
+    // each packet: a row that waited out an outage must not go with a request that has since been decided or taken back.
+    const asked = row.entries.map((entry) => askedRequestOf(entry));
+    const requests = [...new Set(asked.flatMap((id) => (id === null ? [] : [id])))];
+    const closedAmong = async (ids: readonly string[]): Promise<ReadonlySet<string>> =>
+      ids.length === 0 ? new Set<string>() : this.store.closedLeaveRequests(row.schoolId, ids);
+
     let plan = row.plan;
     if (!plan) {
-      plan = await planNotice(row, channels, this.sources(row.schoolId));
+      plan = await planNotice(withoutClosed(row, await closedAmong(requests)), channels, this.sources(row.schoolId));
       if (!(await this.store.plan(row, plan, NOTICE_LEASE_MS))) return { kind: 'lost' };
     }
 
@@ -444,12 +477,19 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
       const packet = plan.mail[i]!;
       const email = row.entries[packet.e]?.email;
+      const request = asked[packet.e];
       if (!apiKey || !email) {
         // Resend was set up when this was planned and is not now (or the entry has no mail: not made by this code).
         mailWait = this.notHereWait(row);
         break;
       }
+      // The place in the pace can be thirty seconds away: the question is asked once it is the packet's turn, as close to the send as it gets.
       await this.pace('EMAIL', this.emailIntervalMs);
+      if (request && (await closedAmong([request])).has(request)) {
+        // Not sent and not failed: the packet is done with, and the next one is taken up.
+        if (!(await this.store.advance(row, { mailDone: i + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
+        continue;
+      }
       const result = await sendMailPacket(
         apiKey,
         { from: plan.from, bcc: packet.bcc, subject: email.subject, body: email.body, key: `notice/${row.id}/mail/${i}` },
@@ -484,10 +524,13 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         break;
       }
       await this.pace('PUSH', this.pushIntervalMs);
+      // Asked BEFORE the packet is counted: a question that fails then hands the row back with the packet still to send.
+      const open = openPushes(row, plan.push[j]!, await closedAmong(requests));
       // Counted BEFORE the request: Expo has no idempotency key, and a packet that was on its way when this process died
       // must not be sent again by the next.
       if (!(await this.store.advance(row, { pushDone: j + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
-      const result = await this.pushPacket(row.schoolId, plan.push[j]!);
+      if (open.length === 0) continue;
+      const result = await this.pushPacket(row.schoolId, open);
       if (!(await this.store.advance(row, { pushSent: result.sent, pushFailed: result.failed }, NOTICE_LEASE_MS))) return { kind: 'lost' };
       pushFailed += result.failed;
     }

@@ -35,6 +35,12 @@ export class MemoryOutbound implements OutboundStore {
   readonly rows: MemoryRow[] = [];
   /** The addresses of the people the delivery may mail; a person who is not here has none (or is gone). */
   readonly directory = new Map<string, string>();
+  /** The leave requests that no longer wait (decided, taken back, ended): what app.outbound_closed_leave_requests answers. */
+  readonly closed = new Set<string>();
+  /** The schools' names, as app.outbound_school_name answers; a school that is not here has none. */
+  readonly schools = new Map<string, string>();
+  /** The questions asked of the closed requests, for what a spec says about when the delivery asks. */
+  readonly closedCalls: string[][] = [];
   /** What `slot` answers, in order; then zero. A spec that tests pacing sets it. */
   slots: number[] = [];
   readonly slotCalls: Array<{ channel: string; intervalMs: number }> = [];
@@ -183,6 +189,17 @@ export class MemoryOutbound implements OutboundStore {
       if (address) found.set(id, address);
     }
     return found;
+  }
+
+  async closedLeaveRequests(_schoolId: string, requestIds: readonly string[]): Promise<Set<string>> {
+    this.gate('closedLeaveRequests');
+    this.closedCalls.push([...requestIds]);
+    return new Set(requestIds.filter((id) => this.closed.has(id)));
+  }
+
+  async schoolName(schoolId: string): Promise<string | null> {
+    this.gate('schoolName');
+    return this.schools.get(schoolId) ?? null;
   }
 
   /** Rows by status, for what a spec says about the queue. */

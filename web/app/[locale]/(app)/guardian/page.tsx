@@ -101,7 +101,7 @@ const LeavePolicyFields = lazy<
     () => ({ default: () => null }),
   ),
 );
-const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; span: string; filedByMe?: boolean }>>(() =>
+const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; span: string; filedByMe?: boolean; school?: string }>>(() =>
   import("@/components/guardian/leave-extras").then(
     (module) => ({ default: module.LeaveRowExtras }),
     () => ({ default: () => null }),
@@ -578,6 +578,7 @@ export default function GuardianPage() {
                         name={childName(leave.studentId)}
                         span={spanText(leave.startDate, leave.endDate)}
                         filedByMe={leave.requestedById === profile.id}
+                        school={school?.name ?? ""}
                       />
                     </Suspense>
                   ) : null}
