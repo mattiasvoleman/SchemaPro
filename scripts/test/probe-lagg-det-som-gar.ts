@@ -44,7 +44,10 @@
  *          rounds are taken back in turn, the last first; the first of them is refused (RESTORE_CHANGED_SINCE) while the second stands, and after a lesson has been
  *          changed, given a named pupil or removed since; a stamp alone is no change;
  *   (fp-y) no Ta in while a Generera of the year goes (g697): 409 BOARD_FILL_GENERATE_RUNNING and nothing written, no version; a run whose lease has run out holds
- *          nothing off.
+ *          nothing off;
+ *   (fp-aa) the two meet at the year's lock (g699), through the real start of Generera: a start under a Ta in that holds past 5 s is 409 SCHEDULE_BUSY and inserts no run, a
+ *          start that waits for a short Ta in has its run read the grundschema as the Ta in left it, a Ta in beside the run that start inserted is refused, and a hand edit
+ *          beside it goes in, a start beside a hand edit that holds the year does not wait for it, and a start and a start of schemaförslag take the two locks in one order.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -67,13 +70,14 @@ import { PossibleTimesService } from '../../src/calendar/possible-times.service'
 import { grundschemaState } from '../../src/calendar/grundschema-state';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
+import { OptimizationJobsService } from '../../src/optimization/optimization-jobs.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { PublicationsService } from '../../src/publication/publications.service';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -1142,9 +1146,136 @@ async function main(): Promise<void> {
       const refused = await refusal(apply());
       assert.deepEqual([refused.status, refused.code], [409, 'BOARD_FILL_GENERATE_RUNNING']);
       assert.deepEqual(await standing_(), before, 'nothing written, no version');
+      // A run the start has inserted is PENDING until the worker takes it, and holds Ta in off as a RUNNING one does: the condition names both (g699 L-7, a mutant without PENDING lived through the database).
+      await owner.query(`UPDATE "OptimizationJobs" SET status = 'PENDING' WHERE "academicYearId" = $1`, [year_]);
+      const refusedPending = await refusal(apply());
+      assert.deepEqual([refusedPending.status, refusedPending.code], [409, 'BOARD_FILL_GENERATE_RUNNING']);
+      assert.deepEqual(await standing_(), before, 'nothing written for a run that is still PENDING, no version');
+      await owner.query(`UPDATE "OptimizationJobs" SET status = 'RUNNING' WHERE "academicYearId" = $1`, [year_]);
       await owner.query(`UPDATE "OptimizationJobs" SET "heartbeatAt" = now() - interval '10 minutes', "leaseUntil" = now() - interval '1 minute' WHERE "academicYearId" = $1`, [year_]);
       const applied = await apply();
       assert.equal(applied.laid.length, proposal.placed.length, 'a dead run holds nothing off');
+    });
+
+    await check('(fp-aa) a start of Generera and a Ta in meet at the year\'s lock (g699): a start under a Ta in that holds past 5 s is 409 SCHEDULE_BUSY and inserts no run, a start that waits for a short Ta in has its run read the grundschema as the Ta in left it, a Ta in beside the run is refused, and a hand edit beside it, a start beside a hand edit goes in, and a start and a start of schemaförslag do not deadlock', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[19]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const group_ = seeded_.classes[0]!.id;
+      const runs_ = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "OptimizationJobs" WHERE "academicYearId" = $1`, [year_]))[0]!.n);
+      const locked_ = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isLocked"`, [year_]))[0]!.n);
+      // The run's engine call is a stub that says what the grundschema was when it was asked and holds until the check lets it go (then the run fails, which is all it needs to do).
+      const seen: number[] = [];
+      let letGo!: () => void;
+      const holding = new Promise<void>((resolve) => (letGo = resolve));
+      const stub = {
+        waitSeconds: 600,
+        triggerScheduling: async () => {
+          seen.push(await locked_());
+          await holding;
+          throw new Error('the check ends the run');
+        },
+      };
+      const jobs = new OptimizationJobsService(stub as never, api);
+      /** A transaction held open after its work (and so holding the year\'s lock) until `release` is called: the door a service gets as its `prisma`. */
+      const holdOpen = () => {
+        let reached!: () => void;
+        let release!: () => void;
+        const reachedPromise = new Promise<void>((resolve) => (reached = resolve));
+        const releasePromise = new Promise<void>((resolve) => (release = resolve));
+        const withRls = (user: AuthenticatedUser, work: (tx: never) => Promise<unknown>) => api.withRls(user, async (tx) => { try { return await work(tx as never); } finally { reached(); await releasePromise; } }, { timeoutMs: 120_000 });
+        // The same service otherwise (a hand edit asks it for more than withRls): every other member is the real one's.
+        const held = new Proxy(api, { get: (target, property) => (property === 'withRls' ? withRls : typeof Reflect.get(target, property) === 'function' ? (Reflect.get(target, property) as (...args: unknown[]) => unknown).bind(target) : Reflect.get(target, property)) });
+        return { held, reached: reachedPromise, release };
+      };
+      const heldTaIn = () => {
+        const open = holdOpen();
+        return { service: new BoardFillService(open.held, tray, masters, possible, versions), reached: open.reached, release: open.release };
+      };
+      const proposeFor = async () => {
+        await takeOutOf(year_, [group_], 4);
+        const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: group_ }, admin_);
+        assert.ok(proposal.placed.length > 0);
+        return proposal;
+      };
+
+      // A start under a Ta in that holds past 5 s: refused with SCHEDULE_BUSY after the 5 s, and no run is inserted.
+      const first = await proposeFor();
+      const long = heldTaIn();
+      const longDone = long.service.apply({ academicYearId: year_, basis: first.basis, items: itemsOf(first) }, admin_);
+      await Promise.race([long.reached, longDone.then(() => Promise.reject(new Error('the held Ta in ended without holding the year')))]);
+      const began = Date.now();
+      const busy = await refusal(jobs.start(year_, admin_));
+      const waited = Date.now() - began;
+      assert.deepEqual([busy.status, busy.code], [409, 'SCHEDULE_BUSY']);
+      assert.ok(waited >= 4_500, `the start waited for the year's lock: ${waited} ms`);
+      assert.equal(await runs_(), 0, 'no run was inserted');
+      long.release();
+      await longDone;
+
+      // A start that a short Ta in lets pass: the run reads the grundschema after the Ta in, the lessons it laid (locked) among them.
+      const second = await proposeFor();
+      const lockedBefore = await locked_();
+      const short = heldTaIn();
+      const shortDone = short.service.apply({ academicYearId: year_, basis: second.basis, items: itemsOf(second) }, admin_);
+      await Promise.race([short.reached, shortDone.then(() => Promise.reject(new Error('the held Ta in ended without holding the year')))]);
+      setTimeout(short.release, 1_000);
+      await jobs.start(year_, admin_);
+      const laid = (await shortDone).laid.length;
+      for (let tries = 0; tries < 100 && seen.length === 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(seen, [lockedBefore + laid], 'the run read the grundschema as the Ta in left it');
+
+      // The run goes now: a Ta in is refused for it (the run the start inserted has a lease that holds), and a hand edit is not.
+      const third = await proposeFor();
+      const refused = await refusal(fill.apply({ academicYearId: year_, basis: third.basis, items: itemsOf(third) }, admin_));
+      assert.deepEqual([refused.status, refused.code], [409, 'BOARD_FILL_GENERATE_RUNNING']);
+      const [lesson] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND NOT "isLocked" ORDER BY id LIMIT 1`, [year_]);
+      await masters.update(lesson!.id, { isLocked: true } as never, admin_);
+      letGo();
+      const going = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "OptimizationJobs" WHERE "academicYearId" = $1 AND status IN ('PENDING', 'RUNNING')`, [year_]))[0]!.n);
+      for (let tries = 0; tries < 100 && (await going()) > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(await going(), 0, 'the run ended');
+
+      // A start beside a hand edit that holds the year shared goes in at once: the two take the lock shared, as hand edits do beside each other.
+      const edit = holdOpen();
+      const [other] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND NOT "isLocked" ORDER BY id LIMIT 1`, [year_]);
+      const editing = new MasterLessonsService(edit.held, realtime, notifications).update(other!.id, { isLocked: true } as never, admin_);
+      await Promise.race([edit.reached, editing.then(() => Promise.reject(new Error('the held hand edit ended without holding the year')))]);
+      const startedAt = Date.now();
+      await jobs.start(year_, admin_);
+      assert.ok(Date.now() - startedAt < 3_000, `the start did not wait for the hand edit: ${Date.now() - startedAt} ms`);
+      edit.release();
+      await editing;
+      for (let tries = 0; tries < 100 && (await going()) > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // The order of the two locks a start takes (the start lock, then the year's lock shared) is the order a start of schemaförslag takes them in (the start lock, then the year's lock
+      // exclusive, schedule-candidates.service.ts): the one that has the start lock is the one that waits for the year's. A start that took them the other way round would deadlock
+      // with it (40P01), in one round of two.
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      for (let round = 0; round < 12; round += 1) {
+        const other = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+        await other.connect();
+        const candidates = (async () => {
+          try {
+            await other.query('BEGIN');
+            await other.query(`SET LOCAL lock_timeout = '5s'`);
+            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-solve-start'), hashtext($1::uuid::text))`, [year_]);
+            await pause(Math.floor(Math.random() * 30));
+            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, [year_]);
+            await pause(30);
+            await other.query('COMMIT');
+            return 'ok';
+          } catch (error) {
+            await other.query('ROLLBACK').catch(() => undefined);
+            return (error as { code?: string }).code ?? String(error);
+          }
+        })();
+        const generera = pause(Math.floor(Math.random() * 30)).then(() => jobs.start(year_, admin_).then(() => 'ok', (error: unknown) => (error instanceof HttpException ? String(error.getStatus()) : `${(error as { code?: string }).code ?? String(error)}`)));
+        const [a, b] = await Promise.all([candidates, generera]);
+        await other.end();
+        assert.ok(a === 'ok' && (b === 'ok' || b === '409'), `no deadlock between a start of schemaförslag and a start of Generera: ${a}, ${b}`);
+        for (let tries = 0; tries < 100 && (await going()) > 0; tries += 1) await pause(100);
+      }
     });
 
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {

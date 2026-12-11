@@ -265,6 +265,7 @@ describe('the sentence of a grundschema that is being rewritten (g553)', () => {
     expect(body.code).toBe(SCHEDULE_BUSY);
     expect(body.message).toContain('en ändring av flera lektioner görs');
     expect(body.message).toContain('ett schemaförslag tillämpas');
+    expect(body.message).toContain('Ta in skriver');
     expect(body.message).toContain('Generera sparar');
     expect(body.message).toContain('en version återställs');
   });
