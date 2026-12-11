@@ -2,15 +2,14 @@ import type { PrismaClient } from '@prisma/client';
 import type { TrayBrick } from '../board-tray/board-tray.service';
 import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
 import { blockCardsOf, type BlockCard, type BlockFacts } from './block-cards';
-import { keyOf } from './brick-key';
 
 /*
- * What block-cards.ts asks of the database (E7c), and the cards of the blocks that are whole among the bricks a question or a Ta in is about. Read only when one of those
- * bricks is a block's, so that a school with none reads nothing more.
+ * What block-cards.ts asks of the database (E7c): the cards of the year's blocks that can be laid, which the tray marks on their bricks. Read only when a brick is a block's, so
+ * that a school with none reads nothing more.
  */
-export async function readBlockCards(tx: PrismaClient, academicYearId: string, tray: readonly TrayBrick[], selected: readonly TrayBrick[]): Promise<BlockCard[]> {
-  if (!selected.some((brick) => brick.blockId !== null)) return [];
-  const ofBlocks = tray.filter((brick) => brick.blockId !== null);
+export async function readBlockCards(tx: PrismaClient, academicYearId: string, bricks: readonly TrayBrick[]): Promise<BlockCard[]> {
+  const ofBlocks = bricks.filter((brick) => brick.blockId !== null);
+  if (ofBlocks.length === 0) return [];
   const blocks = await tx.teachingBlock.findMany({
     where: { id: { in: [...new Set(ofBlocks.map((brick) => brick.blockId!))] }, academicYearId },
     select: {
@@ -31,9 +30,5 @@ export async function readBlockCards(tx: PrismaClient, academicYearId: string, t
     members: block.requirements.map((post) => ({ postId: post.id, shared: post.shares.length > 0 })),
   }));
   const openPosts = new Set(blocks.flatMap((block) => block.requirements.filter((post) => openKeys.has(`${post.studentGroupId}:${post.subjectId}`)).map((post) => post.id)));
-  const { cards } = blockCardsOf(facts, ofBlocks, openPosts);
-  // A block is laid whole: one with a card that is not all among the bricks asked about is none of this question's.
-  const keys = new Set(selected.map(keyOf));
-  const cut = new Set(cards.filter((card) => card.bricks.some((brick) => !keys.has(keyOf(brick)))).map((card) => card.blockId));
-  return cards.filter((card) => !cut.has(card.blockId));
+  return blockCardsOf(facts, ofBlocks, openPosts).cards;
 }

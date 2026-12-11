@@ -75,3 +75,25 @@ describe("bricksOfRound", () => {
     expect(bricksOfRound(round, tray, 10)).toHaveLength(10);
   });
 });
+
+describe("a parallel block's cards (E7c)", () => {
+  /** A card brick of block x: two groups of language, one card per number. */
+  const card = (group: string, nth: number, at: number): TrayBrick => ({ ...brick(group, nth), blockId: "x", cannotPlace: "BLOCK", card: at });
+
+  it("keeps the groups of a block in one round, whatever room is left in the round before", () => {
+    const language = [card("sp", 1, 0), card("ty", 1, 0)];
+    const rounds = planRounds([...bricksOf([["7a", 79]]), ...language], new Map([...groups, ["ty", { name: "Tyska", gradeLevel: null }]]), 80);
+    expect(rounds.map((round) => [round.groupIds, round.count])).toEqual([
+      [["7a"], 79],
+      [["sp", "ty"], 2],
+    ]);
+  });
+
+  it("puts a unit's card bricks first, so that a unit over the cap has its blocks whole in its first round", () => {
+    const own = bricksOf([["7a", 3]]);
+    const cards = [card("7a", 4, 0), card("sp", 1, 0)];
+    const rounds = planRounds([...own, ...cards], groups, 3);
+    expect(rounds.map((round) => round.count)).toEqual([3, 2]);
+    expect(bricksOfRound(rounds[0]!, [...own, ...cards], 3).map((entry) => entry.card)).toEqual([0, 0, undefined]);
+  });
+});

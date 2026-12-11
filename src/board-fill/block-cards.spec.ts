@@ -1,5 +1,5 @@
 import type { TrayBrick } from '../board-tray/board-tray.service';
-import { blockCardsOf, type BlockFacts } from './block-cards';
+import { blockCardsOf, cardsAmong, type BlockFacts } from './block-cards';
 
 /*
  * Which parallel blocks the fill can lay (E7c): only those that leave the generation nothing, since what is laid is locked and a partly locked block is refused.
@@ -67,5 +67,18 @@ describe('the cards of a block that can be laid', () => {
     const result = blockCardsOf(two, [...both, brick('p3', 1, { blockId: 'z' })], new Set());
     expect([...result.left]).toEqual([['x', 'PLACED']]);
     expect(shape(result.cards)).toEqual(['p3.1:60']);
+  });
+});
+
+describe('the cards among the bricks of a question (cardsAmong)', () => {
+  const marked = [brick('p1', 1, { card: 0 }), brick('p2', 1, { card: 0 }), brick('p1', 2, { card: 1 }), brick('p2', 2, { card: 1 }), brick('p3', 1, { blockId: 'z', card: 2 }), brick('p4', 1, { blockId: null, cannotPlace: null })];
+
+  it('gives the blocks whole among them, card by card', () => {
+    expect(shape(cardsAmong(marked, marked))).toEqual(['p1.1:60 p2.1:60', 'p1.2:60 p2.2:60', 'p3.1:60']);
+  });
+
+  it('gives none of a block with a card brick left out, even of its other cards', () => {
+    const without = marked.filter((entry) => !(entry.postId === 'p2' && entry.nth === 2));
+    expect(shape(cardsAmong(marked, without))).toEqual(['p3.1:60']);
   });
 });

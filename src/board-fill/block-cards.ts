@@ -1,4 +1,5 @@
 import type { TrayBrick } from '../board-tray/board-tray.service';
+import { keyOf } from './brick-key';
 
 /*
  * WHICH PARALLEL BLOCKS THE FILL CAN LAY, AND THEIR CARDS (E7c). Pure.
@@ -71,4 +72,22 @@ export function blockCardsOf(blocks: readonly BlockFacts[], bricks: readonly Tra
     for (let at = 0; at < lacking[0]!.length; at += 1) cards.push({ blockId: block.blockId, bricks: lacking.map((list) => list[at]!) });
   }
   return { cards, left };
+}
+
+/**
+ * The cards among the bricks a question or a Ta in is about, from the tray's marks (`card`): a block is laid whole, so one with a brick of a card that is not among them is
+ * none of this one's. In the cards' order.
+ */
+export function cardsAmong(tray: readonly TrayBrick[], selected: readonly TrayBrick[]): BlockCard[] {
+  const keys = new Set(selected.map(keyOf));
+  const marked = tray.filter((brick) => brick.card !== undefined);
+  const cut = new Set(marked.filter((brick) => !keys.has(keyOf(brick))).map((brick) => brick.blockId!));
+  const cards = new Map<number, BlockCard>();
+  for (const brick of marked) {
+    if (cut.has(brick.blockId!)) continue;
+    const card = cards.get(brick.card!) ?? { blockId: brick.blockId!, bricks: [] };
+    card.bricks.push(brick);
+    cards.set(brick.card!, card);
+  }
+  return [...cards].sort(([a], [b]) => a - b).map(([, card]) => card);
 }

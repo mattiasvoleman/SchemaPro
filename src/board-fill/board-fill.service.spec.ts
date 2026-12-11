@@ -509,14 +509,11 @@ describe('BoardFillService', () => {
     describe('parallel blocks laid as cards (E7c)', () => {
       const TEACHER_B = '55555555-5555-4555-8555-555555555555';
       const card = () => [
-        brick({ blockId: 'x', cannotPlace: 'BLOCK' }),
-        brick({ postId: POST_B, studentGroupId: 'c2', teacherId: TEACHER_B, blockId: 'x', cannotPlace: 'BLOCK' }),
+        brick({ blockId: 'x', cannotPlace: 'BLOCK', card: 0 }),
+        brick({ postId: POST_B, studentGroupId: 'c2', teacherId: TEACHER_B, blockId: 'x', cannotPlace: 'BLOCK', card: 0 }),
       ];
       beforeEach(() => {
         bricks = card();
-        tx['teachingBlock']!['findMany']!.mockResolvedValue([
-          { id: 'x', sameTimesAsBlockId: null, sameTimes: [], placements: [], requirements: [{ id: POST_A, studentGroupId: 'c1', subjectId: SUBJECT, shares: [] }, { id: POST_B, studentGroupId: 'c2', subjectId: SUBJECT, shares: [] }] },
-        ]);
         (judgeLessons as jest.Mock).mockImplementation(async (_tx, _masters, _world, items: unknown[]) => items.map(() => ({ ok: true, refusals: [], exempted: [], exemptable: false })));
       });
       const cardItems = (times: readonly string[]) => card().map((entry, at) => ({ key: keyOf(entry), dayOfWeek: 2, startTime: times[at]!, roomId: null }));

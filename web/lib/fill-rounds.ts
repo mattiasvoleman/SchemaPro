@@ -19,28 +19,56 @@ export interface FillRound {
 
 type Groups = ReadonlyMap<string, { name: string; gradeLevel?: number | null }>;
 
-/** The rounds of these bricks: year by year, the highest first, classes in name order, never two years in one round, at most `cap` bricks a round. */
+/** The groups a parallel block's cards join, as one unit each (a block is never split between rounds: the gateway lays it whole or not at all). */
+function unitsOf(bricks: readonly TrayBrick[]): Map<string, string> {
+  const root = new Map<string, string>();
+  const find = (id: string): string => {
+    const parent = root.get(id) ?? id;
+    return parent === id ? id : find(parent);
+  };
+  const first = new Map<string, string>();
+  for (const brick of bricks) {
+    if (brick.card === undefined || brick.blockId === null) continue;
+    const other = first.get(brick.blockId);
+    if (other === undefined) first.set(brick.blockId, brick.studentGroupId);
+    else root.set(find(brick.studentGroupId), find(other));
+  }
+  return new Map(bricks.map((brick) => [brick.studentGroupId, find(brick.studentGroupId)]));
+}
+
+/**
+ * The rounds of these bricks: year by year, the highest first, classes in name order, never two years in one round, at most `cap` bricks a round. The groups of a
+ * parallel block's cards go as one, in the year of the highest of them.
+ */
 export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap: number): FillRound[] {
+  const unit = unitsOf(bricks);
   const counts = new Map<string, number>();
-  for (const brick of bricks) counts.set(brick.studentGroupId, (counts.get(brick.studentGroupId) ?? 0) + 1);
+  const groupsOf = new Map<string, Set<string>>();
+  for (const brick of bricks) {
+    const key = unit.get(brick.studentGroupId)!;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    groupsOf.set(key, (groupsOf.get(key) ?? new Set()).add(brick.studentGroupId));
+  }
   const gradeOf = (id: string): number | null => groupById.get(id)?.gradeLevel ?? null;
   const nameOf = (id: string): string => groupById.get(id)?.name ?? "";
-  const groups = [...counts.keys()].sort((a, b) => (gradeOf(b) ?? -Infinity) - (gradeOf(a) ?? -Infinity) || nameOf(a).localeCompare(nameOf(b), "sv") || a.localeCompare(b));
+  const inOrder = (a: string, b: string): number => (gradeOf(b) ?? -Infinity) - (gradeOf(a) ?? -Infinity) || nameOf(a).localeCompare(nameOf(b), "sv") || a.localeCompare(b);
+  // A unit stands where the first of its groups would: its year is that group's, the highest of the unit's.
+  const units = [...counts.keys()].map((key) => ({ key, groupIds: [...groupsOf.get(key)!].sort(inOrder) })).sort((a, b) => inOrder(a.groupIds[0]!, b.groupIds[0]!));
   const rounds: FillRound[] = [];
-  /** Whether the last round may take another class: not one that is a part of a class too big for a round. */
+  /** Whether the last round may take another class: not one that is a part of a unit too big for a round. */
   let open = false;
-  for (const id of groups) {
-    const grade = gradeOf(id);
-    let rest = counts.get(id)!;
+  for (const { key, groupIds } of units) {
+    const grade = gradeOf(groupIds[0]!);
+    let rest = counts.get(key)!;
     const last = rounds.at(-1);
     if (open && last && last.grade === grade && last.count + rest <= cap) {
-      last.groupIds.push(id);
+      last.groupIds.push(...groupIds);
       last.count += rest;
       continue;
     }
-    // A class with more bricks than a round holds takes rounds of its own.
+    // A unit with more bricks than a round holds takes rounds of its own.
     open = rest <= cap;
-    for (; rest > 0; rest -= cap) rounds.push({ grade, groupIds: [id], count: Math.min(cap, rest) });
+    for (; rest > 0; rest -= cap) rounds.push({ grade, groupIds: [...groupIds], count: Math.min(cap, rest) });
   }
   return rounds;
 }
@@ -51,5 +79,7 @@ export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap:
  */
 export function bricksOfRound(round: FillRound, bricks: readonly TrayBrick[], cap: number, passed = 0): TrayBrick[] {
   const groups = new Set(round.groupIds);
-  return bricks.filter((brick) => groups.has(brick.studentGroupId)).slice(passed, passed + cap);
+  // The cards' bricks first, so that a unit over the cap has its blocks whole in its first round.
+  const own = bricks.filter((brick) => groups.has(brick.studentGroupId));
+  return [...own.filter((brick) => brick.card !== undefined), ...own.filter((brick) => brick.card === undefined)].slice(passed, passed + cap);
 }

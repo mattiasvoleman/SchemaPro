@@ -33,7 +33,7 @@ import { planCards, type FillCard } from './fill-cards';
 import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
-import { readBlockCards } from './read-block-cards';
+import { cardsAmong } from './block-cards';
 
 /*
  * LÄGG DET SOM GÅR (E7a), THE GATEWAY: a proposal for the bricks of the tray, and "Ta in" that writes it.
@@ -286,7 +286,7 @@ export class BoardFillService {
         if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
         const asked = this.bricksAsked(dto, trayOfYear, data);
         // The parallel blocks laid as cards (E7c, block-cards.ts): whole ones among what is asked, with nothing of them left for Generera. The rest of the block bricks are left BLOCK.
-        const cards = await readBlockCards(tx, dto.academicYearId, trayOfYear.bricks, asked);
+        const cards = cardsAmong(trayOfYear.bricks, asked);
         const inCards = new Set(cards.flatMap((card) => card.bricks.map(keyOf)));
         const layable = (brick: TrayBrick): boolean => brick.cannotPlace === null || inCards.has(keyOf(brick));
         // Ta in takes in at most FILL_MAX_BRICKS lessons (its DTO and its transaction are sized to it), so a proposal longer than that could never be taken in: a school
@@ -707,7 +707,7 @@ export class BoardFillService {
         // The blocks among the items (E7c): each whole, as the proposal laid it, or the request is another picture than the tray's. A block that is not (a card cut off, a
         // förläggning added, a lesson of it Generera laid) has no cards here and its bricks are refused as stale.
         const asked = dto.items.flatMap((item) => byKey.get(item.key) ?? []);
-        const cards = await readBlockCards(tx, dto.academicYearId, trayOfYear.bricks, asked);
+        const cards = cardsAmong(trayOfYear.bricks, asked);
         const inCards = new Set(cards.flatMap((card) => card.bricks.map(keyOf)));
         const bricks = dto.items.map((item) => {
           const brick = byKey.get(item.key);
