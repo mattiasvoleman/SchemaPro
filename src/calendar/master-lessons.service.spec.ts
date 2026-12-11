@@ -616,6 +616,17 @@ describe('MasterLessonsService', () => {
       expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [LESSON_ID, OTHER_LESSON_ID] });
     });
 
+    it('tells at once when there is no transaction to wait for: a lesson made outside one is not held back for a commit that never comes (g465 L-5)', async () => {
+      arrangeCreate();
+      const user = testUser();
+
+      // Not through withRls: the tx is no registered transaction, so commitLocal has no scope and the telling is not held.
+      await service.createIn(tx as never, createDto(), user);
+
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [LESSON_ID] });
+    });
+
     it('names a lesson once when a transaction writes it twice', async () => {
       arrangeCreate();
       const user = testUser();
