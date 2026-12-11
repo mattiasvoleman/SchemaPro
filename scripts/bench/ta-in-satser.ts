@@ -282,7 +282,9 @@ async function main(): Promise<void> {
     const last = mine[mine.length - 1]!;
     const slope = (last.statements - first.statements) / (last.writes - first.writes);
     const fixed = first.statements - slope * first.writes;
-    const localPerWrite = (last.ms - first.ms) / (last.writes - first.writes);
+    // With TA_IN_LATENCY_MS the ms of a run already hold the wait before each statement (statements × the wait): it is taken out here, or the 17 and 20 ms columns count it twice.
+    const waited = Number(process.env['TA_IN_LATENCY_MS'] ?? 0);
+    const localPerWrite = (last.ms - last.statements * waited - (first.ms - first.statements * waited)) / (last.writes - first.writes);
     const at = (writes: number, ms: number): number => (writes * localPerWrite + (fixed + slope * writes) * ms) / 1000;
     const fits = Math.floor((120_000 / 1000 - fixed * 0.02) / (localPerWrite / 1000 + slope * 0.02));
     console.log(
