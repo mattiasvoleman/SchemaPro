@@ -343,17 +343,20 @@ async function main(): Promise<void> {
 
     await check('(fp-h) every lesson of the classes taken out and put back, a class at a time: the whole school is over what a proposal holds and is refused before anything is laid, and every brick is accounted for', async () => {
       const gone = await takeOut(100_000, 3);
-      const before = await counts();
-      // The whole school is as many bricks as it has lessons, which is more than a Ta in is given the time for when the database is 20 ms away (FILL_MAX_BRICKS): refused, with the figures flat.
-      const over = await fill.propose({ academicYearId: year, scope: 'SCHOOL' }, admin).then(
+      // A school of three letters (nine classes) with every lesson out is more bricks than a Ta in is given the time for when the database is 20 ms away (FILL_MAX_BRICKS): refused, with the figures flat.
+      const big = await seedHogstadium(owner, { slug: EXTRA_SLUGS[12]!, letters: 'ABC', pupils: 8 });
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [big.year]);
+      const standing = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [big.year]))[0]!.n);
+      const before = await standing();
+      const over = await fill.propose({ academicYearId: big.year, scope: 'SCHOOL' }, { authId: big.adminAuth, role: Role.SCHOOL_ADMIN, userId: big.admin, schoolId: big.school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false }).then(
         () => null,
         (error: unknown) => (error instanceof HttpException ? { status: error.getStatus(), body: error.getResponse() as { code?: string; params?: { asked?: number; max?: number } } } : Promise.reject(error)),
       );
       assert.ok(over !== null, 'the whole school was not refused');
       assert.deepEqual([over.status, over.body.code, over.body.params?.max], [400, 'BOARD_FILL_TOO_MANY', FILL_MAX_BRICKS]);
-      // The bricks it counts are those the tray can lay: the lessons taken out and what stood in the tray before (a brick or two of the school's own), more than a proposal holds.
+      // The bricks it counts are those the tray can lay, more than a proposal holds.
       assert.ok((over.body.params?.asked ?? 0) > FILL_MAX_BRICKS, `asked ${over.body.params?.asked}`);
-      assert.deepEqual(await counts(), before, 'nothing was written');
+      assert.equal(await standing(), before, 'nothing was written');
       let laid = 0;
       for (const entry of seeded.classes) {
         const started = Date.now();

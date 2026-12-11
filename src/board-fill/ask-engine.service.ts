@@ -15,7 +15,7 @@ import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { blockersOf, readAnswer, type AnswerLesson, type AskOutcome } from './ask-engine';
 import { pinPlanOf, type AskedBrick, type HeldLesson } from './ask-pins';
 import { BoardFillService, keyOf, stale, viewOf, type FillBrickView, type FillLeftView, type FillLeftViewReason, type FillPlacedView } from './board-fill.service';
-import { FILL_MAX_BRICKS, type AskEngineDto } from './dto/fill.dto';
+import type { AskEngineDto } from './dto/fill.dto';
 
 /*
  * FRÅGA MOTORN (E7b): the whole selection, laid by the engine with the rest of the week held where it stands.
@@ -30,10 +30,10 @@ import { FILL_MAX_BRICKS, type AskEngineDto } from './dto/fill.dto';
  */
 
 /**
- * The most bricks a question is about, those it holds (`hold`) included: what Ta in takes in (FILL_MAX_BRICKS), since what the engine lays and what is held are taken in together by Ta in, as the fill's
- * own proposal is. A question that laid more would end in a 400 from Ta in's DTO. Over it the page sends the school to Generera with "Håll resten".
+ * The most bricks a question is about, those it holds (`hold`) included. Never more than Ta in takes in (FILL_MAX_BRICKS), since what the engine lays and what is held are taken in together; a number
+ * of its own, since the engine's twenty seconds and the judge's processor time are measured for no more than this. Over it the page sends the school to Generera with "Håll resten".
  */
-export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;
+export const FILL_ASK_MAX_BRICKS = 80;
 /**
  * The time the judge's transaction is given, which is what Ta in's transaction is given in kind (applyTimeoutMs): the judge asks the same hand-edit judge about each brick the engine laid. It was
  * some nine statements for each brick and about fifty besides (scripts/test/probe-fraga-motorn.ts, (fm-i), counted at pg): at the 20 ms a statement takes to the production database and back

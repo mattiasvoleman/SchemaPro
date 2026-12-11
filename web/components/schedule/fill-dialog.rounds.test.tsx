@@ -68,7 +68,7 @@ const proposalOf = (request: FillRequest): FillProposal => ({
   truncated: false,
 });
 
-/** What the tray holds: 60 of year 8's and 40 of year 7's, which is more than the 80 a proposal holds. */
+/** What the tray holds: 120 of year 8's and 80 of year 7's, which is more than the 160 a proposal holds. */
 let tray: TrayBrick[];
 const onClose = vi.fn();
 const onApplied = vi.fn();
@@ -92,7 +92,7 @@ const asked = (n: number) => propose.mock.calls[n]![0] as FillRequest;
 const groupsAsked = (n: number) => [...new Set(asked(n).bricks!.map((ref) => ref.postId.slice(5)))];
 
 beforeEach(() => {
-  tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
+  tray = [...bricksOf("7a", 80), ...bricksOf("8a", 120)];
   versions = 0;
   fetchTray.mockReset().mockImplementation(async () => trayOf(tray));
   propose.mockReset().mockImplementation(async (request: FillRequest) => proposalOf(request));
@@ -126,27 +126,27 @@ describe("the whole school in rounds", () => {
   it("says the plan, asks the highest year's bricks first, takes each round in with a version of its own, and stays open for the next", async () => {
     view();
     await school();
-    expect(screen.getByRole("status").textContent).toBe("100 brickor går i 2 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.");
-    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 60 brickor")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("200 brickor går i 2 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.");
+    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 120 brickor")).toBeTruthy();
 
     await fillRound("Föreslå omgång 1 av 2");
     expect(asked(0)).toMatchObject({ academicYearId: "y1", scope: "BRICKS" });
     expect(groupsAsked(0)).toEqual(["8a"]);
-    expect(asked(0).bricks).toHaveLength(60);
+    expect(asked(0).bricks).toHaveLength(120);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
     expect(apply.mock.calls[0]![1]).toBe("Före påfyllning: årskurs 8");
 
-    expect(await screen.findByText("Omgång 1: lade 60 av 60.")).toBeTruthy();
+    expect(await screen.findByText("Omgång 1: lade 120 av 120.")).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     expect(onApplied).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Omgång 2 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+    expect(screen.getByText("Omgång 2 av 2: årskurs 7, 80 brickor")).toBeTruthy();
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Föreslå omgång 2 av 2" })).toBeEnabled());
     await fillRound("Föreslå omgång 2 av 2");
     expect(groupsAsked(1)).toEqual(["7a"]);
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
     expect(apply.mock.calls[1]![1]).toBe("Före påfyllning: årskurs 7");
-    expect(await screen.findByText("Alla omgångar är gjorda: 100 lektioner lades. Ingen bricka ligger kvar att lägga.")).toBeTruthy();
+    expect(await screen.findByText("Alla omgångar är gjorda: 200 lektioner lades. Ingen bricka ligger kvar att lägga.")).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -154,26 +154,26 @@ describe("the whole school in rounds", () => {
     view();
     await school();
     await fillRound("Föreslå omgång 1 av 2");
-    await screen.findByText("Omgång 1: lade 60 av 60.");
-    tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
+    await screen.findByText("Omgång 1: lade 120 av 120.");
+    tray = [...bricksOf("7a", 80), ...bricksOf("8a", 120)];
     pressed("Ångra omgång 1");
     await waitFor(() => expect(undo).toHaveBeenCalledWith("v1", undefined));
-    await waitFor(() => expect(screen.queryByText("Omgång 1: lade 60 av 60.")).toBeNull());
-    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 60 brickor")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Omgång 1: lade 120 av 120.")).toBeNull());
+    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 120 brickor")).toBeTruthy();
   });
 
   it("takes back a round from the Ta in's toast too, and keeps the round when the restore is refused, to be asked again", async () => {
     view();
     await school();
     await fillRound("Föreslå omgång 1 av 2");
-    await screen.findByText("Omgång 1: lade 60 av 60.");
+    await screen.findByText("Omgång 1: lade 120 av 120.");
     undo.mockRejectedValueOnce(new ApiError(409, "Schemat skrivs om.", "SCHEDULE_BUSY"));
     pressed("Ångra omgång 1");
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(screen.getByText("Omgång 1: lade 60 av 60.")).toBeTruthy();
+    expect(screen.getByText("Omgång 1: lade 120 av 120.")).toBeTruthy();
     const action = (toast.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action;
     action.onClick();
-    await waitFor(() => expect(screen.queryByText("Omgång 1: lade 60 av 60.")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Omgång 1: lade 120 av 120.")).toBeNull());
     expect(undo).toHaveBeenCalledTimes(2);
   });
 
@@ -185,10 +185,10 @@ describe("the whole school in rounds", () => {
     pressed("Hoppa över omgången");
     expect(apply).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Ta in i schemat" })).toBeNull();
-    expect(screen.getByText("Omgång 2 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+    expect(screen.getByText("Omgång 2 av 2: årskurs 7, 80 brickor")).toBeTruthy();
     await fillRound("Föreslå omgång 2 av 2");
     await waitFor(() => expect(screen.getByRole("button", { name: "Föreslå det som blev över" })).toBeEnabled());
-    expect(screen.getByText("Alla omgångar är gjorda: 40 lektioner lades. 60 brickor ligger kvar.")).toBeTruthy();
+    expect(screen.getByText("Alla omgångar är gjorda: 80 lektioner lades. 120 brickor ligger kvar.")).toBeTruthy();
     pressed("Föreslå det som blev över");
     await waitFor(() => expect(propose).toHaveBeenCalledTimes(3));
     expect(groupsAsked(2)).toEqual(["8a"]);
@@ -196,20 +196,20 @@ describe("the whole school in rounds", () => {
     pressed("Ta in i schemat");
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
     expect(apply.mock.calls[1]![1]).toBe("Före påfyllning: hela skolan");
-    expect(await screen.findByText("Det som blev över: lade 60 av 60.")).toBeTruthy();
+    expect(await screen.findByText("Det som blev över: lade 120 av 120.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
 
   it("keeps the rounds of the school while another scope is looked at, and a year over the cap goes in rounds of its own", async () => {
-    tray = [...bricksOf("7a", 90), ...bricksOf("8a", 5)];
+    tray = [...bricksOf("7a", 170), ...bricksOf("8a", 5)];
     view();
     await school();
     expect(screen.getByText("Omgång 1 av 3: årskurs 8, 5 brickor")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "En årskurs" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: "7" } });
-    expect(screen.getByRole("status").textContent).toContain("90 brickor går i 2 omgångar");
+    expect(screen.getByRole("status").textContent).toContain("170 brickor går i 2 omgångar");
     await fillRound("Föreslå omgång 1 av 2");
-    expect(asked(0).bricks).toHaveLength(80);
+    expect(asked(0).bricks).toHaveLength(160);
     await waitFor(() => expect(apply.mock.calls[0]![1]).toBe("Före påfyllning: årskurs 7"));
   });
 
@@ -227,7 +227,7 @@ describe("the whole school in rounds", () => {
 describe("what no fill lays", () => {
   it("lists the posts with no teacher, by post with their count and a link to the post, and counts a block's bricks beside the rounds", async () => {
     tray = [
-      ...bricksOf("7a", 90),
+      ...bricksOf("7a", 170),
       ...bricksOf("8a", 3, { cannotPlace: "NO_TEACHER", teacherId: null }),
       brick("8a", 4, { cannotPlace: "BLOCK", blockId: "b1" }),
     ];

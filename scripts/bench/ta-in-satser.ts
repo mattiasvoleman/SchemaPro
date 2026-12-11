@@ -28,6 +28,8 @@ import { seedHogstadium } from '../fixtures/hogstadium-week';
 const SLUG = 'bench-ta-in';
 const SIZES = (process.env['TA_IN_SIZES'] ?? '12,40').split(',').map(Number);
 const MOVES_MAX = Number(process.env['TA_IN_MOVES'] ?? 30);
+// TA_IN_CHANGEOVER=5: the school's ramtid keeps that many minutes between two lessons (E12): the corridor is read and every landing held to it.
+const CHANGEOVER = Number(process.env['TA_IN_CHANGEOVER'] ?? 0);
 const KINDS = (process.env['TA_IN_KINDS'] ?? 'UTANFÖR,INNE,FLYTTAR,INNE+FLYTT,TILLBAKA').split(',');
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
@@ -130,6 +132,7 @@ async function main(): Promise<void> {
       for (const kind of KINDS) {
         for (const size of SIZES) {
           const seeded = await seedHogstadium(owner, { slug: SLUG, letters: 'ABCDEF', pupils: 10 });
+          if (CHANGEOVER > 0) await owner.query(`UPDATE "FrameTimes" SET "changeoverMinutes" = $2 WHERE "schoolId" = $1`, [seeded.school, CHANGEOVER]);
           const admin = { authId: seeded.adminAuth, role: Role.SCHOOL_ADMIN, userId: seeded.admin, schoolId: seeded.school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false } as AuthenticatedUser;
           // What Ta in sent for these items, counted and timed (the proposal's own time beside it).
           const report = async (proposal: { basis: string; asked: number; placed: unknown[]; truncated: boolean }, items: Array<Record<string, unknown>>, proposalMs: number): Promise<void> => {
@@ -225,22 +228,22 @@ async function main(): Promise<void> {
                       const busy = await owner.query<{ n: string }>(
                         `SELECT count(*)::text AS n FROM "MasterLessons" l WHERE l."academicYearId" = $1 AND NOT l."isParked" AND l."dayOfWeek" = $2 AND l."startTime" < $4::time AND l."endTime" > $3::time
                            AND (l."studentGroupId" = $5 OR ($6::uuid IS NOT NULL AND (l."teacherId" = $6 OR l."coTeacherId" = $6)) OR ($7::uuid IS NOT NULL AND l."roomId" = $7))`,
-                        [seeded.year, day, clock(start), clock(start + length), candidate.classId, candidate.teacherId, candidate.roomId],
+                        [seeded.year, day, clock(start - CHANGEOVER), clock(start + length + CHANGEOVER), candidate.classId, candidate.teacherId, candidate.roomId],
                       );
                       const placedHere = proposal.placed.some(
                         (other) =>
                           other.dayOfWeek === day &&
-                          other.startMinutes < start + length &&
-                          start < other.endMinutes &&
+                          other.startMinutes < start + length + CHANGEOVER &&
+                          start < other.endMinutes + CHANGEOVER &&
                           (other.studentGroupId === candidate.classId || (candidate.teacherId !== null && other.teacherId === candidate.teacherId) || (candidate.roomId !== null && other.roomId === candidate.roomId)),
                       );
                       // A start two moved lessons would both take is no start (the lessons moved so far are in the room's and the teacher's way too).
-                      const movedHere = moved.some((other) => other.day === day && other.start < start + length && start < other.end && (other.classId === candidate.classId || (candidate.teacherId !== null && other.teacherId === candidate.teacherId) || (candidate.roomId !== null && other.roomId === candidate.roomId)));
+                      const movedHere = moved.some((other) => other.day === day && other.start < start + length + CHANGEOVER && start < other.end + CHANGEOVER && (other.classId === candidate.classId || (candidate.teacherId !== null && other.teacherId === candidate.teacherId) || (candidate.roomId !== null && other.roomId === candidate.roomId)));
                       if (movedHere) continue;
                       if (Number(busy.rows[0]!.n) !== 0 || placedHere) continue;
                       // The rule of a hand edit as well (the pupils of the teaching groups too): a move that clashes with a lesson the SQL above cannot see is no free start.
                       const clashes = await prisma.withRls(admin, async (tx) =>
-                        masters.findConflicts(tx, await rostersOfYear(tx, admin, seeded.year), { id: candidate.id, academicYearId: seeded.year, studentGroupId: candidate.classId, subjectId: candidate.subjectId }, { dayOfWeek: day, startMinutes: start, endMinutes: start + length, teacherId: candidate.teacherId, roomId: candidate.roomId }),
+                        masters.findConflicts(tx, await rostersOfYear(tx, admin, seeded.year), { id: candidate.id, academicYearId: seeded.year, studentGroupId: candidate.classId, subjectId: candidate.subjectId }, { dayOfWeek: day, startMinutes: start - CHANGEOVER, endMinutes: start + length + CHANGEOVER, teacherId: candidate.teacherId, roomId: candidate.roomId }),
                       );
                       if (clashes.length === 0) found = { day, start };
                     }
