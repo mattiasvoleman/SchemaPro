@@ -278,6 +278,21 @@ describe('AskEngineService', () => {
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
     });
 
+    it('refuses more bricks NAMED than a question holds before anything is read or held (g697 L-6), with the same two figures, and takes exactly as many', async () => {
+      const refs = (count: number) => Array.from({ length: count }, (_, index) => ({ postId: POST, teacherId: '44444444-4444-4444-8444-444444444444', minutes: 60, nth: index + 1 }));
+      const asked = { academicYearId: YEAR, scope: 'BRICKS' as const };
+      await expect(service.ask({ ...asked, bricks: refs(FILL_ASK_MAX_BRICKS + 1) }, asAdmin)).rejects.toMatchObject({
+        status: 400,
+        response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } },
+      });
+      expect(tx['optimizationJob']!['findFirst']).not.toHaveBeenCalled();
+      expect(fill.bricksAsked).not.toHaveBeenCalled();
+      // The most it holds goes on to be read, as before.
+      fill.bricksAsked.mockReturnValue([]);
+      await service.ask({ ...asked, bricks: refs(FILL_ASK_MAX_BRICKS) }, asAdmin).catch(() => undefined);
+      expect(fill.bricksAsked).toHaveBeenCalled();
+    });
+
     it('refuses a question while Generera runs, and says so', async () => {
       tx['optimizationJob']!['findFirst']!.mockResolvedValue({ id: 'job' });
       await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_ASK_BUSY, params: { reason: 'GENERATE' } } });

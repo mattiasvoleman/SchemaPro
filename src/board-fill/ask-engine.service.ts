@@ -125,6 +125,11 @@ interface StandingRow {
   endDate: Date | null;
 }
 
+/** A question about more bricks than it holds: the same refusal whether the page named them or the scope held them (BOARD_FILL_ASK_TOO_MANY). */
+function tooMany(asked: number): HttpException {
+  return problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${asked} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked, max: FILL_ASK_MAX_BRICKS });
+}
+
 @Injectable()
 export class AskEngineService {
   private readonly logger = new Logger(AskEngineService.name);
@@ -140,6 +145,8 @@ export class AskEngineService {
 
   async ask(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
     const schoolId = requireSchoolId(user);
+    // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6).
+    if ((dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
     this.asking.set(schoolId, Date.now());
     try {
@@ -165,9 +172,7 @@ export class AskEngineService {
       const holdKeys = new Set((dto.hold ?? []).map((entry) => entry.key));
       if (holdKeys.size !== (dto.hold ?? []).length || [...holdKeys].some((key) => !bricks.some((brick) => keyOf(brick) === key))) throw stale();
       // The held bricks count too: Ta in takes in what the engine laid and what was held together (the same count as propose's).
-      if (bricks.length > FILL_ASK_MAX_BRICKS) {
-        throw problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${bricks.length} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked: bricks.length, max: FILL_ASK_MAX_BRICKS });
-      }
+      if (bricks.length > FILL_ASK_MAX_BRICKS) throw tooMany(bricks.length);
       const basis = await this.fill.basisOf(tx, dto.academicYearId, trayOfYear);
       // The places a brick is held at are the places of the proposal that laid it, in the grundschema it was made on: another grundschema is another picture than the page read.
       if (dto.basis !== undefined && holdKeys.size > 0 && dto.basis !== basis) throw stale();
