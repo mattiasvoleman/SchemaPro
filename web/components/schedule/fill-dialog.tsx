@@ -376,7 +376,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       setVersionName(versionNameOf(base));
       setAskedToMove(null);
       // What the engine laid is a proposal like the fill's, together with what the question held; what it proved or could not decide leaves the fill's proposal as it was.
-      if (given.outcome === "LAID") show(proposalOfAnswer(given, held));
+      if (given.outcome === "LAID") {
+        show(proposalOfAnswer(given, held));
+        // What it laid is for this selection, which a Ta in books as a round only while it is the selection of the round at hand (g689 F6).
+        setProposedFor(selectionOf(base));
+      }
     } catch (failure) {
       if (controller.signal.aborted) return;
       const found = askFailureOf(failure);
@@ -531,6 +535,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const take = async () => {
     if (!proposal || phase !== "idle") return;
+    // A proposal is a round of the run only while it was made for the round at hand: one made for a class, and left standing when the reader chose the school, is taken in as the
+    // single proposal it was, and is no round 1 (g689 F6).
+    const request_ = request();
+    const ofThisRound = request_ !== null && proposedFor === selectionOf(request_);
     setPhase("taking");
     onTaking?.(true);
     setError(null);
@@ -550,7 +558,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       onApplied?.();
       // A run goes on to its next round, so the dialog stays; a single proposal is done.
       // Started here too: what Fråga motorn laid can be taken in before any round was proposed.
-      if (inRounds) {
+      if (inRounds && ofThisRound) {
         setRun((current) => {
           const base = current?.key === runKey ? current : { key: runKey, rounds, planned: rounds.length, passAt: 0, at: 0, passed: 0, taken: [] };
           return { ...base, ...onward(base, Math.max(0, entry.asked - entry.laid)), taken: [...base.taken, entry] };

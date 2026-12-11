@@ -316,6 +316,25 @@ describe("the rounds' bookkeeping", () => {
     await screen.findByText(/^Omgång 1: lade 60 av 60/);
   });
 
+  it("a proposal made for one class and left standing when the school is chosen is taken in as the single proposal it was, and is no round 1 of the school's run (g689 F6)", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
+    view();
+    await screen.findByRole("radio", { name: "En klass" });
+    fireEvent.click(screen.getByRole("radio", { name: "En klass" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: "7a" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Föreslå" })).toBeEnabled());
+    pressed("Föreslå");
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    // The reader looks at the school, whose rounds are two, while the class's proposal stands.
+    fireEvent.click(screen.getByRole("radio", { name: /^Hela skolan/ }));
+    expect(screen.getByText(/^Omgång 1 av 2/)).toBeTruthy();
+    pressed("Ta in i schemat");
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    // Taken in, and done: the dialog closes as it does for any single proposal, and no round was taken for the school.
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.queryByText(/^Omgång 1: lade/)).toBeNull();
+  });
+
   it("the focus goes to the line that names the next round when a round is taken in, since the button that was pressed is gone", async () => {
     tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
     view();
