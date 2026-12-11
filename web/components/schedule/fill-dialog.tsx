@@ -209,14 +209,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const roundBricks = round !== null ? bricksOfRound(round, scopeBricks, FILL_MAX_BRICKS, passed) : [];
   /** When the rounds are done and something is left: it can be asked again, with whatever is chosen now. */
   const leftOverNext = running !== null && round === null && scopeBricks.length > 0;
-  const scopeLeft =
-    scope === "BRICKS"
-      ? bricks.length
-      : scope === "CLASS"
-      ? layableAmong(tray?.bricks ?? [], (brick) => brick.studentGroupId === chosenClass).length
-      : inRounds
-        ? roundBricks.length
-        : scopeBricks.length;
+  /** The bricks the scope holds that the fill lays, or null for the marked ones (which are counted as they stand). */
+  const scopeList: readonly TrayBrick[] | null =
+    scope === "BRICKS" ? null : scope === "CLASS" ? layableAmong(tray?.bricks ?? [], (brick) => brick.studentGroupId === chosenClass) : inRounds ? roundBricks : scopeBricks;
+  const scopeLeft = scopeList === null ? bricks.length : scopeList.length;
+  /** What the engine is asked about: a block's card is no brick of its question (the gateway's ask counts the bricks no block holds), so the cards are not counted against its 80 (E7c). */
+  const askLeft = scopeList === null ? bricks.length : scopeList.filter((brick) => brick.card === undefined).length;
   /** The bricks of the scope that no fill lays, said beside it: a post with no teacher, listed by post with the way to it, and a parallel block's. */
   const ofScope = (brick: TrayBrick): boolean => scope === "SCHOOL" || (scope === "GRADE" && inGrade(brick)) || (scope === "CLASS" && brick.studentGroupId === chosenClass);
   const reached = new Set(scope === "BRICKS" ? [] : layableAmong(tray?.bricks ?? [], ofScope));
@@ -734,13 +732,13 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             </div>
             <div className="grid gap-1">
               <div>
-                <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || scopeLeft > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
+                <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || askLeft > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
                   {phase === "engine" ? <Loader2 className="animate-spin" /> : null}
                   {phase === "engine" ? t("askingEngine") : t("ask")}
                 </Button>
               </div>
               <p id="fill-ask-hint" className="text-xs text-muted-foreground">
-                {scopeLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: scopeLeft, max: ASK_MAX_BRICKS }) : scopeLeft > ASK_WARN_BRICKS ? t("askSlow", { count: scopeLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
+                {askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
               </p>
             </div>
           </fieldset>
@@ -960,7 +958,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             </Button>
           ) : null}
           {(proposal !== null && leftOverCount > 0 && proposal.answeredBy === "FILL" && !proposal.placed.some((entry) => entry.blockId !== undefined) && proposedFor === (request() === null ? null : selectionOf(request()!))) || shown?.outcome === "UNDECIDED" ? (
-            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => void askTheEngine(true)} disabled={phase !== "idle" || request() === null || scopeLeft > ASK_MAX_BRICKS} title={t("askLeftOverHint")} data-writes="SCHEMALAGGNING DRIFT">
+            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => void askTheEngine(true)} disabled={phase !== "idle" || request() === null || askLeft > ASK_MAX_BRICKS} title={t("askLeftOverHint")} data-writes="SCHEMALAGGNING DRIFT">
               {t("askLeftOver")}
             </Button>
           ) : null}

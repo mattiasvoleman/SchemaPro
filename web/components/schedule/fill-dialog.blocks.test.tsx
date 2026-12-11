@@ -114,4 +114,22 @@ describe("parallel blocks in the dialog (E7c)", () => {
     await screen.findByRole("button", { name: "Ta in i schemat" });
     expect(screen.getByRole("button", { name: "Fråga om bara det som blev över" })).toBeTruthy();
   });
+
+  it("counts what the engine is asked about and not the cards: 60 single bricks and 40 card bricks are 60 against its 80, and the question is open", async () => {
+    tray = [
+      ...Array.from({ length: 60 }, (_, at) => brick("7a", at + 1)),
+      ...Array.from({ length: 20 }, (_, at) => [brick("sp", at + 1, { blockId: "x", cannotPlace: "BLOCK", card: at }), brick("ty", at + 1, { blockId: "x", cannotPlace: "BLOCK", card: at })]).flat(),
+    ];
+    view();
+    fireEvent.click(await screen.findByRole("radio", { name: /^Hela skolan/ }));
+    expect((screen.getByRole("button", { name: /^Fråga motorn/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/en fråga till motorn rymmer högst 80/)).toBeNull();
+  });
+
+  it("still closes the question when the bricks the engine is asked about are over its 80, cards or not", async () => {
+    tray = [...Array.from({ length: 81 }, (_, at) => brick("7a", at + 1)), ...card()];
+    view();
+    fireEvent.click(await screen.findByRole("radio", { name: /^Hela skolan/ }));
+    expect((screen.getByRole("button", { name: /^Fråga motorn/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
