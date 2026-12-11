@@ -74,8 +74,8 @@ export interface AskEngineAnswer {
   academicYearId: string;
   answeredBy: 'ENGINE';
   outcome: AskOutcome;
-  /** What the engine said, as it said it. */
-  status: AiEngineScheduleResponse['status'];
+  /** What the engine said, as it said it; NOT_ASKED when nothing was put to it (nothing the fill cannot lay was asked, or every brick was a block's or had no teacher). */
+  status: AiEngineScheduleResponse['status'] | 'NOT_ASKED';
   /** The grundschema the question was asked of; Ta in gives it back, as for the fill's proposal. */
   basis: string;
   /** How many bricks were asked about. */
@@ -188,13 +188,13 @@ export class AskEngineService {
       this.refuseWhatLeavesNoLunch(data, held.kept);
       return { ready: true as const, basis, asked: asked.length, left, bricks, standing, holding, ...held };
     });
-    if (!read.ready) return this.answer(dto.academicYearId, read.basis, read.asked, 'LAID', 'OPTIMAL', [], read.left, [], [], [], [], 0, began, 0);
+    if (!read.ready) return this.answer(dto.academicYearId, read.basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], [], [], [], 0, began, 0);
     const { prepared, bricks, standing, basis, holding, heldAll, askedBricks, plan, kept } = read;
     const fixed = { count: kept.size, by: read.keptBy };
 
     const byKey = new Map(bricks.map((brick) => [keyOf(brick), brick]));
     const notAsked = plan.unplaceable.map((entry) => ({ brick: viewOf(byKey.get(entry.brick.key)!), reason: entry.reason }));
-    if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'OPTIMAL', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
+    if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
 
     // 3. The engine, with no transaction open.
     const payload = this.payloadOf(prepared, plan.requirements);
@@ -203,6 +203,9 @@ export class AskEngineService {
     const engineMs = Date.now() - engineBegan;
     this.logger.log(`Fråga motorn [requestId=${requestId}, asked=${plan.asked}, held=${plan.held}, status=${response.status}, engineMs=${engineMs}]`);
 
+    // "Could not decide" and "proved impossible" are about the week the question was asked of, as a laid answer is: the engine was given up to 45 s, and what it says of a week that has
+    // moved since says nothing of the week there is (g570 L-2). A laid answer is held to the same below, by the judge's transaction.
+    if (response.status === 'TIMEOUT' || response.status === 'INFEASIBLE') await this.assertUnchanged(user, dto.academicYearId, basis);
     if (response.status === 'TIMEOUT') return this.answer(dto.academicYearId, basis, read.asked, 'UNDECIDED', 'TIMEOUT', [], read.left, [], notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
     if (response.status === 'INFEASIBLE') {
       const lines = response.conflicts?.conflicts ?? [];
@@ -225,7 +228,10 @@ export class AskEngineService {
     const answerLessons: AnswerLesson[] = response.lessons.map((lesson) => ({ requirementId: lesson.requirementId, dayOfWeek: lesson.dayOfWeek, startTime: lesson.startTime, endTime: lesson.endTime, roomId: lesson.roomId ? (realRoom.get(lesson.roomId) ?? null) : null }));
     const read2 = readAnswer(plan, askedBricks, answerLessons);
     if (read2.faults.length > 0) {
-      this.logger.error(`Fråga motorn: the engine's answer does not hold [requestId=${requestId}, faults=${read2.faults.slice(0, 5).join(' ')}]`);
+      // The kinds and their numbers, not the bricks' keys: a key is a post's and a teacher's id (g570 L-10).
+      const kinds = new Map<string, number>();
+      for (const fault of read2.faults) kinds.set(fault.split(':')[0]!, (kinds.get(fault.split(':')[0]!) ?? 0) + 1);
+      this.logger.error(`Fråga motorn: the engine's answer does not hold [requestId=${requestId}, faults=${[...kinds].map(([kind, count]) => `${kind}x${count}`).join(' ')}]`);
       throw problem(HttpStatus.BAD_GATEWAY, BOARD_FILL_ASK_ENGINE_FAULT, 'Motorns svar höll inte mot frågan, och ingenting föreslås av det.', { faults: read2.faults.length });
     }
 
@@ -247,6 +253,14 @@ export class AskEngineService {
     );
     const refused = judged.refused.map((entry) => ({ brick: viewOf(entry.brick), refusals: entry.refusals }));
     return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
+  }
+
+  /** The grundschema is the one the question was asked of (409 BOARD_FILL_STALE when it is not): read in a transaction of its own, with no lock. */
+  private async assertUnchanged(user: AuthenticatedUser, academicYearId: string, basis: string): Promise<void> {
+    await this.prisma.withRls(user, async (tx) => {
+      const trayNow = await this.tray.trayIn(tx, academicYearId, undefined);
+      if ((await this.fill.basisOf(tx, academicYearId, trayNow)) !== basis) throw stale();
+    });
   }
 
   /**
