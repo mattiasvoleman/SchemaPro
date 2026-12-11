@@ -3407,6 +3407,8 @@
     "failingTitle": "{count, plural, one {# förläggning håller inte längre} other {# förläggningar håller inte längre}}",
     "failingBody": "Generera körs inte förrän de håller igen. Flytta eller ta bort dem här i veckan.",
     "failingHidden": "{count, plural, one {Ytterligare # förläggning} other {Ytterligare # förläggningar}} döljs av filtren.",
+    "tooCloseTitle": "{count, plural, one {# förläggning står närmare än ramtidens marginal} other {# förläggningar står närmare än ramtidens marginal}}",
+    "tooCloseBody": "De är sparade och får stå. Generera vägrar veckan där en av de två saknar sal eller hör till ett block; annars läggs de som de står. Flytta dem här om marginalen ska hållas.",
     "filters": "Filter",
     "clearFilters": "Visa allt",
     "weekTitle": "Veckan",
@@ -3596,7 +3598,8 @@
       "TEACHER_STRETCH_TOO_LONG_HIDDEN": "Läraren går över sin gräns för undervisning i följd.",
       "CLASS_HAS_NO_LUNCH": "Klassen får ingen lunch på {day}: lektionerna{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
       "CLASS_HOURS_LEAVE_NO_LUNCH": "Klassen {className} får ingen lunch på {day}, hur veckan än läggs: {also, select, closed {klassens stängda timmar} declared {ramtiden} served {sittningarna} closed_declared {klassens stängda timmar och ramtiden} closed_served {klassens stängda timmar och sittningarna} declared_served {ramtiden och sittningarna} closed_declared_served {klassens stängda timmar, ramtiden och sittningarna} other {klassens egna timmar}} lämnar inte {minutes} min ledigt mellan {windowStart} och {windowEnd}.",
-      "NO_ROOM_FREE": "Ingen sal av typen {roomType} är ledig {day} {start}–{end}."
+      "NO_ROOM_FREE": "Ingen sal av typen {roomType} är ledig {day} {start}–{end}.",
+      "CHANGEOVER": "{resource, select, TEACHER {Läraren} ROOM {Salen} other {Klassen}} har mindre än {minutes} min till {otherKind, select, PLACEMENT {en annan förlagd lektion} other {en lektion som Generera behåller}}: {subjectName} med {className}, {day} {start}–{end}."
     }
   },
   "roomOptimization": {

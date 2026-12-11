@@ -417,6 +417,41 @@ describe("a card with a warning", () => {
   });
 });
 
+describe("the rows closer than the ramtid's marginal (CHANGEOVER)", () => {
+  const near = { code: "CHANGEOVER" as const, params: { resource: "TEACHER", minutes: 5, otherKind: "LESSON", className: "7B", subjectName: "Matematik", day: 2, start: "11:00", end: "12:00" }, refuses: false };
+
+  it("names them above the week, one line per row with its sentence, and counts only rows the week has", async () => {
+    withBoard({ warnings: [warn("row-ma", "post-ma", near), warn("br-1", "m-fr", { ...near, blockId: "b-sv" }), warn("br-1", "m-sp", { ...near, blockId: "b-sv" }), warn("an-old-row", "post-ma", near)] });
+    renderPage();
+    await ready();
+    const notice = document.getElementById("placement-too-close")!;
+    expect(within(notice).getByText("tooCloseTitle(2)")).toBeInTheDocument();
+    const lines = within(notice).getAllByTestId("too-close-row");
+    expect(lines).toHaveLength(2);
+    // One sentence for the block's lesson, though two of its posts stand too close.
+    expect(lines[1]!.textContent!.match(/warnings\.CHANGEOVER/g)).toHaveLength(1);
+    expect(within(notice).queryByText(/failingHidden/)).not.toBeInTheDocument();
+  });
+
+  it("still counts a row the filters hide, and says how many are hidden, with no line for them", async () => {
+    withBoard({ warnings: [warn("row-ma", "post-ma", near)] });
+    renderPage();
+    await ready();
+    await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7B" }));
+    const notice = document.getElementById("placement-too-close")!;
+    expect(within(notice).getByText("tooCloseTitle(1)")).toBeInTheDocument();
+    expect(within(notice).queryByTestId("too-close-row")).not.toBeInTheDocument();
+    expect(within(notice).getByText("failingHidden(1)")).toBeInTheDocument();
+  });
+
+  it("draws nothing for a week with none", async () => {
+    renderPage();
+    await ready();
+    expect(document.getElementById("placement-too-close")).toBeNull();
+  });
+});
+
 describe("a gateway from before the warnings", () => {
   it("draws the week as it did, with no mark, no line and no band, and nothing to say", async () => {
     const old = baseBoard() as Partial<PlacementBoard>;

@@ -588,6 +588,32 @@ describe('BlockPlacementsService', () => {
         });
       });
 
+      it('refuses a new lesson that stands closer than the ramtid\u2019s minutes, as CHANGEOVER, and writes nothing (F1)', async () => {
+        const { tx, masters, service } = setup();
+        masters.findConflicts.mockImplementation(async (_tx, _basis, lesson: { studentGroupId: string }, _candidate, options: { against: Array<{ id: string }> }) =>
+          lesson.studentGroupId === 'g-2' ? [{ kind: 'TEACHER', corridorMinutes: 5, message: 'x', masterLessonId: options.against[0]!.id }] : [],
+        );
+        await expect(service.replace(BLOCK, dto([input()]), user)).rejects.toMatchObject({
+          response: { code: 'BLOCK_PLACEMENT_REFUSED', params: { index: 0, requirementId: B, reason: 'CHANGEOVER', resource: 'TEACHER', minutes: 5 } },
+        });
+        expect(tx['teachingBlockPlacement']!['createMany']).not.toHaveBeenCalled();
+      });
+
+      it('names the first lesson of the list that is refused, a corridor one before a clash of a later lesson (F1)', async () => {
+        const { masters, service } = setup();
+        masters.findConflicts.mockImplementation(async (_tx, _basis, lesson: { studentGroupId: string }, candidate: { dayOfWeek: number }, options: { against: Array<{ id: string }> }) => {
+          if (lesson.studentGroupId !== 'g-2') return [];
+          const other = options.against[0]?.id;
+          return candidate.dayOfWeek === 2 ? [{ kind: 'TEACHER', corridorMinutes: 5, message: 'x', masterLessonId: other }] : [{ kind: 'TEACHER', message: 'x', masterLessonId: other }];
+        });
+        await expect(service.replace(BLOCK, dto([input({ dayOfWeek: 4 }), input({ dayOfWeek: 2 })]), user)).rejects.toMatchObject({
+          response: { code: 'BLOCK_PLACEMENT_REFUSED', params: { index: 0, requirementId: B, reason: 'TEACHER' } },
+        });
+        await expect(service.replace(BLOCK, dto([input({ dayOfWeek: 2 }), input({ dayOfWeek: 4 })]), user)).rejects.toMatchObject({
+          response: { code: 'BLOCK_PLACEMENT_REFUSED', params: { index: 0, requirementId: B, reason: 'CHANGEOVER' } },
+        });
+      });
+
       it('refuses a lesson outside the school day, with the lesson\'s place and no other figure', async () => {
         const { tx, service } = setup();
         await expect(service.replace(BLOCK, dto([input(), input({ dayOfWeek: 3, startTime: '07:00' })]), user)).rejects.toMatchObject({

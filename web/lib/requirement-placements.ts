@@ -98,7 +98,9 @@ export type PlacementWarningCode =
   | "CLASS_HAS_NO_LUNCH"
   /** About a class and a weekday with no row to sit on (`ClassWarning`): the class's own hours leave it nowhere to eat. */
   | "CLASS_HOURS_LEAVE_NO_LUNCH"
-  | "NO_ROOM_FREE";
+  | "NO_ROOM_FREE"
+  /** A saved row stands closer to another lesson than the ramtid's marginal (growing from the gateway's judge); refuses only where one of the two has no room. */
+  | "CHANGEOVER";
 
 /**
  * One warning on one row, the row named by its id in the SAME answer (a post's row, or a block's lesson): every save gives the rows new

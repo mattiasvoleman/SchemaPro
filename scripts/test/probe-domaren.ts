@@ -604,7 +604,7 @@ export function generateEdgeWorlds(): { worlds: World[]; drags: Drag[][] } {
 
 
   // 8. The ramtid writes minutes between two lessons (F1, `changeoverMinutes`): the teacher's and the class's, not the room's, which the engine pads not at all. Ten minutes, so that
-  // five apart is still too close. The förläggning's judge refuses no row for them (it says the rows that stand too close, E12b), so it is not held to a CHANGEOVER case.
+  // five apart is still too close. The förläggning's judge tells of the rows that stand too close (E12b) rather than refusing them, which is read here as the save's refusal.
   add(
     plain({
       frames: [{ grades: [7, 9], start: '08:00', end: '16:00', changeover: 10 }],
@@ -902,10 +902,12 @@ export async function domarenChecks(owner: Client, api: PrismaService, check: (l
               startDate: lesson.startDate ? new Date(`${lesson.startDate}T00:00:00.000Z`) : null,
               endDate: lesson.endDate ? new Date(`${lesson.endDate}T00:00:00.000Z`) : null,
             };
+            // The förläggning's judge refuses no row for the ramtid's minutes: it tells of it (`tooClose`), and the save that a drag is refuses it as CHANGEOVER.
+            let near = false;
             const [verdictOfRow] = await api.withRls(caller, (tx) =>
-              judgePlacements(tx, masters, { academicYearId: planted.year, schoolId: planted.school, gradeNumbering: 'NIOARIG', basis: CURRENT, rows: [row], beside: [] }),
+              judgePlacements(tx, masters, { academicYearId: planted.year, schoolId: planted.school, gradeNumbering: 'NIOARIG', basis: CURRENT, rows: [row], beside: [], tooClose: () => void (near = true) }),
             );
-            placement = { ok: verdictOfRow!.ok, ...(verdictOfRow!.reason ? { reason: verdictOfRow!.reason } : {}) };
+            placement = near && verdictOfRow!.ok ? { ok: false, reason: 'CHANGEOVER' } : { ok: verdictOfRow!.ok, ...(verdictOfRow!.reason ? { reason: verdictOfRow!.reason } : {}) };
           } finally {
             await owner.query(`UPDATE "MasterLessons" SET "isParked" = false WHERE id = $1`, [lessonId]);
           }
@@ -934,8 +936,8 @@ export async function domarenChecks(owner: Client, api: PrismaService, check: (l
 
           // The three agree. The förläggning is a post's row: a class, a subject, a teacher and no extra class and no pupil named on it, so for a
           // lesson that has either (the richer worlds) it is asked and not held to the others: it is milder by what its row has no word for.
-          // Nor a case the ramtid's minutes refuse: the förläggning's judge refuses no row for them.
-          const placementKnows = !lesson.extra?.length && !lesson.participants?.length && !verdict.reasons.includes('CHANGEOVER');
+          // A case the minutes AND another rule refuse is left out: the förläggning's judge tells of the minutes only for a row nothing else refuses.
+          const placementKnows = !lesson.extra?.length && !lesson.participants?.length && !(verdict.reasons.includes('CHANGEOVER') && verdict.reasons.length > 1);
           if (placementKnows) assert.equal(placement.ok, verdict.ok, `${label}: the förläggning's judge says ${placement.ok ? 'ok' : placement.reason}, the läsande frågan ${verdict.ok ? 'ok' : verdict.reasons.join(',')}`);
           // A swap moves a lesson only to where another lesson stands, so it has no question about the school day: for a Saturday or a Sunday
           // the hand edit and the förläggning say SCHOOL_DAY first, and the swap's judge is asked of the rest.
