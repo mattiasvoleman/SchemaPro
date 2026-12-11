@@ -65,12 +65,15 @@ const keyOf = (entry: TrayBrick): string => `${entry.postId}|${entry.teacherId ?
 
 describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production database)', () => {
   /**
-   * What a write costs where it costs most, measured (scripts/bench/ta-in-satser.ts for a lesson made and a move, the probe's (fp-w) for a lesson put back from the tray in a school that publishes
-   * in Direkt and has a sister school, which sends 57 statements a write, and 58 with the mail of the notice): the worst slope, the worst fixed part, and the computers' own time a write (0.06 to 0.1 s a
-   * lesson made, 0.16 s put back in Direkt with a sister school, 0.2 s a move in a school of 60 classes: 0.16 is what the dearest writes cost a write). The time of a Ta in at a round trip of `ms` is the sum.
+   * What a write costs where it costs most, measured since Väg A and E12 (scripts/bench/ta-in-satser.ts with TA_IN_CHANGEOVER=5): a lesson of the tray put back in a school that publishes in Direkt,
+   * 13 statements a write (14 with a sister school in the huvudman), some 200 fixed (250 here). That is the bench's school: with the lessons naming pupils (a teaching group's: +5 or 6 a write, the
+   * same for two pupils as for ten) and the lunch window over the whole day (+2 or 3) it is 22 a write (g697: 3 560 to 3 590 statements and 85 s for 160 at 20 ms, in a school published for the
+   * whole year), and 0.1 s of the computers' own time a write on a loaded machine. The time of a Ta in at a round trip of `ms` is the sum.
    */
-  const WORST = { statementsPerWrite: 58, fixedStatements: 59, ownSecondsPerWrite: 0.16 };
-  const secondsAt = (writes: number, roundTripMs: number): number => (WORST.fixedStatements + WORST.statementsPerWrite * writes) * (roundTripMs / 1000) + WORST.ownSecondsPerWrite * writes;
+  const WORST = { statementsPerWrite: 23, fixedStatements: 250, ownSecondsPerWrite: 0.1 };
+  /** What a write cost before Väg A, the figures the time given was raised for (g584): kept for the proof below that the numbers changed for a reason. */
+  const BEFORE_VAG_A = { statementsPerWrite: 58, fixedStatements: 59, ownSecondsPerWrite: 0.16 };
+  const secondsAt = (writes: number, roundTripMs: number, cost = WORST): number => (cost.fixedStatements + cost.statementsPerWrite * writes) * (roundTripMs / 1000) + cost.ownSecondsPerWrite * writes;
   const MOST_WRITES = FILL_MAX_WRITES;
 
   it('grows with the writes, from 15 s, 1.4 s each, and stops at a ceiling that lies well under the 300 s the edge lets a silent request live', () => {
@@ -91,23 +94,22 @@ describe('the time a Ta in is given (g517 L-4, and the 17 ms of the production d
       }
     }
     expect(tooSlow).toEqual([]);
-    // The most a Ta in can be (80 writes of the dearest kind) takes about 108 s at 20 ms: under the ceiling, with a tenth to spare.
-    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan((FILL_APPLY_CEILING_MS / 1000) * 0.92);
-    expect(secondsAt(MOST_WRITES, 20)).toBeGreaterThan((FILL_APPLY_CEILING_MS / 1000) * 0.85);
+    // The most a Ta in can be (160 writes of the dearest kind) takes about 95 s at 20 ms: under the ceiling, with a fifth to spare.
+    expect(secondsAt(MOST_WRITES, 20)).toBeLessThan((FILL_APPLY_CEILING_MS / 1000) * 0.85);
   });
 
-  it('was not enough before: a second a write, and 90 bricks with 30 moved, ran out from 28 writes of the dearest kind at 20 ms (the proof that the numbers above changed for a reason)', () => {
+  it('was not enough before Väg A: a second a write, and 90 bricks with 30 moved, ran out from 28 writes of the dearest kind at 20 ms (the proof that the time a write is given changed for a reason)', () => {
     const before = (writes: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + writes * 1_000));
-    const first = Array.from({ length: 120 }, (_, index) => index + 1).find((writes) => secondsAt(writes, 20) * 1000 > before(writes));
+    const first = Array.from({ length: 120 }, (_, index) => index + 1).find((writes) => secondsAt(writes, 20, BEFORE_VAG_A) * 1000 > before(writes));
     expect(first).toBeGreaterThan(24);
     expect(first).toBeLessThan(32);
     // And the bricks and the moves counted apart (what the two limits let in before they were counted together: 90 and 30) would be 120 writes, 160 s at 20 ms, where the ceiling is 2 minutes.
-    expect(secondsAt(90 + FILL_MAX_MOVED, 20)).toBeGreaterThan(FILL_APPLY_CEILING_MS / 1000);
+    expect(secondsAt(90 + FILL_MAX_MOVED, 20, BEFORE_VAG_A)).toBeGreaterThan(FILL_APPLY_CEILING_MS / 1000);
   });
 
-  it('the DTO, the proposal and Ta in hold the same number: the bricks and the lessons moved are 80 writes together', () => {
-    expect(FILL_MAX_BRICKS).toBe(80);
-    expect(FILL_MAX_WRITES).toBe(80);
+  it('the DTO, the proposal and Ta in hold the same number: the bricks and the lessons moved are 160 writes together', () => {
+    expect(FILL_MAX_BRICKS).toBe(160);
+    expect(FILL_MAX_WRITES).toBe(160);
     expect(FILL_MAX_WRITES).toBeLessThanOrEqual(FILL_MAX_BRICKS);
   });
 });
@@ -385,6 +387,8 @@ describe('BoardFillService', () => {
       const [, , laid, , given] = (fillByMoving as jest.Mock).mock.calls[0] as [unknown, unknown, unknown[], unknown, FillMoveOptions];
       expect(laid).toHaveLength(2);
       expect(given.maxMoved).toBe(4);
+      // The bricks and the lessons moved are one count, FILL_MAX_WRITES, in the move round as in Ta in (g697: with 80 written here the round stopped at half of what Ta in takes, and no test said so).
+      expect(given.maxWrites).toBe(FILL_MAX_WRITES);
       expect(given.deadline).toBeGreaterThanOrEqual(before + service.budgetMs);
       expect(given.deadline).toBeLessThanOrEqual(Date.now() + service.budgetMs);
       expect(proposal.moved).toEqual([movedRecord]);
@@ -728,7 +732,7 @@ describe('BoardFillService', () => {
       expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     });
 
-    it('gives the transaction the time of its writes, under the ceiling: the most a Ta in is let in with (80 writes) is given the ceiling and no more', async () => {
+    it('gives the transaction the time of its writes, under the ceiling: the most a Ta in is let in with (160 writes) is given the ceiling and no more', async () => {
       const refs = Array.from({ length: FILL_MAX_WRITES }, (_, index) => ({ key: `${POST_A}|${TEACHER}|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
       await expect(service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
       const calls = prisma.withRls.mock.calls as unknown as Array<[unknown, unknown, { timeoutMs: number }]>;
@@ -737,9 +741,9 @@ describe('BoardFillService', () => {
       expect((prisma.withRls.mock.calls as unknown as Array<[unknown, unknown, { timeoutMs: number }]>).at(-1)![2]).toEqual({ timeoutMs: applyTimeoutMs(2) });
     });
 
-    it('refuses before it begins a Ta in of more than 80 writes, bricks and moved lessons together: 400 BOARD_FILL_TOO_MANY with the two figures flat, and no transaction', async () => {
-      // 51 bricks and 30 moves are 81 writes, each of them inside its own limit (80 items, 3 moves to an item, 30 moves in all).
-      const refs = Array.from({ length: 51 }, (_, index) => ({
+    it('refuses before it begins a Ta in of more than 160 writes, bricks and moved lessons together: 400 BOARD_FILL_TOO_MANY with the two figures flat, and no transaction', async () => {
+      // 131 bricks and 30 moves are 161 writes, each of them inside its own limit (160 items, 3 moves to an item, 30 moves in all).
+      const refs = Array.from({ length: 131 }, (_, index) => ({
         key: `${POST_A}|${TEACHER}|60|${index + 1}`,
         dayOfWeek: 2,
         startTime: '09:00',
@@ -748,7 +752,7 @@ describe('BoardFillService', () => {
       const callsBefore = prisma.withRls.mock.calls.length;
       const refused = await service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs as never }, asAdmin).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(BadRequestException);
-      expect((refused as BadRequestException).getResponse()).toMatchObject({ code: 'BOARD_FILL_TOO_MANY', params: { asked: 81, max: FILL_MAX_WRITES } });
+      expect((refused as BadRequestException).getResponse()).toMatchObject({ code: 'BOARD_FILL_TOO_MANY', params: { asked: 161, max: FILL_MAX_WRITES } });
       expect(prisma.withRls.mock.calls.length).toBe(callsBefore);
     });
 
