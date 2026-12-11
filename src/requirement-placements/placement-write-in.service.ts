@@ -14,6 +14,7 @@ import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publi
 import { RealtimeService } from '../realtime/realtime.service';
 import { roomRefusalsOf } from './placement-room-refusal';
 import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-write-in';
+import { tooCloseVerdict } from './placement-judge';
 import { RequirementPlacementsService } from './requirement-placements.service';
 
 /** What Skriv in förläggningarna says: what it wrote (or would), what it replaced, and what it left and why. */
@@ -200,19 +201,23 @@ export class PlacementWriteInService {
   /** The year's rows judged now, and what writing them would do. */
   private async planOf(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string) {
     const judged = await this.placements.judgedYear(tx, user, academicYearId);
+    // Skriv in writes lessons onto the grid, so it holds the ramtid's minutes as a save does: a row that stands too close is not written, and is named with CHANGEOVER (a lesson it was written
+    // as before is left where it is, as for any row left out).
+    const near = new Map(judged.tooClose.map((found) => [found.index, tooCloseVerdict(found)] as const));
+    const verdicts = judged.verdicts.map((verdict) => near.get(verdict.index) ?? verdict);
     const existing = await tx.masterLesson.findMany({ where: { academicYearId, fromPlacement: true }, select: EXISTING_SELECT, orderBy: { id: 'asc' } });
     const posts = new Map<string, PlacedPost>(judged.posts.map((post) => [post.id, post]));
     // The rows the week holds and that name a room are asked whether the generator would put the lesson in it, as a lay is (BOARD_ROOM_NOT_ALLOWED).
     const holding = judged.rows.flatMap((row, index) => {
       const post = posts.get(row.requirementId);
-      return judged.verdicts[index]?.ok !== false && row.roomId !== null && post && judged.basis ? [{ id: row.id, roomId: row.roomId, studentGroupId: post.studentGroupId, subjectId: post.subjectId }] : [];
+      return verdicts[index]?.ok !== false && row.roomId !== null && post && judged.basis ? [{ id: row.id, roomId: row.roomId, studentGroupId: post.studentGroupId, subjectId: post.subjectId }] : [];
     });
     const roomRefusals = judged.basis ? await roomRefusalsOf(tx, { id: academicYearId, schoolId: requireSchoolId(user), gradeNumbering: judged.year.gradeNumbering }, judged.basis, holding) : new Map();
     const plan = planWriteIn({
       schoolId: requireSchoolId(user),
       academicYearId,
       rows: judged.rows,
-      verdicts: judged.verdicts,
+      verdicts,
       posts,
       blockRows: judged.ofBlocks.flatMap((entry) => entry.block.rows.map((row) => ({ id: row.id, blockId: entry.block.id }))),
       existing,

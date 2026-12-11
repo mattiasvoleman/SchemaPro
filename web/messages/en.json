@@ -3435,6 +3435,8 @@
     "failingTitle": "{count, plural, one {# placed lesson no longer holds} other {# placed lessons no longer hold}}",
     "failingBody": "Generate will not run until they hold again. Move or remove them here in the week.",
     "failingHidden": "{count, plural, one {Another # placed lesson is} other {Another # placed lessons are}} hidden by the filters.",
+    "tooCloseTitle": "{count, plural, one {# placed lesson is closer than the frame time's margin} other {# placed lessons are closer than the frame time's margin}}",
+    "tooCloseBody": "They are saved and may stand. Generera refuses the week where one of the two has no room or belongs to a block; otherwise it lays them as they are. Move them here if the margin should hold.",
     "filters": "Filters",
     "clearFilters": "Show all",
     "weekTitle": "The week",
@@ -3624,7 +3626,8 @@
       "TEACHER_STRETCH_TOO_LONG_HIDDEN": "The teacher goes over their limit for teaching in a row.",
       "CLASS_HAS_NO_LUNCH": "The class gets no lunch on {day}: the lessons{also, select, closed { and the class's closed hours} declared { and the frame time} served { and the sittings} closed_declared { and the class's closed hours and the frame time} closed_served { and the class's closed hours and the sittings} declared_served { and the frame time and the sittings} closed_declared_served { and the class's closed hours, the frame time and the sittings} other {}} leave no {minutes} min free between {windowStart} and {windowEnd}.",
       "CLASS_HOURS_LEAVE_NO_LUNCH": "The class {className} gets no lunch on {day}, however the week is laid: given {also, select, closed {the class's closed hours} declared {the frame time} served {the sittings} closed_declared {the class's closed hours and the frame time} closed_served {the class's closed hours and the sittings} declared_served {the frame time and the sittings} closed_declared_served {the class's closed hours, the frame time and the sittings} other {the class's own hours}}, no {minutes} min are free between {windowStart} and {windowEnd}.",
-      "NO_ROOM_FREE": "No room of type {roomType} is free on {day} {start}–{end}."
+      "NO_ROOM_FREE": "No room of type {roomType} is free on {day} {start}–{end}.",
+      "CHANGEOVER": "{resource, select, TEACHER {The teacher} ROOM {The room} other {The class}} has less than {minutes} min to {otherKind, select, PLACEMENT {another placed lesson} other {a lesson Generera keeps}}: {subjectName} with {className}, {day} {start}–{end}."
     }
   },
   "roomOptimization": {

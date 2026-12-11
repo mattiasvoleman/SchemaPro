@@ -38,14 +38,16 @@ import {
   clockText,
   judgedRowOf,
   judgePlacements,
+  tooCloseVerdict,
   type JudgedPlacement,
   type PlacementParams,
   type PlacementRefusalReason,
   type PlacementVerdict,
+  type TooClose,
 } from './placement-judge';
 import { placementRefusedConflict, placementsStaleConflict } from './placement-refusal';
 import { placementWarnings } from './placement-warning-reads';
-import type { ClassWarning, PlacementWarning, PlacementWarningView } from './placement-warnings';
+import { withTooClose, type ClassWarning, type PlacementWarning, type PlacementWarningView } from './placement-warnings';
 import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { boardBlockOf, type PlacementBoardWithBlocks } from './block-placement-board';
 import { besideRowsOfBlocks, judgedRowsOfBlock, loadBlocksOfYear, memberSlotsOfBlock } from './block-placement-judge';
@@ -331,8 +333,8 @@ export class RequirementPlacementsService {
         select: VIEW_SELECT,
         orderBy: [...VIEW_ORDER],
       });
-      const { verdicts, rows: judgedRows, beside } = await this.judged(tx, user, post, rows.map(slotOf));
-      const warnings = await this.warningsOf(tx, user, post, judgedRows, beside);
+      const { verdicts, rows: judgedRows, beside, tooClose } = await this.judged(tx, user, post, rows.map(slotOf));
+      const warnings = withTooClose(await this.warningsOf(tx, user, post, judgedRows, beside), tooClose);
       return {
         placements: rows.map(viewOf),
         verdicts,
@@ -362,7 +364,7 @@ export class RequirementPlacementsService {
    */
   async boardOfYear(academicYearId: string, user: AuthenticatedUser): Promise<PlacementBoardWithBlocks> {
     return this.prisma.withRls(user, async (tx) => {
-      const { year, basis, posts, rows, kept, mealRows, written, held, slotsOf, keyedOfPost, locksByPost, ofBlocks, judgedRows, verdicts } =
+      const { year, basis, posts, rows, kept, mealRows, written, held, slotsOf, keyedOfPost, locksByPost, ofBlocks, judgedRows, verdicts, tooClose } =
         await this.judgedYear(tx, user, academicYearId);
 
       const boardPosts = posts.map((post) =>
@@ -396,7 +398,7 @@ export class RequirementPlacementsService {
         },
       });
       const originOfJudged = ofBlocks.flatMap((entry) => entry.origins.map((origin) => ({ origin, block: entry.block })));
-      const warnings: PlacementWarningView[] = warned.flatMap((list, index) => {
+      const warnings: PlacementWarningView[] = withTooClose(warned, tooClose).flatMap((list, index) => {
         if (list.length === 0) return [];
         const post = index < rows.length ? rows[index]! : null;
         const block = post === null ? originOfJudged[index - rows.length]! : null;
@@ -498,11 +500,13 @@ export class RequirementPlacementsService {
     const judgedRows = [...rows.map((row) => judgedRowOf(postById.get(row.requirementId)!, slotOf(row), row.id)), ...ofBlocks.flatMap((entry) => entry.judged)];
     // The year's pupils as every judge of a row reads them (also what Skriv in förläggningarna asks the rows' rooms by); none to read for a year with no row.
     const basis = judgedRows.length === 0 ? null : await rostersOfYear(tx, user, academicYearId, { isActive: year.isActive, predecessorId: year.predecessorId });
-    // Every row of the year at once, as Generera's pre-flight judges them, against the lessons it keeps and each other.
+    // Every row of the year at once, as Generera's pre-flight judges them, against the lessons it keeps and each other; and, beside the verdicts, the rows that stand closer than the ramtid's minutes.
+    const tooClose: TooClose[] = [];
     const verdicts: PlacementVerdict[] =
       basis === null
         ? []
         : await judgePlacements(tx, this.masters, {
+            tooClose: (found) => tooClose.push(found),
             academicYearId,
             schoolId: requireSchoolId(user),
             gradeNumbering: year.gradeNumbering as GradeNumbering,
@@ -516,7 +520,7 @@ export class RequirementPlacementsService {
               }),
             ),
           });
-    return { year, basis, posts, rows, kept, mealRows, written, held, blocks, postById, slotsOf, keyedOfPost, locksByPost, ofBlocks, judgedRows, verdicts };
+    return { year, basis, posts, rows, kept, mealRows, written, held, blocks, postById, slotsOf, keyedOfPost, locksByPost, ofBlocks, judgedRows, verdicts, tooClose };
   }
 
   /**
@@ -556,18 +560,19 @@ export class RequirementPlacementsService {
         const fit = placementFitOf(shape, wanted);
         if (fit !== null) throw requirementPlacementsConflict(fit, fitIndexOf(shape, wanted, fit));
 
-        const { verdicts, rows: judgedRows, beside } = await this.judged(tx, user, post, wanted);
+        const { verdicts, rows: judgedRows, beside, tooClose } = await this.judged(tx, user, post, wanted);
         // Refused for the rows the save puts there, not for the ones the post already has: a post whose rows have stopped
         // holding is mended one row at a time, and the rows still not holding are said in the answer (placement-unchanged.ts).
+        // The same for the ramtid's minutes between two lessons (CHANGEOVER): a new or changed row that stands too close is refused for it, and a row the post has is warned of.
         const failing = verdicts.filter((verdict) => !verdict.ok);
-        if (failing.length > 0) {
+        if (failing.length > 0 || tooClose.length > 0) {
           const stored = await tx.teachingRequirementPlacement.findMany({
             where: { requirementId: id },
             select: VIEW_SELECT,
             orderBy: [...VIEW_ORDER],
           });
           const unchanged = unchangedOf(wanted, stored.map(slotOf));
-          const refused = failing.find((verdict) => !unchanged[verdict.index]);
+          const [refused] = [...failing, ...tooClose.map(tooCloseVerdict)].filter((verdict) => !unchanged[verdict.index]).sort((a, b) => a.index - b.index);
           if (refused) throw placementRefusedConflict(refused);
         }
 
@@ -580,7 +585,8 @@ export class RequirementPlacementsService {
         // before anything is deleted. Asked before the lock, two writers who both read the same list would both pass it
         // and the second would silently replace the first's; asked after it, the second reads what the first committed
         // (every statement sees the rows committed when it starts) and is refused. A write that gives no key is not asked.
-        if (dto.baseKey !== undefined || failing.length > 0) {
+        const letStand = [...failing, ...tooClose];
+        if (dto.baseKey !== undefined || letStand.length > 0) {
           const current = await tx.teachingRequirementPlacement.findMany({
             where: { requirementId: id },
             select: VIEW_SELECT,
@@ -589,9 +595,9 @@ export class RequirementPlacementsService {
           if (dto.baseKey !== undefined && rowsKeyOf(current.map(keyedOf)) !== dto.baseKey) throw placementsStaleConflict(id);
           // A row let stand because the post had it must be in the list the post has now, locked: if somebody wrote the post
           // between that read and this lock the row was never judged as a new one, and the client reads the post again.
-          if (failing.length > 0) {
+          if (letStand.length > 0) {
             const now = unchangedOf(wanted, current.map(slotOf));
-            if (failing.some((verdict) => !now[verdict.index])) throw placementsStaleConflict(id);
+            if (letStand.some((verdict) => !now[verdict.index])) throw placementsStaleConflict(id);
           }
         }
         // The post's rows are replaced as one list: the old ones go and the new ones are one INSERT, so the
@@ -623,7 +629,7 @@ export class RequirementPlacementsService {
         // The rows let stand that still do not hold are named (a verdict that is not ok), at the place the answer has them.
         const sent = sentIndexOf(written.map(slotOf), wanted);
         // What the week says of the rows now written, at their places in the answer. A save is never refused for it.
-        const warned = await this.warningsOf(tx, user, post, judgedRows, beside);
+        const warned = withTooClose(await this.warningsOf(tx, user, post, judgedRows, beside), tooClose);
         return {
           placements: written.map(viewOf),
           verdicts: written.map((_, index): PlacementVerdictView => {
@@ -679,8 +685,8 @@ export class RequirementPlacementsService {
     user: AuthenticatedUser,
     post: PostRow,
     slots: readonly PlacementSlot[],
-  ): Promise<{ verdicts: PlacementVerdict[]; rows: JudgedPlacement[]; beside: JudgedPlacement[] }> {
-    if (slots.length === 0) return { verdicts: [], rows: [], beside: [] };
+  ): Promise<{ verdicts: PlacementVerdict[]; rows: JudgedPlacement[]; beside: JudgedPlacement[]; tooClose: TooClose[] }> {
+    if (slots.length === 0) return { verdicts: [], rows: [], beside: [], tooClose: [] };
     const schoolId = requireSchoolId(user);
     const basis = await rostersOfYear(tx, user, post.academicYearId, {
       isActive: post.academicYear.isActive,
@@ -689,7 +695,9 @@ export class RequirementPlacementsService {
     const beside = await this.besideOf(tx, post);
     const locks = await this.locksOf(tx, post);
     const rows = slots.map((slot) => judgedRowOf(post, slot));
+    const tooClose: TooClose[] = [];
     const verdicts = await judgePlacements(tx, this.masters, {
+      tooClose: (found) => tooClose.push(found),
       academicYearId: post.academicYearId,
       schoolId,
       gradeNumbering: post.academicYear.gradeNumbering as GradeNumbering,
@@ -698,7 +706,7 @@ export class RequirementPlacementsService {
       beside,
       demand: new Map([[post.id, judgeDemandOf(post, locks, placedByRowsOf(post, slots))]]),
     });
-    return { verdicts, rows, beside };
+    return { verdicts, rows, beside, tooClose };
   }
 
   /** What the fixed week says of the post's rows (placement-warnings.ts), a list per row. */

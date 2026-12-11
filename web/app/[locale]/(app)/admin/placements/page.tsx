@@ -655,6 +655,11 @@ export default function PlacementsPage() {
   const failingShown = (shown?.placements ?? []).filter((row) => !row.verdict.ok);
   // A lesson of a block that does not hold is one line, however many of its posts it fails for.
   const failingBlockLessons = shownBlocks.flatMap((block) => block.rows.filter((row) => row.verdicts.some((verdict) => !verdict.ok)).map((row) => ({ block, row })));
+  // The rows of the filtered week that stand closer than the marginal (CHANGEOVER): saved, so they are named and not refused.
+  const tooCloseShown = (shown?.placements ?? []).filter((row) => warned.tooClose.has(row.id));
+  const tooCloseBlockLessons = shownBlocks.flatMap((block) => block.rows.filter((row) => warned.tooClose.has(row.id)).map((row) => ({ block, row })));
+  // Counted over the rows the week has: a warning that names no row of it (a write gave the rows new ids) is not counted as hidden by a filter.
+  const tooCloseCount = [...(everything?.placements ?? []), ...(everything?.blocks ?? []).flatMap((block) => block.rows)].filter((row) => warned.tooClose.has(row.id)).length;
   const failed = board.isError && board.data === undefined;
   const running = (jobsQuery.data ?? []).some(
     (job) => (job.status === "PENDING" || job.status === "RUNNING") && Date.now() - new Date(job.createdAt).getTime() < RUNNING_MS,
@@ -1429,6 +1434,37 @@ export default function PlacementsPage() {
               ) : null}
               {failingShown.length + failingBlockLessons.length < summary.failing ? (
                 <p className="mt-2">{t("failingHidden", { count: summary.failing - failingShown.length - failingBlockLessons.length })}</p>
+              ) : null}
+            </Notice>
+          ) : null}
+
+          {tooCloseCount > 0 ? (
+            <Notice tone="warning" title={t("tooCloseTitle", { count: tooCloseCount })} id="placement-too-close">
+              <p>{t("tooCloseBody")}</p>
+              {tooCloseShown.length + tooCloseBlockLessons.length > 0 ? (
+                <ul className="mt-2 space-y-1.5">
+                  {tooCloseShown.map((row) => (
+                    <li key={row.id} data-testid="too-close-row">
+                      <span className="font-medium">
+                        {postName(postById.get(row.requirementId))}, {rowLine(row)}
+                      </span>
+                      {": "}
+                      {warned.tooClose.get(row.id)}
+                    </li>
+                  ))}
+                  {tooCloseBlockLessons.map(({ block, row }) => (
+                    <li key={row.id} className="[overflow-wrap:anywhere]" data-testid="too-close-row">
+                      <span className="font-medium">
+                        {block.name}, {blockRowLine(block, row)}
+                      </span>
+                      {": "}
+                      {warned.tooClose.get(row.id)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {tooCloseShown.length + tooCloseBlockLessons.length < tooCloseCount ? (
+                <p className="mt-2">{t("failingHidden", { count: tooCloseCount - tooCloseShown.length - tooCloseBlockLessons.length })}</p>
               ) : null}
             </Notice>
           ) : null}
