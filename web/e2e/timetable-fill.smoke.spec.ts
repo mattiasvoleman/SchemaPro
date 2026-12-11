@@ -177,7 +177,7 @@ test("Lägg det som går in rounds: more bricks than a proposal holds go a year 
   await fits(["Föreslå omgång 2 av 2", "Ångra omgång 1", "Hoppa över omgången"]);
   // Ångra asks first, with the numbers.
   await dialog(page).getByRole("button", { name: "Ångra omgång 1" }).click();
-  await expect(dialog(page).getByText(/^Ångra omgång 1\? \d+ lektioner tas bort\.$/)).toBeVisible();
+  await expect(dialog(page).getByText("Ångra omgång 1? 1 lektion tas bort.", { exact: true }).last()).toBeVisible();
   await fits(["Ja, ångra", "Avbryt"]);
   const asked = await scanBothSchemes(page, "timetable-fill-undo-question", true);
   expect(asked, asked.join("\n")).toEqual([]);

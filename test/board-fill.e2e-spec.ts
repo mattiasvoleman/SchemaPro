@@ -166,8 +166,9 @@ describe('Lägg det som går (e2e)', () => {
       harness.tx['teachingBlock']!['findMany']!.mockResolvedValue([]);
       harness.tx['masterLesson']!['aggregate']!.mockResolvedValue({ _count: { _all: 0 }, _max: { updatedAt: null } });
       harness.tx['teachingRequirement']!['aggregate']!.mockResolvedValue({ _count: { _all: 1 }, _max: { updatedAt: new Date('2026-10-01T10:00:00Z') } });
-      // The world has no other school's holds (readSwapData reads them through a raw query, whose rows are the holds), and the mode is read by another.
-      harness.tx.$queryRaw.mockResolvedValue([]);
+      // The world has no other school's holds (readSwapData reads them through a raw query, whose rows are the holds), and the mode is read by another. What a Ta in left
+      // the year as (grundschema-state.ts) is asked for after its last write.
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/md5\(/.test((query?.strings ?? []).join('?')) ? [{ state: 'f'.repeat(32) }] : []));
     });
 
     afterEach(() => {
@@ -200,6 +201,7 @@ describe('Lägg det som går (e2e)', () => {
         moved: [],
         // Nobody to tell: a lesson laid new has no published lessons (C1: the families are told once each, after the last write).
         told: 0,
+        after: 'f'.repeat(32),
       });
       // The version is named for what it is, and is taken before the lesson is written.
       expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före påfyllning', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
