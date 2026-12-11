@@ -101,8 +101,9 @@ export async function ledighetspolicyChecks(owner: Client, api: PrismaService, m
   const p1 = await person('STUDENT', 'p1', { group: k1 });
   const p2 = await person('STUDENT', 'p2', { group: k1 });
   const p3 = await person('STUDENT', 'p3', { group: k1 });
-  // P1 files for themselves below, so is marked as of age (20270402090000), as an administrator would.
-  await owner.query(`UPDATE "Users" SET "adultFrom" = '2020-01-01' WHERE id = $1`, [p1.id]);
+  // P1 files for themselves twice below. Of age only around those filings (20270402090000), as an administrator would set it:
+  // from that day the guardians neither file nor read P1's leave.
+  const ofAge = (from: string | null) => owner.query(`UPDATE "Users" SET "adultFrom" = $2 WHERE id = $1`, [p1.id, from]);
   const g1 = await person('GUARDIAN', 'g1');
   const g2 = await person('GUARDIAN', 'g2');
   const g3 = await person('GUARDIAN', 'g3');
@@ -208,7 +209,9 @@ export async function ledighetspolicyChecks(owner: Client, api: PrismaService, m
     );
     assert.equal(await count(`SELECT count(*) AS n FROM "LeaveRequests" WHERE "schoolId" = $1`, [s]), before, 'a refused request was written');
     // The pupil is held to it too; rektor is let through and the request is flagged.
+    await ofAge('2020-01-01');
     await assert.rejects(() => file(asPupil, p1, addDays(today, 1)), (error: unknown) => codeOf(error) === 'LEAVE_REQUEST_TOO_LATE');
+    await ofAge(null);
     const late = await file(asAdmin, p2, addDays(today, 1));
     assert.equal(late.shortNotice, true);
     assert.equal((await view(asAdmin, late.id))!.shortNotice, true);
@@ -545,10 +548,12 @@ export async function ledighetspolicyChecks(owner: Client, api: PrismaService, m
     await service.withdrawLeaveRequest(plain.id, asG(g1));
     assert.equal(await unread('LEAVE_REQUESTED', mentor1, plain.id), 0, 'the mentor still has the notice as work to do');
     assert.equal(await view(asMentor1, plain.id), undefined);
-    // A pupil who filed for themselves takes it back, and their guardian is not the one asked to.
+    // A pupil of age who filed for themselves takes it back; their guardian does not even read it (404).
+    await ofAge('2020-01-01');
     const own = await file(asPupil, p1);
-    await assert.rejects(() => service.withdrawLeaveRequest(own.id, asG(g1)), (error: unknown) => error instanceof ForbiddenException);
+    await assert.rejects(() => service.withdrawLeaveRequest(own.id, asG(g1)), (error: unknown) => error instanceof NotFoundException);
     assert.equal((await service.withdrawLeaveRequest(own.id, asPupil)).status, 'WITHDRAWN');
+    await ofAge(null);
 
     // Only a request that waits: not one decided, and not one a guardian's no ended.
     const approved = await file(asG(g1), p1);
