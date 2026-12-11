@@ -7826,6 +7826,48 @@ describe('OptimizationProxyService', () => {
         expect(untouched.lessonsPerWeek).toBe(3);
       });
 
+      it('says why when the engine names a pinned lesson in the way that stands closer than the ramtid’s minutes (g687 F3)', async () => {
+        arrange();
+        // Two rows of the post on one day, neither with a room: pins to the engine. The clash rule finds each closer than the minutes to the other, and refuses neither.
+        placed([placement({ roomId: null }), placement({ id: 'row-2', startTime: new Date('1970-01-01T11:00:00.000Z'), roomId: null })]);
+        masters.findConflicts.mockImplementation(async (_tx, _basis, _lesson, _candidate, options: { against?: Array<{ id: string }> }) =>
+          options.against?.[0] ? [{ kind: 'TEACHER', corridorMinutes: 5, message: 'x', masterLessonId: options.against[0].id }] : [],
+        );
+        http.post.mockImplementation((_url: string, payload: any) =>
+          of({
+            data: {
+              requestId: payload.requestId,
+              status: 'INFEASIBLE',
+              lessons: [],
+              conflicts: {
+                summary: 'x',
+                summaryCode: 'PLACED_LESSONS_IN_THE_WAY_SUMMARY',
+                summaryParams: {},
+                conflicts: [
+                  {
+                    category: 'PLACEMENT',
+                    code: 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM',
+                    params: { requirement: payload.requirements[0].id, day: 3, start: '10:00', end: '11:00' },
+                    message: 'x',
+                    requirementIds: [payload.requirements[0].id],
+                    roomIds: [],
+                    constraintIds: [],
+                    resourceIds: [],
+                  },
+                ],
+              },
+            },
+          }),
+        );
+
+        const answer = await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+
+        expect(answer.conflicts!.conflicts.map((line) => line.code)).toEqual(['PLACED_LESSON_IN_THE_WAY_ANY_ROOM', 'PLACED_LESSON_TOO_CLOSE']);
+        const cause = answer.conflicts!.conflicts[1]!;
+        expect(cause.params).toMatchObject({ day: 3, start: '10:00', end: '11:00', resource: 'TEACHER', minutes: 5, otherDay: 3, otherStart: '11:00', otherEnd: '12:00', postId: REQ_ID });
+        expect(cause.params!['requirement']).toBe(answer.conflicts!.conflicts[0]!.params!['requirement']);
+      });
+
       describe('what the pre-flight asks the judge (review of #315, MEDEL-1: the week of förläggningar asks the same)', () => {
         const asked = async (arrangement: Parameters<typeof arrange>[0], rows: unknown[]) => {
           const spy = jest.spyOn(placementJudge, 'judgePlacements');

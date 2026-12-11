@@ -40,7 +40,7 @@ import {
   travelTeachersOf,
   type ConflictView,
 } from './stored-conflicts';
-import { GENERATE_STALE, lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
+import { GENERATE_STALE, lockYearForGrundschemaEdit, lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
 import { runFailureOf, type RunFailure } from './run-failure';
 import {
   ABANDONED_MESSAGE,
@@ -664,6 +664,9 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // inside its lease and its half hour — so a run whose instance died
       // never locks the button until the sweep comes round.
       await lockYearForSolveStart(tx, academicYearId, SCHEDULE_BUSY);
+      // Nor while the year's grundschema is being rewritten (a Ta in above all: up to two minutes): the year's lock shared, as a hand edit takes it. A run begun then
+      // would read the week from before the rewrite and be refused at its write; and with this lock a Ta in cannot pass beside a run that is just starting.
+      await lockYearForGrundschemaEdit(tx, academicYearId);
       if (await yearHasActiveCandidateRun(tx, academicYearId)) throw candidatesRunning();
       // Nor beside the analysis of a refused run (G6, D2: the engine's cores are shared, and the analysis takes the same year start lock).
       if (await yearHasRunningSuggestions(tx, academicYearId)) throw suggestionsRunning();

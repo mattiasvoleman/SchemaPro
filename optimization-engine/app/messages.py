@@ -957,6 +957,19 @@ MESSAGES: dict[str, str] = {
         "counted} "
         "other {it cannot stand there}}."
     ),
+    # Sent by the GATEWAY too, beside the engine's line that names a placed lesson in the
+    # way (PLACED_LESSON_IN_THE_WAY): the cause that line does not say, when the lesson stands
+    # closer to another than the ramtid's minutes between two lessons
+    # (src/optimization/placed-lessons.ts marginCausesOf). `resource` is whose minutes.
+    "PLACED_LESSON_TOO_CLOSE": (
+        "{requirement}, placed on {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} "
+        "5 {Friday} 6 {Saturday} 7 {Sunday} other {day {day}}} {start}–{end}, is closer than the "
+        "minutes between two lessons: {resource, select, TEACHER {the teacher} ROOM {the room} "
+        "other {the class}} has less than {minutes} min to {subjectName} with {className} on "
+        "{otherDay, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} "
+        "6 {Saturday} 7 {Sunday} other {day {otherDay}}} {otherStart}–{otherEnd}. That is why it "
+        "is in the way: move the placed lesson."
+    ),
     "BLOCK_PROBE_SUMMARY": (
         "No timetable satisfies every rule, and the solver could not name which of them collide. "
         "With the blocks dropped a timetable was found in {seconds} s, so it is the blocks listed "

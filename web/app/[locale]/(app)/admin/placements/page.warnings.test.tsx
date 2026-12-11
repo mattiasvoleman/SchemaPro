@@ -433,6 +433,22 @@ describe("the rows closer than the ramtid's marginal (CHANGEOVER)", () => {
     expect(within(notice).queryByText(/failingHidden/)).not.toBeInTheDocument();
   });
 
+  it("says the day's edge for a row that has no other lesson, and both when the week has the two (g695)", async () => {
+    const edge = { code: "CHANGEOVER" as const, params: { resource: "DAY", minutes: 10 }, refuses: true };
+    withBoard({ warnings: [warn("row-ma", "post-ma", edge)] });
+    renderPage();
+    await ready();
+    expect(within(document.getElementById("placement-too-close")!).getByText("tooCloseEdgeTitle(1)")).toBeInTheDocument();
+  });
+
+  it("says both, when one row stands too close to a lesson and another is at the day's edge (g695)", async () => {
+    const edge = { code: "CHANGEOVER" as const, params: { resource: "DAY", minutes: 10 }, refuses: true };
+    withBoard({ warnings: [warn("row-ma", "post-ma", near), warn("br-1", "m-fr", { ...edge, blockId: "b-sv" })] });
+    renderPage();
+    await ready();
+    expect(within(document.getElementById("placement-too-close")!).getByText("tooCloseBothTitle(2)")).toBeInTheDocument();
+  });
+
   it("still counts a row the filters hide, and says how many are hidden, with no line for them", async () => {
     withBoard({ warnings: [warn("row-ma", "post-ma", near)] });
     renderPage();

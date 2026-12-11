@@ -78,6 +78,8 @@ function paramsOfHit(
   /** Lessons that are not in the week yet but are in the way of one another: the other members of a block's lesson. */
   alsoOthers: readonly Placement[] = [],
 ): Record<string, string | number> | undefined {
+  // The day's edge is the lesson's own margins: no other lesson to name.
+  if (hit.resource === "DAY") return { resource: "DAY", minutes: hit.minutes! };
   const other = hit.otherLessonId === undefined ? undefined : [...context.others, ...alsoOthers].find((placement) => placement.id === hit.otherLessonId);
   if (!other) return undefined;
   const className = names.group(other.studentGroupId);

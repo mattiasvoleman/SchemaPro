@@ -506,6 +506,32 @@ describe('BoardFillService', () => {
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
 
+    describe('while a Generera of the year goes (g697)', () => {
+      const run = (over: Record<string, unknown> = {}) => ({ status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), createdAt: new Date(), ...over });
+
+      it.each(['PENDING', 'RUNNING'])('refuses a Ta in beside a %s run with 409 BOARD_FILL_GENERATE_RUNNING, and writes and saves nothing', async (status) => {
+        const dto = { academicYearId: YEAR, basis: await basisNow(), items: items() };
+        tx['optimizationJob']!['findMany']!.mockResolvedValue([run({ status })]);
+
+        const error = await service.apply(dto, asAdmin).catch((thrown: unknown) => thrown);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({ code: 'BOARD_FILL_GENERATE_RUNNING' });
+        expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+        // Asked of the year's own runs, those that still go, and under the year's lock: a start takes it shared, so none can begin while this Ta in writes.
+        expect(tx['optimizationJob']!['findMany']!.mock.calls[0]![0].where).toEqual({ academicYearId: YEAR, status: { in: ['PENDING', 'RUNNING'] } });
+        expect(order).toEqual(['mode', 'year']);
+      });
+
+      it('holds nothing off for a run whose instance has died: its lease has run out', async () => {
+        const dto = { academicYearId: YEAR, basis: await basisNow(), items: items() };
+        tx['optimizationJob']!['findMany']!.mockResolvedValue([run({ leaseUntil: new Date(Date.now() - 60_000) })]);
+
+        await expect(service.apply(dto, asAdmin)).resolves.toMatchObject({ versionId: 'version-1' });
+      });
+    });
+
     describe('the lessons that are moved to make room ("får flytta", E7a PR 2)', () => {
       const L1 = '11111111-1111-4111-8111-111111111111';
       const L2 = '22222222-2222-4222-8222-222222222222';

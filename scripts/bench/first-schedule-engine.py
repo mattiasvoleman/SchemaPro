@@ -7,7 +7,7 @@
 
 `<veckokatalog>` kommer ur `first-schedule-export.py`, `<läggningskatalog>` ur `first-schedule-fill.ts --dump` (det påfyllningen lade från en tom vecka, i den ordning den lade det).
 
-Flaggor som delas: `--rounds` är läggningens namn i `<läggningskatalog>` (`grade`, `grade-desc`, `group`, `school`, med `+c5` om påfyllningen kördes med `--changeover 5`).
+Flaggor som delas: `--rounds` är läggningens namn i `<läggningskatalog>` (`grade`, `grade-desc`, `group`, `school`, med `+c5` för läggningar från före E12, då påfyllningsskriptet efterliknade växlingstiden med `--changeover 5`).
 `--fractions` för `hold` är en lista av: ett tal 0–1 (andel av veckans lektioner, i läggningens ordning eller utspridda med `--order scatter`), `laid` (allt som lades), `grade:N` (de årskurser som är N eller lägre),
 `from:N` (N eller högre), `complete` (lektionerna i de poster som lades hela, de som fastnade släppta). `--source witness` håller korpusens vittne i stället för det som lades.
 

@@ -235,6 +235,12 @@ describe("MASTER_LESSON_REFUSED, said reason by reason", () => {
     ["GROUP", { ...other, pupilTime: 1, note: "Klassen är upptagen med ombyte eller dusch." }, "Klassen är upptagen med ombyte eller dusch kring Kemi med 8B, måndag 13:10–14:10.", "The class is busy changing or showering around Kemi with 8B, Monday 13:10–14:10."],
     [
       "CHANGEOVER",
+      { resource: "DAY", minutes: 10 },
+      "Ombyte, dusch eller marginalen mellan lektioner går över skoldagens kant (kl. 08.00–18.00).",
+      "The changing time, the shower or the margin between lessons runs past the edge of the school day (08:00–18:00).",
+    ],
+    [
+      "CHANGEOVER",
       { ...other, resource: "TEACHER", minutes: 10 },
       "Läraren behöver 10 minuter mellan lektionerna, och Kemi med 8B, måndag 13:10–14:10 står för nära.",
       "The teacher needs 10 minutes between lessons, and Kemi with 8B, Monday 13:10–14:10 stands too close.",

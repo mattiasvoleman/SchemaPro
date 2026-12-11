@@ -10,6 +10,7 @@ import {
   itemsOfWarnings,
   markCards,
   tooCloseByRow,
+  tooCloseKindOf,
   sentenceOfWarning,
   sentencesOf,
   warningsByRow,
@@ -108,10 +109,13 @@ export function usePlacementWarnings({ board, filters, keys, blockKeys, saving }
 
   // The saved rows that stand closer than the ramtid's marginal, named above the week (CHANGEOVER).
   const tooClose = useMemo(() => tooCloseByRow(board?.warnings, sentence), [board?.warnings, sentence]);
+  const tooCloseKind = useMemo(() => tooCloseKindOf(board?.warnings), [board?.warnings]);
 
   return {
     mark,
     tooClose,
+    /** What the saved rows above stand too close to: another lesson, the day's edge, or both (tooCloseKindOf). */
+    tooCloseKind,
     heldBands: held,
     /** The one line the legend adds, or null when no card is marked (it speaks of the marks, which the lines of a class have none of). */
     legend: byCard.size > 0 ? t("legend") : null,
