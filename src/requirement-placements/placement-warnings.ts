@@ -100,7 +100,9 @@ export type PlacementWarningCode =
   | 'TEACHER_STRETCH_TOO_LONG'
   | 'TEACHER_STRETCH_TOO_LONG_HIDDEN'
   | 'CLASS_HAS_NO_LUNCH'
-  | 'NO_ROOM_FREE';
+  | 'NO_ROOM_FREE'
+  /** A saved row stands closer to another lesson than the ramtid's `changeoverMinutes` (placement-judge.ts TooClose). It refuses only for a row, or beside a row, that the engine holds as a pin: one with no room, or a lesson of a block. */
+  | 'CHANGEOVER';
 
 export type PlacementWarningParams = Record<string, string | number>;
 
@@ -112,6 +114,19 @@ export interface PlacementWarning {
    */
   refuses: boolean;
   params?: PlacementWarningParams;
+}
+
+/**
+ * The judge's rows that stand too close, each added to its row's warnings (the lists are per judged row, as the judge's verdicts are). The judge found them, so that the warning and a save's
+ * refusal for the same minutes cannot say different things.
+ */
+export function withTooClose(
+  warned: readonly (readonly PlacementWarning[])[],
+  tooClose: readonly { index: number; params: PlacementWarningParams; refusedByEngine: boolean }[],
+): PlacementWarning[][] {
+  const lists = warned.map((list) => [...list]);
+  for (const found of tooClose) lists[found.index]?.push({ code: 'CHANGEOVER', refuses: found.refusedByEngine, params: found.params });
+  return lists;
 }
 
 /** A warning as an answer states it: whose row it is about, in the answer's own rows. */

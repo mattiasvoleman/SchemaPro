@@ -18,7 +18,7 @@
     "  kept      [{class | group, subject, teacher, coTeacher?, room?, day, start, minutes, recurrence?, startDate?, endDate?, extraClasses?: [class], locked?: true}]   lessons Generera keeps",
     "  rows      [{post, day, start, minutes, room?, recurrence?, teacher?}]   förläggningar of the posts, already stored (a pinned one has no room)",
     "  unavailable [{kind: teacher|room|class|grade, key?, grades?: [min, max], day, start, end}]   UNAVAILABLE constraints (a grade rule names grades, not a key)",
-    "  frames    [{grades: [min, max], start, end}]                  ramtider for every weekday",
+    "  frames    [{grades: [min, max], start, end, changeover?}]    ramtider for every weekday; `changeover` is the minutes between two lessons (`changeoverMinutes`, 0 when left out)",
     "  meals     [{class, day, start, end, generated?: true}]         lunches the school placed by hand; a `generated` one is a meal Generera laid, which the judge does not hold a row to (and the week's board does not carry)",
     "  blocks    [{key, posts: [post key], lessons: [{day, start, minutes, rooms?: {<post key>: <room key>}}]}]   parallel blocks (Språkval): the `posts` are the block's members, and `lessons` the lessons the school has already placed on it, stored as they stand (a lesson that",
     "            no longer holds can be stored). A block of the same key in a case's `add` REPLACES the base block (it is not merged). THE MEMBERS agree on lessons, minutes/lengths and recurrence (the database insists), and every member sits every",
@@ -982,6 +982,27 @@
       "add": { "blocks": [{ "key": "SV", "posts": ["MS", "MT", "MF"], "lessons": [{ "day": 2, "start": "10:00", "minutes": 60, "rooms": { "MS": "A1" } }] }] },
       "candidate": { "block": "SV", "day": 2, "start": "10:15", "minutes": 60, "rooms": { "MT": "A1" } },
       "verdict": { "ok": false, "reason": "TEACHER", "post": "MS" }
+    },
+    {
+      "name": "the teacher's kept lesson ends as the row begins, and the ramtid writes five minutes between two lessons",
+      "rule": "CHANGEOVER",
+      "add": { "frames": [{ "grades": [7, 7], "start": "08:00", "end": "16:00", "changeover": 5 }], "kept": [{ "class": "7B", "subject": "id", "teacher": "anna", "room": "A2", "day": 2, "start": "09:00", "minutes": 60, "locked": true }] },
+      "candidate": { "post": "P1", "day": 2, "start": "10:00", "minutes": 60, "room": "A1" },
+      "verdict": { "ok": false, "reason": "CHANGEOVER" }
+    },
+    {
+      "name": "the same five minutes later is free",
+      "rule": "CHANGEOVER",
+      "add": { "frames": [{ "grades": [7, 7], "start": "08:00", "end": "16:00", "changeover": 5 }], "kept": [{ "class": "7B", "subject": "id", "teacher": "anna", "room": "A2", "day": 2, "start": "09:00", "minutes": 60, "locked": true }] },
+      "candidate": { "post": "P1", "day": 2, "start": "10:05", "minutes": 60, "room": "A1" },
+      "verdict": { "ok": true }
+    },
+    {
+      "name": "a room has no minutes: another teacher's and class's lesson in it ends as the row begins",
+      "rule": "CHANGEOVER",
+      "add": { "frames": [{ "grades": [7, 7], "start": "08:00", "end": "16:00", "changeover": 5 }], "kept": [{ "class": "7B", "subject": "id", "teacher": "cy", "room": "A1", "day": 2, "start": "09:00", "minutes": 60, "locked": true }] },
+      "candidate": { "post": "P1", "day": 2, "start": "10:00", "minutes": 60, "room": "A1" },
+      "verdict": { "ok": true }
     }
   ]
 }
