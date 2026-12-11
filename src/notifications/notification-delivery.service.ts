@@ -478,17 +478,18 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const packet = plan.mail[i]!;
       const email = row.entries[packet.e]?.email;
       const request = asked[packet.e];
-      if (request && (await closedAmong([request])).has(request)) {
-        // Not sent and not failed: the packet is done with, and the next one is taken up.
-        if (!(await this.store.advance(row, { mailDone: i + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
-        continue;
-      }
       if (!apiKey || !email) {
         // Resend was set up when this was planned and is not now (or the entry has no mail: not made by this code).
         mailWait = this.notHereWait(row);
         break;
       }
+      // The place in the pace can be thirty seconds away: the question is asked once it is the packet's turn, as close to the send as it gets.
       await this.pace('EMAIL', this.emailIntervalMs);
+      if (request && (await closedAmong([request])).has(request)) {
+        // Not sent and not failed: the packet is done with, and the next one is taken up.
+        if (!(await this.store.advance(row, { mailDone: i + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
+        continue;
+      }
       const result = await sendMailPacket(
         apiKey,
         { from: plan.from, bcc: packet.bcc, subject: email.subject, body: email.body, key: `notice/${row.id}/mail/${i}` },
@@ -523,10 +524,11 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
         break;
       }
       await this.pace('PUSH', this.pushIntervalMs);
+      // Asked BEFORE the packet is counted: a question that fails then hands the row back with the packet still to send.
+      const open = openPushes(row, plan.push[j]!, await closedAmong(requests));
       // Counted BEFORE the request: Expo has no idempotency key, and a packet that was on its way when this process died
       // must not be sent again by the next.
       if (!(await this.store.advance(row, { pushDone: j + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
-      const open = openPushes(row, plan.push[j]!, await closedAmong(requests));
       if (open.length === 0) continue;
       const result = await this.pushPacket(row.schoolId, open);
       if (!(await this.store.advance(row, { pushSent: result.sent, pushFailed: result.failed }, NOTICE_LEASE_MS))) return { kind: 'lost' };
