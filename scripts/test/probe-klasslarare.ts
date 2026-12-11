@@ -1287,6 +1287,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
           if (point === 'after the lesson is written') engineAny.carryOut = async (...args: unknown[]) => { await original.carryOut.apply(rEngine, args); throw boom; };
           if (point === 'at the mark') {
             await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_r4() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the mark' USING ERRCODE = 'XX001'; END $f$`);
+            await owner.query(`DROP TRIGGER IF EXISTS probe_kl_r4 ON "ClassTeacherChanges"`);
             await owner.query(`CREATE TRIGGER probe_kl_r4 BEFORE UPDATE ON "ClassTeacherChanges" FOR EACH ROW WHEN (OLD.id = '${draft.id}'::uuid AND NEW.status = 'PUBLISHED') EXECUTE FUNCTION probe_kl_r4()`);
           }
           const change = (await api.withRls(sara, (tx) => tx.classTeacherChange.findUnique({ where: { id: draft.id } })))!;
@@ -1847,6 +1848,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     const ids = drafts.map((draft) => draft.id);
     const victim = drafts[3]!;
     await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_stop() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the database went' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`DROP TRIGGER IF EXISTS probe_kl_stop ON "CalendarLessons"`);
     await owner.query(`CREATE TRIGGER probe_kl_stop BEFORE UPDATE ON "CalendarLessons" FOR EACH ROW WHEN (OLD.id = '${victim.lessonId}'::uuid) EXECUTE FUNCTION probe_kl_stop()`);
     const { engine, admin } = engineWith();
     const logged = warnings(engine);
@@ -1891,6 +1893,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     const ids = drafts.map((draft) => draft.id);
     const victim = drafts[1]!;
     await owner.query(`CREATE OR REPLACE FUNCTION probe_kl_mark() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'probe: the mark was lost' USING ERRCODE = 'XX001'; END $f$`);
+    await owner.query(`DROP TRIGGER IF EXISTS probe_kl_mark ON "ClassTeacherChanges"`);
     await owner.query(`CREATE TRIGGER probe_kl_mark BEFORE UPDATE ON "ClassTeacherChanges" FOR EACH ROW WHEN (OLD.id = '${victim.id}'::uuid AND NEW.status = 'PUBLISHED') EXECUTE FUNCTION probe_kl_mark()`);
     const { engine, admin } = engineWith();
     const logged = warnings(engine);

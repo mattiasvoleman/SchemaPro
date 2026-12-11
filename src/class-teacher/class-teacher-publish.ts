@@ -18,6 +18,10 @@ import type { ChangeKind } from './class-teacher.types';
  *   TEMPLATE_MOVE          72       90   ... judging 33, the editor's update and what it moves in the calendar 33
  *   TEMPLATE_SPLIT         97      115   ... judging 31, shorten 31 and make the second part 29
  *
+ * NOT IN THE WEIGHTS (g597 L-5): what is sent after the COMMIT (the teachers' apps and the board, a transaction of their own that is not waited for) and what `afterFailure` reads after
+ * a COMMIT whose answer was lost (a transaction of its own). They come to some statements a draft, and the fifth over is the margin for them: the probe counts at the driver only until
+ * `publish` returns, so whether the send falls inside the count is a race, and no weight is measured for it.
+ *
  * A draft that is tried again after a clash (up to four passes) is charged again: asking costs the same the second time. The first draft of a call is always tried, so a call is never
  * empty, and a call goes over the budget by at most that one draft (the probe holds the statements counted at the driver to the budget).
  */
