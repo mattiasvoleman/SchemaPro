@@ -91,6 +91,7 @@
       "MASS_EDIT_TIMED_OUT": "The change did not finish in {seconds} seconds, so nothing was written and no version was saved. Change fewer lessons at a time.",
       "MASS_EDIT_ANSWER_CHANGED": "The timetable has changed since you tried it: {going} go now and {clashing} clash. The answer no longer holds for: {names}. Nothing was changed. Try again.",
       "RESTORE_ALREADY_BACK": "One or more of the lessons are back already, so Undo cannot be done.",
+      "BOARD_FILL_GENERATE_RUNNING": "A generation is running for the year. Take in when it has finished: otherwise the timetable it makes is thrown away.",
       "RESTORE_CHANGED_SINCE": "The timetable has been changed since, so this cannot be undone: what was done after would be lost. The version from before is in Versions.",
       "RESTORE_REFERENCE_GONE": "Something a lesson refers to (a room, teacher, class, pupil or subject) has been removed, so Undo cannot be done.",
       "RESTORE_SLOT_TAKEN": "One of the times is taken, so Undo cannot be done. The version saved before the removal, under Versions, has the lessons.",
