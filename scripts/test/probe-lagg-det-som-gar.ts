@@ -1110,7 +1110,9 @@ async function main(): Promise<void> {
       await refusedUndo(third.versionId, third.after, 'a lesson removed since');
       // From Versioner the version is still restored, whatever the year holds: it is the school's own choice there, behind its own question.
       await versions.restore(third.versionId, admin_, {});
-      assert.deepEqual(await stands(), beforeFirst);
+      // The removed lesson comes back as a new row, so the year is compared without ids.
+      const content = (rows: object[]) => rows.map((row) => JSON.stringify({ ...row, id: undefined })).sort();
+      assert.deepEqual(content(await stands()), content(beforeFirst));
     });
 
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {

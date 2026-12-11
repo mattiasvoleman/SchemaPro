@@ -167,10 +167,20 @@ test("Lägg det som går in rounds: more bricks than a proposal holds go a year 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.addStyleTag({ content: WIDE_FONT });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), "the page scrolls sideways on a phone").toBe(false);
-  for (const name of ["Föreslå omgång 2 av 2", "Ångra omgång 1", "Hoppa över omgången"]) {
-    const target = await dialog(page).getByRole("button", { name }).boundingBox();
-    expect(target!.height, `${name} is a finger's size`).toBeGreaterThanOrEqual(44);
-    expect(target!.x + target!.width, `${name} is cut at the right edge`).toBeLessThanOrEqual(375);
-  }
+  const fits = async (names: string[]) => {
+    for (const name of names) {
+      const target = await dialog(page).getByRole("button", { name }).boundingBox();
+      expect(target!.height, `${name} is a finger's size`).toBeGreaterThanOrEqual(44);
+      expect(target!.x + target!.width, `${name} is cut at the right edge`).toBeLessThanOrEqual(375);
+    }
+  };
+  await fits(["Föreslå omgång 2 av 2", "Ångra omgång 1", "Hoppa över omgången"]);
+  // Ångra asks first, with the numbers.
+  await dialog(page).getByRole("button", { name: "Ångra omgång 1" }).click();
+  await expect(dialog(page).getByText(/^Ångra omgång 1\? \d+ lektioner tas bort\.$/)).toBeVisible();
+  await fits(["Ja, ångra", "Avbryt"]);
+  const asked = await scanBothSchemes(page, "timetable-fill-undo-question", true);
+  expect(asked, asked.join("\n")).toEqual([]);
+  await dialog(page).getByRole("button", { name: "Avbryt" }).click();
   expect(misses, MISSES).toEqual([]);
 });
