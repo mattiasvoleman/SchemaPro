@@ -11,6 +11,7 @@ import {
   type LunchHours,
   type LunchRule,
   type RoomFacts,
+  withTooClose,
 } from './placement-warnings';
 
 const NO_LIMITS: TeacherDayRule = {
@@ -624,5 +625,24 @@ describe('placementWarningsOf', () => {
   it('is empty for a week with no rule, no lunch and no pin', () => {
     const { byRow } = placementWarningsOf({ items: [item({ row: 0, dayOfWeek: 1, startMinutes: at(8), endMinutes: at(9) })], rows: 1, teacherRules: new Map(), showsHr: true, lunch: null, rooms: null });
     expect(byRow).toEqual([[]]);
+  });
+});
+
+describe('withTooClose (E12b)', () => {
+  const found = (index: number, refusedByEngine: boolean) => ({ index, refusedByEngine, params: { resource: 'TEACHER', minutes: 5 } });
+
+  it('adds CHANGEOVER to the row it is about, refusing exactly where the engine does, and leaves the given lists as they were', () => {
+    const given = [[], [{ code: 'NO_ROOM_FREE' as const, refuses: false }], []];
+    const told = withTooClose(given, [found(1, true), found(2, false)]);
+    expect(told).toEqual([
+      [],
+      [{ code: 'NO_ROOM_FREE', refuses: false }, { code: 'CHANGEOVER', refuses: true, params: { resource: 'TEACHER', minutes: 5 } }],
+      [{ code: 'CHANGEOVER', refuses: false, params: { resource: 'TEACHER', minutes: 5 } }],
+    ]);
+    expect(given).toEqual([[], [{ code: 'NO_ROOM_FREE', refuses: false }], []]);
+  });
+
+  it('says nothing of a row the list does not have', () => {
+    expect(withTooClose([[]], [found(3, true)])).toEqual([[]]);
   });
 });
