@@ -380,7 +380,8 @@ rather than typing it by hand.
 - Open `<API_URL>/health` — you should see `{"status":"ok",…}`. This proves the
   API is running.
 - Open `<API_URL>/health/ready` — you should see
-  `{"status":"ready","database":"up"}`. This proves it can actually reach the
+  `{"status":"ready","database":"up","jobs":{…}}` (three counts of the
+  background jobs). This proves it can actually reach the
   database. If the first works and the second does not, your `DATABASE_URL` is
   wrong.
 

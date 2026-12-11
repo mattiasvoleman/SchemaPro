@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { AuthMailConfig } from '../config/configuration';
-import { AUTH_SMTP_UNRECOGNISED, InvitationChannelService } from './invitation-channel';
+import { AUTH_EMAIL_LIMIT_UNRECOGNISED, AUTH_SMTP_UNRECOGNISED, InvitationChannelService } from './invitation-channel';
 import type { SupabaseAdminService } from './supabase-admin.service';
 
 describe('InvitationChannelService', () => {
@@ -11,7 +11,7 @@ describe('InvitationChannelService', () => {
       { isConfigured: configured } as unknown as SupabaseAdminService,
     );
   const channel = (mail: AuthMailConfig | undefined, configured = true) => service(mail, configured).read();
-  const said = (over: Partial<AuthMailConfig> = {}): AuthMailConfig => ({ smtp: 'not-stated', unrecognised: false, perHour: null, ...over });
+  const said = (over: Partial<AuthMailConfig> = {}): AuthMailConfig => ({ smtp: 'not-stated', unrecognised: false, perHour: null, unrecognisedLimit: false, ...over });
 
   it('says what the operator said: its own SMTP, and the limit', () => {
     expect(channel(said({ smtp: 'custom', perHour: 30 }))).toEqual({ configured: true, smtp: 'CUSTOM', perHour: 30 });
@@ -34,6 +34,17 @@ describe('InvitationChannelService', () => {
       service(said({ unrecognised: true })).onModuleInit();
       expect(warn.mock.calls).toEqual([[AUTH_SMTP_UNRECOGNISED]]);
       expect(AUTH_SMTP_UNRECOGNISED).toContain('read as not set');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('says in the log at start that a mail limit that is no limit is read as not set, and never writes the value', () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      service(said({ unrecognisedLimit: true })).onModuleInit();
+      expect(warn.mock.calls).toEqual([[AUTH_EMAIL_LIMIT_UNRECOGNISED]]);
+      expect(AUTH_EMAIL_LIMIT_UNRECOGNISED).toContain('read as not set');
     } finally {
       warn.mockRestore();
     }

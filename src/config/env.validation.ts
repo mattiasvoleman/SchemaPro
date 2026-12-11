@@ -442,18 +442,13 @@ export class EnvironmentVariables {
 
   /**
    * OPTIONAL: the project's mail limit an hour, as the operator read it under Authentication → Rate Limits (30 is what a project gets
-   * with its own SMTP). The administrator's page says how long a mass invitation takes at it. Blank is not set, as for
-   * AI_ENGINE_TIMEOUT_MS.
+   * with its own SMTP). The administrator's page says how long a mass invitation takes at it. A whole number from 1 to 100 000, and
+   * blank is not set. ANY OTHER VALUE (`30/h`) IS READ AS NOT SET AND SAID IN THE LOG at start, as for AUTH_SMTP: it changes only what
+   * a page says, and a refused start is an API that is down.
    */
-  @Transform(({ value, obj, key }) => {
-    const raw = (obj as Record<string, unknown>)[key];
-    return isBlank(raw) || (typeof raw === 'string' && raw.trim() === '') ? undefined : value;
-  })
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100_000)
-  AUTH_EMAIL_LIMIT_PER_HOUR?: number;
+  @IsString()
+  AUTH_EMAIL_LIMIT_PER_HOUR?: string;
 }
 
 export function validateEnv(

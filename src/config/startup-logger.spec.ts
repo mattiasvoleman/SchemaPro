@@ -38,6 +38,17 @@ describe('StartupLogger', () => {
     expect(startup.startupSummary()).toContain('Mapped 2 routes of 1 controllers and initialised 1 modules');
   });
 
+  // Two of each would not tell a controller from a module (the first test has one of each): the summary is what an operator reads to see that
+  // the start mapped what it should, and a swap of the two counters passed every test (found by mutating it).
+  it('counts routes, controllers and modules each as its own', () => {
+    written(() => {
+      for (let i = 0; i < 5; i += 1) new Logger('RouterExplorer').log(`Mapped {/r${i}, GET} route`);
+      for (let i = 0; i < 3; i += 1) new Logger('RoutesResolver').log(`C${i} {/c${i}}:`);
+      for (let i = 0; i < 2; i += 1) new Logger('InstanceLoader').log(`M${i} dependencies initialized`);
+    });
+    expect(startup.startupSummary()).toContain('Mapped 5 routes of 3 controllers and initialised 2 modules');
+  });
+
   // The point of quieting only `log`: a route that fails to map, a module that cannot be built, says so.
   it.each([...STARTUP_LINE_CONTEXTS])('writes an error and a warning of %s as ever', (context) => {
     const out = written(() => {
