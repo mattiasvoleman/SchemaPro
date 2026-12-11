@@ -53,7 +53,11 @@ export interface SupabaseAdminConfig {
 export interface AuthMailConfig {
   /** `custom`: the project sends through its own SMTP. `not-stated`: nobody has said, and Supabase's own sender lets two an hour through. */
   smtp: 'custom' | 'not-stated';
+  /** AUTH_SMTP is set, and to something that is not `custom`: read as `not-stated`, and said in the log once at start. */
+  unrecognised: boolean;
   perHour: number | null;
+  /** AUTH_EMAIL_LIMIT_PER_HOUR is set, and to something that is no whole number from 1 to 100 000: read as not set, and said in the log once at start. */
+  unrecognisedLimit: boolean;
 }
 
 /** "Logga in med skolkonto": SCHOOL_ACCOUNTS=on. Off, no school-account row can be saved. */
@@ -196,6 +200,20 @@ export interface Configuration {
   staffingSearch: StaffingSearchConfig;
 }
 
+/** AUTH_EMAIL_LIMIT_PER_HOUR as a limit: a whole number from 1 to 100 000, blank as none; anything else is none, and said. */
+function authEmailLimitOf(value: string | undefined): Pick<AuthMailConfig, 'perHour' | 'unrecognisedLimit'> {
+  const word = (value ?? '').trim();
+  const limit = Number(word);
+  const stands = word !== '' && Number.isInteger(limit) && limit >= 1 && limit <= 100_000;
+  return { perHour: stands ? limit : null, unrecognisedLimit: word !== '' && !stands };
+}
+
+/** AUTH_SMTP as the operator's word: `custom` in any case and with blanks around it; anything else is no word at all. */
+function authSmtpOf(value: string | undefined): Pick<AuthMailConfig, 'smtp' | 'unrecognised'> {
+  const word = (value ?? '').trim().toLowerCase();
+  return { smtp: word === 'custom' ? 'custom' : 'not-stated', unrecognised: word !== '' && word !== 'custom' };
+}
+
 /**
  * Maps the validated environment into a nested, strongly-typed config tree.
  * Consumers read these via `ConfigService.get<...>('app' | 'jwt' | ...)`,
@@ -238,8 +256,8 @@ export function loadConfiguration(env: EnvironmentVariables): Configuration {
       serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
     },
     authMail: {
-      smtp: env.AUTH_SMTP === 'custom' ? 'custom' : 'not-stated',
-      perHour: env.AUTH_EMAIL_LIMIT_PER_HOUR && env.AUTH_EMAIL_LIMIT_PER_HOUR > 0 ? env.AUTH_EMAIL_LIMIT_PER_HOUR : null,
+      ...authSmtpOf(env.AUTH_SMTP),
+      ...authEmailLimitOf(env.AUTH_EMAIL_LIMIT_PER_HOUR),
     },
     publicViewer: {
       proxyKey: env.PUBLIC_VIEWER_PROXY_KEY && env.PUBLIC_VIEWER_PROXY_KEY.length > 0 ? env.PUBLIC_VIEWER_PROXY_KEY : undefined,
