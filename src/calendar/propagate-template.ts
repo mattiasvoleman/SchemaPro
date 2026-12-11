@@ -300,11 +300,14 @@ export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<
  * propagateTemplateChange's `removed` gives afterwards, asked of the rows before anything is written. `rows` are what reconcilableLessons selects for
  * the template (future, SCHEDULED, no attendance), by date.
  *
+ * A row's own `weight` (weightOf), when it is given, decides which of two rows that would land on one day is taken, as the edit weighs them (twinsOf); `removedOnUpdateAsCarried` reads the
+ * weights of the rows that compete for a day. Left out, the rows weigh the same and the one that stood earlier keeps the day (the answer that the weights, when they differ, can only improve: g645 F5).
+ *
  * `standing` is the days on which the lesson has a row that no change of the template reaches (standingDays): a row that would land on one of them is taken because it
  * would stand beside the row that stays (NO TWIN, propagateTemplateChange). Left out, such a row is not counted, as it was not before NO TWIN: a change that undoes an earlier
  * change of weekday can then take more than was said, by the weeks whose row stayed behind.
  */
-export function removedOnUpdate<T extends { date: Date }>(
+export function removedOnUpdate<T extends { date: Date; weight?: number }>(
   rows: ReadonlyArray<T>,
   before: Pick<TemplateBefore, 'dayOfWeek'>,
   after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
@@ -323,7 +326,7 @@ export function removedOnUpdate<T extends { date: Date }>(
     const date = newDate.toISOString().slice(0, 10);
     const startsAt = zonedTimeToUtc(date, startHHMM, timezone);
     if (!standsAt(startsAt, newDate, after, now)) removed.add(index);
-    else if (date !== from) arriving.push({ id: (row as { id?: string }).id ?? String(index).padStart(10, '0'), from, date });
+    else if (date !== from) arriving.push({ id: (row as { id?: string }).id ?? String(index).padStart(10, '0'), from, date, ...(row.weight === undefined ? {} : { weight: row.weight }) });
   });
   if (standing.size > 0 || arriving.length > 1) {
     const twins = twinsOf(arriving, standing);
@@ -332,6 +335,58 @@ export function removedOnUpdate<T extends { date: Date }>(
     });
   }
   return rows.filter((_row, index) => removed.has(index));
+}
+
+/**
+ * The rows a change to `after` would take, as the edit takes them (removedOnUpdate, asked of the rows and of the database): the rows that compete for one day are weighed by what they
+ * carry of it (rowsCarry, weightOf; two statements, and none for a change where no two rows land together), so that the row the edit keeps is the row the answer keeps (g645 F5, g656 #2); and an
+ * edit that moved nothing (`onlyDrift`: the weekday and the clock are the lesson's own) takes only the rows that no longer stand, and leaves a row a klasslärare has moved for its day
+ * (a published OCCASION_MOVE, one statement, asked only of the rows that would be taken), as propagateTemplateChange does in that mode (g551, g656 #3).
+ */
+export async function removedOnUpdateAsCarried<T extends { id: string; date: Date }>(
+  tx: PrismaClient,
+  rows: ReadonlyArray<T>,
+  before: Pick<TemplateBefore, 'dayOfWeek'>,
+  after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
+  timezone: string,
+  now: Date,
+  options: { standing?: ReadonlySet<string>; lessonRoomId: string | null; onlyDrift?: boolean },
+): Promise<T[]> {
+  if (options.onlyDrift) {
+    const stale = removedOnUpdate(rows, before, after, timezone, now);
+    if (stale.length === 0) return [];
+    const moved = await tx.classTeacherChange.findMany({
+      where: { calendarLessonId: { in: stale.map((row) => row.id) }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
+      select: { calendarLessonId: true },
+    });
+    const handMoved = new Set(moved.flatMap((change) => (change.calendarLessonId === null ? [] : [change.calendarLessonId])));
+    return stale.filter((row) => !handMoved.has(row.id));
+  }
+  // Which rows compete for a day: those that land on one together, on a day no row stays on. Only those are weighed.
+  const standing = options.standing ?? new Set<string>();
+  const landing = new Map<string, string[]>();
+  const dayShift = after.dayOfWeek - before.dayOfWeek;
+  const startHHMM = toHHMM(after.startTime);
+  for (const row of rows) {
+    const newDate = new Date(row.date);
+    newDate.setUTCDate(newDate.getUTCDate() + dayShift);
+    const date = newDate.toISOString().slice(0, 10);
+    if (date === row.date.toISOString().slice(0, 10) || standing.has(date)) continue;
+    if (!standsAt(zonedTimeToUtc(date, startHHMM, timezone), newDate, after, now)) continue;
+    landing.set(date, [...(landing.get(date) ?? []), row.id]);
+  }
+  const rivals = [...landing.values()].filter((ids) => ids.length > 1).flat();
+  if (rivals.length === 0) return removedOnUpdate(rows, before, after, timezone, now, options.standing);
+  const carried = await rowsCarry(tx, rivals, options.lessonRoomId);
+  const weights = new Map(rivals.map((id) => [id, carried.has(id) ? weightOf(carried.get(id)!) : 0]));
+  return removedOnUpdate(
+    rows.map((row) => (weights.has(row.id) ? { ...row, weight: weights.get(row.id)! } : row)),
+    before,
+    after,
+    timezone,
+    now,
+    options.standing,
+  );
 }
 
 /** How many rows a change to `after` would remove instead of move (removedOnUpdate). */
