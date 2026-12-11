@@ -870,6 +870,17 @@ describe('MassEditService', () => {
       expect((error.getResponse() as { params: unknown }).params).toMatchObject({ going: 0, clashing: 2, lessonIds: `${L1},${L2}`, reasons: 'TEACHER' });
     });
 
+    it('does not hold a card to expectedParked, since a card is never set aside: the answer that sets nothing aside of it is the answer the write gives (g564 L-2)', async () => {
+      const move = jest.fn(async () => { throw refused('TEACHER'); });
+      const { service, masters } = cardWorld(move);
+
+      // The question said both lessons of the card clash and that none is set aside; a write that finds the card refused again is no surprise, and is no ANSWER_CHANGED.
+      const answered = await service.edit(dto([hour(L1), hour(L2)], { onClash: 'PARK', expectedClashing: [L1, L2], expectedParked: [] }), user);
+
+      expect(answered).toMatchObject({ going: 0, clashing: 2, parked: 0 });
+      expect(masters.updateIn).not.toHaveBeenCalled();
+    });
+
     it('says a card that does not stand together any more as the refusal it is, and a card that is none (400) too, and neither ends the request', async () => {
       for (const failure of [
         new ConflictException({ message: 'Blockets lektioner står inte längre tillsammans i den tiden.', code: 'BLOCK_CARD_STALE' }),

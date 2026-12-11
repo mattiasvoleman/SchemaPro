@@ -14,7 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-const TIME = /^\d{2}:\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** A lesson of the block a card leaves where it stands, and the owner it gets back. */
 export class LeftLessonDto {
@@ -50,10 +50,10 @@ export class MoveBlockCardDto {
   @Max(7)
   dayOfWeek!: number;
 
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime!: string;
 
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime!: string;
 
   /** As on a single lesson's PATCH: false leaves the published calendar alone. */

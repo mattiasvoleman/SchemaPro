@@ -17,7 +17,7 @@ import {
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
 
-const TIME = /^\d{2}:\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** A day the way a lesson's window is told: `YYYY-MM-DD` and nothing else (a time of day after it is no part of a date). */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -38,11 +38,11 @@ export class ExpectedLessonDto {
   dayOfWeek?: number;
 
   @IsOptional()
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime?: string;
 
   @IsOptional()
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime?: string;
 
   @IsOptional()
@@ -113,11 +113,11 @@ export class UpdateMasterLessonDto {
   dayOfWeek?: number;
 
   @IsOptional()
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime?: string;
 
   @IsOptional()
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime?: string;
 
   @IsOptional()

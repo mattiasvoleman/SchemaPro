@@ -4,7 +4,7 @@ import { LeftLessonDto } from './block-card.dto';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MESSAGE = 'ett datum som ÅÅÅÅ-MM-DD, utan klockslag';
-const TIME = /^\d{2}:\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
  * The most lessons a card is cut with from a week alone (no `to`), the card of a block on the same times included: each is cut as well as moved, in one transaction, and the statements are held to the
@@ -47,10 +47,10 @@ export class SplitBlockCardDto {
   @Max(7)
   dayOfWeek!: number;
 
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime!: string;
 
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime!: string;
 
   @IsOptional()
@@ -82,10 +82,10 @@ export class CardTimeDto {
   @Max(7)
   dayOfWeek!: number;
 
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime!: string;
 
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime!: string;
 }
 
@@ -122,10 +122,10 @@ export class MergeBlockCardDto {
   @Max(7)
   dayOfWeek!: number;
 
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime!: string;
 
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime!: string;
 
   /** Where the split put the cards. An Ångra is refused (BLOCK_SPLIT_CHANGED) when a part no longer stands there: moving it back would take away what somebody did since (g686 F5). */
