@@ -125,6 +125,14 @@ describe("undoFill", () => {
     await expect(undoFill("v-1")).resolves.toEqual({ restoredLessons: 126, safetyVersionId: "safety-1" });
     expect(post).toHaveBeenCalledWith("/api/v1/schedule-versions/v-1/restore", {});
   });
+
+  it("sends what the Ta in left the year as, with the hand-changed count when the question has been answered", async () => {
+    post.mockResolvedValue({ restoredLessons: 126, safetyVersionId: "safety-1" });
+    await undoFill("v-1", undefined, "a".repeat(32));
+    expect(post).toHaveBeenLastCalledWith("/api/v1/schedule-versions/v-1/restore", { expectedState: "a".repeat(32) });
+    await undoFill("v-1", 4, "a".repeat(32));
+    expect(post).toHaveBeenLastCalledWith("/api/v1/schedule-versions/v-1/restore", { confirmHandChanged: 4, expectedState: "a".repeat(32) });
+  });
 });
 
 describe("what is said", () => {

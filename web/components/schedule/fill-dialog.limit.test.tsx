@@ -11,7 +11,8 @@ import sv from "@/messages/sv.json";
 
 /*
  * The most a proposal holds (E7a, the protection of Ta in's time): Ta in writes every lesson in one transaction that has to end before its time, and each lesson is some forty round trips
- * to the database, so the limit is said before a proposal is asked for, with the number and the way on (a class or a year at a time), and the scope that is over it says so by name.
+ * to the database, so the limit is said before a proposal is asked for, with the number and the way on, and the scope that is over it says so by name. A year or the school over it goes in
+ * rounds (E7c, fill-dialog.rounds.test.tsx); a class or the marked bricks over it are told to take less.
  */
 
 const fetchTray = vi.hoisted(() => vi.fn());
@@ -80,11 +81,11 @@ describe("the most a proposal holds", () => {
   it("is said under the scopes, with the number and why, in both languages", async () => {
     open();
     await screen.findByRole("option", { name: "7A (30 kvar)" });
-    expect(screen.getByText(`Ett förslag rymmer högst ${FILL_MAX_BRICKS} brickor, eftersom Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Är det fler, ta en klass eller en årskurs i taget.`)).toBeTruthy();
+    expect(screen.getByText(`Ett förslag rymmer högst ${FILL_MAX_BRICKS} brickor, eftersom Ta in skriver allt i ett steg som måste hinna före tidsgränsen. En årskurs och hela skolan går i omgångar när brickorna är fler.`)).toBeTruthy();
     cleanup();
     open("en");
     await screen.findByRole("option", { name: "7A (30 left)" });
-    expect(screen.getByText(`A proposal holds at most ${FILL_MAX_BRICKS} bricks, because Ta in writes everything in one step that has to finish before its time limit. If there are more, take a class or a year at a time.`)).toBeTruthy();
+    expect(screen.getByText(`A proposal holds at most ${FILL_MAX_BRICKS} bricks, because Ta in writes everything in one step that has to finish before its time limit. A year and the whole school are filled in rounds when there are more.`)).toBeTruthy();
   });
 
   it("says by name that a scope is over it, and only the scope that is: a class of 30 is not, the school of 180 and the class of 150 are", async () => {
@@ -95,9 +96,9 @@ describe("the most a proposal holds", () => {
     // The class of 150 left.
     fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: screen.getByRole("option", { name: "8A (150 kvar)" }).getAttribute("value") } });
     expect(screen.getByRole("status").textContent).toBe(`Det är 150 brickor kvar, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Ta en klass eller en årskurs i taget.`);
-    // The whole school.
+    // The whole school goes in rounds: year 8's 150 in two, then year 7's 30.
     fireEvent.click(screen.getByRole("radio", { name: "Hela skolan (180 kvar)" }));
-    expect(screen.getByRole("status").textContent).toBe(`Det är 180 brickor kvar, och ett förslag rymmer högst ${FILL_MAX_BRICKS}. Ta en klass eller en årskurs i taget.`);
+    expect(screen.getByRole("status").textContent).toBe("180 brickor går i 3 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.");
     // A year with 30 left is under it again.
     fireEvent.click(screen.getByRole("radio", { name: "En årskurs" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: "7" } });
@@ -136,6 +137,6 @@ describe("the most a proposal holds", () => {
     await screen.findByRole("option", { name: `7A (${half} left)` });
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "One year" }));
-    expect(screen.getByRole("status").textContent).toBe(`There are ${2 * half} bricks left, and a proposal holds at most ${FILL_MAX_BRICKS}. Take a class or a year at a time.`);
+    expect(screen.getByRole("status").textContent).toBe(`${2 * half} bricks go in 2 rounds, one year at a time with the highest first. Each round is taken in on its own and can be undone on its own.`);
   });
 });

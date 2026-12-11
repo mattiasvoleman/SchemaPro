@@ -257,7 +257,7 @@ export function VersionsDialog({
             version.name,
             (restored) => t("versionAutoRestore", { name: restored }),
             (what) =>
-              what.kind === "CLASS" ? t("versionFillClass", { name: what.name }) : what.kind === "GRADE" ? t("versionFillGrade", { grade: what.grade }) : what.kind === "SCHOOL" ? t("versionFillSchool") : t("versionFillPlain"),
+              what.kind === "CLASS" ? t("versionFillClass", { name: what.name }) : what.kind === "GRADE" ? (what.round === undefined ? t("versionFillGrade", { grade: what.grade }) : t("versionFillGradeRound", { grade: what.grade, round: what.round })) : what.kind === "SCHOOL" ? t("versionFillSchool") : t("versionFillPlain"),
           )
         : "",
     [t],

@@ -127,6 +127,8 @@ describe('BoardFillService', () => {
   beforeEach(() => {
     order.length = 0;
     tx = createTxMock();
+    // What a Ta in left the year as (grundschema-state.ts), read after its last write.
+    tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/md5\(/.test((query.strings ?? []).join('?')) ? [{ state: 'f'.repeat(32) }] : []));
     bricks = [brick(), brick({ nth: 2 }), brick({ postId: POST_B, studentGroupId: 'c2', teacherId: null, cannotPlace: 'NO_TEACHER' })];
     tray = {
       trayIn: jest.fn(async () => ({ academicYearId: YEAR, bricks, tally: { lessons: 3, laid: 0, placedByRow: 0, left: 3 }, groups: [] })),
@@ -491,7 +493,11 @@ describe('BoardFillService', () => {
         ],
         moved: [],
         told: 7,
+        after: 'f'.repeat(32),
       });
+      // Read when every lesson is written, or the Ångra would compare with a year that is not the one the Ta in left (g689 F1).
+      const looked = tx.$queryRaw.mock.calls.findIndex((call: unknown[]) => /md5\(/.test((call[0] as { strings: string[] }).strings.join('?')));
+      expect(tx.$queryRaw.mock.invocationCallOrder[looked]!).toBeGreaterThan(tray.writeBrick.mock.invocationCallOrder[1]!);
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
 

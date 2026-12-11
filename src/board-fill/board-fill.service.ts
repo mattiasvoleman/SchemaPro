@@ -7,6 +7,7 @@ import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
+import { grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { recordRead } from '../access-log/access-log';
@@ -168,6 +169,8 @@ export interface FillApplyResult {
   moved: string[];
   /** How many people (pupils and guardians) were told, once each, of the lessons whose published lessons moved: the moved lessons and a lesson laid back from the tray. */
   told: number;
+  /** The year's grundschema as this Ta in left it: sent back as the restore's `expectedState` by its Ångra. */
+  after: string;
 }
 
 /** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
@@ -726,7 +729,8 @@ export class BoardFillService {
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
-        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people };
+        // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
+        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },
     );

@@ -39,7 +39,9 @@ const PROPOSAL: FillProposal = {
   moved: [],
   truncated: false,
 };
-const APPLIED = { academicYearId: "y1", versionId: "v-before", laid: [{ key: "k1", lessonId: "l1", created: false, noRoom: false }] };
+/** What the Ta in left the year as: every Ångra sends it back. */
+const AFTER = "c".repeat(32);
+const APPLIED = { academicYearId: "y1", versionId: "v-before", after: AFTER, laid: [{ key: "k1", lessonId: "l1", created: false, noRoom: false }] };
 
 async function takeIn(
   scope?: RegExp,
@@ -181,7 +183,7 @@ describe("the toast of a Ta in", () => {
     const invalidate = vi.spyOn(client, "invalidateQueries");
     onApplied.mockClear();
     toastAction().action.onClick();
-    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined, AFTER));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     expect(vi.mocked(toast.success).mock.calls[1]![0]).toMatch(/Tog tillbaka 1 lektion som påfyllningen lade\. Schemat är som före påfyllningen/);
     // What the Ångra took back is what the Ta in laid, and not the size of the version (120 lessons).
@@ -402,7 +404,7 @@ describe("the toast of a Ta in", () => {
     await takeIn();
     cleanup();
     toastAction().action.onClick();
-    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined, AFTER));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
   });
 
@@ -457,7 +459,7 @@ describe("the toast of a Ta in", () => {
       await takeIn(undefined, undefined, groups, undefined, { guard: guard as unknown as FillDialogProps["guard"] });
       expect(guard).toHaveBeenCalledTimes(1); // the Ta in
       toastAction().action.onClick();
-      await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined));
+      await waitFor(() => expect(undo).toHaveBeenCalledWith("v-before", undefined, AFTER));
       expect(guard).toHaveBeenCalledTimes(2);
       await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
     });
@@ -488,7 +490,7 @@ describe("the toast of a Ta in", () => {
       await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
       expect(askHandWork).toHaveBeenCalledTimes(1);
       expect(askHandWork).toHaveBeenCalledWith(WORK);
-      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4]]);
+      expect(undo.mock.calls).toEqual([["v-before", undefined, AFTER], ["v-before", 4, AFTER]]);
       expect(onRestored).toHaveBeenCalledTimes(1);
       expect(toast.error).not.toHaveBeenCalled();
     });
@@ -514,7 +516,7 @@ describe("the toast of a Ta in", () => {
       expect(guard).toHaveBeenCalledTimes(1); // the Ta in
       toastAction().action.onClick();
       await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
-      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4]]);
+      expect(undo.mock.calls).toEqual([["v-before", undefined, AFTER], ["v-before", 4, AFTER]]);
       expect(guard).toHaveBeenCalledTimes(3);
     });
 
@@ -525,7 +527,7 @@ describe("the toast of a Ta in", () => {
       toastAction().action.onClick();
       await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
       expect(askHandWork.mock.calls.map((call) => call[0].handChanged)).toEqual([4, 6]);
-      expect(undo.mock.calls).toEqual([["v-before", undefined], ["v-before", 4], ["v-before", 6]]);
+      expect(undo.mock.calls).toEqual([["v-before", undefined, AFTER], ["v-before", 4, AFTER], ["v-before", 6, AFTER]]);
     });
   });
 
