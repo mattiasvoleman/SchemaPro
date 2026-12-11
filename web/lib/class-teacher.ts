@@ -132,7 +132,7 @@ export interface FieldChange {
   now: unknown;
 }
 
-export const CONFLICT_KINDS = ["TEACHER", "ROOM", "GROUP", "AVAILABILITY", "BREAK", "BOOKING", "FRAME", "LUNCH", "GRADE_RULE", "EXCEPTION", "CHANGEOVER"] as const;
+export const CONFLICT_KINDS = ["TEACHER", "ROOM", "GROUP", "AVAILABILITY", "BREAK", "BOOKING", "FRAME", "LUNCH", "GRADE_RULE", "EXCEPTION", "CHANGEOVER", "DAY"] as const;
 export type ConflictKind = (typeof CONFLICT_KINDS)[number];
 
 /** A clash, named by what clashes and with which lesson, never by a person. */

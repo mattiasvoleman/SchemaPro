@@ -40,8 +40,11 @@ export const POSSIBLE_SCORE = {
   ROOM_CHANGE: 4,
 } as const;
 
-/** The rules that close a stretch of start times. */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'OTHER_SCHOOL' | 'AVAILABILITY';
+/**
+ * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
+ * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
+ */
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'OTHER_SCHOOL' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {
@@ -224,6 +227,11 @@ export function probeAt(world: PossibleWorld, subject: PossibleSubject, prepared
   const blockers = new Map<string, SwapLesson>();
   for (const landing of landings) {
     const roomless: Landing = { lesson: { ...landing.lesson, roomId: null }, to: landing.to };
+    // The lesson's own ombyte, dusch and marginal may not cross the engine's day: the judge refuses it, and the engine lays no lesson so (g695).
+    if (context.pastTheDay(roomless)) {
+      closed = { kind: 'CLOSED', code: 'CHANGEOVER', params: { resource: 'DAY' } };
+      break;
+    }
     const board = context.boardRefusal(roomless, leaving);
     if (board !== null) {
       closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : {} };

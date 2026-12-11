@@ -5,7 +5,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
-import { corridorOfSpan } from './changeover';
+import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
 import type { GapConstraint, GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
@@ -320,9 +320,19 @@ export class SwapContext {
     const leaving = this.lunchRule === null ? vacating : new Set([...vacating, ...unit.members.map((member) => member.id)]);
     for (const landing of this.landingsOf(unit, to)) {
       if (!this.freeOfLessons(landing, vacating)) return false;
+      if (this.pastTheDay(landing)) return false;
       if (this.boardRefusal(landing, leaving) !== null) return false;
     }
     return true;
+  }
+
+  /**
+   * Whether the lesson's own margins would cross the engine's day there (changeover.ts marginPastTheDay): the judge refuses such a move, so the search proposes none.
+   * Public for the planner of *Lägg det som går* (fill-plan.ts), which lays through `probeAt` and not through `mayStand`.
+   */
+  pastTheDay({ lesson, to }: Landing): boolean {
+    const own = this.buffer.get(lesson.id);
+    return marginPastTheDay(to, { before: own?.before ?? 0, after: own?.after ?? 0, corridor: this.corridorOf(lesson) }) > 0;
   }
 
   /** The minutes a group's lessons need after them (changeover.ts), none for a school with none: the engine reads the requirement's group. */

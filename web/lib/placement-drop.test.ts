@@ -541,6 +541,10 @@ describe("växlingstiden under a förläggning", () => {
     expect(dropOf(mirror, mover(), { dayOfWeek: 2, startMinutes: 670, endMinutes: 730 }, names)).toEqual({ kind: "OK" });
   });
 
+  it("refuses a lesson whose marginal would cross 18:00, with no other lesson to name", () => {
+    expect(dropOf(mirror, mover(), { dayOfWeek: 3, startMinutes: 1020, endMinutes: 1080 }, names)).toEqual({ kind: "CLASH", reason: "CHANGEOVER", params: { resource: "DAY", minutes: 10 } });
+  });
+
   it("offers no next free time inside the corridor", () => {
     const spot = nextFreeSpot(mirror, mover(), 60, { dayOfWeek: 2, startMinutes: 645 }, names, 5);
     expect(spot).toEqual({ dayOfWeek: 2, startMinutes: 670 });

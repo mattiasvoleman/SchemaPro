@@ -825,7 +825,7 @@ export default function TimetablePage() {
         toast.info(t("pupilTimeRefused"));
       } else if (hits.some((hit) => hit.kind === "CHANGEOVER") && hits.every((hit) => hit.kind === "CHANGEOVER" || hit.pupilBufferOnly)) {
         // Nothing touches on the grid either: the minutes between the two lessons are the ramtid's own.
-        toast.info(t("changeoverRefused", { minutes: Math.max(...hits.map((hit) => hit.minutes ?? 0)) }));
+        toast.info(t("changeoverRefused", { minutes: Math.max(...hits.map((hit) => hit.minutes ?? 0)), edge: String(hits.some((hit) => hit.resource === "DAY")) }));
       }
       const hasWeekend = (lessons ?? []).some((l) => l.dayOfWeek > 5);
       // The search lives in the lesson dialogs' chunk, fetched when the page

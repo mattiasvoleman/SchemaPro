@@ -1,5 +1,8 @@
 import {
   ANY_ROOM,
+  marginCausesOf,
+  PLACEMENT_TOO_CLOSE,
+  withMarginCauses,
   NO_BLOCK,
   PLACEMENT_CANNOT_STAND,
   PLACEMENTS_REFUSED_SUMMARY,
@@ -1071,3 +1074,26 @@ describe('PIN_REFUSAL_CODES', () => {
     expect(PIN_REFUSAL_CODES.has('PLACED_LESSONS_OF_BLOCK_DIFFER')).toBe(false);
   });
 });
+
+describe('the cause of a pinned lesson the engine names in the way (g687 F3)', () => {
+  const row = (requirementId: string, start: string, blockId?: string) =>
+    ({ requirementId, dayOfWeek: 2, startTime: new Date(`1970-01-01T${start}:00.000Z`), endTime: new Date(`1970-01-01T${start.slice(0, 2)}:50:00.000Z`), blockId }) as never;
+  const found = (index: number, refusedByEngine: boolean) => ({ index, refusedByEngine, params: { resource: 'GROUP', minutes: 5, otherKind: 'LESSON', className: '7B', subjectName: 'Matematik', day: 2, start: '09:00', end: '10:00' } });
+  const anon = { requirement: (id: string) => `anon-${id}`, block: (id: string) => `anon-${id}` };
+  const line = (requirement: string, start: string, code = 'PLACED_LESSON_IN_THE_WAY') => ({ category: 'PLACEMENT', code, params: { requirement, day: 2, start }, message: 'x', requirementIds: [requirement], roomIds: [], constraintIds: [], resourceIds: [] }) as never;
+
+  it('keeps a line only for a row the engine can refuse, with the other lesson under names of their own', () => {
+    const causes = marginCausesOf([row('a', '10:00'), row('b', '11:00', 'block')], [found(0, false), found(1, true)], anon);
+    expect([...causes.values()].map((detail) => detail.params)).toEqual([
+      { requirement: 'anon-b', day: 2, start: '11:00', end: '11:50', resource: 'GROUP', minutes: 5, otherKind: 'LESSON', className: '7B', subjectName: 'Matematik', otherDay: 2, otherStart: '09:00', otherEnd: '10:00', block: 'anon-block' },
+    ]);
+  });
+
+  it('says each cause once, right after the engine’s line that names the row, and leaves every other line alone', () => {
+    const causes = marginCausesOf([row('a', '10:00')], [found(0, true)], anon);
+    const lines = [line('anon-a', '10:00', 'AVAIL_CONSTRAINT_BLOCKS_LESSONS'), line('anon-a', '11:00'), line('anon-a', '10:00'), line('anon-a', '10:00', 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM')];
+    expect(withMarginCauses(lines, causes).map((detail) => detail.code)).toEqual(['AVAIL_CONSTRAINT_BLOCKS_LESSONS', 'PLACED_LESSON_IN_THE_WAY', 'PLACED_LESSON_IN_THE_WAY', PLACEMENT_TOO_CLOSE, 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM']);
+    expect(withMarginCauses(lines, undefined)).toHaveLength(4);
+  });
+});
+

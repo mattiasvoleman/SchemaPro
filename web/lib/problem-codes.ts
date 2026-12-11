@@ -191,7 +191,8 @@ export function problemSentence(code: string, sent: unknown, t: ProblemLookup): 
   if (code === "MASTER_LESSON_REFUSED") {
     const reason = values["reason"];
     if (typeof reason !== "string" || !REFUSAL_REASONS.has(reason)) return undefined;
-    if (NAMES_THE_OTHER_LESSON.has(reason) && values["className"] === "") return undefined;
+    // The day's edge (resource DAY) is the lesson's own margins: there is no other lesson to name.
+    if (NAMES_THE_OTHER_LESSON.has(reason) && values["className"] === "" && values["resource"] !== "DAY") return undefined;
     if (reason === "OTHER_SCHOOL" && values["schools"] === "") return undefined;
     // "behöver  minuter" without the minutes is not a sentence.
     if (reason === "CHANGEOVER" && values["minutes"] === "") return undefined;

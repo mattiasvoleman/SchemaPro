@@ -25,7 +25,7 @@ describe("anvandarmanual 5.3: the page's words stand in the section that is abou
 
   it("Möjliga tider: the five closing words, the room that changes, the rooms that do not fit, and the busy and the shut room", () => {
     const { closed, list, rooms } = sv.boardPossible;
-    for (const word of [closed.FRAME, closed.LUNCH, closed.GRADE_RULE, closed.OTHER_SCHOOL, closed.AVAILABILITY, list.words.roomChanged, rooms.tooSmall, rooms.wrongType, rooms.outsideYears, rooms.lockedOut]) expect(times).toContain(word);
+    for (const word of [closed.FRAME, closed.LUNCH, closed.GRADE_RULE, closed.OTHER_SCHOOL, closed.AVAILABILITY, closed.CHANGEOVER, list.words.roomChanged, rooms.tooSmall, rooms.wrongType, rooms.outsideYears, rooms.lockedOut]) expect(times).toContain(word);
     expect(rooms.busy.startsWith("upptagen av ")).toBe(true);
     expect(times).toContain("upptagen av Matte 7B tisdag 09:00–10:00");
     expect(rooms.closed.startsWith("stängd: ")).toBe(true);
