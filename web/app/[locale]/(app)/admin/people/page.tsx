@@ -245,7 +245,7 @@ interface PersonForm {
    */
   teaches: boolean;
   teachesTouched: boolean;
-  /** The day a pupil is of age (Users.adultFrom), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
+  /** The day a pupil is of age (PupilAdultDates), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
   adultFrom: string;
 }
 

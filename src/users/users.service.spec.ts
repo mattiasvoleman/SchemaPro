@@ -1318,7 +1318,7 @@ describe('UsersService', () => {
       columns: [
         'id', 'schoolId', 'authId', 'role', 'firstName', 'lastName', 'email',
         'phone', 'isActive', 'invitedAt', 'createdAt', 'updatedAt', 'studentGroupId',
-        'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultFrom',
+        'deactivatedAt', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches',
       ],
       lock: 'FOR NO KEY UPDATE',
     };
@@ -1695,7 +1695,7 @@ describe('UsersService', () => {
       expect(writtenIn).toEqual(readIn);
       const [call] = queryRaw.mock.calls;
       expect(rawSql(call)).toMatch(
-        /SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "adultFrom", "isActive", "schoolId", "email", "invitedAt"\s+FROM "Users"\s+WHERE "id" = \?::uuid\s+FOR NO KEY UPDATE/,
+        /SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "isActive", "schoolId", "email", "invitedAt"\s+FROM "Users"\s+WHERE "id" = \?::uuid\s+FOR NO KEY UPDATE/,
       );
       expect(call.slice(1)).toEqual([USER_ID]);
       expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
@@ -3333,7 +3333,7 @@ describe('UsersService', () => {
   describe('roles and profiles', () => {
     const USERS: LockedTable = {
       name: 'Users',
-      columns: ['role', 'studentGroupId', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'adultFrom', 'isActive', 'schoolId', 'email', 'invitedAt'],
+      columns: ['role', 'studentGroupId', 'pseudonymisedAt', 'adminProfile', 'hrRead', 'teaches', 'isActive', 'schoolId', 'email', 'invitedAt'],
       lock: 'FOR NO KEY UPDATE',
     };
     const expedition = testUser({ adminProfile: 'EXPEDITION' });
@@ -3408,16 +3408,41 @@ describe('UsersService', () => {
     // Of age (20270402090000): the day a pupil comes of age, which the database lets an administrator and the sync alone write.
     it('sets a pupil’s day of age, moves it, takes it away, and writes nothing for the day already stored', async () => {
       stored.role = UserRole.STUDENT;
-      stored.adultFrom = null;
+      const day = new Date('2027-05-01T00:00:00.000Z');
+      tx.pupilAdultDate.findUnique.mockResolvedValue(null);
       await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
-      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { adultFrom: new Date('2027-05-01T00:00:00.000Z') } }));
-
-      stored.adultFrom = new Date('2027-05-01T00:00:00.000Z');
-      await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
+      expect(tx.pupilAdultDate.upsert).toHaveBeenCalledWith({
+        where: { userId: USER_ID },
+        create: { userId: USER_ID, schoolId: SCHOOL_ID, adultFrom: day },
+        update: { adultFrom: day },
+      });
+      // The day is no column of the person's row.
       expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: {} }));
 
+      tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: day });
+      tx.pupilAdultDate.upsert.mockClear();
+      await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
+      expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.deleteMany).not.toHaveBeenCalled();
+
       await service.update(USER_ID, { adultFrom: null }, expedition);
-      expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: { adultFrom: null } }));
+      expect(tx.pupilAdultDate.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+    });
+
+    it('refuses a day of age from a profile that does not write the register, a removal too, writing nothing', async () => {
+      stored.role = UserRole.STUDENT;
+      tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: new Date('2027-05-01T00:00:00.000Z') });
+      for (const adminProfile of ['SCHEMALAGGARE', 'LASARE'] as const) {
+        for (const adultFrom of ['2028-01-01', null]) {
+          await expect(service.update(USER_ID, { adultFrom }, testUser({ adminProfile }))).rejects.toMatchObject({
+            status: 403,
+            response: { code: 'AREA_NOT_YOURS' },
+          });
+        }
+      }
+      expect(tx.user.update).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+      expect(tx.pupilAdultDate.deleteMany).not.toHaveBeenCalled();
     });
 
     it.each([UserRole.TEACHER, UserRole.GUARDIAN, UserRole.SCHOOL_ADMIN])(

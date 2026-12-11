@@ -11,7 +11,10 @@
  *   (e) on the day: the guardian files nothing (403 LEAVE_PUPIL_IS_OF_AGE), reads no request, also their own, and no notice about
  *       one, takes nothing back and consents to nothing; the pupil files and nobody is asked; the missing consent no longer holds the
  *       guardian's request, and what is decided goes to the pupil;
- *   (f) the day moved back: the guardian reads it all again, and the pupil files no more.
+ *   (f) the day moved back: the guardian reads it all again, and the pupil files no more;
+ *   (g) a request a guardian filed and that still waits: the pupil takes it back from the day they are of age, and not before;
+ *   (h) the day is the administrators' to read: a teacher, the pupil and the guardians read none of it, in the register, the
+ *       answers they are given or a registerutdrag of anybody but the pupil; the pupil is told yes or no, as a field of their row.
  *
  * It makes a school of its own and drops it.
  *
@@ -28,6 +31,8 @@ import { FamilyReadsService } from '../../src/family/family-reads.service';
 import { LeaveService } from '../../src/family/leave.service';
 import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { readZip } from '../../src/schedule-exchange/zip';
+import { SubjectAccessService } from '../../src/school-export/subject-access.service';
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { UsersService } from '../../src/users/users.service';
 
@@ -122,7 +127,7 @@ async function main(): Promise<void> {
         () => users.update(teacher.id, { adultFrom: today }, asRektor),
         (error: unknown) => error instanceof BadRequestException && codeOf(error) === 'ADULT_DATE_NEEDS_A_PUPIL',
       );
-      assert.equal((await one<{ n: string }>(`SELECT count(*) AS n FROM "Users" WHERE "schoolId" = $1 AND "adultFrom" IS NOT NULL`, [school])).n, '0');
+      assert.equal((await one<{ n: string }>(`SELECT count(*) AS n FROM "PupilAdultDates" WHERE "schoolId" = $1`, [school])).n, '0');
     });
     await check('(c) the expedition sets the day: the register shows it and the log says who', async () => {
       await users.update(ella.id, { adultFrom: addDays(today, 1) }, asExpedition);
@@ -165,6 +170,52 @@ async function main(): Promise<void> {
       assert.deepEqual(await listed(asVera), [veras, own].sort());
       await assert.rejects(() => file(4, asPupil), (error: unknown) => codeOf(error) === 'LEAVE_PUPIL_NOT_OF_AGE');
       assert.equal((await users.roleChanges(ella.id, asRektor)).length, 3);
+    });
+
+    await check('(g) the pupil of age takes back what a guardian filed, and nobody does before that day', async () => {
+      const waiting = (await file(5, asVera)).id;
+      await assert.rejects(() => leave.withdrawLeaveRequest(waiting, asPupil), (error: unknown) => codeOf(error) === 'LEAVE_WITHDRAW_NOT_YOURS');
+      await assert.rejects(() => leave.withdrawLeaveRequest(waiting, asBo), (error: unknown) => codeOf(error) === 'LEAVE_WITHDRAW_NOT_YOURS');
+      await users.update(ella.id, { adultFrom: today }, asRektor);
+      assert.deepEqual(await leave.withdrawLeaveRequest(waiting, asPupil), { id: waiting, status: 'WITHDRAWN' });
+      assert.equal((await one<{ s: string }>(`SELECT status::text AS s FROM "LeaveRequests" WHERE id = $1`, [waiting])).s, 'WITHDRAWN');
+    });
+
+    await check('(h) the day is the administrators’ alone, and the pupil is told yes or no', async () => {
+      const asTeacher = as(teacher, Role.TEACHER);
+      const dates = (who: AuthenticatedUser) => api.withRls(who, (tx) => tx.pupilAdultDate.count());
+      assert.equal(await dates(asRektor), 1);
+      for (const who of [asTeacher, asPupil, asVera, asBo]) assert.equal(await dates(who), 0, who.role);
+      // Their own and everybody else's rows of the register, with the relation asked for: no day comes with it.
+      for (const who of [asTeacher, asPupil, asVera]) {
+        const rows = await api.withRls(who, (tx) => tx.user.findMany({ include: { adultDate: true } }));
+        assert.ok(rows.length > 0, who.role);
+        assert.deepEqual(rows.filter((row) => row.adultDate !== null), [], who.role);
+        assert.ok(!JSON.stringify(rows).includes('adultFrom'), who.role);
+      }
+      for (const answer of [await reads.children(asVera), await leave.listLeaveRequests({}, asPupil)]) {
+        assert.ok(!JSON.stringify(answer).includes('adultFrom'));
+      }
+      const told = (who: AuthenticatedUser) =>
+        api.withRls(who, (tx) => tx.$queryRaw<Array<{ ofAge: boolean }>>`SELECT public."ofAge"(u) AS "ofAge" FROM "Users" u WHERE u."id" = ${ella.id}::uuid`);
+      assert.deepEqual(await told(asPupil), [{ ofAge: true }]);
+      for (const who of [asVera, asTeacher, asRektor]) assert.deepEqual(await told(who), [{ ofAge: false }], who.role);
+
+      // A registerutdrag: the day is in the pupil's own, and in nobody else's, also with the pupil along or the one who set it.
+      // A day no timestamp of the run can carry, and tomorrow, which the log has held: neither is today's.
+      const theDay = '2020-02-17';
+      await users.update(ella.id, { adultFrom: theDay }, asRektor);
+      const days = [theDay, addDays(today, 1)];
+      const access = new SubjectAccessService(api);
+      const holds = async (about: string, withRelated: boolean) => {
+        const files = readZip(Buffer.from((await access.extract(asRektor, about, withRelated)).contentBase64, 'base64'), {
+          maxEntryBytes: 1 << 26, maxTotalBytes: 1 << 27, maxEntries: 500,
+        });
+        return [...files].filter(([name, data]) => name.startsWith('data/') && days.some((value) => data.toString('utf8').includes(value))).map(([name]) => name).sort();
+      };
+      assert.deepEqual(await holds(ella.id, false), ['data/person/userrolechanges.csv', 'data/personer.csv']);
+      assert.deepEqual(await holds(vera.id, true), [], 'a guardian with the pupil along');
+      assert.deepEqual(await holds(rektor.id, false), [], 'the administrator who set it');
     });
   } finally {
     await drop();

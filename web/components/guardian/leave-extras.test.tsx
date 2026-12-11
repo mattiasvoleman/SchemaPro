@@ -176,8 +176,8 @@ const consentOf = (state: LeaveRequest["consent"]["state"], mine: LeaveRequest["
   state,
   mine,
 });
-const row = (request: LeaveRequest, language: "sv" | "en" = "sv", filedByMe = false) =>
-  render(intl(language, <LeaveRowExtras leave={request} name="Ella Nord" span="19–21 okt 2026" filedByMe={filedByMe} />));
+const row = (request: LeaveRequest, language: "sv" | "en" = "sv", mayWithdraw = false) =>
+  render(intl(language, <LeaveRowExtras leave={request} name="Ella Nord" span="19–21 okt 2026" mayWithdraw={mayWithdraw} />));
 
 describe("the list's part: where the consent stands", () => {
   it("says a request waits for the guardians' consent, to whoever applied, and offers no answer", () => {

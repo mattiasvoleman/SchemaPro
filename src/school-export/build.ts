@@ -270,7 +270,7 @@ export async function buildArchive(zip: StreamingZip, ctx: BuildContext, audit: 
       if (rows.length === 0) continue;
       const columns = Object.keys(rows[0]!);
       // The rows of a table that is about a pupil, where the pupil is not one asked for, keep the act and lose the pupil.
-      let emptied = emptyPupilPart(table, rows, idSet) + emptyForeignCells(table, rows, idSet);
+      let emptied = emptyPupilPart(table, rows, idSet) + emptyForeignCells(table, rows, idSet, ctx.scope.subject);
       const lines = rows.map((row) =>
         csvLine(
           columns.map((column) => {

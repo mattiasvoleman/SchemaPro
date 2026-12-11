@@ -983,7 +983,8 @@ BEGIN
   UPDATE "Users" SET "isActive" = false, "updatedAt" = now() WHERE id = erik;
 
   -- Gustav files for himself, so he is of age (20270402090000): the pupil's arm asks that he is (section 98).
-  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01', "updatedAt" = now() WHERE "authId" = '00000000-0000-4000-8000-000000000957';
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+  SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u."authId" = '00000000-0000-4000-8000-000000000957';
 
   -- Gustav's own request, filed in this earlier transaction while the
   -- school delegated nothing, so its trigger told nobody: section 98 asserts
@@ -1579,6 +1580,14 @@ BEGIN
   UPDATE "Rooms" SET "siteId" = (SELECT id FROM "Sites" WHERE "schoolId" = m AND name = 'Roller Norra')
    WHERE "schoolId" = m AND name = 'Roller 1';
 END $$;
+
+-- A pupil's day of age (20270402090000), so the role matrix (section 116) has a row of PupilAdultDates to probe. The
+-- second pupil: the first files nothing here, and no other section reads the matrix school's leave. Planted on its own and
+-- only when missing, like the blocks above.
+INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+SELECT u.id, u."schoolId", DATE '2030-01-01' FROM "Users" u
+ WHERE u."authId" = '00000000-0000-4000-8000-000000000114'
+ON CONFLICT ("userId") DO NOTHING;
 
 -- Schemaförslag (20261125090000): Roller i skolan's matrix school gets a finished run with one
 -- candidate, so the role matrix (section 116) has a row of each table to probe. A block of its

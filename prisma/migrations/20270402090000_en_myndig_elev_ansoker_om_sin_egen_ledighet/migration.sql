@@ -9,19 +9,24 @@
 --
 -- ## Vad det blir
 --
---   * Users."adultFrom": dagen eleven blir myndig, bara på en elev (CHECK). Eleven är myndig när dagen är i dag eller förbi,
---     räknat i Europe/Stockholm, och den regeln står på ett ställe (app.pupil_is_of_age). Födelsedatumet lagras inte. Observera att
---     ett datum som registersynken satt är födelsedatumet flyttat 18 år: det är lika avslöjande och ska skyddas som ett.
---   * Datumet skrivs och tas bort av en administratör som skriver registret (Personal) eller av SS12000-synken, och av ingen annan
---     (triggern Users_the_adult_date_is_the_registers, AR403): inte av eleven själv, en lärare eller en integrationsnyckel. En elev som
---     slutar vara elev tappar det, och gallringens pseudonymisering tar bort det ur personen och ur loggen.
+--   * PupilAdultDates: dagen eleven blir myndig, en rad per elev som har en. Eleven är myndig när dagen är i dag eller förbi,
+--     räknat i Europe/Stockholm, och den regeln står på ett ställe (app.pupil_is_of_age). Födelsedatumet lagras inte, men ett
+--     datum som registersynken satt är födelsedatumet flyttat 18 år och ska skyddas som ett. Därför en egen tabell och ingen
+--     kolumn på Users: radskyddet kan inte dölja en kolumn för lärare, elever och vårdnadshavare, som läser Users-rader som
+--     samma databasroll som administratören. Tabellens rader läses bara av skolans administratörer (huvudmannens läsare är en
+--     av dem) och synken. Allt annat frågar ja eller nej genom funktionerna nedan, och eleven själv får svaret som ett fält
+--     på sin egen rad (public."ofAge").
+--   * Datumet skrivs av en administratör som skriver registret (Personal) eller av SS12000-synken, och tas bort av en sådan
+--     administratör: radskyddets armar nekar alla andra, också eleven själv, en lärare och en integrationsnyckel. En elev som
+--     slutar vara elev tappar det, och gallringens pseudonymisering tar bort det och dess spår i loggen.
 --   * Vem som satte, ändrade eller tog bort det, och när, står i UserRoleChanges (fromAdultFrom, toAdultFrom), som databasen skriver.
 --   * Bara en myndig elev ansöker själv, och en ansökan om en myndig elev frågar ingen vårdnadshavare.
 --   * En vårdnadshavare till en myndig elev läser ingen av elevens ledighetsansökningar, inte heller äldre och inte heller egna,
 --     skriver ingen (ansöka, samtycka, dra tillbaka), läser inte frånvaron en beviljad ledighet skrev, och ser inte längre notiser om
 --     elevens ledighet. Mejl och push om den går inte till vårdnadshavare (app.outbound_hidden_leave_notices).
 --   * En väntande ansökan som en vårdnadshavare lämnat innan eleven blev myndig avgörs som vanligt. Samtycket som saknas håller den
---     inte längre (ingen har vårdnaden), och beslutet går till eleven (app.leave_decision_recipient).
+--     inte längre (ingen har vårdnaden), beslutet går till eleven (app.leave_decision_recipient), och eleven får dra tillbaka den
+--     (app.leave_request_withdraw och LeaveRequests_gate), liksom varje väntande ansökan om sig själv.
 --
 -- ## Vad som inte ändras
 --
@@ -30,10 +35,10 @@
 --
 -- ## Låsen
 --
--- ADD COLUMN, CHECK, triggerbytet och policybytena tar ACCESS EXCLUSIVE på Users, UserRoleChanges, LeaveRequests, AbsenceReports och
--- Notifications: alla tas tillsammans, NOWAIT, i en slinga på 30 s med lock_timeout 5 s (policy-migration-lock-order), så att filen
--- aldrig väntar med ett lås i handen och stannar efter 30 s utan att ha ändrat något. Kolumnerna har ingen eller konstant default och
--- skriver inga rader, och CHECK:en läser Users en gång (ingen rad har ett datum).
+-- Den nya tabellens nycklar, triggern på Users, ADD COLUMN och policybytena behöver Schools, Users, UserRoleChanges,
+-- LeaveRequests, AbsenceReports och Notifications: alla tas tillsammans, NOWAIT, i en slinga på 30 s med lock_timeout 5 s
+-- (policy-migration-lock-order), så att filen aldrig väntar med ett lås i handen och stannar efter 30 s utan att ha ändrat något.
+-- Kolumnerna har ingen default och inga rader skrivs.
 --
 -- ## Funktioner och policyer läses ur katalogen
 --
@@ -43,9 +48,9 @@
 --
 -- ## Under en driftsättning
 --
--- Kör migreringen FÖRE API:t och webben mergas: webben läser kolumnen i profilen. Det gamla API:t skriver som förut: en omyndig
--- elevs egen ansökan nekas av armen (42501, ett 500 i den gamla koden) tills det nya API:t svarar 403 med en kod. Ingen elev har ett
--- datum förrän en administratör eller synken satt det.
+-- Kör migreringen FÖRE API:t och webben mergas: webben läser fältet ofAge i profilen. Det gamla API:t skriver som förut: en
+-- omyndig elevs egen ansökan nekas av armen (42501, ett 500 i den gamla koden) tills det nya API:t svarar 403 med en kod. Ingen
+-- elev har ett datum förrän en administratör eller synken satt det.
 
 DO $$
 DECLARE
@@ -54,6 +59,7 @@ BEGIN
   PERFORM set_config('lock_timeout', '5s', true);
   LOOP
     BEGIN
+      LOCK TABLE "Schools" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
       LOCK TABLE "Users" IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE "UserRoleChanges" IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE "LeaveRequests" IN ACCESS EXCLUSIVE MODE NOWAIT;
@@ -62,7 +68,7 @@ BEGIN
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF clock_timestamp() > give_up THEN
-        RAISE EXCEPTION 'Users, UserRoleChanges, LeaveRequests, AbsenceReports and Notifications were not free at once in 30 s: nothing is changed. Run "prisma migrate resolve --rolled-back 20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet" before the next "prisma migrate deploy", which refuses (P3009) until then';
+        RAISE EXCEPTION 'Schools, Users, UserRoleChanges, LeaveRequests, AbsenceReports and Notifications were not free at once in 30 s: nothing is changed. Run "prisma migrate resolve --rolled-back 20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet" before the next "prisma migrate deploy", which refuses (P3009) until then';
       END IF;
       PERFORM pg_sleep(0.05);
     END;
@@ -70,22 +76,34 @@ BEGIN
 END
 $$;
 
-ALTER TABLE "Users" ADD COLUMN "adultFrom" DATE;
+CREATE TABLE "PupilAdultDates" (
+    "userId"    UUID NOT NULL,
+    "schoolId"  UUID NOT NULL,
+    "adultFrom" DATE NOT NULL,
 
-ALTER TABLE "Users"
-    ADD CONSTRAINT "Users_only_a_pupil_comes_of_age" CHECK ("adultFrom" IS NULL OR "role" = 'STUDENT');
+    CONSTRAINT "PupilAdultDates_pkey" PRIMARY KEY ("userId"),
+    CONSTRAINT "PupilAdultDates_userId_schoolId_key" UNIQUE ("userId", "schoolId")
+);
 
-COMMENT ON COLUMN "Users"."adultFrom" IS
-  'The day a pupil is of age (20270402090000), on a pupil only; NULL is not known. Of age from that day in Europe/Stockholm (app.pupil_is_of_age): files their own leave requests, no guardian is asked to consent, and no guardian reads or writes the pupil''s leave. Written by an administrator who writes the register or by the SS12000 sync (birth date + 18 years). The date of birth is not stored, but a date the sync wrote reveals it; gallring removes it. Every change is in UserRoleChanges.';
+ALTER TABLE "PupilAdultDates"
+    ADD CONSTRAINT "PupilAdultDates_schoolId_fkey" FOREIGN KEY ("schoolId")
+        REFERENCES "Schools"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    ADD CONSTRAINT "PupilAdultDates_userId_schoolId_fkey" FOREIGN KEY ("userId", "schoolId")
+        REFERENCES "Users"("id", "schoolId") ON DELETE CASCADE ON UPDATE NO ACTION;
+
+CREATE INDEX "PupilAdultDates_schoolId_idx" ON "PupilAdultDates"("schoolId");
+
+COMMENT ON TABLE "PupilAdultDates" IS
+  'The day a pupil is of age (20270402090000), a row for a pupil who has one. Of age from that day in Europe/Stockholm (app.pupil_is_of_age): files their own leave requests, no guardian is asked to consent, and no guardian reads or writes the pupil''s leave. Written by an administrator who writes the register or by the SS12000 sync (birth date + 18 years). The date of birth is not stored, but a date the sync wrote reveals it: read by the school''s administrators and the sync alone, everything else asks app.pupil_has_come_of_age. Gallring removes it. Every change is in UserRoleChanges.';
 
 ALTER TABLE "UserRoleChanges"
     ADD COLUMN "fromAdultFrom" DATE,
     ADD COLUMN "toAdultFrom"   DATE;
 
 COMMENT ON COLUMN "UserRoleChanges"."fromAdultFrom" IS
-  'Users.adultFrom before the change; NULL where there was none, and on every row written before 20270402090000.';
+  'PupilAdultDates.adultFrom before the change; NULL where there was none, and on every row written before 20270402090000.';
 COMMENT ON COLUMN "UserRoleChanges"."toAdultFrom" IS
-  'Users.adultFrom after the change; NULL where there is none.';
+  'PupilAdultDates.adultFrom after the change; NULL where there is none.';
 
 -- p_edits is [old, new, count, old, new, count, ...]: each old text must occur exactly count times in the function as it stands, or
 -- nothing is changed.
@@ -138,20 +156,29 @@ LANGUAGE sql STABLE SET search_path = "pg_catalog" AS $$
   SELECT p_adult_from IS NOT NULL AND p_adult_from <= (now() AT TIME ZONE 'Europe/Stockholm')::date
 $$;
 
--- A pupil of the current school, for the gateway and the pupil's own arm.
-CREATE FUNCTION app.leave_pupil_of_age(p_student uuid) RETURNS boolean
+-- Has this pupil of this school come of age? Asked by the functions of this file alone (no role may execute it): it answers
+-- about anybody, and says yes or no and never the day.
+CREATE FUNCTION app.pupil_has_come_of_age(p_student uuid, p_school uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   SELECT EXISTS (
-    SELECT 1 FROM "Users" u
-     WHERE u."id" = p_student AND u."schoolId" = app.current_school_id() AND app.pupil_is_of_age(u."adultFrom"))
+    SELECT 1 FROM "PupilAdultDates" d
+     WHERE d."userId" = p_student AND d."schoolId" = p_school AND app.pupil_is_of_age(d."adultFrom"))
+$$;
+
+-- A pupil of the current school, for the gateway and the pupil's own arm. It answers about the asker and the asker's own
+-- children alone: nobody else is told even yes or no.
+CREATE FUNCTION app.leave_pupil_of_age(p_student uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+  SELECT coalesce(p_student = app.current_user_id() OR p_student = ANY (app.current_guardian_child_ids()), false)
+     AND app.pupil_has_come_of_age(p_student, app.current_school_id())
 $$;
 
 -- The signed-in guardian's linked pupils who are of age: asked once per statement by the arms that hide their leave.
 CREATE FUNCTION app.current_guardian_adult_child_ids() RETURNS uuid[]
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
-  SELECT coalesce(array_agg(u."id" ORDER BY u."id"), '{}'::uuid[])
+  SELECT coalesce(array_agg(u."userId" ORDER BY u."userId"), '{}'::uuid[])
     FROM "GuardianStudents" gs
-    JOIN "Users" u ON u."id" = gs."studentId" AND u."schoolId" = gs."schoolId"
+    JOIN "PupilAdultDates" u ON u."userId" = gs."studentId" AND u."schoolId" = gs."schoolId"
    WHERE app.current_user_role() = 'GUARDIAN'
      AND gs."guardianId" = app.current_user_id()
      AND gs."schoolId" = app.current_school_id()
@@ -162,16 +189,15 @@ $$;
 CREATE FUNCTION app.leave_custody_open(p_guardian uuid, p_student uuid, p_school uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   SELECT app.ack_receipt_open(p_guardian, p_student, p_school)
-     AND NOT EXISTS (SELECT 1 FROM "Users" u
-                      WHERE u."id" = p_student AND u."schoolId" = p_school AND app.pupil_is_of_age(u."adultFrom"))
+     AND NOT app.pupil_has_come_of_age(p_student, p_school)
 $$;
 
 -- Who is told what was decided: whoever applied, or the pupil where the pupil is of age and a guardian applied.
 CREATE FUNCTION app.leave_decision_recipient(p_request uuid) RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
-  SELECT CASE WHEN app.pupil_is_of_age(s."adultFrom") AND q."role" = 'GUARDIAN' THEN r."studentId" ELSE r."requestedById" END
+  SELECT CASE WHEN app.pupil_has_come_of_age(r."studentId", r."schoolId") AND q."role" = 'GUARDIAN'
+              THEN r."studentId" ELSE r."requestedById" END
     FROM "LeaveRequests" r
-    JOIN "Users" s ON s."id" = r."studentId" AND s."schoolId" = r."schoolId"
     LEFT JOIN "Users" q ON q."id" = r."requestedById" AND q."schoolId" = r."schoolId"
    WHERE r."id" = p_request AND r."schoolId" = app.current_school_id()
      AND app.current_user_role() IN ('SCHOOL_ADMIN', 'TEACHER')
@@ -186,9 +212,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
      AND EXISTS (
        SELECT 1
          FROM "LeaveRequests" r
-         JOIN "Users" s ON s."id" = r."studentId" AND s."schoolId" = r."schoolId"
         WHERE r."schoolId" = p_school
-          AND app.pupil_is_of_age(s."adultFrom")
+          AND app.pupil_has_come_of_age(r."studentId", r."schoolId")
           AND (r."id" = CASE WHEN p_meta ->> 'leaveRequestId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                              THEN (p_meta ->> 'leaveRequestId')::uuid END
                OR (p_meta ->> 'leaveRequestId' IS NULL AND r."requestedById" = p_user
@@ -227,7 +252,8 @@ DECLARE
   r text;
 BEGIN
   FOREACH fn IN ARRAY ARRAY[
-    'app.pupil_is_of_age(date)', 'app.leave_pupil_of_age(uuid)', 'app.current_guardian_adult_child_ids()',
+    'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_pupil_of_age(uuid)',
+    'app.current_guardian_adult_child_ids()',
     'app.leave_custody_open(uuid, uuid, uuid)', 'app.leave_decision_recipient(uuid)', 'app.leave_notice_is_hidden(uuid, uuid, text, jsonb)',
     'app.current_hidden_leave_notice_ids()', 'app.outbound_hidden_leave_notices(uuid, uuid[])'
   ] LOOP
@@ -252,105 +278,180 @@ BEGIN
 END
 $$;
 
--- ---------------------------------------------------------------------------
--- The register: who writes the date, and what is kept of it
--- ---------------------------------------------------------------------------
-
--- The date goes with anybody who is not a pupil. Zeroed and not refused, as the teaching mark is, and the log says so.
-SELECT pg_temp.k6b_patch('app.users_profile_follows_the_role()'::regprocedure, ARRAY[
-$o$    NEW."teaches" := false;
-  END IF;
-$o$,
-$n$    NEW."teaches" := false;
-  END IF;
-  -- Of age (20270402090000): the date is a pupil's, and goes with anybody who is not one.
-  IF NEW."role" <> 'STUDENT' THEN
-    NEW."adultFrom" := NULL;
-  END IF;
-$n$, '1'
-]);
-
--- The log: a date set, changed or taken away is a row, also for a pupil created with it.
-SELECT pg_temp.k6b_patch('app.users_role_changes_are_logged()'::regprocedure, ARRAY[
-$o$IF NEW."role" <> 'SCHOOL_ADMIN' THEN$o$,
-$n$IF NEW."role" <> 'SCHOOL_ADMIN' AND NEW."adultFrom" IS NULL THEN$n$, '1',
-$o$"fromTeaches", "toTeaches", "actorId")$o$,
-$n$"fromTeaches", "toTeaches", "fromAdultFrom", "toAdultFrom", "actorId")$n$, '2',
-$o$NULL, NEW."teaches", app.current_user_id());$o$,
-$n$NULL, NEW."teaches", NULL, NEW."adultFrom", app.current_user_id());$n$, '1',
-$o$OLD."teaches", NEW."teaches", app.current_user_id());$o$,
-$n$OLD."teaches", NEW."teaches", OLD."adultFrom", NEW."adultFrom", app.current_user_id());$n$, '1',
-$o$(NEW."role", NEW."adminProfile", NEW."hrRead", NEW."teaches") IS NOT DISTINCT FROM (OLD."role", OLD."adminProfile", OLD."hrRead", OLD."teaches")$o$,
-$n$(NEW."role", NEW."adminProfile", NEW."hrRead", NEW."teaches", NEW."adultFrom") IS NOT DISTINCT FROM (OLD."role", OLD."adminProfile", OLD."hrRead", OLD."teaches", OLD."adultFrom")$n$, '1'
-]);
-
-CREATE OR REPLACE TRIGGER "Users_role_changes_are_logged"
-    AFTER INSERT OR UPDATE OF "role", "adminProfile", "hrRead", "teaches", "adultFrom" ON "Users"
-    FOR EACH ROW EXECUTE FUNCTION app.users_role_changes_are_logged();
-
--- An administrator who writes the register, or the register's own sync. UPDATE OF fires when a statement names the column, so a
--- role change that zeroes it (above) is not asked again.
-CREATE FUNCTION app.users_the_adult_date_is_the_registers() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    IF NEW."adultFrom" IS NULL THEN
-      RETURN NEW;
-    END IF;
-  ELSIF NEW."adultFrom" IS NOT DISTINCT FROM OLD."adultFrom" THEN
-    RETURN NEW;
-  END IF;
-  -- The owner (seed, a migration, gallring, a correction by hand) writes with no person and no principal.
-  IF app.current_user_id() IS NULL AND app.current_service_school_id() IS NULL AND app.current_sync_school_id() IS NULL THEN
-    RETURN NEW;
-  END IF;
-  IF app.current_sync_school_id() = NEW."schoolId" THEN
-    RETURN NEW;
-  END IF;
-  IF app.current_user_id() IS NULL
-     OR app.current_user_role() IS DISTINCT FROM 'SCHOOL_ADMIN'
-     OR NOT app.current_user_may('PERSONAL', true) THEN
-    RAISE EXCEPTION 'ADULT_DATE_IS_THE_REGISTERS: bara en administratör eller registrets synk sätter när en elev blir myndig'
-      USING ERRCODE = 'AR403',
-            DETAIL  = 'area=PERSONAL';
-  END IF;
-  RETURN NEW;
-END
+-- The signed-in pupil's own yes or no, as a computed field of their row (PostgREST: select=...,ofAge). Of anybody else's row,
+-- and for anybody else, false: it never says a day, and a teacher cannot ask about a pupil.
+CREATE FUNCTION public."ofAge"("Users") RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+  SELECT coalesce($1."id" = app.current_user_id(), false) AND app.leave_pupil_of_age($1."id")
 $$;
-
-CREATE TRIGGER "Users_the_adult_date_is_the_registers"
-    BEFORE INSERT OR UPDATE OF "adultFrom" ON "Users"
-    FOR EACH ROW EXECUTE FUNCTION app.users_the_adult_date_is_the_registers();
 
 DO $$
 DECLARE
   r text;
 BEGIN
-  REVOKE ALL ON FUNCTION app.users_the_adult_date_is_the_registers() FROM PUBLIC;
-  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_authenticated'] LOOP
+  REVOKE ALL ON FUNCTION public."ofAge"("Users") FROM PUBLIC;
+  FOREACH r IN ARRAY ARRAY['anon', 'service_role'] LOOP
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION app.users_the_adult_date_is_the_registers() FROM %I', r);
+      EXECUTE format('REVOKE ALL ON FUNCTION public."ofAge"("Users") FROM %I', r);
     END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    GRANT EXECUTE ON FUNCTION public."ofAge"("Users") TO authenticated;
+  END IF;
+END
+$$;
+
+-- ---------------------------------------------------------------------------
+-- The register: who writes the date, and what is kept of it
+-- ---------------------------------------------------------------------------
+
+-- Read by the school's administrators and the sync; written by an administrator who writes PERSONAL, and by the sync, which sets
+-- and moves a day and takes none away (it deletes through no table). No arm for a teacher, a pupil, a guardian or an integration
+-- key, and no grant to PostgREST's roles.
+ALTER TABLE "PupilAdultDates" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  r text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_authenticated') THEN
+    CREATE POLICY "pupil_adult_dates_admin_select" ON "PupilAdultDates"
+        FOR SELECT TO "app_authenticated"
+        USING ("schoolId" = (select app.current_school_id())
+               AND (select app.current_user_role()) = 'SCHOOL_ADMIN');
+    CREATE POLICY "pupil_adult_dates_admin_insert" ON "PupilAdultDates"
+        FOR INSERT TO "app_authenticated"
+        WITH CHECK ("schoolId" = (select app.current_school_id())
+                    AND (select app.current_user_role()) = 'SCHOOL_ADMIN'
+                    AND (select app.current_user_may('PERSONAL', true)));
+    CREATE POLICY "pupil_adult_dates_admin_update" ON "PupilAdultDates"
+        FOR UPDATE TO "app_authenticated"
+        USING ("schoolId" = (select app.current_school_id())
+               AND (select app.current_user_role()) = 'SCHOOL_ADMIN')
+        WITH CHECK ("schoolId" = (select app.current_school_id())
+                    AND (select app.current_user_role()) = 'SCHOOL_ADMIN'
+                    AND (select app.current_user_may('PERSONAL', true)));
+    CREATE POLICY "pupil_adult_dates_admin_delete" ON "PupilAdultDates"
+        FOR DELETE TO "app_authenticated"
+        USING ("schoolId" = (select app.current_school_id())
+               AND (select app.current_user_role()) = 'SCHOOL_ADMIN'
+               AND (select app.current_user_may('PERSONAL', true)));
+    CREATE POLICY "pupil_adult_dates_sync_select" ON "PupilAdultDates"
+        FOR SELECT TO "app_authenticated"
+        USING ("schoolId" = app.current_sync_school_id());
+    CREATE POLICY "pupil_adult_dates_sync_insert" ON "PupilAdultDates"
+        FOR INSERT TO "app_authenticated"
+        WITH CHECK ("schoolId" = app.current_sync_school_id());
+    CREATE POLICY "pupil_adult_dates_sync_update" ON "PupilAdultDates"
+        FOR UPDATE TO "app_authenticated"
+        USING ("schoolId" = app.current_sync_school_id())
+        WITH CHECK ("schoolId" = app.current_sync_school_id());
+
+    REVOKE ALL ON "PupilAdultDates" FROM app_authenticated;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON "PupilAdultDates" TO app_authenticated;
+  END IF;
+
+  FOREACH r IN ARRAY ARRAY['authenticated', 'anon'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON "PupilAdultDates" FROM %I', r);
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON "PupilAdultDates" FROM service_role;
+    GRANT SELECT ON "PupilAdultDates" TO service_role;
+  END IF;
+  -- PostgreSQL 17's MAINTAIN (REINDEX, CLUSTER, VACUUM, LOCK): the owner's alone.
+  IF current_setting('server_version_num')::int >= 170000 THEN
+    FOREACH r IN ARRAY ARRAY['authenticated', 'app_authenticated', 'service_role', 'anon'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+        EXECUTE format('REVOKE MAINTAIN ON "PupilAdultDates" FROM %I', r);
+      END IF;
+    END LOOP;
+  END IF;
+END
+$$;
+
+-- A pupil's row alone, also for the owner's writes (a seed, a correction by hand). Who may write is the arms' above and no
+-- trigger's: their refusal is the one the gateway words by area. AFTER the write, so that row security answers first.
+CREATE FUNCTION app.pupil_adult_dates_are_a_pupils() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM "Users" u WHERE u."id" = NEW."userId" AND u."schoolId" = NEW."schoolId" AND u."role" = 'STUDENT') THEN
+    RAISE EXCEPTION 'Only a pupil comes of age: %', NEW."userId"
+      USING ERRCODE = '23514', CONSTRAINT = 'PupilAdultDates_only_a_pupil';
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER "PupilAdultDates_are_a_pupils"
+    AFTER INSERT OR UPDATE ON "PupilAdultDates"
+    FOR EACH ROW EXECUTE FUNCTION app.pupil_adult_dates_are_a_pupils();
+
+-- The log: a date set, changed or taken away is a row of the person's history, with what they were at the time. A person who is
+-- being removed has no history to add to.
+CREATE FUNCTION app.pupil_adult_dates_are_logged() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+DECLARE
+  was date := CASE WHEN TG_OP = 'INSERT' THEN NULL ELSE OLD."adultFrom" END;
+  becomes date := CASE WHEN TG_OP = 'DELETE' THEN NULL ELSE NEW."adultFrom" END;
+  who uuid := CASE WHEN TG_OP = 'DELETE' THEN OLD."userId" ELSE NEW."userId" END;
+BEGIN
+  IF was IS NOT DISTINCT FROM becomes THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO "UserRoleChanges" ("schoolId", "userId", "fromRole", "toRole", "fromProfile", "toProfile",
+                                 "fromHrRead", "toHrRead", "fromTeaches", "toTeaches", "fromAdultFrom", "toAdultFrom", "actorId")
+  SELECT u."schoolId", u."id", u."role", u."role", u."adminProfile", u."adminProfile",
+         u."hrRead", u."hrRead", u."teaches", u."teaches", was, becomes, app.current_user_id()
+    FROM "Users" u
+   -- A removal of the person cascades here after their row is gone, so it adds nothing.
+   WHERE u."id" = who;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER "PupilAdultDates_are_logged"
+    AFTER INSERT OR UPDATE OR DELETE ON "PupilAdultDates"
+    FOR EACH ROW EXECUTE FUNCTION app.pupil_adult_dates_are_logged();
+
+-- Of age is a pupil's: the date goes with anybody who stops being one.
+CREATE FUNCTION app.users_the_adult_date_follows_the_pupil() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+BEGIN
+  DELETE FROM "PupilAdultDates" WHERE "userId" = NEW."id";
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER "Users_the_adult_date_follows_the_pupil"
+    AFTER UPDATE OF "role" ON "Users"
+    FOR EACH ROW WHEN (OLD."role" = 'STUDENT' AND NEW."role" <> 'STUDENT')
+    EXECUTE FUNCTION app.users_the_adult_date_follows_the_pupil();
+
+DO $$
+DECLARE
+  fn text;
+  r text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY['app.pupil_adult_dates_are_a_pupils()', 'app.pupil_adult_dates_are_logged()',
+                            'app.users_the_adult_date_follows_the_pupil()'] LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', fn);
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_authenticated'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+        EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', fn, r);
+      END IF;
+    END LOOP;
   END LOOP;
 END
 $$;
 
--- The sync may write it, with the names, the class and the deactivation it writes already.
-SELECT pg_temp.k6b_patch('app.users_sync_writes_are_narrow()'::regprocedure, ARRAY[
-$o$'isActive', 'deactivatedAt', 'updatedAt'];$o$,
-$n$'isActive', 'deactivatedAt', 'updatedAt', 'adultFrom'];$n$, '1'
-]);
-
 -- A pseudonym keeps no date, which would give away its day of birth, and no log of one.
 SELECT pg_temp.k6b_patch('app.gallring_pseudonymise'::regproc, ARRAY[
-$o$      "invitedAt"       = NULL,
-$o$,
-$n$      "invitedAt"       = NULL,
-      "adultFrom"       = NULL,
-$n$, '1',
 $o$  -- Löne-id (20270206090000): the payroll system's number, as the signature.
 $o$,
-$n$  -- Of age (20270402090000): the rows that only said the date go, and the others lose it.
+$n$  -- Of age (20270402090000): the date goes, then the rows that only said it, and the others lose it.
+  DELETE FROM "PupilAdultDates" WHERE "schoolId" = r."schoolId" AND "userId" = ANY (due);
   DELETE FROM "UserRoleChanges" c
    WHERE c."schoolId" = r."schoolId" AND c."userId" = ANY (due)
      AND (c."fromAdultFrom" IS NOT NULL OR c."toAdultFrom" IS NOT NULL)
@@ -371,9 +472,7 @@ $n$, '1'
 SELECT pg_temp.k6b_patch('app.leave_requests_policy()'::regprocedure, ARRAY[
 $o$  NEW."consentRequired" := pol."requireAllGuardians";$o$,
 $n$  -- Of age (20270402090000): nobody holds custody of such a pupil.
-  NEW."consentRequired" := pol."requireAllGuardians" AND NOT EXISTS (
-    SELECT 1 FROM "Users" u
-     WHERE u."id" = NEW."studentId" AND u."schoolId" = NEW."schoolId" AND app.pupil_is_of_age(u."adultFrom"));$n$, '1'
+  NEW."consentRequired" := pol."requireAllGuardians" AND NOT app.pupil_has_come_of_age(NEW."studentId", NEW."schoolId");$n$, '1'
 ]);
 
 -- Custody ends the day the pupil comes of age: nothing waits for, asks or reminds such a guardian.
@@ -396,7 +495,7 @@ SELECT pg_temp.k6b_patch('app.leave_consent_answer(uuid, boolean)'::regprocedure
 $o$  SELECT lc."consented" INTO c
 $o$,
 $n$  -- Of age (20270402090000): the guardian no longer answers for the pupil, whatever they answered before.
-  IF EXISTS (SELECT 1 FROM "Users" u WHERE u."id" = q."studentId" AND u."schoolId" = sch AND app.pupil_is_of_age(u."adultFrom")) THEN
+  IF app.pupil_has_come_of_age(q."studentId", sch) THEN
     RAISE EXCEPTION 'LEAVE_CONSENT_CUSTODY_ENDED' USING ERRCODE = 'LV410';
   END IF;
   SELECT lc."consented" INTO c
@@ -415,9 +514,23 @@ $n$app.leave_custody_open(c."guardianId", r."studentId", c."schoolId")$n$, '2'
 
 SELECT pg_temp.k6b_patch('app.leave_request_withdraw(uuid)'::regprocedure, ARRAY[
 $o$AND r."requestedById" = me AND r."status" = 'PENDING';$o$,
-$n$AND r."requestedById" = me AND r."status" = 'PENDING'
-     -- Of age (20270402090000): a guardian no longer writes the pupil's leave, also what they filed themselves.
-     AND NOT (app.current_user_role() = 'GUARDIAN' AND app.leave_pupil_of_age(r."studentId"));$n$, '1'
+$n$AND r."status" = 'PENDING'
+     -- Of age (20270402090000): the pupil takes back any request about themselves, also one a guardian filed before the day,
+     -- and a guardian no longer writes the pupil's leave, also what they filed themselves.
+     AND (r."requestedById" = me
+          OR (r."studentId" = me AND app.current_user_role() = 'STUDENT' AND app.pupil_has_come_of_age(me, school)))
+     AND NOT (app.current_user_role() = 'GUARDIAN' AND app.pupil_has_come_of_age(r."studentId", school));$n$, '1'
+]);
+
+-- The gate's own rule of who takes a request back (K6) lets the pupil of age through, as the door above does.
+SELECT pg_temp.k6b_patch('app.leave_requests_gate()'::regprocedure, ARRAY[
+$o$    IF OLD."requestedById" IS DISTINCT FROM app.current_user_id() THEN
+$o$,
+$n$    -- Of age (20270402090000): the pupil the request is about takes it back too, whoever filed it.
+    IF OLD."requestedById" IS DISTINCT FROM app.current_user_id()
+       AND NOT coalesce(OLD."studentId" = app.current_user_id() AND app.current_user_role() = 'STUDENT'
+                        AND app.pupil_has_come_of_age(OLD."studentId", OLD."schoolId"), false) THEN
+$n$, '1'
 ]);
 
 -- The pupil's arm asks that the pupil is of age (20261015130000, and the decided columns of 20261023091000).

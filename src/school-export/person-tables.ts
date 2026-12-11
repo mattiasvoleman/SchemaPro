@@ -89,6 +89,11 @@ export interface PersonDump {
    * (a candidate's `lessons` is NOT NULL DEFAULT '[]'), and a null does not.
    */
   hidden?: readonly string[];
+  /**
+   * `columns` are kept only on the rows where the person in `column` is the one the extract is about, and are empty on every other: not
+   * for the member of staff who made the change, nor for a person who comes with the extract. A day of age gives away a day of birth.
+   */
+  ofSubject?: { column: string; columns: readonly string[] };
   kind: AccessKind;
 }
 
@@ -98,6 +103,10 @@ const dump = (
   through: PersonDump['through'] = [],
   inside: readonly string[] = [],
 ): PersonTableDecision => ({ dump: { columns, kind, through, inside } });
+
+/** `columns` stay only in the extract of the person in `column`: see PersonDump.ofSubject. */
+const withOwnOnly = (decision: PersonTableDecision, column: string, columns: readonly string[]): PersonTableDecision =>
+  'dump' in decision ? { dump: { ...decision.dump, ofSubject: { column, columns } } } : decision;
 
 /** The rows are about a pupil: see PersonDump.pupil. */
 const aboutPupil = (decision: PersonTableDecision, column: string, hides: readonly string[]): PersonTableDecision =>
@@ -180,7 +189,10 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   // K7b, whole: the role, the administrator profile, HR-läs and whether an administrator teaches are what the people page shows every
   // administrator (UserRoleChanges is `readOnly` in admin-areas.ts), and the row is the record of who gave whom which authority. It holds
   // no HR figure, no health category and no free text. Not the colleague's HR data in the sense of hr-visibility.ts.
-  UserRoleChanges: dump(['userId', 'actorId']),
+  // The day a pupil is of age (K6b) is in the rows too, and gives away a day of birth: only in the extract of that pupil.
+  UserRoleChanges: withOwnOnly(dump(['userId', 'actorId']), 'userId', ['fromAdultFrom', 'toAdultFrom']),
+  // The day itself is a column of data/personer.csv, in the extract of the pupil it is about and in no other person's.
+  PupilAdultDates: { covered: 'data/personer.csv (kolumnen myndig_fran, bara för den utdraget gäller)' },
   PersonProtections: dump(['userId']),
   // The person's code in the löneunderlag while marked (20270206091000): theirs, as the mark is.
   PayrollPseudonyms: dump(['userId']),
@@ -590,11 +602,20 @@ export function emptyPupilPart(file: TableFile, rows: Array<Record<string, unkno
  * asked for are named only in the run's json (PersonDump.askedBy), and the columns that are empty in every row (PersonDump.hidden).
  * Returns how many cells that held something were emptied, for the manifest.
  */
-export function emptyForeignCells(file: TableFile, rows: Array<Record<string, unknown>>, asked: ReadonlySet<string>): number {
-  const { askedBy: askers = [], hidden = [] } = file.dump;
-  if (askers.length === 0 && hidden.length === 0) return 0;
+export function emptyForeignCells(file: TableFile, rows: Array<Record<string, unknown>>, asked: ReadonlySet<string>, subject?: string): number {
+  const { askedBy: askers = [], hidden = [], ofSubject } = file.dump;
+  if (askers.length === 0 && hidden.length === 0 && !ofSubject) return 0;
   let emptied = 0;
   for (const row of rows) {
+    const whose = ofSubject ? row[ofSubject.column] : undefined;
+    // Without a subject there is nobody they are for, so they go: the safe way to be wrong.
+    if (ofSubject && !(typeof whose === 'string' && whose.toLowerCase() === subject)) {
+      for (const column of ofSubject.columns) {
+        if (row[column] === null || row[column] === undefined) continue;
+        row[column] = null;
+        emptied += 1;
+      }
+    }
     for (const column of askers) {
       const who = row[column];
       if (typeof who !== 'string' || asked.has(who.toLowerCase())) continue;
