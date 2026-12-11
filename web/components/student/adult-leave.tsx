@@ -25,8 +25,8 @@ import { toDateString } from "@/lib/utils";
 
 /*
  * A pupil of age applies for their own leave (K6b): the same form and the same list as the guardian's page, about the
- * signed-in pupil alone. The page draws this only from the pupil's day of age (profile.adultFrom, lib/of-age.ts), and
- * the gateway and the database ask the same; fetched with lazy(), so no other pupil downloads it.
+ * signed-in pupil alone. The page draws this only for a pupil of age (profile.ofAge, the database's own yes or no),
+ * and the gateway and the database ask the same; fetched with lazy(), so no other pupil downloads it.
  */
 export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; name: string; school: School | null }) {
   const t = useTranslations("guardian");
@@ -146,12 +146,13 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
                     {t("decisionNote")}: {leave.decisionNote}
                   </p>
                 ) : null}
-                {hasLeaveExtras(leave, pupilId) ? (
+                {/* Every request listed here is the pupil's own, also one a guardian filed before the day: theirs to take back. */}
+                {leave.status === "PENDING" || hasLeaveExtras(leave) ? (
                   <LeaveRowExtras
                     leave={leave}
                     name={name}
                     span={spanText(leave.startDate, leave.endDate)}
-                    filedByMe={leave.requestedById === pupilId}
+                    mayWithdraw
                     school={school?.name ?? ""}
                   />
                 ) : null}

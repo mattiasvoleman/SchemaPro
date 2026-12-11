@@ -75,10 +75,10 @@ export interface Profile {
    */
   teaches?: boolean;
   /**
-   * The day a pupil is of age (Users.adultFrom, YYYY-MM-DD, 20270402090000): from that day they file their own leave
-   * requests on /student (lib/of-age.ts). Absent or null where there is none.
+   * The signed-in pupil has come of age (public."ofAge", 20270402090000): they file their own leave requests on /student. The
+   * day itself is not read here. Absent or false for everybody else.
    */
-  adultFrom?: string | null;
+  ofAge?: boolean;
 }
 
 /**
@@ -388,7 +388,7 @@ export interface Person {
    * web does not send it; `undefined` is false.
    */
   teaches?: boolean;
-  /** The day a pupil is of age (Users.adultFrom, YYYY-MM-DD): GET /users answers with it. */
+  /** The day a pupil is of age (PupilAdultDates, YYYY-MM-DD): GET /users answers an administrator with it. */
   adultFrom?: string | null;
 }
 

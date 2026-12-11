@@ -310,7 +310,7 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
   const gustav = await person('STUDENT', 'gustav', 'Gustav', g7b);
   await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, vera.id, ella.id]);
   // Gustav files for himself below, so is marked as of age (20270402090000), as an administrator would.
-  await owner.query(`UPDATE "Users" SET "adultFrom" = '2020-01-01' WHERE id = $1`, [gustav.id]);
+  await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT id, "schoolId", '2020-01-01' FROM "Users" WHERE id = $1`, [gustav.id]);
   const as = (who: Person, role: Role): AuthenticatedUser => ({ authId: who.authId, userId: who.id, schoolId: s, role });
   const admin = as(rektor, Role.SCHOOL_ADMIN);
   const annaUser = as(anna, Role.TEACHER);

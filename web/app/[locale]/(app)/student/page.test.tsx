@@ -19,7 +19,7 @@ const state = vi.hoisted(() => ({
   rasts: [] as unknown[],
   groupId: "g-41" as string | null,
   role: "STUDENT",
-  adultFrom: undefined as string | null | undefined,
+  ofAge: undefined as boolean | undefined,
 }));
 
 vi.mock("@/lib/queries", () => ({
@@ -45,7 +45,7 @@ vi.mock("@/components/profile-context", () => ({
       lastName: "Elev",
       email: "alva@skola.se",
       studentGroupId: state.groupId,
-      adultFrom: state.adultFrom,
+      ofAge: state.ofAge,
     },
     school: null,
   }),
@@ -98,7 +98,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(`${MONDAY}T09:00:00.000Z`));
   state.groupId = "g-41";
   state.role = "STUDENT";
-  state.adultFrom = undefined;
+  state.ofAge = undefined;
   state.lessonsFailed = false;
   state.lessons = [
     {
@@ -162,17 +162,16 @@ describe("the pupil's meal", () => {
 });
 
 describe("a pupil of age's own leave (K6b)", () => {
-  it("is offered to a pupil from the day they are of age, about that pupil", async () => {
-    // The page's clock stands on the Monday: the day itself is of age.
-    state.adultFrom = MONDAY;
+  it("is offered to a pupil the database says is of age, about that pupil", async () => {
+    state.ofAge = true;
     render(<StudentSchedulePage />);
     expect(await screen.findByText("own-leave p-1")).toBeInTheDocument();
   });
 
-  it("is not offered before the day or without one, nor to a teacher or administrator who opens the page", () => {
-    for (const [role, adultFrom] of [["STUDENT", undefined], ["STUDENT", null], ["STUDENT", "2099-01-01"], ["TEACHER", "2000-01-01"], ["SCHOOL_ADMIN", "2000-01-01"]] as const) {
+  it("is not offered to a pupil who is not, nor to a teacher or administrator who opens the page", () => {
+    for (const [role, ofAge] of [["STUDENT", undefined], ["STUDENT", false], ["TEACHER", true], ["SCHOOL_ADMIN", true]] as const) {
       state.role = role;
-      state.adultFrom = adultFrom;
+      state.ofAge = ofAge;
       render(<StudentSchedulePage />);
       expect(screen.queryByText("own-leave p-1")).not.toBeInTheDocument();
       cleanup();

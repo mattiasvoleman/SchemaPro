@@ -277,6 +277,7 @@ model School {
   teacherMarksTowards     SharedTeacherMark[] @relation("SharedTeacherMarkWithSchool")
   /// Skyddad identitet (20270107090000): the school's marks of its protected people, and who set or removed them.
   personProtections       PersonProtection[] @relation("PersonProtectionSchool")
+  pupilAdultDates         PupilAdultDate[]
   /// The löneunderlag's codes for the school's marked persons (20270206091000).
   payrollPseudonyms       PayrollPseudonym[] @relation("PayrollPseudonymSchool")
   personProtectionEvents  PersonProtectionEvent[] @relation("PersonProtectionEventSchool")
@@ -440,12 +441,6 @@ model User {
   /// Adds the teacher's own arms beside the administrator's, through
   /// app.current_user_teaches(); no policy asks for it yet.
   teaches         Boolean   @default(false)
-  /// The day a pupil is of age (20270402090000): of age from that day in Europe/Stockholm (app.pupil_is_of_age), when they
-  /// file their own leave requests and no guardian reads or writes them. Only on a STUDENT (CHECK Users_only_a_pupil_comes_of_age,
-  /// cleared when the role changes), written by an administrator who writes the register or by the SS12000 sync (birth date + 18
-  /// years), and cleared by gallring. The date of birth is not stored, though a date the sync wrote reveals it. Every change is in
-  /// UserRoleChanges.
-  adultFrom       DateTime? @db.Date
   /// When the row took the login it holds now (20261204090000): stamped by
   /// the trigger Users_login_since_is_the_logins on insert and on a change
   /// of authId, kept on every other write. A login's default row, when a
@@ -567,6 +562,8 @@ model User {
   substitutePoolMemberships SubstitutePoolMember[] @relation("PoolMemberUser")
   /// This person's changes of role, profile and HR-läs, written by a trigger.
   roleChanges               UserRoleChange[]       @relation("RoleChangeSubject")
+  /// The day a pupil is of age, if one is set (20270402090000).
+  adultDate                 PupilAdultDate?
   deactivations             UserDeactivation[]     @relation("UserDeactivationSubject")
 
   @@unique([schoolId, email])
@@ -603,7 +600,7 @@ model UserRoleChange {
   /// before the column; toTeaches is false on every such row, when nobody taught.
   fromTeaches Boolean?
   toTeaches   Boolean       @default(false)
-  /// Users.adultFrom before and after (20270402090000); null where there is none, and on every row written before the column.
+  /// PupilAdultDates.adultFrom before and after (20270402090000); null where there is none, and on every row written before the column.
   fromAdultFrom DateTime? @db.Date
   toAdultFrom   DateTime? @db.Date
   /// app.current_user_id() of the writer; null for a migration, the seed, the
@@ -615,6 +612,24 @@ model UserRoleChange {
 
   @@index([schoolId, userId, createdAt(sort: Desc)])
   @@map("UserRoleChanges")
+}
+
+/// The day a pupil is of age (20270402090000): a row for a pupil who has one. Of age from that day in Europe/Stockholm
+/// (app.pupil_is_of_age): files their own leave requests and no guardian reads or writes them. Only a STUDENT's (a trigger; the
+/// row goes when the role changes), written by an administrator who writes the register or by the SS12000 sync (birth date + 18
+/// years), removed by gallring. The date of birth is not stored, but a date the sync wrote reveals it: read by the school's
+/// administrators and the sync alone, and everything else asks app.leave_pupil_of_age. Every change is in UserRoleChanges.
+model PupilAdultDate {
+  userId    String   @id @db.Uuid
+  schoolId  String   @db.Uuid
+  adultFrom DateTime @db.Date
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, schoolId])
+  @@index([schoolId])
+  @@map("PupilAdultDates")
 }
 
 /// One period a person has been inactive (20270210090000): from startsAt, the

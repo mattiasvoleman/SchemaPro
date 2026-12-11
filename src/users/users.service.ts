@@ -88,7 +88,7 @@ export const TEACHES_NEEDS_AN_ADMINISTRATOR = 'TEACHES_NEEDS_AN_ADMINISTRATOR';
 export const A_READER_DOES_NOT_TEACH = 'A_READER_DOES_NOT_TEACH';
 /** The problem `code` of a mark set on a teacher: a teacher teaches already. */
 export const A_TEACHER_TEACHES_ALREADY = 'A_TEACHER_TEACHES_ALREADY';
-/** The problem `code` of a day of age (Users.adultFrom) set on somebody who is no pupil. */
+/** The problem `code` of a day of age (PupilAdultDates) set on somebody who is no pupil. */
 export const ADULT_DATE_NEEDS_A_PUPIL = 'ADULT_DATE_NEEDS_A_PUPIL';
 
 /**
@@ -196,7 +196,7 @@ export interface PersonView {
    * school's teachers.
    */
   teaches: boolean;
-  /** The day a pupil is of age (Users.adultFrom), YYYY-MM-DD, or null: the people page shows and sets it. */
+  /** The day a pupil is of age (PupilAdultDates), YYYY-MM-DD, or null: the people page shows and sets it. */
   adultFrom: string | null;
 }
 
@@ -255,7 +255,7 @@ export interface RoleChangeView {
    */
   fromTeaches: boolean | null;
   toTeaches: boolean;
-  /** Users.adultFrom before and after (20270402090000), YYYY-MM-DD or null where there is none. */
+  /** PupilAdultDates.adultFrom before and after (20270402090000), YYYY-MM-DD or null where there is none. */
   fromAdultFrom: string | null;
   toAdultFrom: string | null;
   /** Who made it; null for a migration, the seed, or a writer since removed. */
@@ -340,15 +340,16 @@ export class UsersService {
           studentGroupId: true,
           invitedAt: true,
           teaches: true,
-          adultFrom: true,
+          // Read by an administrator alone (PupilAdultDates): this route is the administrators'.
+          adultDate: { select: { adultFrom: true } },
         },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
       });
       await recordRead(tx, 'PEOPLE', people.map((person) => person.id), user.channel);
-      return people.map((person) => ({
+      return people.map(({ adultDate, ...person }) => ({
         ...person,
         invitedAt: person.invitedAt ? person.invitedAt.toISOString() : null,
-        adultFrom: person.adultFrom ? toDateString(person.adultFrom) : null,
+        adultFrom: adultDate ? toDateString(adultDate.adultFrom) : null,
       }));
     });
   }
@@ -780,9 +781,9 @@ export class UsersService {
         // the role, so a teacher or guardian sitting in a student group is
         // handed the students' read path on that group's lessons.
         const [current] = await tx.$queryRaw<
-          Pick<User, 'role' | 'studentGroupId' | 'pseudonymisedAt' | 'adminProfile' | 'hrRead' | 'teaches' | 'adultFrom' | 'isActive' | 'schoolId' | 'email' | 'invitedAt'>[]
+          Pick<User, 'role' | 'studentGroupId' | 'pseudonymisedAt' | 'adminProfile' | 'hrRead' | 'teaches' | 'isActive' | 'schoolId' | 'email' | 'invitedAt'>[]
         >`
-          SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "adultFrom", "isActive", "schoolId", "email", "invitedAt"
+          SELECT "role", "studentGroupId", "pseudonymisedAt", "adminProfile", "hrRead", "teaches", "isActive", "schoolId", "email", "invitedAt"
           FROM "Users"
           WHERE "id" = ${id}::uuid
           FOR NO KEY UPDATE
@@ -838,8 +839,12 @@ export class UsersService {
         if (dto.adultFrom && role !== 'STUDENT') {
           throw new BadRequestException({ message: 'Bara en elev har ett datum då hen blir myndig.', code: ADULT_DATE_NEEDS_A_PUPIL });
         }
-        const storedAdultFrom = current.adultFrom ? toDateString(current.adultFrom) : null;
+        // Read only for a request that names it, under the lock on the person's row above.
+        const storedDate = dto.adultFrom === undefined ? null : await tx.pupilAdultDate.findUnique({ where: { userId: id }, select: { adultFrom: true } });
+        const storedAdultFrom = storedDate ? toDateString(storedDate.adultFrom) : null;
         const adultFromChanged = dto.adultFrom !== undefined && dto.adultFrom !== storedAdultFrom;
+        // Asked here too: row security refuses a write, but a removal by somebody who may not would only touch no row.
+        if (adultFromChanged) assertAdministratorMay(user, { kind: 'area', areas: ['PERSONAL'] });
         const stillDecides =
           role === 'SCHOOL_ADMIN' && profileDecides(profile.adminProfile) && (dto.isActive ?? current.isActive);
         if (current.role === 'SCHOOL_ADMIN' && profileDecides(current.adminProfile) && current.isActive && !stillDecides) {
@@ -881,7 +886,6 @@ export class UsersService {
             // An UPDATE and never an upsert's create half: the BEFORE INSERT trigger judges the proposed row, which
             // has no post (prisma-upsert-checks-the-proposed-row).
             ...(teachesChanged ? { teaches: dto.teaches } : {}),
-            ...(adultFromChanged ? { adultFrom: dto.adultFrom ? parseUtcDate(dto.adultFrom) : null } : {}),
             ...(dto.firstName !== undefined ? { firstName: dto.firstName } : {}),
             ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
             ...(addressChanges ? { email: dto.email } : {}),
@@ -892,6 +896,19 @@ export class UsersService {
             ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
           },
         });
+        // The day of age, after the row: the database asks that it is a pupil's, and takes it away itself when the role leaves.
+        if (adultFromChanged) {
+          if (dto.adultFrom) {
+            const adultFrom = parseUtcDate(dto.adultFrom);
+            await tx.pupilAdultDate.upsert({
+              where: { userId: id },
+              create: { userId: id, schoolId: current.schoolId, adultFrom },
+              update: { adultFrom },
+            });
+          } else {
+            await tx.pupilAdultDate.deleteMany({ where: { userId: id } });
+          }
+        }
         // The open period Users_deactivations_are_kept has just opened (or opened before, for a person who was
         // inactive already) starts at the day's end, and never later than the period was recorded: a last day is not
         // in the future, and a person named for today is counted to the click, as without a date.

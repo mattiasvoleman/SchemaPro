@@ -809,6 +809,27 @@ describe('LeaveService', () => {
       expect(tx.$queryRaw).not.toHaveBeenCalled();
     });
 
+    it('lets the pupil of age take back what a guardian filed about them, and no pupil before that day (K6b)', async () => {
+      const PUPIL_ID = '77777777-7777-4777-8777-777777777777';
+      const pupil = testUser({ role: Role.STUDENT, userId: PUPIL_ID, schoolId: SCHOOL_ID });
+      tx.leaveRequest.findUnique.mockResolvedValue({ requestedById: GUARDIAN_ID, studentId: PUPIL_ID, status: 'PENDING' });
+
+      tx.$queryRaw = jest.fn().mockResolvedValueOnce([{ ofAge: true }]).mockResolvedValueOnce([{ withdrawn: true }]);
+      await expect(service.withdrawLeaveRequest(REQUEST_ID, pupil)).resolves.toEqual({ id: REQUEST_ID, status: 'WITHDRAWN' });
+      expect(rawCall(tx.$queryRaw as jest.Mock).sql).toContain('app.leave_pupil_of_age(');
+
+      // Not of age yet: the guardian's request stays the guardian's.
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ ofAge: false }]);
+      await expect(service.withdrawLeaveRequest(REQUEST_ID, pupil)).rejects.toThrow(ForbiddenException);
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+
+      // Of age, but the request is about somebody else: nothing is even asked.
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ ofAge: true }]);
+      tx.leaveRequest.findUnique.mockResolvedValue({ requestedById: GUARDIAN_ID, studentId: ANNA, status: 'PENDING' });
+      await expect(service.withdrawLeaveRequest(REQUEST_ID, pupil)).rejects.toThrow(ForbiddenException);
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+
     it('403s a login that carries no person before anything is read: a service account takes nothing back', async () => {
       tx.$queryRaw = jest.fn();
       await expect(service.withdrawLeaveRequest(REQUEST_ID, testUser({ role: Role.SCHOOL_ADMIN, userId: undefined, schoolId: SCHOOL_ID }))).rejects.toThrow(ForbiddenException);

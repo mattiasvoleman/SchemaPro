@@ -429,7 +429,7 @@ describe('SS12000 sync (e2e)', () => {
       const applied = w.changes.filter((c) => c['applied']);
       // The rename, and the linked pupil's day of age from the register's birth date (K6b).
       expect(applied.map((c) => `${c['entity']}:${c['op']}`)).toEqual(['PERSON:UPDATE', 'PERSON:UPDATE']);
-      expect(w.rawStatements.some((sql) => sql.includes('SET "adultFrom"'))).toBe(true);
+      expect(w.rawStatements.some((sql) => sql.includes('INSERT INTO "PupilAdultDates"'))).toBe(true);
       expect(w.changes.find((c) => c['op'] === 'DEACTIVATE')).toMatchObject({ applied: false, autoApplicable: false, localId: '10000002-0000-4000-8000-000000000000' });
       expect(harness.tx.user.createMany).not.toHaveBeenCalled();
       expect(w.rawStatements.some((sql) => sql.includes('SET "isActive" = false'))).toBe(false);

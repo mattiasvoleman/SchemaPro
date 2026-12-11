@@ -103,7 +103,10 @@ export async function ledighetspolicyChecks(owner: Client, api: PrismaService, m
   const p3 = await person('STUDENT', 'p3', { group: k1 });
   // P1 files for themselves twice below. Of age only around those filings (20270402090000), as an administrator would set it:
   // from that day the guardians neither file nor read P1's leave.
-  const ofAge = (from: string | null) => owner.query(`UPDATE "Users" SET "adultFrom" = $2 WHERE id = $1`, [p1.id, from]);
+  const ofAge = (from: string | null) =>
+    from === null
+      ? owner.query(`DELETE FROM "PupilAdultDates" WHERE "userId" = $1`, [p1.id])
+      : owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT id, "schoolId", $2::date FROM "Users" WHERE id = $1`, [p1.id, from]);
   const g1 = await person('GUARDIAN', 'g1');
   const g2 = await person('GUARDIAN', 'g2');
   const g3 = await person('GUARDIAN', 'g3');

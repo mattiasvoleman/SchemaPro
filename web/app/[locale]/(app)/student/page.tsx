@@ -15,7 +15,6 @@ import {
   calendarLunchToBand,
   calendarRastToBand,
 } from "@/lib/lesson-mapper";
-import { isOfAge } from "@/lib/of-age";
 import { sheetFromGrid } from "@/lib/print-sheet";
 import { addDays, startOfIsoWeek, toDateString } from "@/lib/utils";
 import { Page } from "@/components/layout/page";
@@ -171,7 +170,7 @@ export default function StudentSchedulePage() {
           <TeachingTimeCard studentId={profile.id} />
         </Suspense>
       ) : null}
-      {profile.role === "STUDENT" && isOfAge(profile.adultFrom) ? (
+      {profile.role === "STUDENT" && profile.ofAge ? (
         <Suspense fallback={null}>
           <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />
         </Suspense>

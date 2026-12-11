@@ -67,7 +67,8 @@ export async function readLocalSlice(tx: PrismaClient, schoolId: string, options
         ss12000Id: true,
         invitedAt: true,
         updatedAt: true,
-        adultFrom: true,
+        // PupilAdultDates: the sync reads and writes its own school's, as an administrator does.
+        adultDate: { select: { adultFrom: true } },
       },
       orderBy: { id: 'asc' },
     }),
@@ -133,7 +134,7 @@ export async function readLocalSlice(tx: PrismaClient, schoolId: string, options
         ss12000Id: user.ss12000Id,
         invited: user.invitedAt !== null,
         updatedAt: user.updatedAt,
-        adultFrom: day(user.adultFrom),
+        adultFrom: day(user.adultDate?.adultFrom ?? null),
         deactivatedBySync: !user.isActive && deactivatedAt !== undefined && user.updatedAt.getTime() <= deactivatedAt,
       };
     }),

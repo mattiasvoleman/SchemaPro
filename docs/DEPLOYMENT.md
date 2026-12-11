@@ -8228,7 +8228,7 @@ Generera's five sliders (`preferredFree`, `preferredBusy`, `disruption`, `spread
 
 ## 44. A family takes back a leave request ("Ledighet och anmälan", omgång 15, K6, part b)
 
-Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
+Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. (From §55, also the pupil the request is about, from the day they are of age.) Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
 
 ### 44.1 What the migrations are
 
@@ -8677,12 +8677,13 @@ Before this, `leave_requests_student_insert` (`20261015130000`) let **every** si
 
 `20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet`:
 
-- **`Users."adultFrom"`** (`DATE`, `NULL` is not known), on a pupil only (`CHECK "Users_only_a_pupil_comes_of_age"`). A person who stops being a pupil loses it. **A pupil is of age from that day, in Europe/Stockholm** (`app.pupil_is_of_age`), and every path asks that one rule. No date of birth is stored, **but the date is the day of birth moved 18 years: treat it as one**.
-- **An administrator who writes the register (Personal) or the SS12000 sync writes it** (trigger `Users_the_adult_date_is_the_registers`, `AR403`): not the pupil, a teacher, a profile without Personal or an integration key (§55.4 for the sync).
-- **Who set, moved or removed it** is a row of `UserRoleChanges` (`fromAdultFrom`, `toAdultFrom`). Gallring's pseudonymisation takes the date off the person and out of the log.
+- **`PupilAdultDates`** (`userId`, `schoolId`, `adultFrom DATE`), a row for a pupil who has a day. **A pupil is of age from that day, in Europe/Stockholm** (`app.pupil_is_of_age`), and every path asks that one rule. No date of birth is stored, **but the date is the day of birth moved 18 years: treat it as one**. A person who stops being a pupil loses the row, and only a pupil can have one.
+- **It is a table and not a column of `Users`, so that row security can hide it.** Teachers, pupils and guardians read rows of `Users` under the same database role as an administrator, and row security hides no column. The rows are read by the school's administrators (the huvudman's reader among them) and the sync, and by nothing else: not by PostgREST's role at all. Everything else asks yes or no. The signed-in pupil gets that answer as a computed field of their own row (`public."ofAge"`), which says no about anybody else's row and for anybody else.
+- **An administrator who writes the register (Personal) or the SS12000 sync writes it** (the table's arms; the gateway answers `403 AREA_NOT_YOURS`): not the pupil, a teacher, a profile without Personal or an integration key. The sync takes no day away: it deletes through no table. (§55.4 for the sync's import from a birth date.)
+- **Who set, moved or removed it** is a row of `UserRoleChanges` (`fromAdultFrom`, `toAdultFrom`), read by administrators. Gallring's pseudonymisation takes the date away and out of the log. In a registerutdrag the day is in the extract of the pupil it is about and in no other person's, also not a guardian's with the pupil along.
 - **A pupil of age** files their own leave (`leave_requests_student_insert`, and `403 LEAVE_PUPIL_NOT_OF_AGE` from the gateway), and **a request about them asks no guardian**.
 - **A guardian of a pupil of age** reads none of the pupil's requests, also older ones and the ones they filed; files none (`403 LEAVE_PUPIL_IS_OF_AGE`), consents to none (`LV410`), takes none back; does not read the absence a granted leave wrote (`AbsenceReports.grantedLeave`), nor the notices about the leave in their inbox (a restrictive policy on `Notifications`, which web and app read straight from PostgREST); and no mail or push about it goes to them, also one already queued (`app.outbound_hidden_leave_notices`).
-- **A request a guardian filed before the pupil came of age** is decided as usual: the consent still missing no longer holds it (nobody has custody), and the decision goes to the pupil (`app.leave_decision_recipient`).
+- **A request a guardian filed before the pupil came of age** is decided as usual: the consent still missing no longer holds it (nobody has custody), and the decision goes to the pupil (`app.leave_decision_recipient`). While it waits, **the pupil may take it back** (`app.leave_request_withdraw`); the guardian no longer can.
 
 **What is not touched:** `consentRequired` on a request already written; the guardian's view of the pupil's timetable, attendance and absence reports, and Kvittens (`app.ack_receipt_open` is unchanged).
 
@@ -8690,18 +8691,18 @@ The migration patches functions at named places in the text that stands in the d
 
 ### 55.2 Deploy order and operations
 
-**Run the migration before the merge** (§20.2), after `20270401090000` (§54). **This order is not optional:** the web reads `Users."adultFrom"` in the signed-in person's profile, so a web deployed before the column exists shows nobody a profile.
+**Run the migration before the merge** (§20.2), after `20270401090000` (§54). **This order is not optional:** the web reads the field `ofAge` in the signed-in person's profile, so a web deployed before the function exists shows nobody a profile.
 
-It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `AbsenceReports` and `Notifications`, all five at once with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"were not free at once in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet` and then deploy again. The API before the release is not affected, except that a pupil who files through it is refused by the policy (a 500 there; neither the web nor the app had a form for it).
+It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `AbsenceReports` and `Notifications`, and `SHARE ROW EXCLUSIVE` on `Schools`, all at once with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"were not free at once in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet` and then deploy again. The API before the release is not affected, except that a pupil who files through it is refused by the policy (a 500 there; neither the web nor the app had a form for it).
 
-**After the release no pupil can file until a date is set.** Tell the school: *Personer › Redigera › Myndig från* on each pupil who is or will be 18 (rektor, a full administrator or the expedition).
+**After the release no pupil can file until a date is set.** **A school with a pupil register (SS12000) runs one Full sync** (§55.4). **Every other school sets the date by hand:** *Personer › Redigera › Myndig från* on each pupil who is or will be 18 (rektor, a full administrator or the expedition). A pupil born on 29 February is of age on 1 March.
 
-**Rolling back.** The gateway, the web and the app can be rolled back; the column, the log's columns, the triggers and the doors can stay, and the old code reads none of them. The arms that hide a pupil's leave from the guardians stay with the data: they act only where a date has been set. To switch them off, set `"adultFrom"` to `NULL` (as the owner) or restore the policies and functions from the migrations before; that is a decision about who may read what, not a technical one.
+**Rolling back.** The gateway, the web and the app can be rolled back; the table, the log's columns, the triggers and the doors can stay, and the old code reads none of them. The arms that hide a pupil's leave from the guardians stay with the data: they act only where a date has been set. To switch them off, delete the rows of `PupilAdultDates` (as the owner) or restore the policies and functions from the migrations before; that is a decision about who may read what, not a technical one.
 
 ### 55.3 What is not done
 
 - **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
-- **A request a guardian filed cannot be taken back** once the pupil is of age: the guardian no longer writes it, and only who filed a request takes it back (§44). The school can reject it.
+- **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
 
@@ -8712,5 +8713,5 @@ The consumer reads `Person.birthDate` of a person **with an enrolment** (a pupil
 - A new pupil is created with the date. A linked pupil whose date differs, or has none, gets an `UPDATE` proposal, selected and applied by the nightly auto-apply (a pupil matched by address: applied with the `LINK`). **The register's date wins over one set by hand**; where the register gives none, the school's date stands.
 - A date set or moved between the dry run and the apply makes the run stale (`basisHash`), as a name edit does.
 - **After the release, run one Full sync** per school that pulls from a register: an incremental run asks only for what changed at the source, so pupils whose records did not change get no date until a full one.
-- No migration (the column and the sync's right to write it are `20270402090000`'s). Rolling back the gateway stops the writes; dates already written stay and keep acting.
+- No migration (the table and the sync's right to write it are `20270402090000`'s). Rolling back the gateway stops the writes; dates already written stay and keep acting.
 

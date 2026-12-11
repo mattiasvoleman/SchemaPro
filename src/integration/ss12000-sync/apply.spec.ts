@@ -77,8 +77,13 @@ describe('applyChanges', () => {
     const createTeacher = change({ entity: 'PERSON', op: 'CREATE', externalId: ext(5), after: { role: 'TEACHER', firstName: 'Tor', lastName: 'Lund', email: 'tor@skola.se', adultFrom: '1998-05-17' } });
     await run([createPupil, createTeacher]);
     const [ella, tor] = tx.user.createMany.mock.calls[0]![0].data as Array<Record<string, unknown>>;
-    expect(ella!['adultFrom']).toEqual(new Date('2028-05-17T00:00:00.000Z'));
+    // The day is no column of the person: one row of its own, for the pupil alone, written after the person.
+    expect(ella).not.toHaveProperty('adultFrom');
     expect(tor).not.toHaveProperty('adultFrom');
+    expect(tx.pupilAdultDate.createMany).toHaveBeenCalledWith({
+      data: [{ userId: ella!['id'], schoolId: SCHOOL, adultFrom: new Date('2028-05-17T00:00:00.000Z') }],
+    });
+    expect(tx.user.createMany.mock.invocationCallOrder[0]).toBeLessThan(tx.pupilAdultDate.createMany.mock.invocationCallOrder[0]!);
   });
 
   it('writes the day of age of a pupil alone, in one statement', async () => {
@@ -87,7 +92,8 @@ describe('applyChanges', () => {
     const outcome = await run([day]);
     expect(outcome.applied).toEqual([day.id]);
     const [written] = sqlOf(tx);
-    expect(written!.text).toContain('SET "adultFrom" = v.adult_from');
+    expect(written!.text).toContain('INSERT INTO "PupilAdultDates"');
+    expect(written!.text).toContain('ON CONFLICT ("userId") DO UPDATE SET "adultFrom"');
     expect(written!.text).toContain(`u."role" = 'STUDENT'`);
     expect(written!.values).toEqual(expect.arrayContaining([loc(1), '2028-05-17', SCHOOL]));
   });

@@ -11911,7 +11911,7 @@ SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id
 DO $$
 DECLARE n bigint;
 BEGIN
-  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01' WHERE id = current_setting('app.test_rls34_child')::uuid;
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = current_setting('app.test_rls34_child')::uuid;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN RAISE EXCEPTION 'student leave: the admin marked % pupil(s), not the child', n; END IF;
 END $$;
@@ -20391,6 +20391,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('PublicationSettings', '{PUBLICERING}', '{PUBLICERING}', '{PUBLICERING}', '{}'),
   ('PublishedLessons', '{PUBLICERING}', '{PUBLICERING}', '{}', '{}'),
   ('PublishedLunchSittings', '{PUBLICERING}', '{}', '{}', '{}'),
+  ('PupilAdultDates', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
   ('Rasts', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
   ('ReportingDigests', '{}', '{}', '{}', '{}'),
   ('ReportingSettings', '{DRIFT}', '{DRIFT}', '{}', '{}'),
@@ -55998,12 +55999,12 @@ BEGIN
   -- A pupil for themselves meets the same rule. A pupil who files is of age (20270402090000), so is given a day here and has it
   -- taken away again: the administrator's filings below are about a pupil who is not of age.
   PERFORM pg_temp.k4_as(1);
-  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01' WHERE id = pg_temp.k4f('p1');
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 3, 1)$q$, 'LV413', 'a pupil three days ahead');
   PERFORM pg_temp.k4_file('p1', 8, 1);
   PERFORM pg_temp.k4_as(1);
-  UPDATE "Users" SET "adultFrom" = NULL WHERE id = pg_temp.k4f('p1');
+  DELETE FROM "PupilAdultDates" WHERE "userId" = pg_temp.k4f('p1');
   -- The administrator, who files for a family that rang, is let through, and the request is flagged for the decider.
   PERFORM pg_temp.k4_as(1);
   IF EXISTS (SELECT 1 FROM app.leave_filing_check(app.school_today() + 1, NULL, NULL, NULL)) THEN
@@ -56070,11 +56071,11 @@ BEGIN
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName", "contactPhone", "contactRelation")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', '  ', ' ', '')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('g1')), 'LV414', 'a guardian with a blank contact');
   PERFORM pg_temp.k4_as(1);
-  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01' WHERE id = pg_temp.k4f('p1');
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_as(11);
   PERFORM pg_temp.k4_refuses($q$SELECT pg_temp.k4_file('p1', 5, 1)$q$, 'LV414', 'a pupil with no contact');
   PERFORM pg_temp.k4_as(1);
-  UPDATE "Users" SET "adultFrom" = NULL WHERE id = pg_temp.k4f('p1');
+  DELETE FROM "PupilAdultDates" WHERE "userId" = pg_temp.k4f('p1');
   PERFORM pg_temp.k4_file('p1', 5, 1);
   PERFORM pg_temp.k4_refuses(format($q$INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName")
     VALUES (%L, %L, %L, current_date + 30, current_date + 30, 'Resa', 'Farmor')$q$, school, pg_temp.k4f('p1'), pg_temp.k4f('full')), 'LV415', 'a part of a contact from the administrator');
@@ -56297,7 +56298,7 @@ BEGIN
 
   -- A pupil of age (20270402090000): nobody holds custody of them, so their own request asks nobody, though the school asks
   -- every guardian, and their guardian no longer sees it (596o).
-  UPDATE "Users" SET "adultFrom" = DATE '2020-01-01' WHERE id = pg_temp.k4f('p3');
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2020-01-01' FROM "Users" u WHERE u.id = pg_temp.k4f('p3');
   PERFORM pg_temp.k4_as(13);
   req4 := pg_temp.k4_file('p3', 12, 1);
   PERFORM pg_temp.k4_expect('446 a pupil of age for themselves', pg_temp.k4_consent(req4), 'NOT_REQUIRED NOT_ASKED -/-/-');
@@ -56741,7 +56742,8 @@ BEGIN
 
   -- The rule of custody for leave is Kvittens' and the pupil's day of age (20270402090000): one function, which the one definition of
   -- consent asks, and the filing's trigger.
-  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_custody_open(uuid, uuid, uuid)'::regprocedure) NOT LIKE '%app.ack_receipt_open%app.pupil_is_of_age%' THEN
+  IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_custody_open(uuid, uuid, uuid)'::regprocedure) NOT LIKE '%app.ack_receipt_open%app.pupil_has_come_of_age%'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'app.pupil_has_come_of_age(uuid, uuid)'::regprocedure) NOT LIKE '%app.pupil_is_of_age%' THEN
     RAISE EXCEPTION 'ledighetspolicy 449: custody for leave is not Kvittens'' and the day of age';
   END IF;
   IF (SELECT prosrc FROM pg_proc WHERE oid = 'app.leave_consent_met_raw(uuid, uuid)'::regprocedure) NOT LIKE '%app.leave_custody_open%' THEN
@@ -57508,7 +57510,7 @@ BEGIN
   END IF;
   -- 20270206091000's body with the job's guard (20270224090000) as its first statement, and the day of age cleared from the pseudonym
   -- and its log (20270402090000).
-  IF md5(src) IS DISTINCT FROM 'c45b8948b467071a8851069d4eea0c17' THEN
+  IF md5(src) IS DISTINCT FROM '90ab7d360cc9418b8fad8db890b434b7' THEN
     RAISE EXCEPTION 'lid 464: app.gallring_pseudonymise is not 20270402090000''s body (md5 %); a release that restates it must carry the lines marked "skyddad identitet", "Löne-id" and "Of age"', md5(src);
   END IF;
   SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = 'app.teacher_employment_logs_append_only()'::regprocedure;
@@ -57542,7 +57544,7 @@ BEGIN
   UPDATE "TeacherEmployments" SET "payrollNumber" = 'HELD-1' WHERE id = held_post;
   INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES (gone, school, 'MANUAL'), (held, school, 'MANUAL');
   -- The departed pupil has a day of age (20270402090000), which the log records.
-  UPDATE "Users" SET "adultFrom" = DATE '2021-03-04' WHERE "authId" = '00000000-0000-4000-8000-000000000085';
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") SELECT u.id, u."schoolId", DATE '2021-03-04' FROM "Users" u WHERE u."authId" = '00000000-0000-4000-8000-000000000085';
   IF (SELECT count(*) FROM "UserRoleChanges" c JOIN "Users" u ON u.id = c."userId"
        WHERE u."authId" = '00000000-0000-4000-8000-000000000085' AND c."toAdultFrom" = DATE '2021-03-04') <> 1 THEN
     RAISE EXCEPTION 'lid 464: the departed pupil''s day of age is not logged; the clearing would prove nothing';
@@ -57582,7 +57584,7 @@ DECLARE
 BEGIN
   IF (SELECT "pseudonymisedAt" FROM "Users" WHERE id = gone) IS NULL THEN RAISE EXCEPTION 'lid 464: the departed teacher is not a pseudonym'; END IF;
   IF (SELECT "pseudonymisedAt" FROM "Users" WHERE id = held) IS NOT NULL THEN RAISE EXCEPTION 'lid 464: the teacher the SCB holds was pseudonymised'; END IF;
-  IF (SELECT "adultFrom" FROM "Users" WHERE id = current_setting('app.test_lid464_pupil')::uuid) IS NOT NULL THEN
+  IF EXISTS (SELECT 1 FROM "PupilAdultDates" WHERE "userId" = current_setting('app.test_lid464_pupil')::uuid) THEN
     RAISE EXCEPTION 'lid 464: the pseudonym kept its day of age';
   END IF;
   SELECT count(*) INTO n FROM "UserRoleChanges" WHERE "userId" = current_setting('app.test_lid464_pupil')::uuid;
@@ -60328,8 +60330,7 @@ BEGIN
   -- triggers (the profile follows the role, then the decision is judged on the row as written, then the post is asked for).
   FOR w IN SELECT * FROM (VALUES
       ('Users', 'Users_a_profile_follows_the_role', 'BEFORE INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches ON'),
-      -- The log also names the day of age (20270402090000, section 596o).
-      ('Users', 'Users_role_changes_are_logged', 'AFTER INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches, "adultFrom" ON'),
+      ('Users', 'Users_role_changes_are_logged', 'AFTER INSERT OR UPDATE OF role, "adminProfile", "hrRead", teaches ON'),
       ('Users', 'Users_teaching_has_a_post', 'BEFORE INSERT OR UPDATE OF teaches ON'),
       ('TeacherEmployments', 'TeacherEmployments_a_teaching_administrator_keeps_a_post', 'BEFORE DELETE OR UPDATE OF "userId", "schoolId" ON')
     ) AS t(tbl, trg, shape)

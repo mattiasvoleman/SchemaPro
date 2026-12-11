@@ -271,6 +271,8 @@ export async function applyChanges(
 
   // --- persons --------------------------------------------------------------
   const personCreates = of('PERSON', 'CREATE').filter((change) => change.externalId && change.after);
+  // The day a pupil is of age (K6b), where the register gave a birth date: its own table, written after the person.
+  const createdDays: Array<{ userId: string; schoolId: string; adultFrom: Date }> = [];
   const personRows = personCreates.map((change) => {
     const id = randomUUID();
     userByExt.set(change.externalId!, id);
@@ -288,12 +290,16 @@ export async function applyChanges(
       lastName: str(change.after!['lastName'])!,
       email: str(change.after!['email'])!,
       ss12000Id: change.externalId!,
-      // The day a pupil is of age (K6b), where the register gave a birth date.
-      ...(role === 'STUDENT' && str(change.after!['adultFrom']) ? { adultFrom: parseUtcDate(str(change.after!['adultFrom'])!) } : {}),
       updatedAt: stamp,
     };
   });
   for (const rows of chunks(personRows)) await tx.user.createMany({ data: rows });
+  for (const [index, change] of personCreates.entries()) {
+    const born = str(change.after!['adultFrom']);
+    const person = personRows[index]!;
+    if (person.role === 'STUDENT' && born) createdDays.push({ userId: person.id, schoolId, adultFrom: parseUtcDate(born)! });
+  }
+  for (const rows of chunks(createdDays)) await tx.pupilAdultDate.createMany({ data: rows });
 
   // A LINK needs an active row, a RELINK links a row that was deactivated and wakes it (never an administrator's).
   await linkByStatement(
@@ -346,7 +352,7 @@ export async function applyChanges(
     rows.forEach(({ change }) => done(change));
   }
 
-  // The day a pupil is of age (K6b): a pupil's alone, as the CHECK holds.
+  // The day a pupil is of age (K6b): a pupil's alone, as the table's trigger holds.
   const days: Array<{ change: StoredChange; userId: string }> = [];
   for (const change of of('PERSON', 'UPDATE').filter((c) => typeof c.after?.['adultFrom'] === 'string')) {
     const userId = userOf(change);
@@ -359,10 +365,11 @@ export async function applyChanges(
   for (const rows of chunks(days)) {
     const values = rows.map(({ change, userId }) => Prisma.sql`(${userId}::uuid, ${str(change.after!['adultFrom'])}::date)`);
     await tx.$executeRaw(Prisma.sql`
-      UPDATE "Users" u
-         SET "adultFrom" = v.adult_from, "updatedAt" = ${stamp}
+      INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+      SELECT u."id", u."schoolId", v.adult_from
         FROM (VALUES ${Prisma.join(values)}) AS v(id, adult_from)
-       WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" = 'STUDENT'`);
+        JOIN "Users" u ON u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" = 'STUDENT'
+      ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom"`);
     rows.forEach(({ change }) => done(change));
   }
   for (const change of of('PERSON', 'REACTIVATE')) {

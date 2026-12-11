@@ -431,7 +431,7 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
     });
 
     await check('(ss-k) a pupil’s day of age follows the register’s birth date, by apply and at night; without one the school’s stands, and no birth date is kept', async () => {
-      const day = async () => (await one<{ d: string | null }>(`SELECT "adultFrom"::text AS d FROM "Users" WHERE "schoolId" = $1 AND "ss12000Id" = $2`, [school.id, P1])).d;
+      const day = async () => (await one<{ d: string | null }>(`SELECT d."adultFrom"::text AS d FROM "Users" u LEFT JOIN "PupilAdultDates" d ON d."userId" = u."id" WHERE u."schoolId" = $1 AND u."ss12000Id" = $2`, [school.id, P1])).d;
       // The mock's pupils are born 2010-01-01: the applies above gave Ella that day.
       assert.equal(await day(), '2028-01-01');
       const ella = await userByExt(P1);
@@ -456,7 +456,8 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
       const birthDates = () =>
         all<{ t: string }>(
           `SELECT 'changes' AS t FROM "Ss12000SyncChanges" WHERE "schoolId" = $1 AND (coalesce("before"::text, '') || coalesce("after"::text, '')) ~ '2009-0[35]-0[45]|2010-01-01'
-           UNION ALL SELECT 'users' FROM "Users" u WHERE "schoolId" = $1 AND row_to_json(u)::text ~ '2009-0[35]-0[45]|2010-01-01'`,
+           UNION ALL SELECT 'users' FROM "Users" u WHERE "schoolId" = $1 AND row_to_json(u)::text ~ '2009-0[35]-0[45]|2010-01-01'
+           UNION ALL SELECT 'days' FROM "PupilAdultDates" d WHERE d."schoolId" = $1 AND row_to_json(d)::text ~ '2009-0[35]-0[45]|2010-01-01'`,
           [school.id],
         );
       assert.deepEqual(await birthDates(), [], 'a birth date was kept');

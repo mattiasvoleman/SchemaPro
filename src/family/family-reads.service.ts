@@ -23,7 +23,7 @@ export interface ChildView {
    * Stockholm, and one in Bangkok at 03:00 still on yesterday.
    */
   schoolToday: string;
-  /** The child is of age (Users.adultFrom reached): applies for their own leave, which the guardian no longer reads. No date. */
+  /** The child is of age (their day in PupilAdultDates has come): applies for their own leave, which the guardian no longer reads. No date. */
   ofAge: boolean;
 }
 

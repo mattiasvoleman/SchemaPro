@@ -213,7 +213,7 @@ describe('computeDiff: persons', () => {
     ]);
   });
 
-  // The day a pupil is of age (K6b, Users.adultFrom): the register's, where it gives a birth date.
+  // The day a pupil is of age (K6b, PupilAdultDates): the register's, where it gives a birth date.
   it('puts the day of age on a new pupil, and on nobody else', () => {
     const result = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), slice());
     expect(only(result.changes, 'PERSON', 'CREATE')[0]!.after).toMatchObject({ adultFrom: '2028-05-17' });
