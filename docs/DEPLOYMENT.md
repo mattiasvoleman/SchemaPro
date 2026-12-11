@@ -8228,7 +8228,7 @@ Generera's five sliders (`preferredFree`, `preferredBusy`, `disruption`, `spread
 
 ## 44. A family takes back a leave request ("Ledighet och anmälan", omgång 15, K6, part b)
 
-Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
+Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. (From §55, also the pupil the request is about, from the day they are of age.) Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
 
 ### 44.1 What the migrations are
 
@@ -8703,6 +8703,6 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 - **Nothing sets the date by itself in this release.** The SS12000 import that sets it from a birth date is its own change.
 - **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
-- **A request a guardian filed cannot be taken back** once the pupil is of age: the guardian no longer writes it, and only who filed a request takes it back (§44). The school can reject it.
+- **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
