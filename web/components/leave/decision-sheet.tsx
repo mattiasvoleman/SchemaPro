@@ -44,14 +44,14 @@ export function DecisionSheet({ decision, onReady }: { decision: LeaveDecisionDo
   return createPortal(
     <div className="print-sheet-root">
       <article className="mx-auto max-w-[180mm] text-[11pt] leading-relaxed text-black">
-        <p className="text-sm">{decision.school}</p>
+        <p className="text-sm [overflow-wrap:anywhere]">{decision.school}</p>
         <h1 className="text-[18pt] font-semibold">{t("title")}</h1>
         <p className="mt-2 text-[13pt] font-semibold">{t(`outcome${decision.status}`)}</p>
         <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1">
           {rows.map(([term, value]) => (
             <div key={term} className="contents">
               <dt className="text-[9pt] uppercase tracking-wide">{term}</dt>
-              <dd>{value}</dd>
+              <dd className="[overflow-wrap:anywhere]">{value}</dd>
             </div>
           ))}
         </dl>
