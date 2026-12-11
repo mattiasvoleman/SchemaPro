@@ -648,12 +648,14 @@ I dag står ett blocks lektioner i facket med `cannotPlace: 'BLOCK'` och ingen p
 
 **Hela blocket eller inget av det.** Generera vägrar ett block där några lektioner är låsta eller flyttade för hand medan resten är kvar att lägga (`BLOCK_PARTLY_LOCKED`), och det påfyllningen lägger blir låst. Enheten är därför blockets alla återstående kort: får ett av dem ingen tid tas de andra tillbaka ur förslaget, och blocket sägs som kvar.
 
-**Vilka block.** Första versionen tar ett block bara när
+**Vilka block** (`block-cards.ts`). Ett block tas bara när ingenting av det är kvar för Generera att lägga efteråt:
 
 - det varken följer ett annat blocks tider eller följs (`sameTimesAsBlockId`),
-- ingen post delar sina lektioner mellan lärare (som förläggningarna),
-- varje post har en lärare,
-- de lektioner blocket redan har är låsta och står som hela kort, så att varje post saknar samma lektioner.
+- det har inga förläggningar, som Generera själv lägger,
+- ingen post delar sina lektioner mellan lärare,
+- varje lektion att lägga har en lärare,
+- ingen post har en lektion som Generera lagt och ingen tagit över (varken handlagd, låst, öppnad för en klass eller fylld med elever): den lägger Generera om,
+- posterna saknar samma lektioner, så att varje kort blir helt.
 
 Övriga står kvar som i dag, med skälet sagt.
 
