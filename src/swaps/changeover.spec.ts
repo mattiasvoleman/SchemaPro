@@ -1,4 +1,4 @@
-import { breaksCorridor, corridorOfSpan, roundedCorridor, widestCorridor, CORRIDOR_GRID_MINUTES } from './changeover';
+import { corridorOfSpan, marginPastTheDay, nearTheDaysEdge, roundedCorridor, widestCorridor, CORRIDOR_GRID_MINUTES } from './changeover';
 
 /*
  * The corridor as the engine keeps it (optimization-engine/app/solver/frames.py `changeover_slots`): the widest over the frames whose years touch the
@@ -43,25 +43,26 @@ describe('the corridor of a stage', () => {
   });
 });
 
-describe('two lessons of one body', () => {
-  const lesson = (start: number, end: number, corridor: number) => ({ start, end, corridor });
+describe('the margins at the day’s edge', () => {
+  const past = (start: number, end: number, before: number, after: number, corridor = 0) => marginPastTheDay({ startMinutes: start, endMinutes: end }, { before, after, corridor });
 
-  it('break the corridor when the earlier one runs into the later one: back to back, or closer than the minutes', () => {
-    expect(breaksCorridor(lesson(480, 540, 5), lesson(540, 600, 5))).toBe(true);
-    expect(breaksCorridor(lesson(480, 540, 5), lesson(543, 600, 5))).toBe(true);
-    expect(breaksCorridor(lesson(480, 540, 5), lesson(545, 600, 5))).toBe(false);
+  it('counts the ombyte before 08:00 and the dusch with the corridor after 18:00, rounded up to the grid', () => {
+    expect(past(480, 540, 7, 0)).toBe(10);
+    expect(past(490, 540, 7, 0)).toBe(0);
+    expect(past(1020, 1080, 0, 0, 5)).toBe(5);
+    expect(past(1015, 1075, 0, 0, 5)).toBe(0);
+    expect(past(960, 1060, 0, 12, 10)).toBe(25);
+    expect(past(960, 1055, 0, 12, 10)).toBe(0);
   });
 
-  it('hold the corridor of the EARLIER lesson only: its own, not the later one\'s', () => {
-    // Earlier lesson has none, the later has ten: the earlier may be followed at once (the later's corridor runs after IT).
-    expect(breaksCorridor(lesson(480, 540, 0), lesson(540, 600, 10))).toBe(false);
-    // The other way round the ten counts.
-    expect(breaksCorridor(lesson(480, 540, 10), lesson(545, 600, 0))).toBe(true);
-    expect(breaksCorridor(lesson(480, 540, 10), lesson(550, 600, 0))).toBe(false);
+  it('says nothing of a lesson with no margin: standing outside the day is another rule', () => {
+    expect(past(420, 480, 0, 0)).toBe(0);
+    expect(past(1080, 1140, 0, 0)).toBe(0);
   });
 
-  it('are a plain clash and not this when they overlap, and fine when a school has no corridor', () => {
-    expect(breaksCorridor(lesson(480, 540, 5), lesson(530, 600, 5))).toBe(false);
-    expect(breaksCorridor(lesson(480, 540, 0), lesson(540, 600, 0))).toBe(false);
+  it('is asked of the lessons near an edge only', () => {
+    expect(nearTheDaysEdge({ startMinutes: 480, endMinutes: 540 })).toBe(true);
+    expect(nearTheDaysEdge({ startMinutes: 540, endMinutes: 960 })).toBe(false);
+    expect(nearTheDaysEdge({ startMinutes: 900, endMinutes: 965 })).toBe(true);
   });
 });

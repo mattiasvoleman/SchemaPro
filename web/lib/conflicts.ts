@@ -88,8 +88,8 @@ export interface ConflictHit {
    * server never sends would be a second vocabulary for one rule.
    */
   pupilBufferOnly?: true;
-  /** CHANGEOVER only: whose minutes they are and how many, the gateway's `params.resource` and `params.minutes`. */
-  resource?: "TEACHER" | "ROOM" | "GROUP";
+  /** CHANGEOVER only: whose minutes they are and how many, the gateway's `params.resource` and `params.minutes`. DAY: the lesson's own margins cross the day's edge, and no other lesson is named. */
+  resource?: "TEACHER" | "ROOM" | "GROUP" | "DAY";
   minutes?: number;
 }
 
@@ -758,6 +758,13 @@ export function validatePlacement(
 
   hits.push(...closingConstraints(candidate, constraints, gradeSpanOf).map((): ConflictHit => ({ kind: "AVAILABILITY" })));
   hits.push(...tooClose);
+
+  // The day's edge (src/swaps/changeover.ts marginPastTheDay): no ombyte before 08:00, no dusch and corridor after 18:00. A rule of the school day, so asked where the
+  // ramtider are, as FRAME is: a caller without them (the publish gate's mirror, year-clashes.contract.test.ts) is asked of clashes only.
+  const lead = Math.ceil((candidate.minutesBefore ?? 0) / 5) * 5;
+  const tail = Math.ceil((candidate.minutesAfter ?? 0) / 5) * 5 + own;
+  const past = lead > 0 && candidate.startMinutes - lead < 480 ? lead : tail > 0 && candidate.endMinutes + tail > 1080 ? tail : 0;
+  if (past && frames !== undefined) hits.push({ kind: "CHANGEOVER", resource: "DAY", minutes: past });
 
   // The frames last, so a lesson that is both double-booked and outside the
   // day reports the booking first — that is the one whose fix is unambiguous.

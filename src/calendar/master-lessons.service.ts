@@ -81,11 +81,14 @@ import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
+import { marginPastTheDay, nearTheDaysEdge } from '../swaps/changeover';
+import { DAY_END_MINUTES } from '../common/solver-grid';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
 
 export interface MasterLessonConflict {
-  kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY';
+  /** DAY: the pupils' minutes or the corridor cross the engine's day (marginPastTheDay). It names no other lesson, carries `corridorMinutes`, and is said only to a writer of the grid. */
+  kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY' | 'DAY';
   message: string;
   /** The other master lesson involved, when applicable. */
   masterLessonId?: string;
@@ -3076,8 +3079,10 @@ export class MasterLessonsService {
           ...sameDay,
           ...(options.alongside ?? []).filter((other) => other.id !== lesson.id),
         ];
+    // Also on an empty day when the candidate stands by the day's edge, for a writer of the grid: its own minutes may cross it (marginPastTheDay).
+    const byTheEdge = options.corridor !== undefined && nearTheDaysEdge(candidate);
     const buffers =
-      others.length === 0
+      others.length === 0 && !byTheEdge
         ? new Map<string, PupilBuffer>()
         : reads
           ? await reads.once(`buffers|${lesson.academicYearId}`, () => this.pupilBuffersOf(tx, lesson.academicYearId))
@@ -3156,7 +3161,9 @@ export class MasterLessonsService {
     const nearby =
       options.corridor !== undefined &&
       others.some((other) => toMinutes(other.startTime) < candidate.endMinutes + 60 && candidate.startMinutes < toMinutes(other.endTime) + 60);
-    const corridorOf = nearby ? await options.corridor!() : () => 0;
+    // For the day's edge only the marginal after the lesson can need the ramtider (at most the DTO's 60 minutes); ombyte and dusch are the buffers above.
+    const lateEnough = byTheEdge && candidate.endMinutes + candidateBuffer.minutesAfter + 60 > DAY_END_MINUTES;
+    const corridorOf = nearby || lateEnough ? await options.corridor!() : () => 0;
     const ownCorridor = corridorOf(lesson.studentGroupId);
     const sameTime = others.filter((other) => {
       if (!weeksCanOverlap(candidateWeeks, other)) return false;
@@ -3613,6 +3620,10 @@ export class MasterLessonsService {
             ? 'The room is unavailable in this slot.'
             : 'The student group is unavailable in this slot.';
       conflicts.push({ kind: 'AVAILABILITY', message: label });
+    }
+    const past = byTheEdge ? marginPastTheDay(candidate, { before: candidateBuffer.minutesBefore, after: candidateBuffer.minutesAfter, corridor: ownCorridor }) : 0;
+    if (past > 0) {
+      conflicts.push({ kind: 'DAY', corridorMinutes: past, message: 'Ombyte, dusch eller marginalen går över skoldagens kant (08:00–18:00).' });
     }
 
     return conflicts;

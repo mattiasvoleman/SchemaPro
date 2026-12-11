@@ -607,7 +607,8 @@ export function marginCausesOf(
   const causes = new Map<string, AiEngineConflictDetail>();
   for (const found of tight) {
     const row = rows[found.index];
-    if (!row || !found.refusedByEngine) continue;
+    // The day's edge has the engine's own sentence (PLACED_LESSON_MARGINS_PAST_THE_DAY) and no other lesson.
+    if (!row || !found.refusedByEngine || found.params['resource'] === 'DAY') continue;
     const requirement = anon.requirement(row.requirementId);
     const { day, start, end, ...rest } = found.params;
     causes.set(lineKey(requirement, row.dayOfWeek, clockOf(row.startTime)), {

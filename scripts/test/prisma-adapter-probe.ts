@@ -5871,7 +5871,9 @@ async function runChecks(
           // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
           // +1 since NO TWIN (propagate-template.ts, g637): a row that changes day is not carried onto a day where the lesson has a row that stays, so the days the rows land on are
           // asked of CalendarLessons in one SELECT, once, and only when a row changes day (a new teacher or a new hour above asks nothing). The drag moves the published row to another day.
-          'PATCH a drag': 40,
+          // +1 since the day's edge (E12c): the lesson starts at 08:00 and lands on a weekday with nothing else on it, where its pupils' ombyte could start before the day
+          // (marginPastTheDay), so their minutes are read there. On a day with another lesson the same read was made already.
+          'PATCH a drag': 41,
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
           // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).

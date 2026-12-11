@@ -226,6 +226,28 @@ describe('MasterLessonsService, domaren med ord', () => {
       await expect(moveTo('12:00', '13:00')).resolves.toBeDefined();
     });
 
+    // The engine keeps every margin inside 08:00-18:00 (PLACED_LESSON_MARGINS_PAST_THE_DAY), and so does the board (g681 F8).
+    it('refuses a lesson whose minutes after it would cross 18:00, as CHANGEOVER with the day as whose they are, and lets it end in time', async () => {
+      tx['frameTime']!['findMany']!.mockResolvedValue([{ minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: t('08:00'), endTime: t('18:00'), changeoverMinutes: 5 }]);
+      const body = await refusalOf(moveTo('17:00', '18:00'));
+      expect(body.params).toMatchObject({ reason: 'CHANGEOVER', resource: 'DAY', minutes: 5 });
+      expect(body.message).toContain('går över skoldagens kant');
+      await expect(moveTo('16:55', '17:55')).resolves.toBeDefined();
+    });
+
+    it('refuses an ombyte that would start before 08:00, with no marginal written at all', async () => {
+      tx['teachingRequirement']!['findMany']!.mockResolvedValue([{ studentGroupId: G7A, subjectId: SUBJECT, minutesBefore: 10, minutesAfter: 0 }]);
+      await expect(refusalOf(moveTo('08:00', '09:00'))).resolves.toMatchObject({ params: { reason: 'CHANGEOVER', resource: 'DAY', minutes: 10 } });
+      await expect(moveTo('08:10', '09:10')).resolves.toBeDefined();
+    });
+
+    it('lets a lesson that already stands past the edge be changed on what is not its time (låt stå), and refuses to move it to another time past it', async () => {
+      tx['teachingRequirement']!['findMany']!.mockResolvedValue([{ studentGroupId: G7A, subjectId: SUBJECT, minutesBefore: 10, minutesAfter: 0 }]);
+      tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...lessonRecord({ startTime: t('08:00'), endTime: t('09:00') }), fromPlacement: false, school: { id: SCHOOL, timezone: 'Europe/Stockholm', _count: { academicYears: 1 } } });
+      await expect(service.update(LESSON, { isLocked: true }, testUser())).resolves.toBeDefined();
+      await expect(service.update(LESSON, { dayOfWeek: 2 }, testUser())).rejects.toBeInstanceOf(ConflictException);
+    });
+
     it('gives a class no frame covers no minutes, also when every frame writes the same ones', async () => {
       // The only frame is years 7-9; both classes are year 2, so neither has a corridor (the engine's and the swaps' rule).
       frames(10);

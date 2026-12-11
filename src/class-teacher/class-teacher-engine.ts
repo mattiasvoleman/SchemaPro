@@ -392,7 +392,7 @@ export class ClassTeacherEngine {
     for (const hit of hits) {
       const other = hit.masterLessonId ? byId.get(hit.masterLessonId) : undefined;
       views.push({
-        kind: hit.corridorMinutes ? 'CHANGEOVER' : hit.kind,
+        kind: hit.kind === 'DAY' ? 'DAY' : hit.corridorMinutes ? 'CHANGEOVER' : hit.kind,
         ...(other
           ? { other: { className: other.studentGroup.name, subjectName: other.subject.name, day: other.dayOfWeek, start: toWallClock(other.startTime), end: toWallClock(other.endTime) } }
           : {}),
