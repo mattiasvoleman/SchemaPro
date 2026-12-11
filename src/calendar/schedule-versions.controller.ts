@@ -96,7 +96,7 @@ export class ScheduleVersionsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto?: RestoreScheduleVersionDto,
   ): Promise<RestoreResult> {
-    const restored = await this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged });
+    const restored = await this.versions.restore(id, user, { confirmHandChanged: dto?.confirmHandChanged, expectedState: dto?.expectedState });
     // The restore has committed: the staff room is told that the grundschema was replaced, and reads the year (E9, g465 L-4).
     await this.announcer.restored(user);
     return restored;

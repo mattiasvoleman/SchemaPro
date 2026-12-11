@@ -166,25 +166,25 @@ describe('validateEnv', () => {
       ['the project\'s own SMTP', { AUTH_SMTP: 'custom' }],
       ['the limit it was given', { AUTH_SMTP: 'custom', AUTH_EMAIL_LIMIT_PER_HOUR: '30' }],
       ['both left blank, as a dashboard that was cleared leaves them', { AUTH_SMTP: '', AUTH_EMAIL_LIMIT_PER_HOUR: '' }],
+      // g483 L-2: the variable changes only what a page says, and a refused start is an API that is down. Any value starts the API; what it
+      // means is loadConfiguration's (configuration.spec.ts) and the log's (users/invitation-channel.spec.ts).
+      ['a word written another way', { AUTH_SMTP: 'Custom' }],
+      ['a word with blanks around it', { AUTH_SMTP: ' custom ' }],
+      ['a yes in other words', { AUTH_SMTP: 'true' }],
+      ['an SMTP word it does not know', { AUTH_SMTP: 'builtin' }],
+      // g690 F7: the limit is the same kind of variable, what a page says and nothing the API does (configuration.spec.ts reads it).
+      ['a limit that is words', { AUTH_EMAIL_LIMIT_PER_HOUR: 'many' }],
+      ['a limit with its unit', { AUTH_EMAIL_LIMIT_PER_HOUR: '30/h' }],
+      ['a limit of 0', { AUTH_EMAIL_LIMIT_PER_HOUR: '0' }],
+      ['a limit no project has', { AUTH_EMAIL_LIMIT_PER_HOUR: '1000000' }],
       ['a limit of only spaces, which is not a limit of 0', { AUTH_EMAIL_LIMIT_PER_HOUR: '  ' }],
     ])('accepts %s', (_label, extra) => {
       expect(() => validateEnv({ ...valid(), ...extra })).not.toThrow();
     });
 
-    it('reads a limit as a number, and a blank one as none', () => {
-      expect(validateEnv({ ...valid(), AUTH_EMAIL_LIMIT_PER_HOUR: '30' }).AUTH_EMAIL_LIMIT_PER_HOUR).toBe(30);
-      expect(validateEnv({ ...valid(), AUTH_EMAIL_LIMIT_PER_HOUR: '' }).AUTH_EMAIL_LIMIT_PER_HOUR).toBeUndefined();
+    it('keeps the words as they are written: what they mean is loadConfiguration\'s (configuration.spec.ts)', () => {
+      expect(validateEnv({ ...valid(), AUTH_EMAIL_LIMIT_PER_HOUR: '30' }).AUTH_EMAIL_LIMIT_PER_HOUR).toBe('30');
       expect(validateEnv({ ...valid(), AUTH_SMTP: 'custom' }).AUTH_SMTP).toBe('custom');
-    });
-
-    it.each([
-      ['an SMTP word it does not know: "builtin" is what is not said, not a value', { AUTH_SMTP: 'builtin' }, /AUTH_SMTP/],
-      ['a limit of 0', { AUTH_EMAIL_LIMIT_PER_HOUR: '0' }, /AUTH_EMAIL_LIMIT_PER_HOUR/],
-      ['a limit that is not a whole number', { AUTH_EMAIL_LIMIT_PER_HOUR: '2.5' }, /AUTH_EMAIL_LIMIT_PER_HOUR/],
-      ['a limit that is words', { AUTH_EMAIL_LIMIT_PER_HOUR: 'many' }, /AUTH_EMAIL_LIMIT_PER_HOUR/],
-      ['a limit no project has', { AUTH_EMAIL_LIMIT_PER_HOUR: '1000000' }, /AUTH_EMAIL_LIMIT_PER_HOUR/],
-    ])('refuses %s', (_label, extra, name) => {
-      expect(() => validateEnv({ ...valid(), ...extra })).toThrow(name);
     });
   });
 

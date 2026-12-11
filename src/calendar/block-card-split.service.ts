@@ -10,6 +10,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP, type MergeBlockCardDto, type SplitBlockCardDto } from './dto/block-card-split.dto';
+import { holdRowsOfLessons } from './hold-lesson-rows';
 import { LessonSplitService, type SplitResult } from './lesson-split.service';
 import { blockCardStale, MasterLessonsService, notABlockCard, type LessonWarning, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
 import { massEditTimeoutMs } from './mass-edit.service';
@@ -159,6 +160,8 @@ export class BlockCardSplitService {
         params: { count: all, cap },
       });
     }
+    // The published rows of every lesson of the card (and of the card beside it), in id order, before the first cut re-links its own (hold-lesson-rows.ts).
+    await holdRowsOfLessons(tx, mode, [...card.lessons, ...card.followers].map((lesson) => lesson.id));
 
     const week = { from: dto.from, ...(dto.to ? { to: dto.to } : {}) };
     const cutOf = async (lesson: CardLesson) => ({ lesson, cut: await this.splits.splitIn(tx, lesson.id, week, user, true, true) });
@@ -250,6 +253,8 @@ export class BlockCardSplitService {
     await lockYearsOfLessonsForGrundschemaEdit(tx, parts);
     await this.lessons.holdBlockCard(tx, parts);
     const { academicYearId, unlock } = await this.assertAsSplit(tx, dto, parts);
+    // The published rows of every lesson that is moved back or put together, in id order, before the first of them is written (hold-lesson-rows.ts).
+    await holdRowsOfLessons(tx, mode, [...parts, ...dto.halves.flatMap((half) => [half.keepId, ...half.partIds])]);
 
     // Back where the cards stood, judged as a card move: all of them, or the card is stale and nothing is undone.
     const reach = { total: 0 };

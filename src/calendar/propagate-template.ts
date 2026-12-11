@@ -2,6 +2,7 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
 import { zonedTimeToUtc } from '../common/utils/time';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from './lost-day-operations';
+import type { AheadRow } from './hold-lesson-rows';
 import { runsOn, type RecurrenceWindow } from './lesson-recurrence';
 import {
   coversTime,
@@ -129,6 +130,19 @@ export interface PropagateOptions {
   landing?: PublishDaysContext;
   /** "now", for tests; the rows are asked by instant either way. */
   now?: Date;
+  /**
+   * 'publish': every row of this lesson in the range, read for many lessons at once and ALREADY HELD (hold-lesson-rows.ts: carryDraft, g631 F2). The function then
+   * reads no row, holds none, and asks which days are taken from these; what a row carries of its day is read when it is taken, as ever.
+   */
+  ahead?: readonly AheadRow[];
+  /** 'publish': the lead teachers of the rows are put here instead of written, and written for all the lessons at once by the caller (writeCollectedLeads). */
+  leads?: LeadWrites;
+}
+
+/** The lead assignments to replace (`rewrite`) and to make (`create`), of many lessons. */
+export interface LeadWrites {
+  rewrite: string[];
+  create: Array<{ id: string; teacherId: string }>;
 }
 
 /** A row 'publish' removed that carried something the school did on the day. */
@@ -502,6 +516,18 @@ async function holdLessonRows(tx: PrismaClient, ids: readonly string[]): Promise
   return held;
 }
 
+/** NO TWIN's question (below) asked of rows read ahead: the days among `days` on which the lesson has a row that stays (every status), the rows that move or go apart. */
+function takenDays(rows: readonly AheadRow[], days: readonly string[], away: readonly string[]): Set<string> {
+  const wanted = new Set(days);
+  const leaving = new Set(away);
+  const taken = new Set<string>();
+  for (const row of rows) {
+    const day = row.date.toISOString().slice(0, 10);
+    if (wanted.has(day) && !leaving.has(row.id)) taken.add(day);
+  }
+  return taken;
+}
+
 /**
  * The rows' new places, in set statements: the number of statements is the number of KINDS of write, not the number of rows (a lesson of 43 rows was 43 UPDATEs and, for
  * a new teacher, 86 more; a bulk change of twenty lessons was 3 121 statements, 15.6 s at 5 ms). `updatedAt` is written as the client's own update writes it: the API's
@@ -592,6 +618,23 @@ async function writeLeads(
   }
 }
 
+/** The lead teachers of many lessons' rows (options.leads), in two statements: what writeLeads writes for one lesson's. */
+export async function writeCollectedLeads(tx: PrismaClient, schoolId: string, leads: LeadWrites): Promise<void> {
+  for (let from = 0; from < leads.rewrite.length; from += WRITE_CHUNK) {
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${leads.rewrite.slice(from, from + WRITE_CHUNK)}::uuid[]) AND "role" = 'LEAD'
+    `);
+  }
+  for (let from = 0; from < leads.create.length; from += WRITE_CHUNK) {
+    const chunk = leads.create.slice(from, from + WRITE_CHUNK);
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+      SELECT ${schoolId}::uuid, v."id", v."teacherId", 'LEAD'::"TeacherAssignmentRole"
+        FROM unnest(${chunk.map((entry) => entry.id)}::uuid[], ${chunk.map((entry) => entry.teacherId)}::uuid[]) AS v("id", "teacherId")
+    `);
+  }
+}
+
 export async function propagateTemplateChange(
   tx: PrismaClient,
   before: TemplateBefore,
@@ -600,7 +643,12 @@ export async function propagateTemplateChange(
 ): Promise<PropagateResult> {
   const { timezone, schoolId } = options;
   const publishing = options.mode === 'publish';
-  const futureLessons = publishing
+  const ahead = publishing ? options.ahead : undefined;
+  // As reconcilableLessons asks: not begun by the clock of the moment, which a publication of minutes moves on while it carries.
+  const readAt = ahead ? new Date() : null;
+  const futureLessons = ahead
+    ? ahead.filter((row) => row.reconcilable && row.startsAt > readAt!)
+    : publishing
     ? await tx.calendarLesson.findMany({
         where: {
           ...reconcilableLessons(before.id),
@@ -786,8 +834,8 @@ export async function propagateTemplateChange(
   }
 
   // The rows this call writes or takes, held in id order before any is written (holdLessonRows), and a row somebody removed since it was read, which is not held, is
-  // left out of what is written, taken and counted. One statement, whatever the number of rows.
-  if (writes.length + stale.length > 0) {
+  // left out of what is written, taken and counted. One statement, whatever the number of rows. Rows read ahead of time are held already, and none of them can have gone.
+  if (!ahead && writes.length + stale.length > 0) {
     const held = await holdLessonRows(tx, [...writes.map((row) => row.id), ...stale]);
     if (held.size < writes.length + stale.length) {
       const gone = new Set([...writes.map((row) => row.id), ...stale].filter((id) => !held.has(id)));
@@ -813,14 +861,16 @@ export async function propagateTemplateChange(
   const landingDays = [...new Set(writes.filter((row) => row.date !== row.from).map((row) => row.date))];
   if (landingDays.length > 0) {
     const away = [...writes.filter((row) => row.date !== row.from).map((row) => row.id), ...stale];
-    const taken = new Set(
-      (
-        await tx.$queryRaw<Array<{ date: string }>>(Prisma.sql`
-          SELECT DISTINCT to_char("date", 'YYYY-MM-DD') AS "date" FROM "CalendarLessons"
-           WHERE "masterLessonId" = ${before.id}::uuid AND "date" = ANY(${landingDays}::date[]) AND NOT ("id" = ANY(${away}::uuid[]))
-        `)
-      ).map((row) => row.date),
-    );
+    const taken = ahead
+      ? takenDays(ahead, landingDays, away)
+      : new Set(
+          (
+            await tx.$queryRaw<Array<{ date: string }>>(Prisma.sql`
+              SELECT DISTINCT to_char("date", 'YYYY-MM-DD') AS "date" FROM "CalendarLessons"
+               WHERE "masterLessonId" = ${before.id}::uuid AND "date" = ANY(${landingDays}::date[]) AND NOT ("id" = ANY(${away}::uuid[]))
+            `)
+          ).map((row) => row.date),
+        );
     const arrivals = writes.filter((row) => row.date !== row.from);
     // Weighed only when rows compete for a day that no row stays on: one statement pair, and none for the edit that has no such week.
     const competing = new Map<string, string[]>();
@@ -849,7 +899,10 @@ export async function propagateTemplateChange(
   if (writes.length > 0) {
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
     if (publishing) {
-      if (leadRewrite.length > 0) await writeLeads(tx, schoolId, after.teacherId, leadRewrite, leadCreate, false);
+      if (options.leads) {
+        options.leads.rewrite.push(...leadRewrite);
+        if (after.teacherId) options.leads.create.push(...leadCreate.map((id) => ({ id, teacherId: after.teacherId! })));
+      } else if (leadRewrite.length > 0) await writeLeads(tx, schoolId, after.teacherId, leadRewrite, leadCreate, false);
     } else if (after.teacherId !== before.teacherId) {
       // Keep the LEAD teacher assignment in sync with the template — except on a lesson a vikarie has been assigned to (see writeLeads).
       const ids = writes.map((row) => row.id);
@@ -864,6 +917,9 @@ export async function propagateTemplateChange(
     const ids = staleOperations.map((operation) => operation.calendarLessonId);
     const noted = await substituteNotedLessons(tx, ids);
     const also = await dayOperationsOf(tx, ids);
+    // A lesson log is written without the lesson row's lock, so one may have come since rows read ahead of time were read: asked again of the rows that are about to go with it.
+    const logged = ahead ? await tx.lessonLog.findMany({ where: { calendarLessonId: { in: ids } }, select: { calendarLessonId: true } }) : [];
+    for (const row of logged) noted.add(row.calendarLessonId);
     for (const operation of staleOperations) {
       if (noted.has(operation.calendarLessonId)) operation.lessonLog = true;
       Object.assign(operation, also.get(operation.calendarLessonId) ?? {});

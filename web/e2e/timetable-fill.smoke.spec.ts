@@ -131,3 +131,56 @@ test("Lägg det som går: the dialog with a proposal passes axe in both themes, 
   }
   expect(misses, MISSES).toEqual([]);
 });
+
+/* Omgångar (E7c): a school with more bricks than a proposal holds. The stub's tray has two, so this one is read through the browser with 100: 60 of 7B's and 40 of 8A's. */
+test("Lägg det som går in rounds: more bricks than a proposal holds go a year at a time, the dialog says so and stays, and it fits a phone with a wide font", async ({ page, baseURL }) => {
+  await page.route("**/api/v1/board-tray?**", async (route) => {
+    const response = await route.fetch();
+    const tray = (await response.json()) as { bricks: Array<Record<string, unknown>>; groups: Array<{ studentGroupId: string; left: number }>; tally: { left: number } };
+    const [parked, laid] = tray.bricks;
+    const many = (brick: Record<string, unknown>, count: number) => Array.from({ length: count }, (_, index) => ({ ...brick, nth: index + 1 }));
+    tray.bricks = [...many(laid!, 60), ...many({ ...parked!, teacherId: laid!.teacherId, cannotPlace: null, lessonId: null }, 40), parked!];
+    tray.groups = [
+      { studentGroupId: laid!.studentGroupId as string, left: 60 },
+      { studentGroupId: parked!.studentGroupId as string, left: 41 },
+    ];
+    tray.tally.left = 101;
+    await route.fulfill({ response, json: tray });
+  });
+  const { misses } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
+  await fillButton(page).click();
+  await dialog(page).getByRole("radio", { name: "Hela skolan (101 kvar)" }).check();
+  await expect(dialog(page).getByText("100 brickor går i 2 omgångar, en årskurs i taget med den högsta först. Varje omgång tas in för sig och kan ångras för sig.")).toBeVisible();
+  await expect(dialog(page).getByText("Omgång 1 av 2: årskurs 8, 40 brickor")).toBeVisible();
+  await dialog(page).getByText("1 bricka saknar lärare och läggs inte").click();
+  await expect(dialog(page).getByRole("link", { name: /: 1 bricka$/ })).toHaveAttribute("href", /\/admin\/requirements\?year=[^&]+&post=00000000-0000-4000-8000-0000000000a2$/);
+
+  await dialog(page).getByRole("button", { name: "Föreslå omgång 1 av 2" }).click();
+  await dialog(page).getByRole("button", { name: "Ta in i schemat" }).click();
+  await expect(dialog(page).getByRole("button", { name: "Ångra omgång 1" })).toBeVisible();
+  await expect(dialog(page).getByText("Omgång 2 av 2: årskurs 7, 60 brickor")).toBeVisible();
+  // The Ta in's toast is out of this scan: sonner's own success colours are 4.25 to 1 on every success toast of the app, and are not the dialog's.
+  await page.addStyleTag({ content: "[data-sonner-toaster] { display: none !important }" });
+  const desk = await scanBothSchemes(page, "timetable-fill-rounds", true);
+  expect(desk, desk.join("\n")).toEqual([]);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.addStyleTag({ content: WIDE_FONT });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), "the page scrolls sideways on a phone").toBe(false);
+  const fits = async (names: string[]) => {
+    for (const name of names) {
+      const target = await dialog(page).getByRole("button", { name }).boundingBox();
+      expect(target!.height, `${name} is a finger's size`).toBeGreaterThanOrEqual(44);
+      expect(target!.x + target!.width, `${name} is cut at the right edge`).toBeLessThanOrEqual(375);
+    }
+  };
+  await fits(["Föreslå omgång 2 av 2", "Ångra omgång 1", "Hoppa över omgången"]);
+  // Ångra asks first, with the numbers.
+  await dialog(page).getByRole("button", { name: "Ångra omgång 1" }).click();
+  await expect(dialog(page).getByText("Ångra omgång 1? 1 lektion tas bort.", { exact: true }).last()).toBeVisible();
+  await fits(["Ja, ångra", "Avbryt"]);
+  const asked = await scanBothSchemes(page, "timetable-fill-undo-question", true);
+  expect(asked, asked.join("\n")).toEqual([]);
+  await dialog(page).getByRole("button", { name: "Avbryt" }).click();
+  expect(misses, MISSES).toEqual([]);
+});

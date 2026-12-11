@@ -2,6 +2,7 @@ import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import * as holds from '../calendar/hold-lesson-rows';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
 import type { PossibleTimesService } from '../calendar/possible-times.service';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
@@ -127,6 +128,8 @@ describe('BoardFillService', () => {
   beforeEach(() => {
     order.length = 0;
     tx = createTxMock();
+    // What a Ta in left the year as (grundschema-state.ts), read after its last write.
+    tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/md5\(/.test((query.strings ?? []).join('?')) ? [{ state: 'f'.repeat(32) }] : []));
     bricks = [brick(), brick({ nth: 2 }), brick({ postId: POST_B, studentGroupId: 'c2', teacherId: null, cannotPlace: 'NO_TEACHER' })];
     tray = {
       trayIn: jest.fn(async () => ({ academicYearId: YEAR, bricks, tally: { lessons: 3, laid: 0, placedByRow: 0, left: 3 }, groups: [] })),
@@ -491,7 +494,11 @@ describe('BoardFillService', () => {
         ],
         moved: [],
         told: 7,
+        after: 'f'.repeat(32),
       });
+      // Read when every lesson is written, or the Ångra would compare with a year that is not the one the Ta in left (g689 F1).
+      const looked = tx.$queryRaw.mock.calls.findIndex((call: unknown[]) => /md5\(/.test((call[0] as { strings: string[] }).strings.join('?')));
+      expect(tx.$queryRaw.mock.invocationCallOrder[looked]!).toBeGreaterThan(tray.writeBrick.mock.invocationCallOrder[1]!);
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
 
@@ -513,6 +520,18 @@ describe('BoardFillService', () => {
         expect(Math.max(...masters.updateIn.mock.invocationCallOrder)).toBeLessThan(tray.writeBrick.mock.invocationCallOrder[0]!);
         expect(versions.snapshotInTransaction.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
         expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [L1, L2] }, academicYearId: YEAR } }));
+      });
+
+      // The published rows of every lesson Ta in moves or lays back are held in id order before the first is written (hold-lesson-rows.ts), so that it queues with a writer that holds
+      // rows of two of them (g576 L-1). scripts/test/probe-radlas.ts proves the same hold against a database for the other writers of several lessons.
+      it('holds the published rows of the lessons it moves and lays back, together, before the first of them is written', async () => {
+        tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);
+        const hold = jest.spyOn(holds, 'holdRowsOfLessons');
+        await go([{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }, { lessonId: L2, dayOfWeek: 4, startTime: '11:30' }]);
+        expect(hold).toHaveBeenCalledTimes(1);
+        expect(hold.mock.calls[0]!.slice(0, 3)).toEqual([tx, 'DIRECT', [L1, L2]]);
+        expect(hold.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+        hold.mockRestore();
       });
 
       it('writes a lesson that is moved with its own length at the new place, whatever the length is: a lesson of 45 minutes is 45 minutes there (g567)', async () => {

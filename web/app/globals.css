@@ -232,3 +232,14 @@
     display: block;
   }
 }
+
+/*
+ * Sonner's rich toasts are under 4.5:1 in light: success 4.26, info 4.35, error 4.35 and warning 3.08 (13px text on the toast's own
+ * background; lib/toast-colors.test.ts reads both sheets). The same hues, darker. `html` in front outweighs the sheet sonner inserts at run time.
+ */
+html [data-sonner-toaster][data-sonner-theme="light"] {
+  --success-text: hsl(140, 100%, 25%);
+  --info-text: hsl(210, 92%, 42%);
+  --warning-text: hsl(31, 92%, 34%);
+  --error-text: hsl(360, 100%, 42%);
+}
