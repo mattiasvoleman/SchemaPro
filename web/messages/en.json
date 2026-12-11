@@ -1084,7 +1084,7 @@
     },
     "homeClassLabel": "Class",
     "adultFrom": "Of age from",
-    "adultFromHelp": "The day the pupil turns 18. From that day they apply for their own leave, and their guardians do not see it.",
+    "adultFromHelp": "The day the pupil turns 18. From that day they apply for their own leave, and their guardians do not see it. Where the pupil register has a birth date the sync sets the day, also over a change made here.",
     "adultFromClear": "Remove the date",
     "teachingGroupsLabel": "Teaching groups",
     "noTeachingGroups": "This student is not in any teaching group.",
@@ -4774,6 +4774,8 @@
       "detail": {
         "emailChange": "Email: {from} → {to}",
         "nameChange": "{from} → {to}",
+        "adultFromSet": "Of age from {to}",
+        "adultFromChange": "Of age from {to} instead of {from}",
         "roleEmail": "{role} · {email}",
         "role": "{role}",
         "email": "{email}",

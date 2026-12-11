@@ -175,6 +175,15 @@ export function readChange(
   switch (change.entity) {
     case "PERSON": {
       if (change.op === "UPDATE") {
+        // The day a pupil is of age (K6b), from the register's birth date.
+        const toDay = text(after, "adultFrom");
+        if (toDay) {
+          const fromDay = text(before, "adultFrom");
+          return {
+            subject: byLocal(change.localId) ?? byExternal(change.externalId),
+            detail: fromDay ? { key: "adultFromChange", values: { from: fromDay, to: toDay } } : { key: "adultFromSet", values: { to: toDay } },
+          };
+        }
         const fromEmail = text(before, "email");
         const toEmail = text(after, "email");
         if (fromEmail || toEmail) {
