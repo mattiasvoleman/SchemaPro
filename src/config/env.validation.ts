@@ -432,27 +432,23 @@ export class EnvironmentVariables {
    * OPTIONAL (Första veckan utan operatören): the operator's word that the Supabase Auth project sends its mail through its OWN SMTP
    * (Authentication → SMTP). Every invitation and every password reset is a mail from Supabase Auth, and Supabase's own sender lets
    * two an hour through, so the administrator's start page says whether anybody has said otherwise. The API cannot read the project's
-   * setting: the token that does is the operator's own (docs/DEPLOYMENT.md §7.1). `custom`, or nothing; blank is nothing. It changes
-   * what the page says and nothing the API does.
+   * setting: the token that does is the operator's own (docs/DEPLOYMENT.md §7.1). `custom` (in any case, with blanks around it), or
+   * nothing; blank is nothing. ANY OTHER VALUE IS READ AS NOTHING AND SAID IN THE LOG at start (users/invitation-channel.ts), never a
+   * refused start: the variable changes what the page says and nothing the API does, and a refused start is an API that is down.
    */
-  @ValidateIf((env: EnvironmentVariables) => !isBlank(env.AUTH_SMTP))
-  @IsIn(['custom'])
+  @IsOptional()
+  @IsString()
   AUTH_SMTP?: string;
 
   /**
    * OPTIONAL: the project's mail limit an hour, as the operator read it under Authentication → Rate Limits (30 is what a project gets
-   * with its own SMTP). The administrator's page says how long a mass invitation takes at it. Blank is not set, as for
-   * AI_ENGINE_TIMEOUT_MS.
+   * with its own SMTP). The administrator's page says how long a mass invitation takes at it. A whole number from 1 to 100 000, and
+   * blank is not set. ANY OTHER VALUE (`30/h`) IS READ AS NOT SET AND SAID IN THE LOG at start, as for AUTH_SMTP: it changes only what
+   * a page says, and a refused start is an API that is down.
    */
-  @Transform(({ value, obj, key }) => {
-    const raw = (obj as Record<string, unknown>)[key];
-    return isBlank(raw) || (typeof raw === 'string' && raw.trim() === '') ? undefined : value;
-  })
   @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100_000)
-  AUTH_EMAIL_LIMIT_PER_HOUR?: number;
+  @IsString()
+  AUTH_EMAIL_LIMIT_PER_HOUR?: string;
 }
 
 export function validateEnv(

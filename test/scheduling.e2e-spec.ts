@@ -1704,12 +1704,15 @@ describe('Scheduling surface (e2e)', () => {
         .expect(400);
     });
 
-    // What a restore says it knows (409 RESTORE_LOSES_HAND_WORK): the count the school was shown. It is a count and nothing else.
+    // What a restore says it knows (409 RESTORE_LOSES_HAND_WORK): the count the school was shown, a count and nothing else. And what an Ångra of a Ta in expects the year to
+    // hold (409 RESTORE_CHANGED_SINCE): the 32 hex digits Ta in answered.
     it.each<[string, unknown]>([
       ['a negative count', { confirmHandChanged: -1 }],
       ['a count that is not a number', { confirmHandChanged: 'tre' }],
       ['a count that is not whole', { confirmHandChanged: 1.5 }],
       ['something else than the count', { confirmHandChanged: 1, restoreEverything: true }],
+      ['a state that is not one', { expectedState: 'as before' }],
+      ['an empty state', { expectedState: '' }],
     ])('400s a restore that sends %s', async (_what, body) => {
       await request(http())
         .post(`/api/v1/schedule-versions/${VERSION_ID}/restore`)
@@ -1722,6 +1725,7 @@ describe('Scheduling surface (e2e)', () => {
       ['no body', undefined],
       ['an empty body', {}],
       ['the count', { confirmHandChanged: 3 }],
+      ['the state a Ta in left, with the count', { confirmHandChanged: 3, expectedState: '0123456789abcdef'.repeat(2) }],
     ])('takes a restore that sends %s past validation: the version it names is not there, and that is what it answers', async (_what, body) => {
       harness.tx['scheduleVersion']!['findUnique']!.mockResolvedValue(null);
       const call = request(http()).post(`/api/v1/schedule-versions/${VERSION_ID}/restore`).set('x-test-user', admin());

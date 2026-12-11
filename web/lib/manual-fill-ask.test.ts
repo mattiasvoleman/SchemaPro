@@ -48,8 +48,9 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
   });
 
   it("says the numbers the page and the gateway hold: twenty seconds, thirty bricks before the warning, and at most what Ta in takes in", () => {
-    expect(SERVICE).toContain("export const FILL_ASK_MAX_BRICKS = FILL_MAX_BRICKS;");
-    expect(ASK_MAX_BRICKS).toBe(FILL_MAX_BRICKS);
+    // A question's own number, never more than Ta in takes in.
+    expect(SERVICE).toContain(`export const FILL_ASK_MAX_BRICKS = ${ASK_MAX_BRICKS};`);
+    expect(ASK_MAX_BRICKS).toBeLessThanOrEqual(FILL_MAX_BRICKS);
     expect(read("src", "board-fill", "dto", "fill.dto.ts")).toContain(`export const FILL_MAX_BRICKS = ${FILL_MAX_BRICKS};`);
     expect(SERVICE).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
     expect(SECTION).toContain(`högst ${ASK_SECONDS} sekunder`);

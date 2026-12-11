@@ -491,4 +491,8 @@ describe('the most a question takes is what Ta in takes in', () => {
   it('is no more than Ta in\'s limit: what the engine lays is taken in by Ta in, whose DTO refuses more than FILL_MAX_BRICKS items, so a question of 100 that laid 91 could not be taken in', () => {
     expect(FILL_ASK_MAX_BRICKS).toBeLessThanOrEqual(FILL_MAX_BRICKS);
   });
+
+  it('is a number of its own, the 80 the engine\'s twenty seconds and the judge\'s time are measured for (E7c: FILL_MAX_BRICKS is 160, a question is not), and the page holds the same (board-fill.contract.test.ts)', () => {
+    expect(FILL_ASK_MAX_BRICKS).toBe(80);
+  });
 });
