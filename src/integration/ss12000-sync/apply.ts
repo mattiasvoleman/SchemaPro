@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, type SchoolUnitType } from '@prisma/client';
+import { parseUtcDate } from '../../calendar/publish-days';
 import { normaliseUnitTypes, SCHOOL_UNIT_TYPES, spansOverlap } from '../../school-units/school-unit-map';
 import type { ChangeEntity, ChangeOp, ProtectionKind } from './diff';
 
@@ -287,6 +288,8 @@ export async function applyChanges(
       lastName: str(change.after!['lastName'])!,
       email: str(change.after!['email'])!,
       ss12000Id: change.externalId!,
+      // The day a pupil is of age (K6b), where the register gave a birth date.
+      ...(role === 'STUDENT' && str(change.after!['adultFrom']) ? { adultFrom: parseUtcDate(str(change.after!['adultFrom'])!) } : {}),
       updatedAt: stamp,
     };
   });
@@ -340,6 +343,26 @@ export async function applyChanges(
          SET "firstName" = v.first_name, "lastName" = v.last_name, "updatedAt" = ${stamp}
         FROM (VALUES ${Prisma.join(values)}) AS v(id, first_name, last_name)
        WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" <> 'SCHOOL_ADMIN'`);
+    rows.forEach(({ change }) => done(change));
+  }
+
+  // The day a pupil is of age (K6b): a pupil's alone, as the CHECK holds.
+  const days: Array<{ change: StoredChange; userId: string }> = [];
+  for (const change of of('PERSON', 'UPDATE').filter((c) => typeof c.after?.['adultFrom'] === 'string')) {
+    const userId = userOf(change);
+    if (!userId) {
+      skip(change, 'SS12000_DEPENDENCY_NOT_APPLIED');
+      continue;
+    }
+    days.push({ change, userId });
+  }
+  for (const rows of chunks(days)) {
+    const values = rows.map(({ change, userId }) => Prisma.sql`(${userId}::uuid, ${str(change.after!['adultFrom'])}::date)`);
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "Users" u
+         SET "adultFrom" = v.adult_from, "updatedAt" = ${stamp}
+        FROM (VALUES ${Prisma.join(values)}) AS v(id, adult_from)
+       WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" = 'STUDENT'`);
     rows.forEach(({ change }) => done(change));
   }
   for (const change of of('PERSON', 'REACTIVATE')) {

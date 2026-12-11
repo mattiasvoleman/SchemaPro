@@ -71,6 +71,27 @@ describe('applyChanges', () => {
     expect(tx.user.createMany.mock.invocationCallOrder[0]).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[0]!);
   });
 
+  // The day a pupil is of age (K6b).
+  it('creates a pupil with their day of age, and a teacher without one whatever the change says', async () => {
+    const createPupil = change({ entity: 'PERSON', op: 'CREATE', externalId: ext(1), after: { role: 'STUDENT', firstName: 'Ella', lastName: 'Ek', email: 'ella@skola.se', adultFrom: '2028-05-17' } });
+    const createTeacher = change({ entity: 'PERSON', op: 'CREATE', externalId: ext(5), after: { role: 'TEACHER', firstName: 'Tor', lastName: 'Lund', email: 'tor@skola.se', adultFrom: '1998-05-17' } });
+    await run([createPupil, createTeacher]);
+    const [ella, tor] = tx.user.createMany.mock.calls[0]![0].data as Array<Record<string, unknown>>;
+    expect(ella!['adultFrom']).toEqual(new Date('2028-05-17T00:00:00.000Z'));
+    expect(tor).not.toHaveProperty('adultFrom');
+  });
+
+  it('writes the day of age of a pupil alone, in one statement', async () => {
+    tx.user.findMany.mockResolvedValue([{ id: loc(1), ss12000Id: ext(1) }]);
+    const day = change({ entity: 'PERSON', op: 'UPDATE', externalId: ext(1), localId: loc(1), after: { adultFrom: '2028-05-17' } });
+    const outcome = await run([day]);
+    expect(outcome.applied).toEqual([day.id]);
+    const [written] = sqlOf(tx);
+    expect(written!.text).toContain('SET "adultFrom" = v.adult_from');
+    expect(written!.text).toContain(`u."role" = 'STUDENT'`);
+    expect(written!.values).toEqual(expect.arrayContaining([loc(1), '2028-05-17', SCHOOL]));
+  });
+
   it('skips a change whose dependency was not applied (its create deselected), and applies the rest', async () => {
     tx.user.findMany.mockResolvedValue([{ id: loc(2), ss12000Id: ext(2) }]);
     const move = change({ entity: 'CLASS_MEMBERSHIP', op: 'MOVE', externalId: ext(1), after: { groupExternalId: ext(70) } });

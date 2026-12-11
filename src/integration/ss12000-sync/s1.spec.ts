@@ -11,6 +11,7 @@ import {
   parseOrganisation,
   parsePerson,
   uuidOf,
+  adultFromOf,
 } from './s1';
 
 const ORG = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -91,6 +92,23 @@ describe('S1 transcription (SS12000 2.1.0)', () => {
     }
   });
 
+  // The day a pupil is of age (K6b): the 18th birthday; born 29 February, 1 March.
+  it.each([
+    ['2010-01-01', '2028-01-01'],
+    ['2008-02-29', '2026-03-01'],
+    ['2012-02-29', '2030-03-01'],
+    ['2009-12-31', '2027-12-31'],
+    ['2010-05-17T00:00:00Z', '2028-05-17'],
+    ['2010-02-30', null],
+    ['1899-12-31', null],
+    ['2027-01-01', null],
+    ['17 maj 2010', null],
+    [undefined, null],
+    [20100517, null],
+  ])('is of age on the 18th birthday: born %s, from %s', (born, from) => {
+    expect(adultFromOf(born, '2026-12-11')).toBe(from);
+  });
+
   describe('parsePerson', () => {
     const raw = s1Pupil('BBBBBBBB-0000-4000-8000-000000000001', ' Ella ', 'Ek', 'ella@skola.se', ORG, {
       schoolYear: 7,
@@ -118,6 +136,16 @@ describe('S1 transcription (SS12000 2.1.0)', () => {
       for (const leaked of ['201001012384', '2010-01-01', 'Kvinna', 'Hemliga vägen', '070-0000000', 'p.jpg', 'civicNo', 'addresses', 'phoneNumbers']) {
         expect(text).not.toContain(leaked);
       }
+    });
+
+    it('keeps a pupil’s day of age and never the birth date, and reads no birth date of anybody without an enrolment', () => {
+      const pupil = parsePerson({ ...raw, birthDate: '2010-05-17' });
+      expect(pupil.ok && pupil.value.adultFrom).toBe('2028-05-17');
+      expect(JSON.stringify(pupil)).not.toContain('2010-05-17');
+      const staff = parsePerson({ ...raw, birthDate: '1980-05-17', enrolments: [] });
+      expect(staff.ok && staff.value.adultFrom).toBeNull();
+      const unknown = parsePerson({ ...raw, birthDate: undefined });
+      expect(unknown.ok && unknown.value.adultFrom).toBeNull();
     });
 
     it('refuses a record missing a required field, naming its id when one could be read', () => {

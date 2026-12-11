@@ -198,7 +198,7 @@ export const PERSONER: DataFile = {
     { name: 'pseudonymiserad', doc: 'När gallringen pseudonymiserade personen (UTC), annars tomt.' },
     { name: 'administratorsprofil', doc: 'För en administratör: FULL, REKTOR, SCHEMALAGGARE, EXPEDITION eller LASARE.' },
     { name: 'hr_las', doc: 'ja om administratören har HR-läs (tjänst och nedsättning i procent).' },
-    { name: 'myndig_fran', doc: 'Dagen då eleven blir myndig (avslöjar födelsedatumet: 18 år tidigare); tomt om okänt. Från den dagen ansöker eleven själv om ledighet och vårdnadshavarna läser den inte.' },
+    { name: 'myndig_fran', doc: 'Dagen då eleven blir myndig, satt av en administratör eller av registersynken (avslöjar födelsedatumet: 18 år tidigare); tomt om okänt. Från den dagen ansöker eleven själv om ledighet och vårdnadshavarna läser den inte.' },
   ],
   async *rows(env) {
     let after: string | null = null;

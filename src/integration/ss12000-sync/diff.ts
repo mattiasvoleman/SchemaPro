@@ -148,6 +148,8 @@ export interface LocalUser {
   ss12000Id: string | null;
   invited: boolean;
   updatedAt: Date;
+  /** Users.adultFrom, YYYY-MM-DD, the day a pupil is of age; null where there is none. */
+  adultFrom: string | null;
   /** Inactive because an applied sync change deactivated them, and untouched since. */
   deactivatedBySync: boolean;
 }
@@ -562,6 +564,19 @@ export function computeDiff(input: DiffInput): DiffResult {
     }
   }
 
+  /*
+   * The day a pupil is of age (K6b, Users.adultFrom): the register's where it gives a birth date, also over a day the school set
+   * by hand; where it gives none, what the school set stands. Applied by itself at night where the person is linked already.
+   */
+  const dayOfAge = (person: S1Person, localId: string | null, current: string | null, isProt: boolean) => {
+    if (!person.adultFrom || person.adultFrom === current) return;
+    push({
+      entity: 'PERSON', op: 'UPDATE', externalId: person.id, localId,
+      before: { adultFrom: current }, after: { adultFrom: person.adultFrom },
+      conflictCode: null, selected: true, autoApplicable: localId !== null, protectedIdentity: isProt,
+    });
+  };
+
   for (const person of inScope) {
     const roles = derivedRoles(person.id);
     const isProt = protectedIds.has(person.id);
@@ -599,6 +614,7 @@ export function computeDiff(input: DiffInput): DiffResult {
           selected: !localEdit, autoApplicable: !localEdit, protectedIdentity: isProt,
         });
       }
+      if (linked.role === 'STUDENT') dayOfAge(person, linked.id, linked.adultFrom, isProt);
       const email = pickEmail(person, linked.role);
       if (email && email !== (linked.email ?? '').trim().toLowerCase()) {
         const holders = (usersByEmail.get(email) ?? []).filter((u) => u.id !== linked.id);
@@ -651,6 +667,8 @@ export function computeDiff(input: DiffInput): DiffResult {
           conflictCode: 'PERSON_MATCHES_INACTIVE', selected: false, autoApplicable: false, protectedIdentity: isProt,
         });
         plans.set(person.id, { localId: match.id, role: match.role, linked: false });
+        // Written only if the RELINK beside it is applied.
+        if (match.role === 'STUDENT') dayOfAge(person, null, match.adultFrom, isProt);
         continue;
       }
       push({
@@ -670,6 +688,7 @@ export function computeDiff(input: DiffInput): DiffResult {
           conflictCode: null, selected: true, autoApplicable: false, protectedIdentity: isProt,
         });
       }
+      if (match.role === 'STUDENT') dayOfAge(person, null, match.adultFrom, isProt);
       continue;
     }
     if ((claims.get(email) ?? 0) > 1) {
@@ -691,7 +710,11 @@ export function computeDiff(input: DiffInput): DiffResult {
     push({
       entity: 'PERSON', op: 'CREATE', externalId: person.id, localId: null,
       before: null,
-      after: { role: primary, firstName: person.givenName, lastName: person.familyName, middleName: person.middleName, email, ...protectionOf(person.id) },
+      after: {
+        role: primary, firstName: person.givenName, lastName: person.familyName, middleName: person.middleName, email,
+        ...(primary === 'STUDENT' && person.adultFrom ? { adultFrom: person.adultFrom } : {}),
+        ...protectionOf(person.id),
+      },
       conflictCode: code, selected, autoApplicable: false, protectedIdentity: isProt,
     });
     plans.set(person.id, { localId: null, role: primary, linked: false });

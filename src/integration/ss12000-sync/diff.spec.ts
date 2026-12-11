@@ -25,6 +25,7 @@ function pupil(id: string, given: string, family: string, email: string, patch: 
     enrolments: [{ organisationId: ORG, schoolYear: 7, schoolType: 'GR', startDate: '2026-08-15', endDate: null, cancelled: false }],
     responsibles: [],
     modified: null,
+    adultFrom: null,
     ...patch,
   };
 }
@@ -42,6 +43,7 @@ function adult(id: string, given: string, family: string, email: string, type: '
     enrolments: [],
     responsibles: [],
     modified: null,
+    adultFrom: null,
     ...patch,
   };
 }
@@ -95,6 +97,7 @@ function user(n: number, patch: Partial<LocalUser> = {}): LocalUser {
     ss12000Id: null,
     invited: false,
     updatedAt: new Date('2026-09-01T00:00:00Z'),
+    adultFrom: null,
     deactivatedBySync: false,
     ...patch,
   };
@@ -208,6 +211,33 @@ describe('computeDiff: persons', () => {
       expect.objectContaining({ after: expect.objectContaining({ firstName: 'Ella' }), selected: true, autoApplicable: true }),
       expect.objectContaining({ after: { email: 'new@skola.se' }, selected: true, autoApplicable: false }),
     ]);
+  });
+
+  // The day a pupil is of age (K6b, Users.adultFrom): the register's, where it gives a birth date.
+  it('puts the day of age on a new pupil, and on nobody else', () => {
+    const result = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), slice());
+    expect(only(result.changes, 'PERSON', 'CREATE')[0]!.after).toMatchObject({ adultFrom: '2028-05-17' });
+    const without = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se')] }), slice());
+    expect(only(without.changes, 'PERSON', 'CREATE')[0]!.after).not.toHaveProperty('adultFrom');
+  });
+
+  it('moves a linked pupil’s day to the register’s, by itself, over one set by hand, and leaves it where the register gives none', () => {
+    const linked = (adultFrom: string | null) => slice({ users: [user(1, { ss12000Id: ext(1), firstName: 'Ella', lastName: 'Ek', email: 'ella@skola.se', adultFrom })] });
+    const result = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), linked('2027-01-01'));
+    expect(result.changes).toEqual([
+      expect.objectContaining({ op: 'UPDATE', localId: loc(1), before: { adultFrom: '2027-01-01' }, after: { adultFrom: '2028-05-17' }, selected: true, autoApplicable: true, conflictCode: null }),
+    ]);
+    expect(diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), linked('2028-05-17')).changes).toEqual([]);
+    expect(diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se')] }), linked('2027-01-01')).changes).toEqual([]);
+  });
+
+  it('writes the day of a pupil matched by address only if the link beside it is applied, and never on somebody who is no pupil', () => {
+    const local = slice({ users: [user(1, { email: 'ella@skola.se', firstName: 'Ella', lastName: 'Ek' })] });
+    const result = diff(roster({ people: [pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { adultFrom: '2028-05-17' })] }), local);
+    expect(only(result.changes, 'PERSON', 'UPDATE')).toEqual([expect.objectContaining({ localId: null, after: { adultFrom: '2028-05-17' }, autoApplicable: false })]);
+    const guardian = slice({ users: [user(1, { ss12000Id: ext(10), role: 'GUARDIAN', firstName: 'Gun', lastName: 'Ek', email: 'gun@hem.se' })] });
+    const people = [adult(ext(10), 'Gun', 'Ek', 'gun@hem.se', 'Privat', { adultFrom: '1998-01-01' }), pupil(ext(1), 'Ella', 'Ek', 'ella@skola.se', { responsibles: [{ personId: ext(10), securityMarking: null, relationType: 'Vårdnadshavare' }] })];
+    expect(only(diff(roster({ people }), guardian).changes, 'PERSON', 'UPDATE')).toEqual([]);
   });
 
   it('holds an email change of an INVITED person for the admin (PERSON_EMAIL_CHANGE_INVITED, deselected)', () => {
