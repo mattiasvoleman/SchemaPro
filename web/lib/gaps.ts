@@ -415,28 +415,36 @@ function occupation(
 }
 
 /**
- * Växlingstiden around a lesson the probed bodies are in: a lesson laid after it needs this lesson's corridor first, and one laid before it
- * needs its own corridor before this one starts. The new lesson's class is the probes'; for a teacher or a room alone no class is said,
- * and the widest corridor any frame writes is taken (the gateway's judge asks that of every lesson).
+ * The minutes a lesson laid BEFORE one of these bodies' lessons needs after it, which are the new lesson's own: of the classes the probes name, and for a teacher alone, of the classes they
+ * teach in the week (a teacher of years 7-9 is not held to the minutes of years 1-3). A teacher with no lesson at all gets the widest any ramtid writes. Read once for a search.
  */
-function corridorsAround(probes: Placement[], placement: Placement, data: ScheduleData): { before: number; after: number } {
+function ownCorridorOf(probes: Placement[], data: ScheduleData): number {
+  let classes = probes.flatMap(groupsOf).filter((id) => id !== NO_GROUP);
+  if (classes.length === 0) {
+    const teachers = new Set(probes.flatMap((probe) => [probe.teacherId, probe.coTeacherId]).filter((id): id is string => id != null));
+    classes = data.placements.filter((lesson) => [lesson.teacherId, lesson.coTeacherId].some((id) => id != null && teachers.has(id))).flatMap(groupsOf);
+  }
+  if (classes.length === 0) return corridorOf(data.frameTimes, EVERY_YEAR);
+  return Math.max(...[...new Set(classes)].map((id) => corridorOfLesson(data.frameTimes, data.gradeSpanOf, id)));
+}
+
+/**
+ * Växlingstiden around a lesson the probed bodies are in: a lesson laid after it needs this lesson's corridor first, and one laid before it
+ * needs its own corridor before this one starts (`own`, ownCorridorOf).
+ */
+function corridorsAround(probes: Placement[], placement: Placement, data: ScheduleData, own: number): { before: number; after: number } {
   // A room has no corridor (the engine pads none): probes of rooms alone widen nothing.
   if (probes.every((probe) => probe.teacherId == null && probe.coTeacherId == null && groupsOf(probe).every((id) => id === NO_GROUP))) return { before: 0, after: 0 };
-  const named = probes.flatMap(groupsOf).filter((id) => id !== NO_GROUP);
-  return {
-    before: named.length === 0
-      ? corridorOf(data.frameTimes, EVERY_YEAR)
-      : Math.max(...named.map((id) => corridorOfLesson(data.frameTimes, data.gradeSpanOf, id))),
-    after: corridorOfLesson(data.frameTimes, data.gradeSpanOf, placement.studentGroupId),
-  };
+  return { before: own, after: corridorOfLesson(data.frameTimes, data.gradeSpanOf, placement.studentGroupId) };
 }
 
 /** Whether the probed bodies' lesson over [start, end) would stand within a corridor of one of theirs without touching it. */
 function standsTooClose(probes: Placement[], data: ScheduleData, day: number, start: number, end: number): boolean {
   if (corridorOf(data.frameTimes, EVERY_YEAR) === 0) return false;
+  const own = ownCorridorOf(probes, data);
   return data.placements.some((placement) => {
     if (placement.dayOfWeek !== day) return false;
-    const { before, after } = corridorsAround(probes, placement, data);
+    const { before, after } = corridorsAround(probes, placement, data, own);
     // The cheap test first, widened by every minute that can reach: occupation asks the clash rule.
     const reach = {
       start: placement.startMinutes - (placement.minutesBefore ?? 0) - before,
@@ -510,11 +518,12 @@ function collectBusy(
   const lessonsByDay = new Map<number, Interval[]>();
   const closedByDay = new Map<number, Interval[]>();
   const widen = corridors && corridorOf(data.frameTimes, EVERY_YEAR) > 0;
+  const own = widen ? ownCorridorOf(probes, data) : 0;
 
   for (const placement of data.placements) {
     const busyFor = occupation(probes, placement, known);
     if (busyFor === null) continue;
-    const { before, after } = widen ? corridorsAround(probes, placement, data) : { before: 0, after: 0 };
+    const { before, after } = widen ? corridorsAround(probes, placement, data, own) : { before: 0, after: 0 };
     pushInterval(lessonsByDay, placement.dayOfWeek, { start: busyFor.start - before, end: busyFor.end + after });
   }
 
