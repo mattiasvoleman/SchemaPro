@@ -1540,9 +1540,22 @@ describe('ClassTeacherEngine.publishOne: what a failure that is no refusal came 
       order.push('row');
       return { status: 'PUBLISHED' };
     });
-    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
+    // The failure came before this call's mark, so a published row is another publisher's (g597 L-3): GONE.
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'GONE' });
     // The publication's own lock, and then the one the row is read behind.
     expect(order).toEqual(['lock', 'lock', 'row']);
+  });
+
+  it('is GONE, and says nothing, when the transaction failed before its mark and the draft was published by another publisher meanwhile (g597 L-3): the notices are the other\'s to send', async () => {
+    const { engine, dated, tx } = setup();
+    const announce = jest.fn();
+    // The body carried the draft out, so that there is something to say after the commit, and failed at the mark (a connection that went): nothing of it is saved, and nothing is said.
+    dated.cancelIn.mockResolvedValue({ updated: {}, announce });
+    claims(tx, row());
+    tx['classTeacherChange']!['updateMany']!.mockRejectedValueOnce(new Error('connection reset'));
+    rowIs(tx, { status: 'PUBLISHED' });
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'GONE' });
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it('is MAYBE_PUBLISHED when the lock the row is read behind is not given: whoever holds it can still commit', async () => {

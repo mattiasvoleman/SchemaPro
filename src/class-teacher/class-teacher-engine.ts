@@ -560,6 +560,8 @@ export class ClassTeacherEngine {
   async publishOne(actor: AuthenticatedUser, change: ChangeRow, options: Pick<EvaluateOptions, 'forTeacher'> = {}): Promise<PublishOutcome> {
     const schoolId = requireSchoolId(actor);
     const after: Array<() => void> = [];
+    // Set when this call's own transaction has made the mark: only then is a PUBLISHED row after a failure this call's (a COMMIT whose answer was lost), and not somebody else's (g597 L-3).
+    let reachedMark = false;
     // Only what the type says: a publication judges with what it reads here, behind the draft's lock, and never with a scope that a list read earlier (or `creating`), whatever object it was handed.
     const judging: EvaluateOptions = options.forTeacher === true ? { forTeacher: true, withoutRemoval: true } : { withoutRemoval: true };
     try {
@@ -588,6 +590,7 @@ export class ClassTeacherEngine {
         // The mark, with the lesson's change in the same transaction: the guard stamps who published and when, and counts the revision up once.
         const marked = await tx.classTeacherChange.updateMany({ where: { id: change.id, rev: change.rev, status: 'DRAFT' }, data: { status: 'PUBLISHED' } });
         if (marked.count !== 1) throw new DraftMovedUnderPublication();
+        reachedMark = true;
         return { id: change.id, outcome: 'PUBLISHED', ...(removed && removed.lessons > 0 ? { removed } : {}) };
       });
       for (const say of after) say();
@@ -612,7 +615,7 @@ export class ClassTeacherEngine {
         this.logger.warn(`A class teacher change was refused by the editor [change=${change.id}, status=${error.getStatus()}]`);
         return { id: change.id, outcome: 'FAILED' };
       }
-      return this.afterFailure(actor, change, error, after);
+      return this.afterFailure(actor, change, error, after, reachedMark);
     }
   }
 
@@ -626,7 +629,7 @@ export class ClassTeacherEngine {
    * never started (no connection to give) wrote nothing and says so as NOT_TRIED. A failure that is the server running out of time or connections carries `stoppedBy` on its outcome, and
    * `publishClass` stops after it.
    */
-  private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>): Promise<PublishOutcome> {
+  private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>, reachedMark: boolean): Promise<PublishOutcome> {
     const stoppedBy = stoppedByOf(error);
     if (stoppedBy === 'BUSY') return { id: change.id, outcome: 'NOT_TRIED', stoppedBy };
     let row: { status: string } | null | undefined;
@@ -646,6 +649,9 @@ export class ClassTeacherEngine {
     this.logger.warn(`A class teacher change failed [change=${change.id}, kind=${change.kind}, row=${row === undefined ? 'UNKNOWN' : (row?.status ?? 'GONE')}, error=${errorTagOf(error)}]`);
     if (row === undefined) return { id: change.id, outcome: 'MAYBE_PUBLISHED', ...mark };
     if (row?.status === 'PUBLISHED') {
+      // Published by this call only if its transaction reached the mark and the COMMIT's answer was lost. A transaction that failed before it (it waited for the draft's lock and ran out of time, a connection that went)
+      // and finds the draft published has lost it to another publisher, who says what it carried out itself: GONE, as for every draft another got to first, and nothing said twice (g597 L-3).
+      if (!reachedMark) return { id: change.id, outcome: 'GONE', ...mark };
       for (const say of after) say();
       return { id: change.id, outcome: 'PUBLISHED', ...mark };
     }
