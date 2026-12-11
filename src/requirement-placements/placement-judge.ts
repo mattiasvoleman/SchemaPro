@@ -576,7 +576,7 @@ function clashRefusal(
   const named = hits.map((hit) => {
     const other = hit.masterLessonId === undefined ? undefined : others.get(hit.masterLessonId);
     const reason: PlacementRefusalReason =
-      hit.kind === 'GROUP' ? (other?.groupIds.has(row.studentGroupId) ? 'GROUP' : 'PUPILS') : hit.kind;
+      hit.kind === 'DAY' ? 'CHANGEOVER' : hit.kind === 'GROUP' ? (other?.groupIds.has(row.studentGroupId) ? 'GROUP' : 'PUPILS') : hit.kind;
     return { hit, other, reason };
   });
   // Stable: among hits of one rank the first the rule gave stays first.

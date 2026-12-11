@@ -4,7 +4,7 @@ import type { BlockPlacementsRule } from '../common/utils/prisma-errors';
 import { blockFitOf, type PlacementBlockMember } from '../requirement-placements/block-placement-fit';
 import { placedLessonsOf, placedTaughtOf } from '../requirement-placements/placement-fit';
 import type { TaughtLesson } from './locked-coverage';
-import type { PlacementVerdict } from '../requirement-placements/placement-judge';
+import type { PlacementVerdict, TooClose } from '../requirement-placements/placement-judge';
 import type {
   AiEngineConflictAnalysis,
   AiEngineConflictDetail,
@@ -584,6 +584,69 @@ export function placementsRefusalOf(
     summaryParams: { count: refused.length },
     conflicts,
   };
+}
+
+/** The line that says why a placed lesson the engine names is in the way: the minutes the ramtid writes between two lessons. */
+export const PLACEMENT_TOO_CLOSE = 'PLACED_LESSON_TOO_CLOSE';
+/** The engine's lines that name a placed lesson in the way (pins.py Pin.line, scheduler_solver._placed_lesson_line). */
+const IN_THE_WAY_CODES: readonly string[] = ['PLACED_LESSON_IN_THE_WAY', 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM'];
+
+/** Where an engine's line and its cause meet: the post (as the request names it), the day and the start. */
+const lineKey = (requirement: string, day: unknown, start: unknown): string => `${requirement}|${String(day)}|${String(start)}`;
+
+/**
+ * THE CAUSE THE ENGINE DOES NOT SAY (E12c). The engine holds a förläggning with no room, and every lesson of a block, as a pinned lesson, and refuses one that stands closer to another lesson
+ * than the ramtid's `changeoverMinutes` with the bare line that names it. The pre-flight, which judges every row and refuses none for those minutes, keeps a line for each such row, keyed as
+ * the engine's will name it (placements are named by their post, day and start): whose minutes, how many and the other lesson. Only for a row the engine can refuse (TooClose.refusedByEngine).
+ */
+export function marginCausesOf(
+  rows: readonly PlacedLessonRow[],
+  tight: readonly TooClose[],
+  anon: { requirement: (realId: string) => string; block?: (realId: string) => string },
+): Map<string, AiEngineConflictDetail> {
+  const causes = new Map<string, AiEngineConflictDetail>();
+  for (const found of tight) {
+    const row = rows[found.index];
+    // The day's edge has the engine's own sentence (PLACED_LESSON_MARGINS_PAST_THE_DAY) and no other lesson.
+    if (!row || !found.refusedByEngine || found.params['resource'] === 'DAY') continue;
+    const requirement = anon.requirement(row.requirementId);
+    const { day, start, end, ...rest } = found.params;
+    causes.set(lineKey(requirement, row.dayOfWeek, clockOf(row.startTime)), {
+      category: 'PLACEMENT',
+      code: PLACEMENT_TOO_CLOSE,
+      params: {
+        requirement,
+        day: row.dayOfWeek,
+        start: clockOf(row.startTime),
+        end: clockOf(row.endTime),
+        ...rest,
+        otherDay: day!,
+        otherStart: start!,
+        otherEnd: end!,
+        block: row.blockId !== undefined && anon.block ? anon.block(row.blockId) : NO_BLOCK,
+      },
+      message: 'A placed lesson stands closer to another than the minutes between two lessons.',
+      requirementIds: [requirement],
+      roomIds: [],
+      constraintIds: [],
+      resourceIds: [],
+    });
+  }
+  return causes;
+}
+
+/** The lines with each cause said right after the engine's line it explains, once. */
+export function withMarginCauses(details: readonly AiEngineConflictDetail[], causes: ReadonlyMap<string, AiEngineConflictDetail> | undefined): AiEngineConflictDetail[] {
+  if (!causes || causes.size === 0) return [...details];
+  const said = new Set<string>();
+  return details.flatMap((detail) => {
+    if (!IN_THE_WAY_CODES.includes(detail.code)) return [detail];
+    const key = lineKey(String(detail.requirementIds[0]), detail.params?.['day'], detail.params?.['start']);
+    const cause = causes.get(key);
+    if (!cause || said.has(key)) return [detail];
+    said.add(key);
+    return [detail, cause];
+  });
 }
 
 /**

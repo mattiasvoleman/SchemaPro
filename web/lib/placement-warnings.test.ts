@@ -15,6 +15,7 @@ import {
   warningsByRow,
   warningsOfRows,
   tooCloseByRow,
+  tooCloseKindOf,
 } from "./placement-warnings";
 import type { PlacementWarning, PlacementWarningCode } from "./requirement-placements";
 
@@ -159,6 +160,17 @@ describe("the sentence for a warning", () => {
     const near = (rowId: string, className: string) => warning("CHANGEOVER", { className }, { rowId });
     const said = tooCloseByRow([near("a", "7B"), near("a", "7B"), near("a", "7C"), near("b", "7B"), warning("NO_ROOM_FREE", {}, { rowId: "c" })], (found) => String(found.params?.["className"]));
     expect([...said]).toEqual([["a", "7B 7C"], ["b", "7B"]]);
+  });
+
+  it("says the day's edge for a row with no other lesson, apart from the rows that stand close to one (g695)", () => {
+    const near = warning("CHANGEOVER", { resource: "TEACHER", minutes: 5 });
+    const edge = warning("CHANGEOVER", { resource: "DAY", minutes: 10 });
+    expect(tooCloseKindOf([near])).toBe("near");
+    expect(tooCloseKindOf([edge])).toBe("edge");
+    expect(tooCloseKindOf([near, edge, warning("NO_ROOM_FREE", {})])).toBe("both");
+    expect(tooCloseKindOf([warning("NO_ROOM_FREE", {})])).toBe("near");
+    expect(tooCloseKindOf(undefined)).toBe("near");
+    expect(sentenceOfWarning(lookup("sv"), edge)).toBe("Ombyte, dusch eller marginalen mellan lektioner går över skoldagens kant (kl. 08.00–18.00).");
   });
 
   it("reads a code this build has no sentence for as the general one", () => {

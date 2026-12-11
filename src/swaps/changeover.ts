@@ -20,9 +20,10 @@
  *   - the corridor is the lesson's OWN: lesson A before lesson B needs `B.start >= A.end + corridor(A)`, and B before A needs
  *     `A.start >= B.end + corridor(B)`; two stages with different corridors are held to the earlier lesson's.
  *
- * NOT HELD HERE: the engine also keeps the corridor off its configured day's edge (a lesson may not end within a corridor of the day's last
- * slot, 18:00 by default); a frame that ends before that day's edge is the lesson's limit as it was. The board knows no day edge.
+ * THE DAY'S EDGE: the engine also keeps every margin inside its own day (a lesson may not have ombyte before 08:00, or dusch and corridor after 18:00): `marginPastTheDay` below. A frame that
+ * ends before the day's edge is the lesson's limit as it was; the margins may run past a frame, never past the day.
  */
+import { DAY_END_MINUTES, DAY_START_MINUTES } from '../common/solver-grid';
 
 /** The only fields of a frame the corridor reads: its years (NIOARIG, as every school-wide span is stated) and its minutes. */
 export interface CorridorFrame {
@@ -64,14 +65,18 @@ export function widestCorridor(frames: readonly CorridorFrame[]): number {
   return roundedCorridor(widest);
 }
 
-/** Half-open overlap, the way every clash test in the board reads it. */
-const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
-
 /**
- * Whether two lessons of one body (a teacher, a class or a pupil) that do NOT overlap stand closer than their corridors allow:
- * the earlier one's corridor runs into the later one's start. Lessons that overlap are a plain clash and are not this.
+ * How many minutes of a lesson's MARGINS cross the engine's day (SCHEDULE_DAY_START_MINUTES to SCHEDULE_DAY_END_MINUTES, 08:00 to 18:00): the pupils' minutes before it (ombyte), or their
+ * minutes after it (dusch) and the corridor after those; 0 when none do. The engine lays no lesson so and refuses a pinned one (PLACED_LESSON_MARGINS_PAST_THE_DAY): a day's slots are its own,
+ * and a margin past the edge would be in another day's. The lesson itself standing outside the day is another rule and not this one. `before` and `after` are rounded up to the grid as the
+ * engine rounds them, and `corridor` is the rounded one (corridorOfSpan).
  */
-export function breaksCorridor(a: { start: number; end: number; corridor: number }, b: { start: number; end: number; corridor: number }): boolean {
-  if (overlaps(a.start, a.end, b.start, b.end)) return false;
-  return overlaps(a.start, a.end + a.corridor, b.start, b.end + b.corridor);
+export function marginPastTheDay(slot: { startMinutes: number; endMinutes: number }, own: { before: number; after: number; corridor: number }): number {
+  const lead = roundedCorridor(own.before);
+  if (lead > 0 && slot.startMinutes - lead < DAY_START_MINUTES) return lead;
+  const tail = roundedCorridor(own.after) + own.corridor;
+  return tail > 0 && slot.endMinutes + tail > DAY_END_MINUTES ? tail : 0;
 }
+
+/** Whether a lesson stands near enough to the day's edges that a margin could cross one: the pupils' minutes are at most 60 before and after, and so is the corridor. */
+export const nearTheDaysEdge = (slot: { startMinutes: number; endMinutes: number }): boolean => slot.startMinutes - 60 < DAY_START_MINUTES || slot.endMinutes + 120 > DAY_END_MINUTES;
