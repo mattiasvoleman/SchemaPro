@@ -1032,6 +1032,7 @@ record is parsed.
 | enrolment at the organisation, active on T | role STUDENT (create only) | |
 | Duty at the organisation, active on T | role TEACHER (create only) | Lärare, Förstelärare, Speciallärare/specialpedagog selected; Lärarassistent, Fritidspedagog, Förskollärare for review; other roles deselected |
 | a pupil's `responsibles[]` | role GUARDIAN, `GuardianStudents` (origin SS12000) | `relationType` shown, not stored |
+| `birthDate` of a person with an enrolment | `Users.adultFrom`, the 18th birthday (born 29 February: 1 March) | the birth date is not kept; the source's day wins over one set by hand, and none at the source changes nothing; run a FULL once after the release |
 | `Group.id`, `groupType` Klass / Undervisning | `StudentGroups.ss12000Id`, CLASS / TEACHING_GROUP | the active läsår only |
 | Klass `groupMemberships` active on T | `Users.studentGroupId` | through the role-guarded write; P4's trigger records the move (dated the school's today) |
 | Undervisning `groupMemberships` | `StudentGroupMembers` | added, never removed |

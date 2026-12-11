@@ -1589,7 +1589,8 @@
     <span class="ui">Myndig från</span> med den dag eleven fyller 18. Rastra Schema sparar inget födelsedatum, men
     dagen avslöjar det, så hantera den därefter. Dagen kan anges i förväg och verkar när den kommer (svensk tid).
     Från den dagen ansöker eleven på <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om
-    samtycke. En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
+    samtycke. Hämtar skolan från elevregistret sätter synken dagen ur födelsedatumet, också över en ändring för hand
+    (7.2). En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
     en ansökan som redan väntar ändras inte. Vem som satte, ändrade eller tog bort datumet och när står i
     <span class="ui">Rollhistorik</span>.
   </p>
@@ -12447,6 +12448,15 @@
     skolenheternas årskurser eller klassens årskurs. Nattens synk ändrar
     aldrig en skolenhet.
   </p>
+  <p>
+    <strong>Myndig från.</strong> Anger registret en elevs födelsedatum
+    föreslår synken dagen eleven fyller 18 (född 29 februari: 1 mars), också
+    över ett datum ni satt för hand. Anger registret inget födelsedatum rörs
+    datumet inte. Förslaget är förvalt, och natten gör det för den som redan
+    är kopplad. Från den dagen är ledigheten elevens egen (6.7). Efter att
+    funktionen kommit till skolan: kör en <span class="ui">Full synk</span> en
+    gång, så får också de elever vars poster inte ändrats sitt datum.
+  </p>
   <div class="warn">
     <span class="label">Vårdnadshavare som inte längre anges</span>
     <p>
@@ -12533,7 +12543,10 @@
     <span class="label">Det registret aldrig lämnar till Rastra Schema</span>
     <p>
       Rastra Schema sparar inga personnummer, adresser, telefonnummer, foton,
-      födelsedatum eller tjänstgöringsgrader från registret. Namn och
+      födelsedatum eller tjänstgöringsgrader från registret. Av en elevs
+      födelsedatum räknas bara dagen hen fyller 18 ut (<span class="ui">Myndig
+      från</span>, 3.5); den dagen avslöjar födelsedatumet, så den hanteras
+      därefter. Namn och
       e-postadresser i en diff sparas bara så länge den väntar på granskning
       och rensas när den tillämpas, kastas eller ersätts. Historiken behåller
       bara antal och koder.

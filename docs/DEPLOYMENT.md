@@ -8678,7 +8678,7 @@ Before this, `leave_requests_student_insert` (`20261015130000`) let **every** si
 `20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet`:
 
 - **`Users."adultFrom"`** (`DATE`, `NULL` is not known), on a pupil only (`CHECK "Users_only_a_pupil_comes_of_age"`). A person who stops being a pupil loses it. **A pupil is of age from that day, in Europe/Stockholm** (`app.pupil_is_of_age`), and every path asks that one rule. No date of birth is stored, **but the date is the day of birth moved 18 years: treat it as one**.
-- **An administrator who writes the register (Personal) or the SS12000 sync writes it** (trigger `Users_the_adult_date_is_the_registers`, `AR403`): not the pupil, a teacher, a profile without Personal or an integration key. The sync's write is allowed here for the import that sets it from a birth date; nothing in this release writes it from the register.
+- **An administrator who writes the register (Personal) or the SS12000 sync writes it** (trigger `Users_the_adult_date_is_the_registers`, `AR403`): not the pupil, a teacher, a profile without Personal or an integration key (§55.4 for the sync).
 - **Who set, moved or removed it** is a row of `UserRoleChanges` (`fromAdultFrom`, `toAdultFrom`). Gallring's pseudonymisation takes the date off the person and out of the log.
 - **A pupil of age** files their own leave (`leave_requests_student_insert`, and `403 LEAVE_PUPIL_NOT_OF_AGE` from the gateway), and **a request about them asks no guardian**.
 - **A guardian of a pupil of age** reads none of the pupil's requests, also older ones and the ones they filed; files none (`403 LEAVE_PUPIL_IS_OF_AGE`), consents to none (`LV410`), takes none back; does not read the absence a granted leave wrote (`AbsenceReports.grantedLeave`), nor the notices about the leave in their inbox (a restrictive policy on `Notifications`, which web and app read straight from PostgREST); and no mail or push about it goes to them, also one already queued (`app.outbound_hidden_leave_notices`).
@@ -8700,8 +8700,17 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **Nothing sets the date by itself in this release.** The SS12000 import that sets it from a birth date is its own change.
 - **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
 - **A request a guardian filed cannot be taken back** once the pupil is of age: the guardian no longer writes it, and only who filed a request takes it back (§44). The school can reject it.
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
+
+### 55.4 The SS12000 sync sets the date
+
+The consumer reads `Person.birthDate` of a person **with an enrolment** (a pupil), turns it into the day they turn 18 (born 29 February: 1 March) at parse and drops the birth date: it is in no diff, log or row. Staff birth dates are not read.
+
+- A new pupil is created with the date. A linked pupil whose date differs, or has none, gets an `UPDATE` proposal, selected and applied by the nightly auto-apply (a pupil matched by address: applied with the `LINK`). **The register's date wins over one set by hand**; where the register gives none, the school's date stands.
+- A date set or moved between the dry run and the apply makes the run stale (`basisHash`), as a name edit does.
+- **After the release, run one Full sync** per school that pulls from a register: an incremental run asks only for what changed at the source, so pupils whose records did not change get no date until a full one.
+- No migration (the column and the sync's right to write it are `20270402090000`'s). Rolling back the gateway stops the writes; dates already written stay and keep acting.
+
