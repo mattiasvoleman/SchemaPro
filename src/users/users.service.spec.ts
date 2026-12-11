@@ -3413,8 +3413,8 @@ describe('UsersService', () => {
       await service.update(USER_ID, { adultFrom: '2027-05-01' }, expedition);
       expect(tx.pupilAdultDate.upsert).toHaveBeenCalledWith({
         where: { userId: USER_ID },
-        create: { userId: USER_ID, schoolId: SCHOOL_ID, adultFrom: day },
-        update: { adultFrom: day },
+        create: { userId: USER_ID, schoolId: SCHOOL_ID, adultFrom: day, fromRegister: false },
+        update: { adultFrom: day, fromRegister: false },
       });
       // The day is no column of the person's row.
       expect(tx.user.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: {} }));

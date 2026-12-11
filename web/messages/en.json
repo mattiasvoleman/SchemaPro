@@ -1085,6 +1085,7 @@
     "homeClassLabel": "Class",
     "adultFrom": "Of age from",
     "adultFromHelp": "The day the pupil turns 18. From that day they apply for their own leave, and their guardians do not see it.",
+    "adultFromPast": "The day is today or has passed: the pupil is of age at once, and the guardians no longer reach the pupil's leave.",
     "adultFromClear": "Remove the date",
     "teachingGroupsLabel": "Teaching groups",
     "noTeachingGroups": "This student is not in any teaching group.",
