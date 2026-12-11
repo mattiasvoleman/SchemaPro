@@ -55,6 +55,8 @@ import type { GradeSpan } from "@/lib/grade-span";
 const DEFAULT_DAYS = [1, 2, 3, 4, 5];
 const DEFAULT_DAY_START = 8 * 60;
 const DEFAULT_DAY_END = 17 * 60;
+/** The engine's day ends here (08:00 to 18:00): a lesson's own minutes after it, the ramtid's marginal among them, may not cross it (src/swaps/changeover.ts marginPastTheDay). */
+const SCHOOL_DAY_END = 18 * 60;
 
 /**
  * Holes shorter than this are the ordinary changeover between two lessons — a
@@ -442,6 +444,8 @@ function corridorsAround(probes: Placement[], placement: Placement, data: Schedu
 function standsTooClose(probes: Placement[], data: ScheduleData, day: number, start: number, end: number): boolean {
   if (corridorOf(data.frameTimes, EVERY_YEAR) === 0) return false;
   const own = ownCorridorOf(probes, data);
+  // The day's edge: the new lesson's own minutes after it would cross 18:00.
+  if (end + own > SCHOOL_DAY_END) return true;
   return data.placements.some((placement) => {
     if (placement.dayOfWeek !== day) return false;
     const { before, after } = corridorsAround(probes, placement, data, own);
@@ -528,6 +532,8 @@ function collectBusy(
   }
 
   for (const day of days) {
+    // The day's edge: no lesson of these bodies may end within its own minutes of 18:00 (only for a search that offers the time).
+    if (own > 0) pushInterval(closedByDay, day, { start: SCHOOL_DAY_END - own, end: 24 * 60 });
     for (const constraint of data.constraints) {
       const start = timeToMinutes(constraint.startTime);
       const end = timeToMinutes(constraint.endTime);

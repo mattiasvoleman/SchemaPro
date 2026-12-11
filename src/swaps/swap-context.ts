@@ -326,8 +326,11 @@ export class SwapContext {
     return true;
   }
 
-  /** Whether the lesson's own margins would cross the engine's day there (changeover.ts marginPastTheDay): the judge refuses such a move, so the search proposes none. */
-  private pastTheDay({ lesson, to }: Landing): boolean {
+  /**
+   * Whether the lesson's own margins would cross the engine's day there (changeover.ts marginPastTheDay): the judge refuses such a move, so the search proposes none.
+   * Public for the planner of *Lägg det som går* (fill-plan.ts), which lays through `probeAt` and not through `mayStand`.
+   */
+  pastTheDay({ lesson, to }: Landing): boolean {
     const own = this.buffer.get(lesson.id);
     return marginPastTheDay(to, { before: own?.before ?? 0, after: own?.after ?? 0, corridor: this.corridorOf(lesson) }) > 0;
   }

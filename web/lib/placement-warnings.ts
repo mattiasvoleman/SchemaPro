@@ -67,6 +67,21 @@ export function tooCloseByRow<W extends Pick<PlacementWarning, "code" | "params"
   return new Map([...byRow].map(([rowId, list]) => [rowId, itemsOfWarnings(list, sentence).map((item) => item.text).join(" ")]));
 }
 
+/**
+ * What the rows of the box above the week stand too close to: another lesson (the ramtid's marginal between lessons), the day's edge (their own ombyte, dusch and marginal cross 08:00 or 18:00,
+ * `params.resource` DAY, which names no other lesson), or both. The box says which, since "one of the two has no room" is not true of a row with no other.
+ */
+export function tooCloseKindOf(warnings: readonly Pick<PlacementWarning, "code" | "params">[] | undefined): "near" | "edge" | "both" {
+  let near = false;
+  let edge = false;
+  for (const warning of warnings ?? []) {
+    if (warning.code !== "CHANGEOVER") continue;
+    if (warning.params?.["resource"] === "DAY") edge = true;
+    else near = true;
+  }
+  return edge && near ? "both" : edge ? "edge" : "near";
+}
+
 /** The warnings of some rows as lines: one per sentence, in the order the rows have them, and the stronger level where two meet. */
 export function itemsOfWarnings<W extends Pick<PlacementWarning, "code" | "params" | "refuses">>(warnings: readonly W[] | undefined, sentence: (warning: W) => string): WarningItem[] {
   const items = new Map<string, WarningItem>();

@@ -2521,7 +2521,8 @@
       "LUNCH": "Lunch",
       "GRADE_RULE": "Year rule",
       "OTHER_SCHOOL": "Other school",
-      "AVAILABILITY": "Unavailable"
+      "AVAILABILITY": "Unavailable",
+      "CHANGEOVER": "Day's edge"
     },
     "inTheWay": "{subject} {className} in the way",
     "inTheWayUnnamed": "A lesson in the way",
@@ -3437,6 +3438,10 @@
     "failingHidden": "{count, plural, one {Another # placed lesson is} other {Another # placed lessons are}} hidden by the filters.",
     "tooCloseTitle": "{count, plural, one {# placed lesson is closer than the frame time's margin} other {# placed lessons are closer than the frame time's margin}}",
     "tooCloseBody": "They are saved and may stand. Generera refuses the week where one of the two has no room or belongs to a block; otherwise it lays them as they are. Move them here if the margin should hold.",
+    "tooCloseEdgeTitle": "{count, plural, one {# placed lesson runs past the edge of the school day} other {# placed lessons run past the edge of the school day}}",
+    "tooCloseEdgeBody": "They are saved and may stand. The changing time, the shower or the margin runs past the edge of the school day (08:00–18:00). Generera refuses the week for a row that has no room or belongs to a block; otherwise it lays it as it is. Move the row here, or lower the minutes on the curriculum entry.",
+    "tooCloseBothTitle": "{count, plural, one {# placed lesson is too close or runs past the edge of the school day} other {# placed lessons are too close or run past the edge of the school day}}",
+    "tooCloseBothBody": "They are saved and may stand. Generera refuses the week for a row that has no room or belongs to a block, and where one of two rows that stand too close does; otherwise it lays them as they are. Move them here if the margin between lessons and the edge of the school day should hold.",
     "filters": "Filters",
     "clearFilters": "Show all",
     "weekTitle": "The week",
