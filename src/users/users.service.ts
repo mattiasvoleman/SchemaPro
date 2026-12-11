@@ -902,8 +902,9 @@ export class UsersService {
             const adultFrom = parseUtcDate(dto.adultFrom);
             await tx.pupilAdultDate.upsert({
               where: { userId: id },
-              create: { userId: id, schoolId: current.schoolId, adultFrom },
-              update: { adultFrom },
+              // Set by hand: the register's sync proposes to change it and does not do so by itself.
+              create: { userId: id, schoolId: current.schoolId, adultFrom, fromRegister: false },
+              update: { adultFrom, fromRegister: false },
             });
           } else {
             await tx.pupilAdultDate.deleteMany({ where: { userId: id } });

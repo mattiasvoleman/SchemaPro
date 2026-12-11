@@ -80,6 +80,9 @@ CREATE TABLE "PupilAdultDates" (
     "userId"    UUID NOT NULL,
     "schoolId"  UUID NOT NULL,
     "adultFrom" DATE NOT NULL,
+    -- The day is the SS12000 register's (birth date + 18 years), and not one an administrator set by hand: the sync moves its
+    -- own days by itself and only proposes to change a day set by hand.
+    "fromRegister" BOOLEAN NOT NULL DEFAULT false,
 
     CONSTRAINT "PupilAdultDates_pkey" PRIMARY KEY ("userId"),
     CONSTRAINT "PupilAdultDates_userId_schoolId_key" UNIQUE ("userId", "schoolId")
@@ -224,6 +227,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
                              THEN (p_meta ->> 'leaveRequestId')::uuid END
                OR (p_meta ->> 'leaveRequestId' IS NULL AND r."requestedById" = p_user
                    AND r."startDate"::text = p_meta ->> 'startDate' AND r."endDate"::text = p_meta ->> 'endDate')))
+     -- Such an old notice about a child who is not of age, on the same days as one of age: the child it names decides.
+     AND NOT (p_meta ->> 'leaveRequestId' IS NULL AND EXISTS (
+       SELECT 1
+         FROM "LeaveRequests" r
+         JOIN "Users" s ON s."id" = r."studentId" AND s."schoolId" = r."schoolId"
+        WHERE r."schoolId" = p_school AND r."requestedById" = p_user
+          AND r."startDate"::text = p_meta ->> 'startDate' AND r."endDate"::text = p_meta ->> 'endDate'
+          AND NOT app.pupil_has_come_of_age(r."studentId", r."schoolId")
+          AND s."firstName" || ' ' || s."lastName" = p_meta ->> 'studentName'))
 $$;
 
 CREATE FUNCTION app.current_hidden_leave_notice_ids() RETURNS uuid[]

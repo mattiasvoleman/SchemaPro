@@ -663,8 +663,28 @@ describe("People page", () => {
 
       await user.click(editButton("Alma Berg"));
       await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2027-05-01");
+      expect(screen.queryByText("adultFromPast")).toBeNull();
       await user.click(screen.getByRole("button", { name: "save" }));
       expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultFrom: "2027-05-01" }));
+    });
+
+    it("warns that a day today or in the past makes the pupil of age at once, and not for the stored one left alone (K6b)", async () => {
+      const user = userEvent.setup();
+      const alma = people[0]!;
+      render(<PeoplePage />);
+      await user.click(editButton("Alma Berg"));
+      await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2020-01-01");
+      expect(screen.getByText("adultFromPast")).toHaveAttribute("role", "status");
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+
+      alma.adultFrom = "2020-01-01";
+      try {
+        await user.click(editButton("Alma Berg"));
+        expect(screen.getByRole("textbox", { name: /^adultFrom/ })).toHaveValue("2020-01-01");
+        expect(screen.queryByText("adultFromPast")).toBeNull();
+      } finally {
+        alma.adultFrom = undefined;
+      }
     });
 
     it("takes a stored day away, and sends null", async () => {

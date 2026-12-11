@@ -1086,6 +1086,7 @@
     "adultFrom": "Myndig från",
     "adultFromHelp": "Dagen eleven fyller 18. Från den dagen ansöker eleven själv om ledighet, och vårdnadshavarna ser den inte. Har elevregistret ett födelsedatum sätter synken dagen, också över en ändring här.",
     "adultFromClear": "Ta bort datumet",
+    "adultFromPast": "Dagen är i dag eller har passerat: eleven blir myndig direkt, och vårdnadshavarna når inte längre elevens ledighet.",
     "teachingGroupsLabel": "Undervisningsgrupper",
     "noTeachingGroups": "Eleven ingår inte i någon undervisningsgrupp.",
     "teachesLabel": "Undervisar",

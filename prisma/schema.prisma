@@ -623,6 +623,8 @@ model PupilAdultDate {
   userId    String   @id @db.Uuid
   schoolId  String   @db.Uuid
   adultFrom DateTime @db.Date
+  /// The day is the SS12000 register's (birth date + 18 years), not one set by hand: the sync moves only its own by itself.
+  fromRegister Boolean @default(false)
 
   school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   user   User   @relation(fields: [userId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)

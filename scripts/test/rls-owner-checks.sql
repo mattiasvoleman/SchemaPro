@@ -9061,6 +9061,16 @@ BEGIN
   -- ON THE DAY (adultFrom is today): the leave is the pupil's.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
   PERFORM pg_temp.ut_expect('596o the day comes', pg_temp.ut_try(pg_temp.k6b_day(p1, a, today)), 'ok');
+  -- An old decision names no request: one about a child who is not of age, on the same days as the one of age, is that child's.
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (a, p2, g1, '2034-03-07', '2034-03-07', '596o syskon');
+  PERFORM pg_temp.ut_expect('596o an old decision is hidden for the child of age and not for the one who is not',
+    concat_ws('/', app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('studentName', 'M p2', 'startDate', '2034-03-07', 'endDate', '2034-03-07'))::text,
+              app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('studentName', 'M p1', 'startDate', '2034-03-07', 'endDate', '2034-03-07'))::text,
+              app.leave_notice_is_hidden(a, g1, 'LEAVE_DECIDED', jsonb_build_object('startDate', '2034-03-07', 'endDate', '2034-03-07'))::text),
+    'false/true/true');
+  DELETE FROM "LeaveRequests" WHERE reason = '596o syskon';
   RESET ROLE;
   SET LOCAL ROLE authenticated;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'p1')::text, true);

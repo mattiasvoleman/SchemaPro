@@ -789,6 +789,9 @@ export default function PeoplePage() {
   const sendsTeaches = decides && mayTeach && !profileUnknown && form.teachesTouched && shownTeaches !== storedTeaches;
   // The day of age is a pupil's already in the register, and is sent only when it differs from the stored one.
   const sendsAdultFrom = editing !== null && form.role === "STUDENT" && form.adultFrom !== (editing.adultFrom ?? "");
+  // A day set today or in the past makes the pupil of age at once: said before it is saved (the rule is Stockholm's day).
+  const setsPastAdultDay =
+    sendsAdultFrom && form.adultFrom !== "" && form.adultFrom <= new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
   const submit = async () => {
     const body = {
@@ -1497,6 +1500,11 @@ export default function PeoplePage() {
                 <FormField id="person-adult-from" label={t("adultFrom")} optional hint={t("adultFromHelp")}>
                   <DateField label={t("adultFrom")} id="person-adult-from" value={form.adultFrom} onChange={(adultFrom) => setForm({ ...form, adultFrom })} />
                 </FormField>
+                {setsPastAdultDay ? (
+                  <p role="status" className="text-sm text-warning-strong">
+                    {t("adultFromPast")}
+                  </p>
+                ) : null}
                 {form.adultFrom ? (
                   <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, adultFrom: "" })}>
                     {t("adultFromClear")}
