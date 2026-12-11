@@ -170,7 +170,7 @@ describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to
     expect(ASK_MAX_BRICKS).toBeLessThanOrEqual(FILL_MAX_BRICKS);
     // The bricks held in the question count as the proposal does, and a list of more than a question holds is refused before a row is read (g697 L-6).
     expect(ASK).toContain("if (bricks.length > FILL_ASK_MAX_BRICKS) throw tooMany(bricks.length);");
-    expect(ASK).toContain("if ((dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);");
+    expect(ASK).toContain("if (dto.scope === 'BRICKS' && (dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);");
     expect(ASK).toContain(`export const FILL_ASK_SECONDS = ${ASK_SECONDS};`);
     expect(ASK_WARN_BRICKS).toBeLessThan(ASK_MAX_BRICKS);
   });

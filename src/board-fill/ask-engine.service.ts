@@ -145,8 +145,9 @@ export class AskEngineService {
 
   async ask(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
     const schoolId = requireSchoolId(user);
-    // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6).
-    if ((dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);
+    // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6). Only a scope that names bricks reads
+    // the list (`bricksAsked`; the DTO does not even validate it for another scope).
+    if (dto.scope === 'BRICKS' && (dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
     this.asking.set(schoolId, Date.now());
     try {

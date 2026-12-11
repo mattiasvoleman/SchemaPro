@@ -1163,10 +1163,11 @@ async function main(): Promise<void> {
       const ownSeconds = 0.16;
       const seconds = (fixed + slope * FILL_MAX_WRITES) * 0.02 + ownSeconds * FILL_MAX_WRITES;
       console.log(`        (fp-w) a Ta in of 6 and of 12 lessons put back in Direkt: ${six} and ${twelve} statements, ${slope.toFixed(1)} a lesson and ${fixed.toFixed(0)} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
-      // The lessons are drawn at random, and a class, a subject or a room that is new to the Ta in costs its first reads. Measured at 13.7 to 15.7 a lesson in nine runs (about twice a lesson laid in the grundschema, 7.4; 48 before Väg A);
-      // the ceiling is 15 % above the most measured, 18 as it was before it was eased to 24, so that a Ta in that began to send a fifth more statements a lesson is seen, and the floor is below what a lesson laid
-      // in the grundschema costs by a margin, so that a probe that has stopped putting lessons back in Direkt (no published rows to move, nothing parked) is seen too (g584 L-3).
-      assert.ok(slope <= 18, `a lesson put back in Direkt was 48 statements before Väg A, and is 13.7 to 15.7 here, from six to twelve lessons and from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA; one of them is the lesson's rows held in id order, #576): ${slope}`);
+      // The lessons are drawn at random, and a class, a subject or a room that is new to the Ta in costs its first reads. Measured at 12.0 to 18.3 a lesson in 100 runs (mean 15.1, sd 1.4; two runs at 18.3, which
+      // 18 failed; about twice a lesson laid in the grundschema, 7.4; 48 before Väg A). The ceiling is 21: above the most measured by a margin, below the 21.5 and 21.7 that two of the review's degradations cost (g584: the
+      // board's facts read for each lesson, the year's lessons read for each lesson), so that a Ta in that began to send a fifth more statements a lesson is seen. The floor tells a Ta in that puts parked lessons back
+      // from one that lays new ones (7 to 8); it does NOT tell a school with no published rows to move (10.7 to 13.5 in seven runs), which g584 L-3 asked it to (a floor does not separate them: the draw's spread is wider than the difference).
+      assert.ok(slope <= 21, `a lesson put back in Direkt was 48 statements before Väg A, and is 12 to 18.3 here, from six to twelve lessons and from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA; one of them is the lesson's rows held in id order, #576): ${slope}`);
       assert.ok(slope >= 10, `a lesson put back in Direkt costs more than one laid in the grundschema (7 to 8): the probe no longer measures the dearest write if it is ${slope}`);
       assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
     });

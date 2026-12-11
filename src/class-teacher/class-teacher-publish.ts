@@ -7,14 +7,14 @@ import type { ChangeKind } from './class-teacher.types';
  * real notices, 62 cancellations were 2 500 statements before a draft was one transaction (R4) and are 2 300 now, 39 s at 17 ms to the database, and 60 days moved were over a minute.
  *
  * The call keeps a budget of statements and charges each draft before it is tried, by its kind. The weights are what a draft of the kind costs from the read of the draft to the COMMIT
- * of its transaction, measured with the notices written for a class of 25 pupils and their guardians and the teachers' apps told (probe-klasslarare (kl-x), and m-klass-w.ts in the notes of
- * the review), and a fifth over, because what the judging reads grows a little with the lesson (its teachers, its extra groups and the pupils it names) and a weight under the cost would
+ * of its transaction, measured with the notices written for a class of 25 pupils and their guardians (probe-klasslarare (kl-x), and m-klass-w.ts in the notes of
+ * the review; the teachers' apps are told after the COMMIT, see NOT IN THE WEIGHTS below), and a fifth over, because what the judging reads grows a little with the lesson (its teachers, its extra groups and the pupils it names) and a weight under the cost would
  * let a call run on:
  *
  *   kind             measured   weight   (the call's own read of the waiting drafts, 4 statements with BEGIN and COMMIT, is not a draft's)
- *   OCCASION_CANCEL        37       45   read the draft again 4, then ONE transaction: the locks, the judging (5), cancel, notices and apps (26), the mark
+ *   OCCASION_CANCEL        37       45   read the draft again 4, then ONE transaction: the locks, the judging (5), cancel, notices (26, the apps' share of it as far as it fell inside the count), the mark
  *   OCCASION_ROOM          67       80   ... judging 33, change of room 28
- *   OCCASION_MOVE          90      110   ... judging 33, the move with its lock, clash rule, notices and apps 51
+ *   OCCASION_MOVE          90      110   ... judging 33, the move with its lock, clash rule, notices 51 (and the apps, as far as they fell inside the count)
  *   TEMPLATE_MOVE          72       90   ... judging 33, the editor's update and what it moves in the calendar 33
  *   TEMPLATE_SPLIT         97      115   ... judging 31, shorten 31 and make the second part 29
  *

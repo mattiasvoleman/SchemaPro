@@ -1558,6 +1558,14 @@ describe('ClassTeacherEngine.publishOne: what a failure that is no refusal came 
     expect(announce).not.toHaveBeenCalled();
   });
 
+  it('is GONE with the reason when the transaction ran out of time before its mark and another publisher had published the draft meanwhile (g597 L-3): the call stops, as it does for every draft that ran out of time', async () => {
+    const { engine, dated, tx } = setup();
+    claims(tx, row());
+    dated.cancelIn.mockRejectedValueOnce(ranOut());
+    rowIs(tx, { status: 'PUBLISHED' });
+    expect(await engine.publishOne(actor, row())).toEqual({ id: 'change-1', outcome: 'GONE', stoppedBy: 'TIME' });
+  });
+
   it('is MAYBE_PUBLISHED when the lock the row is read behind is not given: whoever holds it can still commit', async () => {
     const { engine, dated, tx } = setup();
     claims(tx, row());

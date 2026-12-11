@@ -17,12 +17,13 @@ import sv from "@/messages/sv.json";
  */
 
 const propose = vi.hoisted(() => vi.fn());
+const ask = vi.hoisted(() => vi.fn());
 const apply = vi.hoisted(() => vi.fn());
 const undo = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }));
 // The cap is pinned: these are of how rounds go, with small trays. What the real cap is, fill-dialog.limit.test.tsx and the handbook's test hold.
-vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), FILL_MAX_BRICKS: 80, proposeFill: propose, applyFill: apply, undoFill: undo }));
+vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), FILL_MAX_BRICKS: 80, proposeFill: propose, askEngine: ask, applyFill: apply, undoFill: undo }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/i18n/navigation", () => ({ Link: ({ href, children, ...rest }: { href: string; children: ReactNode }) => <a href={href} {...rest}>{children}</a> }));
@@ -120,6 +121,11 @@ beforeEach(() => {
   before = new Map();
   fetchTray.mockReset().mockImplementation(async () => trayOf(tray));
   propose.mockReset().mockImplementation(async (request: FillRequest) => proposalOf(request));
+  // The engine lays every brick it is asked about, as the fill does.
+  ask.mockReset().mockImplementation(async (request: FillRequest) => {
+    const given = proposalOf(request);
+    return { academicYearId: "y1", answeredBy: "ENGINE", outcome: "LAID", status: "OPTIMAL", basis: "e".repeat(32), asked: given.asked, placed: given.placed, left: [], refused: [], notAsked: [], blockers: [], conflicts: [], holding: [], stats: { elapsedMs: 1, engineMs: 1, held: 0, fixed: 0, fixedBy: {} } };
+  });
   // Ta in takes the bricks it laid out of the tray, brick by brick, as the gateway does.
   apply.mockReset().mockImplementation(async (proposal: FillProposal) => {
     const id = `v${++versions}`;
@@ -333,6 +339,19 @@ describe("the rounds' bookkeeping", () => {
     // Taken in, and done: the dialog closes as it does for any single proposal, and no round was taken for the school.
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(screen.queryByText(/^Omgång 1: lade/)).toBeNull();
+  });
+
+  it("what Fråga motorn laid for the round at hand is taken in as that round, though no round was proposed first: the run goes on and the dialog stays (g689 F6)", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
+    view();
+    await school();
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Fråga motorn$/ })).toBeEnabled());
+    pressed(/^Fråga motorn$/);
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    expect(propose).not.toHaveBeenCalled();
+    pressed("Ta in i schemat");
+    await screen.findByText(/^Omgång 1: lade 60 av 60/);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("the focus goes to the line that names the next round when a round is taken in, since the button that was pressed is gone", async () => {

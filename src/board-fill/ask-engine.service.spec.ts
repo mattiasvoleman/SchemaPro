@@ -317,6 +317,12 @@ describe('AskEngineService', () => {
       expect(fill.bricksAsked).toHaveBeenCalled();
     });
 
+    it('reads no list of bricks for a scope that names none: a class asked with a long `bricks` beside it is asked as a class (the guard is the scope BRICKS\'s)', async () => {
+      const refs = Array.from({ length: FILL_ASK_MAX_BRICKS + 1 }, (_, index) => ({ postId: POST, teacherId: '44444444-4444-4444-8444-444444444444', minutes: 60, nth: index + 1 }));
+      proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
+      await expect(service.ask({ ...dto, bricks: refs }, asAdmin)).resolves.toMatchObject({ outcome: 'LAID', status: 'OPTIMAL' });
+    });
+
     it('refuses a question while Generera runs, and says so', async () => {
       tx['optimizationJob']!['findFirst']!.mockResolvedValue({ id: 'job' });
       await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_ASK_BUSY, params: { reason: 'GENERATE' } } });
@@ -365,6 +371,8 @@ describe('AskEngineService', () => {
       // The brick belongs to a post the week no longer asks of: it is said so, and the engine is not asked about it.
       expect(answer.notAsked).toHaveLength(1);
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
+      // Nothing was put to the engine, so it is not said to have answered OPTIMAL (g570 L-6, the second of its two returns).
+      expect(answer).toMatchObject({ outcome: 'LAID', status: 'NOT_ASKED', placed: [] });
     });
 
     it('says a week that does not settle, naming how many are left, when keeping lessons keeps leaving others over', async () => {
