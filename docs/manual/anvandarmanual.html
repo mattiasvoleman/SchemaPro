@@ -4321,7 +4321,8 @@
       lektioner som tas bort ur kalendern från idag. Det som skrivs är
       förläggningarna som veckan håller, med samma dom som brädet ger, och som
       anger en sal som generatorn tar. Resten lämnas, och dialogen säger varje
-      med sitt skäl: veckan håller inte raden (domen står som på kortet),
+      med sitt skäl: veckan håller inte raden (domen står som på kortet), raden står
+      närmare en annan lektion än ramtidens marginal,
       generatorn tar inte salen (för få platser, en annan sorts sal än ämnet
       kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
       nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
@@ -4367,6 +4368,13 @@
       lägger motorn själv, så då frågas reglerna. Andra skolors
       bokningar av delade lärare och salar syns som band när läraren eller salen
       är vald.</li>
+    <li><strong>Marginalen mellan lektioner</strong> (4.5) gäller förläggningar också. En ny eller
+      ändrad rad som står närmare en annan lektion än så sparas inte, och <em>Skriv in
+      förläggningarna</em> skriver inte in den. En rad som redan är sparad får stå: den har en
+      varning, och raderna nämns ovanför veckan. Generera vägrar veckan för den om en av de två
+      lektionerna saknar sal eller hör till ett block, och lägger dem annars som de står. Två sparade
+      rader som står tätare än så skrivs ingen av in, också när båda har sal och Generera hade lagt
+      dem som de står: brädet håller minuterna.</li>
   </ul>
   <h4>Lägga en lektion</h4>
   <p>Tre sätt, som alla slutar i samma sparning:</p>
@@ -7543,9 +7551,9 @@
     den en annan lärare prövas bara mot den nya lärarens lektioner (en annan sal prövas inte alls mot
     minuterna). Flyttar du den prövas allt. Det gäller <em>Ångra</em> också: en lektion som har
     flyttats ur ett så tätt läge kan inte ångras tillbaka dit, och för minuterna finns inget
-    <em>Lägg ändå</em>. Att återställa en sparad version (5.5) lägger tillbaka den som den stod. Krocklistan visar de lektioner som står för tätt. Två vägar prövar inte
-    minuterna: en förläggning som sparas i sin dialog eller skrivs in i grundschemat (att dra den i
-    veckan prövar dem), och ett schema som läses in från en fil.
+    <em>Lägg ändå</em>. Att återställa en sparad version (5.5) lägger tillbaka den som den stod.
+    Krocklistan visar de lektioner som står för tätt. En förläggning prövas på samma sätt när den
+    sparas eller skrivs in (4.2). Ett schema som läses in från en fil prövas inte.
   </p>
   <p>
     Har skolan skolområden med restid (3.3) varnar sparandet när ändringen
@@ -8229,13 +8237,25 @@
     <strong>Omgångar.</strong> Dialogen säger hur många det blir och tar en
     årskurs i taget, den högsta först, med högst 160 brickor i varje.
     <span class="ui">Föreslå omgång</span> och <span class="ui">Ta in i
-    schemat</span> gäller en omgång: den får sin egen version, och dialogen står
-    kvar för nästa. <span class="ui">Hoppa över omgången</span> går förbi den utan
-    att något skrivs, och <span class="ui">Ångra omgång</span> tar tillbaka den
-    senaste (schemat blir som före den, också det som ändrats sedan). När alla
-    är gjorda kan <span class="ui">Föreslå det som blev över</span> prövas en gång
-    till. Brickor utan lärare läggs inte: dialogen listar posterna med en länk,
-    så att de får en lärare i Timplanen.
+    schemat</span> gäller en omgång: den får sin egen version (går en årskurs i
+    flera omgångar står numret i namnet), och dialogen står kvar för nästa.
+    <span class="ui">Hoppa över omgången</span> går förbi den utan att något
+    skrivs. När alla är gjorda går <span class="ui">Föreslå det som blev
+    över</span> igenom allt som ligger kvar, också det i omgångar, och kan
+    tryckas igen. Brickor utan lärare läggs inte: dialogen listar posterna med
+    en länk, så att de får en lärare under
+    <span class="path">Planering › Timplansposter</span> (4.2).
+  </p>
+  <p>
+    <strong>Ångra en omgång.</strong> <span class="ui">Ångra omgång</span> tar
+    tillbaka den senaste. Dialogen frågar först och säger hur många lektioner som
+    tas bort och hur många flyttade som läggs tillbaka. Ångra går bara så länge
+    ingen lektion i årets grundschema har lagts till, ändrats eller tagits bort
+    sedan omgången togs in. Har något ändrats säger dialogen det och ingenting
+    skrivs: versionen från före omgången finns i Versioner, och återställer du
+    den där försvinner också det som gjorts sedan. Stänger du dialogen är de
+    omgångar du tagit in kvar i schemat, men <span class="ui">Ångra omgång</span>
+    finns bara medan dialogen är öppen.
   </p>
   <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är

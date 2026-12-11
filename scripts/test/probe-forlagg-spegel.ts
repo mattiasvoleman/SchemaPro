@@ -112,7 +112,7 @@ interface World {
   kept: WorldKept[];
   rows: WorldRow[];
   unavailable: { kind: 'teacher' | 'room' | 'class' | 'grade'; key?: string; grades?: [number, number]; day: number; start: string; end: string }[];
-  frames: { grades: [number, number]; start: string; end: string }[];
+  frames: { grades: [number, number]; start: string; end: string; changeover?: number }[];
   meals: { class: string; day: number; start: string; end: string; generated?: boolean }[];
   blocks: WorldBlock[];
 }
@@ -393,8 +393,8 @@ export async function placementMirrorChecks(owner: Client, api: PrismaService, m
     }
     for (const frame of world.frames) {
       await owner.query(
-        `INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "updatedAt") VALUES ($1, $2, $3, NULL, $4, $5, now())`,
-        [school, frame.grades[0], frame.grades[1], frame.start, frame.end],
+        `INSERT INTO "FrameTimes" ("schoolId", "minGradeLevel", "maxGradeLevel", "dayOfWeek", "startTime", "endTime", "changeoverMinutes", "updatedAt") VALUES ($1, $2, $3, NULL, $4, $5, $6, now())`,
+        [school, frame.grades[0], frame.grades[1], frame.start, frame.end, frame.changeover ?? 0],
       );
     }
     for (const meal of world.meals) {

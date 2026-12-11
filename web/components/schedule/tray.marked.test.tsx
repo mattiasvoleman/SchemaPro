@@ -213,24 +213,24 @@ describe("Lägg det som går about the marked bricks", () => {
   });
 
   it("asks about exactly as many marked bricks as a proposal holds (g683)", async () => {
-    tray = { ...TRAY, bricks: Array.from({ length: 80 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 80 }, groups: [{ studentGroupId: "g1", left: 80 }] };
+    tray = { ...TRAY, bricks: Array.from({ length: 160 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 160 }, groups: [{ studentGroupId: "g1", left: 160 }] };
     page();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (80)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (80)" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (160)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (160)" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).queryByText(/ett förslag rymmer högst 80/)).toBeNull();
+    expect(within(dialog).queryByText(/ett förslag rymmer högst 160/)).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: /^Föreslå$/ }));
     await waitFor(() => expect(proposed()).toHaveLength(1));
-    expect(proposed()[0]!["bricks"] as unknown[]).toHaveLength(80);
+    expect(proposed()[0]!["bricks"] as unknown[]).toHaveLength(160);
   });
 
   it("does not ask about more marked bricks than a proposal holds, and says why", async () => {
-    tray = { ...TRAY, bricks: Array.from({ length: 81 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 81 }, groups: [{ studentGroupId: "g1", left: 81 }] };
+    tray = { ...TRAY, bricks: Array.from({ length: 161 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 161 }, groups: [{ studentGroupId: "g1", left: 161 }] };
     page();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (81)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (81)" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (161)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (161)" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Du har markerat 81 brickor, och ett förslag rymmer högst 80. Avmarkera några, eller ta en klass eller en årskurs i taget.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Du har markerat 161 brickor, och ett förslag rymmer högst 160. Avmarkera några, eller ta en klass eller en årskurs i taget.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /^Föreslå$/ })).toBeDisabled();
     expect(proposed()).toHaveLength(0);
   });

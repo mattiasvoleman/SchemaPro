@@ -43,6 +43,8 @@ function apply(context: GatewayContext): unknown {
   return {
     academicYearId: body.academicYearId ?? PARKED.academicYearId,
     versionId: "00000000-0000-4000-8000-0000000000c1",
+    // What the Ta in left the year as, which a round's Ångra sends back: without it the dialog offers none.
+    after: "e".repeat(32),
     laid: (body.items ?? []).map((item, index) => ({ key: item.key, lessonId: `00000000-0000-4000-8000-0000000000d${index}`, created: true, noRoom: false })),
   };
 }

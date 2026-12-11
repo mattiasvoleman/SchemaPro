@@ -77,6 +77,13 @@ describe("the version a Ta in saves before it (g529 L-10)", () => {
     expect(fillWhatOf("Before fill: ")).toEqual({ kind: "PLAIN" });
   });
 
+  it("tells two rounds of one year apart, and reads the round back", () => {
+    expect(fillVersionName({ kind: "GRADE", grade: 9, round: 2 })).toBe("Före påfyllning: årskurs 9, omgång 2");
+    expect(fillWhatOf("Före påfyllning: årskurs 9, omgång 2")).toEqual({ kind: "GRADE", grade: 9, round: 2 });
+    // A class whose name ends like that is not a year's round.
+    expect(fillWhatOf("Före påfyllning: 9B, omgång 2")).toEqual({ kind: "CLASS", name: "9B, omgång 2" });
+  });
+
   it("is worded for the reader by versionLabel, and left as written where no one words it", () => {
     const words = (what: FillWhat): string => (what.kind === "CLASS" ? `klass ${what.name}` : what.kind === "GRADE" ? `år ${what.grade}` : what.kind === "SCHOOL" ? "skolan" : "påfyllning");
     expect(versionLabel("Före påfyllning: 7A", (restored) => restored, words)).toBe("klass 7A");
