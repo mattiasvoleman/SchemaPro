@@ -6,7 +6,7 @@
  *   JWT_SECRET=… JWT_ISSUER=https://ci.invalid/auth/v1 NODE_ENV=test AI_ENGINE_URL=http://127.0.0.1:1 AI_ENGINE_API_KEY=test-key \
  *   TA_IN_SIZES=12,40,100 node_modules/.bin/ts-node --transpile-only scripts/bench/ta-in-satser.ts
  *
- * Högstadiet i scripts/fixtures/hogstadium-week.ts (sex klasser). För varje storlek tas så många lektioner ur skolan, förslaget görs (Föreslå, hela skolan) och Ta in skickar det: varje sats som
+ * Högstadiet i scripts/fixtures/hogstadium-week.ts: 18 klasser (7A–9F); TA_IN_LETTERS=ABCDEFGH ger 24. För varje storlek tas så många lektioner ur skolan, förslaget görs (Föreslå, hela skolan) och Ta in skickar det: varje sats som
  * går ut genom pg:s Client.query räknas, med tiden lokalt (Postgres på samma dator, rundturen är ungefär noll). Fyra slag:
  *
  *   UTANFÖR    skolan har ingen lunchregel: ingen lunchfråga ställs alls (#557:s räkning av klassens rast frågas bara av en landning i lunchfönstret eller på en måltid),
@@ -30,6 +30,9 @@ const SIZES = (process.env['TA_IN_SIZES'] ?? '12,40').split(',').map(Number);
 const MOVES_MAX = Number(process.env['TA_IN_MOVES'] ?? 30);
 // TA_IN_CHANGEOVER=5: the school's ramtid keeps that many minutes between two lessons (E12): the corridor is read and every landing held to it.
 const CHANGEOVER = Number(process.env['TA_IN_CHANGEOVER'] ?? 0);
+// TA_IN_LETTERS: the school's parallel classes, one letter each (default six, so eighteen classes). Eight (24 classes) is the most the fixture lays: nine run out of teachers.
+// A school over eighteen has more bricks than the 160 it takes out, so only TILLBAKA, which names its bricks, measures there.
+const LETTERS = process.env['TA_IN_LETTERS'] ?? 'ABCDEF';
 const KINDS = (process.env['TA_IN_KINDS'] ?? 'UTANFÖR,INNE,FLYTTAR,INNE+FLYTT,TILLBAKA').split(',');
 const clock = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
@@ -131,7 +134,7 @@ async function main(): Promise<void> {
       const { rostersOfYear } = await import('../../src/year-rollover/projected-rosters');
       for (const kind of KINDS) {
         for (const size of SIZES) {
-          const seeded = await seedHogstadium(owner, { slug: SLUG, letters: 'ABCDEF', pupils: 10 });
+          const seeded = await seedHogstadium(owner, { slug: SLUG, letters: LETTERS, pupils: 10 });
           if (CHANGEOVER > 0) await owner.query(`UPDATE "FrameTimes" SET "changeoverMinutes" = $2 WHERE "schoolId" = $1`, [seeded.school, CHANGEOVER]);
           const admin = { authId: seeded.adminAuth, role: Role.SCHOOL_ADMIN, userId: seeded.admin, schoolId: seeded.school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false } as AuthenticatedUser;
           // What Ta in sent for these items, counted and timed (the proposal's own time beside it).
