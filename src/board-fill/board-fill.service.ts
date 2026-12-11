@@ -27,10 +27,13 @@ import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { dayLessonOf } from '../swaps/swap-reads';
 import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
+import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
+import { planCards, type FillCard } from './fill-cards';
 import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
+import { readBlockCards } from './read-block-cards';
 
 /*
  * LÄGG DET SOM GÅR (E7a), THE GATEWAY: a proposal for the bricks of the tray, and "Ta in" that writes it.
@@ -127,6 +130,8 @@ export interface FillPlacedView extends FillBrickView {
   costs: SoftCost[];
   /** How many lessons that stood were moved to make room for it ("får flytta"): absent for a brick laid in the free. */
   moves?: number;
+  /** The parallel block the lesson was laid as part of a card of (E7c): its block's lessons are taken in together or not at all. Absent for a lesson of no block. */
+  blockId?: string;
 }
 
 export interface FillLeftView extends FillBrickView {
@@ -182,7 +187,8 @@ const writesOf = (dto: FillApplyDto): number => dto.items.reduce((count, item) =
 const minutesOfDay = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const clockOfMinutes = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 const dateOf = (value: string | null): Date | null => (value ? new Date(`${value}T00:00:00.000Z`) : null);
-export const keyOf = (brick: Pick<TrayBrick, 'postId' | 'teacherId' | 'minutes' | 'nth'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}|${brick.nth}`;
+
+export { keyOf };
 
 export function viewOf(brick: TrayBrick): FillBrickView {
   return { key: keyOf(brick), postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, teacherId: brick.teacherId, minutes: brick.minutes, lessonId: brick.lessonId };
@@ -279,9 +285,13 @@ export class BoardFillService {
         // The snapshot holds every group of the year: the batch need not read them again.
         if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
         const asked = this.bricksAsked(dto, trayOfYear, data);
+        // The parallel blocks laid as cards (E7c, block-cards.ts): whole ones among what is asked, with nothing of them left for Generera. The rest of the block bricks are left BLOCK.
+        const cards = await readBlockCards(tx, dto.academicYearId, trayOfYear.bricks, asked);
+        const inCards = new Set(cards.flatMap((card) => card.bricks.map(keyOf)));
+        const layable = (brick: TrayBrick): boolean => brick.cannotPlace === null || inCards.has(keyOf(brick));
         // Ta in takes in at most FILL_MAX_BRICKS lessons (its DTO and its transaction are sized to it), so a proposal longer than that could never be taken in: a school
         // that fills a year from nothing would be given 700 lessons and refused 400 "items must contain no more than 600 elements" when it said yes.
-        const placeable = asked.filter((brick) => brick.cannotPlace === null).length;
+        const placeable = asked.filter(layable).length;
         if (placeable > FILL_MAX_BRICKS) {
           throw new BadRequestException({
             message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
@@ -290,8 +300,8 @@ export class BoardFillService {
           });
         }
 
-        const bricks = asked.filter((brick) => brick.cannotPlace === null);
-        const left: FillLeftView[] = asked.filter((brick) => brick.cannotPlace !== null).map((brick) => ({ ...viewOf(brick), reason: brick.cannotPlace as FillLeftViewReason }));
+        const bricks = asked.filter(layable);
+        const left: FillLeftView[] = asked.filter((brick) => !layable(brick)).map((brick) => ({ ...viewOf(brick), reason: brick.cannotPlace as FillLeftViewReason }));
         const byKey = new Map(asked.map((brick) => [keyOf(brick), brick]));
         const basis = await this.basisOf(tx, dto.academicYearId, trayOfYear);
 
@@ -311,12 +321,29 @@ export class BoardFillService {
         const world = { data, rooms: possible.rooms, wishes: possible.wishes, needsOf: possible.needsOf, ...(possible.lockedRoomsOf ? { lockedRoomsOf: possible.lockedRoomsOf } : {}), ...facts };
         const window = windowOfFrames(data);
         const proposalStart = Date.now();
-        const planned = await planFill(world, fillBricks, window, {
+        const byBrickKey = new Map(fillBricks.map((brick) => [brick.key, brick]));
+        // The blocks first, whole or not at all: they are the hardest to place, and the single bricks are then laid around them.
+        const fillCards: FillCard[] = cards.map((card) => ({ blockId: card.blockId, bricks: card.bricks.map((brick) => byBrickKey.get(keyOf(brick))!) }));
+        const standingFor = (entry: FillPlaced): SwapLesson => ({ ...entry.brick.lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
+        const blocks =
+          fillCards.length === 0
+            ? { placed: [], left: [], standing: [] as SwapLesson[] }
+            : await planCards(world, fillCards, window, {
+                stepMinutes: 5,
+                starts: 'POINTS',
+                budgetMs: this.budgetMs,
+                judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads),
+                onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
+              });
+        const around = blocks.standing.length === 0 ? world : { ...world, data: { ...data, lessons: [...data.lessons, ...blocks.standing] } };
+        const singles = fillBricks.filter((brick) => !inCards.has(brick.key));
+        const planned = await planFill(around, singles, window, {
           order: 'FEWEST',
           choice: 'KEEP_OPEN',
           stepMinutes: 5,
           starts: 'POINTS',
-          budgetMs: this.budgetMs,
+          // What the blocks took is taken from the single bricks' time; with none left they are left TIME at once.
+          budgetMs: this.budgetMs - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
           judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
@@ -325,7 +352,7 @@ export class BoardFillService {
         let plan = planned;
         let moved: FillMoved[] = [];
         if (dto.mayMove !== undefined) {
-          const moving = await fillByMoving(world, window, planned.placed, planned.left, {
+          const moving = await fillByMoving(around, window, planned.placed, planned.left, {
             maxMoved: dto.mayMove.max,
             maxWrites: FILL_MAX_WRITES,
             deadline: proposalStart + this.budgetMs,
@@ -341,8 +368,11 @@ export class BoardFillService {
           moved = moving.moved;
         }
 
-        const placed: FillPlacedView[] = plan.placed.map((entry) => ({
+        const placedEntries = [...blocks.placed, ...plan.placed];
+        const leftEntries = [...blocks.left, ...plan.left];
+        const placed: FillPlacedView[] = placedEntries.map((entry) => ({
           ...viewOf(byKey.get(entry.brick.key)!),
+          ...(inCards.has(entry.brick.key) ? { blockId: byKey.get(entry.brick.key)!.blockId! } : {}),
           dayOfWeek: entry.dayOfWeek,
           startMinutes: entry.startMinutes,
           endMinutes: entry.endMinutes,
@@ -353,21 +383,40 @@ export class BoardFillService {
           costs: entry.costs,
           ...(entry.moves !== undefined ? { moves: entry.moves } : {}),
         }));
-        for (const entry of plan.left) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}) });
+        for (const entry of leftEntries) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}) });
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
         // record the same read (EMPLOYMENT).
         // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
-        const costed = [...plan.placed.map((entry) => entry.brick), ...plan.left.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
+        const costed = [...placedEntries.map((entry) => entry.brick), ...leftEntries.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
         // A lesson that moves is costed with BOTH its teachers (swap-soft.ts: "Teachers: both of a lesson's"), as the swap search records both (swaps.service.ts); FillMoved names the teacher only, so
         // the co-teacher is read from the lesson as the world holds it.
         const coTeacherOf = new Map(data.lessons.map((lesson) => [lesson.id, lesson.coTeacherId]));
         const teachers = [...costed.flatMap((brick) => [brick.lesson.teacherId, brick.lesson.coTeacherId]), ...moved.flatMap((entry) => [entry.teacherId, coTeacherOf.get(entry.lessonId) ?? null])];
         await recordRead(tx, 'EMPLOYMENT', teachers.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
-        const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, plan.left.some((entry) => entry.reason === 'TIME'), plan.stats);
+        const answer = this.answer(dto.academicYearId, basis, asked.length, placed, left, moved, leftEntries.some((entry) => entry.reason === 'TIME'), plan.stats);
         return { ...answer, classesWithoutBreak: classesWithoutBreakAmong(data, fillBricks.map((brick) => brick.lesson)) };
       }
     }
+  }
+
+  /**
+   * The judge's word on a whole card (E7c): each of its lessons is asked with the others of the card, and the block's cards laid before it, standing beside it for the class's
+   * lunch rule (`alongside`). That they do not clash with each other the planner has asked already (fill-cards.ts).
+   */
+  private async judgeCard(
+    tx: PrismaClient,
+    judgeWorld: { academicYearId: string; schoolId: string; basis: SwapData['basis']; gradeNumbering: SwapData['gradeNumbering'] },
+    card: readonly FillCandidate[],
+    blockSoFar: readonly FillPlaced[],
+    reads: FillReads,
+  ): Promise<boolean> {
+    const beside = [...blockSoFar, ...card].map((entry) => ({ entry, lesson: { ...entry.brick.lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId } }));
+    const items = card.map((candidate) => ({
+      ...this.judgeItemOf(candidate),
+      alongside: beside.filter((other) => other.entry !== candidate && other.lesson.dayOfWeek === candidate.dayOfWeek).map((other) => dayLessonOf(other.lesson)),
+    }));
+    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads })).every((verdict) => verdict.ok);
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -655,11 +704,19 @@ export class BoardFillService {
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         if ((await this.basisOf(tx, dto.academicYearId, trayOfYear)) !== dto.basis) throw stale();
         const byKey = new Map(trayOfYear.bricks.map((brick) => [keyOf(brick), brick]));
+        // The blocks among the items (E7c): each whole, as the proposal laid it, or the request is another picture than the tray's. A block that is not (a card cut off, a
+        // förläggning added, a lesson of it Generera laid) has no cards here and its bricks are refused as stale.
+        const asked = dto.items.flatMap((item) => byKey.get(item.key) ?? []);
+        const cards = await readBlockCards(tx, dto.academicYearId, trayOfYear.bricks, asked);
+        const inCards = new Set(cards.flatMap((card) => card.bricks.map(keyOf)));
         const bricks = dto.items.map((item) => {
           const brick = byKey.get(item.key);
-          if (!brick || brick.cannotPlace !== null) throw stale();
+          if (!brick || (brick.cannotPlace !== null && !inCards.has(item.key))) throw stale();
           return brick;
         });
+        // A card is one time for all its lessons: a request that scatters one would split the block.
+        const timeOf = new Map(dto.items.map((item) => [item.key, `${item.dayOfWeek} ${item.startTime}`]));
+        if (cards.some((card) => new Set(card.bricks.map((brick) => timeOf.get(keyOf(brick)))).size !== 1)) throw stale();
 
         // Before the first write, in THIS transaction: a refused write leaves no version describing a change that never happened.
         const version = await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före påfyllning', user);

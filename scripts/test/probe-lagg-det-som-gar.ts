@@ -43,6 +43,8 @@
  *   (fp-x) the Ångra of a round (g689 F1): the restore of a Ta in's version, sent with what the Ta in answered as `after`, goes only while the year holds that. Two
  *          rounds are taken back in turn, the last first; the first of them is refused (RESTORE_CHANGED_SINCE) while the second stands, and after a lesson has been
  *          changed, given a named pupil or removed since; a stamp alone is no change.
+ *   (fp-z) parallel blocks as cards (E7c): a block with every lesson out is proposed as cards (a lesson for each post at one time, a room each), taken in whole and
+ *          locked, and nothing of it is left on the tray.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -74,6 +76,8 @@ import { seedHogstadium } from '../fixtures/hogstadium-week';
 const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
+/** (fp-z)'s school, of its own. */
+const BLOCK_SLUG = `${SLUG}-block`;
 
 /**
  * (fp-o): the SQL statements the new roads send, counted at pg's Client.query (BEGIN, set_config and COMMIT included), in the school of the fixture with two
@@ -1119,6 +1123,43 @@ async function main(): Promise<void> {
       assert.deepEqual(content(await stands()), content(beforeFirst));
     });
 
+    await check('(fp-z) a parallel block with every lesson out is laid back as cards and taken in whole: a lesson for each post at each time, a room each, all locked (E7c)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: BLOCK_SLUG, letters: 'AB', pupils: 10 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const [block] = await q<{ id: string; name: string }>(`SELECT id, name FROM "TeachingBlocks" WHERE "academicYearId" = $1 ORDER BY name, id LIMIT 1`, [year_]);
+      const posts = await q<{ id: string; studentGroupId: string; subjectId: string; lessonsPerWeek: number }>(`SELECT id, "studentGroupId", "subjectId", "lessonsPerWeek" FROM "TeachingRequirements" WHERE "blockId" = $1 ORDER BY id`, [block!.id]);
+      assert.ok(posts.length >= 2, `the block has several posts: ${posts.length}`);
+      const lessonsOf = async () =>
+        q<{ id: string; studentGroupId: string; day: number; start: string; roomId: string | null; isLocked: boolean }>(
+          `SELECT l.id, l."studentGroupId", l."dayOfWeek" AS day, l."startTime"::text AS start, l."roomId", l."isLocked" FROM "MasterLessons" l
+            JOIN "TeachingRequirements" r ON r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId"
+           WHERE r."blockId" = $1 AND l."isParked" = false ORDER BY l."dayOfWeek", l."startTime", l."studentGroupId"`,
+          [block!.id],
+        );
+      const sessions = posts[0]!.lessonsPerWeek;
+      assert.equal((await lessonsOf()).length, posts.length * sessions, 'the fixture lays every card of the block');
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [(await lessonsOf()).map((lesson) => lesson.id)]);
+
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'SCHOOL' }, admin_);
+      const ofBlock = proposal.placed.filter((entry) => entry.blockId === block!.id);
+      assert.equal(ofBlock.length, posts.length * sessions, `every lesson of the block is laid: ${ofBlock.length}, left ${JSON.stringify(proposal.left.map((entry) => entry.reason))}`);
+      const timesOf = new Map<string, number>();
+      for (const entry of ofBlock) timesOf.set(`${entry.dayOfWeek} ${entry.startMinutes}`, (timesOf.get(`${entry.dayOfWeek} ${entry.startMinutes}`) ?? 0) + 1);
+      assert.deepEqual([...timesOf.values()], Array.from({ length: sessions }, () => posts.length), 'a lesson for each post at each of the card\'s times');
+      const rooms = new Map<string, Set<string | null>>();
+      for (const entry of ofBlock) rooms.set(`${entry.dayOfWeek} ${entry.startMinutes}`, (rooms.get(`${entry.dayOfWeek} ${entry.startMinutes}`) ?? new Set()).add(entry.roomId));
+      assert.ok([...rooms.values()].every((set) => set.size === posts.length), 'a room each');
+
+      const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      assert.equal(applied.laid.length, proposal.placed.length);
+      const stands = await lessonsOf();
+      assert.equal(stands.length, posts.length * sessions);
+      assert.ok(stands.every((lesson) => lesson.isLocked), 'the block is locked whole, so that Generera is not refused with a partly locked block');
+      const tray_ = await tray.trayOfYear(year_, undefined, admin_);
+      assert.deepEqual(tray_.bricks.filter((brick) => brick.blockId === block!.id), [], 'nothing of the block is left to lay');
+    });
+
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
       // The school of the dearest write a Ta in has: published (a year of three weeks and a half in 2096), lessons of the classes parked with their published rows standing, as a park leaves them, and the
       // teachers' hours closed where they stood, so that the proposal puts every one on another place and its rows move with it (its judge, the rows moved, the guard of the school's answer, the log and
@@ -1169,7 +1210,7 @@ async function main(): Promise<void> {
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
-    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error) => console.error('sweep:', error));
+    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[SLUG, BLOCK_SLUG]]).catch((error) => console.error('sweep:', error));
     await api.$disconnect();
     await owner.end();
   }

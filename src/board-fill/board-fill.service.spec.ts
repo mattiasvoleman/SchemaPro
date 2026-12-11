@@ -506,6 +506,55 @@ describe('BoardFillService', () => {
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
 
+    describe('parallel blocks laid as cards (E7c)', () => {
+      const TEACHER_B = '55555555-5555-4555-8555-555555555555';
+      const card = () => [
+        brick({ blockId: 'x', cannotPlace: 'BLOCK' }),
+        brick({ postId: POST_B, studentGroupId: 'c2', teacherId: TEACHER_B, blockId: 'x', cannotPlace: 'BLOCK' }),
+      ];
+      beforeEach(() => {
+        bricks = card();
+        tx['teachingBlock']!['findMany']!.mockResolvedValue([
+          { id: 'x', sameTimesAsBlockId: null, sameTimes: [], placements: [], requirements: [{ id: POST_A, studentGroupId: 'c1', subjectId: SUBJECT, shares: [] }, { id: POST_B, studentGroupId: 'c2', subjectId: SUBJECT, shares: [] }] },
+        ]);
+        (judgeLessons as jest.Mock).mockImplementation(async (_tx, _masters, _world, items: unknown[]) => items.map(() => ({ ok: true, refusals: [], exempted: [], exemptable: false })));
+      });
+      const cardItems = (times: readonly string[]) => card().map((entry, at) => ({ key: keyOf(entry), dayOfWeek: 2, startTime: times[at]!, roomId: null }));
+
+      it('lays the card whole at one time, asks the judge about both lessons beside each other, and says which block they are of', async () => {
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        expect(proposal.placed.map((entry) => [entry.key, entry.blockId])).toEqual([
+          [keyOf(card()[0]!), 'x'],
+          [keyOf(card()[1]!), 'x'],
+        ]);
+        expect(new Set(proposal.placed.map((entry) => `${entry.dayOfWeek} ${entry.startMinutes}`)).size).toBe(1);
+        const asked = (judgeLessons as jest.Mock).mock.calls.at(-1)![3] as Array<{ alongside: unknown[] }>;
+        expect(asked.map((item) => item.alongside.length)).toEqual([1, 1]);
+      });
+
+      it('lays no block for one class: its bricks are left to the block', async () => {
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
+        expect(proposal.placed).toEqual([]);
+        expect(proposal.left).toEqual([expect.objectContaining({ key: keyOf(card()[0]!), reason: 'BLOCK' })]);
+      });
+
+      it('takes a card in whole, both lessons written', async () => {
+        const basis = (await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).basis;
+        await service.apply({ academicYearId: YEAR, basis, items: cardItems(['09:00', '09:00']) }, asAdmin);
+        expect(tray.writeBrick).toHaveBeenCalledTimes(2);
+      });
+
+      it.each([
+        ['scattered over two times', () => cardItems(['09:00', '10:00'])],
+        ['cut to one of its lessons', () => cardItems(['09:00']).slice(0, 1)],
+      ])('refuses a card %s as stale, and writes nothing', async (_what, items) => {
+        const basis = (await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).basis;
+        await expect(service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin)).rejects.toThrow(ConflictException);
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+    });
+
     describe('the lessons that are moved to make room ("får flytta", E7a PR 2)', () => {
       const L1 = '11111111-1111-4111-8111-111111111111';
       const L2 = '22222222-2222-4222-8222-222222222222';
