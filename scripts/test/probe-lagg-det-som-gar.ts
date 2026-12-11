@@ -102,7 +102,8 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // against 71: the year's lessons and its posts are read once, for the whole Ta in) and the next two some 15 each and not 39.5: 150 became 104 to 109. The three lessons are not pinned to one number
   // as the one is, because what a lesson costs now depends on what the lessons before it have read (a class, a subject, a room that is new to the Ta in costs its first read): TA_IN_THREE_LESSONS
   // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
-  'Ta in 1 lesson': 73,
+  // 74 since E7c: one statement more a Ta in, after its last write, reads what it left the year as (grundschema-state.ts), which its Ångra sends back.
+  'Ta in 1 lesson': 74,
 };
 /**
  * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
