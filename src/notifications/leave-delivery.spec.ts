@@ -268,6 +268,18 @@ describe('NotificationDeliveryService and leave requests', () => {
       expect(pushed().map((push) => push.to)).toEqual(['ExponentPushToken[u2xxxxxx]']);
     });
 
+    it('stops the push of a row that was planned before the pupil came of age', async () => {
+      // The mail is sent first, and the pupil's day comes while it is on its way: the row's push is not, since it asks again.
+      fetchMock.mockImplementation(async () => {
+        store.hidden.add(hiddenId(REQUEST, 'u1'));
+        return { ok: true, status: 200 };
+      });
+      await run([notice(REQUEST, ['u1'], { type: 'LEAVE_DECIDED' })]);
+      expect(sent()).toHaveLength(1);
+      expect(expo.send).not.toHaveBeenCalled();
+      expect(store.count('DONE')).toBe(1);
+    });
+
     it('keeps a push that covers two requests while one of them waits', async () => {
       fetchMock.mockImplementation(async () => {
         store.closed.add(REQUEST);

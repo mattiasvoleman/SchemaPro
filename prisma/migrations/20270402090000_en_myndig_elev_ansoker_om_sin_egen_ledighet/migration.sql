@@ -151,9 +151,15 @@ $$;
 -- The rule, in one place
 -- ---------------------------------------------------------------------------
 
+-- The rule at a given instant: a test can ask it around midnight, the changes of the clock and 29 February without waiting for them.
+CREATE FUNCTION app.pupil_is_of_age_at(p_adult_from date, p_at timestamptz) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = "pg_catalog" AS $$
+  SELECT p_adult_from IS NOT NULL AND p_adult_from <= (p_at AT TIME ZONE 'Europe/Stockholm')::date
+$$;
+
 CREATE FUNCTION app.pupil_is_of_age(p_adult_from date) RETURNS boolean
 LANGUAGE sql STABLE SET search_path = "pg_catalog" AS $$
-  SELECT p_adult_from IS NOT NULL AND p_adult_from <= (now() AT TIME ZONE 'Europe/Stockholm')::date
+  SELECT app.pupil_is_of_age_at(p_adult_from, now())
 $$;
 
 -- Has this pupil of this school come of age? Asked by the functions of this file alone (no role may execute it): it answers
@@ -230,7 +236,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
      AND app.leave_notice_is_hidden(n."schoolId", n."userId", n."type"::text, n."meta")
 $$;
 
--- The delivery's door (as 20270401090000's): of these notices, the ones that must not go by mail or push.
+-- The delivery's door (as 20270401090000's): of these notices, the ones that must not go by mail or push: a guardian's about a
+-- pupil who has come of age, and a request for consent to a guardian who is no longer the pupil's.
 CREATE FUNCTION app.outbound_hidden_leave_notices(p_school uuid, p_notifications uuid[])
 RETURNS TABLE(notification_id uuid)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
@@ -242,7 +249,16 @@ BEGIN
   RETURN QUERY
     SELECT n."id" FROM "Notifications" n
      WHERE n."schoolId" = p_school AND n."id" = ANY (p_notifications)
-       AND app.leave_notice_is_hidden(n."schoolId", n."userId", n."type"::text, n."meta");
+       AND (app.leave_notice_is_hidden(n."schoolId", n."userId", n."type"::text, n."meta")
+            -- A guardian whose link to the pupil has gone since they were asked is not sent the request for consent.
+            OR (n."type"::text IN ('LEAVE_CONSENT_REQUESTED', 'LEAVE_CONSENT_REMINDER')
+                AND n."meta" ->> 'leaveRequestId' IS NOT NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM "LeaveRequests" r
+                    JOIN "GuardianStudents" gs ON gs."studentId" = r."studentId" AND gs."schoolId" = r."schoolId"
+                   WHERE r."schoolId" = p_school AND gs."guardianId" = n."userId"
+                     AND r."id" = CASE WHEN n."meta" ->> 'leaveRequestId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                                       THEN (n."meta" ->> 'leaveRequestId')::uuid END)));
 END
 $$;
 
@@ -252,7 +268,7 @@ DECLARE
   r text;
 BEGIN
   FOREACH fn IN ARRAY ARRAY[
-    'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_pupil_of_age(uuid)',
+    'app.pupil_is_of_age_at(date, timestamptz)', 'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_pupil_of_age(uuid)',
     'app.current_guardian_adult_child_ids()',
     'app.leave_custody_open(uuid, uuid, uuid)', 'app.leave_decision_recipient(uuid)', 'app.leave_notice_is_hidden(uuid, uuid, text, jsonb)',
     'app.current_hidden_leave_notice_ids()', 'app.outbound_hidden_leave_notices(uuid, uuid[])'

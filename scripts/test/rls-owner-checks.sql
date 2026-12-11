@@ -8929,6 +8929,18 @@ BEGIN
   PERFORM pg_temp.ut_expect('596o the rule: from the day on, in Europe/Stockholm',
     concat_ws('/', app.pupil_is_of_age(today - 1)::text, app.pupil_is_of_age(today)::text, app.pupil_is_of_age(today + 1)::text, app.pupil_is_of_age(NULL)::text),
     'true/true/false/false');
+  -- The rule at chosen instants, so that it is the Stockholm day and not the UTC day that counts, also in the hours between them: the
+  -- last second before the Stockholm midnight, the midnight itself, an hour when UTC is still the day before, both changes of the clock
+  -- and 29 February.
+  PERFORM pg_temp.ut_expect('596o the rule at chosen instants, in Stockholm and not in UTC',
+    (SELECT string_agg(app.pupil_is_of_age_at(v.d::date, v.t::timestamptz)::text, '/' ORDER BY v.n) FROM (VALUES
+       (1, '2027-04-02', '2027-04-01T21:59:59Z'), (2, '2027-04-02', '2027-04-01T22:00:00Z'), (3, '2027-04-02', '2027-04-01T23:30:00Z'),
+       (4, '2027-02-10', '2027-02-09T22:59:59Z'), (5, '2027-02-10', '2027-02-09T23:00:00Z'),
+       (6, '2027-03-28', '2027-03-27T22:59:59Z'), (7, '2027-03-28', '2027-03-27T23:00:00Z'),
+       (8, '2027-10-31', '2027-10-30T21:59:59Z'), (9, '2027-10-31', '2027-10-30T22:00:00Z'),
+       (10, '2028-02-29', '2028-02-28T22:59:59Z'), (11, '2028-02-29', '2028-02-28T23:00:00Z'),
+       (12, NULL, '2027-04-02T00:00:00Z')) AS v(n, d, t)),
+    'false/true/true/false/true/false/true/false/true/false/true/false');
 
   SET LOCAL ROLE app_authenticated;
   PERFORM pg_temp.ut_expect('596o expected to act as app_authenticated', current_user::text, 'app_authenticated');
@@ -9032,6 +9044,19 @@ BEGIN
   PERFORM pg_temp.ut_expect('596o the day before, the guardian reads the requests, the absences and the notices',
     concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT count(*) FROM "Notifications" WHERE "userId" = g1),
               (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '2/2/3/1');
+
+  -- A guardian whose link has gone since they were asked is sent no request for consent; one still linked is (the delivery asks).
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = g2 AND "studentId" = p1;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('596o no request for consent goes to a guardian who is no longer the pupil''s',
+    (SELECT string_agg(CASE h.notification_id WHEN asked THEN 'gone' ELSE 'linked' END, ',' ORDER BY 1)
+       FROM app.outbound_hidden_leave_notices(a, ARRAY[asked,
+         (SELECT id FROM "Notifications" WHERE "userId" = g1 AND type = 'LEAVE_CONSENT_REQUESTED' AND meta ->> 'leaveRequestId' = r2::text)]) h), 'gone');
+  RESET ROLE;
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, g2, p1);
+  SET LOCAL ROLE app_authenticated;
 
   -- ON THE DAY (adultFrom is today): the leave is the pupil's.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
@@ -9148,9 +9173,9 @@ BEGIN
   PERFORM pg_temp.ut_expect('596o the trigger and the helpers are nobody''s to call',
     (SELECT string_agg(has_function_privilege('app_authenticated', f, 'EXECUTE')::text, ',')
        FROM unnest(ARRAY['app.pupil_adult_dates_are_a_pupils()', 'app.pupil_adult_dates_are_logged()', 'app.users_the_adult_date_follows_the_pupil()',
-                         'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_custody_open(uuid, uuid, uuid)',
+                         'app.pupil_is_of_age_at(date, timestamptz)', 'app.pupil_is_of_age(date)', 'app.pupil_has_come_of_age(uuid, uuid)', 'app.leave_custody_open(uuid, uuid, uuid)',
                          'app.leave_notice_is_hidden(uuid, uuid, text, jsonb)']) f),
-    'false,false,false,false,false,false,false');
+    'false,false,false,false,false,false,false,false');
   PERFORM pg_temp.ut_expect('596o no view and no publication (realtime reads one) carries the days',
     concat_ws('/',
       (SELECT count(*) FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
@@ -9165,7 +9190,7 @@ BEGIN
   PERFORM pg_temp.ut_expect('596o ... and no new function is PUBLIC''s',
     (SELECT count(*)::text FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
       WHERE p.pronamespace = 'app'::regnamespace AND acl.grantee = 0
-        AND p.proname IN ('pupil_adult_dates_are_a_pupils', 'pupil_adult_dates_are_logged', 'users_the_adult_date_follows_the_pupil', 'pupil_is_of_age',
+        AND p.proname IN ('pupil_adult_dates_are_a_pupils', 'pupil_adult_dates_are_logged', 'users_the_adult_date_follows_the_pupil', 'pupil_is_of_age', 'pupil_is_of_age_at',
                           'pupil_has_come_of_age', 'leave_pupil_of_age', 'current_guardian_adult_child_ids', 'leave_custody_open',
                           'leave_decision_recipient', 'leave_notice_is_hidden', 'current_hidden_leave_notice_ids', 'outbound_hidden_leave_notices')), '0');
   RAISE NOTICE 'ut 596o: % checks', current_setting('ut.checks');
