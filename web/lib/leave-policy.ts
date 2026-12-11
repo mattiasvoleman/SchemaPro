@@ -51,6 +51,9 @@ export function hasLeaveExtras(
   me?: string,
 ): boolean {
   return (
+    // A school's decision can be saved (K6b).
+    leave.status === "APPROVED" ||
+    leave.status === "REJECTED" ||
     leave.status === "GUARDIAN_DECLINED" ||
     (leave.status === "PENDING" && me !== undefined && leave.requestedById === me) ||
     (leave.contact ?? null) !== null ||

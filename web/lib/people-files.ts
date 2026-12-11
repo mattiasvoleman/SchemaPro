@@ -84,6 +84,11 @@ export const PEOPLE_FILES: Readonly<Record<string, PeopleFile>> = {
     rule: "HOLDS_OUT",
     why: "Names one pupil and the pupil's absence: a pupil the school has marked as having a protected identity is never printed, and the card says so. An administrator's marks are read at the click and a read that fails prints nothing; the card of a pupil the gateway flags (isProtected) has no button, and a mentor, who may not read the marks, is never handed a marked pupil.",
   },
+  "components/leave/decision-print.ts": {
+    files: "a decision about a leave request printed (Spara beslutet, which is also how a PDF is made): one A4",
+    rule: "HOLDS_OUT",
+    why: "Names one pupil and the decision about the pupil's leave. From the school's side a pupil marked as protected is not printed (the marks are read at the click, and a read that fails prints nothing); a family prints the decision about its own child and may not read the marks.",
+  },
   "components/checklists/print-actions.ts": {
     files: "an instruction roster (Instruktionsbevis) and a consent list (Samtycken) printed (Skriv ut, which is also how a PDF is made)",
     rule: "HANDS_OVER",
