@@ -380,9 +380,15 @@ rather than typing it by hand.
 - Open `<API_URL>/health` — you should see `{"status":"ok",…}`. This proves the
   API is running.
 - Open `<API_URL>/health/ready` — you should see
-  `{"status":"ready","database":"up"}`. This proves it can actually reach the
+  `{"status":"ready","database":"up","jobs":{…}}` (three counts of the
+  background jobs). This proves it can actually reach the
   database. If the first works and the second does not, your `DATABASE_URL` is
   wrong.
+
+**Then turn on the healthcheck**, so that a later deploy that cannot start leaves
+the running API serving instead of stopping it: **Settings → Deploy → Healthcheck
+Path**, `/health/ready` on the API service, and `/health` on the solver service
+(`docs/DEPLOYMENT.md` §5.4).
 
 ---
 
