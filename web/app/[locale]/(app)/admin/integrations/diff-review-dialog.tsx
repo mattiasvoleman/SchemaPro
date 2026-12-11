@@ -14,6 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import {
+  DAY_ROWS_LISTED,
+  isDayFromRegister,
   endedGuardianLinks,
   isChosen,
   isSelectable,
@@ -92,6 +94,12 @@ export function DiffReviewDialog({ run, fullEveryDays, onClose }: { run: SyncRun
   const localName = (id: string) => peopleById.get(id) ?? null;
   const summary = summarise(all, overrides, run.status);
   const visible = all.filter((change) => matchesFilter(change, filter));
+  const [daysOpen, setDaysOpen] = useState(false);
+  const days = visible.filter(isDayFromRegister);
+  const grouped = days.length > DAY_ROWS_LISTED;
+  const listed = grouped && !daysOpen ? visible.filter((change) => !isDayFromRegister(change)) : visible;
+  const choosableDays = days.filter((change) => isSelectable(change, run.status));
+  const chosenDays = choosableDays.filter((change) => isChosen(change, overrides)).length;
   const guardianEnds = endedGuardianLinks(all);
   const minimised = !editable && all.length > 0 && all.every((change) => change.before === null && change.after === null);
   const canApply =
@@ -247,10 +255,10 @@ export function DiffReviewDialog({ run, fullEveryDays, onClose }: { run: SyncRun
               </label>
               {editable ? (
                 <div className="flex gap-2 pb-1" data-writes="INTEGRATIONER PERSONAL PLANERING">
-                  <Button type="button" size="sm" variant="outline" onClick={() => setOverrides((current) => withAll(current, visible.slice(0, shown), run.status, true))}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setOverrides((current) => withAll(current, listed.slice(0, shown), run.status, true))}>
                     {t("selectVisible")}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setOverrides((current) => withAll(current, visible.slice(0, shown), run.status, false))}>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setOverrides((current) => withAll(current, listed.slice(0, shown), run.status, false))}>
                     {t("deselectVisible")}
                   </Button>
                 </div>
@@ -259,7 +267,35 @@ export function DiffReviewDialog({ run, fullEveryDays, onClose }: { run: SyncRun
 
             {visible.length === 0 ? <p className="text-sm text-muted-foreground">{t("emptyFilter")}</p> : null}
             <ul className="divide-y rounded-md border" aria-label={t("listLabel")}>
-              {visible.slice(0, shown).map((change) => {
+              {grouped ? (
+                <li className="flex items-start gap-3 px-3 py-2 text-sm">
+                  {choosableDays.length > 0 ? (
+                    <input
+                      id="ss-days"
+                      type="checkbox"
+                      className={`${CHECKBOX} mt-0.5`}
+                      data-writes-inert="INTEGRATIONER PERSONAL PLANERING"
+                      checked={chosenDays === choosableDays.length}
+                      ref={(box) => {
+                        if (box) box.indeterminate = chosenDays > 0 && chosenDays < choosableDays.length;
+                      }}
+                      onChange={(event) => setOverrides((current) => withAll(current, days, run.status, event.target.checked))}
+                    />
+                  ) : (
+                    <span className="size-4 shrink-0" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <label htmlFor={choosableDays.length > 0 ? "ss-days" : undefined} className="font-medium">
+                      {t("days.title", { count: days.length })}
+                    </label>
+                    {choosableDays.length > 0 ? <p className="text-xs text-muted-foreground">{t("days.chosen", { chosen: chosenDays, count: choosableDays.length })}</p> : null}
+                    <Button type="button" size="sm" variant="ghost" aria-expanded={daysOpen} onClick={() => setDaysOpen((open) => !open)}>
+                      {daysOpen ? t("days.hide") : t("days.show")}
+                    </Button>
+                  </div>
+                </li>
+              ) : null}
+              {listed.slice(0, shown).map((change) => {
                 const { subject, detail } = detailText(change);
                 const selectable = isSelectable(change, run.status);
                 const inputId = `ss-change-${change.id}`;
@@ -302,9 +338,9 @@ export function DiffReviewDialog({ run, fullEveryDays, onClose }: { run: SyncRun
                 );
               })}
             </ul>
-            {visible.length > shown ? (
+            {listed.length > shown ? (
               <Button type="button" size="sm" variant="outline" onClick={() => setShown((current) => current + PAGE)}>
-                {t("showMore", { count: visible.length - shown })}
+                {t("showMore", { count: listed.length - shown })}
               </Button>
             ) : null}
           </div>

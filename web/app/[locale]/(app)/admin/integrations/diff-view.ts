@@ -105,6 +105,21 @@ export function withAll(overrides: Overrides, rows: SyncChange[], status: RunSta
   return next;
 }
 
+/**
+ * A pupil's day of age that the register gives or moves, with nothing to decide about it (K6b). A school gets one per pupil at its
+ * first full sync, so the review counts them in one row: a thousand rows is no review. A day set by hand (it has a code) and a
+ * protected identity's stand on their own.
+ */
+export function isDayFromRegister(change: SyncChange): boolean {
+  return (
+    change.entity === "PERSON" && change.op === "UPDATE" && change.conflictCode === null && !change.protectedIdentity &&
+    typeof change.after?.["adultFrom"] === "string"
+  );
+}
+
+/** Fewer than this are listed one by one, with their names. */
+export const DAY_ROWS_LISTED = 5;
+
 /** What a row is called when nothing names it: by what it is about. */
 export function unknownSubjectKey(entity: ChangeEntity): "unknownPerson" | "unknownGroup" | "unknownOrganisation" {
   if (entity === "GROUP") return "unknownGroup";

@@ -4758,6 +4758,12 @@
       "appliedBadge": "Applied",
       "autoApplicable": "Can be applied by the night",
       "showMore": "Show more ({count} left)",
+      "days": {
+        "title": "{count} pupils get their day of age from the register",
+        "chosen": "{chosen} of {count} chosen",
+        "show": "Show the pupils",
+        "hide": "Hide the pupils"
+      },
       "discard": "Discard the diff",
       "apply": "Apply {count}",
       "applyNow": "Apply",

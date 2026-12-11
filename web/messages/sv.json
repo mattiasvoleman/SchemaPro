@@ -4758,6 +4758,12 @@
       "appliedBadge": "Tillämpad",
       "autoApplicable": "Kan tillämpas av natten",
       "showMore": "Visa fler ({count} kvar)",
+      "days": {
+        "title": "{count} elever får dagen då de blir myndiga ur registret",
+        "chosen": "{chosen} av {count} valda",
+        "show": "Visa eleverna",
+        "hide": "Dölj eleverna"
+      },
       "discard": "Kasta diffen",
       "apply": "Tillämpa {count}",
       "applyNow": "Tillämpa",
