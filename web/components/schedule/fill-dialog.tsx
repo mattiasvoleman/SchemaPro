@@ -948,7 +948,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             </Button>
           ) : null}
           {(proposal !== null && leftOverCount > 0 && proposal.answeredBy === "FILL" && proposedFor === (request() === null ? null : selectionOf(request()!))) || shown?.outcome === "UNDECIDED" ? (
-            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => void askTheEngine(true)} disabled={phase !== "idle" || request() === null} title={t("askLeftOverHint")} data-writes="SCHEMALAGGNING DRIFT">
+            <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" onClick={() => void askTheEngine(true)} disabled={phase !== "idle" || request() === null || scopeLeft > ASK_MAX_BRICKS} title={t("askLeftOverHint")} data-writes="SCHEMALAGGNING DRIFT">
               {t("askLeftOver")}
             </Button>
           ) : null}

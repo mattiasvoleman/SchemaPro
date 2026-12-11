@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { FILL_ASK_MAX_BRICKS } from '../src/board-fill/ask-engine.service';
 import { FILL_MAX_BRICKS } from '../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../src/calendar/master-lessons.service';
@@ -257,10 +258,10 @@ describe('Lägg det som går (e2e)', () => {
       expect(response.body.detail).toMatch(new RegExp(String(FILL_MAX_BRICKS + 1)));
     });
 
-    it('answers a question to the engine about more bricks than Ta in takes in with 400, the code, and the two figures flat, before the engine is woken (E7b)', async () => {
-      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_MAX_BRICKS + 1 })]);
+    it('answers a question to the engine about more bricks than a question holds with 400, the code, and the two figures flat, before the engine is woken (E7b)', async () => {
+      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_ASK_MAX_BRICKS + 1 })]);
       const response = await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
-      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } });
     });
 
     it('answers a question to the engine while Generera runs with 409, the code, and the reason flat', async () => {
