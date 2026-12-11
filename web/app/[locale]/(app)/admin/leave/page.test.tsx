@@ -121,6 +121,22 @@ beforeEach(() => {
 });
 
 describe("Ledighetsansökningar", () => {
+  it("offers to save the decision of a decided request, named after the pupil and the days", () => {
+    state.inbox = {
+      data: [request({ status: "APPROVED", decidedAs: "ADMIN", decidedByName: "Rut Rektor", decides: null, decidedAt: "2026-10-11T08:00:00.000Z" })],
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    expect(screen.getByRole("button", { name: /^Spara beslutet för Ada Berg, 19.*21.*som PDF eller skriv ut$/ })).toBeInTheDocument();
+  });
+
+  it("offers it on no request that still waits", () => {
+    state.inbox = { data: [request({})], isLoading: false, isError: false };
+    renderPage();
+    expect(screen.queryByRole("button", { name: /^Spara beslutet/ })).not.toBeInTheDocument();
+  });
+
   it("says the requests could not be read, never that nothing waits", () => {
     state.inbox = { data: undefined, isLoading: false, isError: true };
     renderPage();

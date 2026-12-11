@@ -22,7 +22,7 @@ const quoted = (sentence: string) => expect(MANUAL).toContain(sentence);
 describe("anvandarmanual 5.3: Möjliga tider", () => {
   it("names each answer the board paints in the board's own words", () => {
     const words = sv.boardPossible;
-    for (const word of [words.free, words.change, words.closed.FRAME, words.closed.LUNCH, words.closed.GRADE_RULE, words.closed.OTHER_SCHOOL, words.closed.AVAILABILITY]) quoted(word);
+    for (const word of [words.free, words.change, words.closed.FRAME, words.closed.LUNCH, words.closed.GRADE_RULE, words.closed.OTHER_SCHOOL, words.closed.AVAILABILITY, words.closed.CHANGEOVER]) quoted(word);
     quoted(words.inTheWay.replace("{subject} {className}", "Matte 7A"));
   });
 

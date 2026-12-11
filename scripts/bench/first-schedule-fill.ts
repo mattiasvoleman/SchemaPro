@@ -5,7 +5,7 @@
  *   ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-export.py <katalog>
  *
  *   node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-fill.ts <katalog> [--weeks a,b] [--rounds grade,grade-desc,group,school] [--cap 80]
- *                                                                  [--budget 20000] [--changeover 5] [--move] [--out rader.jsonl] [--dump katalog-för-läggningar]
+ *                                                                  [--budget 20000] [--move] [--out rader.jsonl] [--dump katalog-för-läggningar]
  *
  *   `--budget` är tjänstens 20 000 ms som förval: efter den begynns inga nya brickor (`TIME`). Mätningarna i DEPLOYMENT §35.11 kördes med 3 600 000, så att planerarens
  *   egen tid syns och inte tjänstens tak.
@@ -22,9 +22,8 @@
  * Efter de planerade omgångarna kommer ÖVERSKOTTET: det som blev över läggs en omgång till med samma tak (som *Lägg det som går* en gång till, nu med lektionerna lagda),
  * så länge någon bricka läggs.
  *
- * `--changeover N`: brädets värld känner inte till ramtidens `changeoverMinutes` (minuter en kropp behöver mellan två lektioner: `FrameTimes.changeoverMinutes`, i motorns `FrameTime`), men motorn kräver
- * dem mellan varje lärares och varje elevs lektioner. En skola med växlingstid över 0 (korpusens skolform har 5) får därför av brädet ett schema som motorn nekar. Med flaggan görs varje bricka N minuter längre
- * i planerarens värld (och ramtiderna N längre, så att dagens sista lektion får plats) och läggningen skrivs med sin riktiga längd: det en bräda som kände växlingstiden skulle ha lagt. Filen får `+cN` i namnet.
+ * VÄXLINGSTIDEN (ramtidens `changeoverMinutes`) håller brädet själv sedan E12 (`src/swaps/changeover.ts`), som motorn. Flaggan `--changeover`, som förr gjorde varje bricka längre för att
+ * efterlikna det, är borta: den skulle räkna minuterna två gånger (g689 mätte 613 lagda i stället för 636). Talen med `+c5` i DEPLOYMENT §35.11 mättes före E12.
  * `--move`: efter omgångarna prövas *Får flytta* (`fillByMoving`, E7a PR 2, tak 30) på det som blev över, i två världar: som produkten har den (det påfyllningen lade är LÅST, och
  * "får flytta" flyttar aldrig en låst lektion) och, som övre tak, med samma lektioner olåsta (som om skolan hade lagt dem med Generera). Domaren säger ja till allt.
  *
@@ -65,7 +64,7 @@ interface Round {
 }
 
 /** Bricks of the week: lessonsPerWeek for each post, as the tray's *Att lägga* (a brick stands nowhere; the clock is a placeholder nothing reads). */
-function bricksOf(requirements: readonly RequirementRow[], changeover: number): FillBrick[] {
+function bricksOf(requirements: readonly RequirementRow[]): FillBrick[] {
   const out: FillBrick[] = [];
   for (const requirement of requirements) {
     for (let nth = 1; nth <= requirement.lessonsPerWeek; nth += 1) {
@@ -83,7 +82,7 @@ function bricksOf(requirements: readonly RequirementRow[], changeover: number): 
           roomId: null,
           dayOfWeek: 1,
           startMinutes: 0,
-          endMinutes: requirement.minutesPerLesson + changeover,
+          endMinutes: requirement.minutesPerLesson,
           recurrence: 'ALL_WEEKS',
           startDate: null,
           endDate: null,
@@ -138,7 +137,7 @@ async function main(): Promise<void> {
   const out = flag('out', '');
   const dump = flag('dump', '');
   const withMove = process.argv.includes('--move');
-  const changeover = Number(flag('changeover', '0'));
+  if (process.argv.includes('--changeover')) throw new Error('--changeover is gone: since E12 the board keeps the ramtid\u2019s minutes between two lessons itself, so the flag would count them twice.');
   if (out) writeFileSync(out, '');
   if (dump) mkdirSync(dump, { recursive: true });
 
@@ -149,9 +148,9 @@ async function main(): Promise<void> {
     if (only.length > 0 && !only.includes(name)) continue;
     const doc = JSON.parse(readFileSync(join(directory, file), 'utf8'));
     const read = worldOfWeek(doc);
-    const empty: FillWorld = changeover === 0 ? read.world : { ...read.world, data: { ...read.world.data, frames: read.world.data.frames.map((frame) => ({ ...frame, end: frame.end + changeover })) } };
+    const empty: FillWorld = read.world;
     const window = windowOfFrames(empty.data);
-    const all = bricksOf(doc.request.requirements as RequirementRow[], changeover);
+    const all = bricksOf(doc.request.requirements as RequirementRow[]);
     for (const kind of kinds) {
       let world: FillWorld = empty;
       const laid: Array<{ entry: FillPlaced; round: number }> = [];
@@ -162,7 +161,7 @@ async function main(): Promise<void> {
         const reasons: Record<string, number> = {};
         for (const entry of left) reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1;
         console.log([name, kind, label, asked, placed.length, left.length, JSON.stringify(reasons), stats.elapsedMs, stats.worldMs, stats.probeMs, stats.costMs, laid.length, load].join('\t'));
-        if (out) appendFileSync(out, `${JSON.stringify({ week: name, view: doc.view, rounds: kind, changeover, cap, budgetMs, round: roundNo, label, asked, placed: placed.length, left: left.length, reasons, stats, cumulative: laid.length, total: all.length, load })}\n`);
+        if (out) appendFileSync(out, `${JSON.stringify({ week: name, view: doc.view, rounds: kind, cap, budgetMs, round: roundNo, label, asked, placed: placed.length, left: left.length, reasons, stats, cumulative: laid.length, total: all.length, load })}\n`);
       };
       let roundNo = 0;
       const ask = async (label: string, bricks: FillBrick[]): Promise<number> => {
@@ -188,7 +187,7 @@ async function main(): Promise<void> {
       }
       const finalLessons = world.data.lessons;
       const withoutBreak = classesWithoutBreakAmong(world.data, finalLessons);
-      const summary = { week: name, view: doc.view, rounds: kind, changeover, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length };
+      const summary = { week: name, view: doc.view, rounds: kind, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length };
       console.log(`# ${JSON.stringify(summary)}`);
       if (out) appendFileSync(out, `${JSON.stringify({ summary })}\n`);
       if (withMove && carried.length > 0) {
@@ -208,12 +207,12 @@ async function main(): Promise<void> {
       }
       if (dump) {
         writeFileSync(
-          join(dump, `${name}.${kind}${changeover > 0 ? `+c${changeover}` : ''}.json`),
+          join(dump, `${name}.${kind}.json`),
           JSON.stringify({
             week: name,
             rounds: kind,
             cap,
-            laid: laid.map(({ entry, round }) => ({ key: entry.brick.key, requirementId: entry.brick.key.split('#')[0], nth: Number(entry.brick.key.split('#')[1]), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes - changeover, roomId: entry.roomId, round, grade: gradeSpanOf(world.data.rosters, [entry.brick.lesson.studentGroupId])?.min ?? null })),
+            laid: laid.map(({ entry, round }) => ({ key: entry.brick.key, requirementId: entry.brick.key.split('#')[0], nth: Number(entry.brick.key.split('#')[1]), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, round, grade: gradeSpanOf(world.data.rosters, [entry.brick.lesson.studentGroupId])?.min ?? null })),
             left: carried.map((brick) => brick.key),
           }),
         );

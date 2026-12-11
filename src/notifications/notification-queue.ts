@@ -105,6 +105,10 @@ export interface OutboundStore {
   sweep(): Promise<{ gaveUp: number; deleted: number }>;
   /** The addresses of the active people among `userIds` who have one. */
   addresses(schoolId: string, userIds: readonly string[]): Promise<Map<string, string>>;
+  /** The leave requests among `requestIds` that no longer wait for a decision: decided, taken back, ended or gone. */
+  closedLeaveRequests(schoolId: string, requestIds: readonly string[]): Promise<Set<string>>;
+  /** The school's name, or null when there is no such school. */
+  schoolName(schoolId: string): Promise<string | null>;
 }
 
 const seconds = (ms: number) => Math.max(0, ms) / 1000;
@@ -240,6 +244,22 @@ export class OutboundQueue implements OutboundStore {
       for (const row of rows ?? []) found.set(row.user_id, row.email);
     }
     return found;
+  }
+
+  async closedLeaveRequests(schoolId: string, requestIds: readonly string[]): Promise<Set<string>> {
+    const rows = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<Array<{ request_id: string }>>(
+        Prisma.sql`SELECT request_id::text AS request_id FROM app.outbound_closed_leave_requests(${schoolId}::uuid, ${requestIds}::uuid[])`,
+      ),
+    );
+    return new Set((rows ?? []).map((row) => row.request_id));
+  }
+
+  async schoolName(schoolId: string): Promise<string | null> {
+    const rows = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<Array<{ name: string | null }>>(Prisma.sql`SELECT app.outbound_school_name(${schoolId}::uuid) AS name`),
+    );
+    return rows?.[0]?.name ?? null;
   }
 
   private async answer(call: (tx: Parameters<Parameters<PrismaService['withDeliveryService']>[0]>[0]) => Promise<Array<{ ok: boolean }>>): Promise<boolean> {

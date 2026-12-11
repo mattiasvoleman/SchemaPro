@@ -15,6 +15,7 @@ import { outOfTime } from '../common/bulk';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
 import { gradeSpanOf } from '../optimization/room-eligibility';
+import { abandonedAt } from '../optimization/generate-runs';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
@@ -79,6 +80,11 @@ export const FILL_APPLY_CEILING_MS = 120_000;
 export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400));
 /** The code of a Ta in whose transaction ran out of its time: nothing was written and no version was kept (the transaction is rolled back with its version). */
 export const BOARD_FILL_TIMED_OUT = 'BOARD_FILL_TIMED_OUT';
+/**
+ * The code of a Ta in while a Generera of the year goes: its answer is for the grundschema it read, so a Ta in would make its write refuse (GENERATE_STALE) and throw
+ * the solve away, minutes of it (g697). As Fråga motorn refuses while one goes.
+ */
+export const BOARD_FILL_GENERATE_RUNNING = 'BOARD_FILL_GENERATE_RUNNING';
 
 /**
  * What a school is told when Ta in's transaction ran out of its time (Prisma's P2028 or the database's own cancelling). Left alone it reached the page as the
@@ -696,6 +702,12 @@ export class BoardFillService {
         // teacher and a room in two places at once, locked. The second Ta in now queues for up to 5 s (409 SCHEDULE_BUSY) and, when it gets the lock, reads the
         // grundschema after the first, so its basis is stale (409 BOARD_FILL_STALE) and nothing is written.
         await lockYearForRegeneration(tx, dto.academicYearId);
+        // Asked under the year's lock, which a start of Generera takes shared: no run begins while this one writes, and one that goes is seen. A run whose instance has
+        // died holds nothing off (abandonedAt), as it holds off no other start.
+        const runs = await tx.optimizationJob.findMany({ where: { academicYearId: dto.academicYearId, status: { in: ['PENDING', 'RUNNING'] } }, select: { status: true, leaseUntil: true, createdAt: true } });
+        if (runs.some((run) => abandonedAt(run, new Date()) === null)) {
+          throw new ConflictException({ message: 'Generera pågår för läsåret. Ta in när körningen är klar: annars kastas det schema den tar fram.', code: BOARD_FILL_GENERATE_RUNNING });
+        }
         // From here to the end of the transaction what no lesson written here can change is read once (write-batch.ts): the hand edit's write is asked for a hundred lessons, and the
         // database is 17 ms away.
         beginBatch(tx, { exclusive: true });

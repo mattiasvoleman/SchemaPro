@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { isDecided } from "@/components/leave/decision-document";
+import { DecisionPrintButton } from "@/components/leave/decision-print-button";
 import { leaveConsentError, leaveWithdrawError } from "@/lib/leave-errors";
 import type { ContactProblem } from "@/lib/leave-policy";
 import { useAnswerLeaveConsent, useWithdrawLeave } from "@/lib/leave-consent-queries";
@@ -131,10 +133,13 @@ export function LeaveRowExtras({
   name,
   span,
   filedByMe = false,
+  school = "",
 }: {
   leave: LeaveRequest;
   name: string;
   span: string;
+  /** The school the signed-in person is at, named on a saved decision (K6b). */
+  school?: string;
   /** The signed-in person filed this request: while it waits they may take it back (K6). */
   filedByMe?: boolean;
 }) {
@@ -209,6 +214,30 @@ export function LeaveRowExtras({
       {told && mine === "GIVEN" ? <p className={note}>{t("consent.mineGiven")}</p> : null}
       {told && mine === "REFUSED" ? <p className={note}>{t("consent.mineRefused")}</p> : null}
       {told && mine === "ENDED" ? <p className={note}>{t("consent.mineEnded")}</p> : null}
+
+      {isDecided(leave.status) ? (
+        <div>
+          <DecisionPrintButton
+            named={t("decisionNamed", { name, span })}
+            decision={{
+              school,
+              pupil: name,
+              className: leave.student?.className ?? null,
+              startDate: leave.startDate,
+              endDate: leave.endDate,
+              schoolDays: null,
+              status: leave.status,
+              decidedAs: leave.decidedAs,
+              deciderName: leave.decidedByName ?? null,
+              decidedAt: leave.decidedAt,
+              note: leave.decisionNote,
+              reason: leave.reason,
+              requestedBy: leave.requestedBy ?? null,
+              requestedAt: leave.createdAt,
+            }}
+          />
+        </div>
+      ) : null}
 
       {open && filedByMe ? (
         taking ? (

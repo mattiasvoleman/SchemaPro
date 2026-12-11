@@ -521,7 +521,7 @@ export class ScheduleExchangeService {
             ? existingLabel(c.masterLessonId)
             : 'en regel';
         const code = c.kind === 'TEACHER' ? 'CLASH_TEACHER' : c.kind === 'ROOM' ? 'CLASH_ROOM' : c.kind === 'GROUP' ? 'CLASH_GROUP' : 'CLASH_AVAILABILITY';
-        const what = { TEACHER: 'Läraren', ROOM: 'Salen', GROUP: 'Klassen eller gruppen', AVAILABILITY: 'En upptagen tid' }[c.kind];
+        const what = { TEACHER: 'Läraren', ROOM: 'Salen', GROUP: 'Klassen eller gruppen', AVAILABILITY: 'En upptagen tid', DAY: 'Skoldagens kant' }[c.kind];
         row.refusals.push({
           code,
           params: { with: other, kind: c.kind },

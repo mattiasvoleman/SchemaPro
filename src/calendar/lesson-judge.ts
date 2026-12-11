@@ -266,6 +266,8 @@ function lunchWindowOf(entry: { startDate?: Date | null; endDate?: Date | null; 
  */
 function corridorChanged(kind: MasterLessonConflict['kind'], now: JudgedCandidate, was: JudgedCandidate): boolean {
   if (placementChanged(now, was)) return true;
+  // The day's edge is the lesson's own clock and nobody else's.
+  if (kind === 'DAY') return false;
   if (kind === 'TEACHER') return now.teacherId !== was.teacherId || (now.coTeacherId ?? null) !== (was.coTeacherId ?? null);
   const named = (entry: JudgedCandidate): string => [...new Set(entry.studentIds ?? [])].sort().join(',');
   return named(now) !== named(was);
@@ -359,28 +361,31 @@ export function clashRefusalOf(
   groups: ReadonlySet<string>,
   slot: { startMinutes: number; endMinutes: number },
 ): LessonRefusal {
-  const reason: LessonRefusalReason = hit.corridorMinutes ? 'CHANGEOVER' : hit.kind === 'GROUP' ? ([...(other?.groupIds ?? [])].some((id) => groups.has(id)) ? 'GROUP' : 'PUPILS') : hit.kind;
+  const reason: LessonRefusalReason =
+    hit.corridorMinutes || hit.kind === 'DAY' ? 'CHANGEOVER' : hit.kind === 'GROUP' ? ([...(other?.groupIds ?? [])].some((id) => groups.has(id)) ? 'GROUP' : 'PUPILS') : hit.kind;
   const params: LessonRefusalParams =
     reason === 'AVAILABILITY'
       ? { resource: availabilityResourceOf(hit.message) }
-      : other
-        ? {
-            otherKind: 'LESSON',
-            className: other.className,
-            subjectName: other.subjectName,
-            day: other.day,
-            start: clockText(other.start),
-            end: clockText(other.end),
-            // A clash the pupils' ombyte or dusch made alone (the two lessons share no minute): the rule's own
-            // sentence says whose ombyte and how many minutes, which no other reason's sentence can.
-            // The corridor alone: whose minutes and how many. Any other clash that shares no minute is the pupils' ombyte or dusch.
-            ...(hit.corridorMinutes
-              ? { resource: hit.kind, minutes: hit.corridorMinutes }
-              : !overlaps(slot.startMinutes, slot.endMinutes, other.start, other.end)
-                ? { pupilTime: 1, note: shortened(hit.message, 200) }
-                : {}),
-          }
-        : {};
+      : hit.kind === 'DAY'
+        ? { resource: 'DAY', minutes: hit.corridorMinutes! }
+        : other
+          ? {
+              otherKind: 'LESSON',
+              className: other.className,
+              subjectName: other.subjectName,
+              day: other.day,
+              start: clockText(other.start),
+              end: clockText(other.end),
+              // A clash the pupils' ombyte or dusch made alone (the two lessons share no minute): the rule's own
+              // sentence says whose ombyte and how many minutes, which no other reason's sentence can.
+              // The corridor alone: whose minutes and how many. Any other clash that shares no minute is the pupils' ombyte or dusch.
+              ...(hit.corridorMinutes
+                ? { resource: hit.kind, minutes: hit.corridorMinutes }
+                : !overlaps(slot.startMinutes, slot.endMinutes, other.start, other.end)
+                  ? { pupilTime: 1, note: shortened(hit.message, 200) }
+                  : {}),
+            }
+          : {};
   return { reason, params };
 }
 

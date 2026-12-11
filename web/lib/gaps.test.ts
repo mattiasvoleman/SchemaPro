@@ -2189,11 +2189,57 @@ describe("the free windows and växlingstiden", () => {
     ]);
   });
 
-  it("takes the widest corridor before a lesson for a teacher alone, whose new class nobody has said", () => {
+  it("takes, for a teacher alone, the minutes of the classes they teach before a lesson, and not the widest any ramtid writes (g681 F7)", () => {
     expect(windows({ teacherIds: ["anna"] })).toEqual([
       [hm(8), hm(8, 50)],
       [hm(10, 10), hm(16)],
     ]);
+    // Bo teaches only 2A, whose years write none: their next lesson may end where the lesson they have begins; 7A's after it is still 7A's ten.
+    const bos = [lesson({ studentGroupId: "2A", teacherId: "bo", startMinutes: hm(9), endMinutes: hm(10) })];
+    expect(findFreeWindows({ ...base, placements: bos, teacherIds: ["bo"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes])).toEqual([
+      [hm(8), hm(9)],
+      [hm(10), hm(16)],
+    ]);
+  });
+
+  it("stops a window its own corridor before 18:00, and does not offer a lesson that would end within it (g695)", () => {
+    // Ramtider that run to 18:00, so that it is the day and not a frame that ends the window.
+    const to18 = frameTimes.map((entry) => ({ ...entry, endTime: "18:00:00" }));
+    const open = { ...base, frameTimes: to18 };
+    const late = { ...open, studentGroupIds: ["7A"], ...monday, minimumMinutes: 30, dayEndMinutes: hm(18) };
+    expect(findFreeWindows(late).map((window) => [window.startMinutes, window.endMinutes])).toEqual([
+      [hm(8), hm(8, 50)],
+      [hm(10, 10), hm(17, 50)],
+    ]);
+    const ask = (endMinutes: number) => whoIsFree({ ...open, studentGroupIds: ["7A"], dayOfWeek: 1, startMinutes: endMinutes - 60, endMinutes }).studentGroupIds;
+    expect(ask(hm(17, 50))).toEqual(["7A"]);
+    expect(ask(hm(17, 55))).toEqual([]);
+    // A class whose years write no minutes may end at 18:00.
+    expect(whoIsFree({ ...open, studentGroupIds: ["2A"], dayOfWeek: 1, startMinutes: hm(17), endMinutes: hm(18) }).studentGroupIds).toEqual(["2A"]);
+  });
+
+  it("takes the WIDEST of the classes a teacher teaches before a lesson, and the lesson's own minutes after it (g695)", () => {
+    // Cecilia teaches 7A (ten minutes) at 9-10 and 2A (none) at 13-14, and her new lesson's class is not said: the ten minutes of the class she teaches with some, and not none.
+    const two = [
+      lesson({ studentGroupId: "7A", teacherId: "cecilia", startMinutes: hm(9), endMinutes: hm(10) }),
+      lesson({ studentGroupId: "2A", teacherId: "cecilia", startMinutes: hm(13), endMinutes: hm(14) }),
+    ];
+    const asked = findFreeWindows({ ...base, placements: two, teacherIds: ["cecilia"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes]);
+    // Before 13:00 the new lesson needs ITS minutes (the widest, ten) ahead of 2A's lesson; after 14:00 2A's own are none.
+    expect(asked).toEqual([
+      [hm(8), hm(8, 50)],
+      [hm(10, 10), hm(12, 50)],
+      [hm(14), hm(16)],
+    ]);
+  });
+
+  it("reads the lessons a teacher co-teaches as theirs: their minutes, and nothing in the way of a teacher with none", () => {
+    const co = [lesson({ studentGroupId: "7A", teacherId: "anna", coTeacherId: "cecilia", startMinutes: hm(9), endMinutes: hm(10) })];
+    expect(findFreeWindows({ ...base, placements: co, teacherIds: ["cecilia"], ...monday, minimumMinutes: 30 }).map((window) => [window.startMinutes, window.endMinutes])).toEqual([
+      [hm(8), hm(8, 50)],
+      [hm(10, 10), hm(16)],
+    ]);
+    expect(whoIsFree({ ...base, teacherIds: ["dag"], dayOfWeek: 1, startMinutes: hm(10), endMinutes: hm(11) })).toMatchObject({ teacherIds: ["dag"] });
   });
 
   it("asks no corridor of a room alone: the engine pads no room, so a room is free the minute its lesson ends", () => {

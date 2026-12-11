@@ -144,7 +144,7 @@ export interface FieldChange {
  * that date's lesson.
  */
 export interface ConflictView {
-  kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY' | 'BREAK' | 'BOOKING' | 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'EXCEPTION' | 'CHANGEOVER';
+  kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY' | 'BREAK' | 'BOOKING' | 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'EXCEPTION' | 'CHANGEOVER' | 'DAY';
   other?: { className: string; subjectName: string; day?: number; date?: string; start: string; end: string };
 }
 

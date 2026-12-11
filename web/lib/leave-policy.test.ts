@@ -73,12 +73,18 @@ describe("a request with more to say than its row", () => {
     expect(hasLeaveExtras({ ...plain, status: "GUARDIAN_DECLINED" })).toBe(true);
   });
 
-  it("has something for a request the signed-in person filed that still waits (to take back), and nothing for anybody else's, or a decided one", () => {
+  it("has something for a request the signed-in person filed that still waits (to take back), and nothing for anybody else's or a withdrawn one", () => {
     const mine = { ...plain, requestedById: "g-1" };
     expect(hasLeaveExtras(mine, "g-1")).toBe(true);
     expect(hasLeaveExtras(mine, "g-2")).toBe(false);
     expect(hasLeaveExtras(mine)).toBe(false);
-    expect(hasLeaveExtras({ ...mine, status: "APPROVED" as never }, "g-1")).toBe(false);
     expect(hasLeaveExtras({ ...mine, status: "WITHDRAWN" as never }, "g-1")).toBe(false);
+  });
+
+  it("has the school's decision to save on a decided request, whoever filed it", () => {
+    for (const status of ["APPROVED", "REJECTED"] as const) {
+      expect(hasLeaveExtras({ ...plain, status: status as never })).toBe(true);
+      expect(hasLeaveExtras({ ...plain, requestedById: "g-1", status: status as never }, "g-2")).toBe(true);
+    }
   });
 });

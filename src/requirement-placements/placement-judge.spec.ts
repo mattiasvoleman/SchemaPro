@@ -411,6 +411,14 @@ describe('judgePlacements', () => {
       expect(tooClose).toMatchObject([{ index: 0, params: { resource: 'TEACHER', start: '11:00', end: '12:00' } }]);
     });
 
+    it('tells of a margin that crosses the day’s edge as the minutes’ own kind, DAY, and refuses no row for it (g681 F8)', async () => {
+      const tx = marginSchool([]);
+      tx['frameTime']!['findMany']!.mockResolvedValue([{ minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: hhmm('08:00'), endTime: hhmm('18:00'), changeoverMinutes: 5 }]);
+      const { verdicts, tooClose } = await judged(tx, [row({ startMinutes: 1020, roomId: null })]);
+      expect(verdicts).toEqual([{ index: 0, ok: true }]);
+      expect(tooClose).toEqual([{ index: 0, params: { resource: 'DAY', minutes: 5 }, refusedByEngine: true }]);
+    });
+
     it('says the engine refuses a row with no room, which it is sent as a pin', async () => {
       const { tooClose } = await judged(marginSchool([after]), [row({ roomId: null })]);
       expect(tooClose).toMatchObject([{ refusedByEngine: true }]);

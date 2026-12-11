@@ -4372,7 +4372,8 @@
       ändrad rad som står närmare en annan lektion än så sparas inte, och <em>Skriv in
       förläggningarna</em> skriver inte in den. En rad som redan är sparad får stå: den har en
       varning, och raderna nämns ovanför veckan. Generera vägrar veckan för den om en av de två
-      lektionerna saknar sal eller hör till ett block, och lägger dem annars som de står. Två sparade
+      lektionerna saknar sal eller hör till ett block, och lägger dem annars som de står; svarar
+      motorn att den står i vägen säger en rad efter vems minuter, hur många och vilken lektion. Två sparade
       rader som står tätare än så skrivs ingen av in, också när båda har sal och Generera hade lagt
       dem som de står: brädet håller minuterna.</li>
   </ul>
@@ -6106,6 +6107,31 @@
     två lektioner i rad och som brädet håller på samma sätt (5.3).
   </p>
   <p>
+    Inget av det får gå över skoldagens kant: ombyte före en lektion kan inte börja före
+    08.00, och dusch och marginal efter den kan inte sluta efter 18.00. Motorn lägger ingen
+    lektion så, och brädet gör som motorn: det nekar att lägga eller flytta en lektion dit
+    (<em>Ombyte, dusch eller marginalen mellan lektioner går över skoldagens kant (kl.
+    08.00–18.00).</em>), <em>Möjliga tider</em> ritar tiden som stängd (<em>Skoldagens
+    kant</em>), och <em>Lägg det som går</em> och <em>Byten och bytkedjor</em> lägger ingen
+    lektion så. En ramtid får gärna sluta tidigare; marginalerna får gå förbi ramtiden, bara
+    inte förbi skoldagen.
+  </p>
+  <p>
+    Det märks mest på dagens första lektion. Har ämnet tio minuter i
+    <span class="ui">Ombyte före (minuter)</span> läggs en ny lektion tidigast 08.10, efter
+    ombytet. En lektion som redan ligger 08.00 får stå, och den går att låsa och att ge en
+    annan sal eller lärare. Den visas som en konflikt i Krocklistan och i rubrikens antal.
+    Regeln gäller den först när den flyttas till en annan dag eller tid eller får andra veckor
+    eller klasser, och därför kan en flytt av den inte ångras tillbaka dit: Ångra är också en
+    flytt dit. <em>Fråga motorn</em> vägrar frågan så länge en olåst lektion står så, med besked
+    om vilken lektion det är, eftersom motorn håller varje olåst lektion på sin plats i frågan
+    och inte tar en plats där marginalerna går över skoldagen; en låst lektion tar den som den
+    står. Ska lektionen ändå börja 08.00 behöver timplanspostens minuter före vara 0. En
+    förläggning följer samma regel: en ny eller ändrad rad sparas inte,
+    <em>Skriv in förläggningarna</em> skriver inte in den, en sparad rad får en varning, och
+    Generera vägrar veckan för en sparad rad som saknar sal eller hör till ett block.
+  </p>
+  <p>
     Talet står på ramtiden eftersom en ramtid är skolans mening om formen på ett
     stadiums dag. Matchar flera ramtider gäller den <em>största</em> marginalen
     — en ramtid är en gräns och flera snävar in, en marginal är ett golv och den
@@ -7587,7 +7613,7 @@
       lektionen där läggs den i den salen.</li>
     <li><strong>Randig ruta med ett ord</strong>, till exempel
       <em>Ramtid</em>, <em>Lunch</em>, <em>Årskursregel</em>, <em>Annan
-      skola</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
+      skola</em>, <em>Skoldagens kant</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
       som än ligger där. En tid som skulle kräva <em>Lägg ändå</em> (nedan)
       ritas som stängd och erbjuds aldrig här.</li>
     <li><strong>Ruta med ram och namn, till exempel <em>Matte 7A i
@@ -8389,6 +8415,10 @@
     låsta, som när du lagt eller flyttat dem för hand, och nästa Generera låter
     dem stå. Vill du att Generera ska lägga om en av dem tar du av låset med
     <span class="ui">Lås lektion</span> i <span class="ui">Justera lektion</span>.
+    Medan <span class="ui">Generera</span> pågår för läsåret går det inte att ta
+    in: <em>Generera pågår för läsåret. Ta in när körningen är klar: annars kastas
+    det schema den tar fram.</em> Och medan Ta in skriver går Generera inte att
+    starta förrän det är klart.
   </p>
   <p>
     Ta in prövar varje tid på nytt mot schemat som det ser ut nu, och skriver
@@ -9751,7 +9781,7 @@
     bestämts. Orsaken kan läraren inte ändra efteråt; det gör en administratör.
     Administratörerna får notisen <em>En lärare har anmält frånvaro</em>, utan
     orsak, och där skolan har e-post ett mejl som bara säger att en lärare har
-    anmält frånvaro, utan namn och dag (6.10).
+    anmält frånvaro och vid vilken skola, utan namn och dag (6.10).
   </p>
   <div class="note">
     <span class="label">Välj rätt verktyg</span>
@@ -10364,6 +10394,21 @@
     redan har fått beviljad under läsåret. Vårdnadshavaren ser om mentorn
     eller rektor beslutade.
   </p>
+  <p>
+    Den som ansökte kan dra tillbaka en ansökan som väntar. Då beslutas den inte och står under
+    <span class="ui">Tillbakadragna</span>. Mejl och push som ber någon besluta om eller samtycka till
+    en ansökan skickas inte när den redan är beslutad eller tillbakadragen, och ett mejl om en ansökan
+    säger vilken skola det gäller.
+  </p>
+  <p>
+    Ett beslut kan sparas som PDF. Under <span class="ui">Beviljade</span> och
+    <span class="ui">Avslagna</span> finns <span class="ui">Spara beslutet</span> vid varje ansökan.
+    Knappen öppnar webbläsarens utskrift, där du väljer <em>Spara som PDF</em> eller skriver ut. Bladet
+    har skolans namn, eleven och klassen, datumen och antalet skoldagar, beslutet, vem som beslutade och
+    när, din kommentar och familjens anledning. Beslutet om en elev som skolan har markerat med skyddad
+    identitet skrivs inte ut härifrån; vårdnadshavaren sparar det själv under
+    <span class="path">Mina barn</span>.
+  </p>
   <div class="warn">
     <span class="label">Låt en jurist bekräfta delegeringen</span>
     <p>
@@ -10692,7 +10737,7 @@
     vikarietavlan (6.3) räknar med att den inbokade får veta. Pushen om ett
     rastvaktspass säger när men inte var. Notisen <em>En lärare har anmält frånvaro</em> skickas aldrig som
     push. Den kan mejlas till skolans administratörer, men mejlet säger bara att en lärare har anmält frånvaro
-    och att man loggar in för att se vem: aldrig namn, dag eller orsak. En administratör kan stänga av mejlet
+    vid skolan och att man loggar in för att se vem: aldrig namn, dag eller orsak. En administratör kan stänga av mejlet
     här, och notisen står kvar i Rastra Schema.
   </p>
   <div class="warn">
@@ -12012,8 +12057,9 @@
     <strong>avslå</strong> en ansökan som väntar: det beviljar ingenting, och då kan en vårdnadshavare som aldrig svarar
     inte hålla kvar ansökan för alltid (skriv gärna en kommentar till familjen). Har vårdnaden verkligen upphört tar du
     bort kopplingen (3.5, <em>Personer och inbjudningar</em>), och ansökan går då vidare utan den vårdnadshavaren.
-    En vårdnadshavare som inte svarat efter två dygn får en enda påminnelse. Familjen kan inte själv dra tillbaka en
-    ansökan som väntar; be skolan avslå den.
+    En vårdnadshavare som inte svarat efter två dygn får en enda påminnelse. Den som ansökte kan själv dra
+    tillbaka en ansökan som väntar (6.7); då beslutas den inte, och de mejl och push om samtycke som ännu inte har
+    gått skickas inte.
   </p>
   <div class="note">
     <span class="label">Skyddad identitet</span>

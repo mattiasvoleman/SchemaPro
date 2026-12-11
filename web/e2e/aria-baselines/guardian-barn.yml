@@ -82,6 +82,7 @@
         - paragraph: <datum>
         - paragraph: Uppkörning för moped
         - paragraph: Beslutad av rektor
+        - button "Spara beslutet för Hugo Nord, <datum>, som PDF eller skriv ut": Spara beslutet
   - region "Undervisningstid – Ella":
     - heading "Undervisningstid – Ella" [level=2]
     - text: Uppdaterad <datum>

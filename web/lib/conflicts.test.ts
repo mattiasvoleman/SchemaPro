@@ -2885,6 +2885,17 @@ describe("validatePlacement changeover (växlingstid)", () => {
     expect(ask(first({ roomId: "r1" }), [after(0, { roomId: "r1" })])).toEqual([]);
   });
 
+  // The day's edge, as the judge holds it (resource DAY): no ombyte before 08:00, no dusch and marginal after 18:00 (g681 F8).
+  it("refuses a margin that crosses the day's edge, naming no other lesson", () => {
+    const LONG = [{ ...frame(7, 9, 10), endTime: "18:00:00" }];
+    const late = first({ startMinutes: 17 * 60, endMinutes: 18 * 60 });
+    expect(ask(late, [], LONG)).toEqual([{ kind: "CHANGEOVER", resource: "DAY", minutes: 10 }]);
+    expect(ask(first({ startMinutes: 16 * 60 + 50, endMinutes: 17 * 60 + 50 }), [], LONG)).toEqual([]);
+    expect(ask(first({ startMinutes: 8 * 60, endMinutes: 9 * 60, minutesBefore: 7 }), [], [])).toEqual([{ kind: "CHANGEOVER", resource: "DAY", minutes: 10 }]);
+    expect(ask(first({ startMinutes: 8 * 60 + 10, endMinutes: 9 * 60, minutesBefore: 7 }), [], [])).toEqual([]);
+    expect(ask(first({ startMinutes: 17 * 60, endMinutes: 17 * 60 + 45, minutesAfter: 12 }), [], LONG)).toEqual([{ kind: "CHANGEOVER", resource: "DAY", minutes: 25 }]);
+  });
+
   it("says it after the clashes and the weekly rules, and before the frame", () => {
     const frames = [{ ...frame(7, 9, 10), endTime: "09:30:00" }];
     const hits = validatePlacement(

@@ -274,6 +274,16 @@ describe('Lägg det som går (e2e)', () => {
       }
     });
 
+    it('refuses a Ta in while a Generera of the year goes with 409 and its code (g697)', async () => {
+      harness.tx['optimizationJob']!['findMany']!.mockResolvedValue([{ status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), createdAt: new Date() }]);
+      try {
+        const response = await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00' }] }).set(as('SCHEMALAGGARE')).expect(409);
+        expect(response.body).toMatchObject({ status: 409, code: 'BOARD_FILL_GENERATE_RUNNING' });
+      } finally {
+        harness.tx['optimizationJob']!['findMany']!.mockResolvedValue([]);
+      }
+    });
+
     it('answers a Ta in on another basis with 409 and the code alone: nothing to say but that it is old', async () => {
       const response = await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00' }] }).set(as('SCHEMALAGGARE')).expect(409);
       expect(response.body).toMatchObject({ status: 409, code: 'BOARD_FILL_STALE' });
