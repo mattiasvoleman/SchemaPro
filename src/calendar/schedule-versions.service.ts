@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -14,6 +9,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
+import { grundschemaState } from './grundschema-state';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
@@ -192,7 +188,12 @@ interface DraftReplaced {
  */
 export interface RestoreAcceptance {
   confirmHandChanged?: number;
+  /** The year's grundschema (grundschema-state.ts) as the thing taken back left it: the restore goes only while the year still holds it. */
+  expectedState?: string;
 }
+
+/** An Ångra whose year has been written since: the version stays in Versioner, and nothing is restored. */
+export const RESTORE_CHANGED_SINCE = 'RESTORE_CHANGED_SINCE';
 
 /** A version's lesson with its two clocks parsed, as the restore writes it. */
 type RestoreRow = Omit<VersionLesson, 'startTime' | 'endTime'> & { startTime: Date; endTime: Date };
@@ -380,6 +381,14 @@ export class ScheduleVersionsService {
     // is waited for here (5 s, then 409 SCHEDULE_BUSY), and one that commits while the restore waits is in the safety version. Held after it, the edit
     // was written over by the restore and was in neither the version the restore made nor the one it restored (g543, mätt: a room set during the wait).
     await lockYearLessons(tx, version.academicYearId);
+
+    // Asked under the year's lock and the lessons' own, so that nothing is written between the look and the restore.
+    if (accepted.expectedState !== undefined && (await grundschemaState(tx, version.academicYearId)) !== accepted.expectedState) {
+      throw new ConflictException({
+        message: 'Schemat har ändrats sedan dess, så Ångra går inte: det som gjorts efteråt skulle försvinna. Versionen från före finns i Versioner.',
+        code: RESTORE_CHANGED_SINCE,
+      });
+    }
 
     // Safety net: snapshot the current timetable before replacing it.
     const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);

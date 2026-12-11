@@ -8,14 +8,15 @@ export const FILL_SCOPES = ['BRICKS', 'CLASS', 'GRADE', 'SCHOOL'] as const;
 export type FillScope = (typeof FILL_SCOPES)[number];
 
 /**
- * The most bricks one question is asked for, which is the most lessons one Ta in lays. Ta in writes them in ONE transaction that has to end before its time (applyTimeoutMs, at most
- * 120 s), and each write is some forty to sixty round trips to the database: measured with scripts/bench/ta-in-satser.ts and scripts/test/probe-lagg-det-som-gar.ts (fp-w), statements pg is
- * sent per write, a lesson made 39 to 41, one of the tray put back 44 to 45, one put back in a school that publishes in Direkt 53 (its published rows are moved with it), one more when
- * the huvudman has another school (+4: 57), and a move 36 (44 in Direkt). At the 20 ms a statement takes to the production database and back (17 ms measured, every limit must hold at 20)
- * and the 0.1 to 0.2 s of the computers' own time a write takes (a move in a big school the most), the dearest write is 1.3 s: 80 of them fill 105 of the 120 s, 90 of them 118 s, and
- * 120 (90 bricks and 30 moved, which this was) do not fit at all.
+ * The most bricks one question is asked for, which is the most lessons one Ta in lays. Ta in writes them in ONE transaction that has to end before its time (applyTimeoutMs, at most 120 s), and the
+ * statements are measured with scripts/bench/ta-in-satser.ts (the high school, with a changeover of five minutes and a lunch window over the whole day, TA_IN_CHANGEOVER=5): since Väg A and E12 a write
+ * costs 7 to 8 statements, a lesson of the tray put back in a school that publishes in Direkt 13, and the dearest, such a lesson that names pupils with a lunch window over the whole day,
+ * 22 to 23 (g697: the named pupils, the other classes and the class's own pupils are read for each), beside some 200 for the transaction. At the 20 ms a statement takes to the
+ * production database and back (17 ms measured, every limit must hold at 20), measured with that wait before every statement and the machine loaded: 130 bricks with 30 lessons moved (160 writes: bricks and moves are one count) took 24 s and 160
+ * lessons put back in Direkt 54 s, and 160 of the dearest 85 s, of the 120. So 160: the dearest is some 1.4 times under the limit, which it reaches at some 30 ms a statement (65 to 75 s at the 17 ms of today),
+ * and a year of the school's shape (some 126 bricks, M10) fits one round (E7c). It was 80 while a write was 39 to 53.
  */
-export const FILL_MAX_BRICKS = 80;
+export const FILL_MAX_BRICKS = 160;
 
 /** The most lessons one Ta in moves, whatever the schemaläggare asks for. A move is a write as a brick is: FILL_MAX_WRITES counts them together. */
 export const FILL_MAX_MOVED = 30;
@@ -24,7 +25,7 @@ export const FILL_MAX_MOVED = 30;
  * The most writes in a Ta in: the bricks it lays and the lessons it moves for them, together. The time of the transaction is sized to it (applyTimeoutMs), so a Ta in that is let in always
  * has the time its dearest writes need at 20 ms; the proposal's move round stops where bricks and moves would pass it (fill-move.ts, `maxWrites`).
  */
-export const FILL_MAX_WRITES = 80;
+export const FILL_MAX_WRITES = 160;
 
 /** The most lessons moved for one brick (fill-move.ts): Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. */
 export const FILL_MAX_MOVED_PER_BRICK = 3;

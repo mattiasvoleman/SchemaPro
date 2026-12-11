@@ -7,6 +7,7 @@ import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
+import { grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { recordRead } from '../access-log/access-log';
@@ -19,6 +20,7 @@ import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../boa
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
 import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
@@ -168,6 +170,8 @@ export interface FillApplyResult {
   moved: string[];
   /** How many people (pupils and guardians) were told, once each, of the lessons whose published lessons moved: the moved lessons and a lesson laid back from the tray. */
   told: number;
+  /** The year's grundschema as this Ta in left it: sent back as the restore's `expectedState` by its Ångra. */
+  after: string;
 }
 
 /** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
@@ -631,7 +635,7 @@ export class BoardFillService {
     return this.prisma.withRls(
       user,
       async (tx) => {
-        await enterGrundschemaWrite(tx, requireSchoolId(user));
+        const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
         // The year is the school's before its lock is taken (the row is read under row-level security, so another school's year is not found): an exclusive lock on a
         // year that is nobody's here would queue the school that owns it behind a stranger's request, and every hand edit of that school behind the queue.
         if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException('Läsåret finns inte.');
@@ -691,6 +695,8 @@ export class BoardFillService {
             if (unit !== undefined && (unit.members.length !== 1 || unit.links.length !== 0)) throw stale();
           }
         }
+        // The published rows of the lessons that are moved or laid back, in id order, before the first of them is written (hold-lesson-rows.ts).
+        await holdRowsOfLessons(tx, mode, [...moves.map((move) => move.lessonId), ...bricks.flatMap((brick) => (brick.lessonId === null ? [] : [brick.lessonId]))]);
         const laid: FillApplyResult['laid'] = [];
         const movedIds: string[] = [];
         // The lessons whose published lessons moved: the families are told once for all of them, and not once for each lesson written (a pupil of both classes of a brick laid with
@@ -726,7 +732,8 @@ export class BoardFillService {
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
-        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people };
+        // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
+        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },
     );

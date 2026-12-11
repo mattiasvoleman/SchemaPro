@@ -56,7 +56,7 @@ export interface FillMoved {
 }
 
 /** The most bricks one proposal holds, which is the most lessons one Ta in lays (src/board-fill/dto/fill.dto.ts: what the 120 s of a Ta in hold when a statement takes 20 ms to the database and back). */
-export const FILL_MAX_BRICKS = 80;
+export const FILL_MAX_BRICKS = 160;
 
 /** The choice "får flytta" and its cap: the most lessons that stand that a Ta in may move (FillMayMoveDto; the gateway's own most is FILL_MAX_MOVED). */
 export const FILL_MAY_MOVE_DEFAULT = 5;
@@ -86,6 +86,8 @@ export interface FillApplied {
   academicYearId: string;
   versionId: string;
   laid: Array<{ key: string; lessonId: string; created: boolean; noRoom: boolean }>;
+  /** The year's grundschema as the Ta in left it, sent back by its Ångra. Absent from a gateway before E7c. */
+  after?: string;
   /** The lessons that stood and were moved to make room, in the order they were written. Absent from a gateway older than "får flytta". */
   moved?: string[];
 }
@@ -154,12 +156,19 @@ export interface FillUndone {
 }
 
 /**
- * The Ångra of a Ta in: the version saved before it, restored. A restore replaces the year's grundschema as the version had it, so what anybody else changed
- * after the Ta in goes with it; the restore saves a version of its own first (`safetyVersionId`), and the toast that offers it is up for a few seconds only.
+ * The Ångra of a Ta in: the version saved before it, restored. A restore replaces the year's grundschema as the version had it, so with `expectedState` (what the
+ * Ta in answered as `after`) the gateway restores only while the year still holds what the Ta in left, and refuses with 409 RESTORE_CHANGED_SINCE otherwise: the
+ * toast offers it for some seconds, but a round's Ångra stays in the dialog while it is open, and nothing done since may go without a word. The restore saves a
+ * version of its own first (`safetyVersionId`).
  */
-export function undoFill(versionId: string, confirmHandChanged?: number): Promise<FillUndone> {
-  return api.post<FillUndone>(`/api/v1/schedule-versions/${versionId}/restore`, confirmHandChanged === undefined ? {} : { confirmHandChanged });
+export function undoFill(versionId: string, confirmHandChanged?: number, expectedState?: string): Promise<FillUndone> {
+  return api.post<FillUndone>(`/api/v1/schedule-versions/${versionId}/restore`, {
+    ...(confirmHandChanged === undefined ? {} : { confirmHandChanged }),
+    ...(expectedState === undefined ? {} : { expectedState }),
+  });
 }
+
+export const RESTORE_CHANGED_SINCE = "RESTORE_CHANGED_SINCE";
 
 /**
  * The second question of a restore in Direkt (E9, 409 `RESTORE_LOSES_HAND_WORK`): the restore would take published lessons somebody has worked on (a substitute, another
@@ -241,10 +250,10 @@ export function fillFigures(proposal: FillProposal): { laid: number; asked: numb
  */
 
 /**
- * The most bricks a question is about: what Ta in takes in, since what the engine lays (and what the question holds) is taken in by Ta in. And the number over which the page says before it asks that
- * the answer may take the engine's whole time. Held to the gateway's by board-fill.contract.test.ts.
+ * The most bricks a question is about (the gateway's FILL_ASK_MAX_BRICKS, never more than Ta in takes in). And the number over which the page says before it asks that the answer may take the engine's
+ * whole time. Held to the gateway's by board-fill.contract.test.ts.
  */
-export const ASK_MAX_BRICKS = FILL_MAX_BRICKS;
+export const ASK_MAX_BRICKS = 80;
 export const ASK_WARN_BRICKS = 30;
 /** The engine's own time for a question, in seconds. */
 export const ASK_SECONDS = 20;

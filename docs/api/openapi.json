@@ -36867,6 +36867,10 @@
             "type": "number",
             "minimum": 0,
             "maximum": 10000000
+          },
+          "expectedState": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
           }
         }
       },

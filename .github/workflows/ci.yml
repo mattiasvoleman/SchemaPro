@@ -494,6 +494,7 @@ jobs:
         run: |
           CLASSES=32 CHANGED=0 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
           CLASSES=4 CHANGED=10 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
+          CLASSES=16 CHANGED=0 KEPT=3 VARIANT=ci-kept npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
 
       # Dela en lektion från en vecka (E6-2): a lesson cut at a Monday (and with a period in three), put together again, as the API role against the database. The rows follow
       # their own date and keep their ids, attendance, vikarie and note; every day the lesson ran on is run by exactly one half (40 random worlds); the refusals have their
@@ -1030,6 +1031,24 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
+
+      # Radlåsen vid flera lektioner (g576 L-1): a swap, Flera på en gång, Ta bort av flera, a block card's move and cut and the publication of a draft hold the published rows of
+      # all their lessons in id order before they write, so that a writer holding rows of two of them (a vikarie's decision, an absence) queues instead of a deadlock (40P01, 409).
+      # Each is run against a holder of the lowest row that then asks for the rest; with the hold taken out it must deadlock. It builds its own schools (slug probe-radlas-*).
+      - name: Radlås vid flera lektioner probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-radlas.ts
+
+      # Utkastets publicering läser sina rader i förväg och skriver som den gjorde (g631 F2, g692 M-2): carryDraft is run on 30 seeded schools (published rows with
+      # hand work on them and second rows, a draft changed in every way, lessons made again), once the old way (each lesson read, held and written by itself) and once
+      # as it is, each rolled back, and the rows, answers and pending removals must be the same. It builds its own schools (slug probe-likhet-*) and drops them.
+      - name: Utkastets publicering likhet probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-utkast-likhet.ts
 
       # Beskeden vid vikariat (E5a, genomgången av tidsgränserna): 100 lektioner ställs in i en bulk med 17 ms till databasen för varje sats (produktionens rundtur, inlagd per anslutning),
       # och varje elev, vårdnadshavare och lärare har sitt besked, ingen dubbelt; en bit som skrevs och vars svar gick förlorat och försöks igen skriver ingen dubbelt; en bit som aldrig

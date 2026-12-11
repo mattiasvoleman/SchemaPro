@@ -17,7 +17,9 @@ describe("anvandarmanual 5.3, Lägg det som går: the most a proposal holds", ()
   it("says the number the gateway and the page hold, and that Ta in's time is why", () => {
     expect(DTO).toContain(`export const FILL_MAX_BRICKS = ${FILL_MAX_BRICKS};`);
     expect(MANUAL).toContain(`Ett förslag rymmer högst ${FILL_MAX_BRICKS} brickor, eftersom Ta in skriver allt i ett steg som måste hinna före sin tidsgräns`);
-    expect(MANUAL).toContain("och sidan ber dig fylla en klass eller en årskurs i taget");
+    // A year or the school over it goes in rounds of that many (E7c); a class or the marked bricks over it are told so.
+    expect(MANUAL).toContain("och Hela skolan går då i omgångar.");
+    expect(MANUAL).toContain(`årskurs i taget, den högsta först, med högst ${FILL_MAX_BRICKS} brickor i varje.`);
   });
 
   it("no longer says the number it had while the database was a few milliseconds away", () => {
@@ -34,7 +36,7 @@ describe("anvandarmanual 5.3, Lägg det som går: the most a proposal holds", ()
     expect(DOCS).toContain(`\`FILL_MAX_MOVED\` = ${DTO.match(/export const FILL_MAX_MOVED = (\d+);/)?.[1]}`);
   });
 
-  it("tells the school, in the manual, how many database calls a lesson is, in the order of what was measured (36 to 57 a write): some forty", () => {
-    expect(MANUAL).toContain("ett fyrtiotal anrop till databasen");
+  it("tells the school, in the manual, how many database calls a lesson is, in the order of what was measured (7 to 23 a write since Väg A, g697): ten to twenty", () => {
+    expect(MANUAL).toContain("tio till tjugo anrop till databasen");
   });
 });

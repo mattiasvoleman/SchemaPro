@@ -5,17 +5,19 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { configureHttpEdge } from './common/http-defaults';
+import { StartupLogger } from './config/startup-logger';
 import { PrismaService } from './database/prisma.service';
 import { logRoundTrip, ROUND_TRIP_DELAY_MS } from './database/round-trip';
 import { CorsIoAdapter } from './realtime/cors-io.adapter';
 import type { AppConfig } from './config/configuration';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    // Suppress the default NestJS logger for HTTP requests; structured logging
-    // is handled by the exception filter and service-level Logger calls.
-    logger: ['error', 'warn', 'log'],
-  });
+  // `error`, `warn` and `log` (structured logging of requests is the exception
+  // filter's and the services' own Logger calls), with Nest's line per route and
+  // module counted rather than written: Railway keeps 500 lines a second and
+  // dropped some of every start (config/startup-logger.ts).
+  const startup = new StartupLogger();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: startup });
 
   const configService = app.get(ConfigService);
   const appConfig = configService.getOrThrow<AppConfig>('app');
@@ -48,6 +50,7 @@ async function bootstrap(): Promise<void> {
 
   const logger = new Logger('Bootstrap');
   logger.log(`Rastra API running on port ${port} [${appConfig.nodeEnv}]`);
+  logger.log(startup.startupSummary());
 
   // What a statement costs to the database and back, once, in the log (round-trip.ts). Not awaited, and everything that could fail is inside the query, whose failure is
   // one line: a throw here would end the process (below). The timer does not hold a process that is shutting down.

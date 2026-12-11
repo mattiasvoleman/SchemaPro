@@ -24,6 +24,7 @@ import type { ProblemDetails } from '../interfaces/problem-details.interface';
 import { areaRefusal, isWriteConflict, rawKeyRefusal, WRITE_CONFLICT, writeConflict, writeConflictState } from '../utils/prisma-errors';
 import { viewerTokenOf } from '../../publication/public-token';
 import { lessonExclusionConflict, lessonExclusionOf } from '../../calendar/lesson-exclusion';
+import { ProbeUnavailableException } from '../probe-unavailable';
 
 interface NormalizedError {
   status: number;
@@ -414,6 +415,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const kind = normalized.code === WRITE_CONFLICT ? ` ${WRITE_CONFLICT}${state ? ` ${state}` : ''}` : '';
     const context = `${request.method} ${redactShareToken(request.url)} -> ${normalized.status}${kind} [trace=${traceId}]`;
 
+    // A health probe's 503 is a warning that says why, in one line: a deploy that cannot become ready is probed until its timeout.
+    if (exception instanceof ProbeUnavailableException) {
+      this.logger.warn(`${context} ${exception.reason}`);
+      return;
+    }
     // A busy pool is a warning, and its stack says nothing: it is the await that
     // gave up, not the code. While it lasts every request that meets it logs.
     if (normalized.status >= HttpStatus.INTERNAL_SERVER_ERROR && normalized.code !== DATABASE_BUSY) {

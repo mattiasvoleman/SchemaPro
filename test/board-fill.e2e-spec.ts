@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { FILL_ASK_MAX_BRICKS } from '../src/board-fill/ask-engine.service';
 import { FILL_MAX_BRICKS } from '../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../src/calendar/master-lessons.service';
@@ -166,8 +167,9 @@ describe('Lägg det som går (e2e)', () => {
       harness.tx['teachingBlock']!['findMany']!.mockResolvedValue([]);
       harness.tx['masterLesson']!['aggregate']!.mockResolvedValue({ _count: { _all: 0 }, _max: { updatedAt: null } });
       harness.tx['teachingRequirement']!['aggregate']!.mockResolvedValue({ _count: { _all: 1 }, _max: { updatedAt: new Date('2026-10-01T10:00:00Z') } });
-      // The world has no other school's holds (readSwapData reads them through a raw query, whose rows are the holds), and the mode is read by another.
-      harness.tx.$queryRaw.mockResolvedValue([]);
+      // The world has no other school's holds (readSwapData reads them through a raw query, whose rows are the holds), and the mode is read by another. What a Ta in left
+      // the year as (grundschema-state.ts) is asked for after its last write.
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/md5\(/.test((query?.strings ?? []).join('?')) ? [{ state: 'f'.repeat(32) }] : []));
     });
 
     afterEach(() => {
@@ -200,6 +202,7 @@ describe('Lägg det som går (e2e)', () => {
         moved: [],
         // Nobody to tell: a lesson laid new has no published lessons (C1: the families are told once each, after the last write).
         told: 0,
+        after: 'f'.repeat(32),
       });
       // The version is named for what it is, and is taken before the lesson is written.
       expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före påfyllning', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
@@ -255,10 +258,10 @@ describe('Lägg det som går (e2e)', () => {
       expect(response.body.detail).toMatch(new RegExp(String(FILL_MAX_BRICKS + 1)));
     });
 
-    it('answers a question to the engine about more bricks than Ta in takes in with 400, the code, and the two figures flat, before the engine is woken (E7b)', async () => {
-      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_MAX_BRICKS + 1 })]);
+    it('answers a question to the engine about more bricks than a question holds with 400, the code, and the two figures flat, before the engine is woken (E7b)', async () => {
+      harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post({ lessonsPerWeek: FILL_ASK_MAX_BRICKS + 1 })]);
       const response = await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).set(as('FULL')).expect(400);
-      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } });
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } });
     });
 
     it('answers a question to the engine while Generera runs with 409, the code, and the reason flat', async () => {
