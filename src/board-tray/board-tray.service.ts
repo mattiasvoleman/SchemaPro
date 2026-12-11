@@ -25,8 +25,8 @@ import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, kept
  *
  * The count is demandLeftOf's (optimization/post-demand.ts), through the one function the week of förläggningar draws its posts with
  * (boardPostOf), so the figure on the board is the figure Generera sends, with one difference that is the point of a board: what is
- * already on the grundschema answers a lesson, the lessons Generera laid and nobody has locked as well as the ones it keeps. Generera deletes
- * the free ones before it counts; the board shows them standing, and a lesson that stands is not one to lay. A förläggning answers a lesson
+ * already on the grundschema answers a lesson, the lessons Generera laid and nobody has locked as well as the ones it keeps. Generera counts only the ones it keeps: the free
+ * ones it laid are not in its count and are replaced when its answer is written (g473 L-7). The board shows them standing, and a lesson that stands is not one to lay. A förläggning answers a lesson
  * as it does for Generera, and a lesson on the tray (parkeringen) answers none: it occupies nothing.
  *
  * NO PERSON IS NAMED. A brick says whose it is by id, as the post does; the page resolves names from the lists it already reads.
