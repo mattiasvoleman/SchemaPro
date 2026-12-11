@@ -2047,6 +2047,51 @@ describe('ScheduleVersionsService', () => {
       });
     });
 
+    describe('the Ångra of a Ta in (g689 F1): only while the year holds what the Ta in left', () => {
+      const LEFT = 'a'.repeat(32);
+      const sqlOf = (query: unknown) => ((query as { strings?: readonly string[] }).strings ?? []).join('?');
+      /** The year answers `state` when it is asked what it holds. */
+      const holds = (state: string) => {
+        arrangeRestore();
+        const answered = tx.$queryRaw.getMockImplementation()!;
+        tx.$queryRaw.mockImplementation(async (query: unknown) => (/md5\(/.test(sqlOf(query)) ? [{ state }] : answered(query)));
+      };
+
+      it('restores when it is the same, and asks under the year’s lock and the lessons’ own', async () => {
+        holds(LEFT);
+
+        await service.restore(VERSION_ID, testUser(), { expectedState: LEFT });
+
+        expect(tx.scheduleVersion.create).toHaveBeenCalled();
+        const order = tx.$queryRaw.mock.calls.map((call: unknown[]) => sqlOf(call[0]));
+        const looked = order.findIndex((sql: string) => /md5\(/.test(sql));
+        const locked = order.findIndex((sql: string) => sql.includes('FOR UPDATE'));
+        expect(locked).toBeGreaterThanOrEqual(0);
+        expect(looked).toBeGreaterThan(locked);
+      });
+
+      it('refuses with 409 RESTORE_CHANGED_SINCE when a lesson has been written since, and writes nothing', async () => {
+        holds('b'.repeat(32));
+
+        const error = await service.restore(VERSION_ID, testUser(), { expectedState: LEFT }).catch((thrown: unknown) => thrown);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({ code: 'RESTORE_CHANGED_SINCE' });
+        expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it('does not ask what the year holds for a restore from Versioner, which replaces it whatever it is', async () => {
+        holds('b'.repeat(32));
+
+        await service.restore(VERSION_ID, testUser());
+
+        expect(tx.$queryRaw.mock.calls.some((call: unknown[]) => /md5\(/.test(sqlOf(call[0])))).toBe(false);
+        expect(tx.scheduleVersion.create).toHaveBeenCalled();
+      });
+    });
+
     it('404s when the academic year behind the version has vanished', async () => {
       arrangeRestore();
       tx.academicYear.findUnique.mockResolvedValue(null);

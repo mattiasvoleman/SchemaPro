@@ -101,6 +101,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   REQUIREMENT_IN_A_BLOCK: [],
   RESOURCE_QUANTITY_USED: [],
   RESTORE_ALREADY_BACK: [],
+  RESTORE_CHANGED_SINCE: [],
   RESTORE_REFERENCE_GONE: [],
   RESTORE_SLOT_TAKEN: [],
   RESTORE_VERSION_GONE: [],

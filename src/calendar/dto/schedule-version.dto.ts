@@ -27,6 +27,11 @@ export class RestoreScheduleVersionDto {
   @Min(0)
   @Max(10_000_000)
   confirmHandChanged?: number;
+
+  /** What the year's grundschema held when the thing being taken back was done (grundschema-state.ts): another value now is a 409 RESTORE_CHANGED_SINCE and nothing is restored. */
+  @IsOptional()
+  @Matches(/^[0-9a-f]{32}$/, { message: 'expectedState: 32 hexadecimal digits.' })
+  expectedState?: string;
 }
 
 /** Byter namn på en version (E9). Allt annat i en version är en ögonblicksbild och ändras inte. */

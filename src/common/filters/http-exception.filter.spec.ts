@@ -13,6 +13,7 @@ import type { ProblemDetails } from '../interfaces/problem-details.interface';
 import { REFUSED_STATEMENT_MESSAGE } from '../../database/ended-transaction-guard';
 import { DATABASE_BUSY_RETRY_AFTER_SECONDS, READ_TIMED_OUT, READ_TIMED_OUT_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL } from '../../database/pool-wait';
 import { HttpExceptionFilter, redactShareToken } from './http-exception.filter';
+import { ProbeUnavailableException } from '../probe-unavailable';
 
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -76,6 +77,17 @@ describe('HttpExceptionFilter', () => {
       instance: '/api/v1/rooms?include=bookings',
       traceId: expect.stringMatching(UUID_V4),
     });
+  });
+
+  // g690 F5: a deploy that cannot become ready is probed until its timeout, and each 503 was an error with a stack that did not say why.
+  it('writes a health probe\'s 503 as one warning that says why, with no stack, and answers no more than the message', () => {
+    filter.catch(new ProbeUnavailableException('Database is unreachable.', 'the database did not answer: no answer within 3000 ms'), host);
+
+    expect(response.status).toHaveBeenCalledWith(503);
+    expect(body()).toMatchObject({ status: 503, detail: 'Database is unreachable.' });
+    expect(JSON.stringify(body())).not.toContain('did not answer');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn.mock.calls).toEqual([[expect.stringMatching(/-> 503 \[trace=[^\]]+\] the database did not answer: no answer within 3000 ms$/)]]);
   });
 
   it('carries a thrower’s code, so a client can act on the problem without parsing it', () => {
