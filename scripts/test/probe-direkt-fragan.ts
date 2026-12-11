@@ -332,10 +332,19 @@ async function main(): Promise<void> {
         await owner.user.create({
           data: { schoolId: other.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'X', lastName: 'Annan', email: `x-${other.schoolId}@probe.example.com`, studentGroupId: other.groupId },
         });
+        // A pupil and a guardian the school added without an address have no login and are sent no mail: they are not counted (g502 L-6), and a guardian is still counted through a pupil
+        // who has no address, since the notice reaches the guardian through the pupil's lesson.
+        const bare = await pupil('P4', { email: null });
+        const bareGuardian = await guardian('G4', { email: null });
+        const reached = await guardian('G5');
+        for (const [guardianId, studentId] of [[bareGuardian.id, p1.id], [reached.id, bare.id]] as const) {
+          await owner.guardianStudent.create({ data: { schoolId: s.schoolId, guardianId, studentId } });
+        }
         await publish(s, svc);
         const view = await svc.reach.read(s.admin);
-        // Two active pupils; g1 and g2 are linked to an active pupil and are active themselves (g3 is deactivated; p3 is, so g2 counts through p2).
-        assert.deepEqual(view.audience, { pupils: 2, guardians: 2 });
+        // Two active pupils with an address (P4 has none); g1 and g2 are linked to an active pupil and are active themselves (g3 is deactivated; p3 is, so g2 counts through p2),
+        // g4 has no address, and g5 counts through a pupil who has none.
+        assert.deepEqual(view.audience, { pupils: 2, guardians: 3 });
       });
     });
 
