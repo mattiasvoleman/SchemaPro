@@ -56,12 +56,14 @@ import {
   placementIdsOf,
   placementsKeyOf,
   placementsRefusalOf,
+  marginCausesOf,
+  withMarginCauses,
   PIN_REFUSAL_CODES,
   storedPlacementsOf,
   writtenFromPins,
   type PlacedLessonRow,
 } from './placed-lessons';
-import { judgedRowOf, judgePlacements, type PlacementDemand } from '../requirement-placements/placement-judge';
+import { judgedRowOf, judgePlacements, type PlacementDemand, type TooClose } from '../requirement-placements/placement-judge';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { judgeBlocks, partlyLockedRefusal } from './parallel-blocks';
 import {
@@ -234,6 +236,8 @@ import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rost
 
 /** The maps an engine refusal can name something through. */
 export interface AnonMaps {
+  /** The cause of a placed lesson the engine may name in the way: the ramtid's minutes (placed-lessons.ts marginCausesOf). */
+  marginCauses?: Map<string, AiEngineConflictDetail>;
   /**
    * The scheduled läsår's numbering. The payload states every class span in
    * NIOARIG (grade-numbering.ts), so a refusal that echoes one in `grades`
@@ -2153,6 +2157,7 @@ export class OptimizationProxyService {
       otherSchoolHolds: data.otherSchoolHolds,
       nameById: data.nameById,
       ...(data.yearPeriods ? { periods: data.yearPeriods.stretches } : {}),
+      ...(data.marginCauses.size > 0 ? { marginCauses: data.marginCauses } : {}),
     };
 
     // A block whose lessons are partly locked is refused here, by name, for
@@ -2888,7 +2893,7 @@ export class OptimizationProxyService {
       summaryCode: conflicts.summaryCode,
       summaryParams: summaryBearsDays ? withoutDays(summaryParams) : summaryParams,
       ...(summaryBearsDays ? { summarySubjectIds: this.limitSubjects(summaryParams, maps) } : {}),
-      conflicts: conflicts.conflicts.map((detail) => {
+      conflicts: withMarginCauses(conflicts.conflicts, maps.marginCauses).map((detail) => {
         // A post's id goes on to its teacher's: the resource a deltid
         // sentence is about is the person, and so is the travel line's (just
         // below); nothing else in this list is ever a Users id. Never named
@@ -3210,6 +3215,7 @@ export class OptimizationProxyService {
     placements: AnonymousPlacements | undefined;
     /** PLACEMENTS_REFUSED_SUMMARY, in anonymous ids, or null to go on. */
     placementsRefusal: AiEngineConflictAnalysis | null;
+    marginCauses: Map<string, AiEngineConflictDetail>;
     /** The förläggningar as locks, for the write (placed-lessons.ts). */
     placedRows: PlacedLessonRow[];
     /** Förlagda block: the block's förläggningar as this fetch read them (blockPlacementsKeyOf), which the write compares. */
@@ -5072,8 +5078,11 @@ export class OptimizationProxyService {
             requirements: releasedInPeriods,
           };
     let placementsRefusal: AiEngineConflictAnalysis | null = null;
+    // The rows that stand closer than the ramtid's minutes, which the pre-flight refuses none of: the cause of a line the engine may answer with (marginCausesOf).
+    let marginCauses = new Map<string, AiEngineConflictDetail>();
     if (placedRows.length > 0) {
       if (!this.masters) throw new Error('Förlagda poster need MasterLessonsService to be judged.');
+      const tight: TooClose[] = [];
       const verdicts = await judgePlacements(tx, this.masters, {
         academicYearId,
         schoolId,
@@ -5097,6 +5106,11 @@ export class OptimizationProxyService {
         }),
         beside: [],
         demand: judgeDemandOfPost,
+        tooClose: (found) => void tight.push(found),
+      });
+      marginCauses = marginCausesOf(placedRows, tight, {
+        requirement: (realId) => anonId(requirementAnonMap, realId),
+        block: (realId) => anonId(blockAnonMap, realId),
       });
       // A pinned lesson the post had no lesson of its length left for: refused by name, as OVER_DEMAND does (the judge says it before).
       for (const row of unplacedPins) {
@@ -5164,6 +5178,7 @@ export class OptimizationProxyService {
       placementRules,
       placements,
       placementsRefusal,
+      marginCauses,
       placedRows,
       blockPlacementsKey,
       buildingAnonMap,
