@@ -642,7 +642,30 @@ Ett förslag och *Ta in* rymmer 160 brickor (`FILL_MAX_BRICKS`, 80 före E7c). I
 
 **Taket** höjdes från 80 till 160 efter mätning (*Taket sedan E7c* ovan). *Flera på en gång* har sina tak kvar: de satser som mättes i (mg-am) och (mg-ao) ligger nära budgeten.
 
-**Kvar:** **parallella block som ett kort**: planeraren lägger blockets poster i samma tid, och *Ta in* skriver kortet helt och låser blocket, som en kortflytt.
+### Parallella block som ett kort (planen)
+
+I dag står ett blocks lektioner i facket med `cannotPlace: 'BLOCK'` och ingen påfyllning lägger dem. Planen är att påfyllningen lägger blocket som kort: en lektion för varje post i samma tid.
+
+**Hela blocket eller inget av det.** Generera vägrar ett block där några lektioner är låsta eller flyttade för hand medan resten är kvar att lägga (`BLOCK_PARTLY_LOCKED`), och det påfyllningen lägger blir låst. Enheten är därför blockets alla återstående kort: får ett av dem ingen tid tas de andra tillbaka ur förslaget, och blocket sägs som kvar.
+
+**Vilka block.** Första versionen tar ett block bara när
+
+- det varken följer ett annat blocks tider eller följs (`sameTimesAsBlockId`),
+- ingen post delar sina lektioner mellan lärare (som förläggningarna),
+- varje post har en lärare,
+- de lektioner blocket redan har är låsta och står som hela kort, så att varje post saknar samma lektioner.
+
+Övriga står kvar som i dag, med skälet sagt.
+
+**Planeraren** (`fill-plan.ts`) får ett kort som en enhet: en start där varje posts lärare, grupp och elever är fria samtidigt, och en sal för varje post utan att två får samma. Blockets kort har samma längder för alla poster (TB409).
+
+**Domaren** dömer kortets lektioner tillsammans, var och en med de andra som stående, som förläggningarnas blockdom gör.
+
+**Ta in** skriver kortet helt i samma transaktion, varje lektion med sin sal och låst. En post räknas som en skrivning mot taket.
+
+**Dialogen** räknar blockets lektioner bland det som går att lägga för *Hela skolan* och för *En årskurs* när alla blockets grupper hör dit; *En klass* lägger inga block. Ett block delas aldrig mellan två omgångar.
+
+**Delarna**, i den ordningen: planeraren (ren, med prov), facket och förslaget, *Ta in* med databasprov, dialogen och handboken.
 
 ## Tier 3
 
