@@ -84,6 +84,14 @@ function view(over: Partial<FillDialogProps> = {}) {
   );
 }
 
+/** What the Ta in of the n:th round left the year as. */
+const afterOf = (n: number) => String(n).repeat(32);
+/** The Ångra of a round: pressed, and the question about it answered. */
+const takeBack = (name: string) => {
+  pressed(name);
+  pressed("Ja, ångra");
+};
+
 const school = async () => {
   fireEvent.click(await screen.findByRole("radio", { name: /^Hela skolan/ }));
 };
@@ -101,7 +109,7 @@ beforeEach(() => {
     const groupsLaid = new Set(proposal.placed.map((entry) => entry.studentGroupId));
     tray = tray.filter((entry) => !groupsLaid.has(entry.studentGroupId));
     versions += 1;
-    return { academicYearId: "y1", versionId: `v${versions}`, laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
+    return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
   });
   undo.mockReset().mockResolvedValue({ restoredLessons: 0, safetyVersionId: "s" });
   toast.success.mockReset();
@@ -150,14 +158,27 @@ describe("the whole school in rounds", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("asks with the numbers before it takes a round back, and Avbryt leaves it", async () => {
+    view();
+    await school();
+    await fillRound("Föreslå omgång 1 av 2");
+    await screen.findByText("Omgång 1: lade 60 av 60.");
+    pressed("Ångra omgång 1");
+    expect(screen.getByText("Ångra omgång 1? 60 lektioner tas bort.")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ja, ångra" })));
+    pressed("Avbryt");
+    expect(undo).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Ångra omgång 1" })).toBeTruthy();
+  });
+
   it("takes back the last round from the dialog, and steps back to it", async () => {
     view();
     await school();
     await fillRound("Föreslå omgång 1 av 2");
     await screen.findByText("Omgång 1: lade 60 av 60.");
     tray = [...bricksOf("7a", 40), ...bricksOf("8a", 60)];
-    pressed("Ångra omgång 1");
-    await waitFor(() => expect(undo).toHaveBeenCalledWith("v1", undefined));
+    takeBack("Ångra omgång 1");
+    await waitFor(() => expect(undo).toHaveBeenCalledWith("v1", undefined, afterOf(1)));
     await waitFor(() => expect(screen.queryByText("Omgång 1: lade 60 av 60.")).toBeNull());
     expect(screen.getByText("Omgång 1 av 2: årskurs 8, 60 brickor")).toBeTruthy();
   });
@@ -168,13 +189,68 @@ describe("the whole school in rounds", () => {
     await fillRound("Föreslå omgång 1 av 2");
     await screen.findByText("Omgång 1: lade 60 av 60.");
     undo.mockRejectedValueOnce(new ApiError(409, "Schemat skrivs om.", "SCHEDULE_BUSY"));
-    pressed("Ångra omgång 1");
+    takeBack("Ångra omgång 1");
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(screen.getByText("Omgång 1: lade 60 av 60.")).toBeTruthy();
     const action = (toast.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action;
     action.onClick();
     await waitFor(() => expect(screen.queryByText("Omgång 1: lade 60 av 60.")).toBeNull());
     expect(undo).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not take a round back when the schedule has been written since, says so and points to Versioner (g689 F1)", async () => {
+    view();
+    await school();
+    await fillRound("Föreslå omgång 1 av 2");
+    await screen.findByText("Omgång 1: lade 60 av 60.");
+    // A lesson moved by hand after the round: the gateway compares the year with what the Ta in left, and refuses.
+    undo.mockRejectedValueOnce(new ApiError(409, "Schemat har ändrats sedan dess.", "RESTORE_CHANGED_SINCE"));
+    takeBack("Ångra omgång 1");
+    await screen.findByText("Schemat har ändrats sedan omgången togs in, så den kan inte ångras härifrån. Versionen från före finns i Versioner.");
+    expect(screen.queryByRole("button", { name: /^Ångra/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ja, ångra" })).toBeNull();
+    // The round stays booked: its lessons are on the board.
+    expect(screen.getByText("Omgång 1: lade 60 av 60.")).toBeTruthy();
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no Ångra of a round when the gateway did not say what it left", async () => {
+    apply.mockReset().mockImplementation(async (proposal: FillProposal) => ({ academicYearId: "y1", versionId: "v-old", laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) }));
+    view();
+    await school();
+    await fillRound("Föreslå omgång 1 av 2");
+    await screen.findByText("Omgång 1: lade 60 av 60.");
+    expect(screen.queryByRole("button", { name: /^Ångra omgång/ })).toBeNull();
+  });
+
+  it("says an unanswered Ta in of a round is not known to have gone, and never that the round has 0 bricks", async () => {
+    view();
+    await school();
+    // The answer is lost after the write: the round's bricks are gone from the tray when it is read again.
+    apply.mockReset().mockImplementation(async () => {
+      tray = bricksOf("7a", 40);
+      throw new ApiError(504, "Gateway timeout");
+    });
+    await fillRound("Föreslå omgång 1 av 2");
+    await screen.findByText(/inte säkert att omgången togs in/);
+    await screen.findByText("Omgång 1 av 2: inga brickor kvar att lägga.");
+    expect(screen.queryByText(/årskurs \d+, 0 brickor/)).toBeNull();
+    expect(screen.queryByText(/^Omgång 1: lade/)).toBeNull();
+    pressed("Nästa omgång");
+    expect(screen.getByText("Omgång 2 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+  });
+
+  it("says that what the time left over comes after the rounds, not with the next one", async () => {
+    propose.mockReset().mockImplementation(async (request: FillRequest) => {
+      const whole = proposalOf(request);
+      const [first, ...rest] = whole.placed;
+      return { ...whole, placed: [first!], left: rest.slice(0, 2).map((entry) => ({ ...entry, reason: "TIME" as const })) };
+    });
+    view();
+    await school();
+    pressed("Föreslå omgång 1 av 2");
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    expect(screen.getByText("2 hann inte prövas: tiden tog slut. Ta in det som lades; resten kommer med i det som blev över, efter omgångarna.")).toBeTruthy();
   });
 
   it("skips a round with nothing written, and asks what is left over when the rounds are done", async () => {
@@ -195,7 +271,8 @@ describe("the whole school in rounds", () => {
     await screen.findByRole("button", { name: "Ta in i schemat" });
     pressed("Ta in i schemat");
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(2));
-    expect(apply.mock.calls[1]![1]).toBe("Före påfyllning: hela skolan");
+    // The second round of year 8, so that the two versions can be told apart in the list.
+    expect(apply.mock.calls[1]![1]).toBe("Före påfyllning: årskurs 8, omgång 2");
     expect(await screen.findByText("Det som blev över: lade 60 av 60.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
@@ -210,7 +287,7 @@ describe("the whole school in rounds", () => {
     expect(screen.getByRole("status").textContent).toContain("90 brickor går i 2 omgångar");
     await fillRound("Föreslå omgång 1 av 2");
     expect(asked(0).bricks).toHaveLength(80);
-    await waitFor(() => expect(apply.mock.calls[0]![1]).toBe("Före påfyllning: årskurs 7"));
+    await waitFor(() => expect(apply.mock.calls[0]![1]).toBe("Före påfyllning: årskurs 7, omgång 1"));
   });
 
   it("is one proposal, closing after Ta in as before, when the school fits in one", async () => {

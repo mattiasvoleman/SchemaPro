@@ -39,7 +39,10 @@
  *          other subjects are laid as before (g528 L-4);
  *   (fp-s) "får flytta" (E7a PR 2): a brick whose only free hour is held by one lesson of its class is left as it is without the choice, and with it is laid by moving that
  *          lesson to a free place; the proposal writes nothing; Ta in writes the lesson moved (locked) and the brick under one version; a locked lesson is never moved; and
- *          a Ta in that names a lesson the generation keeps is refused as stale and writes nothing.
+ *          a Ta in that names a lesson the generation keeps is refused as stale and writes nothing;
+ *   (fp-x) the Ångra of a round (g689 F1): the restore of a Ta in's version, sent with what the Ta in answered as `after`, goes only while the year holds that. Two
+ *          rounds are taken back in turn, the last first; the first of them is refused (RESTORE_CHANGED_SINCE) while the second stands, and after a lesson has been
+ *          changed, given a named pupil or removed since; a stamp alone is no change.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -59,6 +62,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { judgeLessons } from '../../src/calendar/lesson-judge';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
+import { grundschemaState } from '../../src/calendar/grundschema-state';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
@@ -67,7 +71,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 
@@ -1051,6 +1055,62 @@ async function main(): Promise<void> {
       assert.deepEqual(applied_.moved, [blocker.id]);
       const [now_] = await q<{ day: number; start: string; isLocked: boolean }>(`SELECT "dayOfWeek" AS day, "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
       assert.deepEqual([now_!.day, now_!.start.slice(0, 5), now_!.isLocked], [proposal_.moved[0]!.to.dayOfWeek, clock_(proposal_.moved[0]!.to.startMinutes), true], 'the lesson of the half stands where the proposal put it, locked');
+    });
+
+    await check('(fp-x) the Ångra of a round restores only while the year holds what its Ta in left, and two rounds are taken back the last first (g689 F1)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[17]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const classes_ = [seeded_.classes[0]!.id, seeded_.classes[1]!.id];
+      await takeOutOf(year_, [classes_[0]!], 4);
+      await takeOutOf(year_, [classes_[1]!], 4);
+      const state = () => api.withRls(admin_, (tx) => grundschemaState(tx, year_));
+      const stands = async () => (await q(`SELECT id, "dayOfWeek", "startTime"::text, "roomId", "isLocked", "isParked", "exemptFrom" FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [year_]));
+      const round = async (classId: string) => {
+        const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: classId }, admin_);
+        assert.ok(proposal.placed.length > 0, 'the round lays something');
+        return fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      };
+      const refusedUndo = async (versionId: string, expectedState: string, what: string) => {
+        const before = [await stands(), Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n)];
+        const refused = await refusal(versions.restore(versionId, admin_, { expectedState }));
+        assert.deepEqual([refused.status, refused.code], [409, 'RESTORE_CHANGED_SINCE'], what);
+        assert.deepEqual([await stands(), Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n)], before, `${what}: nothing is written, no version saved`);
+      };
+
+      const beforeFirst = await stands();
+      const first = await round(classes_[0]!);
+      const afterFirst = await stands();
+      const started = Date.now();
+      assert.equal(await state(), first.after, 'what Ta in answered is what the year holds');
+      console.log(`        (fp-x) what the year holds is read in ${Date.now() - started} ms over ${afterFirst.length} lessons; ${uptime()}`);
+      const second = await round(classes_[1]!);
+      assert.notEqual(second.after, first.after);
+      await refusedUndo(first.versionId, first.after, 'the first round while the second stands');
+      // The last first: what its restore leaves is what the first Ta in left, so the first can be taken back too.
+      await versions.restore(second.versionId, admin_, { expectedState: second.after });
+      assert.deepEqual(await stands(), afterFirst, 'the second round is gone and the first stands as it did');
+      assert.equal(await state(), first.after, 'a restore of the version before the second round leaves what the first Ta in left');
+      await versions.restore(first.versionId, admin_, { expectedState: first.after });
+      assert.deepEqual(await stands(), beforeFirst);
+
+      const third = await round(classes_[0]!);
+      const [some] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY id LIMIT 1`, [year_, classes_[1]!]);
+      // A stamp alone is no change: nothing would be lost.
+      await owner.query(`UPDATE "MasterLessons" SET "updatedAt" = now() + interval '1 second' WHERE id = $1`, [some!.id]);
+      assert.equal(await state(), third.after);
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = NOT "isLocked" WHERE id = $1`, [some!.id]);
+      await refusedUndo(third.versionId, third.after, 'a lesson changed by hand since');
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = NOT "isLocked" WHERE id = $1`, [some!.id]);
+      const [pupil] = await q<{ id: string }>(`SELECT id FROM "Users" WHERE "schoolId" = $1 AND role = 'STUDENT' ORDER BY id LIMIT 1`, [seeded_.school]);
+      await owner.query(`INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId") VALUES ($1, $2, $3)`, [seeded_.school, some!.id, pupil!.id]);
+      await refusedUndo(third.versionId, third.after, 'a pupil named on a lesson since');
+      await owner.query(`DELETE FROM "MasterLessonStudents" WHERE "masterLessonId" = $1 AND "studentId" = $2`, [some!.id, pupil!.id]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [some!.id]);
+      await refusedUndo(third.versionId, third.after, 'a lesson removed since');
+      // From Versioner the version is still restored, whatever the year holds: it is the school's own choice there, behind its own question.
+      await versions.restore(third.versionId, admin_, {});
+      assert.deepEqual(await stands(), beforeFirst);
     });
 
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {

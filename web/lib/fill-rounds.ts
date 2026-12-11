@@ -45,8 +45,11 @@ export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap:
   return rounds;
 }
 
-/** The bricks a round asks now: those of its classes that can be laid, as many as the round was planned for and never more than a proposal holds. */
-export function bricksOfRound(round: FillRound, bricks: readonly TrayBrick[], cap: number): TrayBrick[] {
+/**
+ * The bricks a round asks now: those of its classes that can be laid, never more than a proposal holds. A class over the cap has rounds of its own, and each goes on
+ * past the `passed` first of what is left of it, which earlier rounds asked and could not lay.
+ */
+export function bricksOfRound(round: FillRound, bricks: readonly TrayBrick[], cap: number, passed = 0): TrayBrick[] {
   const groups = new Set(round.groupIds);
-  return bricks.filter((brick) => groups.has(brick.studentGroupId)).slice(0, cap);
+  return bricks.filter((brick) => groups.has(brick.studentGroupId)).slice(passed, passed + cap);
 }

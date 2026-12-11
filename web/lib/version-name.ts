@@ -36,7 +36,7 @@ export function versionLabel(name: string, ofRestored: (restored: string) => str
 }
 
 /** What a Ta in of Lägg det som går was asked for, as the version saved before it names it. */
-export type FillWhat = { kind: "CLASS"; name: string } | { kind: "GRADE"; grade: number } | { kind: "SCHOOL" } | { kind: "PLAIN" };
+export type FillWhat = { kind: "CLASS"; name: string } | { kind: "GRADE"; grade: number; round?: number } | { kind: "SCHOOL" } | { kind: "PLAIN" };
 
 /** The name of the version saved before a Ta in: Swedish, like every name the system gives. null when there is nothing a reader can see to name it by. */
 export function fillVersionName(what: Exclude<FillWhat, { kind: "PLAIN" }>): string | null {
@@ -44,7 +44,8 @@ export function fillVersionName(what: Exclude<FillWhat, { kind: "PLAIN" }>): str
     case "CLASS":
       return hasVisibleName(what.name) ? `Före påfyllning: ${what.name}` : null;
     case "GRADE":
-      return `Före påfyllning: årskurs ${what.grade}`;
+      // A year in more rounds than one: the round tells two of them apart in the list.
+      return `Före påfyllning: årskurs ${what.grade}${what.round === undefined ? "" : `, omgång ${what.round}`}`;
     case "SCHOOL":
       return "Före påfyllning: hela skolan";
   }
@@ -60,6 +61,7 @@ export function fillWhatOf(name: string): FillWhat | null {
   const asked = match[1];
   if (asked === undefined || asked === "") return { kind: "PLAIN" };
   if (asked === "hela skolan" || asked === "the whole school") return { kind: "SCHOOL" };
-  const grade = /^(?:årskurs|year) (\d+)$/.exec(asked);
-  return grade ? { kind: "GRADE", grade: Number(grade[1]) } : { kind: "CLASS", name: asked };
+  const grade = /^(?:årskurs|year) (\d+)(?:, omgång (\d+))?$/.exec(asked);
+  if (!grade) return { kind: "CLASS", name: asked };
+  return { kind: "GRADE", grade: Number(grade[1]), ...(grade[2] === undefined ? {} : { round: Number(grade[2]) }) };
 }
