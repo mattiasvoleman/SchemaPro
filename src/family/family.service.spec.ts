@@ -327,7 +327,7 @@ describe('FamilyService', () => {
 
       await expect(
         service.createAbsenceReport(reportDto() as any, guardianUser()),
-      ).rejects.toThrow('Not a guardian of this student.');
+      ).rejects.toMatchObject({ message: 'Not a guardian of this student.', response: { code: 'FAMILY_NOT_GUARDIAN' } });
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
@@ -354,7 +354,7 @@ describe('FamilyService', () => {
 
       await expect(
         service.createAbsenceReport(reportDto() as any, user),
-      ).rejects.toThrow('Students may only report for themselves.');
+      ).rejects.toMatchObject({ message: 'Students may only report for themselves.', response: { code: 'FAMILY_STUDENT_ONLY_SELF' } });
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
@@ -382,7 +382,7 @@ describe('FamilyService', () => {
           reportDto() as any,
           testUser({ role: Role.TEACHER }),
         ),
-      ).rejects.toThrow('This role cannot report absences.');
+      ).rejects.toMatchObject({ message: 'This role cannot report absences.', response: { code: 'FAMILY_ROLE_CANNOT_REPORT' } });
     });
 
     it('404s when the student row does not exist', async () => {

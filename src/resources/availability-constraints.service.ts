@@ -190,7 +190,7 @@ export class AvailabilityConstraintsService {
     };
     if (!expectations[dto.resourceType]) {
       throw new BadRequestException(
-        { message: `A ${dto.resourceType} constraint must reference the matching resource id.`, code: REQUEST_NOT_VALID, params: { reason: 'A_CONSTRAINT_MUST_REFERENCE_THE' } },
+        `A ${dto.resourceType} constraint must reference the matching resource id.`,
       );
     }
   }

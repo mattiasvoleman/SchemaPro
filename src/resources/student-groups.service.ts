@@ -37,7 +37,7 @@ import type {
   SplitClassDto,
   UpdateStudentGroupDto,
 } from './dto/student-group.dto';
-import { REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
+import { STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
 import { HALF_NAMES_NOT_TWO } from '../common/kept-sentences';
 
 /** The problem codes of "Dela klassen" and of placing pupils in halves. */
@@ -793,7 +793,7 @@ export class StudentGroupsService {
           const invalid = unique.filter((id) => !valid.has(id));
           if (invalid.length > 0) {
             throw new BadRequestException(
-              { message: `Not active students in this school: ${invalid.join(', ')}`, code: REQUEST_NOT_VALID, params: { reason: 'NOT_ACTIVE_STUDENTS_IN_THIS' } },
+              `Not active students in this school: ${invalid.join(', ')}`,
             );
           }
         }

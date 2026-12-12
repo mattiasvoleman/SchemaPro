@@ -14,6 +14,21 @@ const SRC = join(__dirname, '..');
 const CODES: Record<string, string> = Object.fromEntries(Object.entries(kept) as Array<[string, string]>);
 const WEB_REGISTRY = readFileSync(join(SRC, '..', 'web', 'lib', 'problem-codes.ts'), 'utf8');
 
+/**
+ * How many sites throw each code, as of K2b (granskning av #726): a site that loses its `code` is a refusal the web and a test can no longer hold by its name, and "at least once" does not see it for a code with
+ * four sites (TEACHER_TWICE_ON_POST). A site added later may raise a number here.
+ */
+const AT_LEAST: Readonly<Record<string, number>> = {
+  ADMIN_PROFILE_ADMIN_ONLY: 1, BLOCK_HAS_NO_POSTS: 1, BLOCK_NAMES_NOT_TWO: 1, CHANGES_EMPTY: 1, CONSECUTIVE_RULE_HALF: 1, COVERAGE_LAYER_NO_GROUP_VIEW: 1,
+  DUTY_SLOTS_OR_BLOCKED_SLOT: 1, EMPLOYMENT_HISTORY_OWN_ONLY: 1, EXTERNAL_BOOKING_CONTACT_MISSING: 2, EXTERNAL_BOOKING_RULE_NO_DAYS: 1, FAMILY_WEEK_INVALID: 1,
+  HALF_NAMES_NOT_TWO: 1, HALF_SUBJECTS_COUNT: 1, HALVES_EXISTING_OR_NEW: 1, HR_READ_ADMIN_ROLES: 1, HR_READ_ROLES: 1, IMPORT_ROW_NUMBERS_MISMATCH: 1,
+  LOCAL_TIMPLAN_GRADE_SPAN_HALF: 1, LUNCH_RULE_HALF: 1, LUNCH_WINDOW_ORDER: 1, ROOM_GRADES_ORDER: 1, ROOM_PREFERENCE_GRADES_HALF: 1, ROOM_PREFERENCE_GRADES_ORDER: 1,
+  ROOM_PREFERENCE_TARGET_AMBIGUOUS: 1, SCOPE_ASSESSMENT_EMPTY: 1, SCOPE_DAY_WITHOUT_INITIATIVE: 1, SCOPE_INITIATIVE_WITHOUT_DAY: 1, SCOPE_NOT_IN_FORCE_YEAR: 1,
+  SCOPE_NUMBERING_UNCOVERED: 1, SHARES_LENGTH_INVALID: 1, SHARE_MINUTES_NO_SUCH_SHARE: 1, STAGE_STUDENT_MISSING: 1, STUDENTS_ONLY_IN_GROUPS: 1,
+  SUPERVISION_AREA_NAME_MISSING: 1, SUPERVISION_GRADES_HALF: 1, TEACHER_TWICE_ON_POST: 4, TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR: 1, TIOARIG_YEAR_TOO_EARLY: 1,
+  WORK_RULES_TEACHERS_ONLY: 1,
+};
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -66,6 +81,13 @@ describe('the kept sentences (src/common/kept-sentences.ts)', () => {
     const thrown = new Set(SITES.map((site) => site.code));
     expect(Object.keys(CODES).filter((name) => !thrown.has(name))).toEqual([]);
     expect(SITES.length).toBeGreaterThanOrEqual(31);
+  });
+
+  it('keeps every site of every code', () => {
+    const counted: Record<string, number> = {};
+    for (const site of SITES) counted[site.code] = (counted[site.code] ?? 0) + 1;
+    expect(Object.keys(AT_LEAST).sort()).toEqual(Object.keys(CODES).sort());
+    expect(Object.entries(AT_LEAST).filter(([name, least]) => (counted[name] ?? 0) < least)).toEqual([]);
   });
 
   it('gives the web no sentence for any of them, so that the sentence the gateway wrote is the one shown', () => {

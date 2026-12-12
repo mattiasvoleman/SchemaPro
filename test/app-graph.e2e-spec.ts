@@ -92,7 +92,7 @@ describe('The test harness is AppModule (e2e)', () => {
 
   it('applies the global guards in AppModule\'s order, Huvudman\'s between authentication and roles', () => {
     const app = appGuards;
-    expect(app).toEqual(['JwtAuthGuard', 'HuvudmanGuard', 'RolesGuard', 'ThrottlerGuard']);
+    expect(app).toEqual(['JwtAuthGuard', 'HuvudmanGuard', 'RolesGuard', 'AddressThrottlerGuard']);
     expect(guardsOf(GLOBAL_PROVIDERS)).toEqual(['HeaderAuthGuard', ...app.slice(1, -1)]);
   });
 

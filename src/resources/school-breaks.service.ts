@@ -218,7 +218,7 @@ export class SchoolBreaksService {
             // Which row, because a list of sixty with one outside the year is
             // otherwise a refusal to find by eye.
             if (error instanceof BadRequestException) {
-              throw new BadRequestException({ message: `breaks[${index}]: ${error.message}`, code: REQUEST_NOT_VALID, params: { reason: 'BREAKS' } });
+              throw new BadRequestException(`breaks[${index}]: ${error.message}`);
             }
             throw error;
           }

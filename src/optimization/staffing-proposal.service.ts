@@ -603,18 +603,18 @@ export class StaffingProposalService {
     const seen = new Set<string>();
     for (const change of dto.changes) {
       if (seen.has(change.requirementId)) {
-        throw new BadRequestException({ message: `Requirement ${change.requirementId} is changed more than once.`, code: REQUEST_NOT_VALID, params: { reason: 'REQUIREMENT_IS_CHANGED_MORE_THAN' } });
+        throw new BadRequestException(`Requirement ${change.requirementId} is changed more than once.`);
       }
       seen.add(change.requirementId);
       // A proposal never leaves a staffed row with nobody; only reversing one
       // puts back the "nobody" an open row had.
       if (change.toTeacherId === null && dto.undo !== true) {
         throw new BadRequestException(
-          { message: `Requirement ${change.requirementId}: toTeacherId may be null only when undoing an apply.`, code: REQUEST_NOT_VALID, params: { reason: 'REQUIREMENT_TOTEACHERID_MAY_BE_NULL' } },
+          `Requirement ${change.requirementId}: toTeacherId may be null only when undoing an apply.`,
         );
       }
       if (change.toTeacherId === change.fromTeacherId) {
-        throw new BadRequestException({ message: `Requirement ${change.requirementId} is changed to the teacher it has.`, code: REQUEST_NOT_VALID, params: { reason: 'REQUIREMENT_IS_CHANGED_TO_THE' } });
+        throw new BadRequestException(`Requirement ${change.requirementId} is changed to the teacher it has.`);
       }
     }
 
@@ -654,7 +654,7 @@ export class StaffingProposalService {
         row.teacherId !== null && staff.has(row.teacherId) && !state.released.has(row.id);
       for (const change of dto.changes) {
         const row = rows.get(change.requirementId);
-        if (!row) throw new BadRequestException({ message: `Requirement ${change.requirementId} is not in this academic year.`, code: REQUEST_NOT_VALID, params: { reason: 'REQUIREMENT_IS_NOT_IN_THIS' } });
+        if (!row) throw new BadRequestException(`Requirement ${change.requirementId} is not in this academic year.`);
         if (change.toTeacherId !== null && !candidates.has(change.toTeacherId)) {
           // An undo may put back a lead who has left since, or one who no
           // longer teaches (an administrator whose mark was taken off): that
@@ -670,7 +670,7 @@ export class StaffingProposalService {
             // (review of #340, LÅG-3; it was a 400 with an English sentence and a uuid that the dialog showed as it stood).
             throw stale();
           } else {
-            throw new BadRequestException({ message: `Teacher ${change.toTeacherId} is not active staff of this school.`, code: REQUEST_NOT_VALID, params: { reason: 'TEACHER_IS_NOT_ACTIVE_STAFF' } });
+            throw new BadRequestException(`Teacher ${change.toTeacherId} is not active staff of this school.`);
           }
         }
         if (change.toTeacherId !== null && change.toTeacherId === row.coTeacherId) {

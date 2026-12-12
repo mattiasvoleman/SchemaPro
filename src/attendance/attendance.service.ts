@@ -581,7 +581,7 @@ export class AttendanceService {
       throw new BadRequestException({ message: 'to must not be before from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_NOT_BE_BEFORE' } });
     }
     if ((to.getTime() - from.getTime()) / 86_400_000 > GROUP_ATTENDANCE_MAX_DAYS) {
-      throw new BadRequestException({ message: `A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`, code: REQUEST_NOT_VALID, params: { reason: 'A_REPORT_READS_AT_MOST' } });
+      throw new BadRequestException(`A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`);
     }
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.attendanceRecord.findMany({

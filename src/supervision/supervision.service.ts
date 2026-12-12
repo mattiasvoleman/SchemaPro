@@ -29,7 +29,6 @@ import { readPassCalendar } from '../cover/supervision-cover-reads';
 import { schoolTimezone } from '../cover/cover-context';
 import { lockTeachers } from '../cover/cover-decisions';
 import { passDates, passRunsOn, passSpan } from './pass-days';
-import { REQUEST_NOT_VALID } from '../common/problems';
 import { SUPERVISION_AREA_NAME_MISSING, SUPERVISION_GRADES_HALF } from '../common/kept-sentences';
 
 /**
@@ -271,7 +270,7 @@ function assertWindow(startTime: string, endTime: string): void {
     if (!/^([01]\d|2[0-3]):[0-5]\d(:\d{2})?$/.test(value)) {
       throw new BadRequestException(`${field}: anges som ett klockslag mellan 00:00 och 23:59.`);
     }
-    if (carriesSeconds(value)) throw new BadRequestException({ message: `${field}: anges i hela minuter.`, code: REQUEST_NOT_VALID, params: { reason: 'ANGES_I_HELA_MINUTER' } });
+    if (carriesSeconds(value)) throw new BadRequestException(`${field}: anges i hela minuter.`);
   }
   if (minutesOf(endTime) <= minutesOf(startTime)) {
     throw new BadRequestException(

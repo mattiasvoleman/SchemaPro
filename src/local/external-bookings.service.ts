@@ -32,8 +32,8 @@ import type {
 } from './local-types';
 import { isQuantityExhausted } from './resource-bookings.service';
 import { minutesOfClock, wholeSchoolHolidays } from './school-time';
-import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
-import { EXTERNAL_BOOKING_CONTACT_MISSING } from '../common/kept-sentences';
+import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { EXTERNAL_BOOKING_CONTACT_MISSING, EXTERNAL_BOOKING_RULE_NO_DAYS } from '../common/kept-sentences';
 
 /** The title of every day of a series, in the room's calendar: the hirer is not named there. */
 export const EXTERNAL_DAY_TITLE = 'Extern bokning';
@@ -171,7 +171,7 @@ export class ExternalBookingsService {
       throw new BadRequestException(`Det finns bara ${target.quantity} av resursen.`);
     }
     const days = expandRule(rule, timeZone);
-    if (days.length === 0) throw new BadRequestException({ message: 'Regeln ger inga dagar.', code: REQUEST_NOT_VALID, params: { reason: 'REGELN_GER_INGA_DAGAR' } });
+    if (days.length === 0) throw new BadRequestException({ message: 'Regeln ger inga dagar.', code: EXTERNAL_BOOKING_RULE_NO_DAYS });
 
     const schoolFacts: SchoolFacts = {
       frames: statics.frames,
@@ -531,7 +531,7 @@ export class ExternalBookingsService {
           select: { id: true, startsAt: true, endsAt: true, status: true },
         });
         if (!entry) throw new NotFoundException({ message: 'Day not found.', code: EXTERNAL_BOOKING_DAY_NOT_FOUND });
-        if (entry.status === 'CANCELLED') throw new BadRequestException({ message: 'Dagen är redan avbokad.', code: EXTERNAL_BOOKING_ALREADY_CANCELLED });
+        if (entry.status === 'CANCELLED') throw new BadRequestException({ message: 'Dagen är redan avbokad.', code: EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED });
         await (model as typeof tx.roomBooking).update({ where: { id: dayId }, data: { status: 'CANCELLED' } });
         return {
           id: entry.id,

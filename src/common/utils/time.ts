@@ -1,11 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
-import { REQUEST_NOT_VALID } from '../problems';
 
 /** Parses "HH:MM" or "HH:MM:SS" into a Date suitable for Prisma `@db.Time`. */
 export function parseTimeString(time: string): Date {
   const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(time);
   if (!match) {
-    throw new BadRequestException({ message: `Invalid time: ${time}. Expected HH:MM.`, code: REQUEST_NOT_VALID, params: { reason: 'INVALID_TIME_EXPECTED_HH_MM' } });
+    throw new BadRequestException(`Invalid time: ${time}. Expected HH:MM.`);
   }
   const date = new Date(0);
   date.setUTCHours(Number(match[1]), Number(match[2]), Number(match[3] ?? 0), 0);
@@ -15,11 +14,11 @@ export function parseTimeString(time: string): Date {
 /** Parses "YYYY-MM-DD" into a Date suitable for Prisma `@db.Date`. */
 export function parseDateString(date: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    throw new BadRequestException({ message: `Invalid date: ${date}. Expected YYYY-MM-DD.`, code: REQUEST_NOT_VALID, params: { reason: 'INVALID_DATE_EXPECTED_YYYY_MM' } });
+    throw new BadRequestException(`Invalid date: ${date}. Expected YYYY-MM-DD.`);
   }
   const parsed = new Date(`${date}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) {
-    throw new BadRequestException({ message: `Invalid date: ${date}.`, code: REQUEST_NOT_VALID, params: { reason: 'INVALID_DATE' } });
+    throw new BadRequestException(`Invalid date: ${date}.`);
   }
   return parsed;
 }

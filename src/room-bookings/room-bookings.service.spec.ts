@@ -291,9 +291,10 @@ describe('RoomBookingsService', () => {
 
       // The row is written before the room is asked about — that is what makes
       // the answer hold — and the throw is what takes it back out again.
-      await expect(service.create(dto() as any, testUser())).rejects.toThrow(
-        new ConflictException('A scheduled lesson already uses that room then.'),
-      );
+      await expect(service.create(dto() as any, testUser())).rejects.toMatchObject({
+        message: 'A scheduled lesson already uses that room then.',
+        response: { code: 'ROOM_USED_BY_LESSON' },
+      });
     });
 
     it('asks about the room only after the booking is written', async () => {
@@ -317,9 +318,10 @@ describe('RoomBookingsService', () => {
       arrangeFreeRoom();
       tx.roomBooking.create.mockRejectedValue(roomHeldOnce());
 
-      await expect(service.create(dto() as any, testUser())).rejects.toThrow(
-        'That room is already booked for this time.',
-      );
+      await expect(service.create(dto() as any, testUser())).rejects.toMatchObject({
+        message: 'That room is already booked for this time.',
+        response: { code: 'ROOM_BOOKED_AT_TIME' },
+      });
     });
 
     it('passes any other database failure through untranslated', async () => {
