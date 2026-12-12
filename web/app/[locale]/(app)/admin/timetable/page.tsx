@@ -70,13 +70,7 @@ import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { boardBehind } from "@/components/schedule/board-behind";
 import { fillBehind } from "@/components/schedule/fill-behind";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ViewControlsNative, ViewControlsSkeleton, type ViewControlsProps } from "@/components/schedule/view-controls-plain";
 import {
   RoomOptimizationDialog,
   VersionsDialog,
@@ -91,6 +85,7 @@ import {
   resetLessonTimePanel,
   SelectionBar,
   resetSelectionBar,
+  ViewControls,
 } from "./timetable-lazy";
 import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type LessonSnapshot, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
@@ -442,6 +437,22 @@ export default function TimetablePage() {
   const proposalShown = useProposalShown();
   const wanted: ViewKind = chosenView ?? defaultView(counted?.key === weekKey ? counted.lanes : widestLanes, screen);
   const shownView: ViewKind = proposalShown && (wanted === "overview" || wanted === "list") ? "board" : wanted;
+  // The toolbar's three pickers (view-controls.tsx, fetched apart from the page): what they show and what a choice does. What is on screen changes, so the selection goes (pickFilter).
+  const viewControls: ViewControlsProps = {
+    view: shownView,
+    onView: (value) => {
+      setChosenView(value);
+      setSelectedIds(new Set());
+    },
+    showPer: !(shownView === "board" || shownView === "list"),
+    per,
+    onPer: (value) => {
+      setPer(value);
+      setSelectedIds(new Set());
+    },
+    colour,
+    onColour: setColour,
+  };
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
@@ -1415,52 +1426,13 @@ export default function TimetablePage() {
         {/* Named like the pickers beside it, inside rather than above: a
             visible label over one control of six would push the grid down
             for every school, every day. */}
-        <Select
-          value={shownView}
-          onValueChange={(value) => {
-            // What is on screen changes, so the selection goes (pickFilter).
-            setChosenView(value as ViewKind);
-            setSelectedIds(new Set());
-          }}
-        >
-          <SelectTrigger className="w-40" aria-label={t("viewLabel")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="board">{t("viewCombined")}</SelectItem>
-            <SelectItem value="resources">{t("viewResources")}</SelectItem>
-            <SelectItem value="overview">{t("viewOverview")}</SelectItem>
-            <SelectItem value="list">{t("viewList")}</SelectItem>
-          </SelectContent>
-        </Select>
-        {shownView === "board" || shownView === "list" ? null : (
-          <Select
-            value={per}
-            onValueChange={(value) => {
-              setPer(value as OverviewPer);
-              setSelectedIds(new Set());
-            }}
-          >
-            <SelectTrigger className="w-32" aria-label={t("viewPerLabel")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="group">{t("viewByGroup")}</SelectItem>
-              <SelectItem value="teacher">{t("viewByTeacher")}</SelectItem>
-              <SelectItem value="room">{t("viewByRoom")}</SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-        <Select value={colour} onValueChange={(value) => setColour(value as AddressColour)}>
-          <SelectTrigger className="w-36" aria-label={t("colourLabel")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="subject">{t("colourSubject")}</SelectItem>
-            <SelectItem value="teacher">{t("colourTeacher")}</SelectItem>
-            <SelectItem value="room">{t("colourRoom")}</SelectItem>
-          </SelectContent>
-        </Select>
+        {/* The view, what an overview is per, and the colouring (B1): Radix Select is fetched at the first render and not carried in the page's first load, and the
+            places they will stand in are drawn until it has arrived, and native selects if it never does. */}
+        <DialogLoadBoundary onError={() => undefined} fallback={<ViewControlsNative {...viewControls} />}>
+          <Suspense fallback={<ViewControlsSkeleton showPer={viewControls.showPer} />}>
+            <ViewControls {...viewControls} />
+          </Suspense>
+        </DialogLoadBoundary>
         {canPlaceLunch ? (
           <Button
             size="sm"
