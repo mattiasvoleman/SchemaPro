@@ -314,7 +314,7 @@ describe("LANGUAGE_BLOCK_HAS_OTHER_LESSONS, which two things can cause (g452 L-5
     const error = apiError(409, "Blockets poster har andra lektioner.", "LANGUAGE_BLOCK_HAS_OTHER_LESSONS");
     const said = apiErrorText(error, swedish);
     expect(said).toMatch(/Har de andra lektioner: ändra blockets lektioner med Ändra lektioner/);
-    expect(said).toMatch(/Har de andra veckor: byt namn på blocket, så skapas ett nytt\. Det går också när lektionerna skiljer\./);
+    expect(said).toMatch(/Har de andra veckor: byt namn på blocket, så skapas ett nytt\. Det går också när lektionerna skiljer sig åt\./);
     const saidEnglish = apiErrorText(error, english);
     expect(saidEnglish).toMatch(/If the lessons differ: change the block's lessons/);
     expect(saidEnglish).toMatch(/If the weeks differ: rename the block, so a new one is created\. That also works when the lessons differ\./);

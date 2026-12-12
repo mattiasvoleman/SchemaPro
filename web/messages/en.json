@@ -2295,7 +2295,7 @@
       "intro": {
         "SOLVED": "The engine has solved the week with exactly this change: in the analysis it laid a timetable that keeps every rule, with the change made. The timetable is not saved.",
         "SOLVED_TOGETHER": "The engine has solved the week with exactly {total, plural, one {this change, which covers several posts,} other {these # changes}} together: in the analysis it laid a timetable that keeps every rule, with the changes made. The timetable is not saved. None of them is shown to be enough on its own.",
-        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. The timetable is not saved. They may help, but no more than that is shown."
+        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. They may help, but no more than that is shown. The timetable is not saved."
       },
       "proof": {
         "SOLVED": "Solves the week (checked)",
@@ -7518,9 +7518,9 @@
   },
   "directReach": {
     "title": "The change reaches families straight away",
-    "published": "The school publishes in Direkt mode, and a publication holds {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
+    "published": "The school publishes in Direkt mode, and a publication covers {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
     "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
-    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. A lesson you remove from the timetable gives no notice. Teachers see the change in their calendar.",
+    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. When you remove a whole lesson from the timetable, no notice is sent. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
     "draftOffer": "If you want to work on the timetable without anything reaching families until you publish, switch to draft. Your changes are then kept as a draft until you publish them.",
     "onlyOnce": "The question is asked once. It is asked again if the school switches mode.",

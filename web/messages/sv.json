@@ -79,7 +79,7 @@
       "IMPORT_FILE_TOO_LARGE": "Filen är för stor.",
       "IMPORT_HAS_REFUSALS": "Importen har rader som inte går att placera och skrev ingenting.",
       "IMPORT_UNTIS_NO_GPU001": "GPU001.TXT saknas bland de uppladdade filerna.",
-      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "Blockets poster har andra lektioner eller veckor än språkvalets nya poster, och posterna i ett block måste ha samma lektioner och veckor. Har de andra lektioner: ändra blockets lektioner med Ändra lektioner under Block på Timplansposter, eller välj en lektionslängd som ger blockets lektioner. Har de andra veckor: byt namn på blocket, så skapas ett nytt. Det går också när lektionerna skiljer.",
+      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "Blockets poster har andra lektioner eller veckor än språkvalets nya poster, och posterna i ett block måste ha samma lektioner och veckor. Har de andra lektioner: ändra blockets lektioner med Ändra lektioner under Block på Timplansposter, eller välj en lektionslängd som ger blockets lektioner. Har de andra veckor: byt namn på blocket, så skapas ett nytt. Det går också när lektionerna skiljer sig åt.",
       "LANGUAGE_BLOCK_IN_OTHER_GRADE": "Läsåret har redan ett block med det namnet, och det håller poster i en annan årskurs. Språkvalet läggs inte i det. Byt namn på det blocket under Block på Timplansposter, och skapa sedan timplansposterna igen.",
       "LAST_DECIDER": "Skolan behöver minst en aktiv rektor eller fullständig administratör. Ge någon annan den rollen först.",
       "LESSON_CHANGED": "Lektionen har ändrats av någon annan sedan sidan läste den, och din ändring gjordes inte. Läs om schemat och gör ändringen igen om den fortfarande gäller.",
@@ -2295,7 +2295,7 @@
       "intro": {
         "SOLVED": "Motorn har löst veckan med just den här ändringen: i analysen lade den ett schema som håller alla regler, med ändringen gjord. Schemat sparas inte.",
         "SOLVED_TOGETHER": "Motorn har löst veckan med just {total, plural, one {den här ändringen, som gäller flera tjänster,} other {de # ändringarna}} tillsammans: i analysen lade den ett schema som håller alla regler, med ändringarna gjorda. Schemat sparas inte. Ingen av dem är visad räcka ensam.",
-        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. Schemat sparas inte. De kan hjälpa, men mer är inte visat."
+        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. De kan hjälpa, men mer är inte visat. Schemat sparas inte."
       },
       "proof": {
         "SOLVED": "Löser veckan (kontrollerat)",
@@ -7520,7 +7520,7 @@
     "title": "Ändringen når familjerna direkt",
     "published": "Skolan publicerar i läget Direkt, och en publicering gäller {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
     "publishedNoPeriod": "Skolan publicerar i läget Direkt. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
-    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. En lektion som du tar bort ur schemat ger ingen notis. Lärarna ser ändringen i sin kalender.",
+    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. När du tar bort en hel lektion ur schemat skickas ingen notis. Lärarna ser ändringen i sin kalender.",
     "audience": "I skolan finns {pupils, plural, one {# elev} other {# elever}} och {guardians, plural, one {# vårdnadshavare} other {# vårdnadshavare}} som kan få en notis. En ändring når bara dem som har lektionen.",
     "draftOffer": "Vill du arbeta med schemat utan att något når familjerna förrän du publicerar, byt till utkast. Då ligger ändringarna som ett utkast tills du publicerar dem.",
     "onlyOnce": "Frågan ställs en gång. Den ställs igen om skolan byter läge.",
