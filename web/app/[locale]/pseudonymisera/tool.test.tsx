@@ -434,6 +434,13 @@ describe("the tool asks where it cannot tell", () => {
     expect(within(result).getByText(/samma sätt som verktyget själv/)).toBeInTheDocument();
     expect(within(result).getAllByText(/färre än tre bokstäver/).length).toBeGreaterThanOrEqual(1);
   });
+
+  it("lists every limit of the tool in the result, the eighth too: a value that already looks like a marker and a number that lost its digits (g496 L-9)", async () => {
+    const user = setup();
+    const result = await runFile(user);
+    const limits = within(result).getByRole("region", { name: sv["result.limitsHeading"] });
+    for (let n = 1; n <= 8; n += 1) expect(limits.textContent, `report.limit${n}`).toContain((sv as Record<string, string>)[`report.limit${n}`]);
+  });
 });
 
 describe("the tool, other kinds of input", () => {

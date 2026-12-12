@@ -2109,6 +2109,8 @@ describe('MasterLessonsService', () => {
           message:
             'Klassen är upptagen med ombyte eller dusch i den här tiden: ' +
             'den här lektionen kräver 20 min dusch och ombyte efter.',
+          // And the 20 minutes reach the 409's params, flat, for the sentence "eleverna behöver 20 minuter mellan lektionerna" (g462 L-7).
+          ...refusedAs('GROUP', { pupilTime: 1, minutes: 20, withMinutes: 1 }),
         });
       });
 
@@ -2238,6 +2240,8 @@ describe('MasterLessonsService', () => {
           message:
             'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden: ' +
             'den här lektionen kräver 20 min dusch och ombyte efter.',
+          // The minutes are sent from this arm too, not only from the class's own (g462 L-7).
+          ...refusedAs('PUPILS', { pupilTime: 1, minutes: 20, withMinutes: 1 }),
         });
       });
 
@@ -2774,6 +2778,18 @@ describe('MasterLessonsService', () => {
       const sharing = given({ studentGroupId: GROUP_ID, startTime: t('10:00'), endTime: t('11:00') });
       const same = await service.findConflicts(tx as never, basis, identity, candidate({ teacherId: null, roomId: null }), { against: [sharing] });
       expect(same.map((one) => one.pupilMinutes)).toEqual([undefined]);
+    });
+
+    it('says the sum of the candidate’s shower and the later lesson’s ombyte when the other lesson stands AFTER the candidate (g462 L-7, the other branch of the sum)', async () => {
+      // The candidate is 10:00-11:00 (its subject: 15 minutes of dusch after it); the other is 11:00-12:00 (10 minutes of ombyte before it). The pupils need 25 between them.
+      arrangeBuffers([
+        { studentGroupId: GROUP_ID, subjectId: SUBJECT_ID, minutesAfter: 15 },
+        { studentGroupId: GROUP_ID, subjectId: OTHER_SUBJECT_ID, minutesBefore: 10 },
+      ]);
+      const after = given({ studentGroupId: GROUP_ID, startTime: t('11:00'), endTime: t('12:00') });
+      const found = await service.findConflicts(tx as never, basis, identity, candidate({ teacherId: null, roomId: null }), { against: [after] });
+      expect(kinds(found)).toEqual(['GROUP']);
+      expect(found.map((one) => one.pupilMinutes)).toEqual([25]);
     });
 
     it('does not hold a lesson of the template to the date when the date’s lessons do not include it', async () => {
