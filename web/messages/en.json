@@ -137,7 +137,7 @@
       "SUBJECT_QUALIFICATION_SOURCE_NOT_FOUND": "The subject the qualification should apply as in is not among the school's own subjects.",
       "SUBSTITUTE_NOTE_NOT_YOURS": "Only the lesson's own teacher writes the note to the substitute.",
       "SUGGESTIONS_RUNNING": "Suggestions for what to change are being worked out for the school year right now. Try again when they are done.",
-      "SWAP_BREAKS_BOARD_RULE": "The swap would put a lesson against a rule the timetable keeps. Nothing was changed.",
+      "SWAP_BREAKS_BOARD_RULE": "The swap would put a lesson against {rule, select, LUNCH {the class's lunch} FRAME {the frame time} GRADE_RULE {a rule for the year} OTHER_SCHOOL {another school's time} other {a rule the timetable keeps}}. Nothing was changed.",
       "TEACHER_DUTY_BLOCK_IS_THE_ADMINS": "The time is blocked by a duty and is changed by an administrator, through the duty.",
       "TEACHER_DUTY_BLOCK_MISMATCH": "The time is blocked by a duty and must remain a recurring unavailability for the duty's own teacher. Change or remove it through the duty.",
       "TEACHING_BLOCK_NAME_TAKEN": "The school year already has a block with that name.",

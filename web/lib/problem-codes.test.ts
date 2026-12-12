@@ -87,7 +87,7 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -342,6 +342,29 @@ describe("LESSON_LOG_TOO_LONG, said field by field", () => {
   it("falls back to the gateway's own sentence when the field is not sent, as for any code whose params are missing", () => {
     const error = apiError(400, "topic: högst 200 tecken.", "LESSON_LOG_TOO_LONG", { max: 200 });
     expect(apiErrorText(error, swedish)).toBe("topic: högst 200 tecken.");
+  });
+});
+
+/**
+ * SWAP_BREAKS_BOARD_RULE names the rule the swap would have broken (g557 L-6): the gateway sends it beside the code, flat, and a gateway that does not (older, or
+ * a rule the sentence has no word for) gets the sentence it always had.
+ */
+describe("SWAP_BREAKS_BOARD_RULE, said rule by rule", () => {
+  it.each([
+    ["LUNCH", "Bytet skulle lägga en lektion mot klassens lunch. Inget ändrades.", "The swap would put a lesson against the class's lunch. Nothing was changed."],
+    ["FRAME", "Bytet skulle lägga en lektion mot ramtiden. Inget ändrades.", "The swap would put a lesson against the frame time. Nothing was changed."],
+    ["GRADE_RULE", "Bytet skulle lägga en lektion mot en regel för årskursen. Inget ändrades.", "The swap would put a lesson against a rule for the year. Nothing was changed."],
+    ["OTHER_SCHOOL", "Bytet skulle lägga en lektion mot en annan skolas tid. Inget ändrades.", "The swap would put a lesson against another school's time. Nothing was changed."],
+    ["SOMETHING_NEW", "Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.", "The swap would put a lesson against a rule the timetable keeps. Nothing was changed."],
+  ])("%s", (rule, sv, en) => {
+    const error = apiError(409, "Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.", "SWAP_BREAKS_BOARD_RULE", { rule });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is the general sentence when no rule is sent", () => {
+    const error = apiError(409, "x", "SWAP_BREAKS_BOARD_RULE");
+    expect(apiErrorText(error, swedish)).toBe("Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.");
   });
 });
 

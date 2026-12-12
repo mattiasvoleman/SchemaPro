@@ -137,7 +137,7 @@
       "SUBJECT_QUALIFICATION_SOURCE_NOT_FOUND": "Ämnet som behörigheten ska gälla som i finns inte bland skolans egna ämnen.",
       "SUBSTITUTE_NOTE_NOT_YOURS": "Bara lektionens egen lärare skriver notisen till vikarien.",
       "SUGGESTIONS_RUNNING": "Förslag på vad som ska ändras tas fram för läsåret just nu. Försök igen när de är klara.",
-      "SWAP_BREAKS_BOARD_RULE": "Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.",
+      "SWAP_BREAKS_BOARD_RULE": "Bytet skulle lägga en lektion mot {rule, select, LUNCH {klassens lunch} FRAME {ramtiden} GRADE_RULE {en regel för årskursen} OTHER_SCHOOL {en annan skolas tid} other {en regel som schemat håller}}. Inget ändrades.",
       "TEACHER_DUTY_BLOCK_IS_THE_ADMINS": "Tiden är blockerad av ett uppdrag och ändras av en administratör, genom uppdraget.",
       "TEACHER_DUTY_BLOCK_MISMATCH": "Tiden är blockerad av ett uppdrag och måste förbli en återkommande otillgänglighet för uppdragets egen lärare. Ändra eller ta bort den genom uppdraget.",
       "TEACHING_BLOCK_NAME_TAKEN": "Läsåret har redan ett block med det namnet.",
