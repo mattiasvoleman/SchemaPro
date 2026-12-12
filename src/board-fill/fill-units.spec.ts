@@ -19,12 +19,12 @@ const ROOM = (id: string): RoomFact => ({ id, name: id.toUpperCase(), capacity: 
 const ROOMS = [ROOM('r1'), ROOM('r2'), ROOM('r3')];
 
 /** The group that takes pupil number `n` of each class. */
-function groupsOf(names: readonly string[], over: Partial<Record<string, Partial<SwapGroup>>> = {}): Pick<SwapData, 'groups' | 'rosters'> {
+function groupsOf(names: readonly string[], over: Partial<Record<string, Partial<SwapGroup>>> = {}, pupilsOf: Record<string, readonly string[]> = {}): Pick<SwapData, 'groups' | 'rosters'> {
   const groups: SwapGroup[] = [...base.data.groups];
   const rosters = { ...base.data.rosters, membersByGroup: new Map(base.data.rosters.membersByGroup), groupsByStudent: new Map([...base.data.rosters.groupsByStudent].map(([id, set]) => [id, new Set(set)])), gradeOfGroup: new Map(base.data.rosters.gradeOfGroup) };
   names.forEach((name, index) => {
     groups.push({ id: name, name, kind: 'TEACHING_GROUP', halfOfId: null, replacesSubjectId: null, gradeLevel: 7, ...over[name] });
-    const pupils = base.classIds.map((classId) => `p-${classId}-${index + 1}`);
+    const pupils = pupilsOf[name] ?? base.classIds.map((classId) => `p-${classId}-${index + 1}`);
     rosters.membersByGroup.set(name, new Set(pupils));
     for (const pupil of pupils) rosters.groupsByStudent.get(pupil)!.add(name);
     rosters.gradeOfGroup.set(name, 7);
@@ -117,6 +117,13 @@ describe('which groups are a unit', () => {
     ]);
   });
 
+  it('keeps lessons of other weeks in families of their own: a term\'s, and the odd weeks\'', () => {
+    const bricks = [brickOf('a.1', 'ga', 't1'), brickOf('b.1', 'gb', 't2', { recurrence: 'ODD_WEEKS' }), brickOf('c.1', 'gc', 't3', { startDate: '2026-08-17', endDate: '2026-12-18' })];
+    expect(unitFamiliesOf(worldWith(), bricks)).toEqual([]);
+    const together = [brickOf('a.1', 'ga', 't1', { recurrence: 'ODD_WEEKS' }), brickOf('b.1', 'gb', 't2', { recurrence: 'ODD_WEEKS' })];
+    expect(unitFamiliesOf(worldWith(), together)).toHaveLength(1);
+  });
+
   it('leaves out a lesson that is shared with other groups', () => {
     const shared = [brickOf('a.1', 'ga', 't1', { extraGroupIds: ['gb'] }), brickOf('b.1', 'gb', 't2'), brickOf('c.1', 'gc', 't3')];
     expect(unitFamiliesOf(worldWith(), shared)[0]!.members.map((list) => list[0]!.key)).toEqual(['b.1', 'c.1']);
@@ -190,6 +197,42 @@ describe('a unit is a lesson for each group at one time', () => {
       ['b.1', 600],
       ['c.1', 600],
     ]);
+  });
+
+  it('lays what is left of a card at another time: four groups of two classes each, the first two at 08:00 and the last two at 09:00', async () => {
+    // Each group has pupils from two of the three classes and no two share a pupil. t3 and t4 are closed at 08:00, t1 and t2 from 09:00: no time holds the four, and two and two do.
+    const pupilsOf = { ga: ['p-c1-1', 'p-c2-1'], gb: ['p-c1-2', 'p-c2-2'], gc: ['p-c3-1', 'p-c1-3'], gd: ['p-c3-2', 'p-c2-3'] };
+    const world = worldWith({ ...groupsOf(['ga', 'gb', 'gc', 'gd'], {}, pupilsOf), constraints: [closed('t3', 480, 540), closed('t4', 480, 540), closed('t1', 540, 660), closed('t2', 540, 660)] });
+    const four = [brickOf('a.1', 'ga', 't1'), brickOf('b.1', 'gb', 't2'), brickOf('c.1', 'gc', 't3'), brickOf('d.1', 'gd', 't4')];
+    const plan = await planUnits(world, four, WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['a.1', 480],
+      ['b.1', 480],
+      ['c.1', 540],
+      ['d.1', 540],
+    ]);
+    expect(plan.singles).toEqual([]);
+    expect(plan.stats).toMatchObject({ cards: 1, cardsLaid: 2, partial: 2, bricksInCards: 4 });
+  });
+
+  it('asks the judge about the six best times of a card and no more, and hands the bricks back when all six were refused', async () => {
+    const tall = { days: [1], fromMinutes: 480, toMinutes: 960 };
+    const asked: number[] = [];
+    const plan = await planUnits(
+      worldWith(),
+      three(),
+      tall,
+      options({
+        judge: async (card) => {
+          asked.push(card[0]!.startMinutes);
+          return asked.length > 6;
+        },
+      }),
+    );
+    expect(asked).toHaveLength(6);
+    expect(plan.placed).toEqual([]);
+    expect(plan.singles.map((brick) => brick.key)).toEqual(['a.1', 'b.1', 'c.1']);
+    expect(plan.stats.refused).toEqual({ JUDGE: 1 });
   });
 
   it('hands every brick back when no two of them can stand together', async () => {

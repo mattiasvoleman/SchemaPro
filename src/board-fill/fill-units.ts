@@ -79,7 +79,8 @@ export function unitFamiliesOf(world: FillWorld, bricks: readonly FillBrick[]): 
   for (const brick of bricks) {
     const groupId = brick.lesson.studentGroupId;
     if (brick.lesson.extraGroupIds.length > 0 || !isUnitGroup(groupId)) continue;
-    const key = `${brick.lesson.subjectId}|${gradeOf.get(groupId)}|${lengthOf(brick)}`;
+    // One subject, one year, one length and the same weeks: a lesson of the autumn term is no card's partner of a spring term's, nor one of the odd weeks of the even.
+    const key = `${brick.lesson.subjectId}|${gradeOf.get(groupId)}|${lengthOf(brick)}|${brick.lesson.recurrence}|${brick.lesson.startDate ?? ''}|${brick.lesson.endDate ?? ''}`;
     const family = byFamily.get(key) ?? new Map<string, FillBrick[]>();
     family.set(groupId, [...(family.get(groupId) ?? []), brick]);
     byFamily.set(key, family);
@@ -228,7 +229,7 @@ export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], 
     stats.cards += cards;
     for (let at = 0; at < cards; at += 1) {
       let rest: readonly FillBrick[] = family.members.map((list) => list[at]!);
-      let first = true;
+      const cardSize = rest.length;
       while (rest.length >= 2 && !timeIsOut()) {
         const outcome = await layUnit(world, rest, standing, window, points, options);
         if ('reason' in outcome) {
@@ -245,8 +246,7 @@ export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], 
         options.onPlaced?.(outcome.placed);
         stats.cardsLaid += 1;
         stats.bricksInCards += outcome.laidMembers.length;
-        if (!first || outcome.laidMembers.length < rest.length) stats.partial += 1;
-        first = false;
+        if (outcome.laidMembers.length < cardSize) stats.partial += 1;
         rest = rest.filter((brick) => !outcome.laidMembers.includes(brick));
       }
     }
