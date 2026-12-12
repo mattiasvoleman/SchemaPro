@@ -220,6 +220,23 @@ describe('AskEngineService', () => {
     jest.restoreAllMocks();
   });
 
+  it('counts a kind that repeats once for each time it does, so that the numbers by kind still add up to the faults (g700 A13, g719 finding 3)', async () => {
+    const logged: string[] = [];
+    jest.spyOn(Logger.prototype, 'error').mockImplementation((message: unknown) => void logged.push(String(message)));
+    // Two bricks of the post that the engine gives no place: the same kind twice.
+    const two = [brick(1), brick(2)];
+    tray.trayIn.mockResolvedValue({ bricks: two });
+    fill.bricksAsked.mockReturnValue(two);
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson] });
+    const refusal = (await service.ask(dto, asAdmin).catch((error: unknown) => error)) as { status: number; response: { params: { faults: number } } };
+    expect(refusal).toMatchObject({ status: 502 });
+    const line = logged.find((entry) => entry.includes('does not hold'))!;
+    const counts = Object.fromEntries([...line.slice(line.indexOf('faults=')).matchAll(/(\w+)x(\d+)/g)].map((match) => [match[1], Number(match[2])]));
+    expect(counts['BRICK_WITHOUT_PLACE']).toBe(2);
+    expect(Object.values(counts).reduce((sum, count) => sum + count, 0)).toBe(refusal.response.params.faults);
+    jest.restoreAllMocks();
+  });
+
   it('is stale, as Ta in is, when the grundschema changed while the engine worked: nothing is proposed of an answer to another week', async () => {
     proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
     fill.basisOf.mockResolvedValueOnce('basis-1').mockResolvedValueOnce('basis-2');

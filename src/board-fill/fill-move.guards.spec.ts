@@ -127,6 +127,13 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     expect((await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }))).placed.map((entry) => entry.moves)).toEqual([3]);
   });
 
+  it('counts a set that moves nothing but the brick as thrown for no guard: it is no set of moves, and its size is not the reason (g719 finding 6)', async () => {
+    searchGives(answer([]));
+    const result = await run();
+    expect(result.placed).toEqual([]);
+    expect(result.stats.thrown).toEqual({ size: 0, notAlone: 0, notOrderable: 0 });
+  });
+
   it('leaves a set with a unit that is not one lesson in it, a block or halves, which a hand edit would split', async () => {
     searchGives(answer([{ unit: unitOf(lessonOf('A', 1, 480, { roomId: 'r1' }), ['A2']), to: at(3, 480) }]));
     const result = await run();

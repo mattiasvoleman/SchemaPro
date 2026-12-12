@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { TrayBrick } from '../board-tray/board-tray.service';
-import { generatedMastersWhere } from '../optimization/preserved-lessons';
+import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
 import { readBlockCards } from './read-block-cards';
 
 /*
@@ -75,10 +75,10 @@ describe('readBlockCards', () => {
     expect(await readBlockCards(client, YEAR, both)).toEqual([]);
   });
 
-  it('asks which lessons Generera would lay again as the complement of what it keeps (`generatedMastersWhere`: in the year, not parked, not written from a förläggning), and only of the groups of the blocks\' posts', async () => {
+  it('asks which lessons Generera would lay again as the complement of what it keeps, in the year, not parked, and only of the groups of the blocks\' posts', async () => {
     const { tx, client } = txOf();
     await readBlockCards(client, YEAR, both);
-    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...generatedMastersWhere(YEAR), studentGroupId: { in: ['g-p1', 'g-p2'] } } }));
+    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, isParked: false, studentGroupId: { in: ['g-p1', 'g-p2'] }, NOT: { OR: PRESERVED_FROM_REGENERATION } } }));
   });
 
   it('leaves a block with a post that has such a lesson, by its class and subject together, and not for the same subject in another class', async () => {

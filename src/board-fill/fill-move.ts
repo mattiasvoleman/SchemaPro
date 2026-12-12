@@ -226,7 +226,9 @@ export async function fillByMoving(
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
-        if (count === 0 || count > room || count > FILL_MAX_MOVED_PER_BRICK) {
+        // A set that moves nothing but the brick is no set of moves (the brick's own start was free after all): nothing was thrown for its size.
+        if (count === 0) continue;
+        if (count > room || count > FILL_MAX_MOVED_PER_BRICK) {
           stats.thrown.size += 1;
           continue;
         }
