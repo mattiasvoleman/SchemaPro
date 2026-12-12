@@ -73,16 +73,18 @@ export class DirectReachService {
 
   /**
    * Counted, never listed. Pupils who are active, and the guardians linked to an active pupil who are active themselves: what the notice
-   * (notifications.recipientsForLessons) can reach at most. A change reaches the pupils of the lessons it moves and their guardians.
+   * (notifications.recipientsForLessons) can reach at most. A change reaches the pupils of the lessons it moves and their guardians. A person the school added without an address
+   * has no login and is sent no mail (schema.prisma, Users.email), so the notice reaches nobody there and the person is not counted (g502 L-6); a guardian is reached through the
+   * pupil's lesson, so a pupil without an address does not take the guardian out.
    */
   private async audience(tx: PrismaClient): Promise<{ pupils: number; guardians: number }> {
-    const pupils = await tx.user.count({ where: { role: 'STUDENT', isActive: true } });
+    const pupils = await tx.user.count({ where: { role: 'STUDENT', isActive: true, email: { not: null } } });
     const rows = await tx.$queryRaw<Array<{ n: number }>>(Prisma.sql`
       SELECT count(DISTINCT gs."guardianId")::int AS "n"
         FROM "GuardianStudents" gs
         JOIN "Users" s ON s."id" = gs."studentId" AND s."schoolId" = gs."schoolId"
         JOIN "Users" g ON g."id" = gs."guardianId" AND g."schoolId" = gs."schoolId"
-       WHERE s."role" = 'STUDENT' AND s."isActive" AND g."isActive"
+       WHERE s."role" = 'STUDENT' AND s."isActive" AND g."isActive" AND g."email" IS NOT NULL
     `);
     return { pupils, guardians: rows?.[0]?.n ?? 0 };
   }

@@ -690,9 +690,9 @@ export async function adoptedRowsFollowTheirLesson(
         RETURNING t."calendarLessonId" AS "id"
       `);
       // A row that had no lead, of a lesson that had no teacher, is given the lesson's.
-      const bare = chunk.filter((item) => item.was.teacherId === null).map((item) => item.id);
+      const bare = new Set(chunk.filter((item) => item.was.teacherId === null).map((item) => item.id));
       const freedIds = new Set(freed.map((row) => row.id));
-      const give = chunk.filter((item) => item.now.teacherId !== null && (freedIds.has(item.id) || bare.includes(item.id)));
+      const give = chunk.filter((item) => item.now.teacherId !== null && (freedIds.has(item.id) || bare.has(item.id)));
       if (give.length === 0) return;
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")

@@ -81,7 +81,7 @@ export function directReachUnanswered(
 ): ConflictException {
   return new ConflictException({
     message:
-      'Ändringen når elever och vårdnadshavare i en publicerad period. Svara på frågan om att fortsätta i Direkt eller använda utkast, så görs ändringen.',
+      'Ändringen når elever och vårdnadshavare i en publicerad period. Svara på frågan om att fortsätta i Direkt eller använda utkast, så görs ändringen. Syns ingen fråga på sidan, ladda om den.',
     code: DIRECT_REACH_UNANSWERED,
     params: { validFrom: facts.validFrom, validTo: facts.validTo, ...detail },
   });
