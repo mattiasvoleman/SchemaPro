@@ -73,10 +73,10 @@ const props = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-async function renderDialog(over: Record<string, unknown> = {}, locale: "sv" | "en" = "sv") {
+async function renderDialog(over: Record<string, unknown> = {}, locale: "sv" | "en" = "sv", client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const dialog = props(over);
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <NextIntlClientProvider locale={locale} messages={(locale === "sv" ? sv : en) as never} timeZone="Europe/Stockholm">
         <VersionsDialog {...dialog} />
       </NextIntlClientProvider>
@@ -547,7 +547,7 @@ describe("what the restore would break, in the question before it is confirmed (
     await renderDialog({}, "en");
     await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
     const asked = await screen.findByRole("dialog");
-    expect(await within(asked).findByText("1 lesson of 40 in the version break the rules")).toBeInTheDocument();
+    expect(await within(asked).findByText("Of the version's 40 lessons, 1 breaks the rules")).toBeInTheDocument();
     expect(within(asked).getByText("By rule: frame time 1.")).toBeInTheDocument();
     expect(asked).toHaveTextContent("The time is outside the frame time of the class's stage");
     expect(asked).not.toHaveTextContent("Tiden ligger utanför ramtiden");
@@ -612,6 +612,74 @@ describe("what the restore would break, in the question before it is confirmed (
     await within(await question()).findByText(/står mot reglerna/);
     expect(asks()).toBe(2);
     await userEvent.click(within(await question()).getByRole("button", { name: "Återställ" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}]);
+  });
+
+  // The app's own client (components/app-providers.tsx) keeps an answer for a while, asks again after a failure and calls an answer fresh for 30 s: the check is a question about the rules
+  // as they are now, and none of that suits it. The tests above run with a client that does none of it, so what the hook says for itself is held here, with the app's defaults.
+  const appLike = () => new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0, staleTime: 30_000, gcTime: 300_000, refetchOnWindowFocus: false } } });
+  const checksAsked = () => get.mock.calls.filter((call) => String(call[0]).endsWith("/restore-check")).map((call) => String(call[0]));
+
+  it("asks the gateway once when it fails, though the app's client would ask again: a gateway from before the route says 404 and is not asked three times", async () => {
+    gateway([ANSWERED], () => RESTORED, () => {
+      throw new ApiError(404, "Not Found");
+    });
+    await renderDialog({}, "sv", appLike());
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    await question();
+    await waitFor(() => expect(checksAsked()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(checksAsked()).toHaveLength(1);
+  });
+
+  it("asks nothing until a version is asked about, and nothing about no version once the question is closed", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK());
+    await renderDialog({}, "sv", appLike());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checksAsked()).toEqual([]);
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    await within(asked).findByText(/står mot reglerna/);
+    await userEvent.click(within(asked).getByRole("button", { name: "Avbryt" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(checksAsked()).toEqual(["/api/v1/schedule-versions/v-a/restore-check"]);
+  });
+
+  it("says that it is checking while the answer is on its way, and the question can be answered meanwhile", async () => {
+    gateway([ANSWERED], () => RESTORED, () => new Promise(() => undefined));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByRole("status")).toHaveTextContent("Kontrollerar versionens lektioner mot ramtid, lunch, tillgänglighet och elevernas ombyte …");
+    expect(within(asked).getByRole("button", { name: "Återställ" })).toBeEnabled();
+  });
+
+  it("keeps no answer between two openings of the question: the second begins with the check on its way, not with the list of the first", async () => {
+    let calls = 0;
+    gateway([ANSWERED], () => RESTORED, () => (++calls === 1 ? CHECK() : new Promise(() => undefined)));
+    await renderDialog({}, "sv", appLike());
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const first = await question();
+    await within(first).findByText("2 lektioner av 40 i versionen står mot reglerna");
+    await userEvent.click(within(first).getByRole("button", { name: "Avbryt" }));
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const second = await question();
+    expect(await within(second).findByRole("status")).toHaveTextContent("Kontrollerar versionens lektioner");
+    expect(within(second).queryByText("2 lektioner av 40 i versionen står mot reglerna")).toBeNull();
+    expect(checksAsked()).toHaveLength(2);
+  });
+
+  it("says that the version is too big for the check, with the two numbers, and that the restore goes on all the same (RESTORE_CHECK_TOO_MANY)", async () => {
+    gateway([ANSWERED], () => RESTORED, () => {
+      throw new ApiError(400, "Versionen har 3100 lektioner.", "RESTORE_CHECK_TOO_MANY", { lessons: 3100, max: 2500 });
+    });
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText("Versionen har 3100 lektioner, och kontrollen före en återställning görs för högst 2500. Återställningen går ändå.")).toBeInTheDocument();
+    expect(within(asked).queryByRole("list")).toBeNull();
+    await userEvent.click(within(asked).getByRole("button", { name: "Återställ" }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(restores()).toEqual([{}]);
   });

@@ -128,13 +128,14 @@ const RULE_ORDER = ["FRAME", "LUNCH", "AVAILABILITY", "CHANGEOVER"];
  * What the version's lessons would break, said in the question before the reader confirms it (R1, g480 L-3). The gateway asks them what a hand edit asks a lesson
  * (lib/restore-check.ts): the ramtid, the class's lunch, the weekly unavailability and the pupils' changeover. It is a warning and no stop: the restore goes on
  * when the reader confirms, and a lesson that stands twice at once is stopped by the database, which says so. A check that is still coming says that it is, and one
- * that does not come, or a gateway from before the route, says nothing: the question is asked as it was.
+ * that does not come, or a gateway from before the route, says nothing: the question is asked as it was. A version too big for the check (RESTORE_CHECK_TOO_MANY, the gateway's
+ * limit) says that, with its two numbers, and that the restore goes on all the same.
  */
 function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
-  const { data, isLoading } = useRestoreCheck(versionId);
+  const { data, isLoading, error } = useRestoreCheck(versionId);
   if (versionId === null) return null;
   if (isLoading) {
     return (
@@ -142,6 +143,10 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
         {t("versionRestoreCheckChecking")}
       </p>
     );
+  }
+  if (error instanceof ApiError && error.code === "RESTORE_CHECK_TOO_MANY") {
+    const said = problemSentence("RESTORE_CHECK_TOO_MANY", error.params, tCommon);
+    return said ? <p className="text-sm text-muted-foreground">{said}</p> : null;
   }
   // An answer that is not the check's (a gateway that answers the route with something else) is no answer.
   if (!data || typeof data.breaking !== "number" || !Array.isArray(data.listed)) return null;
@@ -178,7 +183,7 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
           </li>
         ))}
       </ul>
-      {data.truncated || data.listed.length < data.breaking ? <p className="mt-2">{t("versionRestoreCheckMore", { count: data.breaking - data.listed.length })}</p> : null}
+      {data.listed.length < data.breaking ? <p className="mt-2">{t("versionRestoreCheckMore", { count: data.breaking - data.listed.length })}</p> : null}
     </Notice>
   );
 }

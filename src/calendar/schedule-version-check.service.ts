@@ -2,10 +2,11 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
 import { exemptionsOf } from './lesson-exemption';
-import { judgeLessons, type JudgeItem, type LessonRefusalParams, type LessonRefusalReason } from './lesson-judge';
+import { judgeLessons, type JudgeItem, type LessonRefusal, type LessonRefusalParams, type LessonRefusalReason } from './lesson-judge';
 import { lessonRefusalText } from './lesson-refusal';
 import { MasterLessonsService, type DayLesson } from './master-lessons.service';
 import type { VersionLesson } from './schedule-versions.service';
@@ -34,6 +35,15 @@ const REFUSED_BY_THE_DATABASE: readonly LessonRefusalReason[] = ['TEACHER', 'ROO
 
 /** The most lessons named in an answer: the count is the whole of it, the list is what a dialog can show. */
 export const RESTORE_CHECK_LISTED = 40;
+
+/**
+ * The most lessons a version may have for the check to be made: the time grows more than linearly with the lessons (each is asked beside the others of its day: 2 240 lessons took
+ * 2.4 to 6.5 s, and a few thousand more run past the 15 s a transaction is given, when the web would show nothing), and the number of statements is constant (80 to 106). Over it the check
+ * is refused by name, and the restore itself, which asks nothing of it, is as before: no school of 80 classes is near it, and a version bigger than that says so and is restored all the same.
+ */
+export const RESTORE_CHECK_MAX_LESSONS = 2_500;
+/** The code of a check that was not made because the version is bigger than that. */
+export const RESTORE_CHECK_TOO_MANY = 'RESTORE_CHECK_TOO_MANY';
 
 export interface RestoreBreak {
   subjectName: string;
@@ -90,6 +100,16 @@ interface AskedLesson {
   endDate: Date | null;
 }
 
+/** A lesson the machine laid and nobody has taken over, as the version holds it: unlocked, generated, and with nothing that Generera keeps a lesson for (another class, named pupils, a window of its own). */
+const machinesOwn = (row: AskedLesson): boolean =>
+  row.lesson.isGenerated === true &&
+  row.lesson.isLocked === false &&
+  (row.lesson.extraGroupIds ?? []).length === 0 &&
+  (row.lesson.studentIds ?? []).length === 0 &&
+  row.recurrence === 'ALL_WEEKS' &&
+  row.startDate === null &&
+  row.endDate === null;
+
 @Injectable()
 export class ScheduleVersionCheckService {
   constructor(
@@ -127,6 +147,15 @@ export class ScheduleVersionCheckService {
             endDate: dateOf(lesson.endDate),
           };
         });
+
+      // Before anything is read for them: a check that would not finish is said, with the two numbers, and not waited for.
+      if (asked.length > RESTORE_CHECK_MAX_LESSONS) {
+        throw new BadRequestException({
+          message: `Versionen har ${asked.length} lektioner, och kontrollen före en återställning görs för högst ${RESTORE_CHECK_MAX_LESSONS}. Återställningen går ändå.`,
+          code: RESTORE_CHECK_TOO_MANY,
+          params: { lessons: asked.length, max: RESTORE_CHECK_MAX_LESSONS },
+        });
+      }
 
       const [subjects, groups, currentIds, basis] = await Promise.all([
         tx.subject.findMany({ where: { id: { in: [...new Set(asked.map((row) => row.lesson.subjectId))] } }, select: { id: true, name: true } }),
@@ -179,6 +208,9 @@ export class ScheduleVersionCheckService {
           endDate: row.endDate,
         },
         stands: null,
+        // A lesson the machine laid and nobody has locked is no lock to the engine, so the class's break is not asked of where it lies (the judge's `loose`, as for an unlock): it is what Generera lays
+        // again, and the sentence that "Generera does not lay the week again" would be untrue of it. Only a lesson that is the machine's all through: no other class, no named pupils, no window of its own.
+        ...(machinesOwn(row) ? { loose: true as const } : {}),
         // The rules the school let this lesson stand against on purpose, as the version holds them.
         exempt: exemptionsOf(row.lesson.exemptFrom),
         excludeIds,
@@ -193,10 +225,35 @@ export class ScheduleVersionCheckService {
         { reads: new ConflictReads() },
       );
 
+      // What the database does NOT refuse among the three it is said to (D1 compares overlapping times of a class, a teacher and a room that holds one lesson at a time):
+      // a room the school lets hold several lessons at once (shared, with seats, the rule on) is counted by the application and by no trigger, so a ROOM reason about one is a warning.
+      const sharedMode = await readSharedMode(tx, { schoolId: version.schoolId });
+      const sharedRooms = await readSharedSeats(tx, sharedMode, [...new Set(asked.flatMap((row) => (row.lesson.roomId ? [row.lesson.roomId] : [])))]);
+      const refusedByTheDatabase = (refusal: LessonRefusal, row: AskedLesson): boolean =>
+        REFUSED_BY_THE_DATABASE.includes(refusal.reason) &&
+        // The pupils' ombyte and dusch between two lessons of one class that share no minute: the judge says GROUP (`pupilTime`), the trigger reads overlapping times only.
+        refusal.params['pupilTime'] === undefined &&
+        !(refusal.reason === 'ROOM' && row.lesson.roomId !== null && sharedRooms.has(row.lesson.roomId));
+
+      // The class's break is a question about a class and a weekday, and the judge answers it for every lesson of the weekday (it asks the classes of all the lessons beside it): said once, on a lesson of
+      // that class where the version has one, so that one class without a break is not a hundred lessons that break.
+      const lunchHolder = new Map<string, number>();
+      verdicts.forEach((verdict, index) => {
+        for (const refusal of verdict.refusals) {
+          if (refusal.reason !== 'LUNCH') continue;
+          const key = JSON.stringify(refusal.params);
+          const own = (at: number): boolean => groupName.get(asked[at]!.lesson.studentGroupId) === refusal.params['className'];
+          const held = lunchHolder.get(key);
+          if (held === undefined || (own(index) && !own(held))) lunchHolder.set(key, index);
+        }
+      });
+
       const byReason: Partial<Record<LessonRefusalReason, number>> = {};
       const breaking: Array<{ row: AskedLesson; reasons: RestoreBreak['reasons'] }> = [];
       verdicts.forEach((verdict, index) => {
-        const reasons = verdict.refusals.filter((refusal) => !REFUSED_BY_THE_DATABASE.includes(refusal.reason));
+        const reasons = verdict.refusals.filter(
+          (refusal) => !refusedByTheDatabase(refusal, asked[index]!) && (refusal.reason !== 'LUNCH' || lunchHolder.get(JSON.stringify(refusal.params)) === index),
+        );
         if (reasons.length === 0) return;
         for (const reason of new Set(reasons.map((refusal) => refusal.reason))) byReason[reason] = (byReason[reason] ?? 0) + 1;
         breaking.push({ row: asked[index]!, reasons: reasons.map((refusal) => ({ reason: refusal.reason, params: refusal.params, text: lessonRefusalText(refusal) })) });

@@ -3,7 +3,7 @@ import { testUser } from '../../test/utils/prisma-mock';
 import { Role } from '../auth/enums/role.enum';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from './lesson-judge';
-import { RESTORE_CHECK_LISTED, ScheduleVersionCheckService } from './schedule-version-check.service';
+import { RESTORE_CHECK_LISTED, RESTORE_CHECK_MAX_LESSONS, RESTORE_CHECK_TOO_MANY, ScheduleVersionCheckService } from './schedule-version-check.service';
 import type { VersionLesson } from './schedule-versions.service';
 
 jest.mock('../year-rollover/projected-rosters', () => ({ ...jest.requireActual('../year-rollover/projected-rosters'), rostersOfYear: jest.fn(async () => ({ kind: 'CURRENT' })) }));
@@ -43,11 +43,13 @@ const refused = (...reasons: string[]): LessonVerdict => ({
   exemptable: false,
 });
 
-function service(lessons: unknown, current: string[] = ['c1', 'c2']) {
+function service(lessons: unknown, current: string[] = ['c1', 'c2'], shared: { mode: string; rooms: Array<{ id: string; canBeShared: boolean; capacity: number | null }> } = { mode: 'OFF', rooms: [] }) {
   const tx = {
     scheduleVersion: { findUnique: jest.fn(async () => (lessons === null ? null : { id: VERSION, schoolId: SCHOOL, academicYearId: YEAR, name: 'Före vårjusteringar', lessons })) },
     subject: { findMany: jest.fn(async () => [{ id: SUBJECT, name: 'Matematik' }]) },
-    studentGroup: { findMany: jest.fn(async () => [{ id: GROUP, name: '7A' }]) },
+    studentGroup: { findMany: jest.fn(async () => [{ id: GROUP, name: '7A' }, { id: 'g-7b', name: '7B' }]) },
+    lunchSetting: { findUnique: jest.fn(async () => ({ placementSharedMode: shared.mode })) },
+    room: { findMany: jest.fn(async () => shared.rooms) },
     masterLesson: { findMany: jest.fn(async () => current.map((id) => ({ id }))) },
   };
   const prisma = { withRls: (_user: unknown, run: (tx: unknown) => unknown) => run(tx) };
@@ -161,6 +163,97 @@ describe('ScheduleVersionCheckService.restoreCheck: what it keeps of the answer'
     expect(answer.byReason).toEqual({ FRAME: many });
     expect(answer.listed).toHaveLength(RESTORE_CHECK_LISTED);
     expect(answer.truncated).toBe(true);
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: what the database does not refuse of the three it refuses (granskning 712)', () => {
+  it('keeps the pupils’ ombyte between two lessons of one class that share no minute: the judge says GROUP with `pupilTime`, and no trigger reads times that do not overlap', async () => {
+    const ombyte: LessonVerdict = {
+      ok: false,
+      refusals: [{ reason: 'GROUP', params: { pupilTime: 1, note: 'Klassen är upptagen med ombyte eller dusch i den här tiden: 20 min dusch och ombyte efter.' } }],
+      exempted: [],
+      exemptable: false,
+    };
+    (judgeLessons as jest.Mock).mockImplementation(async () => [ombyte, refused('GROUP')]);
+    const { check } = service([lesson(), lesson({ startTime: '09:00' })]);
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.byReason).toEqual({ GROUP: 1 });
+    expect(answer.listed).toHaveLength(1);
+    expect(answer.listed[0]!.reasons[0]!.text).toContain('ombyte');
+  });
+
+  it('keeps a ROOM reason about a shared room (the application counts its seats and no trigger does) and leaves out one about a room that holds one lesson at a time', async () => {
+    (judgeLessons as jest.Mock).mockImplementation(async () => [refused('ROOM'), refused('ROOM')]);
+    const { check } = service([lesson({ roomId: 'hall' }), lesson({ roomId: 'plain', startTime: '09:00' })], ['c1'], { mode: 'HARD', rooms: [{ id: 'hall', canBeShared: true, capacity: 30 }] });
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.byReason).toEqual({ ROOM: 1 });
+    expect(answer.listed.map((entry) => entry.startTime)).toEqual(['08:00']);
+  });
+
+  it('says one class’s missing break once, on a lesson of that class, and not on every lesson of the weekday', async () => {
+    const noBreak = (): LessonVerdict => ({ ok: false, refusals: [{ reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' } }], exempted: [], exemptable: false });
+    (judgeLessons as jest.Mock).mockImplementation(async () => [noBreak(), noBreak(), noBreak()]);
+    const { check } = service([lesson({ studentGroupId: 'g-7b', startTime: '08:00' }), lesson({ startTime: '11:00', endTime: '12:00' }), lesson({ studentGroupId: 'g-7b', startTime: '13:00', endTime: '13:50' })]);
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.byReason).toEqual({ LUNCH: 1 });
+    expect(answer.listed.map((entry) => [entry.groupName, entry.startTime])).toEqual([['7A', '11:00']]);
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: the edges of the count (granskning 712)', () => {
+  it('names 40 lessons and no more: the number the manual says', () => {
+    expect(RESTORE_CHECK_LISTED).toBe(40);
+  });
+
+  it('is not truncated when exactly as many lessons break as are named', async () => {
+    (judgeLessons as jest.Mock).mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]) => items.map(() => refused('FRAME')));
+    const { check } = service(Array.from({ length: RESTORE_CHECK_LISTED }, (_, index) => lesson({ startTime: `${String(8 + Math.floor(index / 10)).padStart(2, '0')}:${String((index % 10) * 5).padStart(2, '0')}`, endTime: '23:00' })));
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.breaking).toBe(RESTORE_CHECK_LISTED);
+    expect(answer.listed).toHaveLength(RESTORE_CHECK_LISTED);
+    expect(answer.truncated).toBe(false);
+  });
+
+  it('counts a lesson once under a rule that finds it twice (the lesson before and the one after), and names both', async () => {
+    (judgeLessons as jest.Mock).mockImplementation(async () => [
+      { ok: false, refusals: [{ reason: 'CHANGEOVER', params: { start: '07:00' } }, { reason: 'CHANGEOVER', params: { start: '09:00' } }], exempted: [], exemptable: false },
+    ]);
+    const { check } = service([lesson()]);
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.byReason).toEqual({ CHANGEOVER: 1 });
+    expect(answer.listed[0]!.reasons).toHaveLength(2);
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: the class’s break is asked as for a lesson that is a lock (g712 L4)', () => {
+  it('asks a lesson the machine laid and nobody locked as one that is no lock (loose), and every other lesson as a lock', async () => {
+    const { check } = service([
+      lesson({ isGenerated: true, isLocked: false }),
+      lesson({ startTime: '09:00', isGenerated: true, isLocked: true }),
+      lesson({ startTime: '10:00', isGenerated: false, isLocked: false }),
+      lesson({ startTime: '11:00', isGenerated: true, isLocked: false, extraGroupIds: ['g2'] }),
+      lesson({ startTime: '12:00', isGenerated: true, isLocked: false, studentIds: ['p1'] }),
+      lesson({ startTime: '13:00', isGenerated: true, isLocked: false, recurrence: 'ODD_WEEKS' }),
+      lesson({ startTime: '14:00', isGenerated: true, isLocked: false, startDate: '2026-09-01' }),
+      lesson({ startTime: '15:00' }),
+    ]);
+    await check.restoreCheck(VERSION, user);
+    expect(asked().map((item) => item.loose === true)).toEqual([true, false, false, false, false, false, false, false]);
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: a version too big for the check (g712 L7)', () => {
+  it('is 400 RESTORE_CHECK_TOO_MANY with the two numbers flat, before anything is read for it, and the limit itself is let through', async () => {
+    const many = (count: number) => Array.from({ length: count }, (_, index) => lesson({ dayOfWeek: 1 + (index % 5), startTime: '08:00' }));
+    const over = service(many(RESTORE_CHECK_MAX_LESSONS + 1));
+    const error = await over.check.restoreCheck(VERSION, user).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(BadRequestException);
+    expect((error as BadRequestException).getResponse()).toMatchObject({ code: RESTORE_CHECK_TOO_MANY, params: { lessons: RESTORE_CHECK_MAX_LESSONS + 1, max: RESTORE_CHECK_MAX_LESSONS } });
+    expect(over.tx.subject.findMany).not.toHaveBeenCalled();
+    expect(judgeLessons).not.toHaveBeenCalled();
+    // A lesson on the tray is not asked and does not count: a version of the limit and some on the tray is asked.
+    const exact = service([...many(RESTORE_CHECK_MAX_LESSONS), lesson({ isParked: true }), lesson({ isParked: true })]);
+    await expect(exact.check.restoreCheck(VERSION, user)).resolves.toMatchObject({ asked: RESTORE_CHECK_MAX_LESSONS });
   });
 });
 

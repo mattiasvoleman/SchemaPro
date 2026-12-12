@@ -9182,10 +9182,15 @@
     stopp: <span class="ui">Återställ</span> gör återställningen i båda lägena,
     och lektionerna läggs tillbaka som versionen hade dem, så du rättar dem på
     brädet efteråt. En lektion som versionen håller med ett undantag (5.3)
-    prövas som undantaget säger. En lärare, en sal eller en klass som skulle
-    stå på två ställen samtidigt tas inte med i listan: databasen stoppar
-    återställningen och säger vilken lektion det gäller. Kommer kontrollen inte
-    fram, eller är tjänsten äldre än den, ställs frågan som förut.
+    prövas som undantaget säger. Klassens lunchrast sägs en gång för klassen och
+    veckodagen, och elevernas ombyte och dusch mellan två lektioner för en klass
+    tas med. En lärare, en sal eller en klass som skulle stå på två ställen
+    samtidigt tas inte med i listan: databasen stoppar återställningen och säger
+    vilken lektion det gäller; en delad sal med platser är undantaget, den räknas
+    av Rastra Schema och tas med. Har versionen fler än 2 500 lektioner görs
+    ingen kontroll, och frågan säger det; återställningen går ändå. Kommer
+    kontrollen inte fram, eller är tjänsten äldre än den, ställs frågan som
+    förut.
   </p>
   <p>
     En sparad version kan också vara utgångspunkt för en ny körning: välj den

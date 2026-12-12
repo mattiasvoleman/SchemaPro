@@ -743,10 +743,10 @@ async function namesOf(tx: PrismaClient, hits: readonly MasterLessonConflict[], 
   // written nowhere yet. It is named from the row it came in, where it would stand.
   for (const id of ids) {
     const mover = moving.get(id);
-    if (!mover || out.has(id)) continue;
+    if (!mover || out.has(id) || mover.row.studentGroup === undefined) continue;
     out.set(id, {
       groupIds: new Set([mover.row.studentGroupId, ...mover.row.extraGroups.map((entry) => entry.studentGroupId)]),
-      className: shortened(mover.row.studentGroup?.name ?? '', NAME_LIMIT),
+      className: shortened(mover.row.studentGroup.name, NAME_LIMIT),
       subjectName: shortened(mover.row.subject.name, NAME_LIMIT),
       day: mover.item.candidate.dayOfWeek,
       start: minutesOfTime(mover.row.startTime),

@@ -56,9 +56,9 @@ describe('judgeLessons names a clash with a lesson that is told of and not store
     expect(verdict!.refusals).toEqual([{ reason: 'CHANGEOVER', params: expect.objectContaining({ className: '7A', subjectName: 'Svenska', day: 1, start: '10:00', end: '11:00' }) }]);
   });
 
-  it('as a lesson of an unnamed class when the row does not say, and not at all as another lesson', async () => {
+  it('not at all when the row does not say the class: a caller that never said it (Möjliga tider, a fill) is told as it always was, as another lesson, and no sentence has an empty class (granskning 712)', async () => {
     const [verdict] = await judgeLessons(tx as never, masters as never, WORLD, [item([NEXT_DOOR()])]);
-    expect(verdict!.refusals[0]!.params).toMatchObject({ className: '', subjectName: 'Svenska' });
+    expect(verdict!.refusals[0]!.params).toEqual({});
   });
 
   it('and a lesson the database holds is named from the database, as before', async () => {

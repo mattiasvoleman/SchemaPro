@@ -15,8 +15,8 @@ describe("versionRestoreCheckTitle: how many of the version's lessons stand agai
   it("counts one and many, and says of how many", () => {
     expect(t("sv")("versionRestoreCheckTitle", { breaking: 1, asked: 40 })).toBe("1 lektion av 40 i versionen står mot reglerna");
     expect(t("sv")("versionRestoreCheckTitle", { breaking: 12, asked: 340 })).toBe("12 lektioner av 340 i versionen står mot reglerna");
-    expect(t("en")("versionRestoreCheckTitle", { breaking: 1, asked: 40 })).toBe("1 lesson of 40 in the version break the rules");
-    expect(t("en")("versionRestoreCheckTitle", { breaking: 12, asked: 340 })).toBe("12 lessons of 340 in the version break the rules");
+    expect(t("en")("versionRestoreCheckTitle", { breaking: 1, asked: 40 })).toBe("Of the version's 40 lessons, 1 breaks the rules");
+    expect(t("en")("versionRestoreCheckTitle", { breaking: 12, asked: 340 })).toBe("Of the version's 340 lessons, 12 break the rules");
   });
 });
 
