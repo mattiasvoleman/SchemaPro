@@ -84,6 +84,30 @@ describe("the list of the session's steps", () => {
     expect(lines().filter((line) => line?.includes("ångrad"))).toHaveLength(2);
   });
 
+  it("stops walking when the list goes away with the dialog: the steps taken stand and no more is asked of the gateway (g521 L-7)", async () => {
+    const calls: string[] = [];
+    let release: () => void = () => {};
+    const entries = ["a", "b", "c"].map((label) =>
+      step(label, { what: "bulk-delete", count: 1 }, {
+        undo: vi.fn(async () => {
+          calls.push(`undo ${label}`);
+          // The first step is slow: the dialog is closed while it is on its way.
+          if (label === "c") await new Promise<void>((resolve) => (release = resolve));
+        }),
+      }),
+    );
+    const { hook, unmount } = setup(entries);
+    await open();
+    // Back to the first step: c, then b, would be undone.
+    await userEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ })[1]!);
+    await waitFor(() => expect(calls).toEqual(["undo c"]));
+    unmount();
+    await act(async () => release());
+    await act(async () => {});
+    expect(calls).toEqual(["undo c"]);
+    expect(hook.result.current.steps().done.map((entry) => entry.label)).toEqual(["a", "b"]);
+  });
+
   it("goes forward to a step that was undone: it and the ones before it are done again, in order", async () => {
     const order: string[] = [];
     const entries = ["a", "b", "c"].map((label) => step(label, { what: "bulk-delete", count: 1 }, { undo: vi.fn(async () => void order.push(`undo ${label}`)), redo: vi.fn(async () => void order.push(`redo ${label}`)) }));

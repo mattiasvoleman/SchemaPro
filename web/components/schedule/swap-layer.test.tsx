@@ -117,6 +117,15 @@ describe("SwapLayer: where one lesson arrives and another leaves, the words of b
     }
   });
 
+  it("gives each label its whole text as its title, since a narrow outline cuts it, and sets it in 11 px, not 10 (g516 L-7)", () => {
+    const { container } = render(<SwapLayer day={1} scale={scale} proposal={TRADE} />);
+    for (const label of container.querySelectorAll<HTMLElement>("[data-swap-label]")) {
+      expect(label.getAttribute("title")).toBe(label.textContent);
+      expect(label.getAttribute("title")!.length).toBeGreaterThan(0);
+      expect(label.className).toContain("text-[11px]");
+    }
+  });
+
   it("draws the lessons that move as one (a parallel block) in one outline with all their names, not one lying over the next", () => {
     const BLOCK: SwapProposal = {
       ...TRADE,
