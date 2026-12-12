@@ -255,8 +255,9 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
           </span>
         </h3>
         <div className="flex flex-wrap items-center gap-2">
+          {/* The state is in the label ("Visas på brädet"): a toggle with aria-pressed keeps ONE label, and this one changes, so a reader would be told it twice and differently (g516 L-5). */}
           {onShow ? (
-            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-pressed={shown && !drawFailed} aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
+            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
               {shown && !drawFailed ? t("shownOnBoard") : t("showOnBoard")}
             </Button>
           ) : null}
@@ -493,10 +494,10 @@ export function SwapDialog({
             ) : null}
 
             {suggestion.proposals.length === 0 ? (
-              <p className="text-sm font-medium">{t("none")}</p>
+              <p className="text-sm font-medium" role="status">{t("none")}</p>
             ) : (
               <>
-                <p className="text-sm font-medium">{t("found", { count: suggestion.proposals.length })}</p>
+                <p className="text-sm font-medium" role="status">{t("found", { count: suggestion.proposals.length })}</p>
                 <ul className="space-y-3" aria-label={t("title")}>
                   {suggestion.proposals.map((proposal) => (
                     <ProposalCard
@@ -537,7 +538,7 @@ export function SwapDialog({
  * or, for a lesson let go on a taken time, the swap with the one lesson that stands there (`swap`).
  */
 export type ProposalAsk =
-  | { kind: "pair"; lessonId: string; otherLessonId: string }
+  | { kind: "pair"; lessonId: string; otherLessonId: string; /** Where the two stand as the page holds them: it is in the key of the question, so that a lesson moved under an open dialog asks again (g516 L-6). */ standing?: string }
   | { kind: "room"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
   | { kind: "swap"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
   /**
@@ -722,23 +723,26 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         </Notice>
       ) : null}
 
-      {found?.refusals && found.refusals.length > 0 ? (
-        <div className="space-y-1 text-sm" data-swap-refusals>
-          <p className="font-medium">{t("pair.refused")}</p>
-          <ul className="list-disc space-y-1 pl-5">
-            {found.refusals.map((refusal, index) => (
-              <li key={`${refusal.lessonId}-${index}`}>
-                {labelOf?.(refusal.lessonId) ? <span className="font-medium">{labelOf(refusal.lessonId)}: </span> : null}
-                {refusal.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      {/* The live region is on the page before the question is answered, empty, so that what is put in it is read: "Bytet går inte" is said when it comes (g516 L-5). */}
+      <div role="status" aria-live="polite" className="empty:!mt-0 empty:h-0">
+        {found?.refusals && found.refusals.length > 0 ? (
+          <div className="space-y-1 text-sm" data-swap-refusals>
+            <p className="font-medium">{t("pair.refused")}</p>
+            <ul className="list-disc space-y-1 pl-5">
+              {found.refusals.map((refusal, index) => (
+                <li key={`${refusal.lessonId}-${index}`}>
+                  {labelOf?.(refusal.lessonId) ? <span className="font-medium">{labelOf(refusal.lessonId)}: </span> : null}
+                  {refusal.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
 
       {found && found.proposals.length > 0 ? (
         <>
-          <p className="text-sm font-medium">{t("found", { count: found.proposals.length })}</p>
+          <p className="text-sm font-medium" role="status">{t("found", { count: found.proposals.length })}</p>
           <ul className="space-y-3" aria-label={t(ask.kind === "pair" ? "pair.title" : ask.kind === "swap" ? "pair.dropTitle" : "room.title")}>
             {found.proposals.map((proposal) => (
               <ProposalCard
@@ -826,7 +830,7 @@ export function SwapPairDialog({ open, onOpenChange, lessons, teacherName, roomN
         </DialogHeader>
         {open && first && second ? (
           <SwapProposals
-            ask={{ kind: "pair", lessonId: first.id, otherLessonId: second.id }}
+            ask={{ kind: "pair", lessonId: first.id, otherLessonId: second.id, standing: `${first.dayOfWeek} ${first.startTime}|${second.dayOfWeek} ${second.startTime}` }}
             labelOf={labelOf}
             teacherName={teacherName ?? (() => null)}
             roomName={roomName ?? (() => null)}

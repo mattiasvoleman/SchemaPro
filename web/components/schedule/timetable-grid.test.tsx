@@ -528,6 +528,28 @@ describe("TimetableGrid overlap lanes", () => {
     expect(biologi.style.width).toBe(algebra.style.width);
   });
 
+  it("says the word of the mark once to a screen reader when its sentence starts with the word: 'Undantag Undantag: ...' was read twice (g487 L-3)", () => {
+    const marked = makeLesson({ id: "b", title: "Biologi", mark: "Undantag", markLabel: "Undantag: lektionen står mot ramtiden med flit." });
+    const { rerender } = render(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked]} />);
+    // Wide: the word is drawn, and hidden from the reader, whose sentence begins with it.
+    let button = screen.getByRole("button", { name: /Biologi/ });
+    expect(button.querySelector("[data-lesson-mark] > [aria-hidden='true']")).toHaveTextContent("Undantag");
+    expect(button).toHaveAccessibleName(expect.stringMatching(/Undantag: lektionen står mot ramtiden med flit\./));
+    expect(button).not.toHaveAccessibleName(expect.stringMatching(/Undantag\s+Undantag/));
+    // Narrow: the sign's text is the sentence as it is.
+    rerender(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked, makeLesson({ id: "c", title: "Kemi" })]} />);
+    button = screen.getByRole("button", { name: /Biologi/ });
+    expect(button.querySelector("[data-lesson-mark] > .sr-only")?.textContent).toBe("Undantag: lektionen står mot ramtiden med flit.");
+  });
+
+  it("says the word once on a block's card too, whose sentence names the member before the word: 'Undantag Franska: Undantag: ...' (g487 L-3)", () => {
+    const marked = makeLesson({ id: "b", title: "Biologi", mark: "Undantag", markLabel: "Franska: Undantag: ramtiden." });
+    render(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked]} />);
+    const button = screen.getByRole("button", { name: /Biologi/ });
+    expect(button).not.toHaveAccessibleName(expect.stringMatching(/Undantag\s*Franska/));
+    expect(button).toHaveAccessibleName(expect.stringMatching(/Franska: Undantag: ramtiden\./));
+  });
+
   it("draws the mark as the word on a day of up to two lanes, and as a sign on a day of three or more, where the card is too narrow for the word and it would take the lesson's name", () => {
     const marked = makeLesson({ id: "b", title: "Biologi", mark: "Undantag", markLabel: "ramtiden" });
     const { rerender } = render(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked]} />);

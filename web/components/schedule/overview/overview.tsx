@@ -46,14 +46,16 @@ const KEYS: Record<string, OverviewKey | undefined> = {
 
 /** Under 640 px: a list, one resource after another and the days in it, in place of the grid (a day segment of the grid is then under 80 px). */
 const LIST = "(max-width: 639px)";
+/** One function for every render: a new one would be unsubscribed and subscribed again by React at each of them (g648 F15). */
+function subscribeToList(notify: () => void): () => void {
+  if (typeof window.matchMedia !== "function") return () => undefined;
+  const query = window.matchMedia(LIST);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+}
 function useList(): boolean {
   return useSyncExternalStore(
-    (notify) => {
-      if (typeof window.matchMedia !== "function") return () => undefined;
-      const query = window.matchMedia(LIST);
-      query.addEventListener("change", notify);
-      return () => query.removeEventListener("change", notify);
-    },
+    subscribeToList,
     () => typeof window.matchMedia === "function" && window.matchMedia(LIST).matches,
     () => false,
   );
@@ -324,8 +326,9 @@ export function OverviewView({ lessons, toGrid, per, names, selectedIds: ticks, 
     if (bar.dataset.r === undefined) return;
     const key = event.ctrlKey && event.key === "Home" ? "top" : event.ctrlKey && event.key === "End" ? "bottom" : KEYS[event.key];
     if (!key || event.altKey || event.metaKey) return;
-    event.preventDefault();
     const target = moveFocus(refs.current.rows, { row: Number(bar.dataset.r), index: Number(bar.dataset.i) }, key);
+    // The page keys at the first or last row move nothing, and are then the browser's: swallowed, they would stop the page from scrolling (g648 F13). The arrows stay the grid's.
+    if (target || (key !== "pageUp" && key !== "pageDown")) event.preventDefault();
     if (target) refs.current.focusAt(target);
   }, []);
   /** A Space that opened a button on key-up is not wanted: the key-down ticked. */

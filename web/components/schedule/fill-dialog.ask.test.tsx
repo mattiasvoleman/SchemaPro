@@ -148,6 +148,40 @@ describe("a laid answer", () => {
     expect(apply.mock.calls[0]![0].placed.map((entry: { key: string }) => entry.key)).toEqual(["k1", "k2", "k3"]);
   });
 
+  it("says that the engine was put no question when every brick was left out of it, and not that it laid 0 lessons (g572 L-3)", async () => {
+    ask.mockResolvedValue(answerOf({ status: "NOT_ASKED", placed: [], asked: 2, notAsked: [{ brick: brick("k1"), reason: "POST_WITH_OWN_PLACES" }, { brick: brick("k2", { subjectId: "s2" }), reason: "NO_PLACE" }] }));
+    view();
+    await askNow();
+    expect(await screen.findByText("Motorn fick ingen fråga, så ingen lektion är lagd.")).toBeTruthy();
+    expect(screen.queryByText(/Motorn lade 0 lektioner/)).toBeNull();
+    expect(screen.getByText(/2 brickor ingick inte i frågan, eftersom veckan inte har någon plats av deras längd eller deras poster har egna fästen/)).toBeTruthy();
+    expect(screen.getByText("Matematik 7A")).toBeTruthy();
+    expect(screen.getByText("Svenska 7A")).toBeTruthy();
+  });
+
+  it("names the bricks left out of the question beside the ones it laid: 'Lade 1 av 3' has two bricks no sentence accounts for (g572 L-3)", async () => {
+    ask.mockResolvedValue(answerOf({ placed: [place("k1", 2, 540)], asked: 3, notAsked: [{ brick: brick("k2"), reason: "NO_PLACE" }, { brick: brick("k3", { subjectId: "s2" }), reason: "NO_PLACE" }] }));
+    view();
+    await askNow();
+    expect(await screen.findByText(/Motorn lade 1 lektion\./)).toBeTruthy();
+    expect(screen.getByText(/2 brickor ingick inte i frågan/)).toBeTruthy();
+    expect(screen.getByText("Svenska 7A")).toBeTruthy();
+  });
+
+  it("says it in English as well, and says nothing of bricks left out when none were", async () => {
+    ask.mockResolvedValue(answerOf({ status: "NOT_ASKED", placed: [], asked: 1, notAsked: [{ brick: brick("k1"), reason: "NO_PLACE" }] }));
+    view("en");
+    fireEvent.click(await screen.findByRole("button", { name: /^Ask the engine$/ }));
+    expect(await screen.findByText("The engine was not asked anything, so no lesson is laid.")).toBeTruthy();
+    expect(screen.getByText(/1 brick was left out of the question/)).toBeTruthy();
+    cleanup();
+    ask.mockResolvedValue(answerOf());
+    view();
+    await askNow();
+    await screen.findByText(/Motorn lade 3 lektioner/);
+    expect(screen.queryByText(/ingick inte i frågan/)).toBeNull();
+  });
+
   it("says which places the judge refused, each with the sentence a refused hand edit has, and offers Ta in for the rest only", async () => {
     ask.mockResolvedValue(
       answerOf({

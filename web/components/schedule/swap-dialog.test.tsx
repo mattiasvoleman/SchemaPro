@@ -137,6 +137,8 @@ describe("SwapDialog: what it shows of a proposal", () => {
     await opened();
     expect(swaps.suggest.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a" });
     expect(screen.getByText("found(2)")).toBeInTheDocument();
+    // The count is a live region, so that a reader is told what the question found (g516 L-5).
+    expect(screen.getByText("found(2)")).toHaveAttribute("role", "status");
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
       "swap: Matematik 7A, Tyska 7B, Franska 7C",
       "chain: Matematik 7A, Tyska 7B, Svenska 7D",
@@ -209,6 +211,7 @@ describe("SwapDialog: what it shows of a proposal", () => {
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion({ proposals: [], stats: { ...suggestion().stats, truncated: true } }));
     render(dialog());
     expect(await screen.findByText("none")).toBeInTheDocument();
+    expect(screen.getByText("none")).toHaveAttribute("role", "status");
     expect(screen.getByText("truncated")).toBeInTheDocument();
   });
 

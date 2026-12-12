@@ -101,10 +101,10 @@ function mount() {
  * (g470 M-2) and not the first member's alone.
  */
 const TIMED = { startMinutes: 600, endMinutes: 660, dayOfWeek: 1 };
-const gridOf = (member: MasterLesson, mark?: { mark: string; markLabel: string }) => ({
+const gridOf = (member: MasterLesson, mark?: { mark: string; markLabel: string }, over: { title?: string; subtitle?: string } = {}) => ({
   id: member.id,
-  title: member.subjectId === "de" ? "Tyska" : "Franska",
-  subtitle: "",
+  title: over.title ?? (member.subjectId === "de" ? "Tyska" : "Franska"),
+  subtitle: over.subtitle ?? "",
   color: "#000",
   locked: false,
   ...TIMED,
@@ -135,6 +135,14 @@ describe("a block's card and the mark of an exemption", () => {
     const [card] = kit().grid(lessons, (member) => gridOf(member, marks[member.id]));
     expect(card!.mark).toBe("Undantag");
     expect(card!.markLabel).toBe("Tyska: Undantag: klassens lunch. Franska: Undantag: ramtiden.");
+  });
+
+  it("names the group as well when two members of the card have the same subject: 'Franska: ...' would not say which of them it is (g487 L-4)", async () => {
+    const { kit } = mount();
+    await waitFor(() => expect(kit()).not.toBeNull());
+    const marks: Record<string, { mark: string; markLabel: string }> = { "b-fr": { mark: "Undantag", markLabel: "Undantag: ramtiden." } };
+    const [card] = kit().grid(lessons, (member) => gridOf(member, marks[member.id], { title: "Franska", subtitle: member.id === "b-fr" ? "7B ⊕2 · A. Berg" : "7A · K. Lind" }));
+    expect(card!.markLabel).toBe("Franska 7B ⊕2: Undantag: ramtiden.");
   });
 
   it("keeps a member's own mark when the member is shown alone (a filter), in the card that names its block", async () => {

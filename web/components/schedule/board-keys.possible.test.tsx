@@ -287,6 +287,29 @@ describe("1 to 9: the marker goes to the best times", () => {
     expect(onLessonChange).toHaveBeenCalledWith("a", { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 });
   });
 
+  it("says there is no such time for a number whose time lies outside the hours the board draws: the marker is never put on a square that is not there (g489 L-2)", async () => {
+    // The gateway is asked from 07:00 to 18:00; the board draws 08:00 to 16:00 here, so an offer at 07:00 has no square.
+    const early = { ...TIMES.options[0]!, rank: 4, startMinutes: 420, endMinutes: 480, lessons: [{ lessonId: "a", roomId: "r1", startMinutes: 420, endMinutes: 480 }] };
+    post.mockResolvedValue({ ...TIMES, options: [...TIMES.options, early] });
+    await board();
+    await takeUp();
+    key("a", { key: "4" });
+    expect(said()).toBe("Det finns inget förslag 4.");
+    key("a", { key: "1" });
+    expect(said()).toBe("Tisdag 08:00–09:00: förslag 1. Enter lägger.");
+  });
+
+  it("takes a number whose time ends exactly where the board's last hour ends, and says there is none for one that ends after it (g489 L-2, the late side)", async () => {
+    const at = (rank: number, startMinutes: number) => ({ ...TIMES.options[0]!, rank, startMinutes, endMinutes: startMinutes + 60, lessons: [{ lessonId: "a", roomId: "r1", startMinutes, endMinutes: startMinutes + 60 }] });
+    post.mockResolvedValue({ ...TIMES, options: [...TIMES.options, at(4, 900), at(5, 930)] });
+    await board();
+    await takeUp();
+    key("a", { key: "4" });
+    expect(said()).toBe("Tisdag 15:00–16:00: förslag 4. Enter lägger.");
+    key("a", { key: "5" });
+    expect(said()).toBe("Det finns inget förslag 5.");
+  });
+
   it("keeps the lesson's own length, and goes to a time in another room as well", async () => {
     await board();
     await takeUp();

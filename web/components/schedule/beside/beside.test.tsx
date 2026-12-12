@@ -143,6 +143,22 @@ describe("BesideView", () => {
     expect(headings).toHaveLength(3);
   });
 
+  it("names the kind before a name that only begins with the same letters: a room called Salong 3 is Sal Salong 3, and one called Sal 101 or Sal is not (g653 F14)", () => {
+    show({ names: { ...names, room: (id: string) => ({ r1: "Salong 3", r2: "Sal" })[id] } });
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "");
+    expect(headings[2]).toMatch(/^Sal Salong 3/);
+  });
+
+  it("does not repeat the kind for a room called exactly Sal, nor for Sal 101 (g653 F14)", () => {
+    for (const room of ["Sal", "Sal 101"]) {
+      show({ names: { ...names, room: () => room } });
+      const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "");
+      expect(headings[2], room).toMatch(room === "Sal" ? /^Sal\d/ : /^Sal 101/);
+      expect(headings[2], room).not.toMatch(/Sal Sal/);
+      cleanup();
+    }
+  });
+
   it("says that the lesson is parked when it is, and not only the title of a lesson that has no place (g652 F11)", () => {
     show({ lesson: lesson("a", { isParked: true }), lessons: [lesson("a", { isParked: true }), ...lessons.slice(1)] });
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("Bredvid: Matematik · 7A · A. Ek · A12 (parkerad: står inte i schemat)");
