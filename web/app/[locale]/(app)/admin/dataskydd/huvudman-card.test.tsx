@@ -60,7 +60,7 @@ describe("HuvudmanCard", () => {
   it("names the owner, who of it reads the school, and its keys, and lets the decider leave it", async () => {
     get.mockResolvedValue(
       view({
-        owner: { id: H, name: "Vimmerby kommun", organisationNumber: "2120000688", since: "2026-10-01T08:00:00.000Z", acceptedBy: "Rut Rektor" },
+        owner: { id: H, name: "Exempelby kommun", organisationNumber: "2120000688", since: "2026-10-01T08:00:00.000Z", acceptedBy: "Rut Rektor" },
         readers: [
           { id: "m1", firstName: "Pia", lastName: "Planerare", role: "PLANERARE", isActive: true, ownRow: "INACTIVE" },
           { id: "m2", firstName: "Kim", lastName: "Kommun", role: "KOMMUNADMINISTRATOR", isActive: false, ownRow: null },
@@ -71,7 +71,7 @@ describe("HuvudmanCard", () => {
     del.mockResolvedValue(undefined);
     const user = userEvent.setup();
     renderCard();
-    expect(await screen.findByText(/Vimmerby kommun är skolans huvudman sedan/)).toHaveTextContent("Godkänt av Rut Rektor.");
+    expect(await screen.findByText(/Exempelby kommun är skolans huvudman sedan/)).toHaveTextContent("Godkänt av Rut Rektor.");
     expect(screen.getByText(/^Pia Planerare, planerare/)).toBeInTheDocument();
     // A deactivated row of her own here: she reads as the huvudman's reader in its place.
     expect(screen.getByText(sv.dataProtection.huvudman.ownRowInactive)).toBeInTheDocument();
@@ -79,11 +79,11 @@ describe("HuvudmanCard", () => {
     expect(screen.getByText("Kim Kommun, kommunadministratör (avaktiverad)")).toBeInTheDocument();
     expect(screen.getByText(/Elevregistret · aldrig använd/)).toBeInTheDocument();
 
-    const leave = screen.getByRole("button", { name: "Lämna Vimmerby kommun" });
+    const leave = screen.getByRole("button", { name: "Lämna Exempelby kommun" });
     expect(leave).toHaveAttribute("data-writes", "DECIDES");
     await user.click(leave);
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: "Lämna Vimmerby kommun" }));
+    await user.click(within(dialog).getByRole("button", { name: "Lämna Exempelby kommun" }));
     expect(del).toHaveBeenCalledWith("/api/v1/huvudman-ownership");
   });
 
@@ -104,7 +104,7 @@ describe("HuvudmanCard", () => {
   it("offers no yes to a second huvudman while the school has one", async () => {
     get.mockResolvedValue(
       view({
-        owner: { id: H, name: "Vimmerby kommun", organisationNumber: null, since: "2026-10-01T08:00:00.000Z", acceptedBy: null },
+        owner: { id: H, name: "Exempelby kommun", organisationNumber: null, since: "2026-10-01T08:00:00.000Z", acceptedBy: null },
         requests: [{ huvudmanId: H2, name: "Annan kommun", organisationNumber: null, requestedAt: "2026-10-20T08:00:00.000Z" }],
       }),
     );

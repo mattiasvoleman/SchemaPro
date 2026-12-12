@@ -60,7 +60,7 @@ const SubjectFactorsTable = lazy(() =>
  *
  * THE RIKTMÄRKE HAS NO DEFAULT, by design, and the card says so twice: the
  * field's placeholder reads "tomt = ingen jämförelse", and the suggestion is
- * a button that fills 1 080 with its source in the helper text — Vimmerby's
+ * a button that fills 1 080 with its source in the helper text — a municipality's
  * principer and the Sveriges Lärare survey — rather than a value quietly
  * waiting in the box. A number nobody chose would be the thing the
  * TeacherWorkRule header warns against.

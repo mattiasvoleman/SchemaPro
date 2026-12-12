@@ -75,11 +75,11 @@ describe("SchoolSwitcher", () => {
     const read = school("66666666-6666-4666-8666-666666666666", "Lunden", {
       role: "SCHOOL_ADMIN",
       adminProfile: "LASARE",
-      huvudman: { id: "h", name: "Vimmerby kommun", role: "PLANERARE", memberId: "m", firstName: "Pia", lastName: "P" },
+      huvudman: { id: "h", name: "Exempelby kommun", role: "PLANERARE", memberId: "m", firstName: "Pia", lastName: "P" },
     });
     render(await SchoolSwitcher({ schools: [A, read], currentName: "Ekbacken", locale: "sv" }));
     const button = screen.getByRole("button", { name: /Lunden/ });
-    expect(button.textContent).toContain("Läsare för Vimmerby kommun");
+    expect(button.textContent).toContain("Läsare för Exempelby kommun");
     expect(button).not.toBeDisabled();
   });
 
