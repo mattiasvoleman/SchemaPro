@@ -44,7 +44,10 @@ import {
   BoardQueryDto,
   BulkDto,
   CounterQueryDto,
+  CoverApplyResponse,
+  CoverBulkResponse,
   CoverSettingsDto,
+  CoverUndoResponse,
   CreateAbsenceDto,
   CreateAvailabilityDto,
   CreateReasonDto,
@@ -209,14 +212,14 @@ export class CoverController {
     @Param('lessonId', uuid()) lessonId: string,
     @Query() query: UndoQueryDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<{ lessonId: string; absenceId: string }> {
+  ): Promise<CoverUndoResponse> {
     return this.cover.undo(lessonId, query.absenceId, user);
   }
 
   @Post('bulk')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  bulk(@Body() dto: BulkDto, @CurrentUser() user: AuthenticatedUser): Promise<{ done: number }> {
+  bulk(@Body() dto: BulkDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverBulkResponse> {
     return this.cover.bulk(dto, user);
   }
 
@@ -246,7 +249,7 @@ export class CoverController {
     @Param('date') date: string,
     @Body() dto: ApplyDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<{ applied: number }> {
+  ): Promise<CoverApplyResponse> {
     return this.suggestions.apply(isoDate(date), dto, user);
   }
 

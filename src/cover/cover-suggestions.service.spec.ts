@@ -1,8 +1,10 @@
+import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { CoverService } from './cover.service';
 import { basisOf, CoverSuggestionsService } from './cover-suggestions.service';
+import * as dayStore from './day-apply-store';
 import { attendanceSpan } from '../staffing/staffing-enforcement';
 import { yearTargetMinutesPerWeek } from '../staffing/teacher-load';
 
@@ -956,6 +958,81 @@ describe('CoverSuggestionsService', () => {
       expect(cover.decideInTransaction).toHaveBeenCalled();
       expect(cover.tellWithin).toHaveBeenCalled();
       expect(cover.afterCommit).not.toHaveBeenCalled();
+    });
+
+    // The spies on the day's store are taken off again after each test: later tests use the real flush.
+    afterEach(() => jest.restoreAllMocks());
+
+    it('apply names the lesson of an absence that was removed while the day was decided, when the writes are refused by the key (g614 L-1)', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      // The day's writes are refused by the key to the absence: the transaction is aborted, so the lesson is named after it, from a read of its own.
+      const real = dayStore.loadDayStore;
+      jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
+        ...(await real(...args)),
+        flush: async () => {
+          throw new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: 'test' });
+        },
+      }));
+      const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
+      let named: unknown;
+      tx.teacherAbsence.findMany.mockImplementation(async (query: { where?: { id?: unknown; status?: unknown }; select?: unknown }) => {
+        if (query.where?.id && query.where.status === undefined) {
+          named = query;
+          return [];
+        }
+        return (before as (q: unknown) => Promise<unknown>)(query);
+      });
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({
+        response: { code: 'COVER_NOT_AFFECTED', params: { lessonId: LESSON } },
+      });
+      expect(named).toEqual({ where: { id: { in: [ABSENCE] } }, select: { id: true } });
+      expect(cover.tellWithin).not.toHaveBeenCalled();
+      expect(cover.afterCommit).not.toHaveBeenCalled();
+    });
+
+    it('apply names the lesson also when the key refusal comes from a raw statement (P2010 with 23503 under it), as the day\'s UPDATEs of its own decisions give it (g614 L-1)', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const real = dayStore.loadDayStore;
+      jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
+        ...(await real(...args)),
+        flush: async () => {
+          throw new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: '23503' } } } });
+        },
+      }));
+      const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
+      tx.teacherAbsence.findMany.mockImplementation(async (query: { where?: { id?: unknown; status?: unknown } }) =>
+        query.where?.id && query.where.status === undefined ? [] : (before as (q: unknown) => Promise<unknown>)(query),
+      );
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({ response: { code: 'COVER_NOT_AFFECTED', params: { lessonId: LESSON } } });
+    });
+
+    it('apply answers a key refusal that is not a missing absence as the write would: COVER_INVALID, not a lesson that is not affected (g614 L-1)', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const real = dayStore.loadDayStore;
+      jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
+        ...(await real(...args)),
+        flush: async () => {
+          throw new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated', { code: 'P2003', clientVersion: 'test' });
+        },
+      }));
+      // The absence is still there (it is the substitute that is gone, say): nothing to name.
+      const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
+      tx.teacherAbsence.findMany.mockImplementation(async (query: { where?: { id?: unknown; status?: unknown } }) =>
+        query.where?.id && query.where.status === undefined ? [{ id: ABSENCE }] : (before as (q: unknown) => Promise<unknown>)(query),
+      );
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({ response: { code: 'COVER_INVALID' } });
+    });
+
+    it('apply lets another failure of the writes through as it was', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const real = dayStore.loadDayStore;
+      jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({ ...(await real(...args)), flush: async () => Promise.reject(new Error('connection lost')) }));
+      await expect(service.apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, testUser())).rejects.toThrow('connection lost');
+      // It asks nothing of the absences afterwards: that read is for a refusal by a key.
+      expect(tx.teacherAbsence.findMany).not.toHaveBeenCalledWith({ where: { id: { in: [ABSENCE] } }, select: { id: true } });
     });
 
     it('apply refuses, naming the lesson, an absence whose time was moved off the lesson while the day was decided (and lets a pair that had a decision be)', async () => {

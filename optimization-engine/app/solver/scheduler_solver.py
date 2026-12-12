@@ -5430,8 +5430,7 @@ class SchedulerSolver:
             except InvalidScheduleInputError as refusal:
                 logger.info("years step=%d/%d refused to build: %s [requestId=%s]", number, len(units), refusal.code, request.request_id)
                 return None
-            # The meals the week's lunch stage settled, for the classes this step has: the same warm start phase 1a's model is
-            # given, and the lessons are searched around meals that have a place.
+            # No lunch hints are given to a step (the docstring says why: measured, DEPLOYMENT §35.9): only the previous schedule's slots go in (g482 L-3).
             # The previous schedule's slots of the year being laid: where phase 1b would have started (the steps are built
             # without the objective, so no hint of the disruption term is in them and none is named twice).
             self._hint_previous_lessons(model, decisions, step.previous_lessons)

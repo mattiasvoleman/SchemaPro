@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { ConflictException, HttpException, Injectable, Logger, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { retryOnceIfBusyOrConflictOrConnectionLost } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import type { AiEngineSuggestChangesResponse } from './interfaces/suggest-changes.interface';
 import { OptimizationProxyService } from './optimization-proxy.service';
 import { lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
 import { yearHasActiveCandidateRun } from './schedule-candidates.service';
-import { analysisHoldsSql, leaseEndSql } from './suggestions-running';
+import { ANALYSIS_ALIVE_SECONDS, analysisHoldsSql, leaseEndSql } from './suggestions-running';
 import {
   ANALYSIS_HEARTBEAT_MS,
   STALE_AFTER_MS,
@@ -206,7 +207,14 @@ export class SuggestionsService implements OnModuleDestroy {
     // followed by a renewal. A beat is not started while the last one is still being written (a full pool must not pile them up).
     const key = `${jobId}:${startedAt}`;
     let beating = false;
+    const began = Date.now();
     const timer = setInterval(() => {
+      // An analysis whose engine call has no answer after the route's own limit (ANALYSIS_ALIVE_SECONDS) is not renewed any more: a run() that never ends, in a process that lives, would hold the year's place
+      // for ever (g506 L-5). Its lease then lapses and reads as the abandonment it is.
+      if (Date.now() - began > ANALYSIS_ALIVE_SECONDS * 1000) {
+        clearInterval(timer);
+        return;
+      }
       if (beating) return;
       beating = true;
       void this.renew(jobId, user, startedAt).finally(() => {
@@ -280,7 +288,9 @@ export class SuggestionsService implements OnModuleDestroy {
    */
   private async write(jobId: string, user: AuthenticatedUser, startedAt: string, outcome: SuggestionsStored): Promise<void> {
     const ended = suggestionsOf(outcome) ?? failedSuggestions(startedAt, 'ENGINE_FAILED', new Date());
-    await this.prisma.withRls(user, async (tx: PrismaClient) => {
+    // Made once more when the pool had no connection for it, the database aborted it for another writer, or the connection was lost (the roadmap, 2026-12-05): the UPDATE is guarded on the column's own state
+    // (RUNNING, and this call's startedAt), so a first try that had committed leaves the second nothing to write. Without it the analysis stands RUNNING until its lease runs out.
+    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx: PrismaClient) => {
       // What the press was asked over, read in the same transaction as the write: an analysis that ends without a list leaves the one it
       // was asked over in the column (settledAs). A press that took the claim after this one was abandoned has another startedAt, and the
       // UPDATE below does not touch it.
@@ -295,6 +305,6 @@ export class SuggestionsService implements OnModuleDestroy {
                       AND "suggestions"->>'state' = 'RUNNING'
                       AND "suggestions"->>'startedAt' = ${startedAt}`,
       );
-    });
+    }));
   }
 }

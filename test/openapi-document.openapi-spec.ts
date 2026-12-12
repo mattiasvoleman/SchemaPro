@@ -263,6 +263,23 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
       expect(schema('RestoreScheduleVersionDto').properties?.['confirmHandChanged']).toMatchObject({ type: 'number', minimum: 0 });
     });
 
+    it('src/cover/dto: the answers of a cover write say the lessons whose notices were not written, and an apply says it was already applied (g579 L-7, g614 L-2)', () => {
+      const answer = (path: string, verb: 'post' | 'delete', name: string) => {
+        const operation = document.paths[path]?.[verb];
+        expect(operation?.responses?.['200']).toMatchObject({ content: { 'application/json': { schema: { $ref: `#/components/schemas/${name}` } } } });
+        return schema(name);
+      };
+      const apply = answer('/api/v1/cover/days/{date}/apply', 'post', 'CoverApplyResponse');
+      expect(apply.required).toEqual(['applied']);
+      expect(Object.keys(apply.properties ?? {}).sort()).toEqual(['alreadyApplied', 'applied', 'unnotified']);
+      const bulk = answer('/api/v1/cover/bulk', 'post', 'CoverBulkResponse');
+      expect(bulk.required).toEqual(['done']);
+      expect(bulk.properties?.['unnotified']).toMatchObject({ type: 'array', items: { type: 'string' } });
+      const undo = answer('/api/v1/cover/lessons/{lessonId}/decision', 'delete', 'CoverUndoResponse');
+      expect(undo.required).toEqual(['lessonId', 'absenceId']);
+      expect(undo.properties?.['unnotified']).toMatchObject({ type: 'array' });
+    });
+
     it('a query DTO becomes query parameters, with its rules', () => {
       const parameters = (document.paths['/api/v1/access-log']?.get?.parameters ?? []) as ParameterObject[];
       expect(parameters.find((parameter) => parameter.name === 'personId')).toMatchObject({ in: 'query', required: true, schema: { type: 'string', format: 'uuid' } });

@@ -349,9 +349,12 @@ class TestThePupils:
 
         The shower's twenty puts the step at 20, so the walk of ten is held as
         twenty: 60 + 20 + 20 + 60 = 160 minutes from the first start to the
-        last end. A day of 160 holds them exactly, idrott first; a day of 140
-        would hold them if the walk were the larger of the two rather than
-        their sum, and does not.
+        last end. A day of 160 holds them, and a day of 140 would hold them if
+        the walk were the larger of the two rather than their sum, and does
+        not. (Which of the two lessons comes first is not asked: with the
+        shower after the last lesson counted, the lab first fits the day too,
+        and the solver is free to lay either; the exact starts were what made
+        one CI run red, g443.)
         """
         payload = _payload([
             _requirement(GROUP, teacher=TEACHER, kind="GYM", minutes_after=20),
@@ -359,8 +362,7 @@ class TestThePupils:
         ])
         _solver, request, response = _solve(payload, SCHEDULE_DAYS="1", SCHEDULE_DAY_END_MINUTES=640)
         assert response.status in {"OPTIMAL", "FEASIBLE"}
-        by_start = sorted(response.lessons, key=lambda lesson: lesson.start_time)
-        assert [lesson.start_time for lesson in by_start] == ["08:00:00", "09:40:00"]
+        assert len(response.lessons) == 2
         assert _travel_problems(request, response.lessons) == []
         _solver, _request, refused = _solve(payload, SCHEDULE_DAYS="1", SCHEDULE_DAY_END_MINUTES=620)
         assert refused.status == "INFEASIBLE"

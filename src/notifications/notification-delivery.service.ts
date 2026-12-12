@@ -532,12 +532,19 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       await this.pace('PUSH', this.pushIntervalMs);
       // Asked BEFORE the packet is counted: a question that fails then hands the row back with the packet still to send.
       const hidden = await hiddenNow();
-      const open = openPushes(row, plan.push[j]!, await closedAmong(requests)).filter((push) => !hidden.has(push.n));
+      // How long the row has waited: an alarm is true for its ten minutes from when it was written, not from when it is sent (g479 L-4).
+      const waited = Math.max(0, (Date.now() - row.createdAt.getTime()) / 1000);
+      const asked = openPushes(row, plan.push[j]!, await closedAmong(requests)).filter((push) => !hidden.has(push.n));
+      const open = asked.filter((push) => !(push.y === 'CRISIS_ALARM' && waited >= URGENT_PUSH_TTL_SECONDS));
+      // Counted as done and not as failed, and said here: an alarm that was left out is otherwise nowhere to be seen (no packet, no failure).
+      if (open.length < asked.length) {
+        this.logger.warn(`Alarm push left out, its ${URGENT_PUSH_TTL_SECONDS} s were spent in the queue [pushes=${asked.length - open.length}, waited=${Math.round(waited)} s]`);
+      }
       // Counted BEFORE the request: Expo has no idempotency key, and a packet that was on its way when this process died
       // must not be sent again by the next.
       if (!(await this.store.advance(row, { pushDone: j + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
       if (open.length === 0) continue;
-      const result = await this.pushPacket(row.schoolId, open);
+      const result = await this.pushPacket(row.schoolId, open, waited);
       if (!(await this.store.advance(row, { pushSent: result.sent, pushFailed: result.failed }, NOTICE_LEASE_MS))) return { kind: 'lost' };
       pushFailed += result.failed;
     }
@@ -608,14 +615,19 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     return rows ?? [];
   }
 
-  private toExpo(push: PlannedPush): ExpoMessage {
+  /**
+   * `waited` is how long the row stood in the queue. An alarm that did is not sent with a fresh ten minutes: the ones it has left, and none at all once they are
+   * gone (the caller leaves it out). Its end is true whenever it comes, and keeps the ten minutes from the sending (g479 L-4).
+   */
+  private toExpo(push: PlannedPush, waited: number): ExpoMessage {
     const urgent = URGENT_PUSH_TYPES.has(push.y);
+    const left = push.y === 'CRISIS_ALARM' ? Math.max(1, Math.ceil(URGENT_PUSH_TTL_SECONDS - waited)) : URGENT_PUSH_TTL_SECONDS;
     return {
       to: push.to,
       title: push.ti,
       body: push.b,
       data: { notificationId: push.n, type: push.y },
-      ttl: urgent ? URGENT_PUSH_TTL_SECONDS : PUSH_TTL_SECONDS,
+      ttl: urgent ? left : PUSH_TTL_SECONDS,
       channelId: urgent ? URGENT_PUSH_CHANNEL : 'default',
       sound: 'default',
       priority: urgent ? 'high' : 'default',
@@ -629,8 +641,8 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
    * (CHANNEL_ERRORS), and one for tickets that could not be stored; a refusal for one device or one message is not the
    * channel failing.
    */
-  private async pushPacket(schoolId: string, packet: readonly PlannedPush[]): Promise<{ sent: number; failed: number }> {
-    const tickets = await this.expo!.send(packet.map((push) => this.toExpo(push)));
+  private async pushPacket(schoolId: string, packet: readonly PlannedPush[], waited: number): Promise<{ sent: number; failed: number }> {
+    const tickets = await this.expo!.send(packet.map((push) => this.toExpo(push, waited)));
     const ok: Array<{ id: string; tokenId: string }> = [];
     const dead = new Set<string>();
     const errors = new Map<string, number>();

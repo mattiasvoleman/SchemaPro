@@ -363,3 +363,26 @@ export class CreateAvailabilityDto {
   @Matches(CLOCK, { message: 'endTime: HH:MM.' })
   endTime!: string;
 }
+
+/*
+ * The answers of the writes that tell their notices after the commit (g579 L-7, g614 L-2). Classes, so that the document describes them: the
+ * plugin reads the property types, and `?` makes a property optional. `unnotified` is there only when a notice could not be written: the lessons
+ * (and passes) whose people were not told, so that the page can say so.
+ */
+export class CoverUndoResponse {
+  lessonId!: string;
+  absenceId!: string;
+  unnotified?: string[];
+}
+
+export class CoverBulkResponse {
+  done!: number;
+  unnotified?: string[];
+}
+
+export class CoverApplyResponse {
+  applied!: number;
+  /** How many of the proposal's items were already this administrator's decisions (a press again after an answer that was lost): then `applied` is 0. */
+  alreadyApplied?: number;
+  unnotified?: string[];
+}

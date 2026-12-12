@@ -1631,10 +1631,21 @@ export class OptimizationProxyService {
    * road holds, and what the engine says it can need when it has said. Logged once, here, with the same figures: the
    * log is where whoever runs the service reads which of the two ways out (DEPLOYMENT.md 5.3) is theirs.
    */
-  private pathClosed(elapsedMs: number, pathLimitSeconds: number, engineCeilingSeconds: number | undefined): ServiceUnavailableException {
+  private pathClosed(
+    elapsedMs: number,
+    pathLimitSeconds: number,
+    engineCeilingSeconds: number | undefined,
+    endedBy: 'WAIT' | 'ROAD',
+  ): ServiceUnavailableException {
     const elapsedSeconds = Math.round(elapsedMs / 1000);
+    // Two ways in, and the log says which (g421 L-2): the API's own wait ran out at the cap the road's limit puts on it, a little under the road's own (clampToPath), so that this service answers first; or an
+    // answer that is the road's came back near the road's limit (closedByRoad: an edge 502 or 504, or a socket closed with nothing on it). The first is not the road closing a call, and the second is.
+    const how =
+      endedBy === 'WAIT'
+        ? `The wait for the AI engine at ${this.aiConfig.baseUrl} ended after ${elapsedSeconds} s without an answer, at the service's own limit, which is held a little under what the road to it allows `
+        : `The road to the AI engine at ${this.aiConfig.baseUrl} closed a call after ${elapsedSeconds} s without an answer `;
     this.logger.error(
-      `The road to the AI engine at ${this.aiConfig.baseUrl} closed a call after ${elapsedSeconds} s without an answer ` +
+      how +
         `(it holds a silent request for ${pathLimitSeconds} s: AI_ENGINE_PATH_IDLE_LIMIT_SECONDS). The engine may still be working. ` +
         `Let the API reach it over the private network (docs/DEPLOYMENT.md 5.3), or lower SOLVER_MAX_TIME_SECONDS.`,
     );
@@ -5442,12 +5453,12 @@ export class OptimizationProxyService {
               // nothing in; and engineMayStillBeSolving said nothing was running.
               if (error instanceof TimeoutError || (error instanceof AxiosError && isAxiosTimeout(error))) {
                 // How long this call waited, and how long the engine says a plain request can take when it has
-                // said (a wait shorter than that is the whole explanation).
+                // said: both go with the run's error (pathClosed: elapsedSeconds, pathLimitSeconds and engineCeilingSeconds).
                 const engineSays = route === 'optimize' ? this.engineCeilingSeconds : undefined;
                 // A wait the road's limit had shortened is the road's doing, whatever the engine was still doing:
                 // the run says what the road holds and not that "the wait is a setting of the service".
                 if (heldByRoad && pathLimitSeconds !== undefined) {
-                  throw this.pathClosed(Date.now() - startedAt, pathLimitSeconds, engineSays);
+                  throw this.pathClosed(Date.now() - startedAt, pathLimitSeconds, engineSays, 'WAIT');
                 }
                 throw new ServiceUnavailableException({
                   message: 'The AI engine did not respond in time.',
@@ -5473,7 +5484,7 @@ export class OptimizationProxyService {
                   ) &&
                   pathLimitSeconds !== undefined
                 ) {
-                  throw this.pathClosed(Date.now() - startedAt, pathLimitSeconds, route === 'optimize' ? this.engineCeilingSeconds : undefined);
+                  throw this.pathClosed(Date.now() - startedAt, pathLimitSeconds, route === 'optimize' ? this.engineCeilingSeconds : undefined, 'ROAD');
                 }
                 if (error.response === undefined) {
                   this.logger.error(

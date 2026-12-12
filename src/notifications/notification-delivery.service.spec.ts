@@ -1008,6 +1008,58 @@ describe('NotificationDeliveryService (push)', () => {
     expect(store.rows.map((row) => row.urgent).sort()).toEqual([false, true]);
   });
 
+  describe('an alarm that waited in the queue (g479 L-4)', () => {
+    const alarm = (type: 'CRISIS_ALARM' | 'CRISIS_ENDED', meta: Record<string, unknown>) =>
+      lesson({ type, meta: { alarmId: 'a1', kind: 'EVACUATION', mode: 'LIVE', startedAt: '2027-01-12T09:10:00.000Z', ...meta }, recipients: [{ userId: 'u1', notificationId: `n-${type}` }] });
+    const phones = () =>
+      tx.$queryRaw.mockImplementation(async (sql: { strings: string[]; values: unknown[] }) =>
+        sql.strings.join('?').includes('app.push_targets(')
+          ? [{ token_id: 't-u1', user_id: 'u1', token: 'ExponentPushToken[u1aaaaaaaa]', locale: 'sv', timezone: 'Europe/Stockholm' }]
+          : [],
+      );
+    const sentOf = () => expo.send.mock.calls.flatMap(([messages]) => messages as Array<Record<string, unknown>>);
+
+    it('is sent with the ten minutes it has left, counted from when it was written and not from when it is sent', async () => {
+      phones();
+      // The row was written eight minutes ago (the queue's clock is moved back before it is made).
+      store.forward(-8 * 60_000);
+      await delivery.enqueue([alarm('CRISIS_ALARM', {})]);
+      await delivery.idle();
+      const [message] = sentOf();
+      expect(message).toMatchObject({ priority: 'high', channelId: 'crisis' });
+      expect(message!['ttl']).toBeGreaterThanOrEqual(119);
+      expect(message!['ttl']).toBeLessThanOrEqual(121);
+    });
+
+    it('is not sent at all once its ten minutes are spent, and that is a packet done and not a failure; its end is still sent, for it is true whenever it comes', async () => {
+      phones();
+      const warned = jest.spyOn(logOf(delivery), 'warn').mockImplementation(() => undefined);
+      store.forward(-11 * 60_000);
+      await delivery.enqueue([alarm('CRISIS_ALARM', {}), alarm('CRISIS_ENDED', { endedAt: '2027-01-12T09:40:00.000Z' })]);
+      await delivery.idle();
+      expect(warned).toHaveBeenCalledWith(expect.stringMatching(/^Alarm push left out, its 600 s were spent in the queue \[pushes=1, waited=6\d\d s\]$/));
+      expect(sentOf().map((message) => (message['data'] as { type: string }).type)).toEqual(['CRISIS_ENDED']);
+      expect(sentOf()[0]).toMatchObject({ ttl: 600 });
+      expect(store.count('DONE')).toBe(1);
+      expect(store.rows[0]).toMatchObject({ pushFailed: 0 });
+    });
+
+    it('is never given more than its ten minutes, though the database\'s clock stands ahead of this process (a row written a little in the future has waited nothing)', async () => {
+      phones();
+      store.forward(30_000);
+      await delivery.enqueue([alarm('CRISIS_ALARM', {})]);
+      await delivery.idle();
+      expect(sentOf()[0]).toMatchObject({ ttl: 600 });
+    });
+
+    it('sends an alarm that did not wait with its ten minutes whole', async () => {
+      phones();
+      await delivery.enqueue([alarm('CRISIS_ALARM', {})]);
+      await delivery.idle();
+      expect(sentOf()[0]).toMatchObject({ ttl: 600 });
+    });
+  });
+
   it('asks each school for its own rows’ phones, so a login with a row at two schools hears only from the school its phone is registered at, never named', async () => {
     // A phone has one owner row, the row the app claimed it under (the school
     // the request chose); push_targets answers a school's rows' tokens only.

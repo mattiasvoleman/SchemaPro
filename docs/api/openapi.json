@@ -6953,7 +6953,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverBulkResponse"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -7054,7 +7061,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverApplyResponse"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -7413,7 +7427,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CoverUndoResponse"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -31227,6 +31248,43 @@
           "hourlyCost"
         ]
       },
+      "CoverApplyResponse": {
+        "type": "object",
+        "properties": {
+          "applied": {
+            "type": "number"
+          },
+          "alreadyApplied": {
+            "type": "number"
+          },
+          "unnotified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "applied"
+        ]
+      },
+      "CoverBulkResponse": {
+        "type": "object",
+        "properties": {
+          "done": {
+            "type": "number"
+          },
+          "unnotified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "done"
+        ]
+      },
       "CoverSettingsDto": {
         "type": "object",
         "properties": {
@@ -31245,6 +31303,27 @@
         "required": [
           "poolPreference",
           "teacherSelfReport"
+        ]
+      },
+      "CoverUndoResponse": {
+        "type": "object",
+        "properties": {
+          "lessonId": {
+            "type": "string"
+          },
+          "absenceId": {
+            "type": "string"
+          },
+          "unnotified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "lessonId",
+          "absenceId"
         ]
       },
       "CreateAbsenceDto": {
