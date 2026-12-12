@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { brickRefOfKey, FILL_MOVABLE_REASONS, ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -157,6 +157,58 @@ describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () =
   it("says what the lock means for the next Generera, which is the reason the word is there", () => {
     for (const text of sentences(sv as never)) expect(text, text).toMatch(/Nästa Generera lägger inte om/);
     for (const text of sentences(en as never)) expect(text, text).toMatch(/The next Generera does not move/);
+  });
+});
+
+describe("Det som blev över (E13 d): the reasons the page offers a box for are the ones \"får flytta\" makes room for", () => {
+  const MOVE = readFileSync(join(ROOT, "src", "board-fill", "fill-move.ts"), "utf8");
+
+  it("are the gateway's MOVABLE_REASONS, each a reason the page has a sentence for", () => {
+    const theirs = [...(/export const MOVABLE_REASONS[^=]*=\s*new Set<[^>]*>\(\[([^\]]*)\]\)/.exec(MOVE)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(sorted([...FILL_MOVABLE_REASONS])).toEqual(sorted(theirs));
+    for (const reason of FILL_MOVABLE_REASONS) expect(FILL_LEFT_REASONS).toContain(reason);
+  });
+
+  it("names a brick by the key the answer gives it, as the tray names it", () => {
+    expect(brickRefOfKey("p1|t1|60|2")).toEqual({ postId: "p1", teacherId: "t1", minutes: 60, nth: 2 });
+    expect(brickRefOfKey("p2|-|45|1")).toEqual({ postId: "p2", teacherId: null, minutes: 45, nth: 1 });
+    for (const bad of ["", "p1", "p1|t1|60", "p1|t1|60|0", "p1|t1|x|1", "p1|t1|60|1|2", "|t1|60|1"]) expect(brickRefOfKey(bad), bad).toBeNull();
+  });
+});
+
+describe("Lås upp omgången (E13): the web's mirror of the gateway's hand-over, held to the source", () => {
+  const RELEASE = readFileSync(join(ROOT, "src", "board-fill", "fill-release.service.ts"), "utf8");
+  const RELEASE_DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill-release.dto.ts"), "utf8");
+  const CONTROLLER = readFileSync(join(ROOT, "src", "board-fill", "board-fill.controller.ts"), "utf8");
+
+  it("asks the route the gateway has, and reads the fields it answers", () => {
+    expect(CONTROLLER).toMatch(/@Controller\('api\/v1\/board-fill'\)/);
+    expect(CONTROLLER).toMatch(/@Post\('release'\)/);
+    const theirs = fieldsOf(RELEASE, "FillReleaseResult");
+    const ours = fieldsOf(WEB, "FillReleased");
+    expect(ours.length).toBeGreaterThan(0);
+    expect(sorted(ours)).toEqual(sorted(theirs));
+  });
+
+  it("names the version within what the gateway takes, and sends no more lessons than it takes at once", () => {
+    const cap = /@MaxLength\((\d+)\)\s*\n\s*versionName\?: string;/.exec(RELEASE_DTO)?.[1];
+    expect(cap, "FillReleaseDto.versionName has no @MaxLength").toBeDefined();
+    expect(FILL_VERSION_NAME_MAX).toBeLessThanOrEqual(Number(cap));
+    // A Ta in lays at most FILL_MAX_BRICKS and moves at most FILL_MAX_MOVED: the lessons of one round are always within what a hand-over takes.
+    const most = Number(/FILL_RELEASE_MAX_LESSONS = (\d+);/.exec(RELEASE_DTO)?.[1]);
+    expect(most).toBeGreaterThanOrEqual(FILL_MAX_BRICKS + 30);
+  });
+
+  it("says the reasons a lesson is left as the gateway names them, and its two refusals have a sentence in both languages", () => {
+    const reasons = [...(/export type ReleaseKeptReason = ([^;]*);/.exec(RELEASE)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    expect(sorted(reasons)).toEqual(["EXEMPT", "FROM_PLACEMENT", "OTHERS", "PARKED"]);
+    // The one that has a sentence of the catalogue's; a lesson gone is said of the round by the dialog itself (handOverStale), since the Ta in's "proposal" is no word for it.
+    for (const messages of [sv, en]) {
+      expect(Object.keys(messages.common.codes)).toContain("BOARD_RELEASE_GENERATE_RUNNING");
+      expect(messages.fillDialog.handOverStale).toMatch(/\S/);
+    }
+    expect(RELEASE).toContain("export const BOARD_RELEASE_GENERATE_RUNNING = 'BOARD_RELEASE_GENERATE_RUNNING';");
   });
 });
 

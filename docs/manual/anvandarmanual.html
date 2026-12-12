@@ -6953,7 +6953,9 @@
       Generera annars ersätter hålls där de ligger. Det passar efter att en
       lärare, en sal eller en klass har ändrats, och en oförändrad vecka ger
       samma schema tillbaka. Har läsåret inget schema än finns inget att utgå
-      från, och körningen nekas innan motorn startar.</li>
+      från, och körningen nekas innan motorn startar. Det du lagt med
+      <span class="ui">Lägg det som går</span> är dina lektioner och låsta, och
+      de är då inte med: lämna dem till motorn först (5.3).</li>
     <li><span class="ui">Håll resten</span>: det enda valet som <em>låser</em>.
       Lektionerna som Generera annars ersätter, de motorn lagt och ingen tagit
       över, står kvar som de är, som lås för motorn. Den lägger bara det som
@@ -8483,6 +8485,38 @@
     finns bara medan dialogen är öppen.
   </p>
   <p>
+    <strong>Lämna omgången till motorn.</strong> Det påfyllningen lägger är dina
+    lektioner och låsta, och Generera håller dem fast. Det går inte att göra med
+    allt påfyllningen lagt: motorn blir antingen bevisat utan lösning eller
+    hinner inte klart. Därför finns rutan
+    <span class="ui">Lämna lektionerna till motorn när de är lagda</span>, som du
+    sätter på före <em>Ta in</em>, och <span class="ui">Lås upp omgång</span> för
+    en omgång som redan är inne. Lektionerna blir olåsta och motorns: ingen lås,
+    och nästa Generera får flytta eller byta ut dem. Välj då
+    <span class="ui">Årets grundschema som det är</span> (5.2), så börjar motorn
+    från lektionernas tider och väljer sal själv; en körning
+    <span class="ui">Från början</span> byter ut dem. Det är ingen genväg till ett
+    helt schema: på veckor med ämnen i grupper, som skolans, hittade motorn inget
+    schema inom en körning, varken med påfyllningens lektioner som start eller som
+    lås, så det som blev över lägger du själv med <em>Får lektioner som redan
+    ligger flyttas</em> och <span class="ui">Gör plats för de valda</span>
+    (nedan). Det du får av att lämna över är lektioner som inte längre är låsta:
+    de går att flytta. En
+    version sparas först (<em>Före överlämning till motorn</em>), ingenting flyttas
+    och inget publicerat ändras, och den senaste omgången går fortfarande att
+    ångra: dialogen kräver då att inget annat ändrats sedan. Ångrar du en senare
+    omgång som togs in före överlämningen av en tidigare, ångras också den
+    överlämningen (lektionerna är låsta igen), och dialogen visar knappen på den
+    omgången igen. Knappen finns kvar på en omgång tills den lämnats över, och den
+    lämnar över omgångens lektioner som de ligger nu: en lektion du flyttat eller
+    låst upp för hand efter att omgången togs in lämnas över ändå, med sin plats
+    oförändrad. Det blir kvar hos dig: en lektion på
+    facket, en från en förläggning, en med ett undantag och en med fler klasser
+    eller namngivna elever; dialogen säger hur många. Går överlämnandet inte
+    igenom, för att ett Generera pågår eller en lektion tagits bort, står
+    lektionerna kvar lagda och låsta och knappen finns kvar.
+  </p>
+  <p>
     <strong>Parallella block</strong> läggs som kort: en lektion för varje post i
     samma tid, var och en i sin sal, och kontrollen prövar hela kortet. Får ett av
     blockets kort ingen tid läggs inget av blocket, och <em>Ta in</em> tar blocket
@@ -8507,11 +8541,13 @@
     <span class="ui">Högst så många lektioner flyttas</span> är taket: 5 från
     början, ett heltal från 1 till 30. Det gäller hela förslaget och inte varje
     bricka, och för en bricka flyttas högst tre lektioner. En lektion flyttas bara
-    om den står ensam och Generera inte låter den stå: en låst lektion flyttas
-    aldrig, inte heller en som Generera lagt från en förläggning (4.2), en med
+    om den står ensam och inte är låst: en låst lektion flyttas aldrig, inte
+    heller en som Generera lagt från en förläggning (4.2), en med
     undantag (<em>Lägg ändå</em>, nedan) eller en som ligger tillsammans med andra
-    (ett parallellt block, halvor av en klass eller en ersättande grupp). Lektionen
-    flyttas en gång, till en ledig plats, aldrig till en plats som en annan
+    (ett parallellt block, halvor av en klass eller en ersättande grupp). Det en
+    tidigare <em>Ta in</em> lagt är låst och flyttas därför inte, om du inte
+    lämnat omgången till motorn så att lektionerna är olåsta (<em>Lämna omgången
+    till motorn</em> ovan). Lektionen flyttas en gång, till en ledig plats, aldrig till en plats som en annan
     flyttad lektion står på. Varje flytt prövas av samma kontroll som en flytt för
     hand, och en lektion som flyttas blir <strong>låst</strong>, som när du
     flyttar den själv.
@@ -8575,6 +8611,20 @@
       <tr><td class="k"><em>N saknar lärare.</em></td><td>En lektion som ingen lärare har läggs inte förrän posten har en (4.2).</td></tr>
     </tbody>
   </table>
+  <p>
+    <strong>Gör plats för flera.</strong> Under varje skäl finns en lista över
+    brickorna, <span class="ui">Ingen ledig tid: visa de 2 brickorna</span> och så
+    vidare, i skälens ordning. För de tre skäl som en flytt kan hjälpa mot (ingen
+    ledig tid, ingen ledig sal och inga tider som kontrollen släppte igenom) har
+    varje bricka en ruta. Välj de brickor du vill ha plats för och tryck
+    <span class="ui">Gör plats för de valda</span>: förslaget frågas om med bara de
+    valda och det som redan lades, med <em>Får lektioner som redan ligger
+    flyttas</em> på och taket i rutan. De brickor som blev över och inte valdes är
+    inte med i det nya förslaget, och <span class="ui">Ta in i schemat</span> tar
+    in det nya. Det är samma sökning som <em>Får lektioner som redan ligger
+    flyttas</em>, med ett val av brickor, och inte Gör plats på brädet (5.3 nedan),
+    där du väljer tiden och ser flera förslag för en bricka.
+  </p>
   <p>
     Kommer ett skäl som sidan inte har ord för räknas brickan ändå, och dialogen
     ber dig ladda om sidan. Har du valt att lektioner som ligger får flyttas och
