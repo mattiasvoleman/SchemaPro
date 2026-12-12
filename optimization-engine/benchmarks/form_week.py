@@ -27,6 +27,9 @@ same week byte for byte:
   * blocks: two subjects that rotate a class's halves are two blocks of two posts a class (one a term); a third subject is a block of one.
   * teachers: how many posts each has is the form's table, and which posts is searched (a few hundred seeded tries) for the number of teachers who stand on parallel
     groups that the form says; two posts of one block never have one teacher.
+  * a week the engine proves impossible at once is not a week of the form: the engine's own first check (the minutes a year's lessons, margins and lunch need against the
+    minutes its frame has, and the teachers who stand on groups that would otherwise run together) is asked of each arrangement of the teachers, and the posts are swapped
+    between teachers until it no longer says so.
   * rooms: the form's, by type; the types the form gives no name get the specialist types by size. A subject keeps its specialist room type only where the rooms of that
     type can hold its minutes (a type with one room cannot hold a subject of forty hours).
   * not copied: lunch (the corpus's production lunch), teachers' unavailability (none), a post that belongs to no year, the language blocks and the blocks' "same
@@ -56,7 +59,9 @@ os.environ.setdefault("API_KEY", "benchmark-key-0000000000000000000000")
 os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
 
 import school_corpus as corpus  # noqa: E402
+from app.config import Settings  # noqa: E402
 from app.schemas.schedule import OptimizeScheduleRequest  # noqa: E402
+from app.solver.scheduler_solver import SchedulerSolver  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
@@ -70,8 +75,8 @@ CODE_ALIAS = {"SV_SVA": "SV"}
 TERM_CODES = ("SL", "HKK", "BL", "MU", "TK")
 #: A week's minutes a specialist room can be used for: a day's frame less lunch and changeovers, a conservative 400 minutes a day.
 ROOM_MINUTES_A_WEEK = 5 * 400
-#: A teacher's week: more minutes than this is no timetable anybody has.
-TEACHER_MINUTES_CEILING = 1900
+#: A teacher's week of lessons: more than this (23 hours) is no timetable anybody has.
+TEACHER_MINUTES_CEILING = 1400
 
 
 def _uid(label: str) -> str:
@@ -135,7 +140,7 @@ class Form:
     block_subjects: dict[int, list[str]] = field(default_factory=dict)
     term_posts: dict[int, int] = field(default_factory=dict)
     alternate_posts: dict[int, tuple[int, int]] = field(default_factory=dict)
-    rooms: list[tuple[str, bool, int, int]] = field(default_factory=list)
+    rooms: list[tuple[str, bool, int, int, int, int]] = field(default_factory=list)
     frames: list[tuple[int, int, str, str, int]] = field(default_factory=list)
     lengths: dict[int, int] = field(default_factory=dict)
     totals: dict[str, int] = field(default_factory=dict)
@@ -177,7 +182,7 @@ def read_form(rows: list[Row]) -> Form:
             elif row.b == "varannan vecka":
                 form.alternate_posts[year] = (row.count or 0, row.total or 0)
         elif part == "rum":
-            form.rooms.append((row.a, row.b == "ja", row.count or 0, round((row.total or 0) / max(1, row.count or 1))))
+            form.rooms.append((row.a, row.b == "ja", row.count or 0, row.total or 0, row.low or 0, row.high or 0))
         elif part == "ramtid":
             low, high = (int(x) for x in row.a.split("–"))
             start, end = row.c.split("–")
@@ -256,6 +261,7 @@ class Builder:
             y: [{self.class_ids[(y, p // form.classes[y][1])]} for p in range(self.pupils[y])] for y in self.years
         }
         self.posts: list[Post] = []
+        self._target: list[int] = []
         self.keeps_room: dict[str, bool] = {}
 
     # -- groups --------------------------------------------------------------------------------------------------------------------------------------------
@@ -481,6 +487,7 @@ class Builder:
                 post.teacher = _uid(f"teacher-{t}")
         actual = sorted(self._parallel_of(posts_of), reverse=True)
         loads = sorted((self._load(ps) for ps in posts_of.values()), reverse=True)
+        self._target = target
         self.assumptions.append(
             f"teachers {len(quotas)}: parallel-groups distance {sum(abs(a - b) for a, b in zip(actual, target, strict=True))} (target {target[:12]}, actual {actual[:12]}); "
             f"heaviest weekly minutes {loads[:5]}"
@@ -517,6 +524,71 @@ class Builder:
                 posts_of[t].append(a)
                 posts_of[u].append(b)
         return posts_of
+
+    def _engine_gap(self, name: str) -> tuple[int, str]:
+        """The minutes by which the engine's first check finds a year's lessons to need more than its frame has, summed over the years (1 for any other proof of impossibility), and the
+        years. 0 when the engine does not prove the week impossible within a second. The same check Generera starts with: it takes a fraction of a second and no search."""
+        saved = list(self.assumptions)
+        try:
+            plain, _cohorts = self.request(name)
+        finally:
+            self.assumptions = saved
+        autumn, _view = autumn_view(plain)
+        response = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=1, SOLVER_PROBE_SECONDS=0)).solve(OptimizeScheduleRequest.model_validate(autumn))  # type: ignore[call-arg]
+        if response.status != "INFEASIBLE":
+            return 0, ""
+        conflicts = response.conflicts.model_dump() if getattr(response, "conflicts", None) else {}
+        # Every demand the engine finds above its capacity counts, whatever it is the demand of (a year's week, a teacher's, a room's, a group's).
+        excess = sum(
+            max(0, int(item["params"].get("demandMinutes", 0)) - int(item["params"].get("capacityMinutes", 0)))
+            for item in conflicts.get("conflicts", [])
+            if item.get("category") == "REQUIREMENT_DEMAND"
+        )
+        return (excess or 1), str(conflicts.get("summaryParams", {}).get("grades", ""))
+
+    def refine_with_engine(self, name: str, steps: int = 400) -> None:
+        """Swaps of two teachers' posts until the engine's first check does not prove the week impossible (or the steps are used)."""
+        posts_of: dict[str, list[Post]] = defaultdict(list)
+        for post in self.posts:
+            posts_of[post.teacher or ""].append(post)
+        teachers = list(posts_of)
+        rng = random.Random(f"{self.seed}:engine")
+        gap, grades = self._engine_gap(name)
+        start = gap
+        used = 0
+
+        def proxy() -> float:
+            by_teacher: dict[str, list[Post]] = defaultdict(list)
+            for post in self.posts:
+                by_teacher[post.teacher or ""].append(post)
+            return self._score(by_teacher, self._target)  # type: ignore[arg-type]
+
+        shape = proxy()
+        while gap > 0 and used < steps:
+            used += 1
+            over = [post for post in self.posts if str(post.year) in grades.replace(" ", "").split(",")] if grades and rng.random() < 0.8 else self.posts
+            a = rng.choice(over or self.posts)
+            if a.block:
+                continue
+            t = a.teacher or ""
+            u = rng.choice([x for x in teachers if x != t])
+            candidates = [post for post in posts_of[u] if not post.block]
+            if not candidates:
+                continue
+            b = rng.choice(candidates)
+            a.teacher, b.teacher = b.teacher, a.teacher
+            candidate, candidate_grades = self._engine_gap(name)
+            candidate_shape = proxy()
+            # The engine's first check first; among arrangements it judges alike, the form's table of teachers (and the ceiling) must not get worse.
+            if candidate < gap or (candidate == gap and candidate_shape <= shape):
+                posts_of[t].remove(a)
+                posts_of[u].remove(b)
+                posts_of[t].append(b)
+                posts_of[u].append(a)
+                gap, grades, shape = candidate, candidate_grades, candidate_shape
+            else:
+                a.teacher, b.teacher = b.teacher, a.teacher
+        self.assumptions.append(f"engine's first check: gap {start} -> {gap} minutes after {used} swaps (0 is not proven impossible); teachers' table distance and ceiling excess now {shape:.0f}")
 
     @staticmethod
     def _separate_blocks(posts_of: dict[int, list[Post]], rng: random.Random) -> None:
@@ -559,9 +631,14 @@ class Builder:
         for index, row in enumerate(unnamed):
             type_of[row[0]] = specialist[index] if index < len(specialist) else "OTHER"
         rooms: list[dict[str, object]] = []
-        for kind, shared, count, capacity in form.rooms:
+        for kind, shared, count, total, low, high in form.rooms:
             room_type = type_of.get(kind, kind)
+            # The places of the rooms of one row: some at the largest, the rest at the smallest, as many of the largest as make the row's total (the average alone would
+            # make every room too small for the largest group).
+            large = round((total - count * low) / (high - low)) if high > low else 0
+            large = max(0, min(count, large))
             for index in range(count):
+                capacity = high if index < large else low
                 rooms.append({"id": _uid(f"room-{kind}-{shared}-{len(rooms)}-{index}"), "capacity": capacity or 24, "type": room_type, **({"shareable": True} if shared else {})})
         held = Counter(str(room["type"]) for room in rooms)
         for room_type, minutes in needed.items():
@@ -651,11 +728,12 @@ def autumn_view(request: dict) -> tuple[dict, str]:
     return {**request, "requirements": kept}, "autumn"
 
 
-def build(form: Form, name: str, seed: int) -> dict[str, object]:
+def build(form: Form, name: str, seed: int, engine_steps: int = 400) -> dict[str, object]:
     builder = Builder(form, seed)
     builder.build_groups_and_posts()
     builder.mark_terms_and_blocks()
     builder.assign_teachers()
+    builder.refine_with_engine(name, engine_steps)
     request, cohorts = builder.request(name)
     autumn, view = autumn_view(request)
     lessons = sum(requirement["lessonsPerWeek"] for requirement in autumn["requirements"])

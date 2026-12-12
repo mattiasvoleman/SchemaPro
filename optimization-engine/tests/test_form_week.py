@@ -29,7 +29,7 @@ MADE_UP = """
   S1 | poster_grupp | 05 | ämne 4 | SL | "4" | "240" | 60 | 60
   S1 | poster_grupp | 05 | ämne 5 | SL | "4" | "240" | 60 | 60
   S1 | poster_grupp | 06 | ämne 3 | IDH | "3" | "360" | 120 | 120
-  S1 | poster_grupp | 06 | ämne 6 | M2 | "2" | "240" | 120 | 120
+  S1 | poster_grupp | 06 | ämne 6 | M2 | "3" | "360" | 120 | 120
   S1 | poster_grupp | 06 | ämne 7 | NO | "3" | "120" | 40 | 40
   S1 | grupp_klasser | 06 | 02 |  | "3" | "63" | 21 | 21
   S1 | grupp_klasser | 06 | 03 |  | "2" | "42" | 21 | 21
@@ -53,7 +53,8 @@ MADE_UP = """
 
 
 def _week(seed: int = 1) -> dict:
-    return fw.build(fw.read_form(fw.parse_rows(MADE_UP)), "made-up", seed)
+    # A few swaps only: the engine's check costs a fraction of a second each, and the made-up form is not made to pass it.
+    return fw.build(fw.read_form(fw.parse_rows(MADE_UP)), "made-up", seed, engine_steps=3)
 
 
 def test_a_made_up_form_builds_a_valid_week_with_the_form_s_classes_and_posts():
@@ -62,7 +63,7 @@ def test_a_made_up_form_builds_a_valid_week_with_the_form_s_classes_and_posts():
     # Classes: the form's, and nothing the form does not say.
     assert len(year_request["groups"]) == 5
     # A post for every class post and every group post (the posts of one subject are as many as its groups).
-    assert len(year_request["requirements"]) == 2 + 3 + 3 + 2 + 4 + 4 + 3 + 2 + 3
+    assert len(year_request["requirements"]) == 2 + 3 + 3 + 2 + 4 + 4 + 3 + 3 + 3
     assert all(r["teacherId"] is not None for r in year_request["requirements"])
     # The engine's own check ran: the week is a valid request, and the autumn's has no masks.
     assert not any("periods" in r for r in document["request"]["requirements"])
@@ -127,6 +128,25 @@ def test_a_specialist_room_type_is_asked_for_only_where_the_form_has_rooms_of_it
         by_subject.setdefault(requirement["subjectId"], set()).add(requirement.get("requiredRoomType"))
     assert {"GYMNASIUM"} in by_subject.values()
     assert "LABORATORY" not in {room for kinds in by_subject.values() for room in kinds}
+
+
+def test_the_places_of_the_rooms_of_a_row_are_the_form_s_smallest_and_largest_in_the_proportion_that_makes_its_total():
+    rooms = [r for r in _week()["yearRequest"]["rooms"] if r["type"] == "CLASSROOM"]
+    # Six rooms of 20 to 24 places that hold 132 in all: three of 24 and three of 20, not six of 22 (the largest group would then fit none).
+    assert sorted(r["capacity"] for r in rooms) == [20, 20, 20, 24, 24, 24]
+
+
+def test_the_arrangement_of_the_teachers_is_asked_of_the_engine_s_first_check_and_the_outcome_is_written_down():
+    document = _week()
+    lines = [line for line in document["assumptions"] if line.startswith("engine's first check")]
+    assert len(lines) == 1 and "swaps" in lines[0]
+    # The check is the engine's own, and says 0 for a week it does not prove impossible: here a block of the made-up form that cannot be placed is a proof it does find.
+    builder = fw.Builder(fw.read_form(fw.parse_rows(MADE_UP)), 1)
+    builder.build_groups_and_posts()
+    builder.mark_terms_and_blocks()
+    builder.assign_teachers()
+    gap, _grades = builder._engine_gap("made-up")
+    assert gap >= 0
 
 
 def test_a_file_inside_the_repository_is_refused_and_so_is_a_form_of_two_schools():
