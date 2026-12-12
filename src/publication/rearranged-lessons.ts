@@ -53,7 +53,13 @@ const contentOf = (lesson: LaidLesson): string => [placeOf(lesson), date(lesson.
 const DAY = 86_400_000;
 const dayAfter = (day: string): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + DAY).toISOString().slice(0, 10);
 
-/** The days a set of lessons of one place covers, as intervals that follow on from each other joined (a lesson without a start or an end runs from the first and to the last day there is). */
+/**
+ * The days a set of lessons of one place covers, as intervals that follow on from each other joined (a lesson without a start or an end runs from the first and to the last day there is).
+ *
+ * Conservative on purpose (g655 F7): only intervals that follow day by day are joined, so two halves with a gap between them, or a window that ends in the middle of a week, are two coverages and not one.
+ * `splitWindow` (lesson-weeks.ts) gives halves that follow on from each other, which are joined; a gap is what a hand-edited window has. The cost is a notice too many for a lesson that was only cut, and never
+ * one too few: a coverage that is not joined differs from the other side's, and the lesson is told.
+ */
 function coverage(lessons: readonly LaidLesson[]): string {
   const intervals = lessons
     .map((lesson) => [date(lesson.startDate) || '0000-01-01', date(lesson.endDate) || '9999-12-31'] as const)

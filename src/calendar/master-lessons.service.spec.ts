@@ -2792,6 +2792,48 @@ describe('MasterLessonsService', () => {
       expect(found.map((one) => one.pupilMinutes)).toEqual([25]);
     });
 
+    // The minutes the pupils need between two lessons are said on every arm that finds a pupil's clash, not only on the class's own (g711 L1: G17b, G17c, G17d).
+    describe('says the minutes the pupils need between the lessons on every arm that finds a pupil clash (g711 L1)', () => {
+      const early = '09:00';
+      const asked = () => candidate({ teacherId: null, roomId: null, studentGroupId: undefined });
+
+      it('for a lesson of a teaching group that holds the class’s pupils (the pupils are shared, not the class)', async () => {
+        arrangePupils([{ id: STUDENT_ID, studentGroupId: GROUP_ID }], [{ studentId: STUDENT_ID, studentGroupId: TEACHING_GROUP_ID }]);
+        arrangeBuffers([{ studentGroupId: TEACHING_GROUP_ID, subjectId: OTHER_SUBJECT_ID, minutesAfter: 20 }]);
+        const touching = given({ studentGroupId: TEACHING_GROUP_ID, startTime: t(early), endTime: t('10:00') });
+        const found = await service.findConflicts(tx as never, basis, identity, asked(), { against: [touching] });
+        expect(kinds(found)).toEqual(['GROUP']);
+        expect(found[0]!.message).toContain('Elever i gruppen');
+        expect(found.map((one) => one.pupilMinutes)).toEqual([20]);
+      });
+
+      it('for a pupil the candidate names whose class has the other lesson', async () => {
+        arrangePupils([{ id: STUDENT_ID, studentGroupId: GROUP_ID }]);
+        arrangeBuffers([{ studentGroupId: GROUP_ID, subjectId: OTHER_SUBJECT_ID, minutesAfter: 20 }]);
+        const touching = given({ studentGroupId: GROUP_ID, startTime: t(early), endTime: t('10:00') });
+        const found = await service.findConflicts(
+          tx as never,
+          basis,
+          { ...identity, studentGroupId: TEACHING_GROUP_ID },
+          { ...asked(), studentIds: [STUDENT_ID] },
+          { against: [touching] },
+        );
+        expect(found.map((one) => one.kind)).toEqual(['GROUP']);
+        expect(found[0]!.message).toContain('En deltagande elev');
+        expect(found.map((one) => one.pupilMinutes)).toEqual([20]);
+      });
+
+      it('for a pupil the other lesson names whose class is the candidate’s', async () => {
+        arrangePupils([{ id: STUDENT_ID, studentGroupId: GROUP_ID }]);
+        arrangeBuffers([{ studentGroupId: TEACHING_GROUP_ID, subjectId: OTHER_SUBJECT_ID, minutesAfter: 20 }]);
+        const touching = given({ studentGroupId: TEACHING_GROUP_ID, participants: [{ studentId: STUDENT_ID }], startTime: t(early), endTime: t('10:00') });
+        const found = await service.findConflicts(tx as never, basis, identity, asked(), { against: [touching] });
+        expect(found.map((one) => one.kind)).toEqual(['GROUP']);
+        expect(found[0]!.message).toContain('En elev i klassen');
+        expect(found.map((one) => one.pupilMinutes)).toEqual([20]);
+      });
+    });
+
     it('does not hold a lesson of the template to the date when the date’s lessons do not include it', async () => {
       // The template has a lesson at this hour with this class; on this date it was cancelled, so it is not given.
       sameDay([otherLesson({ studentGroupId: GROUP_ID, startTime: t('10:00'), endTime: t('11:00') })]);

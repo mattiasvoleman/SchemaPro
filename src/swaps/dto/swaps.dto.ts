@@ -166,6 +166,10 @@ export class ApplySwapDto {
   /**
    * Byt plats (E5a): the other lessons the schemaläggare chose themselves. A locked lesson the person marked is the person's to move,
    * as on a PATCH; the generation's lock is for what an automat would move.
+   *
+   * An Ångra (`undo` moves from a previous answer) sends the same list again: the answer does not say who was picked, so the page's memory carries it (g514 L-8). A request that leaves it out
+   * is judged as one that never picked them, and a lesson that was locked before the swap and was picked is then refused as SWAP_LOCKED (a lock the swap itself put on is taken off
+   * by its undo whoever was picked).
    */
   @IsOptional()
   @IsArray()

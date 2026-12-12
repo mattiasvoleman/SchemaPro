@@ -148,6 +148,9 @@ export class AskEngineService {
     // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6). Only a scope that names bricks reads
     // the list (`bricksAsked`; the DTO does not even validate it for another scope).
     if (dto.scope === 'BRICKS' && (dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);
+    // The same for a hold: the held bricks are bricks of the question (a key that is not one is another picture than the page read), so more of them than a question holds cannot be asked either, and the
+    // DTO lets through twice as many (`FILL_MAX_BRICKS`, what Ta in takes in) as a question rymmer. Refused here, before the tray is read (g700 F3).
+    if ((dto.hold?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.hold!.length);
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
     this.asking.set(schoolId, Date.now());
     try {

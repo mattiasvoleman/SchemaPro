@@ -5,14 +5,14 @@
  *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
  *   npx ts-node --transpile-only scripts/test/probe-publicering-version.ts
  *
- *   (pv-a) POST /publications leaves a version of the grundschema as it was published, named by the window it is valid for as the log gives it
+ *   (pubv-a) POST /publications leaves a version of the grundschema as it was published, named by the window it is valid for as the log gives it
  *          ("Publicering 2026-11-30–2026-12-18"), with the lessons the grundschema had, in the transaction of the publication;
- *   (pv-b) the old POST /calendar/publish leaves one too, named by the window it materialised;
- *   (pv-b2) a publication whose version cannot be saved is not published at all, on either route: the version is written in the publication's own
+ *   (pubv-b) the old POST /calendar/publish leaves one too, named by the window it materialised;
+ *   (pubv-b2) a publication whose version cannot be saved is not published at all, on either route: the version is written in the publication's own
  *          transaction, so a database that refuses the version row takes the log row and the lessons with it (not only the version is missing);
- *   (pv-c) a publication a check the school set to REFUSE stops is logged and leaves NO version (the version is rolled back with the transaction that
+ *   (pubv-c) a publication a check the school set to REFUSE stops is logged and leaves NO version (the version is rolled back with the transaction that
  *          would have published): the log has the refusal, the version list is as it was;
- *   (pv-d) a restore of a version tells the staff room that the master timetable changed (the event carries no lesson ids: the client reads the year),
+ *   (pubv-d) a restore of a version tells the staff room that the master timetable changed (the event carries no lesson ids: the client reads the year),
  *          once and after the restore has committed, and a restore that fails tells nobody.
  *
  * It works in a school of its own (slug `probe-publicering-version-<n>`) and drops it.
@@ -69,7 +69,7 @@ export async function publiceringVersionChecks(owner: Client, api: PrismaService
       )).rows;
     const shape = (rows: Array<{ subjectId: string; dayOfWeek: number; startTime: string }>) => rows.map((row) => `${row.subjectId}|${row.dayOfWeek}|${row.startTime.slice(0, 5)}`).sort();
 
-    await check('(pv-a) a publication leaves a version of the grundschema as it was published, named by the window', async () => {
+    await check('(pubv-a) a publication leaves a version of the grundschema as it was published, named by the window', async () => {
       assert.deepEqual(await versionsOf(), []);
       const outcome = await publications.publish({ academicYearId: a.year, validFrom: FROM, validTo: TO, acknowledgeWarnings: true }, a.caller);
       assert.equal(outcome.publication.outcome, 'PUBLISHED');
@@ -82,14 +82,14 @@ export async function publiceringVersionChecks(owner: Client, api: PrismaService
       assert.deepEqual(shape(version!.lessons), shape(grundschema), 'the version holds the lessons that were published');
     });
 
-    await check('(pv-b) the old route leaves one too, named by the window it materialised', async () => {
+    await check('(pubv-b) the old route leaves one too, named by the window it materialised', async () => {
       const result = await publications.legacyPublish({ academicYearId: a.year, fromDate: FROM, toDate: TO }, a.caller);
       const all = await versionsOf();
       assert.equal(all.length, 2);
       assert.equal(all[1]!.name, `Publicering ${result.fromDate}–${result.toDate}`);
     });
 
-    await check('(pv-b2) a publication whose version cannot be saved is not published at all, on either route', async () => {
+    await check('(pubv-b2) a publication whose version cannot be saved is not published at all, on either route', async () => {
       // The owner makes the database refuse the version row of this school. The version is in the publication's own transaction, so what the publication wrote
       // before it (the log row, the dated lessons) goes with it; a version taken after the publication has committed would leave them standing.
       const count = async (sql: string): Promise<number> => Number((await owner.query<{ n: string }>(sql, [a.school])).rows[0]!.n);
@@ -112,7 +112,7 @@ export async function publiceringVersionChecks(owner: Client, api: PrismaService
       }
     });
 
-    await check('(pv-c) a publication that a check set to REFUSE stops is logged and leaves no version', async () => {
+    await check('(pubv-c) a publication that a check set to REFUSE stops is logged and leaves no version', async () => {
       await owner.query(`INSERT INTO "PublicationSettings" ("schoolId", "gateMissingRoom", "updatedAt") VALUES ($1, 'REFUSE', now()) ON CONFLICT ("schoolId") DO UPDATE SET "gateMissingRoom" = 'REFUSE'`, [a.school]);
       const before = (await versionsOf()).length;
       const logged = async () => Number((await owner.query<{ n: string }>(`SELECT count(*) AS n FROM "TimetablePublications" WHERE "academicYearId" = $1 AND outcome = 'REFUSED'`, [a.year])).rows[0]!.n);
@@ -129,7 +129,7 @@ export async function publiceringVersionChecks(owner: Client, api: PrismaService
       assert.equal(await logged(), refusals + 1, 'the refusal is in the log');
     });
 
-    await check('(pv-d) a restore tells the staff room once it has committed, everyone in the direct mode and the administrators in the draft mode, and a restore that fails tells nobody', async () => {
+    await check('(pubv-d) a restore tells the staff room once it has committed, everyone in the direct mode and the administrators in the draft mode, and a restore that fails tells nobody', async () => {
       const controller = new ScheduleVersionsController(versions, new ScheduleVersionNamesService(api), new ScheduleVersionAnnouncer(api, realtime as never), {} as never);
       const [version] = await versionsOf();
       told.length = 0;

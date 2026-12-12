@@ -376,6 +376,19 @@ describe('ClassTeacherEngine.evaluate', () => {
     });
   });
 
+  it('names a move that stands against a teacher’s day rule as DAY, also when the hit carries a corridor, and not as CHANGEOVER (g695 D19)', async () => {
+    const { engine, tx, masters } = setup();
+    tx['masterLesson']!['findUnique']!.mockResolvedValue(master);
+    masters.findConflicts.mockResolvedValue([{ kind: 'DAY', corridorMinutes: 10, message: 'Läraren har en regel för dagen.', masterLessonId: 'master-2' }]);
+    tx['masterLesson']!['findMany']!.mockResolvedValue([
+      { id: 'master-2', dayOfWeek: 2, startTime: time('11:00'), endTime: time('12:00'), subject: { name: 'Svenska' }, studentGroup: { name: '4B' } },
+    ]);
+    expect(await engine.evaluate(tx as never, template())).toEqual({
+      state: 'CONFLICT',
+      conflicts: [{ kind: 'DAY', other: { className: '4B', subjectName: 'Svenska', day: 2, start: '11:00', end: '12:00' } }],
+    });
+  });
+
   describe('a lesson Generera wrote from a förläggning (review of #293: a CONFLICT with nothing to name)', () => {
     it('is REFUSED with its own reason before any clash is looked for, for a move and for a split', async () => {
       for (const kind of ['TEMPLATE_MOVE', 'TEMPLATE_SPLIT'] as const) {

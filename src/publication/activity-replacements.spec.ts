@@ -10,6 +10,7 @@ import {
   type ReplacedLesson,
 } from './activity-replacements';
 import type { GroupFacts, ScopeRule } from './activity-plan';
+import { KEY_PLAN_ROWS, renewKeyPlansForRemoval } from '../database/plan-hygiene';
 
 // The roster reader answers from the database; what a roster is, is its own
 // spec's. Here it says who is on which lesson and in which class.
@@ -17,6 +18,9 @@ jest.mock('../calendar/lesson-roster', () => ({
   rostersOf: jest.fn(),
   calendarLessonRosters: jest.fn(),
 }));
+// The renewal of the plans is plan-hygiene's own; here it is asked whether the sync asks for it (g580 Info, m19).
+jest.mock('../database/plan-hygiene', () => ({ ...jest.requireActual('../database/plan-hygiene'), renewKeyPlansForRemoval: jest.fn(async () => undefined) }));
+const renewed = renewKeyPlansForRemoval as jest.MockedFunction<typeof renewKeyPlansForRemoval>;
 const rosters = rostersOf as jest.MockedFunction<typeof rostersOf>;
 const lessonRosters = calendarLessonRosters as jest.MockedFunction<typeof calendarLessonRosters>;
 
@@ -316,6 +320,32 @@ describe('replacement lessons of an activity', () => {
       expect((await sync()).created).toEqual(['new-lesson']);
       expect(tx.calendarLesson.create).toHaveBeenCalledTimes(1);
       expect(tx.calendarLesson.create.mock.calls[0][0].data.date).toEqual(day('2026-11-09'));
+    });
+
+    describe('the plans a connection kept from small tables (g580 Info)', () => {
+      /** One cancelled lesson of 7A on each of `count` days from the 9th of November, the way an activity over a long break asks for a replacement a day. */
+      const days = (count: number): ReplacedLesson[] =>
+        Array.from({ length: count }, (_, index) => {
+          const date = new Date(day('2026-11-09').getTime() + index * 86_400_000).toISOString().slice(0, 10);
+          return cancelled(`l${index}`, `${date}T08:00`, `${date}T09:00`);
+        });
+      const lessonPupilsOf = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`l${index}`, ['p1']]));
+
+      it('are thrown away first when the activity writes as many lessons as a plan is built for, before the first of them is written', async () => {
+        world({ owned: days(KEY_PLAN_ROWS), lessonPupils: lessonPupilsOf(KEY_PLAN_ROWS) });
+        tx.calendarLesson.create.mockResolvedValue({ id: 'new-lesson' });
+        const result = await sync();
+        expect(result.created).toHaveLength(KEY_PLAN_ROWS);
+        expect(renewed).toHaveBeenCalledTimes(1);
+        expect(renewed.mock.invocationCallOrder[0]!).toBeLessThan(tx.calendarLesson.create.mock.invocationCallOrder[0]!);
+      });
+
+      it('are left as they are for one lesson fewer', async () => {
+        world({ owned: days(KEY_PLAN_ROWS - 1), lessonPupils: lessonPupilsOf(KEY_PLAN_ROWS - 1) });
+        const result = await sync();
+        expect(result.created).toHaveLength(KEY_PLAN_ROWS - 1);
+        expect(renewed).not.toHaveBeenCalled();
+      });
     });
 
     it('gives a day that has begun no replacement after the fact', async () => {
