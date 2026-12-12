@@ -58,7 +58,7 @@ export class SwapsController {
    * longer stands where the page saw it, SWAP_SPLITS_PARALLEL when the moves
    * would part lessons that were laid together, SWAP_LOCKED for a locked
    * lesson that was not the picked one, and the clash rule's own 409 for a
-   * double booking. Sent with `undo` from a previous answer, it takes one back.
+   * double booking. Sent with `undo` from a previous answer, it takes one back, and with the same `alsoPicked` as the move had (the answer does not carry it).
    * `alsoPicked` names the other lesson of a Byt plats (a person's own choice,
    * which may be locked); `forBrick` makes room for a lesson that stands
    * nowhere, where none of the moved lessons may be locked, and `lay` (only

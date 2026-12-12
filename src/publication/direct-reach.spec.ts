@@ -71,7 +71,12 @@ describe('requireDirectReachAnswered: the guard of a write that moved or removed
     const attempt = requireDirectReachAnswered(tx as never, { academicYearId: YEAR, mode: 'DIRECT', reached: 2 });
     await expect(attempt).rejects.toBeInstanceOf(ConflictException);
     await expect(attempt).rejects.toMatchObject({
-      response: expect.objectContaining({ code: DIRECT_REACH_UNANSWERED, params: { validFrom: '2026-08-01', validTo: '2027-06-11' } }),
+      response: expect.objectContaining({
+        code: DIRECT_REACH_UNANSWERED,
+        params: { validFrom: '2026-08-01', validTo: '2027-06-11' },
+        // The sentence says what to do when the page shows no question (g700 F5): the gateway's own words are what a reader without the web's catalogue gets.
+        message: expect.stringContaining('Syns ingen fråga på sidan, ladda om den.'),
+      }),
     });
   });
 

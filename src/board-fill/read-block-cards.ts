@@ -22,6 +22,9 @@ export async function readBlockCards(tx: PrismaClient, academicYearId: string, b
   });
   // The posts with a lesson the generation would place again (neither hand-made, locked, opened to a class nor filled with pupils). Only of the groups the blocks' posts are of: this is read with every
   // read of the tray (a lay of one brick, a Ta in, the board), and the year's whole timetable is thousands of rows that none of the blocks asks about.
+  // NOT `generatedMastersWhere`: that one also leaves out the lessons Generera wrote from a förläggning (`fromPlacement`), which the week of förläggningar draws as its cards. Here they count as open on
+  // purpose: a block whose förläggning was taken away, and whose lessons are still the ones Generera wrote from it, has lessons the next Generera replaces, and a card laid beside them is the
+  // OPEN_LESSON the header of block-cards.ts keeps a block out for (g698 L-5: measured, a block of that kind is laid with `generatedMastersWhere` and left with this where).
   const memberGroups = [...new Set(blocks.flatMap((block) => block.requirements.map((post) => post.studentGroupId)))];
   const open = await tx.masterLesson.findMany({
     where: { academicYearId, isParked: false, studentGroupId: { in: memberGroups }, NOT: { OR: PRESERVED_FROM_REGENERATION } },

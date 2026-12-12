@@ -32,8 +32,8 @@ import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
  * Att ändra en lektion "från vecka N" är att dela dess fönster (`recurrence`, `startDate`, `endDate`) i två, eller med en period i tre, och låta var och en bära sin
  * ändring. Vad fönstren blir och när två får slås ihop igen är den rena modulen lesson-weeks.ts (E6-1); det här är skrivningen: lektionerna, deras publicerade rader och
  * det som hänger på dem. En delning ändrar ingenting som en familj ser (varje datum hålls av en lektion som förut), så den ställer ingen fråga till skolan och skickar
- * inga besked; ändringen som sedan görs på den del som gäller (`PATCH /master-lessons/:id` på `middle.id`) gör det, med sin dom, sin fråga och sitt besked, och ser en vanlig
- * ändring av en lektion som har sina rader.
+ * inga besked; ändringen som sedan görs på den del som gäller gör det, med sin dom, sin fråga och sitt besked, och ser en vanlig ändring av en lektion som har sina rader.
+ * Den görs i samma transaktion som delningen (`change` i begäran, `changePart` här): det är inte ett eget `PATCH` på `middle.id`, och faller domen faller delningen med den.
  *
  *   - `A` med fönstret `{r, s, e}` delas vid måndagen `D` i `A'` (före `D`, behåller `A`:s id), `B` (från `D`, ny lektion) och, med en period, `C` (efter perioden, ny).
  *   - Inget före `D` (lektionen börjar vid eller efter, eller kör inget före): inget delas av framför, `A` är själv `middle` och `A`:s första dag skrivs aldrig om till `D`.

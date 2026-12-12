@@ -35,7 +35,12 @@ export const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
 export const addDays = (date: Date, days: number): Date => new Date(date.getTime() + days * DAY_MS);
 export const mondayOf = (date: Date): Date => addDays(date, 1 - (date.getUTCDay() || 7));
 
-/** The läsår's weeks, each as its Monday and its Sunday. */
+/**
+ * The läsår's weeks, each as its Monday and its Sunday.
+ *
+ * Every week the läsår touches: a läsår that starts on a Saturday or a Sunday has the Monday before it as its first, a week with no school day in it. `schoolWeeksOfYear`
+ * (lesson-weeks.ts) leaves that week out, so the same läsår has one week fewer there, and a week's index in one is not its index in the other: name a week by its Monday (g552 L-4).
+ */
 export function weeksOfYear(year: YearSpan): { monday: string; sunday: string }[] {
   const weeks: { monday: string; sunday: string }[] = [];
   const last = parseDay(year.endDate).getTime();
