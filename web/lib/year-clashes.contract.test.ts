@@ -97,6 +97,9 @@ describe("the board paints what the publish gate counts", () => {
         ? { from: c.input.closedWeeks.from, to: c.input.closedWeeks.to, mondays: new Set(c.input.closedWeeks.mondays) }
         : undefined,
     );
-    expect(Object.fromEntries([...found.entries()].sort(([a], [b]) => (a < b ? -1 : 1)))).toEqual(c.clashes);
+    // The gate counts clashes and does not say how many minutes the pupils need between two lessons: `pupilMinutes` is the board's own addition, for the sentence of its list
+    // (g462 L-7, g711 L3), so it is taken off before the two are compared.
+    const withoutMinutes = new Map([...found.entries()].map(([id, hits]) => [id, hits.map(({ pupilMinutes: _minutes, ...hit }) => hit)]));
+    expect(Object.fromEntries([...withoutMinutes.entries()].sort(([a], [b]) => (a < b ? -1 : 1)))).toEqual(c.clashes);
   });
 });

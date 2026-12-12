@@ -6,6 +6,8 @@ import {
   generateStale,
   grundschemaBeingRewritten,
   lockApplyYearKey,
+  lunchDayBusy,
+  scheduleBusy,
   lockLunchDays,
   lockYearsOfLessonsForGrundschemaEdit,
   lockYearForCandidateApply,
@@ -268,6 +270,25 @@ describe('the sentence of a grundschema that is being rewritten (g553)', () => {
     expect(body.message).toContain('Ta in skriver');
     expect(body.message).toContain('Generera sparar');
     expect(body.message).toContain('en version återställs');
+  });
+});
+
+describe('what holds the grundschema when a write gives up waiting, said flat (g568b L-6)', () => {
+  // The web has a sentence for each value, in both languages, and falls back to `message` for one it does not know; the filter forwards only the code and flat params.
+  it.each([
+    ['another run or write of the year', () => scheduleBusy(), 'RUN'],
+    ['another change that holds the lesson or the lunch window’s day', () => lunchDayBusy(), 'LESSON'],
+    ['one of the writers of many lessons', () => grundschemaBeingRewritten(), 'EDIT'],
+  ])('says by `%s`: params.by is %s', (_what, thrown, by) => {
+    const body = bodyOf(thrown()) as { code: string; params: Record<string, unknown> };
+    expect(body.code).toBe(SCHEDULE_BUSY);
+    expect(body.params).toEqual({ by });
+  });
+
+  it('keeps the other busy code of a candidate run, which has its own sentences, and sends the same `by` beside it', () => {
+    const body = bodyOf(scheduleBusy(SCHEDULE_CANDIDATE_BUSY)) as { code: string; params: Record<string, unknown> };
+    expect(body.code).toBe(SCHEDULE_CANDIDATE_BUSY);
+    expect(body.params).toEqual({ by: 'RUN' });
   });
 });
 

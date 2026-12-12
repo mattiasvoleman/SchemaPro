@@ -99,7 +99,7 @@ function noteText(say: Say, note: Note): string {
 }
 
 /** The limits of what the tool can judge: the same list the page shows above the result. */
-const LIMITS = ["report.limit1", "report.limit2", "report.limit3", "report.limit4", "report.limit5", "report.limit6", "report.limit7"] as const;
+const LIMITS = ["report.limit1", "report.limit2", "report.limit3", "report.limit4", "report.limit5", "report.limit6", "report.limit7", "report.limit8"] as const;
 
 export function renderReport(report: RunReport, say: Say): string {
   const out: string[] = [say("report.title"), say("report.purpose"), ""];

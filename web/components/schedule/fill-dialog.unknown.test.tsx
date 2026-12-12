@@ -111,4 +111,11 @@ describe("Ta in that gets no answer", () => {
     expect(screen.getByRole("button", { name: "Ta in i schemat" })).toBeTruthy();
     await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
   });
+
+  it("says what holds the year in the web's sentence when the gateway sends it (`by`), and keeps the proposal (g568b L-6)", async () => {
+    apply.mockRejectedValue(new ApiError(409, "Grundschemat skrivs om av en annan körning just nu.", "SCHEDULE_BUSY", { by: "EDIT" }));
+    await takeIn();
+    expect(await screen.findByText(/ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs/)).toBeTruthy();
+    expect(fillPreview.get()).not.toBeNull();
+  });
 });

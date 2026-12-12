@@ -187,6 +187,8 @@ export interface FillApplyResult {
 
 /** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
 export const BOARD_FILL_TOO_MANY = 'BOARD_FILL_TOO_MANY';
+/** A Ta in that names more lessons to move than FILL_MAX_MOVED: the dialog's cap (FILL_MAY_MOVE_MAX) is the same 30 and the refusal is for MORE than that, so only a call that does not come from the dialog meets it (g577 L-8). */
+export const BOARD_FILL_TOO_MANY_MOVED = 'BOARD_FILL_TOO_MANY_MOVED';
 
 /** The lessons a Ta in writes: the bricks it lays and the lessons it moves for them (each is a hand edit's write, some forty statements), which its time is sized to. */
 const writesOf = (dto: FillApplyDto): number => dto.items.reduce((count, item) => count + 1 + (item.moves?.length ?? 0), 0);
@@ -691,7 +693,13 @@ export class BoardFillService {
     if (new Set(keys).size !== keys.length) throw new BadRequestException('items: a brick is named twice.');
     // The lessons that stand and are moved first (fill-move.ts): at most the most one Ta in moves, and no lesson twice.
     const moves = dto.items.flatMap((item) => item.moves ?? []);
-    if (moves.length > FILL_MAX_MOVED) throw new BadRequestException(`items: at most ${FILL_MAX_MOVED} lessons are moved in one Ta in.`);
+    if (moves.length > FILL_MAX_MOVED) {
+      throw new BadRequestException({
+        message: `Ta in flyttar högst ${FILL_MAX_MOVED} lektioner som redan ligger. Ta färre åt gången.`,
+        code: BOARD_FILL_TOO_MANY_MOVED,
+        params: { max: FILL_MAX_MOVED },
+      });
+    }
     if (new Set(moves.map((move) => move.lessonId)).size !== moves.length) throw new BadRequestException('items: a lesson is moved twice.');
     return this.prisma.withRls(
       user,

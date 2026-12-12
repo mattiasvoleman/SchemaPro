@@ -125,6 +125,20 @@ describe("apiErrorText", () => {
     });
   });
 
+  describe("the 401 of a login with no person in a school, by its code (g415 L-7 b)", () => {
+    it("is said by the code, whatever English the gateway words it in, and still by the sentence for a gateway that has not got the code yet", () => {
+      const said = "Ditt konto är inte kopplat till någon person i en skola. Kontakta skolans administratör.";
+      expect(apiErrorText(apiError(401, "No active user profile is linked to this account.", "NO_ACTIVE_PROFILE"), swedish)).toBe(said);
+      expect(apiErrorText(apiError(401, "A reworded sentence nobody has listed.", "NO_ACTIVE_PROFILE"), swedish)).toBe(said);
+      expect(apiErrorText(apiError(401, "A reworded sentence nobody has listed.", "NO_ACTIVE_PROFILE"), english)).toBe(
+        "Your account is not linked to a person at a school. Contact the school's administrator.",
+      );
+      expect(apiErrorText(apiError(401, "No active user profile is linked to this account."), swedish)).toBe(said);
+      // Another 401 is still "sign in again".
+      expect(apiErrorText(apiError(401, "Invalid authentication token."), swedish)).toBe("Din inloggning har gått ut. Logga in igen.");
+    });
+  });
+
   describe("a refusal with a code, whose sentence is still the filter's own log", () => {
     // What the body parser's refusals become when the gateway gives each a code of its own (REQUEST_BODY_TOO_LARGE, REQUEST_BODY_NOT_JSON
     // and REQUEST_ENCODING_UNSUPPORTED): the English `detail` stays, and it is not a sentence for a reader with or without the code.

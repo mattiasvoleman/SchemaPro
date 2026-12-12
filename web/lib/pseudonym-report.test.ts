@@ -67,6 +67,7 @@ describe.each([
     expect(text).toContain(say("report.limits"));
     expect(text).toContain(say("report.limit1"));
     expect(text).toContain(say("report.limit7"));
+    expect(text).toContain(say("report.limit8"));
     expect(text).toContain(say("report.offline"));
     // The columns, by their headers as they stand in the safe file.
     expect(text).toContain("Lärare");
@@ -126,6 +127,26 @@ describe.each([
     const text = renderReport(run([input("Klass;Dag\n7A;Mån\n7B;Tis\n")]).report, say);
     expect(text).toContain(say("report.nothingReplaced"));
     expect(text).not.toContain(say("report.spellings"));
+  });
+});
+
+describe("the limit of a marker that is already in the file and of a number that lost its digits (g496 L-9)", () => {
+  // Both are what the tool does and checked by running it: a cell that is a marker already is left as it is (so that the tool run on its own output changes nothing), which
+  // makes a PNR-0001 that was in the file the same as the first person's; and a personnummer written 8.00101E+09 has only the date left of it, so two of them are one value.
+  it.each([
+    ["sv", SV["report.limit8"], /PNR-0001/, /8,00101E\+09/, /samma märke/],
+    ["en", EN["report.limit8"], /PNR-0001/, /8\.00101E\+09/, /same marker/],
+  ])("is said in %s, with the example of each", (_locale, text, marker, exponent, same) => {
+    expect(text).toMatch(marker);
+    expect(text).toMatch(exponent);
+    expect(text).toMatch(same);
+  });
+});
+
+describe("the manual says the limit of a marker in the file and of lost digits as the page says it (g496 L-9)", () => {
+  it("has report.limit8's two sentences", () => {
+    const manual = readFileSync(resolve(process.cwd(), "../docs/manual/anvandarmanual.html"), "utf8").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+    expect(manual).toContain(SV["report.limit8"]);
   });
 });
 

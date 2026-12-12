@@ -517,7 +517,7 @@ describe("validatePlacement pupil buffers", () => {
     // reported nothing at all here, and the API now refuses it.
     const candidate = makePlacement({ studentGroupId: "gA", minutesAfter: 20 });
     expect(validatePlacement(candidate, [nextSlot({ studentGroupId: "gA" })], [])).toEqual([
-      { kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true },
+      { kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true, pupilMinutes: 20 },
     ]);
   });
 
@@ -527,7 +527,7 @@ describe("validatePlacement pupil buffers", () => {
     const candidate = makePlacement({ studentGroupId: "gA" });
     const other = nextSlot({ studentGroupId: "gA", minutesBefore: 15 });
     expect(validatePlacement(candidate, [other], [])).toEqual([
-      { kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true },
+      { kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true, pupilMinutes: 15 },
     ]);
   });
 
@@ -549,10 +549,10 @@ describe("validatePlacement pupil buffers", () => {
       validatePlacement(makePlacement({ studentGroupId: "gA", minutesAfter: 11 }), [
         twentyLater,
       ], []),
-    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true }]);
+    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true, pupilMinutes: 21 }]);
     expect(
       validatePlacement(candidate, [{ ...twentyLater, minutesBefore: 11 }], []),
-    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true }]);
+    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true, pupilMinutes: 21 }]);
   });
 
   it("leaves the TEACHER arm on the teaching span, buffer or no buffer", () => {
@@ -619,7 +619,7 @@ describe("validatePlacement pupil buffers", () => {
     const candidate = makePlacement({ studentIds: ["s1"], minutesAfter: 20 });
     expect(
       validatePlacement(candidate, [nextSlot({ studentIds: ["s1"] })], []),
-    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true }]);
+    ).toEqual([{ kind: "GROUP", otherLessonId: "other", pupilBufferOnly: true, pupilMinutes: 20 }]);
   });
 
   it("leaves the frame, the meal and the constraints on the teaching span", () => {
@@ -855,10 +855,10 @@ describe("buildPupilBufferMap", () => {
         map,
       );
       expect(flagged.get("L1")).toEqual([
-        { kind: "GROUP", otherLessonId: "L2", pupilBufferOnly: true },
+        { kind: "GROUP", otherLessonId: "L2", pupilBufferOnly: true, pupilMinutes: 30 },
       ]);
       expect(flagged.get("L2")).toEqual([
-        { kind: "GROUP", otherLessonId: "L1", pupilBufferOnly: true },
+        { kind: "GROUP", otherLessonId: "L1", pupilBufferOnly: true, pupilMinutes: 30 },
       ]);
     });
 
@@ -946,12 +946,12 @@ describe("buildPupilBufferMap", () => {
       map,
     );
     expect(flagged.get("L1")).toEqual([
-      { kind: "GROUP", otherLessonId: "L2", pupilBufferOnly: true },
+      { kind: "GROUP", otherLessonId: "L2", pupilBufferOnly: true, pupilMinutes: 20 },
     ]);
     // Both ends of the pair are marked, or the grid rings only one of two
     // lessons that are equally in the way of each other.
     expect(flagged.get("L2")).toEqual([
-      { kind: "GROUP", otherLessonId: "L1", pupilBufferOnly: true },
+      { kind: "GROUP", otherLessonId: "L1", pupilBufferOnly: true, pupilMinutes: 20 },
     ]);
   });
 });
@@ -2845,7 +2845,7 @@ describe("validatePlacement changeover (växlingstid)", () => {
     const shower = first({ minutesAfter: 20 });
     const classmate = (gap: number) => after(gap, { studentGroupId: "g7" });
     // Within the buffer: the buffer's own refusal and nothing more.
-    expect(ask(shower, [classmate(19)])).toEqual([{ kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true }]);
+    expect(ask(shower, [classmate(19)])).toEqual([{ kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true, pupilMinutes: 20 }]);
     // Past the buffer and inside the corridor after it (20 + 10).
     expect(ask(shower, [classmate(29)])).toEqual([{ kind: "CHANGEOVER", otherLessonId: "b", resource: "GROUP", minutes: 10 }]);
     expect(ask(shower, [classmate(30)])).toEqual([]);
@@ -2859,7 +2859,7 @@ describe("validatePlacement changeover (växlingstid)", () => {
     expect(ask(sports, [after(10, { teacherId: "t1" })])).toEqual([]);
     // The pupils' buffers clash and the teacher still has no corridor: both are said.
     expect(ask(sports, [after(5, { teacherId: "t1", studentGroupId: "g7" })])).toEqual([
-      { kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true },
+      { kind: "GROUP", otherLessonId: "b", pupilBufferOnly: true, pupilMinutes: 20 },
       { kind: "CHANGEOVER", otherLessonId: "b", resource: "TEACHER", minutes: 10 },
     ]);
   });
