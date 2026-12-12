@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { brickRefOfKey, FILL_MOVABLE_REASONS, ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -157,6 +157,23 @@ describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () =
   it("says what the lock means for the next Generera, which is the reason the word is there", () => {
     for (const text of sentences(sv as never)) expect(text, text).toMatch(/Nästa Generera lägger inte om/);
     for (const text of sentences(en as never)) expect(text, text).toMatch(/The next Generera does not move/);
+  });
+});
+
+describe("Det som blev över (E13 d): the reasons the page offers a box for are the ones \"får flytta\" makes room for", () => {
+  const MOVE = readFileSync(join(ROOT, "src", "board-fill", "fill-move.ts"), "utf8");
+
+  it("are the gateway's MOVABLE_REASONS, each a reason the page has a sentence for", () => {
+    const theirs = [...(/export const MOVABLE_REASONS[^=]*=\s*new Set<[^>]*>\(\[([^\]]*)\]\)/.exec(MOVE)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    expect(theirs.length).toBeGreaterThan(0);
+    expect(sorted([...FILL_MOVABLE_REASONS])).toEqual(sorted(theirs));
+    for (const reason of FILL_MOVABLE_REASONS) expect(FILL_LEFT_REASONS).toContain(reason);
+  });
+
+  it("names a brick by the key the answer gives it, as the tray names it", () => {
+    expect(brickRefOfKey("p1|t1|60|2")).toEqual({ postId: "p1", teacherId: "t1", minutes: 60, nth: 2 });
+    expect(brickRefOfKey("p2|-|45|1")).toEqual({ postId: "p2", teacherId: null, minutes: 45, nth: 1 });
+    for (const bad of ["", "p1", "p1|t1|60", "p1|t1|60|0", "p1|t1|x|1", "p1|t1|60|1|2", "|t1|60|1"]) expect(brickRefOfKey(bad), bad).toBeNull();
   });
 });
 
