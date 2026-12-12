@@ -250,6 +250,63 @@ describe('a unit is a lesson for each group at one time', () => {
   });
 });
 
+describe('the rooms of a unit (g727)', () => {
+  const two = [ROOM('r1'), ROOM('r2')];
+
+  it('lays the groups the rooms hold when there are fewer rooms than groups, at the time every one of them has a room, and leaves the rest to the single step', async () => {
+    const plan = await planUnits(worldWith({}, { rooms: two }), three(), WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['b.1', 480],
+      ['c.1', 480],
+    ]);
+    expect(new Set(plan.placed.map((entry) => entry.roomId)).size).toBe(2);
+    expect(plan.singles.map((brick) => brick.key)).toEqual(['a.1']);
+    expect(plan.stats).toMatchObject({ cards: 1, cardsLaid: 1, partial: 1, bricksInCards: 2 });
+  });
+
+  it('says NO_ROOM, and hands every brick back, when the school has one room for the three: the times are free and the rooms are not', async () => {
+    const plan = await planUnits(worldWith({}, { rooms: [ROOM('r1')] }), three(), WINDOW, options());
+    expect(plan.placed).toEqual([]);
+    expect(plan.singles.map((brick) => brick.key)).toEqual(['a.1', 'b.1', 'c.1']);
+    expect(plan.stats.refused).toEqual({ NO_ROOM: 1 });
+  });
+
+  it('does not count a room that is closed at the time: two rooms of which one is shut at 08:00 hold two groups at 09:00 and not at 08:00', async () => {
+    const shut = { resourceType: 'ROOM', userId: null, roomId: 'r1', studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540 } as SwapData['constraints'][number];
+    const pair = [brickOf('a.1', 'ga', 't1'), brickOf('b.1', 'gb', 't2')];
+    const plan = await planUnits(worldWith({ constraints: [shut] }, { rooms: two }), pair, WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['a.1', 540],
+      ['b.1', 540],
+    ]);
+  });
+});
+
+describe('the starts that grow (E14)', () => {
+  const wide = { days: [1], fromMinutes: 480, toMinutes: 660 };
+  const cards = [...three(1), ...three(2), ...three(3)];
+  const starts = (plan: Awaited<ReturnType<typeof planUnits>>): number[] => [...new Set(plan.placed.map((entry) => entry.startMinutes))].sort((a, b) => a - b);
+
+  it('asks the starts the school had when the call began, with nothing else: on a week with nothing in it the frame\'s two ends, so two cards of an hour and no third', async () => {
+    const plan = await planUnits(worldWith({ frames: [] }), cards, wide, options({ starts: 'POINTS', stepMinutes: 5 }));
+    expect(starts(plan)).toEqual([480, 600]);
+    expect(plan.singles.map((brick) => brick.key).sort()).toEqual(['a.3', 'b.3', 'c.3']);
+  });
+
+  it('asks about a start right after a unit it has laid with growStarts: three cards of an hour in three hours, back to back', async () => {
+    const plan = await planUnits(worldWith({ frames: [] }), cards, wide, options({ starts: 'POINTS', stepMinutes: 5, growStarts: true }));
+    expect(starts(plan)).toEqual([480, 540, 600]);
+    expect(plan.singles).toEqual([]);
+  });
+
+  it('grows by the corridor of the ramtid too: the next card starts the five minutes after the one before it ends', async () => {
+    const frames = [{ min: 7, max: 9, day: null, start: 480, end: 660, changeover: 5 }];
+    const plan = await planUnits(worldWith({ frames }), cards, wide, options({ starts: 'POINTS', stepMinutes: 5, growStarts: true }));
+    expect(starts(plan)).toEqual([480, 545]);
+    expect(plan.singles.map((brick) => brick.key).sort()).toEqual(['a.3', 'b.3', 'c.3']);
+  });
+});
+
 describe('the judge and the clock', () => {
   it('asks about a whole unit, and the next best time when it refuses one', async () => {
     const asked: number[][] = [];

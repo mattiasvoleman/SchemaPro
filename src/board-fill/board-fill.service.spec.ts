@@ -22,7 +22,9 @@ import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
+import * as fillPlanModule from './fill-plan';
 import { FillReads } from './fill-reads';
+import * as fillUnitsModule from './fill-units';
 
 /*
  * LÄGG DET SOM GÅR, the service (E7a): what it reads and what it writes, with the tray, the judge and the world faked. The planner has its own spec
@@ -655,6 +657,48 @@ describe('BoardFillService', () => {
         expect(new Set(proposal.placed.map((entry) => `${entry.dayOfWeek} ${entry.startMinutes}`)).size).toBe(2);
         bricks = [brick({ studentGroupId: 'ga' }), brick({ postId: POST_B, studentGroupId: 'c2', teacherId: TEACHER_C })];
         expect((await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).placed).toHaveLength(2);
+      });
+
+      const timeOf = (entry: { dayOfWeek: number; startMinutes: number }): string => `${entry.dayOfWeek} ${entry.startMinutes}`;
+
+      it('lays the single bricks around the unit: a lesson of a class whose pupils sit in the two groups is not laid at the unit\'s time (g727)', async () => {
+        const single = brick({ postId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', studentGroupId: 'c1', teacherId: TEACHER_C });
+        bricks = [...pair(), single];
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        const unitAt = new Set(proposal.placed.filter((entry) => entry.key !== keyOf(single)).map(timeOf));
+        expect(unitAt.size).toBe(1);
+        expect(unitAt.has(timeOf(proposal.placed.find((entry) => entry.key === keyOf(single))!))).toBe(false);
+      });
+
+      it('asks the units about the starts that grow, as the single bricks are: twelve cards of two groups stand at twelve times, where the frame\'s two ends a day would hold ten (g727)', async () => {
+        bricks = Array.from({ length: 12 }, (_, index) => [brick({ studentGroupId: 'ga', nth: index + 1 }), brick({ postId: POST_B, studentGroupId: 'gb', teacherId: TEACHER_B, nth: index + 1 })]).flat();
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        const perTime = new Map<string, number>();
+        for (const entry of proposal.placed) perTime.set(timeOf(entry), (perTime.get(timeOf(entry)) ?? 0) + 1);
+        expect(perTime.size).toBe(12);
+        expect([...perTime.values()].every((count) => count === 2)).toBe(true);
+      });
+
+      it('asks the single bricks about the starts that grow: twelve lessons of one class are laid on a week with nothing in it, where the frame\'s two ends a day would hold ten (g727)', async () => {
+        bricks = Array.from({ length: 12 }, (_, index) => brick({ studentGroupId: 'c1', nth: index + 1 }));
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        expect(proposal.placed).toHaveLength(12);
+      });
+
+      it('asks the unit step and the single step the same way: the points, in steps of five minutes, and the starts that grow (g727)', async () => {
+        const unitsSpy = jest.spyOn(fillUnitsModule, 'planUnits');
+        const planSpy = jest.spyOn(fillPlanModule, 'planFill');
+        try {
+          await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+          expect(unitsSpy.mock.calls[0]![3]).toMatchObject({ starts: 'POINTS', stepMinutes: 5, growStarts: true });
+          expect(planSpy.mock.calls[0]![3]).toMatchObject({ starts: 'POINTS', stepMinutes: 5, growStarts: true });
+        } finally {
+          unitsSpy.mockRestore();
+          planSpy.mockRestore();
+        }
       });
 
       it('takes what the unit\'s lessons will write off what the move round may write', async () => {

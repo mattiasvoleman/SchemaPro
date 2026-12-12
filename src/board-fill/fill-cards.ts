@@ -61,8 +61,33 @@ export function worldWith(world: FillWorld, standing: readonly SwapLesson[], unp
   return { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf, ...(world.lockedRoomsOf ? { lockedRoomsOf: world.lockedRoomsOf } : {}) };
 }
 
+/**
+ * Whether every member can have a room of its own at once, by augmenting paths (Kuhn's matching). A member that has no room (null) or a shared one among its options needs none of its own.
+ * The search below walks the members in turn and takes back one room at a time, and when there are more members than the rooms hold it tries every order of the rooms before it says so:
+ * eleven members for ten rooms took 1.7 s, twelve for eleven some twenty, and each member more ten times as long (g727). This says the same, null or not, in a few steps.
+ */
+function canHaveARoomEach(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): boolean {
+  const wanting = options.filter((list) => !list.some((room) => room === null || possible.context.isSharedRoom(room)));
+  const holder = new Map<string, number>();
+  const find = (member: number, seen: Set<string>): boolean => {
+    for (const room of wanting[member]!) {
+      if (room === null || seen.has(room)) continue;
+      seen.add(room);
+      const other = holder.get(room);
+      if (other === undefined || find(other, seen)) {
+        holder.set(room, member);
+        return true;
+      }
+    }
+    return false;
+  };
+  return wanting.every((_, member) => find(member, new Set()));
+}
+
 /** A room for each member, none twice unless it is shared: the members with the fewest rooms first, and back when one is left without. */
 export function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): Array<string | null> | null {
+  // No assignment exists if the members cannot have a room each at all: said at once, before the search tries every order of the rooms (it finds the same assignment as before when one exists).
+  if (!canHaveARoomEach(possible, options)) return null;
   const turn = options.map((_, index) => index).sort((a, b) => options[a]!.length - options[b]!.length || a - b);
   const chosen: Array<string | null> = options.map(() => null);
   const taken = new Set<string>();

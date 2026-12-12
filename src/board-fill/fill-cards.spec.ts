@@ -3,7 +3,8 @@ import type { RoomNeeds } from '../optimization/room-eligibility';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
-import { planCards, type CardOptions, type FillCard } from './fill-cards';
+import type { PossibleWorld } from '../calendar/possible-times';
+import { planCards, roomsFor, type CardOptions, type FillCard } from './fill-cards';
 import type { FillBrick, FillCandidate, FillWorld } from './fill-plan';
 
 /*
@@ -186,5 +187,30 @@ describe('the judge is asked about a whole card', () => {
     const told: string[][] = [];
     await planCards(worldWith(), blockX(2), WINDOW, options({ onPlaced: (placed) => told.push(keys(placed)) }));
     expect(told).toEqual([['x1.1', 'x2.1', 'x1.2', 'x2.2']]);
+  });
+});
+
+describe('a room for each member (g727)', () => {
+  const alone = { context: { isSharedRoom: () => false } } as unknown as PossibleWorld;
+  const rooms = (count: number): string[] => Array.from({ length: count }, (_, index) => `r${index}`);
+
+  it('gives each member a room of its own, the members with the fewest rooms first', () => {
+    expect(roomsFor(alone, [['r1', 'r2'], ['r1'], ['r1', 'r2', 'r3']])).toEqual(['r2', 'r1', 'r3']);
+  });
+
+  it('gives a member that has no room, or a shared one among its rooms, a room without taking one from the others', () => {
+    const shared = { context: { isSharedRoom: (id: string) => id === 's' } } as unknown as PossibleWorld;
+    expect(roomsFor(shared, [['r1'], ['r1', 's'], [null]])).toEqual(['r1', 's', null]);
+  });
+
+  it('says there is none at once when the members are more than the rooms they can have: eleven members for ten rooms took 1.7 s, twelve for eleven some twenty, and each one more ten times as long', () => {
+    const started = Date.now();
+    expect(roomsFor(alone, Array.from({ length: 11 }, () => rooms(10)))).toBeNull();
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('says there is none when a few members can have only the same few rooms, though the rest can have any', () => {
+    expect(roomsFor(alone, [['r0', 'r1'], ['r0', 'r1'], ['r0', 'r1'], rooms(10)])).toBeNull();
+    expect(roomsFor(alone, [['r0'], ['r0'], rooms(10)])).toBeNull();
   });
 });
