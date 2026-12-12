@@ -874,7 +874,7 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   **What it left open until D1 (20270331090000), and the document says so:** a hand edit, a lay by Att lägga, Ta in and a restore take no room lock, so a swap racing one of them was
   as open as two hand edits were; since D1 the database refuses the second to commit, whichever road wrote it (`MasterLessons_a_lesson_is_booked_once`, `ML409`: *Dubbelbokning stängs i databasen* below), except in a room the school lets several lessons share (`Rooms.canBeShared` with a capacity), whose seats the application counts. (The lessons' rooms are read before their rows are locked; once the rows are held, a lesson that another writer gave another
   room in between stands in a room that was not held, and the apply answers `SWAP_STALE` and asks again, g532.) The room lock stays, so that the second apply waits and is refused by the clash rule with its own sentence, and not only at COMMIT. `probe-annan-sal.ts` (as-i, as-k) runs two applies at once for four rounds
-  each and falls without the lock.
+  each and holds the outcome: one let through, the other refused as 409 `MASTER_LESSON_REFUSED` and writing nothing. Since D1 the database's refusal at COMMIT would give the same outcome if the lock were gone, so the probe no longer shows by itself that the room is locked.
 
 ## Flera på en gång (E5b)
 
