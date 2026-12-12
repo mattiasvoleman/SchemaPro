@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { TrayBrick } from '../board-tray/board-tray.service';
-import { PRESERVED_FROM_REGENERATION } from '../optimization/preserved-lessons';
+import { generatedMastersWhere } from '../optimization/preserved-lessons';
 import { blockCardsOf, type BlockCard, type BlockFacts } from './block-cards';
 
 /*
@@ -20,11 +20,12 @@ export async function readBlockCards(tx: PrismaClient, academicYearId: string, b
       requirements: { select: { id: true, studentGroupId: true, subjectId: true, shares: { select: { id: true }, take: 1 } } },
     },
   });
-  // The posts with a lesson the generation would place again (neither hand-made, locked, opened to a class nor filled with pupils). Only of the groups the blocks' posts are of: this is read with every
+  // The posts with a lesson the generation would place again (neither hand-made, locked, opened to a class nor filled with pupils; the statement of that is `generatedMastersWhere`'s, which also
+  // leaves out what Generera wrote from a förläggning, g698 L-5). Only of the groups the blocks' posts are of: this is read with every
   // read of the tray (a lay of one brick, a Ta in, the board), and the year's whole timetable is thousands of rows that none of the blocks asks about.
   const memberGroups = [...new Set(blocks.flatMap((block) => block.requirements.map((post) => post.studentGroupId)))];
   const open = await tx.masterLesson.findMany({
-    where: { academicYearId, isParked: false, studentGroupId: { in: memberGroups }, NOT: { OR: PRESERVED_FROM_REGENERATION } },
+    where: { ...generatedMastersWhere(academicYearId), studentGroupId: { in: memberGroups } },
     select: { studentGroupId: true, subjectId: true },
   });
   const openKeys = new Set(open.map((lesson) => `${lesson.studentGroupId}:${lesson.subjectId}`));

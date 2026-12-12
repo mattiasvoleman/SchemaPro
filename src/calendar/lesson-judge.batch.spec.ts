@@ -132,4 +132,12 @@ describe('the judge asked one brick at a time, with and without a batch', () => 
     expect(masters.findConflicts).toHaveBeenCalledTimes(2);
     for (const call of masters.findConflicts.mock.calls) expect((call[4] as { reads?: unknown }).reads).toBe(ownReads);
   });
+
+  it('says one refusal for hits that are the same refusal, and keeps two that are not (the dedupe of the clash rule, g461 L-9)', async () => {
+    const hit = (kind: 'GROUP' | 'TEACHER') => ({ kind, message: 'x' });
+    masters.findConflicts.mockResolvedValueOnce([hit('GROUP'), hit('GROUP'), hit('TEACHER')] as never);
+    const [verdict] = await judgeLessons(tx as never, masters as never, WORLD, [item('g-7a', 1)]);
+    // Two hits that say the same (a class's clash with no other lesson named is the pupils' own: PUPILS) are one sentence, not two; the teacher's is another.
+    expect(verdict!.refusals.map((refusal) => refusal.reason).sort()).toEqual(['PUPILS', 'TEACHER']);
+  });
 });
