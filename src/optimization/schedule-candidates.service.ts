@@ -1433,7 +1433,8 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       const current = await this.lockedStatus(tx, plan.runId);
       if (current !== 'RUNNING') {
         await markCancelled(tx, plan.runId);
-        return undefined;
+        // A run found SUCCEEDED is the first try's own write: it committed and its answer was lost, so the run did succeed, and it is said once, by this try (g705 R4). What it superseded it did not see.
+        return current === 'SUCCEEDED' ? null : undefined;
       }
       if (!succeeded) {
         await tx.scheduleCandidateRun.update({
@@ -1462,7 +1463,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       return removeFinished(tx, { academicYearId: plan.academicYearId, id: { not: plan.runId } });
     }), (error) => this.logger.warn(`A candidate run's end was not started or was aborted: trying once more [runId=${plan.runId}, ${errorName(error)}]`));
     // Said when the transaction has committed, and not in it: a commit that is refused must not have been logged as a run that succeeded (g622 Obs 1).
-    if (superseded !== undefined) this.logger.log(`Candidate run succeeded [runId=${plan.runId}, superseded=${superseded}]`);
+    if (superseded !== undefined) this.logger.log(`Candidate run succeeded [runId=${plan.runId}, superseded=${superseded ?? 'not seen: written by the first try'}]`);
   }
 
   /**

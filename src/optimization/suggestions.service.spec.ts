@@ -564,6 +564,23 @@ describe('SuggestionsService', () => {
       expect(writtenBy(columnCalls()[columnCalls().length - 1]!)).toMatchObject({ state: expect.stringMatching(/DONE|FAILED|REFUSED/) });
     });
 
+    it.each([
+      ['a pool with no connection', () => new Prisma.PrismaClientKnownRequestError('Transaction API error: Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'test' })],
+      ['a deadlock', () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' })],
+    ])('writes the column once more when the first try met %s, as it does after a lost connection (rm 2026-12-05)', async (_label, failure) => {
+      let met = 0;
+      const original = tx.$executeRaw.getMockImplementation();
+      tx.$executeRaw.mockImplementation(async (statement: unknown, ...rest: unknown[]) => {
+        if (/SET "suggestions" = \$1::jsonb|SET "suggestions" = \?::jsonb/.test(sqlOf([statement])) && !/jsonb_set/.test(sqlOf([statement])) && met++ === 0) throw failure();
+        return original ? (original as (...args: unknown[]) => unknown)(statement, ...rest) : 1;
+      });
+      await service.start(JOB_ID, user);
+      await service.settled();
+      const ends = columnCalls().filter((call) => !/jsonb_set/.test(sqlOf(call)) && /DONE|FAILED|REFUSED/.test(JSON.stringify((call[0] as Prisma.Sql).values)));
+      expect(ends.length).toBeGreaterThanOrEqual(2);
+      expect(writtenBy(columnCalls()[columnCalls().length - 1]!)).toMatchObject({ state: expect.stringMatching(/DONE|FAILED|REFUSED/) });
+    });
+
     it('lets a renewal that fails cost nothing: the analysis goes on, and the failure is said', async () => {
       const engine = engineHeldOpen();
       tx.$executeRaw.mockImplementation(async (statement: unknown) => {

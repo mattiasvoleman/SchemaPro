@@ -219,6 +219,14 @@ describe('possible times: what the service reads, asks and says', () => {
     expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, {});
   });
 
+  it('reads the day rules of the teachers of a lesson on the tray as it does a brick\'s: a lesson that is parked stands nowhere, and none of its teacher\'s others may (g702 F10)', async () => {
+    const svc = service(txFor({ lesson: { isParked: true } }));
+    await ask(svc, { lessonId: mover.id, limit: 1 });
+    const teachers = [mover.teacherId, mover.coTeacherId].filter((id): id is string => id !== null);
+    expect(teachers.length).toBeGreaterThan(0);
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: teachers });
+  });
+
   it('names a brick, which is no lesson yet, under the empty id: in the runs of another room and in every numbered time (the contract web/lib/possible-times.ts roomAt reads, E3 #512)', async () => {
     // A brick that would like the room the seeded week holds at other starts: wherever it is taken another is offered, and the brick has no id to be named by.
     const svc = service(txFor());
