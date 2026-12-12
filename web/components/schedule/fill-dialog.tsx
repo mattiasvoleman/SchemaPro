@@ -610,6 +610,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const shown = answer !== null && answeredFor !== null && answeredFor === (request() === null ? null : selectionOf(request()!)) ? answer : null;
   /** How many bricks the engine was asked about: those of the scope the tray could lay, less the ones the question held where the fill put them. */
   const askedOfEngine = shown ? Math.max(0, shown.asked - shown.left.length - shown.holding.length - shown.notAsked.length) : 0;
+  /** The engine was put no question: every brick of the scope was one the tray could not lay or one the question could not name, and so "lade 0 lektioner" would say that it was asked and found nothing (g572 L-3). */
+  const engineAskedNothing = shown !== null && shown.outcome === "LAID" && (shown.status === "NOT_ASKED" || (askedOfEngine === 0 && shown.placed.length + shown.refused.length === 0));
   const engineText = (sentence: Parameters<typeof engineMessage>[1]) => engineMessage(tEngine as unknown as MessageLookup, sentence);
   /** What the fill left that a question to the engine is about: a brick the tray cannot lay (a block's, a post with no teacher) is not. */
   const leftOverCount = proposal !== null && proposal.answeredBy === "FILL" ? proposal.left.filter((entry) => entry.reason !== "BLOCK" && entry.reason !== "NO_TEACHER").length : 0;
@@ -878,8 +880,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             <div className="grid gap-1">
               {shown.outcome === "LAID" ? (
                 <p role="status" className="font-medium">
-                  {t("engineLaid", { laid: shown.placed.length + shown.refused.length })}
+                  {engineAskedNothing ? t("engineNotAsked") : t("engineLaid", { laid: shown.placed.length + shown.refused.length })}
                 </p>
+              ) : null}
+              {shown.notAsked.length > 0 ? (
+                <div>
+                  <p className="font-medium">{t("engineNotAskedTitle", { count: shown.notAsked.length })}</p>
+                  <ul className="list-disc pl-5 text-muted-foreground">
+                    {shown.notAsked.map((entry) => (
+                      <li key={entry.brick.key}>{labelOf(entry.brick.subjectId, entry.brick.studentGroupId)}</li>
+                    ))}
+                  </ul>
+                </div>
               ) : null}
               {shown.outcome === "LAID" && shown.refused.length > 0 ? (
                 <div>

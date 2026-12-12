@@ -2765,6 +2765,8 @@
     "askLeftOver": "Fråga om bara det som blev över",
     "askLeftOverHint": "Det förslaget lade hålls där det ligger, och motorn frågas om resten.",
     "engineLaid": "Motorn lade {laid, plural, one {# lektion} other {# lektioner}}. Det den lade har gått genom samma kontroll som en flytt för hand, och Ta in tar in det.",
+    "engineNotAsked": "Motorn fick ingen fråga, så ingen lektion är lagd.",
+    "engineNotAskedTitle": "{count, plural, one {# bricka ingick inte i frågan, eftersom veckan inte har någon plats av dess längd eller dess post har egna fästen. Den ligger kvar på facket:} other {# brickor ingick inte i frågan, eftersom veckan inte har någon plats av deras längd eller deras poster har egna fästen. De ligger kvar på facket:}}",
     "engineRefusedTitle": "{count, plural, one {Kontrollen nekade # av platserna motorn lade, och den skrivs inte:} other {Kontrollen nekade # av platserna motorn lade, och de skrivs inte:}}",
     "engineRefusedLine": "{lesson}: {reason}",
     "engineImpossible": "Motorn har bevisat att {count, plural, one {brickan} other {brickorna}} inte går att lägga med allt annat där det står.",
