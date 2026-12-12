@@ -6221,7 +6221,7 @@ async function runChecks(
           `UPDATE "TeacherEmploymentLogs" SET "actorId" = NULL WHERE "userId" = $1`,
           `DELETE FROM "TeacherEmploymentLogs" WHERE "userId" = $1`,
           `INSERT INTO "TeacherEmploymentLogs" ("schoolId", "userId", "academicYearId", version, entity, "entityId", action, after)
-           SELECT "schoolId", "userId", "academicYearId", 999, entity, "entityId", 'CREATE', '{}'::jsonb FROM "TeacherEmploymentLogs" WHERE "userId" = $1 LIMIT 1`,
+           SELECT "schoolId", "userId", "academicYearId", 999, entity, "entityId", 'CREATE', '{}'::jsonb FROM "TeacherEmploymentLogs" WHERE "userId" = $1 ORDER BY id LIMIT 1`,
         ]) {
           await assert.rejects(owner.query(statement, [f3.t2.id]), (error: { code?: string }) => error.code === 'TL403');
         }
@@ -9494,7 +9494,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
     await check('(pub-b) a refill re-materialises the PUBLISHED snapshot, never the draft, and changes no validity', async () => {
       await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date BETWEEN '2096-11-02' AND '2096-11-08'`, [school.schoolId]);
       // A draft edit the refill must not publish.
-      const [master] = await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 LIMIT 1`);
+      const [master] = await rows(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id LIMIT 1`);
       await lessons.update(master.id, { dayOfWeek: 4 }, school.admin);
       const refill = await drafts.refill(
         { academicYearId: school.yearId, validFrom: '2096-11-02', validTo: '2096-11-08' },

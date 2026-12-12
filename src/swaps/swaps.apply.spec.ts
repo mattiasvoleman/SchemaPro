@@ -37,8 +37,8 @@ function applyTx(
   lessons: () => SwapLesson[] = () => world.data.lessons,
   parked: ReadonlySet<string> = new Set(),
   exempt: ReadonlyMap<string, string[]> = new Map(),
-  /** The change log's latest row of a lesson, as the write path reads it to see whether a request takes the last move back. */
-  lastLog: (lessonId: string) => Record<string, unknown> | null = () => null,
+  /** The change log's latest rows of a lesson (newest first; one row or several), as the write path reads them to see whether a request takes the last move back. */
+  lastLog: (lessonId: string) => Record<string, unknown> | Array<Record<string, unknown>> | null = () => null,
 ) {
   const base = fakeTx(world, lessons);
   const written: Array<{ where: Record<string, unknown>; data: Record<string, unknown> }> = [];
@@ -74,7 +74,14 @@ function applyTx(
     },
     scheduleChangeLog: {
       create: jest.fn(async (args: { data: Record<string, unknown> }) => changeLog.push(args.data)),
-      findFirst: jest.fn(async (args: { where: { masterLessonId: string } }) => lastLog(args.where.masterLessonId)),
+      findMany: jest.fn(async (args: { where: { masterLessonId: string | { in: string[] } }; take?: number }) => {
+        const ids = typeof args.where.masterLessonId === 'string' ? [args.where.masterLessonId] : args.where.masterLessonId.in;
+        const rows = ids.flatMap((id) => {
+          const logged = lastLog(id);
+          return (logged === null ? [] : Array.isArray(logged) ? logged : [logged]).map((row) => ({ masterLessonId: id, ...row }));
+        });
+        return args.take === undefined ? rows : rows.slice(0, args.take);
+      }),
     },
   };
   return { tx, written, changeLog, calls };
@@ -650,8 +657,8 @@ describe('SwapsService.apply locks what it moves (E4, låset vid flytt)', () => 
     expect(result.lockedByMove).toBe(true);
     expect([...result.lockedLessonIds].sort()).toEqual(swap.moves.map((move) => move.lessonId).sort());
     expect(result.lessons.every((moved) => moved.isLocked)).toBe(true);
-    // Nothing was locked before the swap, so there is no lock to ask the log about.
-    expect(tx.scheduleChangeLog.findFirst).not.toHaveBeenCalled();
+    // The log is read once for the moved lessons, whether or not anything of them is locked (a lock taken back, a lock lifted by hand): one statement, not one for each lesson.
+    expect(tx.scheduleChangeLog.findMany).toHaveBeenCalledTimes(1);
     for (const row of changeLog) {
       expect((row['before'] as Record<string, unknown>)['isLocked']).toBe(false);
       expect((row['after'] as Record<string, unknown>)['isLocked']).toBe(true);
@@ -699,13 +706,88 @@ describe('SwapsService.apply locks what it moves (E4, låset vid flytt)', () => 
       const result = await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
       expect(written).toHaveLength(2);
       for (const entry of written) expect(entry.data).toMatchObject({ isLocked: false });
-      // The lesson's own latest row is the one asked for.
-      expect(tx.scheduleChangeLog.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { masterLessonId: expect.any(String) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
+      // The lessons' own latest rows, newest first, are what is asked for: in one statement for both.
+      expect(tx.scheduleChangeLog.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.scheduleChangeLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { masterLessonId: { in: swap.moves.map((move) => move.lessonId) } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
       );
       expect(result.lockedLessonIds).toEqual([]);
       expect(result).not.toHaveProperty('lockedByMove');
       expect(result.lessons.every((moved) => !moved.isLocked)).toBe(true);
+    });
+
+    it('takes the lock off a partner whose room was edited after the swap: a change that keeps the lock and the place does not hide the swap behind it (g505 L-2)', async () => {
+      const { world, now, swap, lesson, logOf } = await afterTheSwap();
+      world.data.lessons = now;
+      const undo = swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from }));
+      const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+      const lastLog = (lessonId: string) => {
+        const row = logOf(lessonId);
+        // The partner's latest change is a new room: locked before and after, at the hours the swap put it at.
+        return row && lessonId === partnerId ? [{ action: 'UPDATE', before: row['after'], after: row['after'] }, row] : row;
+      };
+      const { tx, written } = applyTx(world, () => now, new Set(), new Map(), lastLog);
+      const result = await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
+      expect(written).toHaveLength(2);
+      for (const entry of written) expect(entry.data).toMatchObject({ isLocked: false });
+      expect(result.lockedLessonIds).toEqual([]);
+    });
+
+    it('finds the swap of a partner whose log the busiest lesson of the request has not used up: the statement is cut off at the rows of all the lessons together, and a lesson with fewer rows is read on its own', async () => {
+      const { world, now, swap, lesson, logOf } = await afterTheSwap();
+      world.data.lessons = now;
+      const undo = swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from }));
+      const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+      // The picked lesson has been edited more often than the walk reads, and the room only: its own undo is let through only for the lock, so it is the one unlocked by hand.
+      const lastLog = (lessonId: string) => {
+        const row = logOf(lessonId);
+        if (row && lessonId === lesson.id) return [...Array.from({ length: 30 }, () => ({ action: 'UPDATE', before: row['after'], after: row['after'] })), row];
+        return row;
+      };
+      const { tx, written } = applyTx(world, () => now, new Set(), new Map(), lastLog);
+      await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
+      expect(written.find((entry) => entry.where['id'] === partnerId)!.data).toMatchObject({ isLocked: false });
+      // One statement for both lessons, cut off, and one more for the lesson it left with fewer rows than the walk reads.
+      expect(tx.scheduleChangeLog.findMany).toHaveBeenCalledTimes(2);
+    });
+
+    describe('a partner that was unlocked by hand after the swap (g505 L-1)', () => {
+      it('stays unlocked when the swap is taken back: moving a lesson locks it, and the undo must not undo the hand\'s decision', async () => {
+        const { world, now, swap, lesson, logOf } = await afterTheSwap();
+        const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+        const stands = now.map((l) => (l.id === partnerId ? { ...l, isLocked: false } : l));
+        world.data.lessons = stands;
+        const undo = swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from }));
+        const lastLog = (lessonId: string) => {
+          const row = logOf(lessonId);
+          // The partner's latest change unlocks it where the swap put it.
+          return row && lessonId === partnerId ? [{ action: 'UPDATE', before: row['after'], after: { ...(row['after'] as object), isLocked: false } }, row] : row;
+        };
+        const { tx, written } = applyTx(world, () => stands, new Set(), new Map(), lastLog);
+        const result = await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
+        expect(written).toHaveLength(2);
+        expect(written.find((entry) => entry.where['id'] === partnerId)!.data).not.toHaveProperty('isLocked');
+        expect(written.find((entry) => entry.where['id'] === lesson.id)!.data).toMatchObject({ isLocked: false });
+        expect(result.lockedLessonIds).toEqual([]);
+        expect(result).not.toHaveProperty('lockedByMove');
+      });
+
+      it('is locked as any lesson a move is moved is when the log shows no swap lock before the hand\'s unlock', async () => {
+        const { world, now, swap, lesson, logOf } = await afterTheSwap();
+        const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+        const stands = now.map((l) => (l.id === partnerId ? { ...l, isLocked: false } : l));
+        world.data.lessons = stands;
+        const undo = swap.moves.map((move) => ({ lessonId: move.lessonId, from: move.to, to: move.from }));
+        // The partner's log holds the unlock alone: nothing says that a swap locked it first.
+        const lastLog = (lessonId: string) => {
+          const row = logOf(lessonId);
+          return row && lessonId === partnerId ? [{ action: 'UPDATE', before: row['after'], after: { ...(row['after'] as object), isLocked: false } }] : row;
+        };
+        const { tx, written } = applyTx(world, () => stands, new Set(), new Map(), lastLog);
+        const result = await build(world, tx).swaps.apply(requestOf(lesson.id, undo), user);
+        expect(written.find((entry) => entry.where['id'] === partnerId)!.data).toMatchObject({ isLocked: true });
+        expect(result.lockedLessonIds).toEqual([partnerId]);
+      });
     });
 
     it('does not take a lock off when the last thing done to the lesson was not the move that locked it (a hand lock later, or none logged): the partner is still SWAP_LOCKED', async () => {

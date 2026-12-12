@@ -33,6 +33,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
+import { LOG_WALK_ROWS, lockOfSwapTakenBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
 import { movesOfUnit, searchMakeRoom } from './swap-make-room';
@@ -913,7 +914,11 @@ export class SwapsService {
       const context = new SwapContext(data);
       // Ångra: the lock a swap put on a lesson goes with the swap, so a request that takes the last move of a locked lesson back (where that move
       // found it, and that move was what locked it) is let move it and takes the lock off again. The undo is the same moves reversed.
-      const takenBack = await this.locksTakenBack(tx, rows, moves);
+      // One read of the log for the moved lessons: a lesson's lock is taken back by the swap's undo (L-2: a later room or teacher edit does not hide it), and a lesson somebody has unlocked
+      // since stays unlocked when the undo takes the swap back (L-1).
+      const logs = await this.recentLogs(tx, moves.map((move) => move.lessonId));
+      const takenBack = this.locksTakenBack(rows, moves, logs);
+      const staysUnlocked = this.unlocksThatStay(rows, moves, logs);
       this.assertWhole(context, chosen, moves, takenBack);
       // A lesson of a parallel block whose other lessons the swap leaves unlocked is not locked (swap-block-lock.ts): Generera refuses a partly locked block.
       const leftUnlocked = lessonsLeftUnlockedByBlock(data, new Set(moves.map((move) => move.lessonId)));
@@ -971,7 +976,7 @@ export class SwapsService {
         const endTime = parseTimeString(clockOf(move.to.endMinutes));
         // Låset vid en flytt (E4, beslut 2): a lesson moved by hand is the school's and is locked (a lesson that was locked stays so), or the next
         // Generera lays it again where it stood. An undo that takes back the move that locked it takes the lock off.
-        const locks = !row.isLocked && !leftUnlocked.has(row.id);
+        const locks = !row.isLocked && !leftUnlocked.has(row.id) && !staysUnlocked.has(row.id);
         const unlocks = takenBack.has(row.id);
         const { count } = await tx.masterLesson.updateMany({
           where: {
@@ -1098,32 +1103,47 @@ export class SwapsService {
   }
 
   /**
-   * The locked lessons among the moves whose lock this request takes back: the lesson's last logged change locked it (it was unlocked before and
-   * locked after) and the request moves it from where that change put it to where that change found it. Nothing else lifts a lock a swap must
-   * keep its hands off: a lesson locked by hand, or one moved since, is not taken back.
+   * The last rows of the change log of each moved lesson, newest first, in one statement (the walk reads a few rows of a lesson: swap-lock-history.ts). The statement's rows are the
+   * newest of all the lessons together, so a lesson edited more often than the others since can use up the rows of the rest: when the statement was cut off, a lesson that got fewer rows
+   * than the walk reads is read again on its own, and the walk's depth is the lesson's and not the request's.
    */
-  private async locksTakenBack(
-    tx: PrismaClient,
-    rows: ReadonlyArray<{ id: string; isLocked: boolean }>,
-    moves: readonly SwapMove[],
-  ): Promise<Set<string>> {
-    const taken = new Set<string>();
-    const lockedIds = new Set(rows.filter((row) => row.isLocked).map((row) => row.id));
-    for (const move of moves) {
-      if (!lockedIds.has(move.lessonId)) continue;
-      const last = await tx.scheduleChangeLog.findFirst({
-        where: { masterLessonId: move.lessonId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        select: { action: true, before: true, after: true },
-      });
-      if (!last || last.action !== 'UPDATE') continue;
-      const before = last.before as LoggedSlot | null;
-      const after = last.after as LoggedSlot | null;
-      if (!before || !after || before.isLocked !== false || after.isLocked !== true) continue;
-      if (!isLoggedAt(after, move.from) || !isLoggedAt(before, move.to)) continue;
-      taken.add(move.lessonId);
+  private async recentLogs(tx: PrismaClient, lessonIds: readonly string[]): Promise<Map<string, LoggedRow[]>> {
+    const take = LOG_WALK_ROWS * lessonIds.length;
+    const select = { masterLessonId: true, action: true, before: true, after: true } as const;
+    const orderBy = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+    const found = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: { in: [...lessonIds] } }, orderBy, take, select });
+    const byLesson = new Map<string, LoggedRow[]>();
+    for (const row of found) {
+      if (row.masterLessonId === null) continue;
+      byLesson.set(row.masterLessonId, [...(byLesson.get(row.masterLessonId) ?? []), { action: row.action, before: row.before, after: row.after }]);
     }
-    return taken;
+    if (found.length === take) {
+      for (const lessonId of new Set(lessonIds)) {
+        if ((byLesson.get(lessonId)?.length ?? 0) >= LOG_WALK_ROWS) continue;
+        const own = await tx.scheduleChangeLog.findMany({ where: { masterLessonId: lessonId }, orderBy, take: LOG_WALK_ROWS, select });
+        byLesson.set(lessonId, own.map((row) => ({ action: row.action, before: row.before, after: row.after })));
+      }
+    }
+    return byLesson;
+  }
+
+  /**
+   * The locked lessons among the moves whose lock this request takes back: the last row of the lesson's log that changed the lock or the place locked it (it was unlocked before and
+   * locked after) and the request moves it from where that change put it to where that change found it. Nothing else lifts a lock a swap must keep its hands off: a lesson locked by
+   * hand, or one moved since, is not taken back.
+   */
+  private locksTakenBack(rows: ReadonlyArray<{ id: string; isLocked: boolean }>, moves: readonly SwapMove[], logs: ReadonlyMap<string, LoggedRow[]>): Set<string> {
+    const lockedIds = new Set(rows.filter((row) => row.isLocked).map((row) => row.id));
+    return new Set(moves.filter((move) => lockedIds.has(move.lessonId) && lockOfSwapTakenBack(logs.get(move.lessonId) ?? [], move)).map((move) => move.lessonId));
+  }
+
+  /**
+   * The unlocked lessons among the moves that a request which takes a swap back is to leave unlocked: somebody lifted the lock the swap put on them by hand, where they stand, and the
+   * request moves them from there to where the swap found them. Moving a lesson locks it (E4), and an undo that locked this one again would undo the hand's decision.
+   */
+  private unlocksThatStay(rows: ReadonlyArray<{ id: string; isLocked: boolean }>, moves: readonly SwapMove[], logs: ReadonlyMap<string, LoggedRow[]>): Set<string> {
+    const unlockedIds = new Set(rows.filter((row) => !row.isLocked).map((row) => row.id));
+    return new Set(moves.filter((move) => unlockedIds.has(move.lessonId) && unlockOfSwapStays(logs.get(move.lessonId) ?? [], move)).map((move) => move.lessonId));
   }
 
   /**
@@ -1195,17 +1215,6 @@ function clockMinutes(value: string): number {
   if (clockOf(minutes) !== value) throw new BadRequestException(`moves: ${value} is not a clock of the day (HH:MM, 00:00–23:59).`);
   return minutes;
 }
-
-/** A lesson as the change log holds it (resultOf): what a swap's before and after rows say of where it stood and whether it was locked. */
-interface LoggedSlot {
-  isLocked?: boolean;
-  dayOfWeek?: number;
-  startTime?: string;
-  endTime?: string;
-}
-
-const isLoggedAt = (logged: LoggedSlot, slot: SwapSlot): boolean =>
-  logged.dayOfWeek === slot.dayOfWeek && logged.startTime === clockOf(slot.startMinutes) && logged.endTime === clockOf(slot.endMinutes);
 
 function swapStale(): ConflictException {
   return new ConflictException({

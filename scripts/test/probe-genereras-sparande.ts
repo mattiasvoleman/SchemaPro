@@ -149,7 +149,7 @@ async function main(): Promise<void> {
     if (orphans > 0) {
       await sql(`
         INSERT INTO "CalendarLessons" ("id","schoolId","subjectId","studentGroupId","date","startsAt","endsAt","status","updatedAt")
-        SELECT gen_random_uuid(), '${S}', (SELECT "id" FROM "Subjects" WHERE "schoolId"='${S}' LIMIT 1), (SELECT "id" FROM "StudentGroups" WHERE "schoolId"='${S}' LIMIT 1),
+        SELECT gen_random_uuid(), '${S}', (SELECT "id" FROM "Subjects" WHERE "schoolId"='${S}' ORDER BY "id" LIMIT 1), (SELECT "id" FROM "StudentGroups" WHERE "schoolId"='${S}' ORDER BY "id" LIMIT 1),
                ('2095-01-01'::date + (g % 500)), ('2095-01-01'::date + (g % 500) + time '08:00') AT TIME ZONE 'Europe/Stockholm', ('2095-01-01'::date + (g % 500) + time '09:00') AT TIME ZONE 'Europe/Stockholm', 'SCHEDULED', now()
           FROM generate_series(1, ${orphans}) g`);
     }
