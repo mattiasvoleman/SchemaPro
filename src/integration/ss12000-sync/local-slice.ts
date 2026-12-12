@@ -67,6 +67,8 @@ export async function readLocalSlice(tx: PrismaClient, schoolId: string, options
         ss12000Id: true,
         invitedAt: true,
         updatedAt: true,
+        // PupilAdultDates: the sync reads and writes its own school's, as an administrator does.
+        adultDate: { select: { adultFrom: true, fromRegister: true } },
       },
       orderBy: { id: 'asc' },
     }),
@@ -132,6 +134,8 @@ export async function readLocalSlice(tx: PrismaClient, schoolId: string, options
         ss12000Id: user.ss12000Id,
         invited: user.invitedAt !== null,
         updatedAt: user.updatedAt,
+        adultFrom: day(user.adultDate?.adultFrom ?? null),
+        adultFromRegister: user.adultDate?.fromRegister ?? false,
         deactivatedBySync: !user.isActive && deactivatedAt !== undefined && user.updatedAt.getTime() <= deactivatedAt,
       };
     }),
@@ -174,6 +178,9 @@ export function basisHash(slice: LocalSlice, source: SourceBasis): string {
   const canonical = {
     users: sortBy(slice.users, (u) => u.id).map((u) => [
       u.id, u.role, u.firstName, u.lastName, u.email?.toLowerCase() ?? null, u.isActive, u.studentGroupId, u.ss12000Id, u.invited,
+      // Only where there is a day of age (K6b): a school without one hashes as it did, and a day set or moved between the
+      // dry run and the apply, by hand or by the register, makes the run stale.
+      ...(u.adultFrom ? [u.adultFrom, u.adultFromRegister] : []),
     ]),
     groups: sortBy(slice.groups, (g) => g.id).map((g) => [g.id, g.name, g.kind, g.academicYearId, g.gradeLevel, g.ss12000Id]),
     members: slice.teachingMembers.map((m) => `${m.studentGroupId}|${m.studentId}`).sort(),

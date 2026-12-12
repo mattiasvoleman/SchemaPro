@@ -12,7 +12,7 @@ import {
 } from "./diff-view";
 import { inviteInChunks } from "./use-ss12000-sync";
 import { urlProblem, inputOf } from "./source-card";
-import type { SyncChange } from "./ss12000-types";
+import type { Payload, SyncChange } from "./ss12000-types";
 
 /**
  * The review's arithmetic without the dialog. What it must hold: the apply
@@ -114,6 +114,12 @@ describe("reading a change", () => {
   it("names a person the change carries only by id, from the run's own person rows", () => {
     expect(readChange(ada, names, local)).toEqual({ subject: "Ada Lind", detail: { key: "roleEmail", values: { role: "STUDENT", email: "ada@skola.se" } } });
     expect(readChange(move, names, local)).toEqual({ subject: "Ada Lind", detail: { key: "classJoin", values: { to: "7A" } } });
+  });
+
+  it("says the day a pupil comes of age, set or moved (K6b)", () => {
+    const read = (before: Payload, after: Payload) => readChange(change({ entity: "PERSON", op: "UPDATE", localId: "u-1", before, after }), new Map(), () => "Bo Ek");
+    expect(read({ adultFrom: null }, { adultFrom: "2028-05-17" })).toEqual({ subject: "Bo Ek", detail: { key: "adultFromSet", values: { to: "2028-05-17" } } });
+    expect(read({ adultFrom: "2027-01-01" }, { adultFrom: "2028-05-17" })).toEqual({ subject: "Bo Ek", detail: { key: "adultFromChange", values: { from: "2027-01-01", to: "2028-05-17" } } });
   });
 
   it("reads an email change, a name change, a deactivation's reason and a duty", () => {

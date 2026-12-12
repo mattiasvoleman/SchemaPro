@@ -14,8 +14,10 @@
  * and the reactivation rule (ss-f), a stale basis refused (ss-g), and no
  * credential in any table but the sealed one, or in a log line (ss-h); a
  * LINK the admin deselects leaves the matched row untouched by every change
- * that depended on it (ss-i), and an INCREMENTAL run sees a class move made
- * only in the groups (ss-j). In a
+ * that depended on it (ss-i), an INCREMENTAL run sees a class move made
+ * only in the groups (ss-j), and a pupil's day of age follows the register's
+ * birth date by the admin's apply and at night, over a day set by hand and
+ * never without a birth date, which is kept nowhere (ss-k, K6b). In a
  * school of its own (slug <marker>-ss12000), swept whole before and after.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
@@ -36,6 +38,8 @@ import { LeaveService } from '../../src/family/leave.service';
 import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
+import { UsersService } from '../../src/users/users.service';
 import { TeacherDutiesService } from '../../src/staffing/teacher-duties.service';
 import { TeacherEmploymentsService } from '../../src/staffing/teacher-employments.service';
 import {
@@ -424,6 +428,92 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
         [run.id, P1],
       );
       assert.equal(move.n, 1, `the INCREMENTAL run (${run.status}) dropped the class move`);
+    });
+
+    await check('(ss-k) a pupil’s day of age follows the register’s birth date; a day set by hand stands; a birth date no pupil can have gives none, and no birth date is kept', async () => {
+      const day = async () =>
+        (await one<{ d: string | null }>(
+          `SELECT d."adultFrom"::text || CASE WHEN d."fromRegister" THEN ' register' ELSE ' hand' END AS d
+             FROM "Users" u LEFT JOIN "PupilAdultDates" d ON d."userId" = u."id" WHERE u."schoolId" = $1 AND u."ss12000Id" = $2`,
+          [school.id, P1],
+        )).d;
+      // The mock's pupils are born 2010-01-01: the applies above gave Ella that day.
+      assert.equal(await day(), '2028-01-01 register');
+      const ella = await userByExt(P1);
+      const users = new UsersService(api, {} as SupabaseAdminService, notifications);
+      await users.update(ella.id, { adultFrom: '2027-06-01' }, admin);
+      assert.equal(await day(), '2027-06-01 hand');
+      const index = () => provider.world.persons.findIndex((p) => p['id'] === P1);
+      const asBorn = (birthDate: string | undefined) => {
+        const record = s1Pupil(P1, 'Elin', 'Ek', 'ella.ek@ekskolan.example', ORG, { responsibles: [{ id: G1 }], modified: new Date().toISOString() });
+        if (birthDate === undefined) delete record['birthDate'];
+        else record['birthDate'] = birthDate;
+        provider.world.persons[index()] = record;
+      };
+      const proposed = (runId: string) =>
+        all<{ id: string; before: unknown; after: unknown; selected: boolean; conflictCode: string | null }>(
+          `SELECT "id", "before", "after", selected, "conflictCode" FROM "Ss12000SyncChanges" WHERE "runId" = $1 AND "externalId" = $2 AND "after" ? 'adultFrom'`,
+          [runId, P1],
+        );
+      const birthDates = () =>
+        all<{ t: string }>(
+          `SELECT 'changes' AS t FROM "Ss12000SyncChanges" WHERE "schoolId" = $1 AND (coalesce("before"::text, '') || coalesce("after"::text, '')) ~ '2009-0[3-6]-0[3-6]|2010-01-01|1900-01-01'
+           UNION ALL SELECT 'users' FROM "Users" u WHERE "schoolId" = $1 AND row_to_json(u)::text ~ '2009-0[3-6]-0[3-6]|2010-01-01|1900-01-01'
+           UNION ALL SELECT 'days' FROM "PupilAdultDates" d WHERE d."schoolId" = $1 AND row_to_json(d)::text ~ '2009-0[3-6]-0[3-6]|2010-01-01|1900-01-01'`,
+          [school.id],
+        );
+
+      // By hand: the register's is proposed, not chosen. The administrator chooses it, and it is the register's day from then on.
+      asBorn('2009-03-04');
+      let run = await manualRun('FULL');
+      const [offer] = await proposed(run.id);
+      assert.deepEqual(
+        [offer?.before, offer?.after, offer?.selected, offer?.conflictCode],
+        [{ adultFrom: '2027-06-01' }, { adultFrom: '2027-03-04' }, false, 'PERSON_ADULT_DATE_SET_BY_HAND'],
+      );
+      assert.deepEqual(await birthDates(), [], 'a birth date was kept');
+      await sync.apply(admin, run.id, { basisHash: run.basisHash, select: [offer!.id] });
+      assert.equal(await day(), '2027-03-04 register');
+
+      // No birth date at the source: the day the school sets stands, and nothing is proposed.
+      await users.update(ella.id, { adultFrom: '2027-09-09' }, admin);
+      asBorn(undefined);
+      run = await manualRun('FULL');
+      assert.deepEqual(await proposed(run.id), []);
+      if (run.status === 'DIFF_READY') await sync.apply(admin, run.id, { basisHash: run.basisHash });
+      assert.equal(await day(), '2027-09-09 hand');
+
+      // At night, under the sync principal: a day set by hand is left; with none, the register's is given and the log names
+      // nobody; and the register's own day moves with the register.
+      const source = await one<{ id: string }>(`SELECT id FROM "Ss12000Sources" WHERE "schoolId" = $1`, [school.id]);
+      const night = async () => assert.ok(await sync.startScheduledRun(source.id, school.id, true), 'the scheduled run did not start');
+      asBorn('2009-05-05');
+      await night();
+      assert.equal(await day(), '2027-09-09 hand', 'the night wrote over a day set by hand');
+      await users.update(ella.id, { adultFrom: null }, admin);
+      await night();
+      assert.equal(await day(), '2027-05-05 register', 'the night did not set the day');
+      const logged = await one<{ actorId: string | null }>(
+        `SELECT "actorId" FROM "UserRoleChanges" WHERE "userId" = $1 AND "toAdultFrom" = '2027-05-05' ORDER BY "createdAt" DESC LIMIT 1`,
+        [ella.id],
+      );
+      assert.equal(logged.actorId, null);
+      asBorn('2009-06-06');
+      await night();
+      assert.equal(await day(), '2027-06-06 register', 'the register’s own day did not move');
+
+      // A birth date no pupil can have: no day, and the review says so.
+      await users.update(ella.id, { adultFrom: null }, admin);
+      asBorn('1900-01-01');
+      run = await manualRun('FULL');
+      assert.deepEqual(await proposed(run.id), []);
+      const said = await all<{ op: string }>(
+        `SELECT "op"::text AS op FROM "Ss12000SyncChanges" WHERE "runId" = $1 AND "externalId" = $2 AND "conflictCode" = 'PERSON_BIRTH_DATE_UNUSABLE'`,
+        [run.id, P1],
+      );
+      assert.deepEqual(said, [{ op: 'INFO' }]);
+      assert.equal(await day(), null);
+      assert.deepEqual(await birthDates(), [], 'a birth date was kept');
     });
 
     await check('(ss-h) no credential in any row but the sealed one, and none in a log line', async () => {
