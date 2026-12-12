@@ -8852,7 +8852,7 @@
     "kind": {
       "ATTENDANCE": {
         "name": "Attendance",
-        "body": "Attendance records of lessons before the cutoff date. Monthly absence sums per class and for the school, with no individual pupils and at least five pupils behind every figure, are kept for three school years whatever you decide here."
+        "body": "Attendance records of lessons before the cutoff date. Monthly absence sums per class and for the school, with no individual pupils and at least five pupils behind every figure, are kept for three school years whatever you decide here, unless the school has paused the fixed cleanings (the Fixed cleanings card below): then, and for a school that has not decided from 2027-01-01, they are not removed."
       },
       "ABSENCE_REPORTS": {
         "name": "Absence reports",
@@ -9054,6 +9054,39 @@
       "RETENTION_MONTHS_ONLY_FOR_A_PERIOD": "Only a retention period has a number of months.",
       "RETENTION_PREVIEW_IS_THE_ADMINS": "Only the school's administrator sees and decides retention.",
       "RETENTION_INVALID": "The period must be between 1 and 120 months."
+    },
+    "fixedCleanings": {
+      "title": "Fixed cleanings",
+      "body": "Besides the retention periods above, Rastra timetable cleans up a few things every night for technical reasons. Three of them touch records about people. From 2027-01-01 such records can be public records at an independent school operator, and what is cleaned up cannot be restored. The three cleanings are therefore paused for every school from 2027-01-01, until the school has a retention decision and turns them on here.",
+      "itemsTitle": "The three cleanings",
+      "itemAbsence": "Absence statistics per class and month, for months before the three latest school years.",
+      "itemExport": "The order row for a copy of the school's data (who took it, and when), 13 months after it was made. An administrator who withdraws their own order removes the row even when the cleanings are paused.",
+      "itemReminders": "The list of teachers who were reminded to report, after 60 days.",
+      "continues": "Cleaning of temporary files and technical data goes on regardless: the pieces of an export file after 72 hours, private schedule proposals, teacher-choice searches, push receipts, device tokens, the outgoing queue and job logs. We judge that they touch no records in the school's cases.",
+      "stateRuns": "The three cleanings run.",
+      "statePaused": "The three cleanings are paused and remove nothing.",
+      "stateRunsUntil": "The school has not decided. They run until {from} and are paused from that day on.",
+      "statePausedByDefault": "The school has not decided. They were paused automatically from {from}.",
+      "decidedAt": "Decided {when}.",
+      "reference": "Reference: {reference}",
+      "changeLabel": "Change the decision on the fixed cleanings",
+      "dialogTitle": "The fixed cleanings",
+      "dialogBody": "One decision covers the three cleanings together. It replaces the one before, and a pause can be lifted at any time.",
+      "choiceLabel": "The cleanings",
+      "choicePause": "Pause: nothing is removed",
+      "choiceRun": "Run: they clean up every night",
+      "runWarningTitle": "What is cleaned up cannot be restored",
+      "runWarning": "Turn the cleanings on only when the school has a retention decision that says the data may be removed.",
+      "saved": "The decision on the fixed cleanings is saved.",
+      "waitingPaused": "The pause holds back what would otherwise be removed today: {absence, plural, one {# month of absence statistics} other {# months of absence statistics}}, {orders, plural, one {# order row} other {# order rows}} and {reminders, plural, one {# reminder} other {# reminders}}.",
+      "waitingRun": "The first night they would remove {absence, plural, one {# month of absence statistics} other {# months of absence statistics}}, {orders, plural, one {# order row} other {# order rows}} and {reminders, plural, one {# reminder} other {# reminders}}.",
+      "waitingNothing": "Nothing is older than their time today, so the first night would remove nothing.",
+      "historyTitle": "The school's decisions on the fixed cleanings",
+      "historyEmpty": "The school has not decided anything.",
+      "historyRun": "Run the cleanings",
+      "historyPause": "Pause the cleanings",
+      "historyBy": "by {name}",
+      "historyByUnknown": "by a person who is no longer in the register"
     },
     "huvudman": {
       "title": "School owner",

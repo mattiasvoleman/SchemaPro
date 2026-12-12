@@ -764,6 +764,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-demo-reset.ts
 
+      # P3b: the three fixed cleanings that touch records about people (absence statistics, the export's order row, the reporting reminders'
+      # ledger) do nothing for a school that has paused them, and a school with no decision is paused from 2027-01-01 (the rule is given a day,
+      # so it holds before the date too). A school of the probe's own that it drops; owner credentials only: the cleanings are jobs, and the
+      # decision's arms are section 570-571 of the RLS suite.
+      - name: Fixed cleanings pause probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-fasta-stadningar.ts
+
       # P3 Personer utan e-postadress: a pupil and a guardian the school has no address for are in the register, the class, the roster of
       # a lesson (and marked there), and the register extract, through the real services under row security, and have no login by any
       # road: the invitation is 409, the mass invitation counts them apart, the database refuses an invitedAt on their row, a teacher
