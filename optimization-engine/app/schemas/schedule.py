@@ -520,7 +520,7 @@ class AnonymousGroup(CamelModel):
     The gateway sends one entry per HOME CLASS that is at school this week:
     one with a requirement or a locked lesson of its own, or with a pupil who
     sits in a teaching group that has one. Not every class in the register —
-    a school scheduling two classes as a trial had its other twenty-two sent
+    a school scheduling two classes as a trial had its other eighteen sent
     to the hall as well, and was told the hall was too small for two.
     """
 

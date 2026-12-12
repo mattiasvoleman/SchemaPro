@@ -3483,6 +3483,9 @@ DECLARE
 BEGIN
   PERFORM set_config('session_replication_role', 'origin', true);
   INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('D6 ' || p_slug, p_slug, 'Europe/Stockholm', now()) RETURNING id INTO s;
+  -- The school has decided to run the fixed cleanings (20270403090000): section 392o asserts the trim of the statistics, which a school with no decision does
+  -- until 2027-01-01 and not after, and a test must not change its answer with the date.
+  INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (s, true);
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
   VALUES (s, 'D6 ' || p_slug, '2025-08-01', '2096-07-31', true, now()) RETURNING id INTO y;
   INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, y, 'A', 7, now()) RETURNING id INTO ga;

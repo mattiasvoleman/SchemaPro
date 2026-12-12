@@ -2539,7 +2539,7 @@ BEGIN
   INSERT INTO "SchoolSignInMethods" ("schoolId", provider, domains, "entraTenantId", "ssoOnlyForStaff", "updatedAt")
   VALUES (c, 'azure', ARRAY['rls-huvudman-c.example'], '7b0c2a9e-3c1d-4e5f-8a6b-0c1d2e3f4a5d', true, now());
 
-  INSERT INTO "Huvudmen" (name, "organisationNumber", "municipalityCode") VALUES ('RLS Kommun', '2121000001', '0884')
+  INSERT INTO "Huvudmen" (name, "organisationNumber", "municipalityCode") VALUES ('RLS Kommun', '2121000001', '9901')
   RETURNING id INTO h;
   INSERT INTO "Huvudmen" (name, "organisationNumber") VALUES ('RLS Annan huvudman', '2121000002')
   RETURNING id INTO h2;
@@ -3618,6 +3618,18 @@ BEGIN
     RETURN;
   END IF;
   INSERT INTO "SchoolDaySettings" ("schoolId", "teacherView") VALUES (m, 'ROOMS');
+END $$;
+
+-- The fixed cleanings (20270403090000, P3b). The matrix school has decided to run them, so the role matrix (section 116) has a row to probe; the school that
+-- sections 570-571 start from has no decision, and says so. The reporting school has decided to run them too: its section (348o) asserts that the ledger of
+-- reminders is cleared after 60 days, which a school with no decision does until 2027-01-01 and not after, and a test must not change its answer with the date.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  FOR m IN SELECT id FROM "Schools" WHERE slug IN ('rls-roller-school', 'rls-rapporteringsgrad-school') LOOP
+    INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (m, true) ON CONFLICT ("schoolId") DO NOTHING;
+  END LOOP;
 END $$;
 
 -- The matrix school's skoldel and its cost of an hour (20270130090000), so the
@@ -4780,7 +4792,7 @@ BEGIN
   VALUES (m, res, admin_, 'Matteprov', 10, now() + interval '400 days', now() + interval '400 days 1 hour');
   -- Cancelled, so that the matrix can delete it (an administrator removes a series that is over or cancelled).
   INSERT INTO "ExternalBookings" ("schoolId", "roomId", organisation, "contactName", "contactPhone", weekdays, "startDate", "endDate", "startTime", "endTime", "registeredById", "cancelledAt")
-  VALUES (m, room_, 'Hjo innebandy', 'Kim Kontakt', '070-0000000', ARRAY[2]::smallint[], current_date + 400, current_date + 410, '18:00', '20:00', admin_, now()) RETURNING id INTO series;
+  VALUES (m, room_, 'Exempelby innebandy', 'Kim Kontakt', '070-0000000', ARRAY[2]::smallint[], current_date + 400, current_date + 410, '18:00', '20:00', admin_, now()) RETURNING id INTO series;
   INSERT INTO "RoomBookings" ("schoolId", "roomId", "bookedById", title, "startsAt", "endsAt", "updatedAt", "externalBookingId")
   VALUES (m, room_, admin_, 'Extern bokning', (current_date + 405)::timestamp AT TIME ZONE 'Europe/Stockholm' + interval '18 hours', (current_date + 405)::timestamp AT TIME ZONE 'Europe/Stockholm' + interval '20 hours', now(), series);
 END $$;

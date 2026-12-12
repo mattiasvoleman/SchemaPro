@@ -73,15 +73,15 @@ describe('AccessLogService', () => {
       row({ id: 'h1', actorId: null, actorRole: null, channel: 'INTEGRATION', apiKeyId: null, huvudmanMemberId: null, huvudmanApiKeyId: HKEY }),
     ]);
     raw.mockResolvedValueOnce([
-      { id: MEMBER, kind: 'MEMBER', name: 'Pia Planerare', role: 'PLANERARE', huvudman_name: 'Vimmerby kommun' },
-      { id: HKEY, kind: 'KEY', name: 'Elevregistret', role: null, huvudman_name: 'Vimmerby kommun' },
+      { id: MEMBER, kind: 'MEMBER', name: 'Pia Planerare', role: 'PLANERARE', huvudman_name: 'Exempelby kommun' },
+      { id: HKEY, kind: 'KEY', name: 'Elevregistret', role: null, huvudman_name: 'Exempelby kommun' },
     ]);
 
     const answer = await service.forPerson({ personId: PUPIL }, testUser());
 
     expect(answer.entries.map((entry) => entry.reader)).toEqual([
-      { type: 'PERSON', id: MEMBER, name: 'Pia Planerare', role: 'SCHOOL_ADMIN', huvudman: { name: 'Vimmerby kommun', role: 'PLANERARE' } },
-      { type: 'KEY', id: HKEY, name: 'Elevregistret', huvudman: { name: 'Vimmerby kommun', role: null } },
+      { type: 'PERSON', id: MEMBER, name: 'Pia Planerare', role: 'SCHOOL_ADMIN', huvudman: { name: 'Exempelby kommun', role: 'PLANERARE' } },
+      { type: 'KEY', id: HKEY, name: 'Elevregistret', huvudman: { name: 'Exempelby kommun', role: null } },
     ]);
     const [names] = raw.mock.calls[1] as [{ strings: string[]; values: unknown[] }];
     expect(names.strings.join('?')).toContain('app.access_log_huvudman_names');

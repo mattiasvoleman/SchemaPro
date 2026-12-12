@@ -739,6 +739,20 @@ async function namesOf(tx: PrismaClient, hits: readonly MasterLessonConflict[], 
       end: minutesOfTime(mover ? mover.row.endTime : row.endTime),
     });
   }
+  // A lesson the judge was told of beside the candidate and the database does not hold: the lessons of a version a restore would write (schedule-version-check.service.ts), which are
+  // written nowhere yet. It is named from the row it came in, where it would stand.
+  for (const id of ids) {
+    const mover = moving.get(id);
+    if (!mover || out.has(id) || mover.row.studentGroup === undefined) continue;
+    out.set(id, {
+      groupIds: new Set([mover.row.studentGroupId, ...mover.row.extraGroups.map((entry) => entry.studentGroupId)]),
+      className: shortened(mover.row.studentGroup.name, NAME_LIMIT),
+      subjectName: shortened(mover.row.subject.name, NAME_LIMIT),
+      day: mover.item.candidate.dayOfWeek,
+      start: minutesOfTime(mover.row.startTime),
+      end: minutesOfTime(mover.row.endTime),
+    });
+  }
   return out;
 }
 

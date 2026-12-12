@@ -44,7 +44,7 @@ describe('OpenAPI endpoint (e2e)', () => {
   it('serves the huvudman’s reader at a school, who reads every school the huvudman owns as a läsare', async () => {
     const reader = asUser({
       adminProfile: 'LASARE',
-      huvudman: { id: SCHOOL_ID, name: 'Vimmerby kommun', memberId: SCHOOL_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+      huvudman: { id: SCHOOL_ID, name: 'Exempelby kommun', memberId: SCHOOL_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
     } as never);
 
     await request(http()).get(URL).set('x-test-user', reader).expect(200);

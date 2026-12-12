@@ -166,7 +166,7 @@ export async function huvudmanChecks(owner: Client, api: PrismaService, check: C
     const live = await resolveHuvudmanKey(api, LIVE_KEY, { touch: false });
     assert.ok(live, 'the live key did not resolve');
     assert.deepEqual(live.schools, [a!, roller!, c!].sort());
-    assert.deepEqual([live.huvudman.name, live.huvudman.organisationNumber, live.huvudman.municipalityCode], ['RLS Kommun', '2121000001', '0884']);
+    assert.deepEqual([live.huvudman.name, live.huvudman.organisationNumber, live.huvudman.municipalityCode], ['RLS Kommun', '2121000001', '9901']);
     assert.deepEqual(live.scopes, ['organisations.read', 'persons.read', 'groups.read']);
     assert.equal(await resolveHuvudmanKey(api, REVOKED_KEY, { touch: false }), null);
 

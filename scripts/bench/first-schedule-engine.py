@@ -11,6 +11,10 @@ Flaggor som delas: `--rounds` är läggningens namn i `<läggningskatalog>` (`gr
 `--fractions` för `hold` är en lista av: ett tal 0–1 (andel av veckans lektioner, i läggningens ordning eller utspridda med `--order scatter`), `laid` (allt som lades), `grade:N` (de årskurser som är N eller lägre),
 `from:N` (N eller högre), `complete` (lektionerna i de poster som lades hela, de som fastnade släppta). `--source witness` håller korpusens vittne i stället för det som lades.
 
+hold --held-as start (E13 b, V12): påfyllningens lektioner som START för motorn i stället för som lås: `startLessons` (requirementId, dag, start, slut; ingen sal, ingen lärare), alla posters hela krav kvar, och
+  motorn håller varje lektion där den låg tills veckan visar att den inte kan stå kvar (`staged.py`, DEPLOYMENT §35.8). Det är vad *Årets grundschema som det är* skickar för lektioner som
+  `Lås upp omgången` lämnat över (fill-release.service.ts). Samma flaggor som `hold` (`--fractions`, `--rounds`, `--budget`, `--mode`), samma mått: sekunderna till motorns första schema, eller
+  TIMEOUT vid budgeten; raden säger `road: START`.
 hold (b): *Håll resten*. Grundschemats lektioner hålls som LÅSTA lektioner, som tjänsten gör (`fixedLessons`: `preservedLessons` i `optimization-proxy.service.ts`, kravets antal
   minskat med dem, dag, start, slut och sal), och motorn lägger det som saknas. Utan nytt motorfält: det är det gatewayen redan skickar för en låst lektion. Hur stor del som hålls
   väljs med `--fractions` (andel av veckans lektioner): de första lagda i läggningens egen ordning (`--order laid`: årskurs för årskurs, som en skola lägger) eller slumpade ur det som lades
@@ -141,14 +145,16 @@ def hold(args: argparse.Namespace) -> None:
             for seed in range(1, args.seeds + 1):
                 stuck = frozenset(key.split("#")[0] for key in dump["left"])
                 held = held_part(laid_of(doc, dump, args.source), total, fraction, args.order, seed, stuck)
-                request_json = ask.question(doc, standing_of(held), "FIXED", "free")
+                as_start = getattr(args, "held_as", "fixed") == "start"
+                # A start asks for the whole week: the lessons are where the engine begins, not what it need not lay.
+                request_json = ask.question(doc, standing_of(held), "START" if as_start else "FIXED", "free")
                 load = uptime()
                 row: dict = {
-                    "week": name, "view": doc["view"], "road": "HOLD", "rounds": args.rounds, "order": args.order, "source": args.source, "fraction": fraction, "seed": seed,
-                    "lessons": total, "held": len(held), "free": total - len(held), "mode": args.mode, "budget": args.budget if args.mode == "clock" else None,
+                    "week": name, "view": doc["view"], "road": "START" if as_start else "HOLD", "rounds": args.rounds, "order": args.order, "source": args.source, "fraction": fraction, "seed": seed,
+                    "lessons": total, "held": len(held), "free": total if as_start else total - len(held), "mode": args.mode, "budget": args.budget if args.mode == "clock" else None,
                     "detBudget": args.det_budget if args.mode == "count" else None, "load": load,
                 }
-                if len(held) == total:
+                if len(held) == total and not as_start:
                     row.update({"status": "NOTHING_TO_LAY"})
                 else:
                     try:
@@ -265,6 +271,7 @@ def main() -> int:
             p.add_argument("--budget", type=float, default=540.0)
             p.add_argument("--mode", choices=("clock", "count"), default="clock")
             p.add_argument("--det-budget", type=float, default=4.0)
+            p.add_argument("--held-as", choices=("fixed", "start"), default="fixed", help="what is held is fixedLessons (a lock, as the service sends one) or startLessons (the start Årets grundschema som det är sends)")
         else:
             p.add_argument("--max", type=int, default=80)
             p.add_argument("--held-as", choices=("pins", "locks"), default="pins", help="what stands is held as pinnedLessons (the machine's own lessons) or fixedLessons (what a brick laid)")

@@ -55,6 +55,7 @@ const WRITES: RegExp[] = [
  */
 const DO_NOT_ASK: Record<string, string> = {
   'src/attendance/attendance.service.ts': "a register: the rows of one lesson (its class), each checked against the lesson once: some dozens",
+  'src/board-fill/fill-release.service.ts': 'updates only: two flags (isLocked, isGenerated), and no key to a lesson is written',
   'src/calendar/block-card-split.service.ts': "a block's card cut or put together again (E6-5): updates of the lessons here, and the rows are moved as one lesson's cut and one card's move move them, at most BLOCK_SPLIT_CAP lessons",
   'src/calendar/calendar-lessons.service.ts': "one lesson's teacher: one row",
   'src/calendar/lesson-audience.ts': "a lesson's extra classes and named pupils: some dozens of rows for one lesson; the mass change renews once for many",

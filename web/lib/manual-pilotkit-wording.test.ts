@@ -23,7 +23,7 @@ const between = (from: string, to: string): string => {
 };
 const S36 = flat(between('<h3 id="s36"', '<h3 id="s37"'));
 const S37 = between('<h3 id="s37"', '<h3 id="s38"');
-const S38 = between('<h3 id="s38"', "</section>");
+const S38 = between('<h3 id="s38"', '<h3 id="s39"');
 
 /** The steps of 3.7's table: number and what the step is called. */
 const STEPS = [...S37.matchAll(/<tr><td class="k">(\d+)<\/td><td>([^<]*)<\/td>/g)].map((match) => ({ step: Number(match[1]), name: match[2]! }));

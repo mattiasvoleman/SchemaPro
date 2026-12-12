@@ -20,7 +20,7 @@
  * the group label, the undo stack) and passes them in.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { GitCompareArrows, Loader2, Pencil, Trash2 } from "lucide-react";
@@ -28,6 +28,8 @@ import { useScheduleVersionActions, useScheduleVersionDetail, useScheduleVersion
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { handWorkWords } from "@/lib/hand-work-words";
+import { problemSentence } from "@/lib/problem-codes";
+import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
@@ -67,6 +69,7 @@ function RestoreQuestion({
   pending,
   pendingText,
   onConfirm,
+  details,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -77,6 +80,8 @@ function RestoreQuestion({
   pending: boolean;
   pendingText: string;
   onConfirm: () => void;
+  /** Under the question and above its buttons: what the version would break, said before the reader confirms (R1). */
+  details?: ReactNode;
 }) {
   const tc = useTranslations("common");
   return (
@@ -96,6 +101,7 @@ function RestoreQuestion({
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
+        {details}
         {pending ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
@@ -112,6 +118,73 @@ function RestoreQuestion({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The rules the summary names first, in the order a school thinks of them; any other the gateway names follows. */
+const RULE_ORDER = ["FRAME", "LUNCH", "AVAILABILITY", "CHANGEOVER"];
+
+/**
+ * What the version's lessons would break, said in the question before the reader confirms it (R1, g480 L-3). The gateway asks them what a hand edit asks a lesson
+ * (lib/restore-check.ts): the ramtid, the class's lunch, the weekly unavailability and the pupils' changeover. It is a warning and no stop: the restore goes on
+ * when the reader confirms, and a lesson that stands twice at once is stopped by the database, which says so. A check that is still coming says that it is, and one
+ * that does not come, or a gateway from before the route, says nothing: the question is asked as it was. A version too big for the check (RESTORE_CHECK_TOO_MANY, the gateway's
+ * limit) says that, with its two numbers, and that the restore goes on all the same.
+ */
+function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
+  const t = useTranslations("timetable");
+  const tDays = useTranslations("days");
+  const tCommon = useTranslations("common");
+  const { data, isLoading, error } = useRestoreCheck(versionId);
+  if (versionId === null) return null;
+  if (isLoading) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {t("versionRestoreCheckChecking")}
+      </p>
+    );
+  }
+  if (error instanceof ApiError && error.code === "RESTORE_CHECK_TOO_MANY") {
+    const said = problemSentence("RESTORE_CHECK_TOO_MANY", error.params, tCommon);
+    return said ? <p className="text-sm text-muted-foreground">{said}</p> : null;
+  }
+  // An answer that is not the check's (a gateway that answers the route with something else) is no answer.
+  if (!data || typeof data.breaking !== "number" || !Array.isArray(data.listed)) return null;
+  if (data.breaking === 0) {
+    return <p className="text-sm text-muted-foreground">{t("versionRestoreCheckClean")}</p>;
+  }
+  const named = Object.entries(data.byReason ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number");
+  named.sort((a, b) => {
+    const rank = (reason: string) => (RULE_ORDER.includes(reason) ? RULE_ORDER.indexOf(reason) : RULE_ORDER.length);
+    return rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]);
+  });
+  const rules = named.map(([reason, count]) => t("versionRestoreCheckRule", { reason, count })).join(", ");
+  return (
+    <Notice tone="warning" title={t("versionRestoreCheckTitle", { breaking: data.breaking, asked: data.asked })}>
+      <p>{t("versionRestoreCheckBody")}</p>
+      {rules ? <p className="mt-1">{t("versionRestoreCheckRules", { rules })}</p> : null}
+      <ul tabIndex={0} aria-label={t("versionRestoreCheckTitle", { breaking: data.breaking, asked: data.asked })} className="mt-2 max-h-60 space-y-2 overflow-y-auto">
+        {data.listed.map((lesson, index) => (
+          <li key={`${lesson.dayOfWeek}-${lesson.startTime}-${index}`}>
+            <span className="font-medium">
+              {t("versionRestoreCheckLesson", {
+                subject: lesson.subjectName,
+                group: lesson.groupName,
+                day: tDays(String(lesson.dayOfWeek)),
+                start: toHHMM(lesson.startTime),
+                end: toHHMM(lesson.endTime),
+              })}
+            </span>
+            {lesson.reasons.map((reason, at) => (
+              <span key={at} className="block">
+                {problemSentence("MASTER_LESSON_REFUSED", { reason: reason.reason, ...reason.params }, tCommon) ?? reason.text}
+              </span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      {data.listed.length < data.breaking ? <p className="mt-2">{t("versionRestoreCheckMore", { count: data.breaking - data.listed.length })}</p> : null}
+    </Notice>
   );
 }
 
@@ -818,6 +891,7 @@ export function VersionsDialog({
         pending={versionActions.restore.isPending}
         pendingText={t("versionRestoring")}
         onConfirm={() => confirmingId && void doRestoreVersion(confirmingId)}
+        details={<RestoreCheckNotice versionId={confirmingId} />}
       />
       {/* The second question, asked every time (not once, as the school's): lessons somebody has worked on go, and what is done on the days is not in the safety version. */}
       <RestoreQuestion

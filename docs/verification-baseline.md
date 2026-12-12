@@ -34,7 +34,7 @@ them could be evaluated at all — and one is not measured.
 | Mobile coverage | ✗ 90.89% statements vs 95% (lines 91.94%, functions 90.01%, branches 90.19%; floors still statements 65, lines 66, functions 66, branches 70; the runner stood up 2026-08-22 at 12.83%) |
 | Solver coverage | ✓ 96.89% vs 95% (statements and branches together; floor 84, the repository variable `ENGINE_COVERAGE_MIN`; the workflow's own fallback is 81; was 89.50% on 2026-08-05) |
 | Mutation score | ✗ 71.31% of the API vs 85% (2026-11-02: 48,433 of 67,921 valid mutants detected, 5,610 of them uncovered ones that count as survived, in 279 files); gated one slice a night (24 slices since 2026-11-30) against the slice's own floor (63–80%), so that it fails when a slice gets worse; 74.37% of 127,034 valid mutants on 2026-11-29 and 30, see 'The mutation gate' below |
-| Bundle size | ✓ pass (tiered; 93/93 routes, shared runtime 128.7/132KB; tightest margin 690 B on `/admin/timetable` (189.3 of 190KB), then 2,610 B on the public viewer's three routes and 3,388 B on the shared runtime; 2026-12-12, CI's run 48935815291 of main at `003b9c8c9`; the gate warns under 2 KB) |
+| Bundle size | ✓ pass (tiered; 93/93 routes, shared runtime 128.7/132KB; tightest margin 2,610 B on the public viewer's three routes, then 3,388 B on the shared runtime, 6,229 B on `/admin/people` (183.9 of 190KB) and 7,497 B on `/admin/placements`; `/admin/timetable` is not among the six the gate lists (182.3 of 190KB, so more than 7.5 KB left; it had 690 B before the lazy pickers of #714); 2026-12-12, CI's run 48963851904 of main at `9df7cf6ee`; the gate warns under 2 KB) |
 | Solver, 2,000 students | ✗ 1,300 validated (~9.5 min); 2,000 now measured honestly: TIMEOUT at 570s (that bench school gives every class lessons of its own; the weeks that stop the engine are of another form, measured in `docs/solve-corpus-measurement.md` and DEPLOYMENT §35) |
 | Web dependency audit | ✓ pass (0/0/0) |
 | API P99 latency | ✗ §2 not met on the CI runner: reads p99 46–181ms vs 50ms (their p50 35–61ms, 56–61ms on the slowest CPU model), write p99 17–167ms vs 150ms over 300 samples; gated relative to the run's authenticated-read floor instead, where sixteen healthy runs on three CPU models pass (read shares 0.871–0.962 vs ≥ 0.80) and a handler with four extra statements (about 22% more expensive, as its share has it) fails 4 of 4 |
@@ -349,20 +349,20 @@ hits.
 
 | Metric | Target | Measured | Status |
 | :--- | :--- | :--- | :--- |
-| Route-own JS, admin tier | ≤ 190KB | **189.3KB** (`/admin/timetable`; 182.9KB on 2026-11-25, 177.8KB on 2026-08) | ✓ |
-| Route-own JS, core tier | ≤ 170KB | **159.4KB** (`/teacher/klassbok`; 158.9KB for `/teacher` on 2026-11-25, 164.4KB) | ✓ |
+| Route-own JS, admin tier | ≤ 190KB | **183.9KB** (`/admin/people`; `/admin/timetable` 182.3KB, 189.3KB before #714; 182.9KB on 2026-11-25, 177.8KB on 2026-08) | ✓ |
+| Route-own JS, core tier | ≤ 170KB | **159.6KB** (`/teacher/klassbok`; 159.4KB before #714, 158.9KB for `/teacher` on 2026-11-25, 164.4KB) | ✓ |
 | Route-own JS, auth tier | ≤ 110KB | **10.6KB** (`/login`; 96.6KB) | ✓ |
 | Route-own JS, system tier | ≤ 50KB | **21.6KB** (22.1KB) | ✓ |
 | Route-own JS, public tier (Schemavisaren) | ≤ 6KB | **3.5KB** | ✓ |
-| Route-own JS, other tier | ≤ 170KB | **147.1KB** (`/notifications`; 150.0KB for `/calendar-feed` on 2026-11-25) | ✓ |
+| Route-own JS, other tier | ≤ 170KB | **147.2KB** (`/notifications`; 147.1KB before #714, 150.0KB for `/calendar-feed` on 2026-11-25) | ✓ |
 | Shared framework runtime | ≤ 132KB (130KB until 2026-11-22) | **128.7KB** (126.1KB) | ✓ |
-| §2 flat total-payload budget | ≤ 150KB | 318.0KB worst (311.6KB on 2026-11-25, 303.9KB), 83 of 93 routes over | ✗ (see below) |
+| §2 flat total-payload budget | ≤ 150KB | 312.6KB worst (`/admin/people`; 318.0KB before #714, 311.6KB on 2026-11-25, 303.9KB), 83 of 93 routes over | ✗ (see below) |
 | LCP (Slow 4G) | ≤ 1.2s | **1.455–1.472s** on the three public pages (2026-09-13; the nightly gate holds ≤ 1.6s) | ✗ |
 | TTI | ≤ 1.5s | **2.156–2.162s** on the same pages (the nightly gate holds ≤ 2.4s) | ✗ |
 | INP | ≤ 100ms | **not lab-measurable** | — |
 
 `npm run bench:bundle` — **all 93 routes pass their tier budgets** (30 in
-2026-08; the measurement of 2026-12-12 is CI's run 48935815291 of main at `003b9c8c9`, the
+2026-08; the measurement of 2026-12-12 is CI's run 48963851904 of main at `9df7cf6ee`, the
 figures in parentheses above are earlier measurements: the first, and where a date stands beside one, that day's).
 `npm run bench:bundle:flat` still reports the §2
 figure verbatim (83 of 93 routes over a flat 150KB, counted off the total

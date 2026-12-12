@@ -209,10 +209,31 @@ describe('AskEngineService', () => {
     const logged: string[] = [];
     jest.spyOn(Logger.prototype, 'error').mockImplementation((message: unknown) => void logged.push(String(message)));
     proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [laid(2, '08:00:00', '09:00:00'), laid(3, '10:00:00', '11:00:00')] });
-    await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 502 });
+    const refusal = (await service.ask(dto, asAdmin).catch((error: unknown) => error)) as { status: number; response: { params: { faults: number } } };
+    expect(refusal).toMatchObject({ status: 502 });
     const line = logged.find((entry) => entry.includes('does not hold'))!;
     expect(line).toMatch(/faults=\w+x\d+/);
+    // The numbers by kind add up to the faults the 502 reports: a kind counted twice or not at all would not (g700 avs. 4, A13).
+    const counted = [...line.slice(line.indexOf('faults=')).matchAll(/\w+x(\d+)/g)].map((match) => Number(match[1]));
+    expect(counted.reduce((sum, count) => sum + count, 0)).toBe(refusal.response.params.faults);
     for (const brick of bricks) expect(line).not.toContain(brick.postId);
+    jest.restoreAllMocks();
+  });
+
+  it('counts a kind that repeats once for each time it does, so that the numbers by kind still add up to the faults (g700 A13, g719 finding 3)', async () => {
+    const logged: string[] = [];
+    jest.spyOn(Logger.prototype, 'error').mockImplementation((message: unknown) => void logged.push(String(message)));
+    // Two bricks of the post that the engine gives no place: the same kind twice.
+    const two = [brick(1), brick(2)];
+    tray.trayIn.mockResolvedValue({ bricks: two });
+    fill.bricksAsked.mockReturnValue(two);
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson] });
+    const refusal = (await service.ask(dto, asAdmin).catch((error: unknown) => error)) as { status: number; response: { params: { faults: number } } };
+    expect(refusal).toMatchObject({ status: 502 });
+    const line = logged.find((entry) => entry.includes('does not hold'))!;
+    const counts = Object.fromEntries([...line.slice(line.indexOf('faults=')).matchAll(/(\w+)x(\d+)/g)].map((match) => [match[1], Number(match[2])]));
+    expect(counts['BRICK_WITHOUT_PLACE']).toBe(2);
+    expect(Object.values(counts).reduce((sum, count) => sum + count, 0)).toBe(refusal.response.params.faults);
     jest.restoreAllMocks();
   });
 
@@ -328,6 +349,19 @@ describe('AskEngineService', () => {
       // The most it holds goes on to be read, as before.
       fill.bricksAsked.mockReturnValue([]);
       await service.ask({ ...asked, bricks: refs(FILL_ASK_MAX_BRICKS) }, asAdmin).catch(() => undefined);
+      expect(fill.bricksAsked).toHaveBeenCalled();
+    });
+
+    it('refuses more bricks HELD than a question holds before anything is read, with the same two figures, and lets the most it holds go on to be read (g700 F3)', async () => {
+      const held = (count: number) => Array.from({ length: count }, (_, index) => ({ key: `${POST}|44444444-4444-4444-8444-444444444444|60|${index + 1}`, dayOfWeek: 2, startTime: '09:00' }));
+      await expect(service.ask({ ...dto, hold: held(FILL_ASK_MAX_BRICKS + 1), basis: 'a1'.repeat(16) }, asAdmin)).rejects.toMatchObject({
+        status: 400,
+        response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } },
+      });
+      expect(tx['optimizationJob']!['findFirst']).not.toHaveBeenCalled();
+      expect(fill.bricksAsked).not.toHaveBeenCalled();
+      fill.bricksAsked.mockReturnValue([]);
+      await service.ask({ ...dto, hold: held(FILL_ASK_MAX_BRICKS), basis: 'a1'.repeat(16) }, asAdmin).catch(() => undefined);
       expect(fill.bricksAsked).toHaveBeenCalled();
     });
 

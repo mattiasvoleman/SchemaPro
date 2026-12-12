@@ -30,7 +30,7 @@ const reader = () =>
     userId: undefined,
     adminProfile: 'LASARE',
     hrRead: false,
-    huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', memberId: MEMBER_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+    huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', memberId: MEMBER_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
   } as never);
 
 /** The adapter's form of a database refusal of an SQLSTATE PostgreSQL does not define. */

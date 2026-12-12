@@ -257,8 +257,8 @@ const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "satur
  * It was 1.1 px, which suits a school of hour-long lessons and cuts a
  * 40-minute one in half: 40 x 1.1 = 44 px, less 12 px of padding, leaves
  * exactly two 16 px rows — the title and the group — and the room begins at
- * pixel 32 and is clipped mid-glyph. That is not an edge case anywhere: at
- * Kunskapsskolan half the week is 40-minute lessons.
+ * pixel 32 and is clipped mid-glyph. That is not an edge case anywhere: a
+ * school can have half its week in 40-minute lessons.
  *
  * So the grid is measured against the lessons it actually draws, and a school
  * of hour-long lessons keeps the compact grid it has (60 / 60 = 1.0, below the
@@ -1175,12 +1175,19 @@ function TimetableGridInner({
       if (event.key === "Escape") endDrag(false);
     };
 
+    // The system took the pointer (a gesture, a palm, a call): no pointerup follows, and a drag that waits for one stays on screen with no Escape on a touch screen: a tablet's grid, and the drag of a lesson from the tray, which every width has (a phone's grid has no drag of its own, mr-7).
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId === dragRef.current?.pointerId) endDrag(false);
+    };
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
     };
   }, [
@@ -1248,12 +1255,18 @@ function TimetableGridInner({
       if (event.key === "Escape") clear();
     };
 
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId === bandDragRef.current?.pointerId) clear();
+    };
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
     };
   }, [bandDraggingId, locate, dayStartMinutes, dayEndMinutes, onBandMove]);

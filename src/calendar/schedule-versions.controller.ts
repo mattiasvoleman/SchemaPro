@@ -26,6 +26,7 @@ import {
 } from './schedule-versions.service';
 import { CreateScheduleVersionDto, RenameScheduleVersionDto, RestoreScheduleVersionDto } from './dto/schedule-version.dto';
 import { ScheduleVersionAnnouncer } from './schedule-version-announcer';
+import { ScheduleVersionCheckService, type RestoreCheck } from './schedule-version-check.service';
 import { ScheduleVersionNamesService } from './schedule-version-names.service';
 
 @Controller('api/v1/schedule-versions')
@@ -37,6 +38,7 @@ export class ScheduleVersionsController {
     private readonly versions: ScheduleVersionsService,
     private readonly names: ScheduleVersionNamesService,
     private readonly announcer: ScheduleVersionAnnouncer,
+    private readonly checks: ScheduleVersionCheckService,
   ) {}
 
   /** `GET /api/v1/schedule-versions?academicYearId=…` — list saved snapshots. */
@@ -65,6 +67,19 @@ export class ScheduleVersionsController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<ScheduleVersionSummary & { lessons: VersionLesson[] }> {
     return this.versions.get(id, user);
+  }
+
+  /**
+   * `GET /api/v1/schedule-versions/:id/restore-check` — what the version's lessons would break against the school's ramtid, lunch, unavailability and the pupils'
+   * changeover if it were restored (R1, g480 L-3), asked of them as a hand edit asks a lesson. Reads, writes nothing and takes no lock: the restore asks nothing of
+   * this, and a dialog calls it before it offers the button. A double booking is not among the answers: the database refuses it at the restore (ML409).
+   */
+  @Get(':id/restore-check')
+  restoreCheck(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<RestoreCheck> {
+    return this.checks.restoreCheck(id, user);
   }
 
   /**

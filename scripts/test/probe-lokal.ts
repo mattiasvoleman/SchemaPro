@@ -295,7 +295,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
   const firstTuesday = tuesdayOnOrAfter(dayShift(todayIso, 100));
   const lastTuesday = dayShift(firstTuesday, 56);
   const rule = { target: 'ROOM' as const, roomId: hall.id, weekdays: [2], startDate: firstTuesday, endDate: lastTuesday, startTime: '18:00', endTime: '20:00' };
-  const organisation = { organisation: 'Hjo innebandy', contactName: 'Kim Kontakt', contactPhone: '070-123 45 67', contactEmail: 'kim@forening.example' };
+  const organisation = { organisation: 'Exempelby innebandy', contactName: 'Kim Kontakt', contactPhone: '070-123 45 67', contactEmail: 'kim@forening.example' };
 
   // --- (la) resources --------------------------------------------------------------------------
   let resourceId = '';
@@ -424,7 +424,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     const flagged = await external.clashes(asAdmin);
     const mine = flagged.filter((c) => c.seriesId === seriesId);
     assert.equal(mine.length, 1);
-    assert.deepEqual([mine[0]!.date, mine[0]!.organisation, mine[0]!.targetName, mine[0]!.lesson], [wk(5), 'Hjo innebandy', 'Idrottshallen', 'Idrott och hälsa 7A']);
+    assert.deepEqual([mine[0]!.date, mine[0]!.organisation, mine[0]!.targetName, mine[0]!.lesson], [wk(5), 'Exempelby innebandy', 'Idrottshallen', 'Idrott och hälsa 7A']);
     const detail = await external.detail(seriesId, asAdmin);
     assert.equal(detail.clashes, 1);
     assert.deepEqual(detail.occurrences.filter((d) => d.conflicts.length > 0).map((d) => d.date), [wk(5)]);
@@ -490,7 +490,7 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
       const file = execFileSync('unzip', ['-p', join(dir, 'x.zip'), 'data/person/externalbookings.csv'], { encoding: 'utf8' });
       assert.ok(file.includes(seriesId) && file.includes(admin.id), 'the series is in the extract of the person who registered it');
       assert.ok(file.includes('(dold)'), 'and the hirer\'s columns are hidden');
-      for (const token of ['Hjo innebandy', 'Kim Kontakt', '070-123 45 67', 'kim@forening.example', 'Innebandy, damer']) {
+      for (const token of ['Exempelby innebandy', 'Kim Kontakt', '070-123 45 67', 'kim@forening.example', 'Innebandy, damer']) {
         assert.ok(!all.includes(token), `${token} is in no file of the extract`);
       }
     } finally {

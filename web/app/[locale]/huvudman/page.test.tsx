@@ -31,9 +31,9 @@ vi.mock("next-intl/server", () => ({
 
 const view = () => ({
   id: H,
-  name: "Vimmerby kommun",
-  organisationNumber: "2120000688",
-  municipalityCode: "0884",
+  name: "Exempelby kommun",
+  organisationNumber: "2120000001",
+  municipalityCode: "9901",
   role: state.role,
   memberId: "m1",
   schools: [
@@ -53,7 +53,7 @@ describe("/huvudman", () => {
     fetchMock.mockReset();
     fetchMock.mockImplementation(async (url: string) =>
       url.endsWith("/api/v1/huvudman")
-        ? new Response(JSON.stringify([{ id: H, name: "Vimmerby kommun", organisationNumber: null, municipalityCode: null, role: state.role, memberId: "m1" }]))
+        ? new Response(JSON.stringify([{ id: H, name: "Exempelby kommun", organisationNumber: null, municipalityCode: null, role: state.role, memberId: "m1" }]))
         : new Response(JSON.stringify(view())),
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -65,7 +65,7 @@ describe("/huvudman", () => {
 
   it("gives the kommunadministratör the schools to open and let go, the people, the keys and the history", async () => {
     await page();
-    expect(screen.getByRole("heading", { level: 1, name: "Vimmerby kommun" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Exempelby kommun" })).toBeInTheDocument();
     const open = screen.getByRole("button", { name: "Öppna Ekbacken" });
     // Opened through the school switcher's route, as the huvudman's läsare there.
     expect(open.closest("form")).toHaveAttribute("action", "/sv/skola");

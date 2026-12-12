@@ -13,7 +13,7 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
@@ -104,7 +104,7 @@ interface FillRun {
   /** Of a class over the cap: how many of its bricks, first in the tray's order, its earlier rounds asked and left. The next round goes on past them. */
   passed: number;
   /** `after` is what the Ta in left the year as: the Ångra restores only while it still is that (absent from an older gateway, and then no Ångra is offered here). */
-  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string }>;
+  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean; /** Set when the button (not the Ta in) handed the round over: how many rounds were taken then. A later round's Ångra puts back a version older than this hand-over, and with it the lock. */ releasedAt?: number }>;
 }
 
 /** The run one round on, when the round at hand left `unlaid` of what it asked. */
@@ -158,6 +158,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
   const [mayMove, setMayMove] = useState(false);
+  // The bricks of what was left that the reader has chosen to make room for (E13 d): by key, and let go whenever a proposal is shown or taken away.
+  const [pickedLeft, setPickedLeft] = useState<ReadonlySet<string>>(new Set());
+  // Lås upp omgången (E13): the lessons a Ta in lays are handed to the engine as they are laid, unlocked and the machine's, instead of locked and the school's. Off: as before.
+  const [handOver, setHandOver] = useState(false);
+  /** The round whose hand-over is on its way. */
+  const [releasing, setReleasing] = useState<string | null>(null);
   const [cap, setCap] = useState(String(FILL_MAY_MOVE_DEFAULT));
   const [askedToMove, setAskedToMove] = useState<number | null>(null);
   const [phase, setPhase] = useState<"idle" | "asking" | "engine" | "taking">("idle");
@@ -307,6 +313,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const show = (next: FillProposal | null) => {
     setProposal(next);
+    setPickedLeft(new Set());
     fillPreview.set(
       next
         ? {
@@ -321,8 +328,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     );
   };
 
-  const propose = async (next = round, among = rounds) => {
-    const body = request(next);
+  const propose = async (next = round, among = rounds, only?: FillRequest) => {
+    // `only` is a question about some of the selection's bricks (Gör plats för de valda): it is the selection's own as far as the run is concerned, so what it is the answer to is the
+    // selection and not its list, and a Ta in of it goes on as the round's (the bricks it does not name stay on the tray, as what a proposal leaves does).
+    const selection = request(next);
+    const body = only ?? selection;
     if (body === null || phase !== "idle") return;
     // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
     if (mayMove) setCap(String(capNumber));
@@ -340,8 +350,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       if (answer === null) setError({ text: t("errors.proposeFailed"), stale: false });
       else {
         show(answer);
-        setProposedFor(selectionOf(body));
-        setVersionName(versionNameOf(body, next, among));
+        setProposedFor(selectionOf(only !== undefined && selection !== null ? selection : body));
+        setVersionName(versionNameOf(selection ?? body, next, among));
         setAskedToMove(body.mayMove?.max ?? null);
       }
     } catch (failure) {
@@ -446,6 +456,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   };
 
   /** What is left over after the plan, in rounds of its own, and the first of them asked at once. */
+  /**
+   * "Gör plats för de valda" (E13 d): what was left, chosen brick by brick, asked again with "får flytta" on, together with what the proposal laid. The question is those bricks and
+   * nothing else, so the bricks that were left and not chosen are not in it, and what was laid is laid again as the planner lays it: a proposal is a whole answer, and a Ta in of it
+   * is the one that writes. Only the bricks "får flytta" can make room for are offered (NO_FREE_START, NO_ROOM, JUDGE).
+   */
+  const makeRoomForPicked = () => {
+    if (!proposal || phase !== "idle" || pickedLeft.size === 0) return;
+    const refs = [...proposal.placed.map((entry) => entry.key), ...pickedLeft].flatMap((key) => brickRefOfKey(key) ?? []);
+    if (refs.length > FILL_MAX_BRICKS) return;
+    setMayMove(true);
+    setCap(String(capNumber));
+    void propose(round, rounds, { academicYearId: yearId, scope: "BRICKS", bricks: refs, mayMove: { max: capNumber } });
+  };
+
   const proposeLeftOver = () => {
     if (running === null) return;
     const more = planRounds(scopeBricks, groupById, FILL_MAX_BRICKS);
@@ -565,12 +589,41 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const outcome = await undo(entry.versionId, entry.laid, entry.moved, entry.after);
       if (outcome === "CHANGED") setChanged(entry.versionId);
       if (outcome === "DONE") {
-        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, taken: current.taken.slice(0, -1) } : current));
+        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, taken: current.taken.slice(0, -1).map((one, _, rest) => (one.releasedAt !== undefined && one.releasedAt > rest.length ? { ...one, released: false, releasedAt: undefined } : one)) } : current));
         // What the dialog proposed was made on the schedule before the restore: Ta in would be refused, and its outlines are drawn on a board that is gone.
         if (mounted.current) discard();
       }
     } finally {
       setRestoring(false);
+    }
+  };
+
+  /**
+   * "Lås upp omgången" (E13): the lessons a round laid and moved, handed to the engine: unlocked and the machine's, so that Generera can start from them ("Årets grundschema som det är")
+   * and not hold them fast. It changes the year, so the last round's Ångra is held to the year as this leaves it (and puts back the lock with the lessons: the version before the round has
+   * them locked).
+   */
+  /** Why a hand-over was refused: a lesson of the round is gone (a hand edit or a Generera has taken it) is said of the round, not as the Ta in's "proposal" is. */
+  const handOverReason = (failure: unknown): string => (failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("handOverStale") : apiErrorText(failure, tCommon));
+  const handOverRound = async (entry: FillRun["taken"][number]) => {
+    setReleasing(entry.versionId);
+    try {
+      const handed = await releaseFill(yearId, entry.ids);
+      setRun((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              taken: current.taken.map((one, index) => ({ ...one, ...(one.versionId === entry.versionId ? { released: true, releasedAt: current.taken.length } : {}), ...(index === current.taken.length - 1 ? { after: handed.after } : {}) })),
+            },
+      );
+      for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      onApplied?.();
+      toast.success(t("handedOver", { released: handed.released, already: handed.already, kept: handed.kept.length }));
+    } catch (failure) {
+      toast.error(handOverReason(failure));
+    } finally {
+      setReleasing(null);
     }
   };
 
@@ -591,12 +644,33 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const answer = await (guard ? guard(write) : write());
       if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
       const movedNow = answer.moved?.length ?? 0;
-      const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(answer.after ? { after: answer.after } : {}) };
-      lastTakenToast = toast.success(movedNow > 0 ? t("takenMoved", { count: answer.laid.length, moved: movedNow }) : t("taken", { count: answer.laid.length }), {
-        description: t("takenNote"),
-        duration: UNDO_TOAST_MS,
-        action: { label: t("undo"), onClick: () => void takeBack(entry) },
-      });
+      const ids = [...answer.laid.map((laid) => laid.lessonId), ...(answer.moved ?? [])];
+      // Handed over as they are laid when the reader asked for it (E13): a second write, after the first has committed, and no part of the Ta in. When it fails the lessons stand
+      // laid and locked as before, and the round says so and keeps its button.
+      let handed: FillReleased | null = null;
+      if (handOver && ids.length > 0) {
+        try {
+          handed = await releaseFill(proposal.academicYearId, ids);
+        } catch (failure) {
+          toast.error(`${t("handOverFailed")} ${handOverReason(failure)}`);
+        }
+      }
+      const after = handed?.after ?? answer.after;
+      const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(after ? { after } : {}), ids, ...(handed !== null ? { released: true } : {}) };
+      lastTakenToast = toast.success(
+        handed !== null
+          ? movedNow > 0
+            ? t("takenMovedHandedOver", { count: answer.laid.length, moved: movedNow })
+            : t("takenHandedOver", { count: answer.laid.length })
+          : movedNow > 0
+            ? t("takenMoved", { count: answer.laid.length, moved: movedNow })
+            : t("taken", { count: answer.laid.length }),
+        {
+          description: handed !== null && handed.kept.length > 0 ? `${t("takenNote")} ${t("handOverKept", { count: handed.kept.length })}` : t("takenNote"),
+          duration: UNDO_TOAST_MS,
+          action: { label: t("undo"), onClick: () => void takeBack(entry) },
+        },
+      );
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
       setAnswer(null);
@@ -768,6 +842,13 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} onBlur={() => setCap(String(capNumber))} />
               </label>
             ) : null}
+            <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
+              <input type="checkbox" name="fill-hand-over" checked={handOver} onChange={(event) => setHandOver(event.target.checked)} aria-describedby="fill-hand-over-hint" />
+              {t("handOver")}
+            </label>
+            <p id="fill-hand-over-hint" className="ml-6 text-xs text-muted-foreground">
+              {t("handOverHint")}
+            </p>
             <div>
               <Button type="button" size="sm" className="min-h-11" onClick={() => (leftOverNext ? proposeLeftOver() : void propose())} disabled={phase !== "idle" || (!leftOverNext && request() === null) || (inRounds && trayFetching)} data-writes="SCHEMALAGGNING DRIFT">
                 {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
@@ -804,9 +885,33 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           <div className="grid gap-1 text-sm">
             <ul className="list-none text-muted-foreground">
               {run.taken.map((entry) => (
-                <li key={entry.versionId}>{t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}</li>
+                <li key={entry.versionId}>
+                  {t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}
+                  {entry.released ? (
+                    <span> {t("roundHandedOver")}</span>
+                  ) : entry.ids.length > 0 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-2 min-h-11"
+                      onClick={() => void handOverRound(entry)}
+                      disabled={releasing !== null || restoring || phase !== "idle"}
+                      aria-describedby="fill-hand-over-round-hint"
+                      data-writes="SCHEMALAGGNING DRIFT"
+                    >
+                      {releasing === entry.versionId ? <Loader2 className="animate-spin" /> : null}
+                      {t(entry.at < run.planned ? "handOverRound" : "handOverLeftOver", { at: entry.at + 1 })}
+                    </Button>
+                  ) : null}
+                </li>
               ))}
             </ul>
+            {run.taken.some((entry) => !entry.released && entry.ids.length > 0) ? (
+              <p id="fill-hand-over-round-hint" className="text-xs text-muted-foreground">
+                {t("handOverRoundHint")}
+              </p>
+            ) : null}
             {running !== null && round === null ? <p ref={roundLine} tabIndex={-1} role="status" className="font-medium outline-none">{t("roundsDone", { laid: running.taken.reduce((sum, entry) => sum + entry.laid, 0), left: scopeBricks.length })}</p> : null}
             {(() => {
               // Only the last round's Ångra is offered, only with what its Ta in left the year as, and the reader is asked first with the numbers.
@@ -897,6 +1002,52 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                     ))}
                   </ul>
                   {movedNoWay ? <p className="mt-1 text-muted-foreground">{t(proposal.moved.length >= (askedToMove ?? 0) ? "moveCapReached" : "moveNoWay", { max: askedToMove ?? 0 })}</p> : null}
+                  {/* The bricks themselves, by the reason they were left for (E13 d): the ones "får flytta" can make room for have a box. */}
+                  {REASONS.flatMap((reason) => {
+                    const of = proposal.left.filter((entry) => shownReasonOf(entry) === reason);
+                    if (of.length === 0 || ((reason === "TIME" || reason === "TIME_TRIED") && proposal.placed.length > 0)) return [];
+                    const movable = FILL_MOVABLE_REASONS.includes(reason as never);
+                    return [
+                      <details key={reason} className="mt-1">
+                        <summary className="cursor-pointer font-medium">{t("showLeft", { reason: t(`leftReasonName.${reason}`), count: of.length })}</summary>
+                        <ul className="mt-1 max-h-48 list-none overflow-y-auto pl-1 text-muted-foreground">
+                          {of.map((entry) => (
+                            <li key={entry.key}>
+                              {movable ? (
+                                <label className="flex min-h-9 items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={pickedLeft.has(entry.key)}
+                                    disabled={phase !== "idle"}
+                                    onChange={(event) =>
+                                      setPickedLeft((current) => {
+                                        const next = new Set(current);
+                                        if (event.target.checked) next.add(entry.key);
+                                        else next.delete(entry.key);
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  {t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })}
+                                </label>
+                              ) : (
+                                t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>,
+                    ];
+                  })}
+                  {pickedLeft.size > 0 ? (
+                    <div className="mt-1">
+                      <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={makeRoomForPicked} disabled={phase !== "idle" || proposal.placed.length + pickedLeft.size > FILL_MAX_BRICKS} aria-describedby="fill-make-room-hint" data-writes="SCHEMALAGGNING DRIFT">
+                        {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
+                        {t("makeRoomPicked", { count: pickedLeft.size })}
+                      </Button>
+                      <p id="fill-make-room-hint" className="text-xs text-muted-foreground">{t("makeRoomPickedHint")}</p>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               {proposal.placed.length > 0 ? (

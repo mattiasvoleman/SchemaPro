@@ -441,7 +441,10 @@ export class SwapsService {
       if (found.placed) return nothing('PLACED');
 
       const reading = Date.now();
-      const data = await readSwapData(tx, user, found.academicYearId);
+      // A brick, or a lesson on the tray, is laid by this answer, so its teachers' day rules are read though none of their lessons stands (g567 L-9, g702 F10, g705 R7): a teacher whose lessons are all
+      // out is ranked with no day limit otherwise, and the read of the post is never recorded. As Möjliga tider, Vad kan ligga här, the proposal and the question to the engine read them.
+      const alsoTeacherIds = unplaced ? [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null) : [];
+      const data = await readSwapData(tx, user, found.academicYearId, alsoTeacherIds.length > 0 ? { alsoTeacherIds } : {});
       const indexing = Date.now();
       const context = await this.possible.contextOf(tx, data, unplaced ? [lesson] : []);
       const unit = context.unitOf.get(lesson.id);
@@ -524,7 +527,7 @@ export class SwapsService {
           ? await removedCalendarLessons(tx, viewed.map((proposal) => proposal.moves), context.lessonById, timezone)
           : viewed.map(() => 0);
       const proposals = viewed.map((proposal, index) => ({ ...proposal, removedCalendarLessons: removals[index] ?? 0 }));
-      await this.recordPostReads(tx, data, proposals, user);
+      await this.recordPostReads(tx, data, proposals, user, alsoTeacherIds);
 
       const nameOf = (blocking: SwapUnit) => ({
         lessonIds: blocking.members.map((member) => member.id),
@@ -633,12 +636,22 @@ export class SwapsService {
     return school?.timezone ?? 'Europe/Stockholm';
   }
 
-  /** A teacher's day or week counted against a limit of their post is a read of that post. */
-  private async recordPostReads(tx: PrismaClient, data: SwapData, proposals: ReadonlyArray<{ lessons: SwapLessonView[] }>, user: AuthenticatedUser): Promise<void> {
+  /**
+   * A teacher's day or week counted against a limit of their post is a read of that post. `laid` is the teachers of a brick or a lesson the answer lays: it is no lesson of
+   * the proposals' (they are the lessons that stand and move), and its teacher's day is counted all the same (g705 R7).
+   */
+  private async recordPostReads(
+    tx: PrismaClient,
+    data: SwapData,
+    proposals: ReadonlyArray<{ lessons: SwapLessonView[] }>,
+    user: AuthenticatedUser,
+    laid: readonly string[] = [],
+  ): Promise<void> {
     if (proposals.length === 0) return;
-    const teachers = new Set(
-      proposals.flatMap((proposal) => proposal.lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null)),
-    );
+    const teachers = new Set([
+      ...laid,
+      ...proposals.flatMap((proposal) => proposal.lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null)),
+    ]);
     await recordRead(tx, 'EMPLOYMENT', [...teachers].filter((id) => data.postLimited.has(id)), user.channel);
   }
 

@@ -37,6 +37,7 @@ const WRITERS: Record<string, string> = {
   'src/optimization/optimization-proxy.service.ts': 'Generera’s write-back and the candidate’s apply',
   'src/schedule-exchange/exchange.service.ts': 'the timetable import’s apply',
   'src/requirement-placements/placement-write-in.service.ts': 'Skriv in förläggningarna (E4b): the year’s förläggningar written as lessons, without the engine',
+  'src/board-fill/fill-release.service.ts': 'Lås upp omgången (E13): the flags of the lessons a Ta in laid (unlocked, the machine’s), and nothing else; its two refusals are coded',
 };
 
 const WRITE_CALL = /\bmasterLesson\s*\.\s*(create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(/;

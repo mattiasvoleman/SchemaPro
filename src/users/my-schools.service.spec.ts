@@ -49,13 +49,13 @@ describe('MySchoolsService (Flera skolor per inloggning)', () => {
       { school_id: A, school_name: 'Ekbacken', role: 'TEACHER', admin_profile: null, closed_reason: null, is_current: true,
         huvudman_member_id: null, huvudman_name: null, huvudman_role: null },
       { school_id: B, school_name: 'Granen', role: 'SCHOOL_ADMIN', admin_profile: 'LASARE', closed_reason: null, is_current: false,
-        huvudman_member_id: member, huvudman_name: 'Vimmerby kommun', huvudman_role: 'PLANERARE' },
+        huvudman_member_id: member, huvudman_name: 'Exempelby kommun', huvudman_role: 'PLANERARE' },
     ]);
     tx.huvudmanMember.findMany.mockResolvedValue([{ id: member, huvudmanId: 'h1', firstName: 'Pia', lastName: 'Planerare' }]);
 
     const [own, read] = await service.list(testUser());
     expect(own!.huvudman).toBeNull();
-    expect(read!.huvudman).toEqual({ id: 'h1', name: 'Vimmerby kommun', role: 'PLANERARE', memberId: member, firstName: 'Pia', lastName: 'Planerare' });
+    expect(read!.huvudman).toEqual({ id: 'h1', name: 'Exempelby kommun', role: 'PLANERARE', memberId: member, firstName: 'Pia', lastName: 'Planerare' });
     expect(tx.huvudmanMember.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [member] } } }));
   });
 });

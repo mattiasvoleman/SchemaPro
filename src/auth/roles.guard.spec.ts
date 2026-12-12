@@ -234,7 +234,7 @@ describe('RolesGuard and the huvudman\'s reader', () => {
     schoolId: 'school-1',
     adminProfile: 'LASARE',
     hrRead: false,
-    huvudman: { id: 'h-1', name: 'Vimmerby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+    huvudman: { id: 'h-1', name: 'Exempelby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
   };
   const member: AuthenticatedUser = { authId: 'auth-h', role: Role.HUVUDMAN };
 
@@ -282,7 +282,7 @@ describe('RolesGuard and the huvudman\'s reader', () => {
   });
 
   it('names the huvudman the reader reads for', () => {
-    expect(() => guard.canActivate(routeTo(DevicesController, 'register', reader))).toThrow(/Vimmerby kommun/);
+    expect(() => guard.canActivate(routeTo(DevicesController, 'register', reader))).toThrow(/Exempelby kommun/);
   });
 
   it('lets the reader read, as the läsare reads', () => {
@@ -390,7 +390,7 @@ describe('RolesGuard and an administrator who teaches', () => {
       marked({
         role: Role.SCHOOL_ADMIN,
         adminProfile: 'LASARE',
-        huvudman: { id: 'h-1', name: 'Vimmerby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+        huvudman: { id: 'h-1', name: 'Exempelby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
       }),
     ]) {
       expect(() => guard.canActivate(routeTo(OwnController, 'putNote', person, 'GET'))).toThrow(ForbiddenException);
@@ -406,7 +406,7 @@ describe('RolesGuard and an administrator who teaches', () => {
       role: Role.SCHOOL_ADMIN,
       adminProfile: 'FULL',
       teaches: true,
-      huvudman: { id: 'h-1', name: 'Vimmerby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+      huvudman: { id: 'h-1', name: 'Exempelby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
     } as AuthenticatedUser;
     expect(() => guard.canActivate(routeTo(OwnController, 'putNote', reader, 'GET'))).toThrow(
       new ForbiddenException('You do not have permission to perform this action.'),
@@ -433,7 +433,7 @@ describe('RolesGuard and an administrator who teaches', () => {
       role: Role.SCHOOL_ADMIN,
       adminProfile: 'LASARE',
       teaches: true,
-      huvudman: { id: 'h-1', name: 'Vimmerby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+      huvudman: { id: 'h-1', name: 'Exempelby kommun', memberId: 'm-1', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
     } as AuthenticatedUser;
     expect(() => guard.canActivate(routeTo(OwnController, 'putNote', reader, 'PUT'))).toThrow(/huvudman|Huvudman|läs/);
   });

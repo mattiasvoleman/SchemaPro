@@ -76,9 +76,10 @@ export function ConflictList({ open, rules, onOpenChange, conflictMap, exemption
             {rows.map(({ lesson, reasons }) => (
               <li key={lesson.id} className="min-w-0 rounded-md border px-3 py-2">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="min-w-0 break-words text-sm font-medium">{lessonSentence(lesson)}</p>
+                  <p id={`conflict-row-${lesson.id}`} className="min-w-0 break-words text-sm font-medium">{lessonSentence(lesson)}</p>
                   {onGo ? (
-                    <Button variant="outline" size="sm" onClick={() => onGo(lesson.id)} data-writes="SCHEMALAGGNING DRIFT">
+                    // Every button of the list is called the same: the lesson it opens is what the sentence beside it says, and a reader that lists the buttons is told it (g462 L-4).
+                    <Button variant="outline" size="sm" onClick={() => onGo(lesson.id)} aria-describedby={`conflict-row-${lesson.id}`} data-writes="SCHEMALAGGNING DRIFT">
                       {t("conflictListGo")}
                     </Button>
                   ) : null}
@@ -104,9 +105,9 @@ export function ConflictList({ open, rules, onOpenChange, conflictMap, exemption
               {exempt.map(({ lesson, rules: given }) => (
                 <li key={lesson.id} className="min-w-0 rounded-md border border-dashed px-3 py-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <p className="min-w-0 break-words text-sm font-medium">{lessonSentence(lesson)}</p>
+                    <p id={`conflict-exempt-${lesson.id}`} className="min-w-0 break-words text-sm font-medium">{lessonSentence(lesson)}</p>
                     {onGo ? (
-                      <Button variant="outline" size="sm" onClick={() => onGo(lesson.id)} data-writes="SCHEMALAGGNING DRIFT">
+                      <Button variant="outline" size="sm" onClick={() => onGo(lesson.id)} aria-describedby={`conflict-exempt-${lesson.id}`} data-writes="SCHEMALAGGNING DRIFT">
                         {t("conflictListGo")}
                       </Button>
                     ) : null}

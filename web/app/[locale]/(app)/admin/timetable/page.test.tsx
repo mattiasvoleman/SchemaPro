@@ -372,7 +372,7 @@ vi.mock("@/components/schedule/selection-bar", async (importOriginal) => {
  * failure is put on the wrapper the page reads, and it is taken away by the page's own reset call, as a new
  * wrapper is: the row sees whether the page asks for one where it caught the failure, and draws from it.
  */
-const brokenPieces = vi.hoisted(() => ({ dialogs: false, panel: false, bar: false, versions: false, rooms: false, swaps: false, stubborn: false }));
+const brokenPieces = vi.hoisted(() => ({ dialogs: false, panel: false, bar: false, versions: false, rooms: false, swaps: false, stubborn: false, pickers: false, pickersOnTheWay: false }));
 vi.mock("./timetable-lazy", async (importOriginal) => {
   const real = await importOriginal<typeof import("./timetable-lazy")>();
   const { lazy } = await import("react");
@@ -383,8 +383,14 @@ vi.mock("./timetable-lazy", async (importOriginal) => {
   const brokenVersions = rejects();
   const brokenRooms = rejects();
   const brokenSwaps = rejects();
+  // The toolbar's pickers (B1): a fetch that failed, and one that has not come yet.
+  const brokenPickers = rejects();
+  const pickersOnTheWay = lazy(() => new Promise<never>(() => undefined));
   return {
     ...real,
+    get ViewControls() {
+      return brokenPieces.pickers ? brokenPickers : brokenPieces.pickersOnTheWay ? pickersOnTheWay : real.ViewControls;
+    },
     get lessonDialogs() {
       return brokenPieces.dialogs ? brokenDialogs : real.lessonDialogs;
     },
@@ -787,6 +793,8 @@ describe("a piece that did not arrive is fetched again through a new wrapper", (
     brokenPieces.rooms = false;
     brokenPieces.swaps = false;
     brokenPieces.stubborn = false;
+    brokenPieces.pickers = false;
+    brokenPieces.pickersOnTheWay = false;
     // The panel remembers it is open for the tab.
     try {
       sessionStorage.clear();
@@ -881,6 +889,35 @@ describe("a piece that did not arrive is fetched again through a new wrapper", (
     await user.click(button);
     expect(await screen.findByRole("region", { name: "timetable.lessonTime.region" })).toBeDefined();
     expect(toasts.error).toHaveBeenCalledTimes(1);
+  });
+
+  // The toolbar's pickers (B1, review of #714): fetched with the lesson dialogs' chunk, and drawn as something else until they come and if they never do. view-controls.test.tsx holds that the
+  // three versions are the same pickers; these hold that the page puts each where it belongs (a mutant that leaves out the fallback, or the skeleton, passed every test before).
+  it("draws native pickers in place of the Radix ones when their chunk did not arrive, and a choice in them still reaches the page", async () => {
+    brokenPieces.pickers = true;
+    render(<TimetablePage />);
+    const view = await screen.findByRole("combobox", { name: "timetable.viewLabel" });
+    expect(view.tagName).toBe("SELECT");
+    expect(screen.getByRole("combobox", { name: "timetable.colourLabel" }).tagName).toBe("SELECT");
+    expect(screen.queryByRole("combobox", { name: "timetable.viewPerLabel" })).toBeNull();
+    await userEvent.selectOptions(view, "overview");
+    expect(await screen.findByRole("grid", { name: /overviewLabel/ })).toBeInTheDocument();
+    // The per-picker came with the overview, as a native one as well, and it is the page's own state it sets.
+    const per = await screen.findByRole("combobox", { name: "timetable.viewPerLabel" });
+    expect(per.tagName).toBe("SELECT");
+    await userEvent.selectOptions(per, "teacher");
+    expect((per as HTMLSelectElement).value).toBe("teacher");
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it("draws a skeleton of each picker, in its width, and no combobox, while their chunk is on its way", async () => {
+    brokenPieces.pickersOnTheWay = true;
+    const { container } = render(<TimetablePage />);
+    await waitFor(() => expect(container.querySelectorAll(".animate-pulse.h-9.w-40").length).toBe(1));
+    expect(container.querySelectorAll(".animate-pulse.h-9.w-36").length).toBe(1);
+    expect(container.querySelectorAll(".animate-pulse.h-9.w-32").length).toBe(0);
+    expect(screen.queryByRole("combobox", { name: "timetable.viewLabel" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "timetable.colourLabel" })).toBeNull();
   });
 
   it("shows the selection's bar at the first selection after its wrapper rejected with nothing selected", async () => {

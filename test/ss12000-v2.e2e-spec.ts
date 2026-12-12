@@ -157,6 +157,14 @@ describe('SS12000 v2.0 provider (e2e)', () => {
       expect(res.body.detail).toContain('ss12000.v1.import');
     });
 
+    it('the import is behind the door on the values of every import: a personnummer or a NUL in a person is a 400 by place in the list, never by value (g677-L-2)', async () => {
+      const personal = await http().post('/ss12000/v1/import/persons').set('x-api-key', V1_ONLY).send({ persons: [{ email: 'a@b.se' }, { email: 'c@b.se', givenName: '900101-1234' }] }).expect(400);
+      expect(JSON.stringify(personal.body)).toContain('Post 2 har något som ser ut som ett personnummer');
+      expect(JSON.stringify(personal.body)).not.toContain('900101');
+      const nul = await http().post('/ss12000/v1/import/persons').set('x-api-key', V1_ONLY).send({ persons: [{ email: 'a@b.se', groupDisplayName: '7\u0000A' }] }).expect(400);
+      expect(JSON.stringify(nul.body)).toContain('Post 1 har ett nolltecken');
+    });
+
     it('limits per key, 120 a minute, with Retry-After', async () => {
       for (let n = 0; n < 120; n++) await v2('/rooms', GROUPS_ONLY).expect(403);
       const res = await v2('/rooms', GROUPS_ONLY).expect(429);
@@ -673,7 +681,7 @@ describe('SS12000 v2.0 provider (e2e)', () => {
         // A tagged template's strings (the key resolver's), or Prisma.sql's.
         const text = (Array.isArray(statement) ? statement : ((statement as { strings?: string[] }).strings ?? [])).join('?');
         if (text.includes('app.huvudman_key_owner()')) {
-          return [{ huvudman_id: HUVUDMAN, name: 'Vimmerby kommun', organisation_number: '2120000688', municipality_code: '0884',
+          return [{ huvudman_id: HUVUDMAN, name: 'Exempelby kommun', organisation_number: '2120000001', municipality_code: '9901',
                     created_at: new Date('2026-01-01T00:00:00Z'), updated_at: new Date('2026-01-01T00:00:00Z') }];
         }
         if (text.includes('app.huvudman_key_schools()')) return [W.school, SECOND].sort().map((school_id) => ({ school_id }));
@@ -713,7 +721,7 @@ describe('SS12000 v2.0 provider (e2e)', () => {
 
     it('begins /organisations with the huvudman', async () => {
       const res = await v2('/organisations', HKEY).expect(200);
-      expect(res.body.data[0]).toMatchObject({ id: HUVUDMAN, organisationType: 'Huvudman', displayName: 'Vimmerby kommun' });
+      expect(res.body.data[0]).toMatchObject({ id: HUVUDMAN, organisationType: 'Huvudman', displayName: 'Exempelby kommun' });
     });
 
     it("gives a school's employment figures only where that school shares them, as the school's own key would", async () => {

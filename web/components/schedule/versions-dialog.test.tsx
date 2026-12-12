@@ -22,6 +22,9 @@ vi.mock("@/lib/queries", () => ({
   useScheduleVersionActions: () => ({ save: { isPending: false }, rename: { isPending: false }, restore: { isPending: false }, remove: { isPending: false } }),
 }));
 
+// What a restore would break is asked of the gateway by a hook of its own, with its own test (versions-dialog.restore.test.tsx): here the check says nothing.
+vi.mock("@/lib/restore-check", () => ({ useRestoreCheck: () => ({ data: undefined, isLoading: false }) }));
+
 vi.mock("@/lib/use-direct-reach-ask", () => ({
   // The school's question is the page's own hook, and has its own test beside this one (versions-dialog.restore.test.tsx): here a restore is asked nothing.
   useDirectReachAsk: () => ({ ask: <T,>(run: () => Promise<T>) => run(), question: null }),

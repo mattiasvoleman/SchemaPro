@@ -95,7 +95,9 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     it (schedule versions, the calendar, master lessons). The web and the
  *     app read CalendarLessons, MasterLessons and MasterLessonStudents
  *     directly through PostgREST, where every member of staff sees them, so
- *     a row for one gateway copy (GET /schedule-versions/:id) would not
+ *     a row for one gateway copy (GET /schedule-versions/:id, and the check of
+ *     a restore beside it, GET /schedule-versions/:id/restore-check, which names
+ *     a lesson by subject, class, day and time and no person) would not
  *     answer who saw a pupil's lessons. Recorded where the gateway is the
  *     only way: the family's week (SCHEDULE). The admin's print set (GET
  *     /print/timetables) is this layer too, every class's, teacher's or

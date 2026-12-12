@@ -19,7 +19,7 @@
 --
 -- The central agreement (Bilaga M) fixes 1 767 hours a year, 1 360 of them
 -- reglerad arbetstid on 194 A-dagar — and deliberately NO weekly teaching
--- measure. Vimmerby uses 1 080 min/week for a full post, the national median
+-- measure. A municipality's staffing principles use 1 080 min/week for a full post, the national median
 -- is 1 090, P10-P90 runs 850-1 280, and every kommun negotiates its own. So
 -- `fullTimeTeachingMinutesPerWeek` is NULLABLE WITH NO DEFAULT, for exactly the
 -- reason TeacherWorkRules' header gives for its columns: a default is a number

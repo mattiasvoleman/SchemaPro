@@ -304,8 +304,8 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
   });
 
   await check('(kl-c) a draft edited at its revision moves to the next; the writer who read the old one is told how it stands now, and so is a discard', async () => {
-    const edited = await teacherService.update(g4a, monDraft, { rev: 1, note: 'Studiebesök i Eksjö' }, karin);
-    assert.deepEqual([edited.rev, edited.note], [2, 'Studiebesök i Eksjö']);
+    const edited = await teacherService.update(g4a, monDraft, { rev: 1, note: 'Studiebesök i Exempelby' }, karin);
+    assert.deepEqual([edited.rev, edited.note], [2, 'Studiebesök i Exempelby']);
     const late = await refusedWith(() => teacherService.update(g4a, monDraft, { rev: 1, note: 'Mitt' }, karin));
     assert.equal(late.status, 409);
     assert.equal(late.response.code, 'CLASS_TEACHER_REV');

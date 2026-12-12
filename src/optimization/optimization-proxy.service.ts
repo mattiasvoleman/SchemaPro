@@ -4213,10 +4213,10 @@ export class OptimizationProxyService {
     // on the class itself, or on a teaching group one of its pupils belongs
     // to. For one release every class of the year was sent, on the argument
     // that a class in the register is a class in the building. A school that
-    // was scheduling two classes as a trial, with the other twenty-two entered
-    // and full of pupils but without a single lesson, had all twenty-four sent
-    // to the hall: 530 children in 115 seats, and it was told, in a second, by
-    // arithmetic, that its dining hall could not feed two classes of twenty.
+    // was scheduling two classes as a trial, with the other eighteen entered
+    // and full of pupils but without a single lesson, had all twenty sent
+    // to the hall: 480 children in 100 seats, and it was told, in a second, by
+    // arithmetic, that its dining hall could not feed two classes of twenty-four.
     // The register says who exists; the timplan says who is here.
     const lessonGroupIds = new Set<string>([
       ...rawRequirements.map((r) => r.studentGroupId),

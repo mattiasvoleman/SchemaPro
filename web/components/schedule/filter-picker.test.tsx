@@ -112,7 +112,7 @@ describe("picking groups", () => {
 describe("finding a group among hundreds", () => {
   it("separates the classes from the teaching groups", async () => {
     // A school can have a couple of dozen classes and hundreds of teaching
-    // groups — Kunskapsskolan has 24 and 300 — so one flat list buries the
+    // groups, so one flat list buries the
     // class a rektor is looking for.
     const { user } = open();
 

@@ -12,6 +12,7 @@ import { MassEditService } from './mass-edit.service';
 import { PossibleTimesService } from './possible-times.service';
 import { WhatFitsService } from './what-fits.service';
 import { ScheduleVersionAnnouncer } from './schedule-version-announcer';
+import { ScheduleVersionCheckService } from './schedule-version-check.service';
 import { ScheduleVersionNamesService } from './schedule-version-names.service';
 import { ScheduleVersionsController } from './schedule-versions.controller';
 import { ScheduleVersionsService } from './schedule-versions.service';
@@ -35,6 +36,7 @@ import { ScheduleVersionsService } from './schedule-versions.service';
     MassEditService,
     PossibleTimesService,
     ScheduleVersionAnnouncer,
+    ScheduleVersionCheckService,
     ScheduleVersionNamesService,
     ScheduleVersionsService,
     WhatFitsService,

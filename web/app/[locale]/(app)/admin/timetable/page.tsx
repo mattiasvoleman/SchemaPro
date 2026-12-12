@@ -70,13 +70,7 @@ import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { boardBehind } from "@/components/schedule/board-behind";
 import { fillBehind } from "@/components/schedule/fill-behind";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ViewControlsNative, ViewControlsSkeleton, type ViewControlsProps } from "@/components/schedule/view-controls-plain";
 import {
   RoomOptimizationDialog,
   VersionsDialog,
@@ -91,6 +85,7 @@ import {
   resetLessonTimePanel,
   SelectionBar,
   resetSelectionBar,
+  ViewControls,
 } from "./timetable-lazy";
 import { NONE, toHHMM, minutesToHHMM, defaultView, screenWidthOf, type GroupBy, type LessonSnapshot, type ViewKind } from "./timetable-helpers";
 import { useLazyModule } from "@/lib/use-lazy-module";
@@ -433,6 +428,7 @@ export default function TimetablePage() {
   );
   // The lanes are counted once the week has been read, and again for another week or other filters, and not when something later changes them: the blocks, which are read after the lessons,
   // make a parallel block one card and so fewer lanes, and the page that opened on the overview must not turn into the board a moment after it was drawn (E8, g648 F7). An edit does not either.
+  // A filter that is cleared is another week by this key and is counted again, with the blocks by then read, so it can give another view than the first read did (g648b F25).
   const weekKey = JSON.stringify([shownYear?.id, onlyGroup, groupFilters, teacherFilters, roomFilters]);
   const [counted, setCounted] = useState<{ key: string; lanes: number } | null>(null);
   // Only from lessons that have been read: a read that failed, or a year with none yet, counts no lanes, and the count made from it would stand when the lessons come (a retry, a colleague's generation).
@@ -442,6 +438,22 @@ export default function TimetablePage() {
   const proposalShown = useProposalShown();
   const wanted: ViewKind = chosenView ?? defaultView(counted?.key === weekKey ? counted.lanes : widestLanes, screen);
   const shownView: ViewKind = proposalShown && (wanted === "overview" || wanted === "list") ? "board" : wanted;
+  // The toolbar's three pickers (view-controls.tsx, fetched apart from the page): what they show and what a choice does. What is on screen changes, so the selection goes (pickFilter).
+  const viewControls: ViewControlsProps = {
+    view: shownView,
+    onView: (value) => {
+      setChosenView(value);
+      setSelectedIds(new Set());
+    },
+    showPer: !(shownView === "board" || shownView === "list"),
+    per,
+    onPer: (value) => {
+      setPer(value);
+      setSelectedIds(new Set());
+    },
+    colour,
+    onColour: setColour,
+  };
   // The overview is its own module, fetched when it is shown (nothing of it is in this route's first load).
   const [overviewFailed, setOverviewFailed] = useState(false);
   const overviewModule = useLazyModule(() => import("@/components/schedule/overview/overview"), () => setOverviewFailed(true), shownView === "overview");
@@ -1415,52 +1427,13 @@ export default function TimetablePage() {
         {/* Named like the pickers beside it, inside rather than above: a
             visible label over one control of six would push the grid down
             for every school, every day. */}
-        <Select
-          value={shownView}
-          onValueChange={(value) => {
-            // What is on screen changes, so the selection goes (pickFilter).
-            setChosenView(value as ViewKind);
-            setSelectedIds(new Set());
-          }}
-        >
-          <SelectTrigger className="w-40" aria-label={t("viewLabel")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="board">{t("viewCombined")}</SelectItem>
-            <SelectItem value="resources">{t("viewResources")}</SelectItem>
-            <SelectItem value="overview">{t("viewOverview")}</SelectItem>
-            <SelectItem value="list">{t("viewList")}</SelectItem>
-          </SelectContent>
-        </Select>
-        {shownView === "board" || shownView === "list" ? null : (
-          <Select
-            value={per}
-            onValueChange={(value) => {
-              setPer(value as OverviewPer);
-              setSelectedIds(new Set());
-            }}
-          >
-            <SelectTrigger className="w-32" aria-label={t("viewPerLabel")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="group">{t("viewByGroup")}</SelectItem>
-              <SelectItem value="teacher">{t("viewByTeacher")}</SelectItem>
-              <SelectItem value="room">{t("viewByRoom")}</SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-        <Select value={colour} onValueChange={(value) => setColour(value as AddressColour)}>
-          <SelectTrigger className="w-36" aria-label={t("colourLabel")}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="subject">{t("colourSubject")}</SelectItem>
-            <SelectItem value="teacher">{t("colourTeacher")}</SelectItem>
-            <SelectItem value="room">{t("colourRoom")}</SelectItem>
-          </SelectContent>
-        </Select>
+        {/* The view, what an overview is per, and the colouring (B1): Radix Select is fetched at the first render and not carried in the page's first load, and the
+            places they will stand in are drawn until it has arrived, and native selects if it never does. */}
+        <DialogLoadBoundary onError={() => undefined} fallback={<ViewControlsNative {...viewControls} />}>
+          <Suspense fallback={<ViewControlsSkeleton showPer={viewControls.showPer} />}>
+            <ViewControls {...viewControls} />
+          </Suspense>
+        </DialogLoadBoundary>
         {canPlaceLunch ? (
           <Button
             size="sm"

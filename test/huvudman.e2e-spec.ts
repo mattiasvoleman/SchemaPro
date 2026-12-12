@@ -19,7 +19,7 @@ const reader = () =>
     userId: undefined,
     adminProfile: 'LASARE',
     hrRead: false,
-    huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', memberId: MEMBER_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+    huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', memberId: MEMBER_ID, role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
   });
 const member = () => JSON.stringify({ authId: '11111111-1111-4111-8111-111111111111', role: 'HUVUDMAN' });
 
@@ -52,7 +52,7 @@ describe('Huvudman (e2e)', () => {
       const call = method === 'POST' ? request(http()).post(path) : request(http()).delete(path);
       const response = await call.set('x-test-user', reader()).send(body).expect(403);
       expect(response.body.code).toBe('HUVUDMAN_READS_ONLY');
-      expect(response.body.message ?? response.body.detail).toContain('Vimmerby kommun');
+      expect(response.body.message ?? response.body.detail).toContain('Exempelby kommun');
     });
 
     it('reads as the läsare reads', async () => {
@@ -100,7 +100,7 @@ describe('Huvudman (e2e)', () => {
       harness.tx['huvudmanMember']!['findFirst']!.mockResolvedValue({
         id: MEMBER_ID,
         role: 'KOMMUNADMINISTRATOR',
-        huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+        huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
       });
       harness.tx['huvudmanApiKey']!['create']!.mockImplementation(async ({ data }: { data: { name: string; scopes: string[] } }) => ({
         id: OTHER_ID,
@@ -131,7 +131,7 @@ describe('Huvudman (e2e)', () => {
       harness.tx['huvudmanMember']!['findFirst']!.mockResolvedValue({
         id: MEMBER_ID,
         role: 'PLANERARE',
-        huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+        huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
       });
       const refused = await request(http())
         .delete(`/api/v1/huvudman/${HUVUDMAN_ID}/keys/${OTHER_ID}`)
@@ -145,7 +145,7 @@ describe('Huvudman (e2e)', () => {
       harness.tx['huvudmanMember']!['findFirst']!.mockResolvedValue({
         id: MEMBER_ID,
         role: 'KOMMUNADMINISTRATOR',
-        huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+        huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
       });
       // The caller's membership, then the member changed: the one active
       // kommunadministratör, with no other.
@@ -153,7 +153,7 @@ describe('Huvudman (e2e)', () => {
         .mockResolvedValueOnce({
           id: MEMBER_ID,
           role: 'KOMMUNADMINISTRATOR',
-          huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+          huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
         })
         .mockResolvedValueOnce({ role: 'KOMMUNADMINISTRATOR', isActive: true });
       harness.tx['huvudmanMember']!['updateMany']!.mockResolvedValue({ count: 1 });
@@ -176,7 +176,7 @@ describe('Huvudman (e2e)', () => {
         .mockResolvedValueOnce({
           id: MEMBER_ID,
           role: 'KOMMUNADMINISTRATOR',
-          huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+          huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
         })
         .mockResolvedValueOnce({ role: 'KOMMUNADMINISTRATOR', isActive: true });
       harness.tx['huvudmanMember']!['updateMany']!.mockResolvedValue({ count: 1 });
@@ -195,7 +195,7 @@ describe('Huvudman (e2e)', () => {
     const admin = {
       id: MEMBER_ID,
       role: 'KOMMUNADMINISTRATOR',
-      huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+      huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
     };
     const invite = () =>
       request(http())
@@ -270,7 +270,7 @@ describe('Huvudman (e2e)', () => {
 
     it("mark a member's login on its read of the huvudman when the token lacks the mark, and only then", async () => {
       harness.tx['huvudmanMember']!['findMany']!.mockResolvedValue([
-        { id: MEMBER_ID, role: 'PLANERARE', huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null } },
+        { id: MEMBER_ID, role: 'PLANERARE', huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null } },
       ]);
       const unmarked = JSON.stringify({ authId: '11111111-1111-4111-8111-111111111111', role: 'HUVUDMAN', huvudmanMarked: false });
       await request(http()).get('/api/v1/huvudman').set('x-test-user', unmarked).expect(200);
@@ -285,7 +285,7 @@ describe('Huvudman (e2e)', () => {
       harness.tx['huvudmanMember']!['findFirst']!.mockResolvedValue({
         id: MEMBER_ID,
         role: 'KOMMUNADMINISTRATOR',
-        huvudman: { id: HUVUDMAN_ID, name: 'Vimmerby kommun', organisationNumber: null, municipalityCode: null },
+        huvudman: { id: HUVUDMAN_ID, name: 'Exempelby kommun', organisationNumber: null, municipalityCode: null },
       });
       await request(http())
         .post(`/api/v1/huvudman/${HUVUDMAN_ID}/keys`)
