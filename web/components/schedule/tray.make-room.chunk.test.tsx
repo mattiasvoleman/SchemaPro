@@ -85,7 +85,7 @@ describe("Gör plats for a brick when its code does not arrive", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Förslagen kunde inte hämtas."));
     expect(screen.queryByTestId("proposals")).not.toBeInTheDocument();
     // The form and the refusal are as they were, and the button to ask again is there.
-    expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Lägg Matematik 7A, ingen lärare, 60 min" })).toBeInTheDocument();
     chunk.fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
     expect(await screen.findByTestId("proposals")).toBeInTheDocument();

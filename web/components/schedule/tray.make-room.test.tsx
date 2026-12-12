@@ -265,7 +265,7 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     await screen.findByText("1 förslag, de bästa först");
     fireEvent.click(screen.getByRole("button", { name: "Stäng förslagen" }));
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
-    expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Lägg Matematik 7A, Anna Ek, 60 min" })).toBeInTheDocument();
   });
   // The list was asked for the day, the clock and the room the fields held; each of the three that changes takes it away (the clock is held by the test above).
   it.each([
@@ -277,7 +277,7 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     await screen.findByText("1 förslag, de bästa först");
     change();
     expect(screen.queryByText("1 förslag, de bästa först")).toBeNull();
-    expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Lägg Matematik 7A, Anna Ek, 60 min" })).toBeInTheDocument();
   });
   it("a part that has changed since the form opened is refused as the tray's own lay is: the tray is read again and the form closes, and the list is not asked again; nothing moved, so the page's stack of earlier steps stays (g526, g532)", async () => {
     const onSwapped = vi.fn();

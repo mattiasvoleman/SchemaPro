@@ -44,7 +44,7 @@
   - paragraph
   - region "Parkering":
     - heading "Parkering" [level=2]
-    - paragraph: Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till solvern. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod.
+    - paragraph: Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod.
     - list:
       - listitem:
         - button "Dra Bild · 8A · Bildsalen till schemat": Bild · 8A · Bildsalenfrån Fredag 10:40–12:00

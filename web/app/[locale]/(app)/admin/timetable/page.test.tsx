@@ -1917,6 +1917,22 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3)");
   });
 
+  it("says how many lessons got new participants, as a sentence of its own after what moved and before what was removed, and nothing when none did (g561)", async () => {
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, removedCalendarLessons: 2, audienceLessons: 4 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3). timetable.putBackAudience(4). timetable.editRemoved(2)");
+    toasts.success.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 3, audienceLessons: 0 });
+
+    await saveSlojd();
+
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![0]).toBe("timetable.editSaved(3)");
+  });
+
   it("says a move that locked the lesson in sight, with the button that takes the lock off again (Låset vid en flytt, E4)", async () => {
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
 

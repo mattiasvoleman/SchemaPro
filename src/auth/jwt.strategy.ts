@@ -17,6 +17,9 @@ import {
   createSigningKeyProvider,
 } from './signing-key.provider';
 
+/** The code of the one 401 that is not "sign in again": the token is good and no person in a school is linked to it. web/lib/api-error-text.ts says it in the reader's language. */
+export const NO_ACTIVE_PROFILE = 'NO_ACTIVE_PROFILE';
+
 /**
  * Verifies bearer JWTs. Supports both first-party service tokens (which carry
  * the application role directly) and Supabase Auth access tokens (whose `role`
@@ -201,8 +204,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       };
     }
 
-    throw new UnauthorizedException(
-      'No active user profile is linked to this account.',
-    );
+    // A code beside the sentence (g415 L-7 b): the web knew this 401, the one that is not "sign in again", only by its English, and a gateway that rewords it would have
+    // sent the reader back to a sign-in that cannot help. The sentence stays, for a web that has not been deployed with the code yet.
+    throw new UnauthorizedException({
+      message: 'No active user profile is linked to this account.',
+      code: NO_ACTIVE_PROFILE,
+    });
   }
 }
