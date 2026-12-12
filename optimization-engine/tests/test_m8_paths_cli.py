@@ -8,6 +8,7 @@ measurement, in the middle of one. One week of the corpus that lays in a second 
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -52,3 +53,35 @@ def test_slack_says_how_full_the_year_is_of_its_frame(
 ) -> None:
     out = _main(monkeypatch, capsys, "slack", "--only", SMALL, "--ends", "16:00", "--encodings", "pairs")
     assert "yearLoad [" in out and "FIRST_SCHEDULE" in out, out
+
+
+@pytest.mark.parametrize(
+    ("argv", "job"),
+    [
+        (("years", "--only", SMALL, "--seeds", "2"), "_road_job"),
+        (("start", "--only", SMALL, "--into", "1", "--from-seed", "2", "--seeds", "2"), "start_from"),
+        (("slack", "--only", SMALL, "--ends", "16:00", "--encodings", "pairs", "--seeds", "2"), "_slack_job"),
+        (("encoding", "--only", SMALL, "--encodings", "pairs", "--seeds", "2"), "_encoding_job"),
+    ],
+)
+def test_a_run_that_fails_leaves_the_rows_it_had_written(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, argv: tuple[str, ...], job: str,
+) -> None:
+    """A run of hours that fails at its second row keeps the first in `--out`, as the file is written after every row (g437 L-5)."""
+    first = {"name": "first", "verified": True, "failedAt": None, "maxStageWork": 1, "yearLoad": [1]}
+    calls: list[int] = []
+
+    def run(*_args: object, **_kwargs: object) -> dict[str, object]:
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("the second run failed")
+        return dict(first)
+
+    monkeypatch.setattr(paths, job, run)
+    monkeypatch.setattr(paths, "_line", lambda row: "a row")
+    out = tmp_path / "rows.json"
+    monkeypatch.setattr(sys, "argv", ["m8_paths.py", *argv, "--out", str(out)])
+    with pytest.raises(RuntimeError, match="the second run failed"):
+        paths.main()
+    capsys.readouterr()
+    assert json.loads(out.read_text()) == [first]

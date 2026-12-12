@@ -62,6 +62,7 @@ os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
 from ortools.sat.python import cp_model  # noqa: E402
 
 import corpus_measure  # noqa: E402
+from cliff_weeks import room_faults  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.solver import scheduler_solver as ss  # noqa: E402
 from app.solver.scheduler_solver import SchedulerSolver  # noqa: E402
@@ -629,16 +630,35 @@ def road_periods_calendar(week, args, *, seed: int) -> dict[str, object]:
     return _road_row(week, "periods:calendar", seed, args, stages, failed, final)
 
 
+def _room_faults(week, lessons) -> list[str]:
+    """The rooms of the road's lessons, period by period: two lessons that run in no period together may share a room at one time (the terms are not one week)."""
+    requirement = {r.id: r for r in week.request.requirements}
+    count = max((len(r.periods) for r in week.request.requirements if r.periods), default=1)
+    faults: list[str] = []
+    for period in range(count):
+        running = [
+            lesson for lesson in lessons
+            if requirement[lesson.requirement_id].periods is None or requirement[lesson.requirement_id].periods[period]
+        ]
+        faults.extend(fault for fault in room_faults(week.request, running) if fault not in faults)
+    return faults
+
+
 def _road_row(week, road: str, seed: int, args, stages, failed, lessons) -> dict[str, object]:
     solved = failed is None and bool(stages)
     verified = None
+    faults = None
     if solved and args.verify:
         verified = _verify(week, lessons, args)
+        # `_verify` pins the starts and leaves the rooms to the engine, so a room double booked by the road's own merge of its stages is invisible to it: the rooms of the road's own
+        # lessons are read here, with the check that reads an answer (cliff_weeks.room_faults), and a week whose rooms do not hold is not verified (g437 L-4).
+        faults = _room_faults(week, lessons)
+        verified = verified and not faults
     works = [s.work for s in stages if s.work is not None]
     return {
         "name": week.name, "road": road, "seed": seed, "mode": args.mode,
         "status": "FIRST_SCHEDULE" if solved else "FAILED",
-        "failedAt": failed, "verified": verified,
+        "failedAt": failed, "verified": verified, "roomFaults": faults,
         "stages": [s.row() for s in stages],
         "firstScheduleDeterministic": round(sum(works), 3) if solved else None,
         "maxStageWork": round(max(works), 3) if works else None,
@@ -658,6 +678,12 @@ def _road_job(task) -> dict[str, object]:
     return runner(week, args, seed=seed)
 
 
+def _save(args, rows: list) -> None:
+    """The rows so far, written to `--out` after every one: a run of hours that fails at row k keeps rows 1 to k-1 (g437 L-5)."""
+    if args.out:
+        Path(args.out).write_text(json.dumps(rows, indent=1))
+
+
 def cmd_road(args) -> int:
     road = args.command
     opts = {
@@ -673,10 +699,10 @@ def cmd_road(args) -> int:
         print(f"== {task[0]} {road} seed {task[3]}", flush=True)
         row = _road_job(task)
         rows.append(row)
+        _save(args, rows)
         print(_line(row), "verified", row["verified"], "failedAt", row["failedAt"], "maxStage",
               row["maxStageWork"], flush=True)
-    if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+    _save(args, rows)
     return 0
 
 
@@ -769,9 +795,9 @@ def cmd_start(args) -> int:
             print(f"== {week_from.name} -> {week_into.name} seed {seed}", flush=True)
             row = start_from(week_from, week_into, args, seed=seed)
             rows.append(row)
+            _save(args, rows)
             print(json.dumps({k: v for k, v in row.items() if k not in ("earlier", "none", "hint", "repair")}), flush=True)
-    if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+    _save(args, rows)
     return 0
 
 
@@ -817,9 +843,9 @@ def cmd_slack(args) -> int:
     for task in tasks:
         row = _slack_job(task)
         rows.append(row)
+        _save(args, rows)
         print(_line(row), "yearLoad", row["yearLoad"], flush=True)
-    if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+    _save(args, rows)
     return 0
 
 
@@ -870,6 +896,7 @@ def cmd_encoding(args) -> int:
         for task in tasks:
             row = _encoding_job(task)
             rows.append(row)
+            _save(args, rows)
             print(_line(row), flush=True)
     else:
         from concurrent.futures import ProcessPoolExecutor
@@ -877,9 +904,9 @@ def cmd_encoding(args) -> int:
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             for row in pool.map(_encoding_job, tasks):
                 rows.append(row)
+                _save(args, rows)
                 print(_line(row), flush=True)
-    if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+    _save(args, rows)
     return 0
 
 

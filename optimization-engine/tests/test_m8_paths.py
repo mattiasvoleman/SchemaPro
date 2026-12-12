@@ -118,4 +118,8 @@ def test_the_periods_roads_lay_a_week_with_terms() -> None:
     for road in (paths.road_periods_calendar, paths.road_periods_core):
         row = road(week, _args(repair=3), seed=1)
         assert row["status"] == "FIRST_SCHEDULE", (road.__name__, row)
-        assert row["verified"] is True, road.__name__
+        # `verified` is the engine's yes to every start AND the road's own rooms holding (g437 L-4). The calendar road lays each period over what is held with the rooms to the
+        # engine, and on this week it leaves one room laid twice at a time: its row says so (roomFaults) and is not verified, which `verified is True` here used to hide.
+        assert row["roomFaults"] is not None, road.__name__
+        assert row["verified"] is (not row["roomFaults"]), (road.__name__, row["roomFaults"])
+    assert paths.road_periods_core(week, _args(repair=3), seed=1)["verified"] is True

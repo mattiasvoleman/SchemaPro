@@ -117,3 +117,29 @@ def test_a_lesson_missing_or_laid_twice_is_refused_before_the_engine_is_asked() 
         paths._verify(week, lessons[1:], ARGS)
     with pytest.raises(ValueError, match="lessons laid"):
         paths._verify(week, [*lessons, lessons[0]], ARGS)
+
+
+def test_a_room_double_booked_by_the_roads_own_lessons_is_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_verify` pins the starts and leaves the rooms to the engine: the road's own rooms are read from its lessons (g437 L-4)."""
+    week, lessons = _week_and_lessons()
+    args = types.SimpleNamespace(verify=True, mode="count", det_budget=5.0)
+    stage = paths.Stage(
+        label="laid", status="FIRST_SCHEDULE", lessons_asked=0, lessons_free=0, seconds=None, work=None, wall=0.0, load=(0.0, 0.0), codes=[],
+    )
+    # The engine accepts the starts (it lays the rooms itself): what is checked is what the road laid.
+    monkeypatch.setattr(paths, "_verify", lambda *_given: True)
+    whole = paths._road_row(week, "years:x", 1, args, [stage], None, lessons)
+    assert whole["roomFaults"] == [] and whole["verified"] is True, whole["roomFaults"]
+    first = lessons[0]
+    other = next(lesson for lesson in lessons[1:] if lesson.requirement_id != first.requirement_id)
+    clashing = [
+        lesson.model_copy(update={"room_id": first.room_id, "day_of_week": first.day_of_week, "start_time": first.start_time, "end_time": first.end_time})
+        if lesson is other else lesson
+        for lesson in lessons
+    ]
+    broken = paths._road_row(week, "years:x", 1, args, [stage], None, clashing)
+    assert broken["verified"] is False
+    assert any("overlap" in fault for fault in broken["roomFaults"]), broken["roomFaults"]
+    # A road that was not verified (`--no-verify`) says nothing of its rooms either.
+    skipped = paths._road_row(week, "years:x", 1, types.SimpleNamespace(verify=False, mode="count", det_budget=5.0), [stage], None, clashing)
+    assert skipped["verified"] is None and skipped["roomFaults"] is None
