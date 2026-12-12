@@ -87,9 +87,11 @@
  * one made with other settings than stryker.conf.json has, and one that does not
  * say (otherCode). There is no flag to go past it: measure the files again, or make
  * the dealing in the tree they were measured in and merge afterwards. It does not
- * know the specs, the test runner's own files (jest.mutation.config.js and
- * test/utils/stryker-*.cjs) or the version of Stryker, which can all move a score,
- * and `--remeasure` does not ask it.
+ * know the specs, the test runner's own files (jest.mutation.config.js, jest.base.js
+ * and test/utils/stryker-*.cjs), tsconfig.json and tsconfig.build.json, the versions
+ * in package-lock.json, the version of Node or of Stryker, or the files the specs import
+ * and `mutate` leaves out (controllers, modules, DTOs, enums), which can all move a
+ * score, and `--remeasure` does not ask it (g588 L-9).
  *
  * A NEW FILE. A file in `mutate` that the dealing does not know goes to the
  * slice with the least seconds so far, counting the files placed before it (in
@@ -745,6 +747,12 @@ export function summarise(report) {
  * of covering specs leads to. The covering reporter checks the list before it is
  * used, and this catches whatever goes wrong after that. A spec that is loaded
  * can have several tests of one name, so more tests than cover the mutant is as it should be.
+ *
+ * WHAT IT CANNOT SEE (g588 L-6). It compares COUNTS. A covering test that was never
+ * loaded is hidden when another test whose name contains its name is loaded in its
+ * place (Jest's test-name pattern is a substring match, and runs both), so that `ran`
+ * reaches `covering` though one covering test did not run. That is the 0.45 % of
+ * 54,333 mutants the review of #588 measured; it makes the check a floor and not a proof.
  *
  * In the 31 reports of 29 and 30 November 2026 none of the 23,414 survivors was
  * run with fewer. A survivor whose report lacks the figures, as another version

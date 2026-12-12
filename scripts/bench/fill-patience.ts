@@ -15,6 +15,9 @@
  *
  * Det som jämförs: hur många brickor som läggs (en bricka som inte är hopplös nekas sex starter, så allt som läggs lades av andra vändan), frågor till domaren, tid och om förslaget
  * kapades (`truncated`). Lasten (uptime) skrivs vid varje rad. En egen skola per körning (slug bench-tålamod), som rivs.
+ *
+ * En rad som planerarens tid (`--budget`) kapade mäter klockan och inte tålamodsvarianten (g567 L-11): körningen går klart, så att övriga rader mäts, men säger vilka rader det gäller
+ * och slutar med felkod 1, om inte `--allow-truncated` är given.
  */
 import { createHash } from 'node:crypto';
 import { execSync } from 'node:child_process';
@@ -49,6 +52,8 @@ async function main(): Promise<void> {
   const budget = Number(flag('budget', '20000'));
   const only = flag('only', '').split('|').filter(Boolean);
   const by = flag('by', 'teacher') as 'teacher' | 'post' | 'class';
+  const allowTruncated = process.argv.includes('--allow-truncated');
+  const truncatedRows: string[] = [];
   const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
   await owner.connect();
   process.env['NODE_ENV'] ??= 'test';
@@ -117,8 +122,13 @@ async function main(): Promise<void> {
               load: uptime(),
             }),
           );
+          if (proposal.truncated) truncatedRows.push(`salt ${salt}, share ${share}, ${variant.name}`);
         }
       }
+    }
+    if (truncatedRows.length > 0 && !allowTruncated) {
+      console.error(`${truncatedRows.length} row(s) were cut by the planner's time (--budget ${budget} ms) and measure the clock, not the variant: ${truncatedRows.join('; ')}. Run again with a larger --budget, or with --allow-truncated.`);
+      process.exitCode = 1;
     }
   } finally {
     (plan as { planFill: unknown }).planFill = realPlan;
