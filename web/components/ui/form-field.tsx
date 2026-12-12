@@ -40,17 +40,18 @@ export interface FormFieldProps {
   hintClassName?: string;
 }
 
-const FormProblemsContext = React.createContext<unknown>(undefined);
+const FormProblemsContext = React.createContext<{ failure: unknown; corrected?: ReadonlySet<string> }>({ failure: undefined });
 
 /**
  * The box a form's fields are laid in (a div, with the `className` the form gave it), and the failed save they read: each FormField
  * with a `field` that the gateway's validation names draws the sentence beside its control (lib/api-error-text.ts fieldProblem). The
  * form still says the failure in its toast, which lists every sentence, among them those that name no field; the field is where the
- * reader looks for what to change. Pass the error of the last save, and `null` once the form is opened again or sent again.
+ * reader looks for what to change. Pass the error of the last save, and `null` once the form is opened again or sent again. `corrected` names the fields the reader has
+ * changed since: a sentence at one of them is no longer true of what is in it, and is not drawn (the others stand until the form is sent again).
  */
-export function FormProblems({ error, className, children }: { error: unknown; className?: string; children: React.ReactNode }) {
+export function FormProblems({ error, corrected, className, children }: { error: unknown; corrected?: ReadonlySet<string>; className?: string; children: React.ReactNode }) {
   return (
-    <FormProblemsContext.Provider value={error}>
+    <FormProblemsContext.Provider value={{ failure: error, corrected }}>
       <div className={className}>{children}</div>
     </FormProblemsContext.Provider>
   );
@@ -80,8 +81,8 @@ export function FormField({
   hintClassName,
 }: FormFieldProps) {
   const t = useTranslations("common");
-  const failure = React.useContext(FormProblemsContext);
-  const error = given ?? (field ? fieldProblem(failure, field, t as unknown as ProblemLookup) : undefined);
+  const { failure, corrected } = React.useContext(FormProblemsContext);
+  const error = given ?? (field && !corrected?.has(field) ? fieldProblem(failure, field, t as unknown as ProblemLookup) : undefined);
   const hintId = hint ? formFieldHintId(id) : undefined;
   const errorId = error ? formFieldErrorId(id) : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;

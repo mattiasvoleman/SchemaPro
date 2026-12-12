@@ -183,16 +183,22 @@ export default function RoomsPage() {
   const [form, setForm] = useState<RoomForm>(EMPTY_FORM);
   // What the last save was refused for: the fields it names draw their own sentence (FormProblems), beside the toast.
   const [saveFailure, setSaveFailure] = useState<unknown>(null);
-  /** A change of the form takes back what the last save was refused for: a sentence left at a field the reader has corrected is no longer true (g427 L-2). */
+  /** A change of a field takes back the sentence at that field, and no other: one left at a field the reader has corrected is no longer true, and the others still are (g427 L-2). */
+  const [corrected, setCorrected] = useState<ReadonlySet<string>>(new Set());
+  /** What a save was refused for (or null): the fields the reader has changed since are then none. */
+  const failWith = (failure: unknown) => {
+    setSaveFailure(failure);
+    setCorrected(new Set());
+  };
   const edit = (patch: Partial<RoomForm>) => {
     setForm((current) => ({ ...current, ...patch }));
-    setSaveFailure(null);
+    setCorrected((now) => new Set([...now, ...Object.keys(patch)]));
   };
 
   const openCreate = () => {
     setEditing(null);
     setForm(EMPTY_FORM);
-    setSaveFailure(null);
+    failWith(null);
     setDialogOpen(true);
   };
 
@@ -215,7 +221,7 @@ export default function RoomsPage() {
       siteId: room.siteId ?? NO_SITE,
       canBeShared: room.canBeShared ?? false,
     });
-    setSaveFailure(null);
+    failWith(null);
     setDialogOpen(true);
   };
 
@@ -244,7 +250,7 @@ export default function RoomsPage() {
       // from before the rule without a key it refuses.
       ...(form.canBeShared !== (editing?.canBeShared ?? false) ? { canBeShared: form.canBeShared } : {}),
     };
-    setSaveFailure(null);
+    failWith(null);
     try {
       if (editing) {
         await mutations.update.mutateAsync({ id: editing.id, ...body });
@@ -255,7 +261,7 @@ export default function RoomsPage() {
       }
       setDialogOpen(false);
     } catch (error) {
-      setSaveFailure(error);
+      failWith(error);
       toast.error(apiErrorText(error, tCommon));
     }
   };
@@ -412,7 +418,7 @@ export default function RoomsPage() {
             <DialogTitle>{editing ? t("editRoom") : t("addRoom")}</DialogTitle>
             <DialogDescription>{t("dialogHint")}</DialogDescription>
           </DialogHeader>
-          <FormProblems error={saveFailure} className="space-y-4">
+          <FormProblems error={saveFailure} corrected={corrected} className="space-y-4">
             <FormField id="room-name" label={tCommon("name")} field="name">
               <Input
                 value={form.name}
