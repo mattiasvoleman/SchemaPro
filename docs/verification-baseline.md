@@ -33,7 +33,7 @@ them could be evaluated at all — and two are not measured.
 | API coverage | ✗ branches 87.46% vs 95%; lines 97.86%, statements 96.85% and functions 95.6% are over (floors: lines 95, statements 95, functions 90, branches 83, all below where it stands; 2026-11-25; from jest 30, 2026-12-07, istanbul-lib-source-maps 5 keeps the implicit else of an `if` without an `else`, which version 4 dropped, so the same suite counts 49,597 branches instead of 42,256 and reads 88.85% against 87.82%, with lines, statements and functions equal: set a branches figure only beside the jest version it was measured with) |
 | Mobile coverage | ✗ 90.89% statements vs 95% (lines 91.94%, functions 90.01%, branches 90.19%; floors still statements 65, lines 66, functions 66, branches 70; the runner stood up 2026-08-22 at 12.83%) |
 | Solver coverage | ✓ 96.89% vs 95% (statements and branches together; floor 84, the repository variable `ENGINE_COVERAGE_MIN`; the workflow's own fallback is 81; was 89.50% on 2026-08-05) |
-| Mutation score | ✗ 71.31% of the API vs 85% (2026-11-02: 48,433 of 67,921 valid mutants detected, 5,610 of them uncovered ones that count as survived, in 279 files); gated one slice a night against the slice's own floor (59–88%), so that it fails when a slice gets worse |
+| Mutation score | ✗ 71.31% of the API vs 85% (2026-11-02: 48,433 of 67,921 valid mutants detected, 5,610 of them uncovered ones that count as survived, in 279 files); gated one slice a night (24 slices since 2026-11-30) against the slice's own floor (63–80%), so that it fails when a slice gets worse; 74.37% of 127,034 valid mutants on 2026-11-29 and 30, see 'The mutation gate' below |
 | Bundle size | ✓ pass (tiered; 93/93 routes, shared runtime 128.7/132KB; tightest margin 2,610 B on the public viewer's three routes and 3,388 B on the shared runtime; 2026-11-25) |
 | Solver, 2,000 students | ✗ 1,300 validated (~9.5 min); 2,000 now measured honestly: TIMEOUT at 570s (that bench school gives every class lessons of its own; the weeks that stop the engine are of another form, measured in `docs/solve-corpus-measurement.md` and DEPLOYMENT §35) |
 | Web dependency audit | ✓ pass (0/0/0) |
@@ -48,11 +48,11 @@ them could be evaluated at all — and two are not measured.
 
 | Gate | Harness | Wired into CI |
 | :--- | :--- | :--- |
-| Unit + integration coverage | `jest.config.js` (unit + e2e projects, combined coverage) | `ci.yml` → api |
-| RLS / tenancy policies | `scripts/test/run-rls-tests.sh` | `ci.yml` → rls |
+| Unit + integration coverage | `jest.config.js` and `jest.base.js` (unit + e2e projects, combined coverage; the projects and the floors are in `jest.base.js`) | `ci.yml` → api |
+| RLS / tenancy policies | `scripts/test/run-rls-tests.sh` | `ci.yml` → rls and rls-probes (two jobs, each with a database of its own, since 2026-12-05) |
 | Mutation score | `stryker.conf.json` | `quality-gates.yml` → mutation (nightly) |
 | Visual regression | `web/e2e/visual.spec.ts` | `ci.yml` → web |
-| Accessibility | `web/e2e/a11y.spec.ts` (axe-core) + `web/lighthouserc.json` | `ci.yml` → web, `quality-gates.yml` → lighthouse |
+| Accessibility | the `a11y` project of `web/playwright.config.ts` (axe-core and the accessibility trees: `a11y.spec.ts`, `a11y-app.spec.ts`, `aria.spec.ts` and six `*.a11y.spec.ts` files in `web/e2e`) + `web/lighthouserc.json` | `ci.yml` → web, `quality-gates.yml` → lighthouse |
 | Bundle size | `scripts/bench/bundle-size.mjs` (fails over a budget; warns, never fails, under 2 KB left: `bundle-margin.mjs`, tested by `bundle-margin.test.mjs`) | `ci.yml` → web |
 | Frontend performance | `web/lighthouserc.json` | `quality-gates.yml` → lighthouse (nightly) |
 | API latency | `scripts/bench/api-latency.mjs` (measures), `scripts/bench/latency-gate.mjs` (verdict) | `quality-gates.yml` → api-latency (nightly); the verdict's tests in `ci.yml` → api |
@@ -61,6 +61,10 @@ them could be evaluated at all — and two are not measured.
 | Schedule correctness | `optimization-engine/benchmarks/validate_schedule.py` — re-derives every rule from the request and checks the response, sharing no code with the model builders | `quality-gates.yml` → solver-benchmark (nightly, 400 students) |
 | Dependency audit | `npm audit` / `pip-audit` | `ci.yml` → security |
 | SAST | Semgrep (`p/owasp-top-ten`, `p/nestjs`, `p/react`, …) | `ci.yml` → security |
+| Solver unit tests and coverage | `optimization-engine/pyproject.toml` (`fail_under`) and the repository variable `ENGINE_COVERAGE_MIN` | `ci.yml` → solver |
+| Mobile unit tests and coverage | `mobile/jest.config.js` (`coverageThreshold`) | `ci.yml` → mobile |
+| Web unit tests and coverage | `web/vitest.config.ts` (`thresholds`) | `ci.yml` → web |
+| Solver corpus | `optimization-engine/benchmarks/school_corpus.py` and `corpus_measure.py` (this tree's deterministic work against a floor, main as it was a week ago), `scripts/bench/solve-corpus-gate.mjs` (the verdict; DEPLOYMENT §35) | `quality-gates.yml` → solver-corpus (nightly); the verdict's tests in `ci.yml` → api |
 | API image | `Dockerfile` built as Railway builds it (`npm ci` with the npm the Dockerfile pins, `prisma generate`, `nest build`, the production prune) and read for what the runtime stage holds: no development package, every package the compiled gateway requires present, not root; `src/dockerfile-npm.spec.ts` holds the npm pin | `ci.yml` → api-image (every pull request) |
 
 ---
@@ -74,7 +78,7 @@ them could be evaluated at all — and two are not measured.
 | API branch coverage | ≥ 95% | 87.46% (31,743/36,293) | ✗ | same |
 | API function coverage | ≥ 95% | 95.6% (12,056/12,610) | ✓ | same |
 | Solver coverage (statements and branches) | ≥ 95% | **96.89%** (12,758 statements, 298 missed; 5,288 branches, 244 partly taken) | ✓ | `npm run test:engine:cov` |
-| Mutation score, the API | ≥ 85% | **71.31%** (48,433 / 67,921; slices 60.31–89.26%) | ✗ | `npm run test:mutation`, one slice a night |
+| Mutation score, the API | ≥ 85% | **71.31%** (48,433 / 67,921 on 2026-11-02, slices 60.31–89.26%; 94,475 / 127,034 = 74.37% on 2026-11-29 and 30, slices 64.02–81.6%) | ✗ | `npm run test:mutation`, one slice a night |
 | Mobile unit coverage | ≥ 95% | **90.89%** statements, 91.94% lines, 90.01% functions, 90.19% branches | ✗ | `npm run test:mobile:cov` |
 | Web unit coverage | ≥ 95% | **96.4%** lines (21,117/21,905), 95.52% statements, 93.96% functions, 90.77% branches | ✗ (functions, branches) | `npm run test:unit:cov` in `web/` |
 
@@ -100,14 +104,14 @@ exercised as a graph instead of being excluded from collection. That moved
 lines 91.77% → 95.16% and functions 83.86% → 90.99% without a single test
 written against wiring itself.
 
-What the harness buys is not the number. Six specs (`import`, `planning`,
-`scheduling`, `portal`, `resources`, `attendance`) now drive routes over HTTP
+What the harness buys is not the number. The first six e2e specs (`import`, `planning`,
+`scheduling`, `portal`, `resources`, `attendance`) were followed by 73 in all (`test/*.e2e-spec.ts`); they drive routes over HTTP
 through the real routing table, ValidationPipe, RBAC guard and RFC-7807 filter,
 which is where the failures a unit spec cannot see live: a route that does not
 resolve at all, a DTO that rejects the payload the browser actually sends, a
 missing `@Roles`. `route-guards.e2e-spec.ts` asserts over the whole routing
 table at once — every route is either `@Roles`-gated or explicitly `@Public`,
-and the public surface is exactly the health probes and SS12000 — so a
+and the public surface is exactly the health probes, the public viewer, the calendar feeds, the sign-in lookup and SS12000 — so a
 controller added later is covered the moment it is registered.
 
 Branches remain below target; they are dominated by defensive null-handling in
@@ -463,8 +467,8 @@ Full per-route table: `npm run bench:bundle`. Largest chunks:
 `node -e` gzip sweep over `web/.next/static/chunks` (see git history of this doc).
 
 INP is a **field** metric: it requires real user interactions and cannot be
-produced by a lab run. `lighthouserc.json` asserts Total Blocking Time at the
-same 100ms threshold as the closest lab proxy. Actually gating the real INP ≤
+produced by a lab run. `lighthouserc.json` asserts Total Blocking Time as the
+closest lab proxy, as an error at 200ms, with max-potential-fid as a 100ms warning. Actually gating the real INP ≤
 100ms target needs RUM — `web-vitals` reporting to an analytics endpoint. That
 does not exist yet, so this row cannot be honestly closed by CI alone.
 
@@ -2156,14 +2160,14 @@ claimed: phases 1a and 1b at once with half the workers each.
 | Metric | Target | Measured | Status |
 | :--- | :--- | :--- | :--- |
 | RLS / tenancy policies | no cross-tenant leak | **all assertions pass** | ✓ |
-| API dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; GitHub withdrew the braces and sprintf-js advisories, and minimatch 3.1.5 is outside the range of GHSA-g3hv-75wg-m249; measured 2026-11-04) | ✓ |
-| Mobile dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; zod 4.6.7 is locked by an override under @expo/cli, whose declared ^3.25.76 is outside the advisory's fix, and the override can go with Expo SDK 58; measured 2026-11-05) | ✓ |
+| API dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; GitHub withdrew the braces and sprintf-js advisories, and minimatch 3.1.5 is outside the range of GHSA-g3hv-75wg-m249; measured 2026-11-04; the Scorecard row has the overrides as of 2026-12-07) | ✓ |
+| Mobile dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; zod 4.6.7 is locked by an override under @expo/cli, whose declared ^3.25.76 is outside the advisory's fix, and the override can go with Expo SDK 58; measured 2026-11-05; the Scorecard row has the rest as of 2026-12-07) | ✓ |
 | Web dependency audit | 0 critical/high/moderate | **0 / 0 / 0** | ✓ |
-| Solver dependency audit (`pip-audit`) | 0 critical/high/moderate | not measured | — |
-| Semgrep SAST | 0 findings | not measured | — |
-| WCAG 2.1 AA (axe-core) | 0 violations | **0 violations, 10/10 pass** | ✓ |
+| Solver dependency audit (`pip-audit`) | 0 critical/high/moderate | **0 failing** (`pip-audit --strict` on `optimization-engine/requirements.txt`, `ci.yml` → security, on every pull request; the first pass is described below) | ✓ |
+| Semgrep SAST | 0 findings | **0 findings** (`semgrep scan --error` with seven rule sets, `ci.yml` → security, on every pull request) | ✓ |
+| WCAG 2.1 AA (axe-core) | 0 violations | **0 violations**, 290 tests pass in CI's `a11y` project (2026-11-25; the Scorecard row says what they cover) | ✓ |
 | Lighthouse accessibility | 100 | not measured | — |
-| Visual diff | ≤ 0.1% variance | darwin baselines only | — |
+| Visual diff | ≤ 0.1% variance | **14 tests pass** in `visual` and `visual-mobile` on the `-linux-x64` baselines in CI (2026-11-25); the `-darwin-arm64` set is for local runs | ✓ |
 
 ### One real AA violation found and fixed
 
@@ -2248,7 +2252,7 @@ The cause was a version skew, not a Next.js regression: `validationLevel`
 appears in `next/dist/server/config-schema.js` only in 16.3.0, so it became a
 recognised `next.config` option in that release, and next-intl 4.13.1's plugin
 wrapper did not supply it. **next-intl 4.13.3+ does.** The pin is gone; `web`
-now runs `next ^16.3.0` with `next-intl ^4.13.5`, the build succeeds, and both
+ran `next ^16.3.0` with `next-intl ^4.13.5` (today `web/package.json` asks for `next ^16.4.5` and `next-intl ^4.13.3`, and the lock has 4.13.5), the build succeeded, and both
 `next` and `sharp` are clear.
 
 Worth keeping in mind for the next upgrade: nothing short of a full `npm run
@@ -2263,9 +2267,9 @@ on demand — see the `test:mutation`, `bench:latency` and `lighthouse` scripts 
 so `npm audit` can stay at zero tolerance instead of needing an exception list.
 
 
-The browser suites are written and enumerate cleanly (31 tests: 6 smoke, 9
-a11y, 16 visual across desktop and mobile viewports) but have never executed,
-because they need a production build.
+The browser suites were written and enumerated cleanly when this section was first written (31 tests: 6 smoke, 9
+a11y, 16 visual across desktop and mobile viewports) but had never executed,
+because they need a production build; they run in CI now (the Scorecard: 290 tests in the `a11y` project, 14 visual tests and 5 `document-size` checks).
 
 Both axe-core and Lighthouse cover only *automatable* checks. Neither can
 establish AA conformance on its own — keyboard traps, focus order and meaningful
@@ -2282,10 +2286,11 @@ violations", and that is all CI should be read as claiming.
    `TurbopackInternalError … Operation timed out (os error 60)` — a local
    filesystem timeout, not a source error. Budget accordingly or measure on CI.
 
-3. **Visual baselines are not committed.** They must be generated on the same
-   platform CI runs (Linux/Chromium) or every diff fails on font rendering
-   alone. Generate them in a Linux container:
-   `npm run test:visual:update`, then review the images in the PR.
+3. **Visual baselines must come from the platform CI runs** (Linux/Chromium)
+   or every diff fails on font rendering alone. They are committed now, 14
+   `-linux-x64` and 14 `-darwin-arm64`: run the Regenerate visual baselines job
+   in `quality-gates.yml` for the linux set (`npm run test:visual:update` makes
+   the local one), then review the images in the PR.
 
 4. **API latency needs a seeded database.** `api-latency.mjs` calls a run
    invalid when more than 1% of any row's attempts fail (non-2xx answers,
@@ -2294,10 +2299,11 @@ violations", and that is all CI should be read as claiming.
    seeds, and mints a token with `scripts/bench/mint-token.mjs`; the seed script
    must create an active `SCHOOL_ADMIN` for that step to find a subject.
 
-5. **The 95% coverage gates fail today.** `jest.config.js` defaults to the spec
-   target, so CI is red until the suites are built out. Set the `COVERAGE_MIN`
-   (API) and `ENGINE_COVERAGE_MIN` (solver) repository variables to ratchet
-   deliberately — the default never silently weakens.
+5. **The 95% coverage target is not met, and the gates are ratchets.**
+   `jest.base.js` (which `jest.config.js` reads) defaults to floors under where
+   the suite stands, so CI is green and the gap is in the Scorecard. Set the
+   `COVERAGE_MIN` (API) and `ENGINE_COVERAGE_MIN` (solver) repository variables
+   to ratchet deliberately — the default never silently weakens.
 
 ## Fixed while building this
 
@@ -2382,8 +2388,8 @@ known-bad input rather than assumed working:
   too strict and too permissive — then restored.
 - **Solver benchmark**: exits non-zero on the §2 target shape.
 
-Baselines are committed per **platform and CPU architecture** — 32 files, 16
-`-darwin-arm64` and 16 `-linux-x64`. CI is configured with
+Baselines are committed per **platform and CPU architecture** — 28 files, 14
+`-darwin-arm64` and 14 `-linux-x64`. CI is configured with
 `updateSnapshots: "none"`, so it fails rather than silently writing its own;
 that is what makes a missing baseline a failure instead of a free pass.
 
