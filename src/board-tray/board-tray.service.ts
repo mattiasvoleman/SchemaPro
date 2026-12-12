@@ -460,7 +460,7 @@ export function halvesOnTheTray(
   views.forEach((first, at) => {
     const shape = shapes[at]!;
     if (first.cannotPlace === 'BLOCK' || (groupId !== undefined && first.studentGroupId !== groupId)) return;
-    // The chain is judged as Generera will read it once the half is laid: it keeps what is hand-made, locked or opened to a class, and deletes the free lessons it wrote before it counts. A half that
+    // The chain is judged as Generera will read it once the half is laid: it keeps what is hand-made, locked or opened to a class, counts only that, and writes over the free lessons it wrote (it does not count them). A half that
     // completes its weeks only beside a free lesson of Generera's is no brick: laid back (locked), the tray would call the post answered and the next Generera would ask the engine for a whole lesson
     // again, beside the half. Such a half stays on the parking of the page and the brick is a new lesson, as before.
     let standing: readonly KeptForCount[] = covering.filter(keptByGenerera);
