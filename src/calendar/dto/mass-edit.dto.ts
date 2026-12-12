@@ -20,7 +20,7 @@ import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
 import { LeftLessonDto } from './block-card.dto';
 import { ExpectedLessonDto } from './update-master-lesson.dto';
 
-const TIME = /^\d{2}:\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
  * HOW MANY LESSONS A REQUEST TAKES depends on what it changes, since what a lesson costs does (E5a, after g551 and g563). The request holds the year's lock for 15 s at most (MASS_EDIT_MAX_HOLD_MS,
@@ -132,11 +132,11 @@ export class MassEditPatchDto {
   dayOfWeek?: number;
 
   @IsOptional()
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime?: string;
 
   @IsOptional()
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime?: string;
 
   /** `null` takes the room away. */

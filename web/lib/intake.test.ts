@@ -147,9 +147,9 @@ describe("the stub's answers to GET /intake", async () => {
         expect(area.gaps.map((entry) => entry.code), area.area).toEqual(defined.map((entry) => entry.code));
         for (const entry of area.gaps) {
           const definition = defined.find((one) => one.code === entry.code)!;
-          // UNSTAFFED_POSTS is SOFT, and HARD for a school that has chosen Generering utan lärare: Vägra (src/intake/intake.ts `assess`).
-          const allowed = entry.code === "UNSTAFFED_POSTS" ? [definition.level, "HARD"] : [definition.level];
-          expect(allowed, `${area.area} ${entry.code} is ${entry.level} in the stub and ${definition.level} in the gateway`).toContain(entry.level);
+          // The stub says the level the gateway defines. UNSTAFFED_POSTS is HARD at the gateway for a school that has chosen Generering utan lärare: Vägra (src/intake/intake.ts `assess`),
+          // and the stub has no such school: it is SOFT, as defined (g444 L-3: an allowance for HARD here would let a wrong level pass).
+          expect(entry.level, `${area.area} ${entry.code} is ${entry.level} in the stub and ${definition.level} in the gateway`).toBe(definition.level);
         }
       }
     });

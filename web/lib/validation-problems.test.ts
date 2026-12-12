@@ -38,6 +38,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, string]> = [
   ["startDate must be YYYY-MM-DD.", "startDate", "Fältet ”startDate” måste vara ett datum, ÅÅÅÅ-MM-DD.", "The field “startDate” must be a date, YYYY-MM-DD."],
   ["date must be a real date in YYYY-MM-DD form.", "date", "Fältet ”date” måste vara ett datum, ÅÅÅÅ-MM-DD.", "The field “date” must be a date, YYYY-MM-DD."],
   ["startTime must be HH:MM.", "startTime", "Fältet ”startTime” måste vara ett klockslag, TT:MM.", "The field “startTime” must be a time, HH:MM."],
+  ["endTime must be HH:MM, 00:00–23:59.", "endTime", "Fältet ”endTime” måste vara ett klockslag, TT:MM.", "The field “endTime” must be a time, HH:MM."],
   ["toId should not be null or undefined", "toId", "Fältet ”toId” saknas.", "The field “toId” is missing."],
   ["items.0.name should not be empty", "items.0.name", "Fältet ”items.0.name” får inte vara tomt.", "The field “items.0.name” must not be empty."],
 ];
@@ -109,10 +110,13 @@ describe("readValidation, where a sentence only looks like one for a property", 
     expect(readValidation("minutesPerWeek: minst 1 minut per vecka.").field).toBe("minutesPerWeek");
   });
 
-  it("takes `each value in` only at the start, as class-validator writes it, and not behind a path Nest put before it", () => {
-    // A nested list's sentence reaches the web as `items.0.each value in ids must be a UUID` (Nest prefixes the parent path to the message):
-    // it is not read as one about every value, and is shown as it came.
-    expect(readValidation("items.0.each value in ids must be a UUID")).toMatchObject({ each: false, field: null, phrase: null });
+  it("reads `each value in` behind the parent path Nest puts before a nested list's sentence, and says the whole path (g427 L-7)", () => {
+    // A nested list's sentence reaches the web as `items.0.each value in ids must be a UUID` (Nest prefixes the parent path to the message).
+    const problem = readValidation("items.0.each value in ids must be a UUID");
+    expect(problem).toMatchObject({ each: true, field: "items.0.ids" });
+    expect(validationSentence(problem, swedish)).toBe("Varje värde i fältet ”items.0.ids” måste vara ett giltigt id.");
     expect(readValidation("each value in ids must be a UUID")).toMatchObject({ each: true, field: "ids" });
+    // A sentence of a shape the catalogue does not know is still shown as it came.
+    expect(readValidation("items.0.each value in ids must be something new")).toMatchObject({ each: false, field: null, phrase: null });
   });
 });

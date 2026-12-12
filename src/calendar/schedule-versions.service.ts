@@ -226,6 +226,8 @@ export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
   calendar?: RestoredCalendar;
+  /** How many halves of a lesson the restore put together (restore-halves.ts) so that it could write the version's lessons: absent when it joined none (g566b L-4). */
+  joinedHalves?: number;
 }
 
 export interface ScheduleVersionSummary {
@@ -406,6 +408,7 @@ export class ScheduleVersionsService {
     // anonymous 400, and a missing key as a TypeError and a 500.
     const rows = lessons.map((lesson) => ({
       ...lesson,
+      ...checkedFields(lesson),
       startTime: parseHHMM(lesson.startTime),
       endTime: parseHHMM(lesson.endTime),
     }));
@@ -416,10 +419,11 @@ export class ScheduleVersionsService {
     // its id (replaceKeepingIds, E9 g534): the calendar is left to the publication that settles it.
     let calendar: RestoredCalendar | undefined;
     let masters: DraftReplaced | undefined;
+    let joinedHalves = 0;
     if (mode === 'DIRECT') {
-      calendar = await this.replaceCarryingCalendar(tx, version, rows, accepted);
+      ({ joinedHalves, ...calendar } = await this.replaceCarryingCalendar(tx, version, rows, accepted));
     } else {
-      masters = await this.replaceKeepingIds(tx, version, rows);
+      ({ joinedHalves, ...masters } = await this.replaceKeepingIds(tx, version, rows));
     }
 
     await tx.scheduleChangeLog.create({
@@ -434,17 +438,27 @@ export class ScheduleVersionsService {
           restoredLessons: lessons.length,
           safetyVersionId: safety.id,
           ...(calendar ? { calendar } : {}),
+          ...(joinedHalves > 0 ? { joinedHalves } : {}),
         },
       },
     });
 
-    this.logger.log(
+    this.saidWhenCommitted(
+      tx,
       `Schedule version restored [version=${version.id}, lessons=${lessons.length}${
         calendar ? `, calendarKept=${calendar.kept}, calendarMoved=${calendar.moved}, calendarRemoved=${calendar.removed}, told=${calendar.told}` : ''
-      }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}]`,
+      }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}${joinedHalves > 0 ? `, joinedHalves=${joinedHalves}` : ''}]`,
     );
 
-    return { restoredLessons: lessons.length, safetyVersionId: safety.id, ...(calendar ? { calendar } : {}) };
+    return { restoredLessons: lessons.length, safetyVersionId: safety.id, ...(calendar ? { calendar } : {}), ...(joinedHalves > 0 ? { joinedHalves } : {}) };
+  }
+
+  /**
+   * A line that says a version was saved or restored, said when the transaction has COMMITTED and not before (g525): a restore can be refused at the commit (the database's own rule against a
+   * double booking, ML409), and the log must not say that a restore happened that did not. A caller outside a transaction has no commit to wait for, and it is said at once.
+   */
+  private saidWhenCommitted(tx: PrismaClient, line: string): void {
+    if (!this.prisma.onCommit(tx, async () => this.logger.log(line))) this.logger.log(line);
   }
 
   /**
@@ -460,7 +474,7 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string },
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
-  ): Promise<RestoredCalendar> {
+  ): Promise<RestoredCalendar & { joinedHalves: number }> {
     // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
@@ -554,7 +568,7 @@ export class ScheduleVersionsService {
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
 
-    return { kept, ...counts, told };
+    return { kept, ...counts, told, joinedHalves: equal.joined + band.joined };
   }
 
   /**
@@ -582,7 +596,7 @@ export class ScheduleVersionsService {
     tx: PrismaClient,
     version: { id: string; schoolId: string; academicYearId: string },
     rows: ReadonlyArray<RestoreRow>,
-  ): Promise<DraftReplaced> {
+  ): Promise<DraftReplaced & { joinedHalves: number }> {
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
     const restored = rows.map(templateOfRow);
@@ -603,7 +617,7 @@ export class ScheduleVersionsService {
     // Their published rows are recorded by the trigger as before, and nothing below depends on them being there (g543, L-2).
     await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
     const written = await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
-    return { ...written, removed: pairing.replaced.length };
+    return { ...written, removed: pairing.replaced.length, joinedHalves: joined.joined };
   }
 
   /**
@@ -908,9 +922,7 @@ export class ScheduleVersionsService {
       },
     });
 
-    this.logger.log(
-      `Schedule version saved [version=${created.id}, lessons=${created.lessonCount}]`,
-    );
+    this.saidWhenCommitted(tx, `Schedule version saved [version=${created.id}, lessons=${created.lessonCount}]`);
 
     return { ...created, createdAt: created.createdAt.toISOString() };
   }
@@ -1086,6 +1098,26 @@ function parseHHMM(value: string): Date {
   d.setUTCHours(Number(match[1]), Number(match[2]), 0, 0);
   return d;
 }
+
+/**
+ * The fields of a snapshot row the times do not cover, checked before the wipe for the same reason (g630 L-3): the weekday, the weeks and the lock go into the mass statement as
+ * `int[]`, `text[]::"LessonRecurrence"` and `boolean[]`, so a damaged value was a 500 from Postgres (22P02, or a CHECK) after the statement had begun, and a lock that was text
+ * ("yes") was cast to true without a word. `snapshot()` writes a weekday of 1 to 7, one of the three recurrences (or none, in a snapshot from before the field) and a boolean.
+ */
+function checkedFields(lesson: VersionLesson): Record<string, never> {
+  if (!Number.isInteger(lesson.dayOfWeek) || lesson.dayOfWeek < 1 || lesson.dayOfWeek > 7) {
+    throw new BadRequestException(`Version snapshot contains an invalid weekday: "${String(lesson.dayOfWeek)}".`);
+  }
+  if (lesson.recurrence !== undefined && !SNAPSHOT_RECURRENCES.includes(lesson.recurrence)) {
+    throw new BadRequestException(`Version snapshot contains an invalid recurrence: "${String(lesson.recurrence)}".`);
+  }
+  if (typeof lesson.isLocked !== 'boolean') {
+    throw new BadRequestException(`Version snapshot contains an invalid lock: "${String(lesson.isLocked)}".`);
+  }
+  return {};
+}
+
+const SNAPSHOT_RECURRENCES: readonly string[] = ['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'];
 
 function toDateStringOrNull(value: Date | null): string | null {
   return value ? value.toISOString().slice(0, 10) : null;

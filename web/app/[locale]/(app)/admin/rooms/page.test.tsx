@@ -351,4 +351,25 @@ describe("a save the gateway's validation refuses", () => {
     expect(screen.queryByText("ValidationEmpty().")).not.toBeInTheDocument();
     expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
   });
+
+  it("takes back the sentence at the field the reader changed, and no other: one corrected field is not left marked until the next save, and one not touched stays (g427 L-2)", async () => {
+    refuse("name should not be empty", "capacity must not be greater than 10000");
+    const user = userEvent.setup();
+    render(<RoomsPage />);
+    await user.click(screen.getAllByRole("button", { name: "addRoom" })[0]!);
+    await user.type(screen.getByLabelText("name"), "Sal 10");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByText("ValidationEmpty().")).toBeInTheDocument();
+    expect(await screen.findByText("ValidationMax(10000).")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("name"), "x");
+    expect(screen.queryByText("ValidationEmpty().")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
+    // The capacity was not touched: the gateway still refuses it, and it is still said.
+    expect(screen.getByText("ValidationMax(10000).")).toBeInTheDocument();
+    expect(screen.getByLabelText("capacity")).toHaveAttribute("aria-invalid", "true");
+    // Changing it takes its own sentence back.
+    await user.type(screen.getByLabelText("capacity"), "0");
+    expect(screen.queryByText("ValidationMax(10000).")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("capacity")).not.toHaveAttribute("aria-invalid");
+  });
 });

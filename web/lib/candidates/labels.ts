@@ -1,3 +1,4 @@
+import { engineMessage } from "@/lib/engine-message";
 import type { CandidateRun, CandidateRunStatus, CandidateSolverStatus, CandidateView } from "./types";
 
 /*
@@ -140,12 +141,11 @@ export function runErrorText(
 ): string {
   const code = run.errorCode;
   if (code && RUN_ERROR_KEYS[code]) return t(RUN_ERROR_KEYS[code]);
-  if (code && tEngine.has(code)) {
-    try {
-      return tEngine(code, run.errorParams ?? {});
-    } catch {
-      // A param the sentence names and the gateway did not send: fall through.
-    }
+  if (code) {
+    // Through the same function as every other engine sentence (defaults of a sentence's branches, the numeric twin of a figure the gateway writes with a comma): an empty
+    // English comes back for a code the catalogue lacks or a sentence that cannot be said, and the ladder goes on (g438 L-2).
+    const said = engineMessage(tEngine, { code, message: "", params: run.errorParams });
+    if (said !== "") return said;
   }
   return run.error ?? t("runErrors.generic");
 }

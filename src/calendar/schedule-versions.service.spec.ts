@@ -178,6 +178,11 @@ describe('ScheduleVersionsService', () => {
   let prisma: PrismaMock;
   let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
 
+  /** The after-commit hooks run on a later turn, as production's do (test/utils/prisma-mock.ts). */
+  const afterCommit = async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     tx = createTxMock();
@@ -264,6 +269,33 @@ describe('ScheduleVersionsService', () => {
         service.create(YEAR_ID, 'Draft v1', testUser()),
       ).rejects.toThrow(new NotFoundException('Academic year not found.'));
       expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
+    });
+
+    it('says a version was saved when the transaction has committed, and says nothing of a save the commit refused (g525 Obs 2, g701)', async () => {
+      arrangeYear();
+      timetable([masterLessonRow()]);
+      const log = jest.spyOn(Logger.prototype, 'log');
+      // The hooks of the tests before this one are due on a later turn too: let them say what they have, and count from here.
+      await afterCommit();
+      log.mockClear();
+      const said = () => log.mock.calls.filter(([line]) => String(line).startsWith('Schedule version saved'));
+
+      const committed = prisma.withRls.getMockImplementation()!;
+      await service.create(YEAR_ID, 'Draft v1', testUser({ userId: USER_ID }));
+      expect(said()).toHaveLength(0);
+      await afterCommit();
+      expect(said()).toHaveLength(1);
+
+      log.mockClear();
+      prisma.withRls.mockImplementation(async (user: unknown, fn: (client: unknown) => Promise<unknown>) =>
+        committed(user, async (client: unknown) => {
+          await fn(client);
+          throw new Error('commit refused');
+        }),
+      );
+      await expect(service.create(YEAR_ID, 'Draft v2', testUser({ userId: USER_ID }))).rejects.toThrow('commit refused');
+      await afterCommit();
+      expect(said()).toHaveLength(0);
     });
 
     it('snapshots every master lesson with HH:MM times and flattened relations', async () => {
@@ -640,6 +672,21 @@ describe('ScheduleVersionsService', () => {
         expect(tx.masterLesson.create).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      ['a weekday of 0', { dayOfWeek: 0 }, 'weekday', '0'],
+      ['a weekday of 8', { dayOfWeek: 8 }, 'weekday', '8'],
+      ['a weekday that is text', { dayOfWeek: '3' as unknown as number }, 'weekday', '3'],
+      ['a recurrence the column does not know', { recurrence: 'WEEKLY' as never }, 'recurrence', 'WEEKLY'],
+      ['a lock that is text', { isLocked: 'yes' as unknown as boolean }, 'lock', 'yes'],
+      ['a lock that is missing', { isLocked: undefined as unknown as boolean }, 'lock', 'undefined'],
+    ])('rejects a snapshot with %s before deleting anything (g630 L-3)', async (_label, damage, what, shown) => {
+      arrangeRestore([minimalLesson(), { ...fullLesson(), ...damage }]);
+
+      await expect(service.restore(VERSION_ID, testUser())).rejects.toThrow(new BadRequestException(`Version snapshot contains an invalid ${what}: "${shown}".`));
+      expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      expect(tx.masterLesson.create).not.toHaveBeenCalled();
+    });
 
     it('makes the snapshot’s lessons that the year lacks, remapping every field, and does not wipe the year', async () => {
       arrangeRestore();
@@ -1784,6 +1831,51 @@ describe('ScheduleVersionsService', () => {
           }
         });
 
+        it.each(['DRAFT', 'DIRECT'] as const)('says how many halves it put together, in the answer and in the log, and says nothing of it when it joined none (g566b L-4), in %s', async (mode) => {
+          const shape = { moves: { moved: 0, removed: 0, reached: [] as string[] }, reachedBy: [] as never[] };
+          jest.spyOn(restoreHalves, 'joinHalvesTheVersionHolds').mockImplementation(async (_tx, current) => ({ current: [...current], joined: 2 }));
+          jest.spyOn(restoreHalves, 'joinBandedHalves').mockImplementation((async (_tx: unknown, current: unknown[]) => ({ current: [...current], joined: 1, ...shape })) as never);
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          // Direkt joins the halves that are equal (2) and the banded ones (1); Utkast joins the banded ones alone.
+          const joined = mode === 'DIRECT' ? 3 : 1;
+          expect(result.joinedHalves).toBe(joined);
+          expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'RESTORE', after: expect.objectContaining({ joinedHalves: joined }) }) });
+        });
+
+        it.each(['DRAFT', 'DIRECT'] as const)('says a version was restored when the transaction has committed, and says nothing of a restore the commit refused (g525 Obs 2), in %s', async (mode) => {
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode });
+          const log = jest.spyOn(Logger.prototype, 'log');
+          // The hooks of the tests before this one are due on a later turn too: let them say what they have, and count from here.
+          await afterCommit();
+          log.mockClear();
+          const said = () => log.mock.calls.filter(([line]) => String(line).startsWith('Schedule version restored'));
+
+          const committed = prisma.withRls.getMockImplementation()!;
+          await service.restore(VERSION_ID, testUser());
+          expect(said()).toHaveLength(0);
+          await afterCommit();
+          expect(said()).toHaveLength(1);
+
+          log.mockClear();
+          // The database refuses the restore when the transaction commits (the rule against a double booking): the callback has run, the commit throws.
+          prisma.withRls.mockImplementation(async (user: unknown, fn: (client: unknown) => Promise<unknown>) =>
+            committed(user, async (client: unknown) => {
+              await fn(client);
+              throw new Error('commit refused');
+            }),
+          );
+          await expect(service.restore(VERSION_ID, testUser())).rejects.toThrow('commit refused');
+          await afterCommit();
+          expect(said()).toHaveLength(0);
+        });
+
         it('writes nothing for a restore of what the draft has: no lesson is made, written over or deleted, the calendar is not read and nobody is asked', async () => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
           timetable([mondayRow(), fridayRow()]);
@@ -1946,6 +2038,7 @@ describe('ScheduleVersionsService', () => {
           const log = jest.spyOn(Logger.prototype, 'log');
 
           await service.restore(VERSION_ID, testUser());
+          await afterCommit();
 
           expect(log).toHaveBeenCalledWith(expect.stringContaining('mastersKept=2, mastersMoved=1, mastersMade=1, mastersRemoved=1'));
           expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({

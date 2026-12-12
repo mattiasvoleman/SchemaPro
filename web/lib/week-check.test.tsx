@@ -57,6 +57,22 @@ describe("classifyWeekCheckError", () => {
     });
   });
 
+  it("does not read the body parser's coded 400 as a refusal of the week: a request that is not JSON is a malformed request (g448 L-2)", () => {
+    expect(classifyWeekCheckError(new ApiError(400, "Request body is not valid.", "REQUEST_BODY_NOT_JSON"))).toEqual({
+      kind: "unavailable",
+      reason: "ERROR",
+      message: "Request body is not valid.",
+    });
+  });
+
+  it("keeps the body parser's 415, an encoding it will not read, an ordinary failure: the gateway sends that code with 415, which never reaches the refusal of the week", () => {
+    expect(classifyWeekCheckError(new ApiError(415, "The request body uses an unsupported content encoding.", "REQUEST_ENCODING_UNSUPPORTED"))).toEqual({
+      kind: "unavailable",
+      reason: "ERROR",
+      message: "The request body uses an unsupported content encoding.",
+    });
+  });
+
   it("reads the gateway's code for an older engine, and a 404 for an older API, as the function that is coming", () => {
     expect(classifyWeekCheckError(new ApiError(503, "m", ENGINE_LACKS_WEEK_CHECK)).kind).toBe("unavailable");
     expect(classifyWeekCheckError(new ApiError(503, "m", ENGINE_LACKS_WEEK_CHECK))).toMatchObject({ reason: "ENGINE_OLDER" });

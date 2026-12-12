@@ -115,7 +115,7 @@ async function moveBands(tx: PrismaClient, laters: ReadonlyArray<{ id: string; f
  * went are cut from the first (the table does the same: the statement that moves them, and for the first itself, a band to a half that went, the deletion lets go of it: SET NULL). A band to the lesson itself is
  * none (the table forbids it, and the list must not hold one: g659b F8).
  */
-function afterJoin(result: readonly YearTemplate[], first: YearTemplate, later: readonly string[], endDate: string | null): YearTemplate[] {
+export function afterJoin(result: readonly YearTemplate[], first: YearTemplate, later: readonly string[], endDate: string | null): YearTemplate[] {
   return result
     .filter((lesson) => !later.includes(lesson.id))
     .map((lesson) => {

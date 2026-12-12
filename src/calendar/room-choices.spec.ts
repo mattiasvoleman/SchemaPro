@@ -87,6 +87,34 @@ describe('the room chooser, against a brute force on the hourly school', () => {
     expect(byId.get('shut')).toMatchObject({ closedBy: 'AVAILABILITY', closedParams: { resource: 'ROOM' } });
   });
 
+  it('puts the busy rooms the lesson may have before the busy ones it may not, each kind by name in Swedish order, whatever order the school lists them in (g488 L-2)', () => {
+    const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 1)!;
+    // Listed in an order that is neither the names' nor the kinds'. Swedish puts Ö last and Å before Ä: a byte order would put Ö before a lowercase letter and Ä before Å.
+    const rooms = [
+      room('s-z', { name: 'Zeta', capacity: 28, roomTypeId: 'klass' }),
+      room('t-o', { name: 'Ö-sal', capacity: 2, roomTypeId: 'klass' }),
+      room('s-a', { name: 'Alfa', capacity: 28, roomTypeId: 'klass' }),
+      room('t-b', { name: 'Beta', capacity: 2, roomTypeId: 'klass' }),
+      room('s-ao', { name: 'Åke', capacity: 28, roomTypeId: 'klass' }),
+      room('s-ae', { name: 'Ärlig', capacity: 28, roomTypeId: 'klass' }),
+    ];
+    const here = { ...lesson, roomId: null, dayOfWeek: 3, startMinutes: 480, endMinutes: 540 };
+    const takers: SwapLesson[] = rooms.map((entry, index) => ({ ...lesson, id: `taker-${entry.id}`, studentGroupId: `c${index + 20}`, groupName: `C${index + 20}`, subjectName: 'Idrott', teacherId: `tx${index}`, roomId: entry.id, dayOfWeek: 1, startMinutes: 540, endMinutes: 600 }));
+    const world = worldOf({ lessons: [here, ...takers] }, rooms, { ...NEEDS, studentGroupSize: 3, requiredRoomTypeId: 'klass' });
+
+    const choices = roomChoicesOf(world, subjectOf(world, here), 1, 540);
+
+    expect(choices.every((choice) => choice.state === 'BUSY')).toBe(true);
+    expect(choices.map((choice) => [choice.name, choice.allowed])).toEqual([
+      ['Alfa', true],
+      ['Zeta', true],
+      ['Åke', true],
+      ['Ärlig', true],
+      ['Beta', false],
+      ['Ö-sal', false],
+    ]);
+  });
+
   it('does not rank, and says it of a room, that the school\'s LOCK rules leave the lesson without (g524 M-1): free, big enough, the right type, and still not a room the generator would put it in', () => {
     const lesson = base.data.lessons.find((entry) => entry.dayOfWeek === 1)!;
     const rooms = [room('own', { name: 'Egen' }), room('a', { name: 'A' }), room('b', { name: 'B' }), room('c', { name: 'C', capacity: 2 })];
