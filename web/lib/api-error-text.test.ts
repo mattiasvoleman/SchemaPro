@@ -179,7 +179,7 @@ describe("apiErrorText", () => {
   describe("what it leaves as it is", () => {
     it("a refusal the gateway named, whose thrower worded it", () => {
       // 404 and 429 too: a code means a sentence written for the reader, or one a page words itself from the code.
-      expect(apiErrorText(apiError(404, "Läsåret finns inte.", "ACADEMIC_YEAR_NOT_FOUND"), swedish)).toBe("Läsåret finns inte.");
+      expect(apiErrorText(apiError(404, "Läsåret finns inte.", "CODE_WITHOUT_A_SENTENCE"), swedish)).toBe("Läsåret finns inte.");
       expect(apiErrorText(apiError(429, "För många försök.", "LOGIN_THROTTLED"), swedish)).toBe("För många försök.");
       expect(apiErrorText(apiError(403, "Schemaläggare fattar inte det här beslutet.", "DECISION_NOT_YOURS"), swedish)).toBe(
         "Schemaläggare fattar inte det här beslutet.",
@@ -204,7 +204,7 @@ describe("apiErrorText", () => {
     });
 
     it("a coded refusal, even one that carries validation sentences", () => {
-      expect(apiErrorText(apiError(400, "Läsåret finns inte.", "ACADEMIC_YEAR_NOT_FOUND", ["name should not be empty"]), swedish)).toBe("Läsåret finns inte.");
+      expect(apiErrorText(apiError(400, "Läsåret finns inte.", "CODE_WITHOUT_A_SENTENCE", ["name should not be empty"]), swedish)).toBe("Läsåret finns inte.");
     });
 
     it("an English sentence of a 429 that is not Nest's own is a log's, like the 404's", () => {
