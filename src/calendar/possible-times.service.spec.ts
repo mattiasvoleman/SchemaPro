@@ -207,6 +207,18 @@ describe('possible times: what the service reads, asks and says', () => {
     expect(figure.before).toBeGreaterThanOrEqual(0);
   });
 
+  it('reads the day rules of a brick\'s teachers though none of their lessons stands, and of a lesson that stands as before (g567 L-9, g702 F10)', async () => {
+    const svc = service(txFor());
+    await ask(svc, { brick: brickDto, limit: 1 });
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: ['t1'] });
+    // Both of them, when the brick has two; none is read twice.
+    await ask(svc, { brick: { ...brickDto, coTeacherId: 't2' }, limit: 1 });
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: ['t1', 't2'] });
+    // A lesson that stands has its teacher among the lessons read already: nothing is added, and nothing is asked of the read it did not ask before.
+    await ask(svc, { lessonId: mover.id, limit: 1 });
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, {});
+  });
+
   it('names a brick, which is no lesson yet, under the empty id: in the runs of another room and in every numbered time (the contract web/lib/possible-times.ts roomAt reads, E3 #512)', async () => {
     // A brick that would like the room the seeded week holds at other starts: wherever it is taken another is offered, and the brick has no id to be named by.
     const svc = service(txFor());
