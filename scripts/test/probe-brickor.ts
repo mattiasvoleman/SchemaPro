@@ -242,7 +242,7 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
     const b = await plant(owner, swapSlug, {
       classes: [{ key: '7A', grade: 7 }],
       teachers: ['T1', 'T2'],
-      rooms: ['R1'],
+      rooms: ['R1', 'R2'],
       subjects: ['Matematik', 'Kemi'],
       lessons: [
         { key: 'S1', class: '7A', subject: 'Matematik', teacher: 'T1', day: 1, start: '09:00', minutes: 60 },
@@ -279,6 +279,23 @@ export async function brickorChecks(owner: Client, api: PrismaService, check: Ch
       // The undo is the same moves reversed, sent to the same route: the partner is locked, and the swap that locked it is what is taken back.
       const undone = await swaps.apply(body(S1, applied.undo), b.caller);
       assert.deepEqual([undone.lockedLessonIds, undone.lockedByMove], [[], undefined]);
+      assert.deepEqual(await stateOf(S1), { locked: false, day: 1, start: '09:00' });
+      assert.deepEqual(await stateOf(S2), { locked: false, day: 2, start: '10:00' });
+      // A change that keeps both the lock and the place, a new room made by hand after the swap, does not hide the swap's lock row from its undo (g505 L-2).
+      const second = await swaps.apply(body(S1, swap.moves), b.caller);
+      assert.deepEqual([...second.lockedLessonIds].sort(), [S1, S2].sort());
+      await masters.update(S2, { roomId: b.roomId.get('R2')! } as never, b.caller);
+      assert.deepEqual(await stateOf(S2), { locked: true, day: 1, start: '09:00' }, 'the room edit keeps the lock and the place');
+      assert.equal((await owner.query<{ roomId: string | null }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [S2])).rows[0]!.roomId, b.roomId.get('R2'), 'and the room is a new one (the school has an R2)');
+      const undoneAfterRoom = await swaps.apply(body(S1, second.undo), b.caller);
+      assert.deepEqual([undoneAfterRoom.lockedLessonIds, undoneAfterRoom.lockedByMove], [[], undefined]);
+      assert.deepEqual(await stateOf(S1), { locked: false, day: 1, start: '09:00' });
+      assert.deepEqual(await stateOf(S2), { locked: false, day: 2, start: '10:00' });
+      // A partner somebody unlocked by hand after the swap stays unlocked when the swap is taken back: the undo moves it, and moving locks, but it was the hand's decision (g505 L-1).
+      const third = await swaps.apply(body(S1, swap.moves), b.caller);
+      await masters.update(S2, { isLocked: false } as never, b.caller);
+      const undoneAfterUnlock = await swaps.apply(body(S1, third.undo), b.caller);
+      assert.deepEqual([undoneAfterUnlock.lockedLessonIds, undoneAfterUnlock.lockedByMove], [[], undefined]);
       assert.deepEqual(await stateOf(S1), { locked: false, day: 1, start: '09:00' });
       assert.deepEqual(await stateOf(S2), { locked: false, day: 2, start: '10:00' });
       // A lock the hand set afterwards is no lock the swap put there: the partner is refused.

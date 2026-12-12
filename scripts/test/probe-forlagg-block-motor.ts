@@ -951,12 +951,12 @@ async function run(owner: Client, app: INestApplicationContext, enginePins: bool
           ],
           [
             'en medlems andra lektion skild från de andras',
-            `UPDATE "MasterLessons" SET "dayOfWeek" = CASE WHEN "dayOfWeek" = 5 THEN 4 ELSE 5 END WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND NOT "fromPlacement" LIMIT 1)`,
+            `UPDATE "MasterLessons" SET "dayOfWeek" = CASE WHEN "dayOfWeek" = 5 THEN 4 ELSE 5 END WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND NOT "fromPlacement" ORDER BY id LIMIT 1)`,
             [year, m2.groupId],
           ],
           ['en lärare på två ställen', `UPDATE "MasterLessons" SET "teacherId" = $3 WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "fromPlacement"`, [year, m1.groupId, m0.teacherId]],
           ['en lektion för mycket', `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isGenerated", "updatedAt") VALUES ('${s}', $1, $2, $3, $4, $5, 1, '16:00', '17:00', true, now())`, [year, m0.subjectId, m0.groupId, m0.teacherId, salar[7]]],
-          ['en lektion utan sal', `UPDATE "MasterLessons" SET "roomId" = NULL WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND NOT "fromPlacement" LIMIT 1)`, [year, m2.groupId]],
+          ['en lektion utan sal', `UPDATE "MasterLessons" SET "roomId" = NULL WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND NOT "fromPlacement" ORDER BY id LIMIT 1)`, [year, m2.groupId]],
         ];
         for (const [label, sql, params] of corruptions) {
           // I en transaktion på samma anslutning som domaren läser med, som rullas tillbaka.

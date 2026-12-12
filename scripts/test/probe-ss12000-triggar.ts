@@ -149,7 +149,7 @@ async function main(): Promise<void> {
             for (const side of [A, B]) {
               add(
                 `INSERT INTO "CalendarLessons" (id, "schoolId","subjectId","studentGroupId","date","startsAt","endsAt","status","updatedAt")
-                 SELECT $2::uuid, $1, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 LIMIT 1), $3, '2096-12-01', '2096-12-01 07:00+00', '2096-12-01 08:00+00', 'SCHEDULED', now()`,
+                 SELECT $2::uuid, $1, (SELECT id FROM "Subjects" WHERE "schoolId" = $1 ORDER BY id LIMIT 1), $3, '2096-12-01', '2096-12-01 07:00+00', '2096-12-01 08:00+00', 'SCHEDULED', now()`,
                 side.id,
                 randomUUID(),
                 side.groups[next(3)],

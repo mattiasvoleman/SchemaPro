@@ -164,7 +164,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   });
 
   await check('(am-b) a generated lesson taken away is one brick again, and nothing else', async () => {
-    await owner.query(`DELETE FROM "MasterLessons" WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true LIMIT 1)`, [year, svenska]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true ORDER BY id LIMIT 1)`, [year, svenska]);
     const counts = await left();
     assert.deepEqual([counts.get(pMatte), counts.get(pSvenska), counts.get(pKemi)], [0, 1, 0]);
   });
@@ -192,7 +192,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   await check('(am-d) a lesson Generera laid, cut and its teacher changed from a week, stands through the next Generera and through Håll resten: the part is locked, neither half is Generera\'s, and no week gets a lesson too many (E6-3, g684 F3)', async () => {
     const tExtra = await person('t-extra', 'TEACHER');
     const from = '2095-11-07'; // a Monday
-    const lessonId = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true AND NOT "isLocked" LIMIT 1`, [year, svenska])).id;
+    const lessonId = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "subjectId" = $2 AND "isGenerated" = true AND NOT "isLocked" ORDER BY id LIMIT 1`, [year, svenska])).id;
     const cut = await splits.split(lessonId, { from, change: { teacherId: tExtra.id } } as never, admin);
     const part = cut.middle.id;
     // The subject's lessons that run on their day of the week that begins `monday`: two, in every week, however it is cut.

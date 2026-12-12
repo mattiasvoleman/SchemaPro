@@ -84,6 +84,20 @@ describe('AskEngineService', () => {
     expect(answer.stats.held).toBe(1);
   });
 
+  it('reads the day rules of the teachers of the bricks, though none of their lessons stands: a school filled from nothing is ranked with the limits of its teachers (g567 L-9)', async () => {
+    tray.trayIn.mockResolvedValue({ bricks: [{ ...bricks[0]!, teacherId: 'T1', coTeacherId: 'T2' }, { ...bricks[0]!, teacherId: 'T1', coTeacherId: null }] });
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
+    await service.ask(dto, asAdmin);
+    // Two worlds are read, the one the question is put to the engine from and the judge's, and both are given the teachers of the bricks (the judge's from the tray as it stands then).
+    expect(readSwapData).toHaveBeenCalledTimes(2);
+    for (const call of (readSwapData as jest.Mock).mock.calls) expect(call[3]).toEqual({ alsoTeacherIds: ['T1', 'T2'] });
+    // The judge's world is read from the tray the judge reads, not from the first one.
+    tray.trayIn.mockReset().mockResolvedValueOnce({ bricks: [{ ...bricks[0]!, teacherId: 'T1', coTeacherId: null }] }).mockResolvedValueOnce({ bricks: [{ ...bricks[0]!, teacherId: 'T9', coTeacherId: null }] });
+    (readSwapData as jest.Mock).mockClear();
+    await service.ask(dto, asAdmin);
+    expect((readSwapData as jest.Mock).mock.calls.map((call) => call[3])).toEqual([{ alsoTeacherIds: ['T1'] }, { alsoTeacherIds: ['T9'] }]);
+  });
+
   it('gives the judge\'s transaction a time that grows with the bricks it judges, and holds the most a question may ask about at 20 ms a statement (g570: it was the 15 s every transaction has, which ran out between 60 and 70 bricks)', async () => {
     const times: Array<number | undefined> = [];
     const prisma = createPrismaMock(tx);
