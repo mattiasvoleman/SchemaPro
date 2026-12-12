@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEMO, isDemoAddress, isReservedDomain, judgeDatabase, judgeDemoSchool, refusalText, type SchoolFacts } from './demo-guard';
+import { DEMO, isDemoAddress, isRealContact, isReservedAddress, isReservedDomain, judgeDatabase, judgeDemoSchool, refusalText, type SchoolFacts } from './demo-guard';
 
 /** The demo school as the seed makes it, as far as the guard looks: its name, its people at the demo's domain, and nothing tied to it. */
 const demo = (overrides: Partial<SchoolFacts> = {}): SchoolFacts => ({
@@ -9,6 +9,7 @@ const demo = (overrides: Partial<SchoolFacts> = {}): SchoolFacts => ({
   emails: ['admin@demo-skola.example.com', 'anna.lindqvist@demo-skola.example.com', 'elsa.berg.7a@demo-skola.example.com'],
   huvudmanTies: 0,
   otherSchoolTies: 0,
+  contactsOutsideUsers: 0,
   ...overrides,
 });
 
@@ -93,19 +94,59 @@ describe('judgeDemoSchool', () => {
     expect(judgeDemoSchool(demo({ otherSchoolTies: 2 }))).toEqual({ code: 'TIED_TO_ANOTHER_SCHOOL', count: 2 });
   });
 
+  it('refuses a school that holds a contact outside the people list that may be a real person\'s, by how many and never which (g426-L-2)', () => {
+    expect(judgeDemoSchool(demo({ contactsOutsideUsers: 1 }))).toEqual({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 1 });
+    expect(judgeDemoSchool(demo({ contactsOutsideUsers: 4 }))).toEqual({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 4 });
+    const text = refusalText({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 2 });
+    expect(text).toMatch(/^2 kontaktuppgifter utanför personlistan/);
+    expect(text).toContain('Ingenting är raderat.');
+    expect(refusalText({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 1 })).toMatch(/^1 kontaktuppgift utanför personlistan/);
+  });
+
   it('gives the reasons in the order a person would ask them', () => {
-    const everything = { slug: 'x', emails: ['a@gmail.com'], huvudmanTies: 1, otherSchoolTies: 1 };
+    const everything = { slug: 'x', emails: ['a@gmail.com'], contactsOutsideUsers: 1, huvudmanTies: 1, otherSchoolTies: 1 };
     expect(judgeDemoSchool(demo(everything))).toEqual({ code: 'NOT_THE_DEMO_SCHOOL' });
     expect(judgeDemoSchool(demo({ ...everything, slug: DEMO.slug }))).toEqual({ code: 'PEOPLE_OUTSIDE_THE_DEMO', count: 1 });
+    expect(judgeDemoSchool(demo({ contactsOutsideUsers: 1, huvudmanTies: 1, otherSchoolTies: 1 }))).toEqual({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 1 });
     expect(judgeDemoSchool(demo({ huvudmanTies: 1, otherSchoolTies: 1 }))).toEqual({ code: 'TIED_TO_A_HUVUDMAN', count: 1 });
   });
 
   it('judges a school against the spec it is given, not the demo\'s', () => {
     const spec = { slug: 'probe-demo', name: 'Probe demo', domain: 'probe-demo.example.com' };
-    const facts = { slug: 'probe-demo', name: 'Probe demo', emails: ['a@probe-demo.example.com'], huvudmanTies: 0, otherSchoolTies: 0 };
+    const facts = { slug: 'probe-demo', name: 'Probe demo', emails: ['a@probe-demo.example.com'], huvudmanTies: 0, otherSchoolTies: 0, contactsOutsideUsers: 0 };
     expect(judgeDemoSchool(facts, spec)).toBeNull();
     expect(judgeDemoSchool(facts)).toEqual({ code: 'NOT_THE_DEMO_SCHOOL' });
     expect(judgeDemoSchool({ ...facts, emails: ['a@demo-skola.example.com'] }, spec)).toEqual({ code: 'PEOPLE_OUTSIDE_THE_DEMO', count: 1 });
+  });
+});
+
+describe('isReservedAddress and isRealContact: what outside the people list may be a real person (g426-L-2)', () => {
+  it.each(['anna@example.com', 'kok@example.invalid', 'a@demo-skola.example.com', 'ADMIN@Hem.Example', 'x+tag@school.test'])('is %s a reserved address', (email) => {
+    expect(isReservedAddress(email)).toBe(true);
+  });
+
+  it.each([
+    ['null', null],
+    ['a real provider', 'anna.andersson@gmail.com'],
+    ['a look-alike', 'x@example.com.evil.org'],
+    ['two ats', 'a@b@example.com'],
+    ['the reserved name in the local part', 'example.com@gmail.com'],
+    ['no at', 'example.com'],
+    ['nothing before the at', '@example.com'],
+    ['an empty string', ''],
+  ])('is not %s a reserved address', (_label, email) => {
+    expect(isReservedAddress(email)).toBe(false);
+  });
+
+  it('counts an address at a name no one reserves, a telephone number and a bare name, and nothing that is only a reserved address or nothing', () => {
+    expect(isRealContact({ email: 'anna.andersson@gmail.com' })).toBe(true);
+    expect(isRealContact({ email: 'kok@example.invalid', phone: '070-1234567' })).toBe(true);
+    expect(isRealContact({ phone: '070-1234567' })).toBe(true);
+    expect(isRealContact({ named: true })).toBe(true);
+    expect(isRealContact({ email: 'kok@example.invalid' })).toBe(false);
+    expect(isRealContact({ email: null, phone: null })).toBe(false);
+    expect(isRealContact({})).toBe(false);
+    expect(isRealContact({ email: 'not an address' })).toBe(true);
   });
 });
 
