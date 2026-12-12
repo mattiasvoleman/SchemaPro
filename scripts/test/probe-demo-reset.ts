@@ -292,6 +292,109 @@ async function main(): Promise<void> {
       });
     }
 
+    // (3b) a real person outside Users (g426-L-2): a contact of an external booking, the kitchen's address, the third party a leave request names
+    const ids = async (schoolId: string) => {
+      const room = (await owner.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "Rooms" WHERE "schoolId" = ${schoolId}::uuid ORDER BY name LIMIT 1`))[0]!.id;
+      const admin = (await owner.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "Users" WHERE "schoolId" = ${schoolId}::uuid AND role = 'SCHOOL_ADMIN' ORDER BY email LIMIT 1`))[0]!.id;
+      const pupil = (await owner.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "Users" WHERE "schoolId" = ${schoolId}::uuid AND role = 'STUDENT' ORDER BY email LIMIT 1`))[0]!.id;
+      return { room, admin, pupil };
+    };
+    const booking = async (schoolId: string, contact: { email?: string; phone?: string }) => {
+      const { room, admin } = await ids(schoolId);
+      await owner.$executeRaw(Prisma.sql`
+        INSERT INTO "ExternalBookings" ("schoolId", "roomId", organisation, "contactName", "contactEmail", "contactPhone", weekdays, "startDate", "endDate", "startTime", "endTime", "registeredById")
+        VALUES (${schoolId}::uuid, ${room}::uuid, 'Provföreningen', 'Kim Kontakt', ${contact.email ?? null}, ${contact.phone ?? null}, ARRAY[2]::smallint[], current_date + 400, current_date + 410, '18:00', '20:00', ${admin}::uuid)`);
+    };
+    const kitchen = (schoolId: string, email: string) =>
+      owner.$executeRaw(Prisma.sql`INSERT INTO "KitchenSettings" ("schoolId", "cutoffTime", "letterEnabled", "kitchenEmail") VALUES (${schoolId}::uuid, '08:30', false, ${email})`);
+    const leave = async (schoolId: string, contact: { name: string; phone: string; relation: string } | null) => {
+      const { admin, pupil } = await ids(schoolId);
+      await owner.$executeRaw(Prisma.sql`
+        INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "contactName", "contactPhone", "contactRelation")
+        VALUES (${schoolId}::uuid, ${pupil}::uuid, ${admin}::uuid, current_date + 400, current_date + 401, 'Provresa', ${contact?.name ?? null}, ${contact?.phone ?? null}, ${contact?.relation ?? null})`);
+    };
+    for (const [label, key, make] of [
+      ['an external booking with a contact address outside the reserved names', 'oc1', (id: string) => booking(id, { email: `anna.andersson-${tag}@gmail.com` })],
+      ['an external booking with only a telephone number', 'oc2', (id: string) => booking(id, { phone: '070-1234567' })],
+      ['a kitchen address outside the reserved names', 'oc3', (id: string) => kitchen(id, `kok-${tag}@skola.stockholm.se`)],
+      ['a leave request with a third party as contact', 'oc4', (id: string) => leave(id, { name: 'Kim Kontakt', phone: '070-1234567', relation: 'Farbror' })],
+    ] as const) {
+      await check(`(3b) a school with ${label} is refused with a count, and nothing is deleted`, async () => {
+        const { spec, schoolId } = await demoSchool(key);
+        await make(schoolId);
+        const before = await snapshot(schoolId);
+        const result = await resetDemoSchool(owner, { spec });
+        assert.deepEqual(result.kind === 'REFUSED' ? result.refusal : null, { code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 1 });
+        assert.deepEqual(await snapshot(schoolId), before, 'every row, as it was');
+        assert.ok(await exists(schoolId), 'the same school');
+        assert.doesNotMatch(describeResult(result, spec), /gmail|stockholm\.se|Kim|Kontakt|070|Farbror/, 'the refusal names no address, number or name');
+      });
+    }
+
+    await check('(3b) contacts at the names reserved for examples, and no telephone number, are no real person: the school is reset', async () => {
+      const { spec, schoolId } = await demoSchool('oc5');
+      await booking(schoolId, { email: `forening-${tag}@example.invalid` });
+      await kitchen(schoolId, `kok-${tag}@example.org`);
+      const result = await resetDemoSchool(owner, { spec });
+      assert.equal(result.kind, 'RESET');
+      if (result.kind === 'RESET') created.push(result.schoolId);
+      assert.equal(await exists(schoolId), false, 'the old school is gone');
+    });
+
+    await check('(3b) a leave request with no contact is nothing outside the people list', async () => {
+      const { spec, schoolId } = await demoSchool('oc6');
+      await leave(schoolId, null);
+      const result = await resetDemoSchool(owner, { spec });
+      assert.equal(result.kind, 'RESET');
+      if (result.kind === 'RESET') created.push(result.schoolId);
+    });
+
+    await check('(3b) a contact changed to a real one after the judgement waits for the reset, and is not deleted unseen', async () => {
+      const { spec, schoolId } = await demoSchool('oc7');
+      await booking(schoolId, { email: `forening-${tag}@example.invalid` });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let changed: Promise<unknown> | undefined;
+      const reset = resetDemoSchool(owner, {
+        spec,
+        afterJudged: async () => {
+          // Another connection sets the contact's address to a real one while the reset holds the rows: it waits for the reset, and finds the row gone.
+          changed = owner.$executeRaw(Prisma.sql`UPDATE "ExternalBookings" SET "contactEmail" = ${`real-${tag}@gmail.com`} WHERE "schoolId" = ${schoolId}::uuid`).catch((error: unknown) => error);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          release();
+        },
+      });
+      await held;
+      const result = await reset;
+      assert.equal(result.kind, 'RESET');
+      if (result.kind === 'RESET') created.push(result.schoolId);
+      const outcome = await changed;
+      assert.equal(typeof outcome === 'number' ? outcome : 0, 0, 'the update touched no row: the booking was gone when it ran');
+    });
+
+    await check('(3b) a kitchen address changed to a real one after the judgement waits for the reset, and is not deleted unseen', async () => {
+      const { spec, schoolId } = await demoSchool('oc8');
+      await kitchen(schoolId, `kok-${tag}@example.invalid`);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let changed: Promise<unknown> | undefined;
+      const reset = resetDemoSchool(owner, {
+        spec,
+        afterJudged: async () => {
+          // The same as for a booking: the kitchen's row is locked as it is read, so a change of its address waits for the reset and finds the row gone (found in the review of #718: no check fell when the lock was removed).
+          changed = owner.$executeRaw(Prisma.sql`UPDATE "KitchenSettings" SET "kitchenEmail" = ${`real-${tag}@gmail.com`} WHERE "schoolId" = ${schoolId}::uuid`).catch((error: unknown) => error);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          release();
+        },
+      });
+      await held;
+      const result = await reset;
+      assert.equal(result.kind, 'RESET');
+      if (result.kind === 'RESET') created.push(result.schoolId);
+      const outcome = await changed;
+      assert.equal(typeof outcome === 'number' ? outcome : 0, 0, 'the update touched no row: the kitchen settings were gone when it ran');
+    });
+
     // (4) a person added at the same time
     await check('(4) a person who commits first is seen: the reset waits for the lock, reads the person and refuses', async () => {
       const { spec, schoolId } = await demoSchool('c1');

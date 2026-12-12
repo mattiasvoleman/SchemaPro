@@ -31,7 +31,7 @@
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createPgAdapter } from '../src/database/pool-config';
-import { DEMO, isDemoAddress, judgeDatabase, judgeDemoSchool, refusalText, type DatabaseSchool, type DemoSpec, type Refusal, type SchoolFacts } from '../src/demo-school/demo-guard';
+import { DEMO, isDemoAddress, isRealContact, judgeDatabase, judgeDemoSchool, refusalText, type DatabaseSchool, type DemoSpec, type Refusal, type SchoolFacts } from '../src/demo-school/demo-guard';
 import { createDemoSchool, describeDemoSchool, type Db, type DemoSummary } from './demo-school';
 
 export interface LoginReport {
@@ -79,7 +79,27 @@ async function readFacts(tx: Db, spec: DemoSpec, schoolId: string, name: string)
     SELECT (SELECT count(*) FROM "SchoolTravelTimes" WHERE ("schoolAId" = ${schoolId}::uuid AND "schoolBId" <> ${schoolId}::uuid) OR ("schoolBId" = ${schoolId}::uuid AND "schoolAId" <> ${schoolId}::uuid))
          + (SELECT count(*) FROM "RoomLoans" WHERE ("ownerSchoolId" = ${schoolId}::uuid AND "borrowerSchoolId" <> ${schoolId}::uuid) OR ("borrowerSchoolId" = ${schoolId}::uuid AND "ownerSchoolId" <> ${schoolId}::uuid))
          + (SELECT count(*) FROM "SharedTeacherMarks" WHERE ("schoolId" = ${schoolId}::uuid AND "withSchoolId" <> ${schoolId}::uuid) OR ("withSchoolId" = ${schoolId}::uuid AND "schoolId" <> ${schoolId}::uuid)) AS n`);
-  return { slug: spec.slug, name, emails: people.map((row) => row.email), huvudmanTies: count(huvudman), otherSchoolTies: count(others) };
+  return { slug: spec.slug, name, emails: people.map((row) => row.email), huvudmanTies: count(huvudman), otherSchoolTies: count(others), contactsOutsideUsers: await contactsOutsideUsers(tx, schoolId) };
+}
+
+/**
+ * The contacts the school holds OUTSIDE `Users` that may be a real person's (g426-L-2): an external booking's contact (`contactEmail`, `contactPhone`), the
+ * kitchen's address, and the third party a leave request names. The seed makes none of them. The rows are locked as the people are: the school's row lock
+ * keeps a row from being ADDED (its foreign key waits for it), but not one already there from being CHANGED between this reading and the delete.
+ */
+async function contactsOutsideUsers(tx: Db, schoolId: string): Promise<number> {
+  const bookings = await tx.$queryRaw<{ contactEmail: string | null; contactPhone: string | null }[]>(Prisma.sql`
+    SELECT "contactEmail", "contactPhone" FROM "ExternalBookings" WHERE "schoolId" = ${schoolId}::uuid FOR NO KEY UPDATE`);
+  const kitchen = await tx.$queryRaw<{ kitchenEmail: string | null }[]>(Prisma.sql`
+    SELECT "kitchenEmail" FROM "KitchenSettings" WHERE "schoolId" = ${schoolId}::uuid FOR NO KEY UPDATE`);
+  const leaves = await tx.$queryRaw<{ contactName: string | null; contactPhone: string | null }[]>(Prisma.sql`
+    SELECT "contactName", "contactPhone" FROM "LeaveRequests"
+     WHERE "schoolId" = ${schoolId}::uuid AND ("contactName" IS NOT NULL OR "contactPhone" IS NOT NULL) FOR NO KEY UPDATE`);
+  return (
+    bookings.filter((row) => isRealContact({ email: row.contactEmail, phone: row.contactPhone })).length +
+    kitchen.filter((row) => isRealContact({ email: row.kitchenEmail })).length +
+    leaves.filter((row) => isRealContact({ phone: row.contactPhone, named: row.contactName !== null })).length
+  );
 }
 
 /**
