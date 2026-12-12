@@ -1,0 +1,181 @@
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { testUser } from '../../test/utils/prisma-mock';
+import { Role } from '../auth/enums/role.enum';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
+import { judgeLessons, type JudgeItem, type LessonVerdict } from './lesson-judge';
+import { RESTORE_CHECK_LISTED, ScheduleVersionCheckService } from './schedule-version-check.service';
+import type { VersionLesson } from './schedule-versions.service';
+
+jest.mock('../year-rollover/projected-rosters', () => ({ ...jest.requireActual('../year-rollover/projected-rosters'), rostersOfYear: jest.fn(async () => ({ kind: 'CURRENT' })) }));
+jest.mock('./lesson-judge', () => ({ ...jest.requireActual('./lesson-judge'), judgeLessons: jest.fn() }));
+
+/*
+ * WHAT A RESTORE WOULD BREAK, SAID BEFORE IT IS ASKED FOR (R1, g480 L-3): the version's lessons asked of the one judge as the week a restore would leave, and
+ * the answer cut to what the database does not refuse by itself. The judge is replaced here (it has its own specs and its own probe); what is held is what the
+ * service puts round it: what it asks, of which lessons, beside which, and what it keeps of the answer.
+ */
+
+const YEAR = '44444444-4444-4444-8444-444444444444';
+const SCHOOL = '33333333-3333-4333-8333-333333333333';
+const VERSION = '55555555-5555-4555-8555-555555555555';
+const SUBJECT = '77777777-7777-4777-8777-777777777777';
+const GROUP = '88888888-8888-4888-8888-888888888888';
+const TEACHER = '99999999-9999-4999-8999-999999999999';
+const user = testUser({ schoolId: SCHOOL, role: Role.SCHOOL_ADMIN });
+
+const lesson = (over: Partial<VersionLesson> = {}): VersionLesson => ({
+  subjectId: SUBJECT,
+  studentGroupId: GROUP,
+  teacherId: TEACHER,
+  roomId: null,
+  dayOfWeek: 1,
+  startTime: '08:00',
+  endTime: '08:50',
+  isLocked: false,
+  ...over,
+});
+
+const ok = (): LessonVerdict => ({ ok: true, refusals: [], exempted: [], exemptable: false });
+const refused = (...reasons: string[]): LessonVerdict => ({
+  ok: false,
+  refusals: reasons.map((reason) => ({ reason: reason as never, params: (reason === 'FRAME' ? { from: '08:00', to: '16:00' } : {}) as Record<string, string | number> })),
+  exempted: [],
+  exemptable: false,
+});
+
+function service(lessons: unknown, current: string[] = ['c1', 'c2']) {
+  const tx = {
+    scheduleVersion: { findUnique: jest.fn(async () => (lessons === null ? null : { id: VERSION, schoolId: SCHOOL, academicYearId: YEAR, name: 'Före vårjusteringar', lessons })) },
+    subject: { findMany: jest.fn(async () => [{ id: SUBJECT, name: 'Matematik' }]) },
+    studentGroup: { findMany: jest.fn(async () => [{ id: GROUP, name: '7A' }]) },
+    masterLesson: { findMany: jest.fn(async () => current.map((id) => ({ id }))) },
+  };
+  const prisma = { withRls: (_user: unknown, run: (tx: unknown) => unknown) => run(tx) };
+  return { check: new ScheduleVersionCheckService(prisma as never, { findConflicts: jest.fn() } as never), tx };
+}
+
+const asked = (): JudgeItem[] => (judgeLessons as jest.Mock).mock.calls.at(-1)![3] as JudgeItem[];
+
+beforeEach(() => {
+  (judgeLessons as jest.Mock).mockReset();
+  (judgeLessons as jest.Mock).mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]) => items.map(() => ok()));
+  (rostersOfYear as jest.Mock).mockClear();
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: what it asks the judge', () => {
+  it('asks each lesson of the version that is on the grid, with the whole year out of the way and the day’s other lessons beside it', async () => {
+    const lessons = [
+      lesson({ startTime: '08:00', endTime: '08:50' }),
+      lesson({ startTime: '09:00', endTime: '09:50' }),
+      lesson({ dayOfWeek: 2, startTime: '08:00', endTime: '08:50' }),
+      lesson({ isParked: true, startTime: '10:00', endTime: '10:50' }),
+    ];
+    const { check } = service(lessons, ['c1', 'c2', 'c3']);
+    const answer = await check.restoreCheck(VERSION, user);
+
+    // A lesson on the tray occupies nothing and is not asked, nor is it anyone's neighbour.
+    expect(answer).toMatchObject({ versionId: VERSION, versionName: 'Före vårjusteringar', asked: 3, breaking: 0, listed: [], truncated: false, byReason: {} });
+    const items = asked();
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      expect(item.lesson.id).toBeNull();
+      expect(item.stands).toBeNull();
+      // Every lesson the year holds now is replaced by the restore: none of them is where these are asked.
+      expect(item.excludeIds).toEqual(['c1', 'c2', 'c3']);
+    }
+    expect(items.map((item) => item.alongside!.length)).toEqual([1, 1, 0]);
+    expect(items[0]!.alongside![0]).toMatchObject({ startTime: new Date(Date.UTC(1970, 0, 1, 9, 0)), subject: { name: 'Matematik' } });
+    expect(items[1]!.alongside![0]).toMatchObject({ startTime: new Date(Date.UTC(1970, 0, 1, 8, 0)) });
+  });
+
+  it('asks as the snapshot says: its weeks, its other classes and pupils, and the rules it was let stand against on purpose', async () => {
+    const { check } = service([
+      lesson({ recurrence: 'ODD_WEEKS', startDate: '2026-09-01', endDate: '2026-12-18T00:00:00.000Z', extraGroupIds: ['g2', GROUP], studentIds: ['p1'], coTeacherId: 't2', roomId: 'r1', exemptFrom: ['FRAME', 'NOT_A_RULE'] }),
+      lesson({}),
+    ]);
+    await check.restoreCheck(VERSION, user);
+    const [first, second] = asked();
+    expect(first!.candidate).toMatchObject({
+      dayOfWeek: 1,
+      startMinutes: 480,
+      endMinutes: 530,
+      teacherId: TEACHER,
+      coTeacherId: 't2',
+      roomId: 'r1',
+      extraGroupIds: ['g2'],
+      studentIds: ['p1'],
+      recurrence: 'ODD_WEEKS',
+      startDate: new Date('2026-09-01T00:00:00.000Z'),
+      endDate: new Date('2026-12-18T00:00:00.000Z'),
+    });
+    expect(first!.exempt).toEqual(['FRAME']);
+    // A snapshot from before the fields were carried reads as it restores: every week, nobody else, no exemption.
+    expect(second!.candidate).toMatchObject({ recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroupIds: [], studentIds: [], coTeacherId: null });
+    expect(second!.exempt).toEqual([]);
+  });
+
+  it('reads the year’s roster basis once and asks the judge once, with the school and the year', async () => {
+    const { check } = service([lesson()]);
+    await check.restoreCheck(VERSION, user);
+    expect(rostersOfYear).toHaveBeenCalledTimes(1);
+    expect(judgeLessons).toHaveBeenCalledTimes(1);
+    expect((judgeLessons as jest.Mock).mock.calls[0]![2]).toMatchObject({ academicYearId: YEAR, schoolId: SCHOOL });
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: what it keeps of the answer', () => {
+  it('names the lessons that break a rule, by subject, class, day and time, with the judge’s sentence, and counts them under each rule', async () => {
+    (judgeLessons as jest.Mock).mockImplementation(async () => [ok(), refused('FRAME', 'LUNCH'), refused('CHANGEOVER'), refused('FRAME')]);
+    const { check } = service([lesson({ startTime: '08:00' }), lesson({ dayOfWeek: 3, startTime: '15:30', endTime: '16:20' }), lesson({ dayOfWeek: 2, startTime: '10:00', endTime: '10:50' }), lesson({ dayOfWeek: 2, startTime: '07:00', endTime: '07:50' })]);
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.asked).toBe(4);
+    expect(answer.breaking).toBe(3);
+    expect(answer.byReason).toEqual({ FRAME: 2, LUNCH: 1, CHANGEOVER: 1 });
+    // By weekday and start, whatever order the version holds them in.
+    expect(answer.listed.map((entry) => [entry.dayOfWeek, entry.startTime])).toEqual([[2, '07:00'], [2, '10:00'], [3, '15:30']]);
+    expect(answer.listed[2]).toMatchObject({ subjectName: 'Matematik', groupName: '7A', endTime: '16:20' });
+    expect(answer.listed[2]!.reasons.map((entry) => entry.reason)).toEqual(['FRAME', 'LUNCH']);
+    for (const entry of answer.listed.flatMap((one) => one.reasons)) expect(entry.text.length).toBeGreaterThan(0);
+    // The params go with the reason, as the judge gave them, so that the web words the reason in the reader's language.
+    expect(answer.listed[2]!.reasons[0]).toMatchObject({ reason: 'FRAME', params: { from: '08:00', to: '16:00' } });
+    // A person is named nowhere in the answer.
+    expect(JSON.stringify(answer)).not.toContain(TEACHER);
+  });
+
+  it('leaves out what the database refuses by itself: a teacher, a room or a class twice at once is the restore’s own 409, with the other lesson named', async () => {
+    (judgeLessons as jest.Mock).mockImplementation(async () => [refused('TEACHER', 'ROOM', 'GROUP'), refused('GROUP', 'AVAILABILITY'), refused('PUPILS')]);
+    const { check } = service([lesson(), lesson({ startTime: '09:00' }), lesson({ startTime: '10:00' })]);
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.breaking).toBe(2);
+    expect(answer.byReason).toEqual({ AVAILABILITY: 1, PUPILS: 1 });
+    expect(answer.listed.map((entry) => entry.reasons.map((one) => one.reason))).toEqual([['AVAILABILITY'], ['PUPILS']]);
+  });
+
+  it('counts every lesson that breaks, and names the first of them only', async () => {
+    const many = RESTORE_CHECK_LISTED + 7;
+    (judgeLessons as jest.Mock).mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]) => items.map(() => refused('FRAME')));
+    const { check } = service(Array.from({ length: many }, (_, index) => lesson({ startTime: `${String(8 + Math.floor(index / 10)).padStart(2, '0')}:${String((index % 10) * 5).padStart(2, '0')}`, endTime: '23:00' })));
+    const answer = await check.restoreCheck(VERSION, user);
+    expect(answer.asked).toBe(many);
+    expect(answer.breaking).toBe(many);
+    expect(answer.byReason).toEqual({ FRAME: many });
+    expect(answer.listed).toHaveLength(RESTORE_CHECK_LISTED);
+    expect(answer.truncated).toBe(true);
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: a version that cannot be read', () => {
+  it('is 404 for a version the school does not have, and asks nothing', async () => {
+    const { check } = service(null);
+    await expect(check.restoreCheck(VERSION, user)).rejects.toBeInstanceOf(NotFoundException);
+    expect(judgeLessons).not.toHaveBeenCalled();
+  });
+
+  it('is 400, before anything is asked, for a snapshot that is not a list, or whose weekday, recurrence or time is damaged: as the restore refuses them', async () => {
+    for (const damaged of [{ not: 'a list' }, [lesson({ dayOfWeek: 9 })], [lesson({ dayOfWeek: 1.5 })], [lesson({ recurrence: 'SOMETIMES' as never })], [lesson({ startTime: 'soon' })]]) {
+      const { check } = service(damaged);
+      await expect(check.restoreCheck(VERSION, user)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(judgeLessons).not.toHaveBeenCalled();
+  });
+});
