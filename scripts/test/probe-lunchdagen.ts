@@ -90,6 +90,10 @@ async function main(): Promise<void> {
       const possible = app.get(PossibleTimesService, { strict: false });
       const proxy = app.get(OptimizationProxyService, { strict: false });
       const prisma = app.get(PrismaService, { strict: false });
+      // Whose statements a count is of: the application's connections (the role DATABASE_URL signs in as) and not the probe's own (the owner's, a holder's): a statement the probe
+      // sends itself while it counts is not the application's cost (ld-6, ld-9, ld-13). Another connection of the application's is still counted, as the whole call's cost is.
+      const applicationRole = decodeURIComponent(new URL(process.env['DATABASE_URL'] ?? '').username);
+      const theApplications = (client: Client): boolean => (client as unknown as { user?: string }).user === applicationRole;
       const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
 
       const school = (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('Probe lunchdagen', $1, 'Europe/Stockholm', now()) RETURNING id`, [SLUG])).id;
@@ -275,15 +279,17 @@ async function main(): Promise<void> {
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
         const real = prototype.query;
         for (const prior of ['0', '1s', '30s']) {
-          // Counted per connection: `Client.prototype.query` is the whole process's, and a statement of ANOTHER connection that happens to be sent while the lock is taken (a COMMIT
-          // that an earlier check left on a timer, a pool's own) is not the lock's. The lock's connection is the one that sent the weekday lock; what that one sends in the call is counted.
-          const seen: Array<{ client: Client; text: string }> = [];
+          // Counted on the transaction's own connection: `Client.prototype.query` is the whole process's, and a statement of ANOTHER connection that is sent while the lock is
+          // taken is not the lock's (and a weekday lock sent from another connection is not the transaction's either). The transaction's connection is the one the database
+          // numbers `pg_backend_pid()`, which is the client's `processID`; it is read before the patch is installed, so that it is not counted.
+          const seen: Array<{ pid: number; text: string }> = [];
           const [used, after] = await prisma.withRls(admin, async (tx: any) => {
             await tx.$executeRawUnsafe(`SELECT set_config('lock_timeout', '${prior}', true)`);
+            const own = Number(((await tx.$queryRawUnsafe(`SELECT pg_backend_pid() AS pid`)) as Array<{ pid: number }>)[0]!.pid);
             prototype.query = function (this: Client, ...args: unknown[]) {
               const first = args[0] as unknown;
               const text = typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
-              seen.push({ client: this, text });
+              seen.push({ pid: (this as unknown as { processID: number }).processID, text });
               return real.apply(this, args);
             };
             try {
@@ -291,10 +297,13 @@ async function main(): Promise<void> {
             } finally {
               prototype.query = real;
             }
-            const lockClient = seen.find((statement) => /grundschema-lunch-day/.test(statement.text))?.client;
-            assert.ok(lockClient, `with lock_timeout ${prior}: no statement took the weekday lock`);
+            const mine = seen.filter((statement) => statement.pid === own);
+            assert.ok(
+              mine.some((statement) => /grundschema-lunch-day/.test(statement.text)),
+              `with lock_timeout ${prior}: the weekday lock was not sent on the transaction's connection`,
+            );
             const row = (await tx.$queryRawUnsafe(`SELECT current_setting('lock_timeout') AS v`)) as Array<{ v: string }>;
-            return [seen.filter((statement) => statement.client === lockClient).length, row[0]!.v];
+            return [mine.length, row[0]!.v];
           });
           assert.equal(used, 1, `with lock_timeout ${prior}: ${used} statements for two weekdays`);
           assert.equal(after, prior, `lock_timeout is ${after} after the lock, the caller had ${prior}`);
@@ -340,7 +349,7 @@ async function main(): Promise<void> {
         prototype.query = function (this: Client, ...args: unknown[]) {
           const first = args[0] as unknown;
           const text = typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
-          if (/grundschema-lunch-day/.test(text)) lunchLocks += 1;
+          if (theApplications(this) && /grundschema-lunch-day/.test(text)) lunchLocks += 1;
           return real.apply(this, args);
         };
         try {
@@ -623,7 +632,7 @@ async function main(): Promise<void> {
           if (xHasWeeks) await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-09-04', "endDate" = '2095-12-17' WHERE id = $1`, [x]);
           let sent = 0;
           prototype.query = function (this: Client, ...args: unknown[]) {
-            sent += 1;
+            if (theApplications(this)) sent += 1;
             return real.apply(this, args);
           };
           try {
@@ -653,7 +662,7 @@ async function main(): Promise<void> {
         const run = async (day: number, start: string, end: string): Promise<{ statements: number; ms: number }> => {
           let sent = 0;
           prototype.query = function (this: Client, ...args: unknown[]) {
-            sent += 1;
+            if (theApplications(this)) sent += 1;
             return real.apply(this, args);
           };
           const began = Date.now();

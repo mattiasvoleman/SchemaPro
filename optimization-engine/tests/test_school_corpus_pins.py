@@ -108,7 +108,7 @@ def _content_digest(week: corpus.CorpusWeek) -> str:
 
 def test_version_two_moved_only_the_request_id_of_every_week_of_version_one() -> None:
     """THE GATE'S ROWS HAVE NOT CHANGED MEANING (M8, PR 3). The version is in every requestId, so bumping it renames
-    every week; this holds that nothing else of the 82 sweep weeks moved, the nightly gate's thirteen among them."""
+    every week; this holds that nothing else of the 82 sweep weeks moved, the nightly gate's thirteen sweep weeks among them."""
     held = json.loads(V1_CONTENT.read_text())["sweep"]
     shapes = {shape.name(): shape for shape in corpus.sweep_shapes()}
     assert set(held) == set(shapes), "the sweep has other weeks than version 1 had: name the new ones in the cliff weeks, not here"
@@ -118,7 +118,11 @@ def test_version_two_moved_only_the_request_id_of_every_week_of_version_one() ->
     cliff = {shape.name() for shape in corpus.cliff_shapes()}
     # The gate's weeks are the sweep's (held) or a cliff week the years' road lays (M8 PR 7): none is another week.
     assert gate <= set(held) | cliff
-    assert gate & set(held), "most of the gate is the sweep's own weeks, whose digests are held above"
+    # Exactly the gate's sweep weeks are held, and the weeks of the gate that are not held are the cliff weeks (the years' road weeks): "at least one" would pass a gate week
+    # renamed to one that is neither, or a road week moved into the sweep (g485 L-5).
+    assert gate & set(held) == gate - cliff, "a gate week is neither a sweep week whose digest is held nor a cliff week"
+    assert len(gate & cliff) == 2, "the gate has the two weeks the years' road lays"
+    assert len(gate & set(held)) == 13, "the gate's other weeks are its thirteen sweep weeks"
 
 
 def test_a_day_that_ends_otherwise_than_at_sixteen_is_another_week_with_another_name() -> None:

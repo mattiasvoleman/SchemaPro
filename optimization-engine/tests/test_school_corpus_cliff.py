@@ -151,6 +151,14 @@ def test_verify_says_no_to_an_answer_that_moved_a_pinned_lesson(monkeypatch: pyt
     assert any("moved a pinned lesson" in fault for fault in faults), faults
 
 
+def test_verify_says_no_when_the_engine_refuses_a_pinned_lesson_by_name_and_does_not_raise() -> None:
+    """A lesson pinned outside the day's frame is refused by its own name, which is raised: `verify` answers it as a fault (g457 L-4)."""
+    witness = copy.deepcopy(WITNESSES[_NAME])
+    witness["lessons"][0][0] = [1, "23:00"]
+    faults = cliff.verify(_NAME, witness)
+    assert len(faults) == 1 and faults[0].startswith("the engine refuses a pinned lesson: PLACED_LESSON_"), faults
+
+
 def test_verify_says_no_to_a_witness_found_for_another_week() -> None:
     stale = {**WITNESSES[_NAME], "requestDigest": "0" * 64}
     assert cliff.verify(_NAME, stale) == ["the week is not the one the witness was found for (requestDigest)"]

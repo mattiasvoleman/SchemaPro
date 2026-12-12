@@ -99,9 +99,14 @@ async def suggest_changes_route(
             generations_running=generations,
             other_solves_running=others,
         )
+        # Said by what is running: an analysis that yields to a staffing, exam or room solve does not tell its reader that a timetable is being generated (g493 L-7).
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="A timetable is being generated on this engine. Try again in a moment.",
+            detail=(
+                "A timetable is being generated on this engine. Try again in a moment."
+                if generations
+                else "Another solve is running on this engine. Try again in a moment."
+            ),
         )
     gate = _gate(request)
     if gate.locked():

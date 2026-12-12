@@ -71,6 +71,13 @@ def slot(clock: str) -> int:
 # ---------------------------------------------------------------------------
 
 
+def test_a_time_off_the_grid_is_floored_at_both_ends() -> None:
+    """A start mid-slot is the slot it falls in, and so is an end: 11:57 is the slot of 11:55 (the gateway rounds the same way; g662 I-1)."""
+    assert GRID.clamp_to_grid("11:57:00") == GRID.clamp_to_grid("11:55:00")
+    assert GRID.clamp_to_grid("11:52:00") == GRID.clamp_to_grid("11:50:00")
+    assert GRID.clamp_to_grid("11:55:00") + 1 == GRID.clamp_to_grid("12:00:00")
+
+
 def test_no_frames_leaves_the_whole_day_open() -> None:
     """The behaviour that existed before frames did, stated as a test."""
     windows = day_windows([], years(), GRID)

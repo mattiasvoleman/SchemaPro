@@ -40,6 +40,7 @@ os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
 
 import school_corpus as corpus  # noqa: E402
 from app.config import Settings  # noqa: E402
+from app.exceptions import InvalidScheduleInputError  # noqa: E402
 from app.schemas.schedule import OptimizeScheduleRequest, PinnedLesson  # noqa: E402
 from app.solver.scheduler_solver import SchedulerSolver  # noqa: E402
 
@@ -125,7 +126,12 @@ def verify(name: str, witness: dict) -> list[str]:
         faults.append("the week is not the one the witness was found for (requestDigest)")
         return faults
     request = witness_request(week, witness)
-    response = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=20, SOLVER_PROBE_SECONDS=0)).solve(request)  # type: ignore[call-arg]
+    try:
+        response = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=20, SOLVER_PROBE_SECONDS=0)).solve(request)  # type: ignore[call-arg]
+    except InvalidScheduleInputError as refusal:
+        # A pinned lesson the engine refuses by its own name is raised, not answered (verify_pins): said as a fault, so that `--verify` names the witness and goes on (g457 L-4).
+        faults.append(f"the engine refuses a pinned lesson: {refusal.code or refusal}")
+        return faults
     if response.status not in ("OPTIMAL", "FEASIBLE"):
         faults.append(f"the engine answers {response.status} with every lesson pinned")
         return faults
