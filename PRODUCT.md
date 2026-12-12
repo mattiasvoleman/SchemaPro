@@ -72,7 +72,7 @@ The owner's engineering thresholds (brief of 2026-08-05: LCP, bundle size, solve
 - **Vikarie planning never breaks a hard rule.** It has a cover board, ranked suggestions and *Fördela dagen*. Skola24 has no vikarie module.
 - **Privacy is built in.** Row-level security covers every table. The engine sees only anonymous ids and minutes, never names. No personnummer is stored.
 
-**Describe the engine by what it does, not as AI** (decided 2026-10-11). It is a constraint solver (OR-Tools CP-SAT), with no ML and no language model. Copy says what it does: it computes a schedule that keeps every rule, and says why when it can't. Today's copy still says "AI-driven schemaläggning & närvaro", "AI-motorn" and "solvern". All of these must move to one plain name, which is still undecided.
+**Describe the engine by what it does, not as AI** (decided 2026-10-11). It is a constraint solver (OR-Tools CP-SAT), with no ML and no language model. Copy says what it does: it computes a schedule that keeps every rule, and says why when it can't. The plain name is **motorn** in Swedish and **the engine** in English (decided 2026-12-12): the words the app already uses most (about 210 and 150 uses in `web/messages`), and the technical names stay as they are (`optimization-engine/`, `AI_ENGINE_URL`). "AI-motorn" (5 uses in `web/messages/sv.json`), "solvern" (7) and the web tagline's "AI-driven" (`sv.json`, `tagline`) say something the product does not and are to go; the README no longer says them.
 
 ## Operating Context
 
@@ -165,7 +165,6 @@ Added since 2026-10-11:
 English labels exist for all of them. A test enforces "Curriculum entries" as the English label for Timplansposter.
 
 **Undecided** (do not invent answers):
-- the solver's plain name, and the canonical tagline (web says "AI-driven schemaläggning & närvaro", each mobile app says its own line: "Schema och närvaro för personal och elever" for Rastra, "Frånvaro, ledighet och schema för dina barn" for Rastra vårdnadshavare);
 - who English is for;
 - buyer and business model: friskola or kommun, pricing. Multi-school support is built without waiting for a kommun buyer (decided 2026-10-11);
 - whether to keep the name *Schemavisaren*, which is also the name of Skola24's viewer;
@@ -190,6 +189,8 @@ The manuals are ordered by workflow, not by feature, and end steps with *Kontrol
 - An absence reason is a category from a fixed list. Only the teacher and school leadership ever see it.
 - Push text names no person, subject, group or room, because it shows on a locked screen.
 - The engine is not called AI.
+- The engine is called **motorn** in Swedish copy and *the engine* in English, never "AI-motorn" or "solvern" (decided 2026-12-12).
+- The tagline is **schemaläggning & närvaro** (decided 2026-12-12): the web's tagline without "AI-driven", which says something the engine is not. Each mobile app keeps its own line: "Schema och närvaro för personal och elever" for Rastra, "Frånvaro, ledighet och schema för dina barn" for Rastra vårdnadshavare.
 
 ## Evidence on Hand
 
@@ -202,7 +203,7 @@ The manuals are ordered by workflow, not by feature, and end steps with *Kontrol
 
   They contain no screenshots or images, and no English version exists.
 - **Competitive research** with dated sources: the Gap Analysis & Roadmap document of 2026-10-05/06.
-- **The measured baseline,** `docs/verification-baseline.md`. Seven of fifteen rows pass, six fail against a measured number and two are not measured (2026-11-25). The solver is validated at 1,300 pupils (about 9.5 min) and times out at 2,000, against a target of 2,000 in under 10 s; for weeks shaped like a real school's, the line between a week it lays and one it does not is measured in DEPLOYMENT §35.
+- **The measured baseline,** `docs/verification-baseline.md`. Seven of fifteen rows pass, seven fail against a measured number and one is not measured (2026-12-12). The solver is validated at 1,300 pupils (about 9.5 min) and times out at 2,000, against a target of 2,000 in under 10 s; for weeks shaped like a real school's, the line between a week it lays and one it does not is measured in DEPLOYMENT §35.
 - **The security audit,** `docs/SECURITY_AUDIT.md` (2026-07-11): 11 findings, all recorded as fixed. It has not been done again, and says so.
 - **A sakbeskrivning for a school's dataskyddsombud,** `docs/dataskydd-sakbeskrivning.md` (2026-11-23): what the system does with personal data, belagt in the code. It says itself that it is not an avtalsmall, a registerförteckning or a legal assessment, and it lists what only the owner can answer (its section 13).
 - **Public reference data:** skolförordningen bilaga 1–4 (grundskola 6 890 h; 7 424 h from HT 2028), seeded in `prisma/migrations/20261006090000_den_nationella_timplanen_ar_referensdata`.

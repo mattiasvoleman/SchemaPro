@@ -87,7 +87,7 @@ describe('PRODUCT.md says what the schema, the gateway, the web and the app hold
   });
 
   it("gives the count of CI's `a11y` project to the project, not to the one spec file that is part of it", () => {
-    // The project runs three files (the signed-in pages, the public pages with the keyboard checks, and the accessibility trees).
+    // The project runs nine files: the signed-in pages, the public pages with the keyboard checks and the accessibility trees (a11y-app, a11y and aria), and six of single pages (`*.a11y.spec.ts`).
     expect(read('web/playwright.config.ts')).toContain('testMatch: /(a11y|a11y-app|aria)\\.spec\\.ts/');
     expect(product).not.toMatch(/a11y-app\.spec\.ts`, \d+ tests/);
     expect(product).toContain("CI's `a11y` project");
@@ -121,6 +121,7 @@ describe('the baseline counts its own scorecard, and PRODUCT.md quotes the count
   const scorecard = baseline.slice(baseline.indexOf('## Scorecard'), baseline.indexOf('## Where the harness stands'));
   const rows = scorecard.split('\n').filter((line) => /^\| (?!Gate\b|:?-)/.test(line));
   const count = (mark: string): number => rows.filter((row) => row.split('|')[2]!.trim().startsWith(mark)).length;
+  const notMeasured = (n: number): string => (n === 1 ? 'one is not measured' : `${word(n)} are not measured`);
 
   it('has the rows it counts', () => {
     expect(rows.length).toBeGreaterThanOrEqual(15);
@@ -129,14 +130,14 @@ describe('the baseline counts its own scorecard, and PRODUCT.md quotes the count
 
   it('says how many pass, fail and are not measured', () => {
     expect(flat(scorecard)).toContain(
-      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass (2026-11-25). ${capital(word(count('✗')))} have a harness`,
+      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass (2026-12-12). ${capital(word(count('✗')))} have a harness`,
     );
-    expect(flat(scorecard)).toContain(`and ${word(count('—'))} are not measured`);
+    expect(flat(scorecard)).toContain(`and ${notMeasured(count('—'))}`);
   });
 
   it('is quoted the same by PRODUCT.md', () => {
     expect(product).toContain(
-      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass, ${word(count('✗'))} fail against a measured number and ${word(count('—'))} are not measured`,
+      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass, ${word(count('✗'))} fail against a measured number and ${notMeasured(count('—'))}`,
     );
   });
 });

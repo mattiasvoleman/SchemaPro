@@ -6,7 +6,7 @@ but the mobile apps, which are **Rastra** and **Rastra vårdnadshavare**. The
 repository, packages, code identifiers, database, environment variables, API
 paths and storage keys keep the old name; see PRODUCT.md.
 
-AI-driven school scheduling & attendance platform. A school admin sets up the
+School scheduling & attendance platform. A school admin sets up the
 catalog (subjects, rooms, groups, teachers), defines the curriculum demand and
 availability constraints, and lets a CP-SAT solver generate a conflict-free
 master timetable — which is then published into a dated calendar that powers
@@ -38,8 +38,8 @@ teacher/student schedule views and offline-first attendance tracking.
 - **API** (`src/`): NestJS gateway. Verifies Supabase JWTs, resolves the app
   role from the `Users` table, and runs every query inside
   `PrismaService.withRls()` so PostgreSQL RLS is enforced end-to-end. Also the
-  PII-masking proxy in front of the AI engine.
-- **AI engine** (`optimization-engine/`): Python FastAPI + Google OR-Tools
+  PII-masking proxy in front of the engine.
+- **Engine** (`optimization-engine/`): Python FastAPI + Google OR-Tools
   CP-SAT solver. Receives **only anonymized UUIDs and numbers** — never names,
   emails or free text. Returns a weekly plan plus a conflict analysis.
 - **Mobile** (`mobile/`): Expo/React Native app for teachers, pupils and
@@ -106,7 +106,7 @@ the demo school ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §37).
 
 - Node.js 22.12+ and npm 11 (`engines` in `package.json`)
 - A [Supabase](https://supabase.com) project (Auth + Postgres)
-- Python 3.11+ (for the AI engine)
+- Python 3.11+ (for the engine)
 
 ### 1. Database + API
 
@@ -123,7 +123,7 @@ npm run dev:api            # http://localhost:4000
 The API must connect as the least-privilege `app_authenticated` role (a member
 of `authenticated`, not the table owner) so RLS applies to every query.
 
-### 2. AI engine
+### 2. Engine
 
 ```bash
 cd optimization-engine
@@ -187,7 +187,7 @@ mail), against the database the operator names and reading no `.env` file; see
 Follows the non-negotiable constraints in `.cursorrules`:
 
 - **Privacy by design.** All keys are anonymized UUIDv4. PII lives exclusively
-  on `Users` and is stripped at the gateway — the AI engine and any external
+  on `Users` and is stripped at the gateway — the engine and any external
   service only ever see fresh, per-request anonymous ids.
 - **RLS everywhere.** Every table in the schema has row-level security (section
   12 of the RLS suite, `scripts/test/rls-policies.sql`, fails the build for a

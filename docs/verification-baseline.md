@@ -20,9 +20,9 @@ machine-dependent; CI numbers are the ones that gate.
 
 ## Scorecard
 
-Seven of fifteen rows pass (2026-11-25). Six have a harness and a measured
+Seven of fifteen rows pass (2026-12-12). Seven have a harness and a measured
 number they are failing against — which is the point: before this work none of
-them could be evaluated at all — and two are not measured.
+them could be evaluated at all — and one is not measured.
 
 | Gate | Status |
 | :--- | :--- |
@@ -38,7 +38,7 @@ them could be evaluated at all — and two are not measured.
 | Solver, 2,000 students | ✗ 1,300 validated (~9.5 min); 2,000 now measured honestly: TIMEOUT at 570s (that bench school gives every class lessons of its own; the weeks that stop the engine are of another form, measured in `docs/solve-corpus-measurement.md` and DEPLOYMENT §35) |
 | Web dependency audit | ✓ pass (0/0/0) |
 | API P99 latency | ✗ §2 not met on the CI runner: reads p99 46–181ms vs 50ms (their p50 35–61ms, 56–61ms on the slowest CPU model), write p99 17–167ms vs 150ms over 300 samples; gated relative to the run's authenticated-read floor instead, where sixteen healthy runs on three CPU models pass (read shares 0.871–0.962 vs ≥ 0.80) and a handler with four extra statements (about 22% more expensive, as its share has it) fails 4 of 4 |
-| Lighthouse LCP/TTI | — not yet run |
+| Lighthouse LCP/TTI | ✗ §2 not met on the three public pages under Slow 4G (login, English login and forgot-password): LCP 1,455–1,472 ms vs 1,200 and TTI 2,156–2,162 ms vs 1,500, measured by the nightly `lighthouse` job on 2026-09-13 (TBT 102–153 ms vs 100); that job gates them just above what it measured (LCP 1,600, TTI 2,400, TBT 200 ms, CLS 0.1, accessibility 100: `web/lighthouserc.json`), so it holds the measured state against regressions and is not the §2 target; the nightly Quality Gates runs of 2026-12-10 and 2026-12-11 passed. The signed-in pages are not measured |
 | Web unit coverage | ✗ functions 93.96% and branches 90.77% vs 95%; lines 96.4% and statements 95.52% are over (floors: lines 87, statements 85, functions 83, branches 79; was 88.98% lines on 2026-08-05) |
 | INP | — not lab-measurable at all |
 
@@ -357,8 +357,8 @@ hits.
 | Route-own JS, other tier | ≤ 170KB | **150.0KB** (`/calendar-feed`) | ✓ |
 | Shared framework runtime | ≤ 132KB (130KB until 2026-11-22) | **128.7KB** (126.1KB) | ✓ |
 | §2 flat total-payload budget | ≤ 150KB | 311.6KB worst (303.9KB), 83 of 93 routes over | ✗ (see below) |
-| LCP (Slow 4G) | ≤ 1.2s | not measured | — |
-| TTI | ≤ 1.5s | not measured | — |
+| LCP (Slow 4G) | ≤ 1.2s | **1.455–1.472s** on the three public pages (2026-09-13; the nightly gate holds ≤ 1.6s) | ✗ |
+| TTI | ≤ 1.5s | **2.156–2.162s** on the same pages (the nightly gate holds ≤ 2.4s) | ✗ |
 | INP | ≤ 100ms | **not lab-measurable** | — |
 
 `npm run bench:bundle` — **all 93 routes pass their tier budgets** (30 in
@@ -472,8 +472,9 @@ closest lab proxy, as an error at 200ms, with max-potential-fid as a 100ms warni
 100ms target needs RUM — `web-vitals` reporting to an analytics endpoint. That
 does not exist yet, so this row cannot be honestly closed by CI alone.
 
-LCP and TTI need a Lighthouse run against the built app; the build now succeeds
-so these are unblocked — `npm run bench:lighthouse`.
+LCP and TTI are measured by the nightly `lighthouse` job (`npm run bench:lighthouse`,
+`web/lighthouserc.json`) against the built app, on the three public pages only; the
+signed-in pages have no Lighthouse run.
 
 ## Backend / solver
 
