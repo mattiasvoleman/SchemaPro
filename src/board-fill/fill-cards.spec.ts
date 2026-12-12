@@ -1,5 +1,6 @@
 import type { RoomFact } from '../calendar/possible-times';
 import type { RoomNeeds } from '../optimization/room-eligibility';
+import { timeBound } from '../../test/utils/stryker-bound';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
@@ -206,7 +207,7 @@ describe('a room for each member (g727)', () => {
   it('says there is none at once when the members are more than the rooms they can have: eleven members for ten rooms took 1.7 s, twelve for eleven some twenty, and each one more ten times as long', () => {
     const started = Date.now();
     expect(roomsFor(alone, Array.from({ length: 11 }, () => rooms(10)))).toBeNull();
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(Date.now() - started).toBeLessThan(timeBound(500));
   });
 
   it('says there is none when a few members can have only the same few rooms, though the rest can have any', () => {
