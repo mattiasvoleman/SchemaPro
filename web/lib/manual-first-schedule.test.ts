@@ -47,13 +47,37 @@ interface World {
   ask: string;
   /** The card's sentences, in both languages. */
   cards: { sv: string; en: string };
+  /** The dialog's sentence about the order of the rounds (`fillDialog.roundsPlan`). */
+  rounds: string;
 }
 const REAL: World = {
   dto: DTO,
   service: SERVICE,
   ask: ASK,
   cards: { sv: sv.generate.timeoutAccount.next.TIGHT_WEEK, en: en.generate.timeoutAccount.next.TIGHT_WEEK },
+  rounds: sv.fillDialog.roundsPlan,
 };
+
+/**
+ * The sentences 3.9 stands on, by their words. A measurement cannot be held to the code, but a sentence that is struck or turned round
+ * (the advice not to hold the board's lessons, the order of the rounds, that the time is an estimate) can be held to being there.
+ */
+const KEPT = [
+  "Frigör tid",
+  "Håll därför inte brädets lektioner i hopp om att motorn lägger resten",
+  "Lägg färdigt för hand på brädet",
+  "Mätningen hittade ingen väg som lägger en skola av den här formen hela vägen",
+  "Tiden är uppskattad och inget löfte",
+  "tar en årskurs i taget, den högsta först",
+] as const;
+
+/** What 3.9 calls a place or a choice in the program, in the one message that says it (the labels in `<span class="ui">` are held by manual-pilotkit.test.ts). */
+const NAMES: ReadonlyArray<readonly [string, string]> = [
+  ["Blev över", sv.fillDialog.leftTitle],
+  ["Får lektioner som redan ligger flyttas?", sv.fillDialog.mayMove],
+  ["Möjliga tider", sv.boardTray.timesTitle],
+  ["Marginal mellan lektioner", sv.frameTimes.changeover.replace(/ \(minuter\)$/, "")],
+];
 
 /** What is wrong with 3.9, 3.7 or the card, as sentences; empty when nothing is. */
 function problemsOf(manual: string, world: World = REAL): string[] {
@@ -78,6 +102,14 @@ function problemsOf(manual: string, world: World = REAL): string[] {
 
   const moved = constant(world.dto, "FILL_MAX_MOVED");
   if (!s39.includes(`högst ${moved} i allt`)) problems.push(`3.9 does not say that the choice to move moves at most ${moved} lessons, as the gateway holds it`);
+
+  for (const sentence of KEPT) if (!s39.includes(sentence)) problems.push(`3.9 does not say: "${sentence}"`);
+  for (const [name, message] of NAMES) {
+    if (!s39.includes(name)) problems.push(`3.9 does not name "${name}"`);
+    if (message !== name) problems.push(`the program says "${message}", and 3.9 says "${name}"`);
+  }
+  // 3.9 says the highest year goes first: so must the dialog (roundsPlan), or the manual is describing another order than the one the program takes.
+  if (!world.rounds.includes("den högsta först")) problems.push("the dialog no longer says that the rounds take the highest year first");
 
   if (!s37.includes("hur du då lägger ett första schema med brädet, står i 3.9")) problems.push("3.7's warning before step 9 does not point to 3.9");
   if (!s37.includes("säger 3.9 hur du ändå får ett första schema")) problems.push("3.7's step 9 does not point to 3.9");
@@ -118,6 +150,10 @@ describe("the check finds what it is for", () => {
     ["a proposal given another time than the gateway gives it", inSection((x) => x.replace("högst 20 sekunder att föreslå", "högst 60 sekunder att föreslå"))],
     ["a Ta in given another time than the gateway gives it", inSection((x) => x.replace("(en omgång får två)", "(en omgång får tre)"))],
     ["a move that moves another number than the gateway's", inSection((x) => x.replace("högst 30 i allt", "högst 50 i allt"))],
+    ["the advice not to hold the board's lessons struck", inSection((x) => x.replace(/Håll därför inte brädets lektioner i hopp om att motorn lägger\s+resten\./, ""))],
+    ["the order of the rounds turned round", inSection((x) => x.replace("tar en årskurs i taget,\n      den högsta först", "tar en årskurs i taget,\n      den lägsta först"))],
+    ["the estimate's own warning struck", inSection((x) => x.replace("Tiden är uppskattad och inget löfte.", ""))],
+    ["a choice called by a name the dialog does not have", inSection((x) => x.replace("Får lektioner som redan ligger flyttas?", "Låt redan lagda lektioner få flyttas"))],
     ["3.9 gone", (m) => m.replace('<h3 id="s39"', '<h3 id="s39x"')],
     ["3.9 renamed", (m) => m.replace('<span class="num">3.9</span>Ditt första schema</h3>', '<span class="num">3.9</span>Första schemat</h3>')],
     ["3.7's warning with no pointer", (m) => m.replace("står i 3.9.", "står i 3.8.")],
