@@ -312,6 +312,54 @@ describe('DEPLOYMENT.md', () => {
   });
 });
 
+describe('PRODUCT.md lists every module of the gateway, one line each (Q2)', () => {
+  // A module is a directory under src/ that holds a *.module.ts (AppModule is src/app.module.ts and no directory's). The document says which they are, how many,
+  // how many of them are plumbing, and which directories have none: a module added or taken away without a line in PRODUCT.md turns this red.
+  const directories = readdirSync(join(ROOT, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  const hasModule = (directory: string): boolean => readdirSync(join(ROOT, 'src', directory)).some((file) => file.endsWith('.module.ts'));
+  const modules = directories.filter(hasModule).sort();
+  const withoutModule = directories.filter((directory) => !hasModule(directory)).sort();
+  const lines = [...read('PRODUCT.md').matchAll(/^- `src\/([a-z-]+)`: (.*)$/gm)];
+  const listed = lines.map((line) => line[1]!).sort();
+  const plumbing = lines.filter((line) => line[2]!.startsWith('Plumbing:')).length;
+
+  it('has a line for each directory that holds a module, and for no other', () => {
+    expect(listed).toEqual(modules);
+  });
+
+  it('says how many modules there are, and how many of them are plumbing', () => {
+    expect(product).toContain(`The gateway has ${modules.length} modules under \`src/\` (${modules.length - plumbing} that are the product and ${plumbing} that are plumbing)`);
+  });
+
+  it('names the directories that have no module of their own', () => {
+    const sentence = product.slice(product.indexOf(` ${capital(word(withoutModule.length))} directories under \`src/\` have no module of their own`));
+    expect(sentence).not.toBe('');
+    for (const directory of withoutModule) expect(sentence.slice(0, sentence.indexOf('.', 120))).toContain(`\`${directory}\``);
+  });
+});
+
+describe('the numbers the documents quote off a file, one line each (Q2, g710 F2)', () => {
+  it('the README and the audit say as many models as the schema has', () => {
+    const models = (read('prisma/schema.prisma').match(/^model /gm) ?? []).length;
+    expect(flat(read('README.md'))).toContain(`\`prisma/schema.prisma\`, ${models} models on`);
+    expect(flat(read('docs/SECURITY_AUDIT.md'))).toContain(`it has ${models} models today`);
+  });
+
+  it('the baseline says the versions of next and next-intl that web/package.json asks for', () => {
+    const { dependencies } = JSON.parse(read('web/package.json')) as { dependencies: Record<string, string> };
+    expect(flat(baseline)).toContain(`asks for \`next ${dependencies['next']}\` and \`next-intl ${dependencies['next-intl']}\``);
+  });
+
+  it('DEPLOYMENT says as many weeks as the gate has', () => {
+    const source = read('optimization-engine/benchmarks/school_corpus.py');
+    const block = source.slice(source.indexOf('GATE_WEEKS: tuple[str, ...] = ('));
+    const weeks = block.slice(0, block.indexOf('\n)')).split('\n').filter((line) => /^ {4}"[a-z0-9-]+",$/.test(line)).length;
+    expect(flat(deployment)).toContain(`the same ${weeks} weeks (\`GATE_WEEKS\`)`);
+  });
+});
+
 describe('README.md and the security audit do not say the schema has twelve tables', () => {
   it('the README says every table, and what keeps it so', () => {
     const readme = read('README.md');
