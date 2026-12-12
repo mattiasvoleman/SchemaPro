@@ -27,7 +27,7 @@
     "test:mutation": "npm install --no-save --no-audit --no-fund @stryker-mutator/core@9.6.1 @stryker-mutator/jest-runner@9.6.1 @stryker-mutator/instrumenter@9.6.1 @stryker-mutator/api@9.6.1 typed-inject@5.0.0 && node scripts/mutation-slice.mjs",
     "test:e2e": "TZ=UTC jest --selectProjects e2e --runInBand",
     "test:openapi": "TZ=UTC jest --config jest.openapi.config.js",
-    "openapi:generate": "OPENAPI_WRITE=1 TZ=UTC jest --config jest.openapi.config.js test/openapi-file.openapi-spec.ts",
+    "openapi:generate": "OPENAPI_WRITE=1 TZ=UTC jest --config jest.openapi.config.js test/openapi-answers.openapi-spec.ts && OPENAPI_WRITE=1 TZ=UTC jest --config jest.openapi.config.js test/openapi-file.openapi-spec.ts",
     "prisma:generate": "prisma generate",
     "prisma:format": "prisma format",
     "prisma:validate": "prisma validate",
