@@ -53,6 +53,45 @@ async function board(extra: Partial<React.ComponentProps<typeof TimetableGrid>> 
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("the board's keys for a profile that does not write the schedule (g464 L-5)", () => {
+  /** What area-refusal.tsx puts on the page for such a profile: the board is inert for the pointer. */
+  const inert = () => {
+    const style = document.createElement("style");
+    style.textContent = '[data-writes-inert~="SCHEMALAGGNING"]{pointer-events:none}';
+    document.head.appendChild(style);
+    return style;
+  };
+
+  it("lets the arrows move focus but takes nothing up and runs no command: the gateway would refuse them with a 403", async () => {
+    const style = inert();
+    try {
+      const { onLessonChange, onLessonCommand, container } = await board();
+      card("mon-9").focus();
+      key("mon-9", { key: "ArrowDown" });
+      expect(card("mon-11")).toHaveFocus();
+      key("mon-11", { key: " " });
+      key("mon-11", { key: "m" });
+      expect(ghost(container)).toBeNull();
+      key("mon-11", { key: "l" });
+      key("mon-11", { key: "Delete" });
+      key("mon-11", { key: "ArrowDown", altKey: true });
+      expect(onLessonCommand).not.toHaveBeenCalled();
+      expect(onLessonChange).not.toHaveBeenCalled();
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("is the board's keys as before for a profile that writes: the same keys pick up and lock", async () => {
+    const { container, onLessonCommand } = await board();
+    card("mon-9").focus();
+    key("mon-9", { key: "l" });
+    expect(onLessonCommand).toHaveBeenCalled();
+    key("mon-9", { key: " " });
+    expect(ghost(container)).not.toBeNull();
+  });
+});
+
 describe("the board's keys: focus", () => {
   it("has one card in the tab order, the first of the week, and the others reached with the arrows", async () => {
     await board();

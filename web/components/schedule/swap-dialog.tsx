@@ -538,7 +538,7 @@ export function SwapDialog({
  * or, for a lesson let go on a taken time, the swap with the one lesson that stands there (`swap`).
  */
 export type ProposalAsk =
-  | { kind: "pair"; lessonId: string; otherLessonId: string }
+  | { kind: "pair"; lessonId: string; otherLessonId: string; /** Where the two stand as the page holds them: it is in the key of the question, so that a lesson moved under an open dialog asks again (g516 L-6). */ standing?: string }
   | { kind: "room"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
   | { kind: "swap"; lessonId: string; target: { dayOfWeek: number; startMinutes: number } }
   /**
@@ -827,7 +827,7 @@ export function SwapPairDialog({ open, onOpenChange, lessons, teacherName, roomN
         </DialogHeader>
         {open && first && second ? (
           <SwapProposals
-            ask={{ kind: "pair", lessonId: first.id, otherLessonId: second.id }}
+            ask={{ kind: "pair", lessonId: first.id, otherLessonId: second.id, standing: `${first.dayOfWeek} ${first.startTime}|${second.dayOfWeek} ${second.startTime}` }}
             labelOf={labelOf}
             teacherName={teacherName ?? (() => null)}
             roomName={roomName ?? (() => null)}

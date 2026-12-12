@@ -388,7 +388,8 @@ export function BoardKeys(props: BoardKeysProps) {
           const option = times ? optionNumbered(times, Number(key)) : null;
           const length = lesson.endMinutes - lesson.startMinutes;
           // On a phone only the day the lesson is in is drawn, and the marker stays in it (as for the arrows).
-          if (!option || (p.shownDay !== null && option.dayOfWeek !== p.shownDay)) {
+          // A time the gateway offers outside the hours the board draws (it is asked from 07:00 to 18:00, the board shows 08:00 to 16:00 unless a lesson stands outside them) is no square to put the marker on (g489 L-2).
+          if (!option || (p.shownDay !== null && option.dayOfWeek !== p.shownDay) || option.startMinutes < bounds.dayStartMinutes || option.startMinutes + length > bounds.dayEndMinutes) {
             say("numberNone", { rank: Number(key) });
             return;
           }
@@ -432,6 +433,11 @@ export function BoardKeys(props: BoardKeysProps) {
         }
         return;
       }
+
+      // A profile that does not write the schedule has the board inert for the pointer (data-writes-inert, area-refusal.tsx), and the keys that write are inert with it: they would only
+      // be refused by the gateway, with a 403 after the card had been picked up, moved and put down (g464 L-5). The arrows above, which only move focus, are the reading's.
+      const column = event.target instanceof Element ? event.target.closest("[data-writes-inert]") : null;
+      if (column && getComputedStyle(column).pointerEvents === "none") return;
 
       if ((key === " " && !event.shiftKey) || (key === "m" || key === "M")) {
         consume();

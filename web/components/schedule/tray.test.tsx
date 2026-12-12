@@ -187,6 +187,21 @@ describe("the panel of Att lägga", () => {
     expect(rows[4]).toContain("Läggs med blocket");
   });
 
+  it("has controls of at least 44 px on a touch screen: the class chooser, Stäng, the mark and the retry (g509 L-7)", async () => {
+    gateway();
+    panel();
+    await screen.findByRole("list");
+    expect(screen.getByLabelText("Klass").className).toContain("min-h-11");
+    expect(screen.getByRole("button", { name: "Stäng Att lägga" }).className).toContain("size-11");
+    expect(screen.getAllByRole("checkbox").some((box) => box.closest("label")!.className.includes("size-11"))).toBe(true);
+    cleanup();
+    get.mockImplementation(async () => {
+      throw new Error("down");
+    });
+    panel();
+    expect((await screen.findByRole("button", { name: "Försök igen" })).className).toContain("min-h-11");
+  });
+
   it("offers Lägg for the bricks that can be laid alone, and not for a block's or one nobody teaches", async () => {
     gateway();
     panel();

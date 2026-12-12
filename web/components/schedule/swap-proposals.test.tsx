@@ -374,4 +374,22 @@ describe("SwapPairDialog: the dialog of the two marked lessons", () => {
     expect(screen.getByText("Tisdag 10:00:")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Byt plats" })).toBeInTheDocument();
   });
+
+  it("asks again when one of the two lessons has been moved under the open dialog: the list on screen is of the old hours (g516 L-6)", async () => {
+    swaps.pair.mutateAsync.mockResolvedValue(pairOk());
+    const lessons = [
+      { id: "l-a", dayOfWeek: 1, startTime: "08:00:00" },
+      { id: "l-b", dayOfWeek: 2, startTime: "10:00:00" },
+    ];
+    const { rerender } = render(<SwapPairDialog open onOpenChange={vi.fn()} lessons={lessons} onApplied={onApplied} />);
+    await waitFor(() => expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(1));
+    // The same two lessons at the same hours: nothing new is asked.
+    rerender(<SwapPairDialog open onOpenChange={vi.fn()} lessons={[...lessons]} onApplied={onApplied} />);
+    await act(async () => {});
+    expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(1);
+    // One of them stands at another hour: the same two ids, and a new question.
+    rerender(<SwapPairDialog open onOpenChange={vi.fn()} lessons={[{ ...lessons[0]!, startTime: "09:00:00" }, lessons[1]!]} onApplied={onApplied} />);
+    await waitFor(() => expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(2));
+    expect(swaps.pair.mutateAsync).toHaveBeenLastCalledWith({ lessonId: "l-a", otherLessonId: "l-b" });
+  });
 });
