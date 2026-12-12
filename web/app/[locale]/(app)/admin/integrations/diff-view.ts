@@ -105,6 +105,21 @@ export function withAll(overrides: Overrides, rows: SyncChange[], status: RunSta
   return next;
 }
 
+/**
+ * A pupil's day of age that the register gives or moves, with nothing to decide about it (K6b). A school gets one per pupil at its
+ * first full sync, so the review counts them in one row: a thousand rows is no review. A day set by hand (it has a code) and a
+ * protected identity's stand on their own.
+ */
+export function isDayFromRegister(change: SyncChange): boolean {
+  return (
+    change.entity === "PERSON" && change.op === "UPDATE" && change.conflictCode === null && !change.protectedIdentity &&
+    typeof change.after?.["adultFrom"] === "string"
+  );
+}
+
+/** Fewer than this are listed one by one, with their names. */
+export const DAY_ROWS_LISTED = 5;
+
 /** What a row is called when nothing names it: by what it is about. */
 export function unknownSubjectKey(entity: ChangeEntity): "unknownPerson" | "unknownGroup" | "unknownOrganisation" {
   if (entity === "GROUP") return "unknownGroup";
@@ -175,6 +190,15 @@ export function readChange(
   switch (change.entity) {
     case "PERSON": {
       if (change.op === "UPDATE") {
+        // The day a pupil is of age (K6b), from the register's birth date.
+        const toDay = text(after, "adultFrom");
+        if (toDay) {
+          const fromDay = text(before, "adultFrom");
+          return {
+            subject: byLocal(change.localId) ?? byExternal(change.externalId),
+            detail: fromDay ? { key: "adultFromChange", values: { from: fromDay, to: toDay } } : { key: "adultFromSet", values: { to: toDay } },
+          };
+        }
         const fromEmail = text(before, "email");
         const toEmail = text(after, "email");
         if (fromEmail || toEmail) {

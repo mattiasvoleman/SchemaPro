@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, type SchoolUnitType } from '@prisma/client';
+import { parseUtcDate } from '../../calendar/publish-days';
 import { normaliseUnitTypes, SCHOOL_UNIT_TYPES, spansOverlap } from '../../school-units/school-unit-map';
 import type { ChangeEntity, ChangeOp, ProtectionKind } from './diff';
 
@@ -270,6 +271,8 @@ export async function applyChanges(
 
   // --- persons --------------------------------------------------------------
   const personCreates = of('PERSON', 'CREATE').filter((change) => change.externalId && change.after);
+  // The day a pupil is of age (K6b), where the register gave a birth date: its own table, written after the person.
+  const createdDays: Array<{ userId: string; schoolId: string; adultFrom: Date; fromRegister: true }> = [];
   const personRows = personCreates.map((change) => {
     const id = randomUUID();
     userByExt.set(change.externalId!, id);
@@ -291,6 +294,12 @@ export async function applyChanges(
     };
   });
   for (const rows of chunks(personRows)) await tx.user.createMany({ data: rows });
+  for (const [index, change] of personCreates.entries()) {
+    const born = str(change.after!['adultFrom']);
+    const person = personRows[index]!;
+    if (person.role === 'STUDENT' && born) createdDays.push({ userId: person.id, schoolId, adultFrom: parseUtcDate(born)!, fromRegister: true });
+  }
+  for (const rows of chunks(createdDays)) await tx.pupilAdultDate.createMany({ data: rows });
 
   // A LINK needs an active row, a RELINK links a row that was deactivated and wakes it (never an administrator's).
   await linkByStatement(
@@ -340,6 +349,27 @@ export async function applyChanges(
          SET "firstName" = v.first_name, "lastName" = v.last_name, "updatedAt" = ${stamp}
         FROM (VALUES ${Prisma.join(values)}) AS v(id, first_name, last_name)
        WHERE u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" <> 'SCHOOL_ADMIN'`);
+    rows.forEach(({ change }) => done(change));
+  }
+
+  // The day a pupil is of age (K6b): a pupil's alone, as the table's trigger holds.
+  const days: Array<{ change: StoredChange; userId: string }> = [];
+  for (const change of of('PERSON', 'UPDATE').filter((c) => typeof c.after?.['adultFrom'] === 'string')) {
+    const userId = userOf(change);
+    if (!userId) {
+      skip(change, 'SS12000_DEPENDENCY_NOT_APPLIED');
+      continue;
+    }
+    days.push({ change, userId });
+  }
+  for (const rows of chunks(days)) {
+    const values = rows.map(({ change, userId }) => Prisma.sql`(${userId}::uuid, ${str(change.after!['adultFrom'])}::date)`);
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom", "fromRegister")
+      SELECT u."id", u."schoolId", v.adult_from, true
+        FROM (VALUES ${Prisma.join(values)}) AS v(id, adult_from)
+        JOIN "Users" u ON u."id" = v.id AND u."schoolId" = ${schoolId}::uuid AND u."role" = 'STUDENT'
+      ON CONFLICT ("userId") DO UPDATE SET "adultFrom" = excluded."adultFrom", "fromRegister" = true`);
     rows.forEach(({ change }) => done(change));
   }
   for (const change of of('PERSON', 'REACTIVATE')) {

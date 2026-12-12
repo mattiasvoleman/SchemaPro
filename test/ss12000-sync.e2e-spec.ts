@@ -427,7 +427,9 @@ describe('SS12000 sync (e2e)', () => {
       // A partial night says when it wrote (k15): its deactivations read as the sync's.
       expect(run).toMatchObject({ status: 'DIFF_READY', autoApplied: true, appliedAt: expect.any(Date) });
       const applied = w.changes.filter((c) => c['applied']);
-      expect(applied.map((c) => `${c['entity']}:${c['op']}`)).toEqual(['PERSON:UPDATE']);
+      // The rename, and the linked pupil's day of age from the register's birth date (K6b).
+      expect(applied.map((c) => `${c['entity']}:${c['op']}`)).toEqual(['PERSON:UPDATE', 'PERSON:UPDATE']);
+      expect(w.rawStatements.some((sql) => sql.includes('INSERT INTO "PupilAdultDates"'))).toBe(true);
       expect(w.changes.find((c) => c['op'] === 'DEACTIVATE')).toMatchObject({ applied: false, autoApplicable: false, localId: '10000002-0000-4000-8000-000000000000' });
       expect(harness.tx.user.createMany).not.toHaveBeenCalled();
       expect(w.rawStatements.some((sql) => sql.includes('SET "isActive" = false'))).toBe(false);
@@ -506,7 +508,8 @@ describe('SS12000 sync (e2e)', () => {
       expect(w.runs).toEqual([
         expect.objectContaining({ trigger: 'SCHEDULED', status: 'DIFF_READY', autoApplied: true, autoApplyBlockedReason: 'PROTECTION_REVIEW' }),
       ]);
-      expect(w.changes.filter((c) => c['applied']).map((c) => `${c['entity']}:${c['op']}`)).toEqual(['PERSON:UPDATE']);
+      // The rename and the day of age, as above (K6b).
+      expect(w.changes.filter((c) => c['applied']).map((c) => `${c['entity']}:${c['op']}`)).toEqual(['PERSON:UPDATE', 'PERSON:UPDATE']);
       expect(w.source).toMatchObject({ modifiedCursor: null, lastAppliedAt: expect.any(Date) });
     });
 

@@ -148,6 +148,10 @@ export interface LocalUser {
   ss12000Id: string | null;
   invited: boolean;
   updatedAt: Date;
+  /** PupilAdultDates.adultFrom, YYYY-MM-DD, the day a pupil is of age; null where there is none. */
+  adultFrom: string | null;
+  /** That day came from the register, and was not set by hand. */
+  adultFromRegister: boolean;
   /** Inactive because an applied sync change deactivated them, and untouched since. */
   deactivatedBySync: boolean;
 }
@@ -562,6 +566,29 @@ export function computeDiff(input: DiffInput): DiffResult {
     }
   }
 
+  /*
+   * The day a pupil is of age (K6b, PupilAdultDates): the register's where it gives a birth date. A day nobody has set is given,
+   * and a day that came from the register moves with it, both by themselves at night where the person is linked. A day set by
+   * hand stands: the register's is proposed, deselected, as a name edited here is. A source with no birth date changes nothing,
+   * and one no pupil can have is said, while the pupil has no day.
+   */
+  const dayOfAge = (person: S1Person, localId: string | null, local: Pick<LocalUser, 'adultFrom' | 'adultFromRegister'>, isProt: boolean) => {
+    if (person.birthDateUnusable) {
+      if (local.adultFrom === null) {
+        note('PERSON', 'INFO', 'PERSON_BIRTH_DATE_UNUSABLE', person.id, localId, { firstName: person.givenName, lastName: person.familyName }, isProt);
+      }
+      return;
+    }
+    if (!person.adultFrom || person.adultFrom === local.adultFrom) return;
+    const byHand = local.adultFrom !== null && !local.adultFromRegister;
+    push({
+      entity: 'PERSON', op: 'UPDATE', externalId: person.id, localId,
+      before: { adultFrom: local.adultFrom }, after: { adultFrom: person.adultFrom },
+      conflictCode: byHand ? 'PERSON_ADULT_DATE_SET_BY_HAND' : null,
+      selected: !byHand, autoApplicable: !byHand && localId !== null, protectedIdentity: isProt,
+    });
+  };
+
   for (const person of inScope) {
     const roles = derivedRoles(person.id);
     const isProt = protectedIds.has(person.id);
@@ -599,6 +626,7 @@ export function computeDiff(input: DiffInput): DiffResult {
           selected: !localEdit, autoApplicable: !localEdit, protectedIdentity: isProt,
         });
       }
+      if (linked.role === 'STUDENT') dayOfAge(person, linked.id, linked, isProt);
       const email = pickEmail(person, linked.role);
       if (email && email !== (linked.email ?? '').trim().toLowerCase()) {
         const holders = (usersByEmail.get(email) ?? []).filter((u) => u.id !== linked.id);
@@ -651,6 +679,8 @@ export function computeDiff(input: DiffInput): DiffResult {
           conflictCode: 'PERSON_MATCHES_INACTIVE', selected: false, autoApplicable: false, protectedIdentity: isProt,
         });
         plans.set(person.id, { localId: match.id, role: match.role, linked: false });
+        // Written only if the RELINK beside it is applied.
+        if (match.role === 'STUDENT') dayOfAge(person, null, match, isProt);
         continue;
       }
       push({
@@ -670,6 +700,7 @@ export function computeDiff(input: DiffInput): DiffResult {
           conflictCode: null, selected: true, autoApplicable: false, protectedIdentity: isProt,
         });
       }
+      if (match.role === 'STUDENT') dayOfAge(person, null, match, isProt);
       continue;
     }
     if ((claims.get(email) ?? 0) > 1) {
@@ -691,9 +722,16 @@ export function computeDiff(input: DiffInput): DiffResult {
     push({
       entity: 'PERSON', op: 'CREATE', externalId: person.id, localId: null,
       before: null,
-      after: { role: primary, firstName: person.givenName, lastName: person.familyName, middleName: person.middleName, email, ...protectionOf(person.id) },
+      after: {
+        role: primary, firstName: person.givenName, lastName: person.familyName, middleName: person.middleName, email,
+        ...(primary === 'STUDENT' && person.adultFrom ? { adultFrom: person.adultFrom } : {}),
+        ...protectionOf(person.id),
+      },
       conflictCode: code, selected, autoApplicable: false, protectedIdentity: isProt,
     });
+    if (primary === 'STUDENT' && person.birthDateUnusable) {
+      note('PERSON', 'INFO', 'PERSON_BIRTH_DATE_UNUSABLE', person.id, null, { firstName: person.givenName, lastName: person.familyName }, isProt);
+    }
     plans.set(person.id, { localId: null, role: primary, linked: false });
   }
 
