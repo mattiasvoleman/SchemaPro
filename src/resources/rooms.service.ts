@@ -6,6 +6,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { assertRoomTypeIsTheSchools } from './room-type-ref';
 import type { CreateRoomDto, UpdateRoomDto } from './dto/room.dto';
+import { ROOM_GRADES_ORDER } from '../common/kept-sentences';
 
 @Injectable()
 export class RoomsService {
@@ -171,7 +172,7 @@ function assertOrderedGradeRange(
 ): void {
   if (typeof min === 'number' && typeof max === 'number' && min > max) {
     throw new BadRequestException(
-      'Lägsta årskurs kan inte vara högre än högsta årskurs.',
+      { message: 'Lägsta årskurs kan inte vara högre än högsta årskurs.', code: ROOM_GRADES_ORDER },
     );
   }
 }

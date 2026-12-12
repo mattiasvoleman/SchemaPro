@@ -215,6 +215,7 @@ import type {
 } from './interfaces/ai-engine-payload.interface';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /**
  * Masking proxy between NestJS and the Python AI engine.
@@ -5508,7 +5509,7 @@ export class OptimizationProxyService {
                   this.logger.error(
                     `AI engine at ${this.aiConfig.baseUrl} answered ${error.response.status}; a redirect is not followed`,
                   );
-                  throw new HttpException({ message: ENGINE_ERROR }, HttpStatus.BAD_GATEWAY);
+                  throw new HttpException({ message: ENGINE_ERROR, code: ENGINE_UNAVAILABLE_CODE }, HttpStatus.BAD_GATEWAY);
                 }
                 // What came back when it says nothing a school may read: the status alone tells an edge's 502 from the
                 // engine's own 500, and nothing logged it, so the run of 2026-11-23 left no number to read. The body's
@@ -5679,7 +5680,7 @@ export class OptimizationProxyService {
                   error.response.status,
                 );
               }
-              throw new ServiceUnavailableException(ENGINE_UNAVAILABLE);
+              throw new ServiceUnavailableException({ message: ENGINE_UNAVAILABLE, code: ENGINE_UNAVAILABLE_CODE });
             }),
           ),
       );
@@ -5715,7 +5716,7 @@ export class OptimizationProxyService {
         return this.callAiEngine<TResponse>(path, without, maps, options);
       }
       if (error instanceof HttpException) throw error;
-      throw new ServiceUnavailableException(ENGINE_UNAVAILABLE);
+      throw new ServiceUnavailableException({ message: ENGINE_UNAVAILABLE, code: ENGINE_UNAVAILABLE_CODE });
     }
   }
 
@@ -6162,7 +6163,10 @@ export class OptimizationProxyService {
       throw (
         input.refusals?.mismatch?.() ??
         new HttpException(
-          'The AI engine returned a solution that does not match the requested timetable. The existing timetable was left unchanged.',
+          {
+            message: 'The AI engine returned a solution that does not match the requested timetable. The existing timetable was left unchanged.',
+            code: ENGINE_UNAVAILABLE_CODE,
+          },
           HttpStatus.BAD_GATEWAY,
         )
       );
@@ -6185,7 +6189,10 @@ export class OptimizationProxyService {
       throw (
         input.refusals?.mismatch?.() ??
         new HttpException(
-          'The AI engine returned a solution that does not hold the lessons the school pinned. The existing timetable was left unchanged.',
+          {
+            message: 'The AI engine returned a solution that does not hold the lessons the school pinned. The existing timetable was left unchanged.',
+            code: ENGINE_UNAVAILABLE_CODE,
+          },
           HttpStatus.BAD_GATEWAY,
         )
       );

@@ -53,6 +53,7 @@ import {
   type RequirementRow,
   type ResolvedLesson,
 } from './exchange-plan';
+import { ACADEMIC_YEAR_NOT_FOUND, UNKNOWN_FORMAT } from '../common/problems';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -194,7 +195,7 @@ export class ScheduleExchangeService {
     format: ExchangeFormat,
     user: AuthenticatedUser,
   ): Promise<RenderedFile> {
-    if (!EXCHANGE_FORMATS.includes(format)) throw new BadRequestException('Okänt format.');
+    if (!EXCHANGE_FORMATS.includes(format)) throw new BadRequestException({ message: 'Okänt format.', code: UNKNOWN_FORMAT });
     return this.prisma.withRls(user, async (tx) => {
       const loaded = await this.load(tx, academicYearId);
       const doc = documentOf(loaded.schoolName, loaded.ctx, loaded.blocksById);
@@ -381,7 +382,7 @@ export class ScheduleExchangeService {
 
   /** The upload read as lessons: a refused format, or a file that cannot be read, is a 400 with its code and nothing read of the school. */
   private parse(dto: { format: ExchangeFormat; files: UploadedFile[]; periods?: string }): ParsedExchange {
-    if (!EXCHANGE_FORMATS.includes(dto.format)) throw new BadRequestException('Okänt format.');
+    if (!EXCHANGE_FORMATS.includes(dto.format)) throw new BadRequestException({ message: 'Okänt format.', code: UNKNOWN_FORMAT });
     try {
       return readUpload(dto.format, dto.files, dto.periods === undefined ? {} : { periods: dto.periods });
     } catch (error) {
@@ -791,7 +792,7 @@ export class ScheduleExchangeService {
         school: { select: { name: true } },
       },
     });
-    if (!year) throw new NotFoundException('Läsåret finns inte.');
+    if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     return year;
   }
 

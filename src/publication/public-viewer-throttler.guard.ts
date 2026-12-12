@@ -1,9 +1,10 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerException } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { WindowedThrottlerStorage } from '../common/windowed-throttler-storage';
 import { tokenHashOf, viewerTokenOf } from './public-token';
 import { MISSES, ViewerMissLimiter } from './viewer-miss-limiter';
+import { TOO_MANY_REQUESTS } from '../common/problems';
+import { RateLimitedException } from '../common/rate-limited.exception';
 
 /** Per viewer address: a class opening the link at 08:00 is thirty addresses. */
 export const PER_CLIENT = { limit: 120, ttl: 60_000 };
@@ -65,8 +66,9 @@ export class PublicViewerThrottlerGuard implements CanActivate {
 
   private refuse(response: Response, seconds: number): never {
     response.setHeader('Cache-Control', 'no-store');
-    response.setHeader('Retry-After', String(Math.max(seconds, 1)));
-    throw new ThrottlerException();
+    const retryAfter = Math.max(seconds, 1);
+    response.setHeader('Retry-After', String(retryAfter));
+    throw new RateLimitedException({ message: 'Too many requests. Try again shortly.', code: TOO_MANY_REQUESTS, params: { seconds: retryAfter } });
   }
 
   /** Keys held, for the tests that bound them. */

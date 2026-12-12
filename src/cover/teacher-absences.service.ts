@@ -26,6 +26,7 @@ import { coversOfAbsence, readPassBoard, type CoverRow } from './supervision-cov
 import { undoCover } from './supervision-cover.service';
 import { spansMeet } from '../supervision/pass-days';
 import type { CreateAbsenceDto, EndAbsenceDto, ListAbsencesQueryDto, UpdateAbsenceDto } from './dto/cover.dto';
+import { TEACHER_ABSENCE_NOT_FOUND } from '../common/problems';
 
 export const ABSENCE_RANGE = 'ABSENCE_RANGE';
 export const ABSENCE_TOO_FAR_BACK = 'ABSENCE_TOO_FAR_BACK';
@@ -515,7 +516,7 @@ export class TeacherAbsencesService {
       where: { id },
       select: { ...ABSENCE_SELECT, status: true },
     });
-    if (!row) throw new NotFoundException('Frånvaron finns inte.');
+    if (!row) throw new NotFoundException({ message: 'Frånvaron finns inte.', code: TEACHER_ABSENCE_NOT_FOUND });
     return row;
   }
 

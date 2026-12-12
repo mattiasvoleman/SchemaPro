@@ -29,6 +29,8 @@ import { readPassCalendar } from '../cover/supervision-cover-reads';
 import { schoolTimezone } from '../cover/cover-context';
 import { lockTeachers } from '../cover/cover-decisions';
 import { passDates, passRunsOn, passSpan } from './pass-days';
+import { REQUEST_NOT_VALID } from '../common/problems';
+import { SUPERVISION_AREA_NAME_MISSING, SUPERVISION_GRADES_HALF } from '../common/kept-sentences';
 
 /**
  * Rastvaktsschema (migration 20261207090000): the school's rastvaktsområden,
@@ -242,7 +244,7 @@ function shiftView(
 
 function normaliseName(name: string): string {
   const trimmed = name.trim();
-  if (trimmed === '') throw new BadRequestException('name: området behöver ett namn.');
+  if (trimmed === '') throw new BadRequestException({ message: 'name: området behöver ett namn.', code: SUPERVISION_AREA_NAME_MISSING });
   return trimmed;
 }
 
@@ -250,7 +252,7 @@ function normaliseName(name: string): string {
 function assertSpan(min: number | null, max: number | null): void {
   if ((min === null) !== (max === null)) {
     throw new BadRequestException(
-      'minGradeLevel och maxGradeLevel: ange båda årskurserna, eller ingen för alla stadier.',
+      { message: 'minGradeLevel och maxGradeLevel: ange båda årskurserna, eller ingen för alla stadier.', code: SUPERVISION_GRADES_HALF },
     );
   }
   if (min !== null && max !== null && min > max) {
@@ -269,7 +271,7 @@ function assertWindow(startTime: string, endTime: string): void {
     if (!/^([01]\d|2[0-3]):[0-5]\d(:\d{2})?$/.test(value)) {
       throw new BadRequestException(`${field}: anges som ett klockslag mellan 00:00 och 23:59.`);
     }
-    if (carriesSeconds(value)) throw new BadRequestException(`${field}: anges i hela minuter.`);
+    if (carriesSeconds(value)) throw new BadRequestException({ message: `${field}: anges i hela minuter.`, code: REQUEST_NOT_VALID, params: { reason: 'ANGES_I_HELA_MINUTER' } });
   }
   if (minutesOf(endTime) <= minutesOf(startTime)) {
     throw new BadRequestException(

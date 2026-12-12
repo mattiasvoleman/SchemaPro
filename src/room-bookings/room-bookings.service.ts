@@ -18,6 +18,7 @@ import type {
   CreateRoomBookingDto,
   DecideRoomBookingDto,
 } from './dto/room-booking.dto';
+import { BOOKING_ALREADY_DECIDED, BOOKING_ONLY_BOOKER, REQUEST_NOT_VALID, RESOURCE_BOOKING_NOT_FOUND, ROOM_BOOKED_AT_TIME, ROOM_USED_BY_LESSON } from '../common/problems';
 
 export interface RoomBookingResult {
   id: string;
@@ -77,10 +78,10 @@ export class RoomBookingsService {
     const startsAt = new Date(dto.startsAt);
     const endsAt = new Date(dto.endsAt);
     if (endsAt <= startsAt) {
-      throw new BadRequestException('endsAt must be after startsAt.');
+      throw new BadRequestException({ message: 'endsAt must be after startsAt.', code: REQUEST_NOT_VALID, params: { reason: 'ENDSAT_MUST_BE_AFTER_STARTSAT' } });
     }
     if (endsAt <= new Date()) {
-      throw new BadRequestException('Bookings must be in the future.');
+      throw new BadRequestException({ message: 'Bookings must be in the future.', code: REQUEST_NOT_VALID, params: { reason: 'BOOKINGS_MUST_BE_IN_THE' } });
     }
 
     return this.prisma.withRls(user, async (tx) => {
@@ -89,7 +90,7 @@ export class RoomBookingsService {
         select: { id: true, requiresApproval: true },
       });
       if (!room) {
-        throw new BadRequestException('Room not found.');
+        throw new BadRequestException({ message: 'Room not found.', code: REQUEST_NOT_VALID, params: { reason: 'ROOM_NOT_FOUND' } });
       }
 
       // Special rooms need admin approval; admins booking directly skip it.
@@ -111,7 +112,7 @@ export class RoomBookingsService {
         .catch((error: unknown) => {
           if (isRoomAlreadyHeld(error)) {
             throw new ConflictException(
-              'That room is already booked for this time.',
+              { message: 'That room is already booked for this time.', code: ROOM_BOOKED_AT_TIME },
             );
           }
           throw error;
@@ -135,15 +136,15 @@ export class RoomBookingsService {
         where: { id },
         select: { id: true, bookedById: true, status: true, endsAt: true },
       });
-      if (!booking) throw new NotFoundException('Booking not found.');
+      if (!booking) throw new NotFoundException({ message: 'Booking not found.', code: RESOURCE_BOOKING_NOT_FOUND });
       if (
         user.role !== Role.SCHOOL_ADMIN &&
         booking.bookedById !== user.userId
       ) {
-        throw new ForbiddenException('Only the booker may cancel this booking.');
+        throw new ForbiddenException({ message: 'Only the booker may cancel this booking.', code: BOOKING_ONLY_BOOKER });
       }
       if (booking.status === 'CANCELLED' || booking.status === 'REJECTED') {
-        throw new BadRequestException('Booking is already closed.');
+        throw new BadRequestException({ message: 'Booking is already closed.', code: BOOKING_ALREADY_DECIDED });
       }
 
       const updated = await tx.roomBooking.update({
@@ -177,9 +178,9 @@ export class RoomBookingsService {
           room: { select: { name: true } },
         },
       });
-      if (!booking) throw new NotFoundException('Booking not found.');
+      if (!booking) throw new NotFoundException({ message: 'Booking not found.', code: RESOURCE_BOOKING_NOT_FOUND });
       if (booking.status !== 'PENDING') {
-        throw new BadRequestException('Booking is already decided.');
+        throw new BadRequestException({ message: 'Booking is already decided.', code: BOOKING_ALREADY_DECIDED });
       }
 
       const updated = await tx.roomBooking.update({
@@ -295,7 +296,7 @@ export class RoomBookingsService {
       select: { id: true },
     });
     if (lessonClash) {
-      throw new ConflictException('A scheduled lesson already uses that room then.');
+      throw new ConflictException({ message: 'A scheduled lesson already uses that room then.', code: ROOM_USED_BY_LESSON });
     }
   }
 }

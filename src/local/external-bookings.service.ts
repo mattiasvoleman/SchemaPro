@@ -32,6 +32,8 @@ import type {
 } from './local-types';
 import { isQuantityExhausted } from './resource-bookings.service';
 import { minutesOfClock, wholeSchoolHolidays } from './school-time';
+import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { EXTERNAL_BOOKING_CONTACT_MISSING } from '../common/kept-sentences';
 
 /** The title of every day of a series, in the room's calendar: the hirer is not named there. */
 export const EXTERNAL_DAY_TITLE = 'Extern bokning';
@@ -142,26 +144,26 @@ export class ExternalBookingsService {
       startTime: dto.startTime,
       endTime: dto.endTime,
     };
-    if (dto.endDate < dto.startDate) throw new BadRequestException('endDate must not be before startDate.');
+    if (dto.endDate < dto.startDate) throw new BadRequestException({ message: 'endDate must not be before startDate.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE' } });
     if (Date.parse(`${dto.endDate}T00:00:00Z`) - Date.parse(`${dto.startDate}T00:00:00Z`) > 400 * DAY_MS) {
-      throw new BadRequestException('A series is at most 400 days.');
+      throw new BadRequestException({ message: 'A series is at most 400 days.', code: REQUEST_NOT_VALID, params: { reason: 'A_SERIES_IS_AT_MOST' } });
     }
-    if (dto.endTime <= dto.startTime) throw new BadRequestException('endTime must be after startTime.');
-    if (dto.target === 'ROOM' && (!dto.roomId || dto.resourceId)) throw new BadRequestException('A room series names a room and no resource.');
-    if (dto.target === 'RESOURCE' && (!dto.resourceId || dto.roomId)) throw new BadRequestException('A resource series names a resource and no room.');
+    if (dto.endTime <= dto.startTime) throw new BadRequestException({ message: 'endTime must be after startTime.', code: REQUEST_NOT_VALID, params: { reason: 'ENDTIME_MUST_BE_AFTER_STARTTIME' } });
+    if (dto.target === 'ROOM' && (!dto.roomId || dto.resourceId)) throw new BadRequestException({ message: 'A room series names a room and no resource.', code: REQUEST_NOT_VALID, params: { reason: 'A_ROOM_SERIES_NAMES_A' } });
+    if (dto.target === 'RESOURCE' && (!dto.resourceId || dto.roomId)) throw new BadRequestException({ message: 'A resource series names a resource and no room.', code: REQUEST_NOT_VALID, params: { reason: 'A_RESOURCE_SERIES_NAMES_A' } });
 
     // The school, its ramtider and lov, the room or resource and the room's loans: one statement.
     const statics = await readStatics(tx, { roomId: dto.target === 'ROOM' ? (dto.roomId as string) : null, resourceId: dto.target === 'RESOURCE' ? (dto.resourceId as string) : null }, dto.startDate, dto.endDate);
     const timeZone = statics.timeZone;
     const today = todayInZone(timeZone).toISOString().slice(0, 10);
-    if (dto.startDate < today) throw new BadRequestException('A series cannot start in the past.');
+    if (dto.startDate < today) throw new BadRequestException({ message: 'A series cannot start in the past.', code: REQUEST_NOT_VALID, params: { reason: 'A_SERIES_CANNOT_START_IN' } });
 
     let target: Target;
     if (dto.target === 'ROOM') {
-      if (!statics.room) throw new BadRequestException('Room not found.');
+      if (!statics.room) throw new BadRequestException({ message: 'Room not found.', code: REQUEST_NOT_VALID, params: { reason: 'ROOM_NOT_FOUND' } });
       target = { kind: 'ROOM', id: statics.room.id, name: statics.room.name, years: statics.room.years, quantity: 1 };
     } else {
-      if (!statics.resource) throw new BadRequestException('Resource not found.');
+      if (!statics.resource) throw new BadRequestException({ message: 'Resource not found.', code: REQUEST_NOT_VALID, params: { reason: 'RESOURCE_NOT_FOUND' } });
       target = { kind: 'RESOURCE', id: statics.resource.id, name: statics.resource.name, years: { min: null, max: null }, quantity: statics.resource.quantity };
     }
     const wanted = dto.target === 'RESOURCE' ? (dto.resourceQuantity ?? 1) : 1;
@@ -169,7 +171,7 @@ export class ExternalBookingsService {
       throw new BadRequestException(`Det finns bara ${target.quantity} av resursen.`);
     }
     const days = expandRule(rule, timeZone);
-    if (days.length === 0) throw new BadRequestException('Regeln ger inga dagar.');
+    if (days.length === 0) throw new BadRequestException({ message: 'Regeln ger inga dagar.', code: REQUEST_NOT_VALID, params: { reason: 'REGELN_GER_INGA_DAGAR' } });
 
     const schoolFacts: SchoolFacts = {
       frames: statics.frames,
@@ -216,7 +218,7 @@ export class ExternalBookingsService {
     const phone = blankAsNone(dto.contactPhone);
     const email = blankAsNone(dto.contactEmail);
     if (phone === null && email === null) {
-      throw new BadRequestException('Ange telefonnummer eller e-postadress till kontaktpersonen.');
+      throw new BadRequestException({ message: 'Ange telefonnummer eller e-postadress till kontaktpersonen.', code: EXTERNAL_BOOKING_CONTACT_MISSING });
     }
     try {
       return await this.prisma.withRls(user, async (tx) => {
@@ -326,7 +328,7 @@ export class ExternalBookingsService {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
       const row = await tx.externalBooking.findUnique({ where: { id }, select: SERIES_SELECT });
-      if (!row) throw new NotFoundException('External booking not found.');
+      if (!row) throw new NotFoundException({ message: 'External booking not found.', code: EXTERNAL_BOOKING_NOT_FOUND });
       const [summary] = await this.summaries(tx, schoolId, [row]);
       const timeZone = (await tx.school.findFirst({ select: { timezone: true } }))?.timezone ?? 'Europe/Stockholm';
       const days = row.roomId
@@ -442,11 +444,11 @@ export class ExternalBookingsService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         const current = await tx.externalBooking.findUnique({ where: { id }, select: { contactPhone: true, contactEmail: true } });
-        if (!current) throw new NotFoundException('External booking not found.');
+        if (!current) throw new NotFoundException({ message: 'External booking not found.', code: EXTERNAL_BOOKING_NOT_FOUND });
         const phone = dto.contactPhone !== undefined ? blankAsNone(dto.contactPhone) : current.contactPhone;
         const email = dto.contactEmail !== undefined ? blankAsNone(dto.contactEmail) : current.contactEmail;
         if (phone === null && email === null) {
-          throw new BadRequestException('Ange telefonnummer eller e-postadress till kontaktpersonen.');
+          throw new BadRequestException({ message: 'Ange telefonnummer eller e-postadress till kontaktpersonen.', code: EXTERNAL_BOOKING_CONTACT_MISSING });
         }
         const row = await tx.externalBooking.update({
           where: { id },
@@ -474,8 +476,8 @@ export class ExternalBookingsService {
     try {
       return await this.prisma.withRls(user, async (tx) => {
         const current = await tx.externalBooking.findUnique({ where: { id }, select: { cancelledAt: true } });
-        if (!current) throw new NotFoundException('External booking not found.');
-        if (current.cancelledAt) throw new BadRequestException('Serien är redan avbokad.');
+        if (!current) throw new NotFoundException({ message: 'External booking not found.', code: EXTERNAL_BOOKING_NOT_FOUND });
+        if (current.cancelledAt) throw new BadRequestException({ message: 'Serien är redan avbokad.', code: EXTERNAL_BOOKING_ALREADY_CANCELLED });
         const now = new Date();
         const row = await tx.externalBooking.update({ where: { id }, data: { cancelledAt: now }, select: SERIES_SELECT });
         const open = { externalBookingId: id, status: { in: ['PENDING', 'APPROVED'] as Array<'PENDING' | 'APPROVED'> }, startsAt: { gt: now } };
@@ -499,7 +501,7 @@ export class ExternalBookingsService {
     try {
       await this.prisma.withRls(user, async (tx) => {
         const series = await tx.externalBooking.findUnique({ where: { id }, select: { cancelledAt: true, endDate: true } });
-        if (!series) throw new NotFoundException('External booking not found.');
+        if (!series) throw new NotFoundException({ message: 'External booking not found.', code: EXTERNAL_BOOKING_NOT_FOUND });
         const today = (await this.today(tx)).slice(0, 10);
         if (series.cancelledAt === null && day(series.endDate) >= today) {
           throw new ConflictException({
@@ -522,14 +524,14 @@ export class ExternalBookingsService {
       return await this.prisma.withRls(user, async (tx) => {
         const timeZone = (await tx.school.findFirst({ select: { timezone: true } }))?.timezone ?? 'Europe/Stockholm';
         const series = await tx.externalBooking.findUnique({ where: { id }, select: { roomId: true } });
-        if (!series) throw new NotFoundException('External booking not found.');
+        if (!series) throw new NotFoundException({ message: 'External booking not found.', code: EXTERNAL_BOOKING_NOT_FOUND });
         const model = series.roomId ? tx.roomBooking : tx.resourceBooking;
         const entry = await (model as typeof tx.roomBooking).findFirst({
           where: { id: dayId, externalBookingId: id },
           select: { id: true, startsAt: true, endsAt: true, status: true },
         });
-        if (!entry) throw new NotFoundException('Day not found.');
-        if (entry.status === 'CANCELLED') throw new BadRequestException('Dagen är redan avbokad.');
+        if (!entry) throw new NotFoundException({ message: 'Day not found.', code: EXTERNAL_BOOKING_DAY_NOT_FOUND });
+        if (entry.status === 'CANCELLED') throw new BadRequestException({ message: 'Dagen är redan avbokad.', code: EXTERNAL_BOOKING_ALREADY_CANCELLED });
         await (model as typeof tx.roomBooking).update({ where: { id: dayId }, data: { status: 'CANCELLED' } });
         return {
           id: entry.id,

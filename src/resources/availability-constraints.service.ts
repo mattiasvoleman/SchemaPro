@@ -14,6 +14,7 @@ import type {
   CreateAvailabilityConstraintDto,
   UpdateAvailabilityConstraintDto,
 } from './dto/availability-constraint.dto';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 @Injectable()
 export class AvailabilityConstraintsService {
@@ -26,7 +27,7 @@ export class AvailabilityConstraintsService {
     const schoolId = requireSchoolId(user);
     this.assertResourceShape(dto);
     if (!dto.dayOfWeek && !dto.date) {
-      throw new BadRequestException('Provide either dayOfWeek or date.');
+      throw new BadRequestException({ message: 'Provide either dayOfWeek or date.', code: REQUEST_NOT_VALID, params: { reason: 'PROVIDE_EITHER_DAYOFWEEK_OR_DATE' } });
     }
     assertWindow(dto.startTime, dto.endTime);
 
@@ -159,7 +160,7 @@ export class AvailabilityConstraintsService {
     if (dto.resourceType === ConstraintResource.GRADE_LEVEL) {
       if (dto.minGradeLevel == null && dto.maxGradeLevel == null) {
         throw new BadRequestException(
-          'A GRADE_LEVEL constraint must state at least one year bound.',
+          { message: 'A GRADE_LEVEL constraint must state at least one year bound.', code: REQUEST_NOT_VALID, params: { reason: 'A_GRADE_LEVEL_CONSTRAINT_MUST' } },
         );
       }
       if (
@@ -168,12 +169,12 @@ export class AvailabilityConstraintsService {
         dto.minGradeLevel > dto.maxGradeLevel
       ) {
         throw new BadRequestException(
-          'minGradeLevel must not be greater than maxGradeLevel.',
+          { message: 'minGradeLevel must not be greater than maxGradeLevel.', code: REQUEST_NOT_VALID, params: { reason: 'MINGRADELEVEL_MUST_NOT_BE_GREATER' } },
         );
       }
       if (dto.userId || dto.roomId || dto.studentGroupId) {
         throw new BadRequestException(
-          'A GRADE_LEVEL constraint must not reference a teacher, room or group.',
+          { message: 'A GRADE_LEVEL constraint must not reference a teacher, room or group.', code: REQUEST_NOT_VALID, params: { reason: 'A_GRADE_LEVEL_CONSTRAINT_MUST' } },
         );
       }
       return;
@@ -189,7 +190,7 @@ export class AvailabilityConstraintsService {
     };
     if (!expectations[dto.resourceType]) {
       throw new BadRequestException(
-        `A ${dto.resourceType} constraint must reference the matching resource id.`,
+        { message: `A ${dto.resourceType} constraint must reference the matching resource id.`, code: REQUEST_NOT_VALID, params: { reason: 'A_CONSTRAINT_MUST_REFERENCE_THE' } },
       );
     }
   }
@@ -210,7 +211,7 @@ function assertWindow(startTime: string, endTime: string): void {
   assertWholeMinutes('endTime', endTime);
 
   if (minutesOf(startTime) >= minutesOf(endTime)) {
-    throw new BadRequestException('startTime must be before endTime.');
+    throw new BadRequestException({ message: 'startTime must be before endTime.', code: REQUEST_NOT_VALID, params: { reason: 'STARTTIME_MUST_BE_BEFORE_ENDTIME' } });
   }
 }
 

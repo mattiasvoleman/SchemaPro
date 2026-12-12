@@ -42,6 +42,8 @@ import { lockApplyYearKey, lockYearForGrundschemaEdit } from './regeneration-loc
 import { loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { readOtherSchoolHolds } from './other-school-holds';
 import { rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
+import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /** The code a stale apply answers with, so the page recomputes rather than guesses. */
 export const ROOM_PROPOSAL_STALE = 'ROOM_PROPOSAL_STALE';
@@ -421,7 +423,7 @@ export class RoomOptimizationService {
     });
     // Without this, an unknown year reads as an empty timetable and the page
     // is told its rooms are already as good as they get.
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     // Whose classes these are, from the flags just read: the active year
     // costs nothing more, and a rolled year not yet activated reads the
     // pupils its activation would place — in propose and in apply alike, so a
@@ -680,7 +682,7 @@ export class RoomOptimizationService {
           `Rejected a room proposal: it moves lesson ${change.lessonId} to room ${change.roomId}, which the request did not allow.`,
         );
         throw new HttpException(
-          'The AI engine returned a room proposal that does not match the request.',
+          { message: 'The AI engine returned a room proposal that does not match the request.', code: ENGINE_UNAVAILABLE_CODE },
           HttpStatus.BAD_GATEWAY,
         );
       }
@@ -811,23 +813,23 @@ function checkedMoves(state: YearState, changes: RoomChangeDto[]): Map<string, R
   const moves = new Map<string, RoomChangeDto>();
   for (const change of changes) {
     if (moves.has(change.lessonId)) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is moved more than once.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is moved more than once.`, code: REQUEST_NOT_VALID, params: { reason: 'LESSON_IS_MOVED_MORE_THAN' } });
     }
     const lesson = lessons.get(change.lessonId);
     if (!lesson) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is not in this academic year.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is not in this academic year.`, code: REQUEST_NOT_VALID, params: { reason: 'LESSON_IS_NOT_IN_THIS' } });
     }
     // A locked lesson keeps its room, and a parked one occupies none.
     if (lesson.isLocked || lesson.isParked) {
       throw new BadRequestException(
-        `Lesson ${change.lessonId} is ${lesson.isLocked ? 'locked' : 'parked'} and keeps its room.`,
+        { message: `Lesson ${change.lessonId} is ${lesson.isLocked ? 'locked' : 'parked'} and keeps its room.`, code: REQUEST_NOT_VALID, params: { reason: 'LESSON_IS_AND_KEEPS_ITS' } },
       );
     }
     if (!rooms.has(change.toRoomId)) {
-      throw new BadRequestException(`Room ${change.toRoomId} does not exist.`);
+      throw new BadRequestException({ message: `Room ${change.toRoomId} does not exist.`, code: REQUEST_NOT_VALID, params: { reason: 'ROOM_DOES_NOT_EXIST' } });
     }
     if (change.toRoomId === change.fromRoomId) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is moved to the room it is in.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is moved to the room it is in.`, code: REQUEST_NOT_VALID, params: { reason: 'LESSON_IS_MOVED_TO_THE' } });
     }
     if (lesson.roomId !== change.fromRoomId) throw stale();
     moves.set(change.lessonId, change);

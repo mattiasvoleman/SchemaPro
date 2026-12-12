@@ -49,6 +49,7 @@ import {
 import { CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
 import { proposeDay, type DayProposal, type ProposalLesson } from './day-proposal';
 import type { ApplyDto } from './dto/cover.dto';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 export const COVER_PROPOSAL_STALE = 'COVER_PROPOSAL_STALE';
 
@@ -134,7 +135,7 @@ export class CoverSuggestionsService {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
       const [lesson] = await this.readLessons(tx, [lessonId]);
-      if (!lesson) throw new NotFoundException('Lesson not found.');
+      if (!lesson) throw new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
       const timezone = await schoolTimezone(tx, schoolId);
       const year = await this.yearOf(tx, lesson.studentGroupId);
       const read = await readPersonDays(tx, {

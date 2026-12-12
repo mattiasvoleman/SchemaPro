@@ -14,6 +14,7 @@ import type {
   UpdateReasonDto,
 } from './dto/cover.dto';
 import { recordRead } from '../access-log/access-log';
+import { COVER_AVAILABILITY_NOT_FOUND, COVER_POOL_MEMBER_NOT_FOUND, COVER_REASON_NOT_FOUND } from '../common/problems';
 
 export interface ReasonView {
   id: string;
@@ -91,7 +92,7 @@ export class CoverSettingsService {
   async updateReason(id: string, dto: UpdateReasonDto, user: AuthenticatedUser): Promise<ReasonView> {
     return this.write(user, async (tx) => {
       const current = await tx.teacherAbsenceReason.findUnique({ where: { id }, select: REASON_SELECT });
-      if (!current) throw new NotFoundException('Orsaken finns inte.');
+      if (!current) throw new NotFoundException({ message: 'Orsaken finns inte.', code: COVER_REASON_NOT_FOUND });
       if (dto.label !== undefined && current.builtin !== null) {
         throw new BadRequestException({
           message: 'label: en inbyggd orsak byter inte namn; arkivera den och lägg till en egen.',
@@ -160,7 +161,7 @@ export class CoverSettingsService {
   async removeFromPool(userId: string, user: AuthenticatedUser): Promise<void> {
     await this.write(user, async (tx) => {
       const { count } = await tx.substitutePoolMember.deleteMany({ where: { userId } });
-      if (count === 0) throw new NotFoundException('Personen står inte i vikariepoolen.');
+      if (count === 0) throw new NotFoundException({ message: 'Personen står inte i vikariepoolen.', code: COVER_POOL_MEMBER_NOT_FOUND });
     });
   }
 
@@ -219,7 +220,7 @@ export class CoverSettingsService {
     await this.write(user, async (tx) => {
       // RLS: the admin any window, a member their own.
       const { count } = await tx.substituteAvailability.deleteMany({ where: { id } });
-      if (count === 0) throw new NotFoundException('Tillgängligheten finns inte.');
+      if (count === 0) throw new NotFoundException({ message: 'Tillgängligheten finns inte.', code: COVER_AVAILABILITY_NOT_FOUND });
     });
   }
 

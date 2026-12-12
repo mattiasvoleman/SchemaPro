@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { REQUEST_NOT_VALID } from './problems';
 
 /**
  * The solver's time grid, as the API understands it.
@@ -107,7 +108,7 @@ export function carriesSeconds(time: string): boolean {
 export function assertWholeMinutes(field: string, time: string): void {
   if (carriesSeconds(time)) {
     throw new BadRequestException(
-      `${field} must be whole minutes; seconds cannot be placed on the solver's ${SLOT_MINUTES}-minute grid.`,
+      { message: `${field} must be whole minutes; seconds cannot be placed on the solver's ${SLOT_MINUTES}-minute grid.`, code: REQUEST_NOT_VALID, params: { reason: 'MUST_BE_WHOLE_MINUTES_SECONDS' } },
     );
   }
 }

@@ -14,6 +14,8 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseTimeString, toWallClock } from '../common/utils/time';
 import { SLOT_MINUTES, minutesOf } from '../common/solver-grid';
 import type { UpsertTeacherWorkRuleDto } from './dto/teacher-work-rule.dto';
+import { TEACHER_NOT_FOUND, TEACHER_WORK_RULES_OWN_ONLY } from '../common/problems';
+import { LUNCH_RULE_HALF, LUNCH_WINDOW_ORDER, WORK_RULES_TEACHERS_ONLY } from '../common/kept-sentences';
 
 /**
  * A teacher's arbetstid as the client sees it: clock strings, not 1970
@@ -239,7 +241,7 @@ export class TeacherWorkRulesService {
     if (user.role === Role.SCHOOL_ADMIN) return;
     if (requireUserId(user) !== userId) {
       throw new ForbiddenException(
-        'En lärare kan bara ändra sin egen arbetstid. Be en administratör ändra en kollegas.',
+        { message: 'En lärare kan bara ändra sin egen arbetstid. Be en administratör ändra en kollegas.', code: TEACHER_WORK_RULES_OWN_ONLY },
       );
     }
   }
@@ -312,7 +314,7 @@ function assertLunchIsWhole(dto: UpsertTeacherWorkRuleDto): void {
   ).length;
   if (present !== 0 && present !== 3) {
     throw new BadRequestException(
-      'Ange lunchens längd och hela fönstret, eller inget av dem — en halv lunchregel går inte att tolka.',
+      { message: 'Ange lunchens längd och hela fönstret, eller inget av dem — en halv lunchregel går inte att tolka.', code: LUNCH_RULE_HALF },
     );
   }
 }
@@ -366,7 +368,7 @@ function assertLunchFits(dto: UpsertTeacherWorkRuleDto): void {
   const width = minutesOf(lunchEndTime) - minutesOf(lunchStartTime);
   if (width <= 0) {
     throw new BadRequestException(
-      'Lunchfönstret måste sluta efter att det börjat.',
+      { message: 'Lunchfönstret måste sluta efter att det börjat.', code: LUNCH_WINDOW_ORDER },
     );
   }
   if (width < lunchMinutes) {
@@ -414,11 +416,11 @@ async function assertIsStaff(tx: PrismaClient, userId: string): Promise<void> {
     select: { role: true },
   });
   if (!target) {
-    throw new NotFoundException(`Teacher ${userId} not found.`);
+    throw new NotFoundException({ message: `Teacher ${userId} not found.`, code: TEACHER_NOT_FOUND });
   }
   if (target.role !== 'TEACHER' && target.role !== 'SCHOOL_ADMIN') {
     throw new BadRequestException(
-      'En arbetstid hör till en lärare. Elever och vårdnadshavare undervisar inte.',
+      { message: 'En arbetstid hör till en lärare. Elever och vårdnadshavare undervisar inte.', code: WORK_RULES_TEACHERS_ONLY },
     );
   }
 }

@@ -13,6 +13,7 @@ import type {
   CreateSchoolBreakDto,
   UpdateSchoolBreakDto,
 } from './dto/school-break.dto';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A break as the API states it: the two DATE columns as the plain YYYY-MM-DD
@@ -217,7 +218,7 @@ export class SchoolBreaksService {
             // Which row, because a list of sixty with one outside the year is
             // otherwise a refusal to find by eye.
             if (error instanceof BadRequestException) {
-              throw new BadRequestException(`breaks[${index}]: ${error.message}`);
+              throw new BadRequestException({ message: `breaks[${index}]: ${error.message}`, code: REQUEST_NOT_VALID, params: { reason: 'BREAKS' } });
             }
             throw error;
           }
@@ -684,7 +685,7 @@ export class SchoolBreaksService {
     endDate: Date,
   ): void {
     if (endDate < startDate) {
-      throw new BadRequestException('endDate must not be before startDate.');
+      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE' } });
     }
     if (!year) return;
 
@@ -717,7 +718,7 @@ export class SchoolBreaksService {
   ): void {
     if ((minGradeLevel === null) !== (maxGradeLevel === null)) {
       throw new BadRequestException(
-        'State both minGradeLevel and maxGradeLevel, or neither.',
+        { message: 'State both minGradeLevel and maxGradeLevel, or neither.', code: REQUEST_NOT_VALID, params: { reason: 'STATE_BOTH_MINGRADELEVEL_AND_MAXGRADELEV' } },
       );
     }
     if (
@@ -726,7 +727,7 @@ export class SchoolBreaksService {
       minGradeLevel > maxGradeLevel
     ) {
       throw new BadRequestException(
-        'minGradeLevel must not be greater than maxGradeLevel.',
+        { message: 'minGradeLevel must not be greater than maxGradeLevel.', code: REQUEST_NOT_VALID, params: { reason: 'MINGRADELEVEL_MUST_NOT_BE_GREATER' } },
       );
     }
   }

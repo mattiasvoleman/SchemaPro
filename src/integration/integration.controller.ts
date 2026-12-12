@@ -37,6 +37,7 @@ import { parseScopes, SCOPES } from './ss12000-v2/scopes';
 import { newWebhookSecret, webhookSecretAad } from './ss12000-v2/signing';
 import { Ss12000Secrets } from './ss12000-sync/ss12000-sync.providers';
 import { sqlStateOf } from './ss12000-sync/errors';
+import { ACTION_NOT_FOUND } from '../common/problems';
 
 /**
  * The two bodies below are typed inline (`{ scopes?: unknown }`), which a
@@ -236,7 +237,7 @@ export class IntegrationKeysController {
     @Param('action') action: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    if (action !== 'pause' && action !== 'resume') throw new NotFoundException();
+    if (action !== 'pause' && action !== 'resume') throw new NotFoundException({ message: 'No such action.', code: ACTION_NOT_FOUND });
     const data =
       action === 'pause'
         ? { suspendedAt: new Date(), suspendedReason: 'ADMIN' }

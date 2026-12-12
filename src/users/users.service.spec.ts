@@ -2806,7 +2806,7 @@ describe('UsersService', () => {
           applied: false,
           dryRun: false,
           done: [P1, P3],
-          refused: [{ id: P2, code: null, message: 'studentGroupId: klassen finns inte i skolan.' }],
+          refused: [{ id: P2, code: 'STUDENT_GROUP_NOT_FOUND', message: 'studentGroupId: klassen finns inte i skolan.' }],
         });
         expect(tx.user.update.mock.calls.map(([args]) => (args as { where: { id: string } }).where.id)).toEqual([P1, P2, P3]);
         expect(told()).toEqual([]);

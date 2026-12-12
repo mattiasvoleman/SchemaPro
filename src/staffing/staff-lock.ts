@@ -1,5 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Prisma, UserRole } from '@prisma/client';
+import { TEACHER_NOT_FOUND } from '../common/problems';
 
 /**
  * Whose post, behörighet or uppdrag may exist at all: a TEACHER's or a
@@ -51,7 +52,7 @@ export async function lockStaffRow(
     FOR NO KEY UPDATE
   `;
   if (!row) {
-    throw new NotFoundException(`Teacher ${userId} not found.`);
+    throw new NotFoundException({ message: `Teacher ${userId} not found.`, code: TEACHER_NOT_FOUND });
   }
   if (row.role !== 'TEACHER' && row.role !== 'SCHOOL_ADMIN') {
     throw new BadRequestException(

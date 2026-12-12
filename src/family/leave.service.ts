@@ -27,6 +27,7 @@ import {
 import { assertMayActForStudent, schoolIdOf } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
+import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
 
 /** What every absence an approved leave writes says (decisions of 20261015090000 and 20261023091000). */
 export const APPROVED_LEAVE_NOTE = 'Approved leave';
@@ -541,7 +542,7 @@ export class LeaveService {
     const me = requireUserId(user);
     return this.prisma.withRls(user, async (tx) => {
       const request = await tx.leaveRequest.findUnique({ where: { id }, select: { requestedById: true, studentId: true, status: true } });
-      if (!request) throw new NotFoundException('Leave request not found.');
+      if (!request) throw new NotFoundException({ message: 'Leave request not found.', code: LEAVE_REQUEST_NOT_FOUND });
       if (request.requestedById !== me && !(user.role === Role.STUDENT && request.studentId === me && (await pupilIsOfAge(tx, me)))) {
         throw new ForbiddenException({ message: 'Only whoever filed a leave request, or the pupil of age it is about, takes it back.', code: LEAVE_WITHDRAW_NOT_YOURS });
       }
@@ -592,7 +593,7 @@ export class LeaveService {
       const [row] = await tx.$queryRaw<Array<{ taken: boolean }>>`SELECT app.leave_request_taken(${id}::uuid) AS "taken"`;
       if (row?.taken) return alreadyDecided();
     }
-    return new NotFoundException('Leave request not found.');
+    return new NotFoundException({ message: 'Leave request not found.', code: LEAVE_REQUEST_NOT_FOUND });
   }
 
   // ---------------------------------------------------------------------

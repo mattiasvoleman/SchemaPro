@@ -11,6 +11,8 @@ import { readScopeVersions } from './assignment-scope-reader';
 import type { UpsertScopeAssessmentDto } from './dto/scope-assessment.dto';
 import { mayReadHrOf } from './hr-visibility';
 import { lockStaffRow } from './staff-lock';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { SCOPE_ASSESSMENT_EMPTY, SCOPE_DAY_WITHOUT_INITIATIVE, SCOPE_INITIATIVE_WITHOUT_DAY, SCOPE_NOT_IN_FORCE_YEAR, SCOPE_NUMBERING_UNCOVERED } from '../common/kept-sentences';
 
 /**
  * One teacher's assessment for one läsår, as the gateway answers it. `hrHidden` is true when the reader may not read the HR of THIS
@@ -125,7 +127,7 @@ export class ScopeAssessmentsService {
       // assessments: row security gives such a year no rows, and a page cannot tell "none yet" from "the wrong year" by an empty list
       // (review of #410, L-3).
       const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-      if (!year) throw new NotFoundException('Academic year not found.');
+      if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const found = await tx.assignmentScopeAssessment.findMany({ where: { academicYearId }, orderBy: { userId: 'asc' } });
       // The level, the day, the note and who decided are about each person in the list: EMPLOYMENT in the läslogg, as the posts' list
       // and the load report write it, in the read's own transaction (the reader's own row is left out by the function). Recorded
@@ -145,9 +147,9 @@ export class ScopeAssessmentsService {
     const level = dto.teachingLevelHours ?? null;
     const exceptionKind = dto.exceptionKind ?? null;
     const ownInitiativeOn = dto.ownInitiativeOn ?? null;
-    if (level === null && exceptionKind === null) throw new BadRequestException(SCOPE_EMPTY);
-    if (exceptionKind === 'OWN_INITIATIVE' && ownInitiativeOn === null) throw new BadRequestException(SCOPE_INITIATIVE_NEEDS_DAY);
-    if (exceptionKind !== 'OWN_INITIATIVE' && ownInitiativeOn !== null) throw new BadRequestException(SCOPE_DAY_NEEDS_INITIATIVE);
+    if (level === null && exceptionKind === null) throw new BadRequestException({ message: SCOPE_EMPTY, code: SCOPE_ASSESSMENT_EMPTY });
+    if (exceptionKind === 'OWN_INITIATIVE' && ownInitiativeOn === null) throw new BadRequestException({ message: SCOPE_INITIATIVE_NEEDS_DAY, code: SCOPE_INITIATIVE_WITHOUT_DAY });
+    if (exceptionKind !== 'OWN_INITIATIVE' && ownInitiativeOn !== null) throw new BadRequestException({ message: SCOPE_DAY_NEEDS_INITIATIVE, code: SCOPE_DAY_WITHOUT_INITIATIVE });
     const data = {
       teachingLevelHours: level,
       exceptionKind,
@@ -161,13 +163,13 @@ export class ScopeAssessmentsService {
         // pupil cannot interleave with this write.
         await lockStaffRow(tx, userId, 'bedömning');
         const year = await readYearForShare(tx, academicYearId);
-        if (!year) throw new NotFoundException('Academic year not found.');
+        if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
         const [version] = await readScopeVersions(tx, day(year.startDate));
-        if (!version) throw new BadRequestException(SCOPE_NOT_IN_FORCE);
+        if (!version) throw new BadRequestException({ message: SCOPE_NOT_IN_FORCE, code: SCOPE_NOT_IN_FORCE_YEAR });
         const edges = version.bands
           .filter((band) => band.schoolForm === SCOPE_SCHOOL_FORM && band.gradeNumbering === year.gradeNumbering)
           .map((band) => band.teachingHoursHigh);
-        if (edges.length === 0) throw new BadRequestException(SCOPE_NUMBERING_NOT_COVERED);
+        if (edges.length === 0) throw new BadRequestException({ message: SCOPE_NUMBERING_NOT_COVERED, code: SCOPE_NUMBERING_UNCOVERED });
         const edge = Math.max(...edges);
         if (level !== null && level > edge) throw new BadRequestException(scopeAboveEdge(edge));
         if (ownInitiativeOn !== null) {
