@@ -14093,15 +14093,20 @@
         <td>Bemanna posterna under <span class="ui">Obemannade rader</span> på tjänstefördelningssidan, eller ändra inställningen till Tillåt (4.3).</td>
       </tr>
       <tr>
-        <td class="k">En timplanspost vägras med ”saknar behörighet” eller ”över målet”</td>
-        <td>Behörighetskontrollen eller överbeläggningen står på Vägra.</td>
+        <td class="k">En timplanspost vägras med ”saknar behörighet”, ”mot riktmärket” eller ”mot förordningens högsta nivå”</td>
+        <td>Behörighetskontrollen, överbeläggningen eller förordningens högsta undervisningstid står på Vägra.</td>
         <td>Välj en annan lärare (<span class="ui">Föreslå lärare</span> rangordnar dem), registrera lärarens behörighet, eller ändra kontrollen till Varna (4.3).</td>
       </tr>
 
       <tr>
         <td class="k">Inget giltigt schema möjligt</td>
-        <td>Villkoren motsäger varandra. Oftast för få specialsalar, för snäva tillgänglighetsbegränsningar eller en klass med fler lektioner än dagarna rymmer.</td>
-        <td>Läs <span class="ui">Upptäckta konflikter</span>. Ta bort begränsningar som egentligen är önskemål och lägg in dem i optimeringsprofilen i stället.</td>
+        <td>Villkoren motsäger varandra. Det kan till exempel vara för få specialsalar, för snäva tillgänglighetsbegränsningar eller en klass med fler lektioner än dagarna rymmer.</td>
+        <td>Läs <span class="ui">Upptäckta konflikter</span>. Ta bort begränsningar som egentligen är önskemål och lägg in dem i optimeringsprofilen i stället. Det motorn inte lade går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och kortet <span class="ui">Vad kan jag ändra?</span> (5.2) kan räkna fram ändringar som låter veckan läggas.</td>
+      </tr>
+      <tr>
+        <td class="k">Ingen körning: ett parallellt block är delvis låst</td>
+        <td>Några av blockets lektioner är låsta eller lagda för hand medan resten av blocket ska läggas, och ett blocks lektioner läggs tillsammans. Motorn startades inte, så inget är ändrat.</td>
+        <td>Läs konflikten under <span class="ui">Upptäckta konflikter</span>: den namnger blocket. Lås upp blockets lektioner och flytta tillbaka dem som flyttats för hand med blocket, eller lås alla (5.2).</td>
       </tr>
       <tr>
         <td class="k">Vägran säger att restiden mellan skolområdena inte går att hålla</td>
@@ -14111,7 +14116,7 @@
       <tr>
         <td class="k">Vägran säger att veckan inte rymmer en årskurs, och namnger lärare som står på flera grupper</td>
         <td>Årskursens lektioner, växlingstiden mellan dem och lunchen behöver mer tid än ramtiderna lämnar, även om lektionerna kunde delas upp fritt. Oftast är det språkvalet: samma lärare på flera grupper som tar elever ur samma klasser, så att grupperna inte kan gå samtidigt och en klass inte kan ha egna lektioner medan en av dem går. Raderna visar årskursen, minuterna mot ramtiderna, grupperna per lärare och hur många minuter egna lektioner en av de delade klasserna högst har kvar att lägga (eller att de inga har kvar); läraren själv namnges aldrig.</td>
-        <td>Ge varje grupp en egen lärare och lägg posterna i ett parallellt block (4.2). Har de delade klasserna egna lektioner kan grupperna också ta elever ur färre klasser; säger raden att klasserna inga har kvar är det lärarens kö som fyller veckan, och då hjälper bara egna lärare. Annars: vidga ramtiderna (5.1) eller ta bort lektioner.</td>
+        <td>Ge varje grupp en egen lärare och lägg posterna i ett parallellt block (4.2). Har de delade klasserna egna lektioner kan grupperna också ta elever ur färre klasser; säger raden att klasserna inga har kvar är det lärarens kö som fyller veckan, och då hjälper bara egna lärare. Annars: vidga ramtiderna under <span class="path">Planering › Ramtider</span> eller ta bort lektioner.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och diagnosen säger att veckan för en årskurs är trång</td>
@@ -14121,7 +14126,7 @@
       <tr>
         <td class="k">Lösaren hann inte klart</td>
         <td>Problemet är stort men inte nödvändigtvis olösbart. Kortet <span class="ui">Så gick tiden</span> säger var tiden gick, hur länge sökningen fick och den sannolika orsaken.</td>
-        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, höj <span class="ui">Schemastabilitet</span> — då utgår motorn från det och blir betydligt snabbare, eller välj det under <span class="ui">Utgå från ett schema</span> (5.2). Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
+        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, välj det under <span class="ui">Utgå från ett schema</span> (5.2): då utgår motorn från det och blir ofta mycket snabbare. <span class="ui">Schemastabilitet</span> (5.1) styr hur mycket som ska ligga kvar där det låg. Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och restiden mellan skolområdena är påslagen</td>
@@ -14139,14 +14144,29 @@
         <td>Vänta några minuter och kör om, och hör av dig till den som driver tjänsten och ange sekunderna meddelandet nämnde.</td>
       </tr>
       <tr>
+        <td class="k">Anslutningen till schemamotorn stängdes på vägen innan motorn svarade</td>
+        <td>Vägen mellan tjänsten och motorn stänger ett anrop som är tyst för länge, och en körning är tyst medan motorn räknar. Körningen behövde längre tid än så, och meddelandet säger hur många sekunder vägen tillåter. Det är en inställning i tjänsten och inget i ditt schema. Motorn kan räkna klart i bakgrunden en stund till.</td>
+        <td>Vänta några minuter och kör om. Hör av dig till den som driver tjänsten och ange sekunderna meddelandet nämnde: hen kan låta tjänsten nå motorn över det privata nätet.</td>
+      </tr>
+      <tr>
         <td class="k">Tjänsten nådde inte schemamotorn</td>
-        <td>Motorn var nere eller startades om medan körningen pågick. Det händer vid en driftsättning av tjänsten.</td>
+        <td>Motorn var nere eller startades om medan körningen pågick, eller svarade med ett fel. Det första händer vid en driftsättning av tjänsten.</td>
         <td>Vänta en stund och kör om. Inget schema skrevs, och schemat är som det var.</td>
       </tr>
       <tr>
         <td class="k">Körningen avbröts innan den blev klar</td>
         <td>Oftast för att tjänsten startades om: varje driftsättning startar om tjänsten, och en körning som pågår då avbryts. Det kan också vara en körning vars svar inte kunde sparas eller blev för gammalt för att sparas. Meddelandet säger ungefär hur länge den hade pågått när tjänsten sist hördes av.</td>
         <td>Kör Generera igen. Oftast skrevs inget schema, och då är schemat som det var.</td>
+      </tr>
+      <tr>
+        <td class="k">Motorn svarade, men schemat hann inte skrivas in</td>
+        <td>Körningen tog slut efter att motorn hade svarat och före skrivningen av veckan: tjänsten startades om, eller skrivningen misslyckades, till exempel i databasen eller på en tidsgräns. Svaret är sparat i 24 timmar. Det sparas bara när motorn gav ett schema, och inte efter <span class="ui">Håll resten</span> när körningen höll kvar lektioner.</td>
+        <td>Klicka <span class="ui">Skriv in det</span> under <span class="ui">Senaste körning</span>. En version sparas först, <em>Före körningens sparade svar</em>. Har skolan ändrats sedan motorn svarade (en lektion, en post, en lärare eller en regel) passar svaret inte längre och kastas: kör Generera igen. Sparades inget svar kör du om (5.2).</td>
+      </tr>
+      <tr>
+        <td class="k">Körningen skrev ingenting: det schemat räknades på ändrades medan körningen pågick</td>
+        <td>Medan motorn räknade, och en körning tar minuter, ändrades något den räknade på: en lektion låstes, flyttades eller togs bort, en timplanspost, en tjänst, en sal eller en regel ändrades, eller ett schemaförslag tillämpades. Meddelandet säger vad. Skrivningen läser skolan på nytt och skriver ingenting om den har ändrats.</td>
+        <td>Kör Generera igen och ändra inget i schemat förrän körningen är klar. Medan Generera går nekas också <span class="ui">Ta in</span> (<em>Generera pågår för läsåret</em>: annars kastas det schema körningen tar fram) och <span class="ui">Fråga motorn</span> (<em>Generera pågår</em>): vänta tills körningen är klar och lägg sedan på brädet (5.3).</td>
       </tr>
       <tr>
         <td class="k">Läraren ser inget schema</td>
@@ -14170,7 +14190,7 @@
       </tr>
       <tr>
         <td class="k">En länk till Schemavisaren visar ”Schemat finns inte”</td>
-        <td>Koden är återkallad, sortens läge är <em>Av</em> (eller <em>Fritext-ID</em> och adressen är en lista), Schemavisaren är bara för inloggad personal, schemat är dolt, personen har skyddad identitet, gruppen är för liten eller läraren visas inte.</td>
+        <td>Koden är återkallad, sortens läge är <em>Av</em> (eller <em>Fritext-ID</em> och adressen är en lista), Schemavisaren är bara för inloggad personal, schemat är dolt, personen har skyddad identitet, gruppen är för liten, läraren visas inte eller saknar signatur, eleven är inte längre aktiv eller läsåret är slut.</td>
         <td>Kontrollera under <span class="path">Schemaläggning › Schemavisaren</span>; listan över koder säger varför just den koden inte visas. Besökaren får samma svar i alla fallen, så att en gissad kod inte avslöjar något.</td>
       </tr>
       <tr>
@@ -14185,7 +14205,7 @@
       </tr>
       <tr>
         <td class="k">En sal går inte att boka</td>
-        <td>Salen har lektion enligt schemat, eller en godkänd bokning.</td>
+        <td>Salen har lektion enligt schemat, en bokning som är godkänd eller väntar på beslut, eller är utlånad till en annan skola.</td>
         <td>Välj annan tid eller sal. Bokningar krockar aldrig med undervisning.</td>
       </tr>
       <tr>
