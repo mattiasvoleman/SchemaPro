@@ -53,6 +53,7 @@
       <li><span>3.6 Importera från fil (CSV)</span><span class="dots"></span><span class="pg" data-pg="s36"></span></li>
       <li><span>3.7 Första veckan på en ny skola</span><span class="dots"></span><span class="pg" data-pg="s37"></span></li>
       <li><span>3.8 Flytta från Skola24, Untis, aSc eller Excel</span><span class="dots"></span><span class="pg" data-pg="s38"></span></li>
+      <li><span>3.9 Ditt första schema</span><span class="dots"></span><span class="pg" data-pg="s39"></span></li>
     </ol>
     <li><span>4 · Fas 2 — Planering</span><span class="dots"></span><span class="pg" data-pg="ch4"></span></li>
     <ol>
@@ -1932,7 +1933,9 @@
       <span class="ui">Generera schema</span>, och kapitel 9 om tiden tar slut.
       Det motorn inte hann lägga går också att lägga på brädet (5.3), och
       <span class="ui">Håll resten</span> (5.2) låter en ny körning behålla
-      motorns egna lektioner och lägga bara det som saknas, runt dem.
+      motorns egna lektioner och lägga bara det som saknas, runt dem. Går det
+      inte med Generera, och hur du då lägger ett första schema med brädet,
+      står i 3.9.
     </p>
   </div>
   <table>
@@ -1946,7 +1949,7 @@
       <tr><td class="k">6</td><td>Kontrollera grunddatan</td><td>Öppna <span class="path">Grunddata › Vad kom in</span>. Sidan räknar skolans grunddata mot det Generera och stegen efter det kräver, och länkar till sidan som äger varje lucka (se nedan). Försök också välja klass, ämne och lärare i rullistorna under <span class="path">Planering › Timplansposter</span> (3.6).</td><td>Inget kort har märket <span class="ui">Stoppar Generera</span>, och rullistorna har det du lagt in. Saknas något i en lista är motsvarande steg i <span class="ui">Kom igång</span> ofullständigt.</td></tr>
       <tr><td class="k">7</td><td>Planering</td><td>Timplan (4.1): skapa planen, besluta den och välj den för läsåret under <span class="ui">Timplan per årskurs</span>. Läsåret följer inte planen förrän du har valt den, och först då kan <span class="ui">Skapa timplansposter</span> lägga in posterna klasserna saknar; annars skriver du posterna själv. Sedan timplansposter (4.2), tjänstefördelning (4.3), tillgänglighet (4.4) och raster (4.5), och ramtiderna under <span class="path">Planering › Ramtider</span>. Utan ramtider använder motorn en standarddag och binder ingen årskurs till sina tider.</td><td>Under <span class="ui">Förutsättningar</span> på Generera-sidan är läsår, timplansposter, lärare och salar uppfyllda, och <span class="ui">Alla timplansposter har lärare</span> är det eller står som en varning (5.2).</td></tr>
       <tr><td class="k">8</td><td>Kontrollera veckan</td><td>Under <span class="path">Schemaläggning › Generera schema</span>: tryck <span class="ui">Kontrollera veckan</span> först. Den räknar på veckan med motorns snabba förkontroller och lägger inget schema (5.2).</td><td>Svaret säger att inget hittades som stoppar veckan, att den är trång, eller att den inte går att lägga. Ett <em>inget hittades</em> är ingen garanti.</td></tr>
-      <tr><td class="k">9</td><td>Generera</td><td>Tryck <span class="ui">Generera schema</span>. Motorn arbetar i bakgrunden, och en körning kan pågå i minuter (5.2). Vänta tills den har avslutats.</td><td>Resultatet är ett av fyra: optimal lösning, fungerande schema, inget giltigt schema möjligt eller att lösaren inte hann klart. Vad vart och ett betyder och vad du gör härnäst står i 5.2.</td></tr>
+      <tr><td class="k">9</td><td>Generera</td><td>Tryck <span class="ui">Generera schema</span>. Motorn arbetar i bakgrunden, och en körning kan pågå i minuter (5.2). Vänta tills den har avslutats.</td><td>Resultatet är ett av fyra: optimal lösning, fungerande schema, inget giltigt schema möjligt eller att lösaren inte hann klart. Vad vart och ett betyder och vad du gör härnäst står i 5.2, och tog tiden slut säger 3.9 hur du ändå får ett första schema.</td></tr>
       <tr><td class="k">10</td><td>Granska och spara</td><td>Granska grundschemat (5.3) och spara en version (5.5).</td><td>Varje klass och lärare har ett schema du kan läsa.</td></tr>
       <tr><td class="k">11</td><td>Publicera och bjud in</td><td>Publicera schemat (5.6). Bjud in personerna först nu (3.5): då ser de ett schema när de loggar in.</td><td>En lärare du bjudit in ser sitt eget schema.</td></tr>
     </tbody>
@@ -2206,6 +2209,153 @@
     Vill du skicka en fil som Rastra Schema inte läser ännu till den som driver
     tjänsten, tar du först bort personuppgifterna ur den med pseudonymiseraren
     (7.8).
+  </p>
+
+  <h3 id="s39"><span class="num">3.9</span>Ditt första schema</h3>
+  <p>
+    Det här avsnittet är för dig som har lagt in skolans uppgifter (3.7) och ska
+    få fram ett första grundschema. Rastra Schema lovar ingen tid för det, och
+    det går inte att säga i förväg om en skolas vecka går att lägga. Det som går
+    att säga är vad mätningar på konstruerade skolveckor visar om varje väg, och
+    när den ena vägen ger vid den andra. Veckorna har formen hos en riktig skola:
+    tio ämnen i grupper över klasserna, halvgrupper, ämnen som bara går en
+    termin och lärare som står på flera parallella grupper. De är inte din skola,
+    och tiderna är en delad dators på en dag med last: läs dem som
+    storleksordningar och som en rangordning mellan vägarna, inte som ett löfte.
+  </p>
+  <h4>Börja med Kontrollera veckan och Generera</h4>
+  <p>
+    Gör steg 8 och 9 i 3.7: <span class="ui">Kontrollera veckan</span> och sedan
+    <span class="ui">Generera schema</span>. Får du ett schema är du klar, och
+    granskningen står i 5.3. Säger körningen att tiden tog slut, läs kortet
+    <span class="ui">Så gick tiden</span> och gå vidare nedan: en körning till på
+    samma underlag ger samma besked. Så såg det ut i mätningarna (tabellen i 5.2
+    har de fullständiga raderna):
+  </p>
+  <ul>
+    <li>En skola där varje ämne ligger per klass fick ett schema på sekunder,
+      också vid 24 klasser.</li>
+    <li>En skola med tre ämnen i grupper över klasserna fick ett på sekunder upp
+      till tolv klasser och på minuter vid femton.</li>
+    <li>En skola med trettio klasser i årskurs 4–9, tio ämnen i grupper över
+      klasserna, halvgrupper och terminsämnen fick <em>inget</em> schema inom
+      tiden en körning får. Motorn svarade att tiden tog slut och att veckan är
+      trång.</li>
+  </ul>
+  <h4>När tiden tog slut: frigör tid först</h4>
+  <p>
+    Kortet <span class="ui">Så gick tiden</span> pekar ut årskurserna där veckan
+    är trång och säger <em>Frigör tid</em>. Det betyder att veckan får mer luft
+    för just de årskurserna: en egen lärare för varje parallell grupp i ett block
+    (4.2), grupper som tar elever ur färre klasser, vidgade ramtider under
+    <span class="path">Planering › Ramtider</span>, eller färre lektioner. Kör
+    sedan Generera igen. Det kommer först för att mätningen ger den ordningen:
+    motorn svarade att veckan är trång när inget hölls, och ingen väg som lägger
+    lektioner på brädet nådde längre än ungefär 88 % av veckan (nedan). Det som
+    kan ändra det är veckan själv.
+  </p>
+  <h4>Ett utgångsläge på brädet: lägg det som går</h4>
+  <p>
+    Går veckan ändå inte att generera, eller vill skolan ha ett utgångsläge nu,
+    kan brädet lägga det som går, en årskurs i taget (5.3):
+  </p>
+  <ol>
+    <li><strong>Öppna brädet.</strong> Gå till
+      <span class="path">Schemaläggning › Grundschema</span>. Varje lektion som
+      saknas ligger under <span class="ui">Att lägga</span> som en bricka.</li>
+    <li><strong>Lägg en omgång.</strong> Tryck <span class="ui">Lägg det som
+      går</span>, välj <span class="ui">Hela skolan</span> och tryck
+      <span class="ui">Föreslå omgång</span>. Dialogen tar en årskurs i taget,
+      den högsta först, med högst 160 brickor i varje omgång, och säger hur
+      många omgångar det blir. Läs svaret och tryck <span class="ui">Ta in i
+      schemat</span>. Lektionerna som läggs blir låsta, och en version sparas
+      före varje <span class="ui">Ta in i schemat</span>.</li>
+    <li><strong>Ta nästa omgång.</strong> Dialogen står kvar. Är en omgång fel
+      tar <span class="ui">Ångra omgång</span> tillbaka den senaste.</li>
+    <li><strong>Ta det som blev över.</strong> När alla omgångar är gjorda går
+      <span class="ui">Föreslå det som blev över</span> igenom det som ligger
+      kvar.</li>
+  </ol>
+  <p>
+    Den högsta årskursen först är inget val du behöver göra: det är ordningen
+    dialogen tar, och i mätningen lade den lika mycket eller mer än den lägsta
+    först (88,3 mot 87,8 % med marginalen på fem minuter inräknad, 94,8 mot
+    91,2 % utan den). Brädet håller minuterna i <em>Marginal mellan
+    lektioner</em> på ramtiden (4.5): inga lektioner läggs närmare än så, och
+    talen här är mätta med fem minuter.
+  </p>
+  <p>
+    <strong>Så mycket lägger den, och här stannar den.</strong> På veckan med
+    trettio klasser (724 lektioner en höst) lade påfyllningen 636–639 lektioner,
+    88 %, och 85–88 brickor blev över, 80 av dem i årskurs 7–9. Årskurs 4–6,
+    som inte har grupper över klasserna, lades till 95–100 %; årskurs 7–9, med
+    ämnen i grupper, till mellan 70 och 85 %. Talen är vad påfyllningen
+    <em>högst</em> lägger: kontrollen av varje plats kan släppa igenom färre på en
+    riktig skola. En omgång tar högst 20 sekunder att föreslå, och att ta in 160
+    lektioner tog drygt en minut i mätningen (en omgång får två). Med sex
+    årskurser och det som blev över är det sju till åtta omgångar: räkna med
+    ungefär en halv timme, mest väntan. Tiden är uppskattad och inget löfte.
+  </p>
+  <h4>Det som blev över</h4>
+  <p>
+    Under <em>Blev över</em> står skälet för varje bricka (tabellen i 5.3). Det
+    mesta som blev över på den stora veckan var <em>ingen ledig tid med det som
+    ligger</em> (53 av 88): läraren, klassen eller brädet håller varje tid. Resten
+    var <em>ingen ledig sal</em> (35 av 88): tiden finns, men salarna är
+    upptagna. Det är oftast inte en fråga om tid: ett nytt förslag på det som
+    blev över lade få eller inga till i mätningen. Tre sätt finns, och de ger
+    olika:
+  </p>
+  <table>
+    <thead><tr><th style="width:22%">Sätt</th><th style="width:34%">Vad det gör</th><th>Vad mätningen visar</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="ui">Fråga motorn</span></td><td>Frågar motorn om det som blev över går att lägga när allt annat står kvar. Högst 80 brickor i en fråga: fråga en årskurs eller en klass i taget (5.3).</td><td>Bevisat omöjligt i alla 16 frågor, på 2 till 26 sekunder, och ingen bricka lades. Motorn lägger inte det påfyllningen inte lade. Svaret är ett <em>bevis</em> för just det här, och på en mindre vecka en lista över lektionerna i vägen (26–33 i mätningen).</td></tr>
+      <tr><td class="k">Låt redan lagda lektioner få flyttas</td><td>Valet i förslagets dialog (5.3) lägger en bricka genom att flytta en lektion som står i vägen, högst 30 i allt.</td><td>Det flyttar aldrig en låst lektion, och allt som läggs med brickor är låst. Har du lagt allt med brickor flyttades inget: 0 av 64 brickor. Var lektionerna olåsta lades 17 av 64, med 22 flyttade lektioner; det är ett övre mått.</td></tr>
+      <tr><td class="k">För hand</td><td><em>Möjliga tider</em> visar var en bricka kan stå, och <span class="ui">Gör plats</span> på en upptagen tid erbjuder att flytta det som står där (5.3).</td><td>Inte mätt. Räknat: tre handlingar för varje bricka, så 85–88 brickor blir ungefär 260 handlingar. Ingen tid är utlovad.</td></tr>
+    </tbody>
+  </table>
+  <h4>Låt inte motorn lägga resten runt det du lagt</h4>
+  <p>
+    Lektioner du har låst, och alla lektioner brickorna lägger, står kvar när du
+    trycker <span class="ui">Generera schema</span> igen: motorn lägger det som
+    saknas runt dem. <span class="ui">Håll resten</span> (5.2) gör samma sak med
+    lektionerna motorn själv lade förra gången. På veckan i skolans form gick det
+    inte med något av det brädet hade lagt: håller motorn en årskurs, flera
+    årskurser eller alla poster som lades hela svarar den att resten är omöjlig,
+    oftast på under en sekund (lärarens, gruppens eller salens lektioner är fler
+    än luckorna) och en gång efter 100 sekunder. Utspridda 5 och 10 % av veckan
+    gav att tiden tog slut, och 25 och 40 % bevisades omöjliga. Orsaken är att
+    påfyllningen lägger varje lektion där den går och inte packar dagen så att
+    resten får plats, och bara det som går att fullborda går att hålla.
+    <strong>Håll därför inte brädets lektioner i hopp om att motorn lägger
+    resten. Lägg färdigt för hand på brädet.</strong>
+  </p>
+  <p>
+    Ett schema som redan finns går att fullborda. På en vecka som har ett lade
+    motorn resten på 5 till 31 sekunder när en tredjedel till tre fjärdedelar av
+    det hölls, mot 65 sekunder från ingenting.
+  </p>
+  <h4>När ingen väg räcker</h4>
+  <p>
+    Mätningen hittade ingen väg som lägger en skola av den här formen hela vägen.
+    Det som återstår:
+  </p>
+  <ul>
+    <li><strong>Frigör mer tid</strong> i årskurserna som blev över, som ovan. Det
+      påfyllningen lägger står där det får plats och lämnar luckor som resten inte
+      kan använda; bara en lättare vecka ändrar det.</li>
+    <li><strong>Läs in ett schema</strong> från ett annat program (3.8), om skolan
+      har ett. Det är den väg som inte hamnar i samma hörn: ett schema som redan
+      finns går att fullborda. Det är mätt på veckor som har ett schema, inte på
+      en skola av den här formen.</li>
+    <li><strong>Utgå från förra läsårets schema</strong> under
+      <span class="ui">Utgå från ett schema</span> (5.2), om skolan har ett.</li>
+  </ul>
+  <h4>Och sedan</h4>
+  <p>
+    Gå igenom en klass i taget (avsnittet om första timmen på brädet i 5.3),
+    spara en version (5.5) och publicera (5.6). Bjud in personerna först då
+    (3.5).
   </p>
 </section>
 
