@@ -362,12 +362,23 @@ describe("1 to 9: the marker goes to the best times", () => {
     expect(onLessonChange).not.toHaveBeenCalled();
   });
 
-  it("means nothing before the gateway has answered, and nothing with no lesson in hand", async () => {
+  it("means nothing with no lesson in hand, and says the suggestions are not there yet while the gateway has not answered (g489 L-1)", async () => {
     post.mockReturnValue(new Promise(() => undefined));
     await board();
     key("a", { key: "1" });
     expect(said()).toBe("");
     key("a", { key: " " });
+    // The layer that asks sets the store as it goes (possible-layer.tsx); here it is set by hand.
+    act(() => possibleStore.set({ lessonId: "a", status: "loading" }));
+    key("a", { key: "1" });
+    // Early, and not "there is no suggestion 1": the answer comes in a few hundred milliseconds, and there may well be one.
+    expect(said()).toBe("Förslagen är inte framme än. Tryck siffran igen om ett ögonblick.");
+  });
+
+  it("still says there is no suggestion when the gateway answered and there is none, or could not be asked", async () => {
+    await board();
+    key("a", { key: " " });
+    act(() => possibleStore.set({ lessonId: "a", status: "failed" }));
     key("a", { key: "1" });
     expect(said()).toBe("Det finns inget förslag 1.");
   });

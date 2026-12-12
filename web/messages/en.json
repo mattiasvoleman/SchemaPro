@@ -2897,6 +2897,7 @@
     "markerInTheWay": "{day} {from}–{to}: {subject} {className} is in the way. Enter shows the nearest free times.",
     "markerCrowded": "{day} {from}–{to}: {units, plural, =0 {something is in the way} one {a lesson is in the way} other {# lessons are in the way}}. Enter shows the nearest free times.",
     "numberNone": "There is no suggestion {rank}.",
+    "numberWaiting": "The suggestions have not arrived yet. Press the number again in a moment.",
     "typedOutside": "That time is outside the day: type a time between {from} and {to}.",
     "placed": "Moving {lesson} to {day} {from}–{to}.",
     "refused": "{lesson} cannot go on {day} {from}–{to}. The nearest free times are shown.",

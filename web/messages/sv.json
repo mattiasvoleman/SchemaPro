@@ -2897,6 +2897,7 @@
     "markerInTheWay": "{day} {from}–{to}: {subject} {className} ligger i vägen. Enter visar de närmaste lediga tiderna.",
     "markerCrowded": "{day} {from}–{to}: {units, plural, =0 {något är i vägen} one {en lektion ligger i vägen} other {# lektioner ligger i vägen}}. Enter visar de närmaste lediga tiderna.",
     "numberNone": "Det finns inget förslag {rank}.",
+    "numberWaiting": "Förslagen är inte framme än. Tryck siffran igen om ett ögonblick.",
     "typedOutside": "Tiden ligger utanför veckans dag: skriv en tid mellan {from} och {to}.",
     "placed": "Flyttar {lesson} till {day} {from}–{to}.",
     "refused": "{lesson} går inte att lägga {day} {from}–{to}. De närmaste lediga tiderna visas.",
