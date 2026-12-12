@@ -95,7 +95,7 @@ describe("the room chooser inside Justera lektion", () => {
       "Liten sal10 platser, 25 elever" + "ledig, för liten",
       "Sal 10330 platser, 25 elever" + "upptagen av Svenska 7B Tisdag 09:00–10:00 och en till",
       "Utlånad30 platser, 25 elever" + "stängd: Annan skola",
-      "Deladplatser okända, 25 elever" + "ledig, delas av flera lektioner: domaren räknar eleverna när lektionen läggs",
+      "Deladplatser okända, 25 elever" + "ledig, delas av flera lektioner: kontrollen räknar eleverna när lektionen läggs",
       // The school's rule for the subject names other rooms: said as that, and not as the years (g524 M-1). A room not allowed for no other reason is the years'.
       "Sal 10430 platser, 25 elever" + "ledig, ämnet är låst till andra salar",
       "Sal 10530 platser, 25 elever" + "ledig, inte för gruppens årskurser",

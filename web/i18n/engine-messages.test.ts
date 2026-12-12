@@ -76,6 +76,14 @@ const WEB_WORDS: Record<string, readonly (readonly [string, string])[]> = {
       "",
     ],
   ],
+  // The advice of the Swedish and the English sentence on a model too large: "choose the exams that belong to one exam week" (decision 2026-12-05,
+  // g612 L-5), since planning fewer exams at a time no longer helps. The engine's own English still says "fewer exams" (the engine's catalogue is U1's).
+  EXAM_MODEL_TOO_LARGE: [
+    [
+      "Choosing only the exams that belong to one exam week, or giving each exam fewer candidate times or a smaller pool of teachers, brings it down.",
+      "Fewer exams, fewer candidate times per exam or a smaller pool of teachers bring it down.",
+    ],
+  ],
   PLACEMENT_PLACES_FORCED: [[PLACES_TIP, ""]],
   PLACES_CANNOT_BE_KEPT: [[PLACES_TIP, ""]],
   // The gateway writes these two figures as text with the Swedish decimal comma ("602,5"), which is how the Swedish says them and which the
