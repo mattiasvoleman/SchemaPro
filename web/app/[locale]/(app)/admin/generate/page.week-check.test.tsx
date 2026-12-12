@@ -419,7 +419,7 @@ describe("Kontrollera veckan: before a run", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("asks \"Åk 7 är 94 % full. Kör ändå?\" for a tight week, and starts nothing until the answer is yes", async () => {
+  it("asks \"Åk 7 är minst 94 % full. Kör ändå?\" for a tight week, and starts nothing until the answer is yes", async () => {
     apiPost.mockResolvedValueOnce(TIGHT_CHECK);
     render(<GeneratePage />);
 
