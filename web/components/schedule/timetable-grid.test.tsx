@@ -62,6 +62,8 @@ const pointerMove = (init: PointerEventInit) =>
   fireEvent.pointerMove(window, { pointerId: 1, ...init });
 const pointerUp = (init: PointerEventInit = {}) =>
   fireEvent.pointerUp(window, { pointerId: 1, ...init });
+const pointerCancel = (init: PointerEventInit = {}) =>
+  fireEvent.pointerCancel(window, { pointerId: 1, ...init });
 
 // The drag ghost is a decorative, pointer-events-none overlay with no role or
 // text handle beyond its time range, so we locate it by its distinctive
@@ -944,6 +946,24 @@ describe("TimetableGrid pointer editing", () => {
     expect(onLessonClick).not.toHaveBeenCalled(); // it moved, so it is not a click either
   });
 
+  it("cancels an in-flight drag when the system takes the pointer (pointercancel), and a pointer of another finger leaves it alone (mr-7)", () => {
+    mockGridGeometry();
+    const onLessonChange = vi.fn();
+    const { container } = render(<TimetableGrid lessons={[makeLesson()]} editable onLessonChange={onLessonChange} />);
+
+    pointerDown(screen.getByRole("button", { name: /Math/ }), { clientX: 100, clientY: 110 });
+    pointerMove({ clientX: 300, clientY: 121 });
+    expect(queryGhost(container)).not.toBeNull();
+
+    pointerCancel({ pointerId: 2 });
+    expect(queryGhost(container)).not.toBeNull();
+    pointerCancel();
+    expect(queryGhost(container)).toBeNull();
+
+    pointerUp({ clientX: 300, clientY: 121 });
+    expect(onLessonChange).not.toHaveBeenCalled();
+  });
+
   it("cancels an in-flight drag on Escape", () => {
     mockGridGeometry();
     const onLessonClick = vi.fn();
@@ -1501,6 +1521,30 @@ describe("movable bands", () => {
     pointerUp({ clientX: x(1), clientY: y(660) });
 
     expect(onBandMove).not.toHaveBeenCalled();
+  });
+
+  it("lets the system's pointercancel put it back, as Escape does (mr-7)", () => {
+    const onBandMove = vi.fn();
+    render(<TimetableGrid lessons={[]} bands={[meal()]} editable onBandMove={onBandMove} />);
+
+    pointerDown(screen.getByRole("button", { name: "Flytta lunchen" }), { clientX: x(1), clientY: y(660) });
+    pointerMove({ clientX: x(2), clientY: y(720) });
+    pointerCancel();
+    pointerUp({ clientX: x(2), clientY: y(720) });
+
+    expect(onBandMove).not.toHaveBeenCalled();
+  });
+
+  it("leaves the meal where it is dragged when another finger's pointer is taken by the system (pointercancel of another pointerId)", () => {
+    const onBandMove = vi.fn();
+    render(<TimetableGrid lessons={[]} bands={[meal()]} editable onBandMove={onBandMove} />);
+
+    pointerDown(screen.getByRole("button", { name: "Flytta lunchen" }), { clientX: x(1), clientY: y(660) });
+    pointerMove({ clientX: x(2), clientY: y(720) });
+    pointerCancel({ pointerId: 2 });
+    pointerUp({ clientX: x(2), clientY: y(720) });
+
+    expect(onBandMove).toHaveBeenCalledTimes(1);
   });
 
   it("lets Escape put it back", () => {

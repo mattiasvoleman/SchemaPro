@@ -202,8 +202,9 @@ async function main(): Promise<void> {
       for (const who of [asVera, asTeacher, asRektor]) assert.deepEqual(await told(who), [{ ofAge: false }], who.role);
 
       // A registerutdrag: the day is in the pupil's own, and in nobody else's, also with the pupil along or the one who set it.
-      // A day no timestamp of the run can carry, and tomorrow, which the log has held: neither is today's.
-      const theDay = '2020-02-17';
+      // A day no timestamp of the run can carry, and tomorrow, which the log has held: neither is today's. A day within the range an administrator may set (five years back, fifteen ahead:
+      // ADULT_DATE_YEARS_BACK and _AHEAD, g693-L-3), so not a fixed day of 2020, which the range refused from the day #718 went in; two years ahead no row of the run is dated.
+      const theDay = addDays(today, 777);
       await users.update(ella.id, { adultFrom: theDay }, asRektor);
       const days = [theDay, addDays(today, 1)];
       const access = new SubjectAccessService(api);

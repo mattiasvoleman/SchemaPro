@@ -187,6 +187,16 @@ active year) and guardian links are synced. Unknown emails are returned in
 identity provisioning stays an explicit admin action). Response:
 `{ updated, groupsCreated, guardianLinks, needsProvisioning }`.
 
+**A person who cannot be saved refuses the whole call with 400, and nothing is
+read in.** Rastra timetable stores no personnummer and no NUL character
+(U+0000), so a `givenName`, `familyName`, `email`, `groupDisplayName` or
+`responsibleEmails` value that looks like a personnummer or a TF-nummer, or
+holds a NUL character, answers `400` with a Swedish sentence that names the
+places in the list you sent (`Post 3 har …`, `Posterna 3 och 7 har …`, counted
+from 1) and never the value. Remove the value and send the list again. Only
+those five fields are looked at: a field the service does not read (an `id`, an
+`externalId`) is not judged. Before this a NUL character answered `500`.
+
 ## SS12000 2.1 (v2.0): the provider
 
 `/ss12000/v2.0` implements **SIS TK450, *SS12000 OpenAPI 3.0*,

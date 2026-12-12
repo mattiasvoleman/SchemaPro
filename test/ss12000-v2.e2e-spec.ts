@@ -157,6 +157,14 @@ describe('SS12000 v2.0 provider (e2e)', () => {
       expect(res.body.detail).toContain('ss12000.v1.import');
     });
 
+    it('the import is behind the door on the values of every import: a personnummer or a NUL in a person is a 400 by place in the list, never by value (g677-L-2)', async () => {
+      const personal = await http().post('/ss12000/v1/import/persons').set('x-api-key', V1_ONLY).send({ persons: [{ email: 'a@b.se' }, { email: 'c@b.se', givenName: '900101-1234' }] }).expect(400);
+      expect(JSON.stringify(personal.body)).toContain('Post 2 har något som ser ut som ett personnummer');
+      expect(JSON.stringify(personal.body)).not.toContain('900101');
+      const nul = await http().post('/ss12000/v1/import/persons').set('x-api-key', V1_ONLY).send({ persons: [{ email: 'a@b.se', groupDisplayName: '7\u0000A' }] }).expect(400);
+      expect(JSON.stringify(nul.body)).toContain('Post 1 har ett nolltecken');
+    });
+
     it('limits per key, 120 a minute, with Retry-After', async () => {
       for (let n = 0; n < 120; n++) await v2('/rooms', GROUPS_ONLY).expect(403);
       const res = await v2('/rooms', GROUPS_ONLY).expect(429);

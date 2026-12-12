@@ -3620,6 +3620,18 @@ BEGIN
   INSERT INTO "SchoolDaySettings" ("schoolId", "teacherView") VALUES (m, 'ROOMS');
 END $$;
 
+-- The fixed cleanings (20270403090000, P3b). The matrix school has decided to run them, so the role matrix (section 116) has a row to probe; the school that
+-- sections 570-571 start from has no decision, and says so. The reporting school has decided to run them too: its section (348o) asserts that the ledger of
+-- reminders is cleared after 60 days, which a school with no decision does until 2027-01-01 and not after, and a test must not change its answer with the date.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  FOR m IN SELECT id FROM "Schools" WHERE slug IN ('rls-roller-school', 'rls-rapporteringsgrad-school') LOOP
+    INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (m, true) ON CONFLICT ("schoolId") DO NOTHING;
+  END LOOP;
+END $$;
+
 -- The matrix school's skoldel and its cost of an hour (20270130090000), so the
 -- role matrix (section 116) has rows to probe. The school that sections
 -- 435-438 start from has none, and says so.

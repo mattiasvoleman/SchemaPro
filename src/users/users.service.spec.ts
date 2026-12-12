@@ -132,6 +132,32 @@ describe('UsersService', () => {
       expect(second).not.toHaveProperty('id');
     });
 
+    // g481-L-4: the key of Users compares bytes, so two people could be given one address in two cases.
+    describe('an address another person has, in either case', () => {
+      it('refuses it with the 409 a duplicate has, asks without case, and writes nothing', async () => {
+        tx.user.findFirst.mockResolvedValue({ id: 'someone-else' });
+
+        const refusal = await service.create(createDto({ role: UserRole.TEACHER, email: 'ANNA@School.se' }), testUser()).catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID, email: { equals: 'ANNA@School.se', mode: 'insensitive' } }, select: { id: true } });
+        expect(tx.user.create).not.toHaveBeenCalled();
+        expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing for a person with no address, and writes an address that nobody has', async () => {
+        tx.user.findFirst.mockResolvedValue(null);
+        tx.user.create.mockResolvedValue({ id: USER_ID, email: null });
+        await service.create(createDto({ role: UserRole.GUARDIAN, email: null }), testUser());
+        expect(tx.user.findFirst).not.toHaveBeenCalled();
+
+        tx.user.create.mockResolvedValue({ id: USER_ID, email: 'ny@school.se' });
+        await service.create(createDto({ role: UserRole.TEACHER, email: 'ny@school.se' }), testUser());
+        expect(tx.user.findFirst).toHaveBeenCalledTimes(1);
+        expect(tx.user.create).toHaveBeenCalledTimes(2);
+      });
+    });
+
     // Personer utan e-postadress (20270310090000): a pupil or a guardian is added with no address, and has no login until there is one.
     describe('with no address', () => {
       it.each([
@@ -486,6 +512,44 @@ describe('UsersService', () => {
       const outcomes = await service.createUninvitedMany([person(1), person(2), person(3), person(4)], testUser());
 
       expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'CREATED', 'KNOWN']);
+    });
+
+    it('answers a person whose address another person of the school holds in another case as KNOWN, and writes nobody for it (g481-L-4, as `create` refuses it)', async () => {
+      tx.user.findMany.mockResolvedValue([{ email: 'Elev2@School.se' }]);
+
+      const outcomes = await service.createUninvitedMany([person(1), person(2), person(3)], testUser());
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'CREATED']);
+      // One statement for the whole call, for the school, in the lower case, without regard to case, and only for people who were not refused.
+      expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.user.findMany).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL_ID, email: { in: ['elev1@school.se', 'elev2@school.se', 'elev3@school.se'], mode: 'insensitive' } },
+        select: { email: true },
+      });
+      const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: Array<{ id: string }> }).data.map((row) => row.id);
+      expect(written.sort()).toEqual([PUPIL_ID(1), PUPIL_ID(3)]);
+    });
+
+    it('writes the first of two people of one call whose addresses differ only in case, and answers the second as KNOWN', async () => {
+      tx.user.findMany.mockResolvedValue([]);
+
+      const outcomes = await service.createUninvitedMany(
+        [person(1, { email: 'Anna@School.se' }), person(2, { role: 'TEACHER', studentGroupId: undefined, email: 'anna@school.se' }), person(3, { email: 'anna@school.se' })],
+        testUser(),
+      );
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'KNOWN']);
+      expect((tx.user.createManyAndReturn.mock.calls[0]![0] as { data: Array<{ id: string }> }).data.map((row) => row.id)).toEqual([PUPIL_ID(1)]);
+    });
+
+    it('asks nothing about addresses of people who have none, or whom the file refused', async () => {
+      const outcomes = await service.createUninvitedMany(
+        [person(1, { email: null, role: 'STUDENT' }), person(2, { role: 'TEACHER', studentGroupId: undefined, email: null })],
+        testUser(),
+      );
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'REFUSED']);
+      expect(tx.user.findMany).not.toHaveBeenCalled();
     });
 
     it('gives the statement the people in the order of the address, nulls last, and answers in the order it was asked: two imports writing the same people at once wait in one direction', async () => {
@@ -1390,6 +1454,36 @@ describe('UsersService', () => {
 
         await service.update(USER_ID, { email: 'alva@school.se' }, testUser());
 
+        expect(written()).toEqual({ email: 'alva@school.se' });
+      });
+
+      it('refuses an address another person has in another case, with the 409 a duplicate has, and writes nothing (g481-L-4)', async () => {
+        withNoAddress({ email: 'alva@skool.se' });
+        tx.user.findFirst.mockResolvedValue({ id: 'someone-else' });
+
+        const refusal = await service.update(USER_ID, { email: 'Anna@School.se' }, testUser()).catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        // Asked in the person's school, without case, and not of the person themself.
+        expect(tx.user.findFirst).toHaveBeenCalledWith({
+          where: { schoolId: SCHOOL_ID, email: { equals: 'Anna@School.se', mode: 'insensitive' }, id: { not: USER_ID } },
+          select: { id: true },
+        });
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing when the address is not changed, and writes one nobody has', async () => {
+        withNoAddress({ email: 'Alva@School.se' });
+        tx.user.update.mockResolvedValue({ id: USER_ID });
+        tx.user.findFirst.mockClear();
+        await service.update(USER_ID, { email: 'alva@school.se', firstName: 'Alva' }, testUser());
+        expect(tx.user.findFirst).not.toHaveBeenCalled();
+
+        tx.user.update.mockClear();
+        withNoAddress({ email: 'alva@skool.se' });
+        tx.user.findFirst.mockResolvedValue(null);
+        await service.update(USER_ID, { email: 'alva@school.se' }, testUser());
+        expect(tx.user.findFirst).toHaveBeenCalledTimes(1);
         expect(written()).toEqual({ email: 'alva@school.se' });
       });
 
@@ -3465,6 +3559,68 @@ describe('UsersService', () => {
         response: { code: 'ADULT_DATE_NEEDS_A_PUPIL' },
       });
       expect(tx.user.update).not.toHaveBeenCalled();
+    });
+
+    // g693-L-3: a day of age that no pupil's can be (a date of birth, a wrong year, 0001-01-01) is refused, on the school's calendar.
+    describe('the plausible range of a day of age', () => {
+      const TODAY = new Date('2026-12-12T10:00:00.000Z');
+      beforeEach(() => {
+        // Only the clock: the mocks resolve on microtasks and timers the spec does not use.
+        jest.useFakeTimers({
+          now: TODAY,
+          doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+        });
+        stored.role = UserRole.STUDENT;
+        tx.pupilAdultDate.findUnique.mockResolvedValue(null);
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it('takes the day five years back and the day fifteen years ahead, and refuses the day on each side of them', async () => {
+        for (const adultFrom of ['2021-12-12', '2041-12-12', '2026-12-12', '2027-05-01']) {
+          tx.pupilAdultDate.upsert.mockClear();
+          await service.update(USER_ID, { adultFrom }, expedition);
+          expect(tx.pupilAdultDate.upsert).toHaveBeenCalledTimes(1);
+        }
+        for (const adultFrom of ['2021-12-11', '2041-12-13']) {
+          await expect(service.update(USER_ID, { adultFrom }, expedition)).rejects.toMatchObject({
+            status: 400,
+            response: { code: 'ADULT_DATE_OUT_OF_RANGE', params: { earliest: '2021-12-12', latest: '2041-12-12' } },
+          });
+        }
+      });
+
+      it('refuses a date of birth, a year typed wrong and a date no school has, by what the sentence says and not by what was typed', async () => {
+        for (const adultFrom of ['2012-05-03', '2010-01-01', '0001-01-01', '2999-12-31', '2099-01-01']) {
+          tx.pupilAdultDate.upsert.mockClear();
+          const error = await service.update(USER_ID, { adultFrom }, expedition).catch((caught: unknown) => caught);
+          expect(error).toMatchObject({ status: 400, response: { code: 'ADULT_DATE_OUT_OF_RANGE' } });
+          const message = String((error as { response: { message: string } }).response.message);
+          expect(message).toContain('mellan 2021-12-12 och 2041-12-12');
+          expect(message).toContain('inte födelsedagen');
+          expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+        }
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+
+      it('does not refuse a day that stands still, as the sync wrote it, and takes a removal', async () => {
+        const old = new Date('2012-05-03T00:00:00.000Z');
+        tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: old });
+        await service.update(USER_ID, { adultFrom: '2012-05-03' }, expedition);
+        expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+        await service.update(USER_ID, { adultFrom: null }, expedition);
+        expect(tx.pupilAdultDate.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+        // The same stored day moved to another out-of-range day is a change, and is judged.
+        await expect(service.update(USER_ID, { adultFrom: '2012-05-04' }, expedition)).rejects.toMatchObject({ response: { code: 'ADULT_DATE_OUT_OF_RANGE' } });
+      });
+
+      it('counts the days at the school\'s own midnight, not the server\'s', async () => {
+        // 23:30 UTC on 2026-12-12 is already the 13th in Stockholm: the earliest day moves with it.
+        jest.setSystemTime(new Date('2026-12-12T23:30:00.000Z'));
+        tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+        await expect(service.update(USER_ID, { adultFrom: '2021-12-12' }, expedition)).rejects.toMatchObject({
+          response: { code: 'ADULT_DATE_OUT_OF_RANGE', params: { earliest: '2021-12-13', latest: '2041-12-13' } },
+        });
+      });
     });
 
     it("lets the expedition edit a teacher's details, but not their role", async () => {

@@ -121,7 +121,9 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
     const word = t(kindWord[kind], { name: "" }).trim().toLocaleLowerCase();
     // The word and then a space or the end of the name: "Sal" is in "Sal 101" and not in "Salong 3" (g653 F14).
     const lower = name.toLocaleLowerCase();
-    return lower === word || lower.startsWith(`${word} `) ? name : t(kindWord[kind], { name });
+    // A digit straight after it says it too: "Sal101" is a room called Sal and a number, as "Sal 101" is (g653 F14, g471 L-2).
+    const says = lower === word || lower.startsWith(`${word} `) || (lower.startsWith(word) && /\d/.test(lower.charAt(word.length)));
+    return says ? name : t(kindWord[kind], { name });
   };
   // Stäng takes its own button away, and focus with it (to <body>, where Tab starts from the top of the page): focus is handed on first, to the lesson's own card on the board (the first
   // one in the page, the board stands before this view) or else to the board's card that is in the tab order.

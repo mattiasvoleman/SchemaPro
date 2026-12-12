@@ -42,6 +42,16 @@ describe("readAddress", () => {
 });
 
 describe("addressSearch", () => {
+  it("writes no more of a list than the address reads back, so that what the page writes is what it reads (g653 F9)", () => {
+    const ids = Array.from({ length: 430 }, (_, index) => `g${index}`);
+    const written = addressSearch("", { ...NO_ADDRESS, groups: ids, teachers: ids, rooms: ids });
+    const back = readAddress(written);
+    for (const list of [back.groups, back.teachers, back.rooms]) expect(list).toEqual(ids.slice(0, 300));
+    expect(written.split("group=")[1]!.split("&")[0]!.split(",")).toHaveLength(300);
+    // A list that fits is written whole.
+    expect(addressSearch("", { ...NO_ADDRESS, groups: ids.slice(0, 3) })).toBe("?group=g0,g1,g2");
+  });
+
   it("writes each parameter, with commas that read as commas", () => {
     expect(addressSearch("", full)).toBe(`?view=overview&per=teacher&group=${A},${B}&teacher=${C}&room=${B}&beside=${A}&color=room`);
   });

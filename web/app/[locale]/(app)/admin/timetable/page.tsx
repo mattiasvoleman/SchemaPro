@@ -428,6 +428,7 @@ export default function TimetablePage() {
   );
   // The lanes are counted once the week has been read, and again for another week or other filters, and not when something later changes them: the blocks, which are read after the lessons,
   // make a parallel block one card and so fewer lanes, and the page that opened on the overview must not turn into the board a moment after it was drawn (E8, g648 F7). An edit does not either.
+  // A filter that is cleared is another week by this key and is counted again, with the blocks by then read, so it can give another view than the first read did (g648b F25).
   const weekKey = JSON.stringify([shownYear?.id, onlyGroup, groupFilters, teacherFilters, roomFilters]);
   const [counted, setCounted] = useState<{ key: string; lanes: number } | null>(null);
   // Only from lessons that have been read: a read that failed, or a year with none yet, counts no lanes, and the count made from it would stand when the lessons come (a retry, a colleague's generation).
