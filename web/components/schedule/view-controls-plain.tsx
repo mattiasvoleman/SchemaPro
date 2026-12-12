@@ -17,7 +17,7 @@ import type { ViewKind } from "@/app/[locale]/(app)/admin/timetable/timetable-he
  */
 
 /**
- * The pickers' names and choices, asked for here and nowhere else, one literal t("…") each: the manual's inventory of the board's controls
+ * The pickers' names and choices, asked for here and nowhere else, one literal call of t each: the manual's inventory of the board's controls
  * (docs/manual/bradets-kontroller.json, owner "viewControls", read by src/manual-board.spec.ts) finds a key only through a literal call of a translator of its namespace.
  */
 export function usePickerTexts() {
