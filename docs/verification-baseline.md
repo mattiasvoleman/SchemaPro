@@ -20,25 +20,25 @@ machine-dependent; CI numbers are the ones that gate.
 
 ## Scorecard
 
-Seven of fifteen rows pass (2026-11-25). Six have a harness and a measured
+Seven of fifteen rows pass (2026-12-12). Seven have a harness and a measured
 number they are failing against — which is the point: before this work none of
-them could be evaluated at all — and two are not measured.
+them could be evaluated at all — and one is not measured.
 
 | Gate | Status |
 | :--- | :--- |
-| API dependency audit | ✓ pass (0 failing; cross-spawn is 7.1.2 since 2026-12-06, which patches GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f (all three about Windows alone), so none of them is allowlisted any more; jest is 30.5.2 since 2026-12-07, whose @jest/reporters, jest-config and jest-runtime take glob 14.0.6, so glob 7.2.3 and its allowlist entry for GHSA-c6wh-w8c3-cv3g (no patched 7.x release) are gone; test-exclude is locked at 8.0.0 and `minimatch@^10.2.2` at 11.0.10 by overrides, because babel-plugin-istanbul 8 declares test-exclude ^7.0.1, whose glob 10.5.0 and minimatch 9.0.9 and 10.2.6 have GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (test-exclude 8.0.0 differs in taking glob ^13.0.6 and in its engines; remove both overrides when babel-plugin-istanbul declares test-exclude ^8, which 8.0.2, the latest on 2026-12-07, does not: it declares ^7.0.1); engine.io is locked at 6.6.13 (6.6.12 for GHSA-v775-f652-7rv6 since 2026-12-01, 6.6.13 since 2026-12-05) and ws at 8.23.0 (GHSA-37g9-w4hg-h9qr, published in the ws repository on 2026-11-12 and in the advisory database on 2026-12-01) since 2026-12-01; braces and sprintf-js are no longer reported because GitHub withdrew their advisories on 2026-10-23 and 2026-10-22, and minimatch 3.1.5 left GHSA-g3hv-75wg-m249 when its range became >= 7.0.0, < 11.0.1 on 2026-11-04; glob 14.0.6, minimatch 11.0.10 and @isaacs/nonrecursive-glob-match 1.1.0 are locked by overrides since 2026-12-01 (GHSA-qxr8-q827-836c, glob >= 13.0.5, <= 14.0.5; minimatch 11.0.9 since 2026-12-05, and 11.0.10 since 2026-12-07, the day it was seven days old, for the low GHSA-3924-r96c-gp9w, which the gate let pass until then because only moderate and up fail), so `npm audit` reports nothing at all on 2026-12-07; 11.0.10 is itself in the range of the low GHSA-2mvf-44v5-7m6v (minimatch >= 11.0.6, <= 11.0.10, through `minimatch.defaults()`), which the minimatch repository published on 2026-12-07 and which GitHub's advisory database did not have yet, so `npm audit` does not report it, and which 11.0.11, published 2026-12-07 18:05 UTC, fixes: it is seven days old on 2026-12-14; measured 2026-12-07) |
+| API dependency audit | ✓ pass (0 failing; cross-spawn is 7.1.2 since 2026-12-06, which patches GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f (all three about Windows alone), so none of them is allowlisted any more; jest is 30.5.2 since 2026-12-07, whose @jest/reporters, jest-config and jest-runtime take glob 14.0.6, so glob 7.2.3 and its allowlist entry for GHSA-c6wh-w8c3-cv3g (no patched 7.x release) are gone; test-exclude is locked at 8.0.0 and `minimatch@^10.2.2` at 11.0.10 by overrides, because babel-plugin-istanbul 8 declares test-exclude ^7.0.1, whose glob 10.5.0 and minimatch 9.0.9 and 10.2.6 have GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (test-exclude 8.0.0 differs in taking glob ^13.0.6 and in its engines; remove both overrides when babel-plugin-istanbul declares test-exclude ^8, which 8.0.2, the latest on 2026-12-07, does not: it declares ^7.0.1); engine.io is locked at 6.6.13 (6.6.12 for GHSA-v775-f652-7rv6 since 2026-12-01, 6.6.13 since 2026-12-05) and ws at 8.23.0 (GHSA-37g9-w4hg-h9qr, published in the ws repository on 2026-11-12 and in the advisory database on 2026-12-01) since 2026-12-01; the override is exact and stays until socket.io-adapter (2.5.8: `~8.21.0`) declares a `ws` range that takes 8.23.0, as engine.io 6.6.13 does (`^8.23.0`); a copy of `ws` that a tool bundles in its own files (`next/dist/compiled/ws`, the bundles of Vite, Vitest and Playwright, mobile's `react-devtools-core`) is in no lock file and is reached by neither the override nor `npm audit`; braces and sprintf-js are no longer reported because GitHub withdrew their advisories on 2026-10-23 and 2026-10-22, and minimatch 3.1.5 left GHSA-g3hv-75wg-m249 when its range became >= 7.0.0, < 11.0.1 on 2026-11-04; glob 14.0.6, minimatch 11.0.10 and @isaacs/nonrecursive-glob-match 1.1.0 are locked by overrides since 2026-12-01 (GHSA-qxr8-q827-836c, glob >= 13.0.5, <= 14.0.5; minimatch 11.0.9 since 2026-12-05, and 11.0.10 since 2026-12-07, the day it was seven days old, for the low GHSA-3924-r96c-gp9w, which the gate let pass until then because only moderate and up fail), so `npm audit` reports nothing at all on 2026-12-07; 11.0.10 is itself in the range of the low GHSA-2mvf-44v5-7m6v (minimatch >= 11.0.6, <= 11.0.10, through `minimatch.defaults()`), which the minimatch repository published on 2026-12-07 and which GitHub's advisory database did not have yet, so `npm audit` does not report it, and which 11.0.11, published 2026-12-07 18:05 UTC, fixes: it is seven days old on 2026-12-14; measured 2026-12-07) |
 | Mobile dependency audit | ✓ pass (0 failing, nothing allowlisted; cross-spawn is 7.1.2 as for the API; jest is 30.5.2 since 2026-12-07 and test-exclude is locked at 8.0.0, so glob 7.2.3 is gone: jest-expo 57 and @react-native/jest-preset 0.86.3 still bring jest 29's babel-jest, @jest/transform, jest-environment-node and jest-environment-jsdom, which have no glob, and the override gives their babel-plugin-istanbul 6 the same test-exclude 8.0.0 as jest 30's babel-plugin-istanbul 8; jest-expo 58 (Expo SDK 58) is the first on jest 30 itself, but the @react-native/jest-preset it takes (0.88.1 on 2026-12-07) still declares babel-jest ^29.7.0 and jest-environment-node ^29.7.0, so the jest 29 copies stay until that preset moves too; ws is locked at 7.5.14 and 8.23.0 since 2026-12-01, as for the API; zod is locked at 4.6.7 by the override `zod@^3.25.76` in mobile/package.json, because the only package that pulls it in, @expo/cli 57.0.32, declares ^3.25.76 and the fix is 4.6.6 or later; remove the override with Expo SDK 58, where @expo/cli no longer depends on zod (`npm view @expo/cli@58.1.19 dependencies.zod` is empty); it is 4.6.7 and not 4.6.6 because the 4.6.6 release notes report six malicious commits pushed to zod's main on 2026-09-21 with a compromised git credential and later removed from its history, none of them published to npm, and the provenance of 4.6.6 names a commit that is no longer on main, while 4.6.7, whose files differ from 4.6.6 only in the version number, names one that is; @expo/cli imports zod in two files, one that validates DevTools plugin manifests and plugin output and one that builds the input schema for an MCP server, which is not run here because expo-mcp is not installed; on the same plugin manifests, plugin output and MCP input, zod 4.6.7 accepts and rejects exactly what 3.25.76 does and reports the same error paths, but with other error codes and wording, and it trims whitespace around a url; minimatch 3.1.5 left GHSA-g3hv-75wg-m249 when its range became >= 7.0.0, < 11.0.1 on 2026-11-04, and glob 14.0.6, minimatch 11.0.10 (11.0.9 since 2026-12-05, 11.0.10 since 2026-12-07 for the low GHSA-3924-r96c-gp9w, as for the API) and @isaacs/nonrecursive-glob-match 1.1.0 are locked by overrides since 2026-12-01 (GHSA-qxr8-q827-836c); braces and sprintf-js are no longer reported, and image-size left with Expo SDK 57; measured 2026-12-07) |
 | WCAG 2.1 AA (axe-core) | ✓ pass (290 tests in CI's `a11y` project, 2026-11-25: axe on every signed-in page for every role, in light and dark, at desktop and phone width, and on the public pages, with the keyboard checks and the accessibility-tree comparisons; the first run of the suite, 2026-08-06, found one real defect, fixed) |
 | Visual regression | ✓ pass (14 tests in `visual` and `visual-mobile` on linux-x64 baselines, and 5 `document-size` checks; 2026-11-25) |
 | API coverage | ✗ branches 87.46% vs 95%; lines 97.86%, statements 96.85% and functions 95.6% are over (floors: lines 95, statements 95, functions 90, branches 83, all below where it stands; 2026-11-25; from jest 30, 2026-12-07, istanbul-lib-source-maps 5 keeps the implicit else of an `if` without an `else`, which version 4 dropped, so the same suite counts 49,597 branches instead of 42,256 and reads 88.85% against 87.82%, with lines, statements and functions equal: set a branches figure only beside the jest version it was measured with) |
 | Mobile coverage | ✗ 90.89% statements vs 95% (lines 91.94%, functions 90.01%, branches 90.19%; floors still statements 65, lines 66, functions 66, branches 70; the runner stood up 2026-08-22 at 12.83%) |
 | Solver coverage | ✓ 96.89% vs 95% (statements and branches together; floor 84, the repository variable `ENGINE_COVERAGE_MIN`; the workflow's own fallback is 81; was 89.50% on 2026-08-05) |
-| Mutation score | ✗ 71.31% of the API vs 85% (2026-11-02: 48,433 of 67,921 valid mutants detected, 5,610 of them uncovered ones that count as survived, in 279 files); gated one slice a night against the slice's own floor (59–88%), so that it fails when a slice gets worse |
-| Bundle size | ✓ pass (tiered; 93/93 routes, shared runtime 128.7/132KB; tightest margin 2,610 B on the public viewer's three routes and 3,388 B on the shared runtime; 2026-11-25) |
+| Mutation score | ✗ 71.31% of the API vs 85% (2026-11-02: 48,433 of 67,921 valid mutants detected, 5,610 of them uncovered ones that count as survived, in 279 files); gated one slice a night (24 slices since 2026-11-30) against the slice's own floor (63–80%), so that it fails when a slice gets worse; 74.37% of 127,034 valid mutants on 2026-11-29 and 30, see 'The mutation gate' below |
+| Bundle size | ✓ pass (tiered; 93/93 routes, shared runtime 128.7/132KB; tightest margin 690 B on `/admin/timetable` (189.3 of 190KB), then 2,610 B on the public viewer's three routes and 3,388 B on the shared runtime; 2026-12-12, CI's run 48935815291 of main at `003b9c8c9`; the gate warns under 2 KB) |
 | Solver, 2,000 students | ✗ 1,300 validated (~9.5 min); 2,000 now measured honestly: TIMEOUT at 570s (that bench school gives every class lessons of its own; the weeks that stop the engine are of another form, measured in `docs/solve-corpus-measurement.md` and DEPLOYMENT §35) |
 | Web dependency audit | ✓ pass (0/0/0) |
 | API P99 latency | ✗ §2 not met on the CI runner: reads p99 46–181ms vs 50ms (their p50 35–61ms, 56–61ms on the slowest CPU model), write p99 17–167ms vs 150ms over 300 samples; gated relative to the run's authenticated-read floor instead, where sixteen healthy runs on three CPU models pass (read shares 0.871–0.962 vs ≥ 0.80) and a handler with four extra statements (about 22% more expensive, as its share has it) fails 4 of 4 |
-| Lighthouse LCP/TTI | — not yet run |
+| Lighthouse LCP/TTI | ✗ §2 not met on the three public pages under Slow 4G (login, English login and forgot-password): LCP 1,455–1,472 ms vs 1,200 and TTI 2,156–2,162 ms vs 1,500, measured by the nightly `lighthouse` job on 2026-09-13 (TBT 102–153 ms vs 100); that job gates them just above what it measured (LCP 1,600, TTI 2,400, TBT 200 ms, CLS 0.1, accessibility 100: `web/lighthouserc.json`), so it holds the measured state against regressions and is not the §2 target; the nightly Quality Gates runs of 2026-12-10 and 2026-12-11 passed. The signed-in pages are not measured |
 | Web unit coverage | ✗ functions 93.96% and branches 90.77% vs 95%; lines 96.4% and statements 95.52% are over (floors: lines 87, statements 85, functions 83, branches 79; was 88.98% lines on 2026-08-05) |
 | INP | — not lab-measurable at all |
 
@@ -48,11 +48,11 @@ them could be evaluated at all — and two are not measured.
 
 | Gate | Harness | Wired into CI |
 | :--- | :--- | :--- |
-| Unit + integration coverage | `jest.config.js` (unit + e2e projects, combined coverage) | `ci.yml` → api |
-| RLS / tenancy policies | `scripts/test/run-rls-tests.sh` | `ci.yml` → rls |
+| Unit + integration coverage | `jest.config.js` and `jest.base.js` (unit + e2e projects, combined coverage; the projects and the floors are in `jest.base.js`) | `ci.yml` → api |
+| RLS / tenancy policies | `scripts/test/run-rls-tests.sh` | `ci.yml` → rls and rls-probes (two jobs, each with a database of its own, since 2026-12-05) |
 | Mutation score | `stryker.conf.json` | `quality-gates.yml` → mutation (nightly) |
 | Visual regression | `web/e2e/visual.spec.ts` | `ci.yml` → web |
-| Accessibility | `web/e2e/a11y.spec.ts` (axe-core) + `web/lighthouserc.json` | `ci.yml` → web, `quality-gates.yml` → lighthouse |
+| Accessibility | the `a11y` project of `web/playwright.config.ts` (axe-core and the accessibility trees: `a11y.spec.ts`, `a11y-app.spec.ts`, `aria.spec.ts` and six `*.a11y.spec.ts` files in `web/e2e`) + `web/lighthouserc.json` | `ci.yml` → web, `quality-gates.yml` → lighthouse |
 | Bundle size | `scripts/bench/bundle-size.mjs` (fails over a budget; warns, never fails, under 2 KB left: `bundle-margin.mjs`, tested by `bundle-margin.test.mjs`) | `ci.yml` → web |
 | Frontend performance | `web/lighthouserc.json` | `quality-gates.yml` → lighthouse (nightly) |
 | API latency | `scripts/bench/api-latency.mjs` (measures), `scripts/bench/latency-gate.mjs` (verdict) | `quality-gates.yml` → api-latency (nightly); the verdict's tests in `ci.yml` → api |
@@ -61,6 +61,11 @@ them could be evaluated at all — and two are not measured.
 | Schedule correctness | `optimization-engine/benchmarks/validate_schedule.py` — re-derives every rule from the request and checks the response, sharing no code with the model builders | `quality-gates.yml` → solver-benchmark (nightly, 400 students) |
 | Dependency audit | `npm audit` / `pip-audit` | `ci.yml` → security |
 | SAST | Semgrep (`p/owasp-top-ten`, `p/nestjs`, `p/react`, …) | `ci.yml` → security |
+| Solver unit tests and coverage | `optimization-engine/pyproject.toml` (`fail_under`) and the repository variable `ENGINE_COVERAGE_MIN` | `ci.yml` → solver |
+| Mobile unit tests and coverage | `mobile/jest.config.js` (`coverageThreshold`) | `ci.yml` → mobile |
+| Web unit tests and coverage | `web/vitest.config.ts` (`thresholds`) | `ci.yml` → web |
+| Solver corpus | `optimization-engine/benchmarks/school_corpus.py` and `corpus_measure.py` (this tree's deterministic work against a floor, main as it was a week ago), `scripts/bench/solve-corpus-gate.mjs` (the verdict; DEPLOYMENT §35) | `quality-gates.yml` → solver-corpus (nightly); the verdict's tests in `ci.yml` → api |
+| API image | `Dockerfile` built as Railway builds it (`npm ci` with the npm the Dockerfile pins, `prisma generate`, `nest build`, the production prune) and read for what the runtime stage holds: no development package, every package the compiled gateway requires present, not root; `src/dockerfile-npm.spec.ts` holds the npm pin | `ci.yml` → api-image (every pull request) |
 
 ---
 
@@ -73,7 +78,7 @@ them could be evaluated at all — and two are not measured.
 | API branch coverage | ≥ 95% | 87.46% (31,743/36,293) | ✗ | same |
 | API function coverage | ≥ 95% | 95.6% (12,056/12,610) | ✓ | same |
 | Solver coverage (statements and branches) | ≥ 95% | **96.89%** (12,758 statements, 298 missed; 5,288 branches, 244 partly taken) | ✓ | `npm run test:engine:cov` |
-| Mutation score, the API | ≥ 85% | **71.31%** (48,433 / 67,921; slices 60.31–89.26%) | ✗ | `npm run test:mutation`, one slice a night |
+| Mutation score, the API | ≥ 85% | **71.31%** (48,433 / 67,921 on 2026-11-02, slices 60.31–89.26%; 94,475 / 127,034 = 74.37% on 2026-11-29 and 30, slices 64.02–81.6%) | ✗ | `npm run test:mutation`, one slice a night |
 | Mobile unit coverage | ≥ 95% | **90.89%** statements, 91.94% lines, 90.01% functions, 90.19% branches | ✗ | `npm run test:mobile:cov` |
 | Web unit coverage | ≥ 95% | **96.4%** lines (21,117/21,905), 95.52% statements, 93.96% functions, 90.77% branches | ✗ (functions, branches) | `npm run test:unit:cov` in `web/` |
 
@@ -99,14 +104,14 @@ exercised as a graph instead of being excluded from collection. That moved
 lines 91.77% → 95.16% and functions 83.86% → 90.99% without a single test
 written against wiring itself.
 
-What the harness buys is not the number. Six specs (`import`, `planning`,
-`scheduling`, `portal`, `resources`, `attendance`) now drive routes over HTTP
+What the harness buys is not the number. The first six e2e specs (`import`, `planning`,
+`scheduling`, `portal`, `resources`, `attendance`) were followed by 73 in all (`test/*.e2e-spec.ts`); they drive routes over HTTP
 through the real routing table, ValidationPipe, RBAC guard and RFC-7807 filter,
 which is where the failures a unit spec cannot see live: a route that does not
 resolve at all, a DTO that rejects the payload the browser actually sends, a
 missing `@Roles`. `route-guards.e2e-spec.ts` asserts over the whole routing
 table at once — every route is either `@Roles`-gated or explicitly `@Public`,
-and the public surface is exactly the health probes and SS12000 — so a
+and the public surface is exactly the health probes, the public viewer, the calendar feeds, the sign-in lookup and SS12000 — so a
 controller added later is covered the moment it is registered.
 
 Branches remain below target; they are dominated by defensive null-handling in
@@ -268,7 +273,7 @@ Why slices 2, 5 and 16 lost their runner is not shown: 2 and 5 left no log, and 
 
 **Lowering a floor.** `--remeasure` refuses a floor lower than the slice has. `--lower` says it is meant, and the commit that does it says why (a file removed, a rule deliberately dropped); a slice that fell under its floor because tests were lost is a failure to fix, not a floor to move. `--deal` has the same rule for a whole dealing: the files change places until no slice has a lower floor than the old floors of its files come to, without making a slice more than a twentieth longer than it, or the longest slice that several files share, is when dealt by time alone. Where that cannot be done it is refused and nothing is written, unless `--lower` says it is meant. A file that has fallen under its old floor is to get tests.
 
-**A slice whose files change.** A slice that is dealt other files gets a new floor only after it has been measured: `--remeasure` refuses a run of other files than the slice's, and `--deal --of N --split file=parts@mutation.json <file-times.json of every slice of a run>` makes a new dealing, with new floors, from measurements of all the files, each measured once and to the end (a file that was run in line ranges: all its parts). Keep each `file-times.json` beside its `slice.json`: together they say which lines were run and which files have no mutants, so Stryker need not be installed. `slice.json` also says which version of each file was mutated (the SHA-256 of its text) and with which settings: what `stryker.conf.json` has except comments, thresholds, reports and lists of files. `--deal` refuses a measurement of another version of a file than the one here (also one with no mutant, or that is gone), one made with other settings, and one that does not say, as all before this rule; `--split` refuses a report of other code. No flag goes past it: measure the files again, or make the dealing in the tree they were measured in and merge `main` afterwards. It does not see the specs, the runner's own files (`jest.mutation.config.js` and `test/utils/stryker-*.cjs`) or Stryker's version, and `--remeasure` does not ask it. Re-deal when the job warns that a slice took over 60 minutes of mutation testing, a few files have grown enough to cost more than a slice may, or when the floors have drifted so far up that nobody trusts the old balance.
+**A slice whose files change.** A slice that is dealt other files gets a new floor only after it has been measured: `--remeasure` refuses a run of other files than the slice's, and `--deal --of N --split file=parts@mutation.json <file-times.json of every slice of a run>` makes a new dealing, with new floors, from measurements of all the files, each measured once and to the end (a file that was run in line ranges: all its parts). Keep each `file-times.json` beside its `slice.json`: together they say which lines were run and which files have no mutants, so Stryker need not be installed. `slice.json` also says which version of each file was mutated (the SHA-256 of its text) and with which settings: what `stryker.conf.json` has except comments, thresholds, reports and lists of files. `--deal` refuses a measurement of another version of a file than the one here (also one with no mutant, or that is gone), one made with other settings, and one that does not say, as all before this rule; `--split` refuses a report of other code. No flag goes past it: measure the files again, or make the dealing in the tree they were measured in and merge `main` afterwards. It sees only the files that were mutated and those settings: not the specs, nor any other file they run (controllers, modules, DTOs, the files of other slices), nor the runner's own files (`jest.mutation.config.js`, `jest.base.js`, `tsconfig*.json` and `test/utils/stryker-*.cjs`), nor `package-lock.json`, nor the versions of Node, npm or Stryker, nor `ignorePatterns`, which decides which specs can load; and `--remeasure` does not ask it. Re-deal when the job warns that a slice took over 60 minutes of mutation testing, a few files have grown enough to cost more than a slice may, or when the floors have drifted so far up that nobody trusts the old balance.
 
 **A new file, a file that is gone.** A file in `mutate` that the dealing does not know goes to the slice with the least seconds so far (files placed in name order, mutants times the dealing's median seconds a mutant, a tie to the lower slice); the report says which file went to which slice and that the floor was measured without it. A new file the tests do not reach is therefore what takes its slice under the floor: add tests, or measure the slice again. A file in the dealing that no longer exists is skipped and named.
 
@@ -344,21 +349,21 @@ hits.
 
 | Metric | Target | Measured | Status |
 | :--- | :--- | :--- | :--- |
-| Route-own JS, admin tier | ≤ 190KB | **182.9KB** (`/admin/timetable`; 177.8KB on 2026-08) | ✓ |
-| Route-own JS, core tier | ≤ 170KB | **158.9KB** (`/teacher`; 164.4KB) | ✓ |
+| Route-own JS, admin tier | ≤ 190KB | **189.3KB** (`/admin/timetable`; 182.9KB on 2026-11-25, 177.8KB on 2026-08) | ✓ |
+| Route-own JS, core tier | ≤ 170KB | **159.4KB** (`/teacher/klassbok`; 158.9KB for `/teacher` on 2026-11-25, 164.4KB) | ✓ |
 | Route-own JS, auth tier | ≤ 110KB | **10.6KB** (`/login`; 96.6KB) | ✓ |
 | Route-own JS, system tier | ≤ 50KB | **21.6KB** (22.1KB) | ✓ |
 | Route-own JS, public tier (Schemavisaren) | ≤ 6KB | **3.5KB** | ✓ |
-| Route-own JS, other tier | ≤ 170KB | **150.0KB** (`/calendar-feed`) | ✓ |
+| Route-own JS, other tier | ≤ 170KB | **147.1KB** (`/notifications`; 150.0KB for `/calendar-feed` on 2026-11-25) | ✓ |
 | Shared framework runtime | ≤ 132KB (130KB until 2026-11-22) | **128.7KB** (126.1KB) | ✓ |
-| §2 flat total-payload budget | ≤ 150KB | 311.6KB worst (303.9KB), 83 of 93 routes over | ✗ (see below) |
-| LCP (Slow 4G) | ≤ 1.2s | not measured | — |
-| TTI | ≤ 1.5s | not measured | — |
+| §2 flat total-payload budget | ≤ 150KB | 318.0KB worst (311.6KB on 2026-11-25, 303.9KB), 83 of 93 routes over | ✗ (see below) |
+| LCP (Slow 4G) | ≤ 1.2s | **1.455–1.472s** on the three public pages (2026-09-13; the nightly gate holds ≤ 1.6s) | ✗ |
+| TTI | ≤ 1.5s | **2.156–2.162s** on the same pages (the nightly gate holds ≤ 2.4s) | ✗ |
 | INP | ≤ 100ms | **not lab-measurable** | — |
 
 `npm run bench:bundle` — **all 93 routes pass their tier budgets** (30 in
-2026-08; the measurement of 2026-11-25 is CI's run of main at `199140949`, the
-figures in parentheses above are the first measurement's).
+2026-08; the measurement of 2026-12-12 is CI's run 48935815291 of main at `003b9c8c9`, the
+figures in parentheses above are earlier measurements: the first, and where a date stands beside one, that day's).
 `npm run bench:bundle:flat` still reports the §2
 figure verbatim (83 of 93 routes over a flat 150KB, counted off the total
 column of the tiered run, where 28 of 30 were), so the original metric has not
@@ -440,7 +445,7 @@ Two concrete leads from the per-chunk breakdown:
    `StorageFileApi` names the Node global `Buffer`, Turbopack's `buffer`
    polyfill (5.9KB). `web/next.config.mjs` now aliases `@supabase/storage-js`
    to `web/utils/supabase/storage-stub.ts` for the **browser build only** (the
-   server render keeps the package). Measured on the same tree: −12 657B on
+   server render keeps the package). Measured on the same tree (to the byte on two routes, to the gate's 0.1 KB on the other 77): −12 657B on
    every one of the 79 routes that carry the SDK: the 53 admin and the 24
    student/teacher/guardian routes, and `/calendar-feed` and `/notifications`
    (level `other`), which shrank by the same amount. The shared runtime
@@ -462,13 +467,14 @@ Full per-route table: `npm run bench:bundle`. Largest chunks:
 `node -e` gzip sweep over `web/.next/static/chunks` (see git history of this doc).
 
 INP is a **field** metric: it requires real user interactions and cannot be
-produced by a lab run. `lighthouserc.json` asserts Total Blocking Time at the
-same 100ms threshold as the closest lab proxy. Actually gating the real INP ≤
+produced by a lab run. `lighthouserc.json` asserts Total Blocking Time as the
+closest lab proxy, as an error at 200ms, with max-potential-fid as a 100ms warning. Actually gating the real INP ≤
 100ms target needs RUM — `web-vitals` reporting to an analytics endpoint. That
 does not exist yet, so this row cannot be honestly closed by CI alone.
 
-LCP and TTI need a Lighthouse run against the built app; the build now succeeds
-so these are unblocked — `npm run bench:lighthouse`.
+LCP and TTI are measured by the nightly `lighthouse` job (`npm run bench:lighthouse`,
+`web/lighthouserc.json`) against the built app, on the three public pages only; the
+signed-in pages have no Lighthouse run.
 
 ## Backend / solver
 
@@ -2155,14 +2161,14 @@ claimed: phases 1a and 1b at once with half the workers each.
 | Metric | Target | Measured | Status |
 | :--- | :--- | :--- | :--- |
 | RLS / tenancy policies | no cross-tenant leak | **all assertions pass** | ✓ |
-| API dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; GitHub withdrew the braces and sprintf-js advisories, and minimatch 3.1.5 is outside the range of GHSA-g3hv-75wg-m249; measured 2026-11-04) | ✓ |
-| Mobile dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; zod 4.6.7 is locked by an override under @expo/cli, whose declared ^3.25.76 is outside the advisory's fix, and the override can go with Expo SDK 58; measured 2026-11-05) | ✓ |
+| API dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; GitHub withdrew the braces and sprintf-js advisories, and minimatch 3.1.5 is outside the range of GHSA-g3hv-75wg-m249; measured 2026-11-04; the Scorecard row has the overrides as of 2026-12-07) | ✓ |
+| Mobile dependency audit | 0 critical/high/moderate | **0 failing** (nothing suppressed; zod 4.6.7 is locked by an override under @expo/cli, whose declared ^3.25.76 is outside the advisory's fix, and the override can go with Expo SDK 58; measured 2026-11-05; the Scorecard row has the rest as of 2026-12-07) | ✓ |
 | Web dependency audit | 0 critical/high/moderate | **0 / 0 / 0** | ✓ |
-| Solver dependency audit (`pip-audit`) | 0 critical/high/moderate | not measured | — |
-| Semgrep SAST | 0 findings | not measured | — |
-| WCAG 2.1 AA (axe-core) | 0 violations | **0 violations, 10/10 pass** | ✓ |
+| Solver dependency audit (`pip-audit`) | 0 critical/high/moderate | **0 failing** (`pip-audit --strict` on `optimization-engine/requirements.txt`, `ci.yml` → security, on every pull request; the first pass is described below) | ✓ |
+| Semgrep SAST | 0 findings | **0 findings** (`semgrep scan --error` with seven rule sets, `ci.yml` → security, on every pull request) | ✓ |
+| WCAG 2.1 AA (axe-core) | 0 violations | **0 violations**, 290 tests pass in CI's `a11y` project (2026-11-25; the Scorecard row says what they cover) | ✓ |
 | Lighthouse accessibility | 100 | not measured | — |
-| Visual diff | ≤ 0.1% variance | darwin baselines only | — |
+| Visual diff | ≤ 0.1% variance | **14 tests pass** in `visual` and `visual-mobile` on the `-linux-x64` baselines in CI (2026-11-25); the `-darwin-arm64` set is for local runs | ✓ |
 
 ### One real AA violation found and fixed
 
@@ -2247,7 +2253,7 @@ The cause was a version skew, not a Next.js regression: `validationLevel`
 appears in `next/dist/server/config-schema.js` only in 16.3.0, so it became a
 recognised `next.config` option in that release, and next-intl 4.13.1's plugin
 wrapper did not supply it. **next-intl 4.13.3+ does.** The pin is gone; `web`
-now runs `next ^16.3.0` with `next-intl ^4.13.5`, the build succeeds, and both
+ran `next ^16.3.0` with `next-intl ^4.13.5` (today `web/package.json` asks for `next ^16.4.5` and `next-intl ^4.13.3`, and the lock has 4.13.5), the build succeeded, and both
 `next` and `sharp` are clear.
 
 Worth keeping in mind for the next upgrade: nothing short of a full `npm run
@@ -2262,9 +2268,9 @@ on demand — see the `test:mutation`, `bench:latency` and `lighthouse` scripts 
 so `npm audit` can stay at zero tolerance instead of needing an exception list.
 
 
-The browser suites are written and enumerate cleanly (31 tests: 6 smoke, 9
-a11y, 16 visual across desktop and mobile viewports) but have never executed,
-because they need a production build.
+The browser suites were written and enumerated cleanly when this section was first written (31 tests: 6 smoke, 9
+a11y, 16 visual across desktop and mobile viewports) but had never executed,
+because they need a production build; they run in CI now (the Scorecard: 290 tests in the `a11y` project, 14 visual tests and 5 `document-size` checks).
 
 Both axe-core and Lighthouse cover only *automatable* checks. Neither can
 establish AA conformance on its own — keyboard traps, focus order and meaningful
@@ -2281,10 +2287,11 @@ violations", and that is all CI should be read as claiming.
    `TurbopackInternalError … Operation timed out (os error 60)` — a local
    filesystem timeout, not a source error. Budget accordingly or measure on CI.
 
-3. **Visual baselines are not committed.** They must be generated on the same
-   platform CI runs (Linux/Chromium) or every diff fails on font rendering
-   alone. Generate them in a Linux container:
-   `npm run test:visual:update`, then review the images in the PR.
+3. **Visual baselines must come from the platform CI runs** (Linux/Chromium)
+   or every diff fails on font rendering alone. They are committed now, 14
+   `-linux-x64` and 14 `-darwin-arm64`: run the Regenerate visual baselines job
+   in `quality-gates.yml` for the linux set (`npm run test:visual:update` makes
+   the local one), then review the images in the PR.
 
 4. **API latency needs a seeded database.** `api-latency.mjs` calls a run
    invalid when more than 1% of any row's attempts fail (non-2xx answers,
@@ -2293,10 +2300,11 @@ violations", and that is all CI should be read as claiming.
    seeds, and mints a token with `scripts/bench/mint-token.mjs`; the seed script
    must create an active `SCHOOL_ADMIN` for that step to find a subject.
 
-5. **The 95% coverage gates fail today.** `jest.config.js` defaults to the spec
-   target, so CI is red until the suites are built out. Set the `COVERAGE_MIN`
-   (API) and `ENGINE_COVERAGE_MIN` (solver) repository variables to ratchet
-   deliberately — the default never silently weakens.
+5. **The 95% coverage target is not met, and the gates are ratchets.**
+   `jest.base.js` (which `jest.config.js` reads) defaults to floors under where
+   the suite stands, so CI is green and the gap is in the Scorecard. Set the
+   `COVERAGE_MIN` (API) and `ENGINE_COVERAGE_MIN` (solver) repository variables
+   to ratchet deliberately — the default never silently weakens.
 
 ## Fixed while building this
 
@@ -2381,8 +2389,8 @@ known-bad input rather than assumed working:
   too strict and too permissive — then restored.
 - **Solver benchmark**: exits non-zero on the §2 target shape.
 
-Baselines are committed per **platform and CPU architecture** — 32 files, 16
-`-darwin-arm64` and 16 `-linux-x64`. CI is configured with
+Baselines are committed per **platform and CPU architecture** — 28 files, 14
+`-darwin-arm64` and 14 `-linux-x64`. CI is configured with
 `updateSnapshots: "none"`, so it fails rather than silently writing its own;
 that is what makes a missing baseline a failure instead of a free pass.
 
