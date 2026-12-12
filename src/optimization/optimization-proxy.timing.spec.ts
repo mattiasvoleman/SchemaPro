@@ -767,6 +767,7 @@ describe('OptimizationProxyService: the road to the engine closes a request that
 
   it('ends a call that nothing answers at 290 s, by the API’s own wait and not by the road’s: ENGINE_PATH_CLOSED with the 290 s it waited', async () => {
     jest.useFakeTimers();
+    const errored = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     try {
       const { call, post } = await build({ body: INCIDENT_BODY, pathIdleLimitSeconds: 300 });
       post.mockReturnValue(NEVER);
@@ -782,7 +783,12 @@ describe('OptimizationProxyService: the road to the engine closes a request that
 
       expect(thrown.getStatus()).toBe(503);
       expect(thrown.getResponse()).toMatchObject({ code: 'ENGINE_PATH_CLOSED', params: { elapsedSeconds: 290, pathLimitSeconds: 300 } });
+      // The wait ended here, and the road closed nothing: the log does not say it did (g421 L-2).
+      const said = errored.mock.calls.map(([line]) => String(line));
+      expect(said.some((line) => line.includes('The wait for the AI engine') && line.includes('ended after 290 s'))).toBe(true);
+      expect(said.some((line) => line.includes('closed a call'))).toBe(false);
     } finally {
+      errored.mockRestore();
       jest.useRealTimers();
     }
   });
@@ -839,7 +845,8 @@ describe('OptimizationProxyService: a call the road to the engine closed is said
     });
     // It may still be solving: a schemaförslag run keeps its deadline on this, and the page says to wait.
     expect(engineMayStillBeSolving(thrown)).toBe(true);
-    expect(errors.some((line) => line.includes('ended after 285 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
+    // The road did close this one (an edge 502 near its limit), and the log says so (g421 L-2: it says the wait ended only where it did).
+    expect(errors.some((line) => line.includes('The road to the AI engine') && line.includes('closed a call after 285 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
   });
 
   it.each([
