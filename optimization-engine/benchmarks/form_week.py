@@ -15,7 +15,7 @@ lessons. `school_corpus.py` builds a week from a few numbers (the same classes i
 so a school whose years differ (few classes in the lower years, many in the upper, half groups in some, a block of two halves in others) is the school it is.
 
 WHAT IT BUILDS, AND WHAT IT GUESSES. The form says how many and how long, never which; the rest is chosen here, by a seeded generator, so the same form and seed give the
-same week byte for byte:
+same week byte for byte (but for the engine's first check, which is asked with a second to spare: on a machine so loaded that it answers differently, the swaps differ):
 
   * pupils: the classes' sizes are the form's; a group's pupils are drawn from the year's classes with a `mixing` tuned per year until the mean number of classes a
     group draws from is the form's (`_order_pupils` of the corpus). Language groups ("M2") are always drawn from the whole year; a subject with twice as many groups as
@@ -29,7 +29,8 @@ same week byte for byte:
     groups that the form says; two posts of one block never have one teacher.
   * a week the engine proves impossible at once is not a week of the form: the engine's own first check (the minutes a year's lessons, margins and lunch need against the
     minutes its frame has, and the teachers who stand on groups that would otherwise run together) is asked of each arrangement of the teachers, and the posts are swapped
-    between teachers until it no longer says so.
+    between teachers until it no longer says so, or `--steps` swaps (400) are used. A week that the check still refuses then is NOT written (the exit is 1) unless
+    `--allow-gap` says it may be; the gap it leaves is in the document (`engineGap`) and its assumptions.
   * rooms: the form's, by type; the types the form gives no name get the specialist types by size. A subject keeps its specialist room type only where the rooms of that
     type can hold its minutes (a type with one room cannot hold a subject of forty hours).
   * not copied: lunch (the corpus's production lunch), teachers' unavailability (none), a post that belongs to no year, the language blocks and the blocks' "same
@@ -230,7 +231,7 @@ def split_minutes(total: int, weights: dict[int, int]) -> tuple[int, int]:
         if total % lessons:
             continue
         length = total // lessons
-        # Only a length the school uses: a post of 175 minutes is not one lesson of 175 because that divides it.
+        # Only a length the school uses: a post of 165 minutes is not one lesson of 165 because that divides it.
         if length % 5 or not 15 <= length <= 240 or not weights.get(length):
             continue
         score = weights[length] / (1 + max(0, lessons - 8))
@@ -473,10 +474,7 @@ class Builder:
                 posts_of[t] = ordered[at : at + quotas[t]]
                 at += quotas[t]
             self._separate_blocks(posts_of, rng)
-            actual = sorted(self._parallel_of(posts_of), reverse=True)
-            distance = sum(abs(a - b) for a, b in zip(actual, target, strict=True))
-            heavy = sum(max(0, self._load(ps) - TEACHER_MINUTES_CEILING) for ps in posts_of.values())
-            score = distance + heavy / 5
+            score = self._score(posts_of, target)
             if best is None or score < best[0]:
                 best = (score, posts_of)
         assert best is not None
@@ -546,8 +544,9 @@ class Builder:
         )
         return (excess or 1), str(conflicts.get("summaryParams", {}).get("grades", ""))
 
-    def refine_with_engine(self, name: str, steps: int = 400) -> None:
-        """Swaps of two teachers' posts until the engine's first check does not prove the week impossible (or the steps are used)."""
+    def refine_with_engine(self, name: str, steps: int = 400) -> int:
+        """Swaps of two teachers' posts until the engine's first check does not prove the week impossible, or the steps are used. Returns the gap that is left (0: the engine does not
+        prove the week impossible in a second; more: it still does, and the week is not one to measure on, which `main` refuses to write unless it is told it may)."""
         posts_of: dict[str, list[Post]] = defaultdict(list)
         for post in self.posts:
             posts_of[post.teacher or ""].append(post)
@@ -589,6 +588,7 @@ class Builder:
             else:
                 a.teacher, b.teacher = b.teacher, a.teacher
         self.assumptions.append(f"engine's first check: gap {start} -> {gap} minutes after {used} swaps (0 is not proven impossible); teachers' table distance and ceiling excess now {shape:.0f}")
+        return gap
 
     @staticmethod
     def _separate_blocks(posts_of: dict[int, list[Post]], rng: random.Random) -> None:
@@ -639,7 +639,7 @@ class Builder:
             large = max(0, min(count, large))
             for index in range(count):
                 capacity = high if index < large else low
-                rooms.append({"id": _uid(f"room-{kind}-{shared}-{len(rooms)}-{index}"), "capacity": capacity or 24, "type": room_type, **({"shareable": True} if shared else {})})
+                rooms.append({"id": _uid(f"room-{kind}-{shared}-{len(rooms)}-{index}"), "capacity": capacity or corpus.ROOM_CAPACITY, "type": room_type, **({"shareable": True} if shared else {})})
         held = Counter(str(room["type"]) for room in rooms)
         for room_type, minutes in needed.items():
             self.keeps_room[room_type] = held[room_type] * ROOM_MINUTES_A_WEEK >= 1.3 * minutes
@@ -733,7 +733,7 @@ def build(form: Form, name: str, seed: int, engine_steps: int = 400) -> dict[str
     builder.build_groups_and_posts()
     builder.mark_terms_and_blocks()
     builder.assign_teachers()
-    builder.refine_with_engine(name, engine_steps)
+    gap = builder.refine_with_engine(name, engine_steps)
     request, cohorts = builder.request(name)
     autumn, view = autumn_view(request)
     lessons = sum(requirement["lessonsPerWeek"] for requirement in autumn["requirements"])
@@ -748,31 +748,67 @@ def build(form: Form, name: str, seed: int, engine_steps: int = 400) -> dict[str
         "cohorts": cohorts,
         "witness": None,
         "assumptions": builder.assumptions,
+        "engineGap": gap,
         "yearRequest": request,
     }
 
 
+def _checkout_of(path: Path) -> Path | None:
+    """The git checkout `path` stands in: the first of its existing ancestors (itself included) that has a `.git`, a directory in a clone and a file in a worktree, or that is the
+    repository this file lives in (`samefile`, so that a path spelled in other letters on a case-insensitive disk is the same directory)."""
+    ancestor = path
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    for candidate in (ancestor, *ancestor.parents):
+        if (candidate / ".git").exists() or os.path.samefile(candidate, REPOSITORY):
+            return candidate
+    return None
+
+
 def _outside_repository(path: Path, what: str) -> Path:
+    """`path` resolved, or a refusal when it stands in any git checkout (this repository, the main checkout, a sibling worktree or another clone): the school's form stays out of all of them."""
     resolved = path.resolve()
-    if REPOSITORY == resolved or REPOSITORY in resolved.parents:
-        msg = f"{what} {path} is inside the repository: the school's form stays outside it"
+    checkout = _checkout_of(resolved)
+    if checkout is not None:
+        msg = f"{what} {path} is inside a git checkout ({checkout}): the school's form stays outside every one"
         raise SystemExit(msg)
     return resolved
+
+
+def _file_name(text: str) -> str:
+    """`--name` is a file name and nothing else: no directory, no `..`."""
+    if not text or text in {".", ".."} or Path(text).name != text or "\\" in text or "\0" in text:
+        msg = f"--name {text!r} is not a plain file name"
+        raise argparse.ArgumentTypeError(msg)
+    return text
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("form", help="the answer to the coordinator's query q3 (outside the repository)")
     parser.add_argument("out", help="a directory outside the repository")
-    parser.add_argument("--name", default="form-week")
+    parser.add_argument("--name", default="form-week", type=_file_name)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--steps", type=int, default=400, help="the most swaps of teachers' posts the engine's first check is given to bring the week under its proof")
+    parser.add_argument("--allow-gap", action="store_true", help="write the week although the engine still proves it impossible at once (a measurement on it measures the builder, not the form)")
     args = parser.parse_args()
     form_path = _outside_repository(Path(args.form), "the form file")
     out_dir = _outside_repository(Path(args.out), "the output directory")
-    out_dir.mkdir(parents=True, exist_ok=True)
     form = read_form(parse_rows(form_path.read_text(encoding="utf-8")))
-    document = build(form, args.name, args.seed)
-    (out_dir / f"{args.name}.json").write_text(json.dumps(document, separators=(",", ":")))
+    document = build(form, args.name, args.seed, args.steps)
+    gap = document["engineGap"]
+    assert isinstance(gap, int)
+    if gap > 0 and not args.allow_gap:
+        print(f"{args.name}: the engine's first check still proves the week impossible ({gap} minutes over) after {args.steps} swaps: nothing is written (--allow-gap writes it)", file=sys.stderr)
+        for line in document["assumptions"]:  # type: ignore[union-attr]
+            print("  ", line, file=sys.stderr)
+        return 1
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{args.name}.json"
+    if target.is_symlink():
+        msg = f"{target} is a symbolic link: it is not followed"
+        raise SystemExit(msg)
+    target.write_text(json.dumps(document, separators=(",", ":")))
     request = document["request"]
     assert isinstance(request, dict)
     print(f"{args.name}: {document['view']}, {len(request['requirements'])} posts, {document['lessonCount']} lessons, {len(request['groupConflicts'])} group pairs")
