@@ -2766,6 +2766,8 @@
     "askLeftOver": "Ask about only what was left over",
     "askLeftOverHint": "What the proposal laid is held where it lies, and the engine is asked about the rest.",
     "engineLaid": "The engine laid {laid, plural, one {# lesson} other {# lessons}}. What it laid has been through the same check as a hand edit, and Take in takes it in.",
+    "engineNotAsked": "The engine was not asked anything, so no lesson is laid.",
+    "engineNotAskedTitle": "{count, plural, one {# brick was left out of the question, because the week has no place of its length or its post has holds of its own. It stays on the tray:} other {# bricks were left out of the question, because the week has no place of their length or their posts have holds of their own. They stay on the tray:}}",
     "engineRefusedTitle": "{count, plural, one {The check refused # of the places the engine laid, and it is not written:} other {The check refused # of the places the engine laid, and they are not written:}}",
     "engineRefusedLine": "{lesson}: {reason}",
     "engineImpossible": "The engine has proved that {count, plural, one {the brick} other {the bricks}} cannot be laid with everything else where it stands.",

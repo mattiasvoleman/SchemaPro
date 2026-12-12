@@ -5173,6 +5173,8 @@ describe("what a profile that does not write the grundschema is spared (L√§sbeh√
     }
     // The hint says how to drag, click and key the writes: it goes with them.
     expect(screen.getByText(/^timetable\.dragHint/)).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
+    // And it is not on a phone, where nothing is dragged (g470 L-5): hidden below the md breakpoint.
+    expect(screen.getByText(/^timetable\.dragHint/).className).toMatch(/\bhidden\b.*\bmd:inline\b/);
     // The versions are a list to read and compare; its own buttons are marked in the dialog.
     expect(screen.getByRole("button", { name: "timetable.versions" }).closest("[data-writes]")).toBeNull();
 

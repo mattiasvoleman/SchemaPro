@@ -105,6 +105,20 @@ describe("the most a proposal holds", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("describes the scope choices by the note of what Ta in takes, and by the warning when the scope is over it: a reader of the choices is told both (g577 L-7)", async () => {
+    open();
+    await screen.findByRole("option", { name: "7A (30 kvar)" });
+    expect(screen.getByRole("radio", { name: "En klass" })).toHaveAccessibleDescription(/Ett förslag rymmer högst/);
+    // The class of 230 is over the limit: the warning joins the note.
+    fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: screen.getByRole("option", { name: "8A (230 kvar)" }).getAttribute("value") } });
+    expect(screen.getByRole("radio", { name: "En klass" })).toHaveAccessibleDescription(/Det är 230 brickor kvar, och ett förslag rymmer högst/);
+    expect(screen.getByRole("radio", { name: "En klass" })).toHaveAccessibleDescription(/Ett förslag rymmer högst/);
+    // Every scope choice is described, not only the class's.
+    const radios = screen.getAllByRole("radio");
+    expect(radios.length).toBeGreaterThan(1);
+    for (const radio of radios) expect(radio).toHaveAccessibleDescription(/Ett förslag rymmer högst/);
+  });
+
   it("counts what the gateway counts: a year with more left than the limit, of which a block's bricks are never laid, has fewer to lay than the limit and is not told it is over", async () => {
     // 7A and 7B are year 7. The gateway counts the bricks it can lay (cannotPlace null): FILL_MAX_BRICKS - 6 of them, with 15 more that are a block's.
     const layable = FILL_MAX_BRICKS - 6;

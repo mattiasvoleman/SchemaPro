@@ -109,6 +109,8 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion());
     list(ROOM);
     await screen.findByText("2 förslag, de bästa först");
+    // The count is a live region, so that a reader is told what the question found (g516 L-5).
+    expect(screen.getByText("2 förslag, de bästa först")).toHaveAttribute("role", "status");
     expect(swaps.suggest.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", makeRoom: { dayOfWeek: 2, startTime: "10:00", otherRooms: true }, limit: 8 });
     const [first] = screen.getAllByRole("listitem").filter((li) => li.getAttribute("data-swap-proposal") === "MAKE_ROOM");
     // What moves where, who was picked and what stood in the way, in words.
@@ -133,6 +135,8 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     await user.click(second!);
     await waitFor(() => expect(swapPreview.get()?.id).toBe("p-room-2"));
     expect(screen.getAllByRole("button", { name: "Visas på brädet" })).toHaveLength(1);
+    // The state is in the label only: a button with aria-pressed and a changing label says it twice (g516 L-5).
+    for (const button of screen.getAllByRole("button", { name: /Visa på brädet|Visas på brädet/ })) expect(button).not.toHaveAttribute("aria-pressed");
     unmount();
     expect(swapPreview.get()).toBeNull();
   });
@@ -151,8 +155,8 @@ describe("Gör plats: the list asks for the time the lesson was let go on, and s
     expect(sentence).toHaveAttribute("data-swap-draw-failed");
     expect(screen.queryByRole("button", { name: "Visas på brädet" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Visa på brädet" })).toHaveLength(2);
-    // The button that was pressed is not "pressed" either: a screen reader is not told it is shown when it is not (g553).
-    for (const button of screen.getAllByRole("button", { name: "Visa på brädet" })) expect(button).toHaveAttribute("aria-pressed", "false");
+    // The button that was pressed does not say it is shown either: its label is the state ("Visa", not "Visas"), and it carries no aria-pressed beside it (g553, g516 L-5).
+    for (const button of screen.getAllByRole("button", { name: "Visa på brädet" })) expect(button).not.toHaveAttribute("aria-pressed");
     // Another proposal in view is no nearer the layer (nothing fetches it again while one is in view): the second is not said to be drawn either, and the first, which is not in view, says nothing.
     const [, second] = screen.getAllByRole("button", { name: "Visa på brädet" });
     await user.click(second!);
@@ -326,6 +330,23 @@ describe("Byt plats: two marked lessons", () => {
     expect(screen.queryByRole("button", { name: "Tillämpa" })).not.toBeInTheDocument();
   });
 
+  it("puts the refusal in a live region that was on the page before the answer, empty: what is put into a region that is there is read, what comes with it may not be (g516 L-5)", async () => {
+    let answer: (value: unknown) => void = () => {};
+    swaps.pair.mutateAsync.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    list(PAIR, () => "Måndag 08:00");
+    const empty = await waitFor(() => {
+      const regions = screen.getAllByRole("status").filter((region) => region.textContent === "" && region.getAttribute("aria-live") === "polite");
+      expect(regions).toHaveLength(1);
+      return regions[0]!;
+    });
+    await act(async () =>
+      answer({ academicYearId: "y-1", ok: false, refusals: [{ lessonId: "l-a", reason: "FRAME", params: {}, text: "Tiden ligger utanför klassens ramtid." }] }),
+    );
+    // The same element, now holding the sentence.
+    expect(empty).toHaveTextContent("Bytet går inte:");
+    expect(empty).toHaveTextContent("utanför klassens ramtid");
+  });
+
   it.each([
     ["SAME_UNIT", /ligger parallellt och flyttas alltid tillsammans/],
     ["SAME_PLACE", /börjar samtidigt/],
@@ -369,5 +390,23 @@ describe("SwapPairDialog: the dialog of the two marked lessons", () => {
     expect(swaps.pair.mutateAsync).toHaveBeenCalledWith({ lessonId: "l-a", otherLessonId: "l-b" });
     expect(screen.getByText("Tisdag 10:00:")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Byt plats" })).toBeInTheDocument();
+  });
+
+  it("asks again when one of the two lessons has been moved under the open dialog: the list on screen is of the old hours (g516 L-6)", async () => {
+    swaps.pair.mutateAsync.mockResolvedValue(pairOk());
+    const lessons = [
+      { id: "l-a", dayOfWeek: 1, startTime: "08:00:00" },
+      { id: "l-b", dayOfWeek: 2, startTime: "10:00:00" },
+    ];
+    const { rerender } = render(<SwapPairDialog open onOpenChange={vi.fn()} lessons={lessons} onApplied={onApplied} />);
+    await waitFor(() => expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(1));
+    // The same two lessons at the same hours: nothing new is asked.
+    rerender(<SwapPairDialog open onOpenChange={vi.fn()} lessons={[...lessons]} onApplied={onApplied} />);
+    await act(async () => {});
+    expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(1);
+    // One of them stands at another hour: the same two ids, and a new question.
+    rerender(<SwapPairDialog open onOpenChange={vi.fn()} lessons={[{ ...lessons[0]!, startTime: "09:00:00" }, lessons[1]!]} onApplied={onApplied} />);
+    await waitFor(() => expect(swaps.pair.mutateAsync).toHaveBeenCalledTimes(2));
+    expect(swaps.pair.mutateAsync).toHaveBeenLastCalledWith({ lessonId: "l-a", otherLessonId: "l-b" });
   });
 });

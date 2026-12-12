@@ -164,6 +164,43 @@ describe("useScheduleHistory", () => {
     expect(result.current.canUndo).toBe(true);
   });
 
+  it("a REFUSED redo is skipped as a refused undo is: it is dropped and the next redo takes the step behind it (g471 L-2)", async () => {
+    const { result } = renderHook(() => useScheduleHistory());
+    const refused = makeEntry("refused", {
+      redo: vi.fn(() => Promise.reject(new Error("refused by the judge"))),
+      refusedUndo: (error: unknown) => error instanceof Error && error.message === "refused by the judge",
+    });
+    const later = makeEntry("later");
+    act(() => result.current.push(refused));
+    act(() => result.current.push(later));
+    await run(() => result.current.undo());
+    await run(() => result.current.undo());
+    // Both are undone, the older of them last: it is the first to be redone, and the judge refuses it.
+    await act(async () => {
+      await expect(result.current.redo()).rejects.toThrow("refused by the judge");
+    });
+    // Left on top it would shut the later step behind it; dropped, the later one is redone by the next press.
+    expect(result.current.canRedo).toBe(true);
+    const redone = await run(() => result.current.redo());
+    expect(redone?.label).toBe("later");
+    expect(refused.redo).toHaveBeenCalledTimes(1);
+    expect(result.current.canRedo).toBe(false);
+  });
+
+  it("any other failed redo, the network or a 5xx, still keeps the step on top, as one the judge did not refuse for good", async () => {
+    const { result } = renderHook(() => useScheduleHistory());
+    const flaky = makeEntry("move", {
+      redo: vi.fn(() => Promise.reject(new Error("network"))),
+      refusedUndo: (error: unknown) => error instanceof Error && error.message === "refused by the judge",
+    });
+    act(() => result.current.push(flaky));
+    await run(() => result.current.undo());
+    await act(async () => {
+      await expect(result.current.redo()).rejects.toThrow("network");
+    });
+    expect(result.current.canRedo).toBe(true);
+  });
+
   it("a failed redo keeps the entry redoable", async () => {
     const { result } = renderHook(() => useScheduleHistory());
     const flaky = makeEntry("move", {

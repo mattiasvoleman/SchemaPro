@@ -117,6 +117,14 @@ describe("SwapLayer: where one lesson arrives and another leaves, the words of b
     }
   });
 
+  it("sets the labels in 11 px, not 10 (g516 L-7); it gives them no title, since the layer takes no pointer and is hidden from a reader", () => {
+    const { container } = render(<SwapLayer day={1} scale={scale} proposal={TRADE} />);
+    for (const label of container.querySelectorAll<HTMLElement>("[data-swap-label]")) {
+      expect(label.className).toContain("text-[11px]");
+      expect(label).not.toHaveAttribute("title");
+    }
+  });
+
   it("draws the lessons that move as one (a parallel block) in one outline with all their names, not one lying over the next", () => {
     const BLOCK: SwapProposal = {
       ...TRADE,

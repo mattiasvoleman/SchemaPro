@@ -1,7 +1,9 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import sv from "@/messages/sv.json";
 import { useScheduleHistory, type HistoryEntry, type HistoryLesson, type ScheduleHistory } from "@/lib/use-schedule-history";
 import { HistoryList } from "./history-list";
@@ -82,6 +84,66 @@ describe("the list of the session's steps", () => {
     expect(hook.result.current.steps().done.map((entry) => entry.label)).toEqual(["a"]);
     // The two that were undone are in the list, said so, and go forward to themselves.
     expect(lines().filter((line) => line?.includes("ångrad"))).toHaveLength(2);
+  });
+
+  it("stops walking when the list goes away with the dialog: the steps taken stand and no more is asked of the gateway (g521 L-7)", async () => {
+    const calls: string[] = [];
+    let release: () => void = () => {};
+    const entries = ["a", "b", "c"].map((label) =>
+      step(label, { what: "bulk-delete", count: 1 }, {
+        undo: vi.fn(async () => {
+          calls.push(`undo ${label}`);
+          // The first step is slow: the dialog is closed while it is on its way.
+          if (label === "c") await new Promise<void>((resolve) => (release = resolve));
+        }),
+      }),
+    );
+    const { hook, unmount } = setup(entries);
+    await open();
+    // Back to the first step: c, then b, would be undone.
+    await userEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ })[1]!);
+    await waitFor(() => expect(calls).toEqual(["undo c"]));
+    unmount();
+    await act(async () => release());
+    await act(async () => {});
+    expect(calls).toEqual(["undo c"]);
+    expect(hook.result.current.steps().done.map((entry) => entry.label)).toEqual(["a", "b"]);
+  });
+
+  it("walks under StrictMode too, whose second run of the effects must put the list back as present (g521 L-7)", async () => {
+    const entries = ["a", "b"].map((label) => step(label, { what: "bulk-delete", count: 1 }));
+    const hook = renderHook(() => useScheduleHistory());
+    act(() => entries.forEach((entry) => hook.result.current.push(entry)));
+    render(
+      <StrictMode>
+        <NextIntlClientProvider locale="sv" messages={sv}>
+          <HistoryList history={hook.result.current} subjectById={subjectById} teacherById={teacherById} roomById={roomById} groupLabel={groupLabel} showError={vi.fn()} />
+        </NextIntlClientProvider>
+      </StrictMode>,
+    );
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ }));
+    await waitFor(() => expect(entries[1]!.undo).toHaveBeenCalled());
+  });
+
+  it("does not say it got to a step when another stands where it was asked to go: a write answered during the walk put one of its own there (g587 L-5)", async () => {
+    const info = vi.spyOn(toast, "info").mockImplementation(() => 0 as never);
+    const entries = ["a", "b", "c"].map((label) => step(label, { what: "bulk-delete", count: 1 }));
+    const { hook } = setup(entries);
+    await open();
+    const history = hook.result.current as ScheduleHistory;
+    const real = history.steps;
+    // After the walk's two undos the first step that stands is not the one the list showed: another is in its place.
+    history.steps = () => {
+      const now = real();
+      const undone = (entry: HistoryEntry) => vi.mocked(entry.undo).mock.calls.length > 0;
+      return undone(entries[2]!) && undone(entries[1]!) ? { ...now, done: now.done.map((entry) => ({ ...entry })) } : now;
+    };
+    await userEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ })[1]!);
+    await waitFor(() => expect(entries[1]!.undo).toHaveBeenCalled());
+    await act(async () => {});
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
   });
 
   it("goes forward to a step that was undone: it and the ones before it are done again, in order", async () => {

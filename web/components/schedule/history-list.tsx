@@ -10,7 +10,7 @@
  * not in the page, which pushes them as data (HistoryEntry.meta).
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { History, Loader2 } from "lucide-react";
@@ -132,6 +132,14 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
    * A walk that gets there is said as the toolbar's Ångra says it (a toast, which a screen reader reads), and the focus, which the button that was pressed
    * has lost by turning into "Nu", goes to the heading of the list.
    */
+  const present = useRef(true);
+  useEffect(() => {
+    present.current = true;
+    return () => {
+      present.current = false;
+    };
+  }, []);
+
   const walkTo = async (target: number) => {
     if (walking) return;
     setWalking(true);
@@ -140,9 +148,13 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
     let taken = 0;
     try {
       for (;;) {
+        // The dialog was closed under the walk: what has been taken stands, and no step more is asked of the gateway (g521 L-7).
+        if (!present.current) break;
         const now = history.steps().done.length;
         if (now === target) {
-          reached = true;
+          // The number is the target; the step is too: a write answered during the walk puts a step of its own and empties what could be redone, and the count can then be reached with
+          // another step than the one asked for. The walk stops without saying it got there (g587 L-5).
+          reached = target === 0 || history.steps().done[target - 1] === lines[target - 1]?.entry;
           break;
         }
         const moved = await (now > target ? history.undo() : history.redo());
@@ -161,9 +173,9 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
       if (error instanceof WriteUnanswered && taken > 0) toast.error(t("historyWalkUnanswered"));
       else showError(error);
     } finally {
-      setWalking(false);
+      if (present.current) setWalking(false);
     }
-    if (!reached) return;
+    if (!reached || !present.current) return;
     toast.info(target === 0 ? t("historyWalkedStart") : t(lines[target - 1]!.undone ? "historyWalkedForward" : "historyWalkedBack", { step: describe(lines[target - 1]!.entry) }));
     summary.current?.focus();
   };

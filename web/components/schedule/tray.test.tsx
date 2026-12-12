@@ -187,6 +187,21 @@ describe("the panel of Att lägga", () => {
     expect(rows[4]).toContain("Läggs med blocket");
   });
 
+  it("has controls of at least 44 px on a touch screen: the class chooser, Stäng, the mark and the retry (g509 L-7)", async () => {
+    gateway();
+    panel();
+    await screen.findByRole("list");
+    expect(screen.getByLabelText("Klass").className).toContain("min-h-11");
+    expect(screen.getByRole("button", { name: "Stäng Att lägga" }).className).toContain("size-11");
+    expect(screen.getAllByRole("checkbox").some((box) => box.closest("label")!.className.includes("size-11"))).toBe(true);
+    cleanup();
+    get.mockImplementation(async () => {
+      throw new Error("down");
+    });
+    panel();
+    expect((await screen.findByRole("button", { name: "Försök igen" })).className).toContain("min-h-11");
+  });
+
   it("offers Lägg for the bricks that can be laid alone, and not for a block's or one nobody teaches", async () => {
     gateway();
     panel();
@@ -261,6 +276,14 @@ describe("laying a brick", () => {
     expect(screen.getByRole("button", { name: /2\. Torsdag 10:00–11:00/ })).toBeInTheDocument();
     const brickSubject = { academicYearId: "y1", studentGroupId: "g1", subjectId: "s1", minutes: 60, teacherId: "t1", recurrence: "ALL_WEEKS" };
     expect(post).toHaveBeenCalledWith("/api/v1/master-lessons/possible-times", expect.objectContaining({ brick: brickSubject }), expect.anything());
+  });
+
+  it("has the Lägg fields (the day, the start and the room) at least 44 px on a touch screen (g509 L-7)", async () => {
+    await open();
+    await screen.findByRole("button", { name: /1\. Tisdag 09:00–10:00/ });
+    for (const field of [screen.getByRole("combobox", { name: "Dag" }), screen.getByRole("textbox", { name: /Start/ }), screen.getByRole("combobox", { name: "Sal" })]) {
+      expect(field.className, field.getAttribute("aria-label") ?? field.id).toContain("min-h-11");
+    }
   });
 
   it("asks about a lesson on the parking by the lesson, which knows its extra classes and pupils, and not by what the brick knows of it", async () => {

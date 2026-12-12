@@ -182,7 +182,7 @@ export function TrayPanel({
           <label className="ml-2 inline-flex items-center gap-2">
             <span className="text-muted-foreground">{t("classLabel")}</span>
             <NativeSelect
-              className="h-8 w-auto"
+              className="h-8 min-h-11 w-auto sm:min-h-8"
               value={chosen ?? ""}
               onChange={(event) => {
                 setGroupId(event.target.value === "" ? null : event.target.value);
@@ -203,7 +203,7 @@ export function TrayPanel({
             </NativeSelect>
           </label>
         ) : null}
-        <Button size="icon" variant="ghost" className="ml-auto size-9" aria-label={t("close")} onClick={onClose}>
+        <Button size="icon" variant="ghost" className="ml-auto size-11 sm:size-9" aria-label={t("close")} onClick={onClose}>
           <X />
         </Button>
       </div>
@@ -234,7 +234,7 @@ export function TrayPanel({
 
       {isLoading ? <p className="mt-2 text-muted-foreground">{t("loading")}</p> : null}
       {isError || (!isLoading && !tray) ? (
-        <Notice tone="warning" action={<Button size="sm" variant="outline" onClick={() => void refetch()}>{t("retry")}</Button>}>
+        <Notice tone="warning" action={<Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" onClick={() => void refetch()}>{t("retry")}</Button>}>
           {t("failed")}
         </Notice>
       ) : null}
@@ -313,7 +313,7 @@ function BrickRow({
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
       {writable && brick.cannotPlace === null ? (
-        <label className="inline-flex size-9 shrink-0 items-center justify-center" data-writes="SCHEMALAGGNING DRIFT">
+        <label className="inline-flex size-11 shrink-0 items-center justify-center sm:size-9" data-writes="SCHEMALAGGNING DRIFT">
           <input type="checkbox" checked={marked} aria-label={t("markLabel", { lesson })} onChange={(event) => onMark(event.target.checked)} />
         </label>
       ) : null}
@@ -528,6 +528,7 @@ function BrickForm({
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField id={`${id}-day`} label={t("day")}>
           <NativeSelect
+            className="min-h-11 sm:min-h-9"
             value={day}
             onChange={(event) => {
               setFailure(null);
@@ -544,6 +545,7 @@ function BrickForm({
         </FormField>
         <FormField id={`${id}-start`} label={t("start")} hint={t("startHint")}>
           <Input
+            className="min-h-11 sm:min-h-9"
             value={start}
             inputMode="numeric"
             placeholder="08:00"
@@ -557,6 +559,7 @@ function BrickForm({
         </FormField>
         <FormField id={`${id}-room`} label={t("room")} hint={roomsPending ? t("roomsLoading") : roomsFailed ? t("roomsFailed") : undefined}>
           <NativeSelect
+            className="min-h-11 sm:min-h-9"
             value={shownRoom}
             onChange={(event) => {
               setFailure(null);

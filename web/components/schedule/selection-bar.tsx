@@ -191,6 +191,7 @@ export function SelectionBar({
         variant="outline"
         disabled={marked.length !== 2}
         title={marked.length !== 2 ? t("bulkSwapNeedsTwo") : undefined}
+        aria-describedby={marked.length !== 2 ? "bulk-swap-needs-two" : undefined}
         onClick={() => {
           setPairUsed(true);
           setPairOpen(true);
@@ -200,6 +201,12 @@ export function SelectionBar({
         <ArrowLeftRight />
         {t("bulkSwap")}
       </Button>
+      {/* The reason the button is off, for a keyboard and a screen reader, which a `title` does not reach (g516 L-4). */}
+      {marked.length !== 2 ? (
+        <span id="bulk-swap-needs-two" className="sr-only">
+          {t("bulkSwapNeedsTwo")}
+        </span>
+      ) : null}
       {/*
         E5b: the same change for every marked lesson, asked about first (the shift, the room, the teacher, the tray) and written in one request that has an Ångra. At most MASS_EDIT_MAX lessons at a time for what is
         judged, as the gateway takes, and for the lock alone as many as fit in the gateway's units. A button that is off says why in text that stays on the bar and that the button points to (aria-describedby): a

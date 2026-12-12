@@ -93,6 +93,15 @@ describe("what it asks for", () => {
     expect(document.querySelector("[data-fill-dialog]")).not.toBeNull();
   });
 
+  it("takes at most the lower part of a phone's screen, so that a proposal cannot be taken in without the week being seen (g519 L-5)", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    const dialog = document.querySelector("[data-fill-dialog]") as HTMLElement;
+    // 55 % of the height on a phone (the swap sheet's), and what the base dialog allows from `sm` up.
+    expect(dialog.className).toContain("max-h-[55dvh]");
+    expect(dialog.className).toContain("sm:max-h-[calc(100dvh-2rem)]");
+  });
+
   it("asks for the class it shows, the year it is set to, and the school", async () => {
     view();
     await screen.findByRole("option", { name: "7A (3 kvar)" });

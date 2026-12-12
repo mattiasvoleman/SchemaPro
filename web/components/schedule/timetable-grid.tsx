@@ -678,7 +678,7 @@ const LessonCard = memo(function LessonCard({
             // asks for it (1024-1279 px with the sidebar: two lanes already) is for a measure of the column and not a count of lanes.
             <span data-lesson-mark title={lesson.markLabel} className="rounded border border-foreground/40 px-0.5 text-foreground">
               <Asterisk className="size-3" />
-              <span className="sr-only">{`${lesson.mark}${lesson.markLabel ? ` ${lesson.markLabel}` : ""}`}</span>
+              <span className="sr-only">{lesson.markLabel?.includes(lesson.mark) ? lesson.markLabel : `${lesson.mark}${lesson.markLabel ? ` ${lesson.markLabel}` : ""}`}</span>
             </span>
           ) : lesson.mark ? (
             <span
@@ -686,7 +686,8 @@ const LessonCard = memo(function LessonCard({
               title={lesson.markLabel}
               className="rounded border border-foreground/40 px-1 text-[9px] font-semibold uppercase tracking-wide text-foreground"
             >
-              {lesson.mark}
+              {/* The sentence has the word in it ("Undantag: ..."; a block card's "Franska: Undantag: ..."): it is read once (g487 L-3). */}
+              <span aria-hidden={lesson.markLabel?.includes(lesson.mark) || undefined}>{lesson.mark}</span>
               <span className="sr-only">{lesson.markLabel ? ` ${lesson.markLabel}` : ""}</span>
             </span>
           ) : null}
