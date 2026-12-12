@@ -265,6 +265,8 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
 
   it("says the database's net, a run with no code that became FAILED, as the last resort", () => {
     expect(runEnding("RUN_FAILED_UNCLASSIFIED", null)).toEqual({ key: "GENERATE_FAILED_UNEXPECTED" });
+    // A year that is gone while the run writes (K2): the gateway's own code, said as a refused run and not as the English it was stored with.
+    expect(runEnding("ACADEMIC_YEAR_NOT_FOUND", null)).toEqual({ key: "GENERATE_REFUSED" });
   });
 
   it.each(["KEPT_ANSWER_GONE", "KEPT_ANSWER_STALE", "KEPT_ANSWER_STALE_PARTS"])("has a sentence for the refusal %s of writing a kept answer in both languages", (key) => {

@@ -133,6 +133,9 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
     case "GENERATE_DATABASE_ERROR":
     case "GENERATE_FAILED_UNEXPECTED":
       return { key: code };
+    // A year that goes missing while the run writes its version (the school's own year, the version's first read): the run's code is the one of the throw (K2, g724 LÅG-2), and the page says what it says of a run that was refused.
+    case "ACADEMIC_YEAR_NOT_FOUND":
+      return { key: "GENERATE_REFUSED" };
     // The net the database holds under them (a run that became FAILED with no code at all): said as the last resort.
     case "RUN_FAILED_UNCLASSIFIED":
       return { key: "GENERATE_FAILED_UNEXPECTED" };

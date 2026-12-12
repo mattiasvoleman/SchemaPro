@@ -23,6 +23,8 @@ function sources(dir: string): string[] {
 
 interface Site {
   file: string;
+  /** The line itself, where the code is named. */
+  line: string;
   /** The line and the lines about it, where the params a thrower sends beside the code stand. */
   near: string;
 }
@@ -44,7 +46,7 @@ const SITES = (() => {
     const lines = text.split("\n").map((line) => (/^\s*(?:\*|\/\/|\/\*)/.test(line) ? "" : line));
     lines.forEach((line, index) => {
       if (line === "") return;
-      const site = { file: path, near: lines.slice(Math.max(0, index - 8), index + 9).join("\n") };
+      const site = { file: path, line, near: lines.slice(Math.max(0, index - 8), index + 9).join("\n") };
       const definition = DEFINITION.exec(line);
       if (definition) {
         // `export const NAME = 'CODE'`: NAME stands for CODE from here on, and the line itself sends nothing.
@@ -87,6 +89,22 @@ describe("the codes the web has a sentence for, against the gateway's sources", 
   it.each(CODES)("%s is a code the gateway still sends", (code) => {
     // A code that is gone from src/ (or renamed there) is a dead entry that gives the reader the thrower's English again.
     expect(SITES(code).length).toBeGreaterThan(0);
+  });
+
+
+  // The codes src/common/problems.ts holds (K2) are each thrown as `code: NAME` on the line that names them: a name that is only mentioned (a reason in a type, a constant nobody throws) is not a code
+  // sent, and removing the `code` of a throw would leave every other test green (g724 M1b). The count of throws per code, and that the params are flat, are src/common/problems.spec.ts's.
+  const PROBLEMS = readFileSync(join(gateway, "common", "problems.ts"), "utf8");
+  const K2_CODES = [...PROBLEMS.matchAll(/^export const ([A-Z][A-Z0-9_]+) = '([A-Z][A-Z0-9_]+)';$/gm)].map((match) => match[2]!);
+
+  it("finds the codes problems.ts holds, and the web has a sentence for each", () => {
+    expect(K2_CODES.length).toBeGreaterThan(30);
+    expect(K2_CODES.filter((code) => !CODES.includes(code))).toEqual([]);
+  });
+
+  it.each(K2_CODES)("%s is thrown as `code: …` and not only named", (code) => {
+    const thrown = new RegExp(String.raw`\bcode\s*:\s*(?:${code}|['"]${code}['"])\b`);
+    expect(SITES(code).some((site) => thrown.test(site.line))).toBe(true);
   });
 
   it.each(CODES.filter((code) => PROBLEM_CODES[code]!.length > 0))("%s: the gateway sends the params its sentence takes", (code) => {
