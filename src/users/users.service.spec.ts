@@ -3467,6 +3467,68 @@ describe('UsersService', () => {
       expect(tx.user.update).not.toHaveBeenCalled();
     });
 
+    // g693-L-3: a day of age that no pupil's can be (a date of birth, a wrong year, 0001-01-01) is refused, on the school's calendar.
+    describe('the plausible range of a day of age', () => {
+      const TODAY = new Date('2026-12-12T10:00:00.000Z');
+      beforeEach(() => {
+        // Only the clock: the mocks resolve on microtasks and timers the spec does not use.
+        jest.useFakeTimers({
+          now: TODAY,
+          doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+        });
+        stored.role = UserRole.STUDENT;
+        tx.pupilAdultDate.findUnique.mockResolvedValue(null);
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it('takes the day five years back and the day fifteen years ahead, and refuses the day on each side of them', async () => {
+        for (const adultFrom of ['2021-12-12', '2041-12-12', '2026-12-12', '2027-05-01']) {
+          tx.pupilAdultDate.upsert.mockClear();
+          await service.update(USER_ID, { adultFrom }, expedition);
+          expect(tx.pupilAdultDate.upsert).toHaveBeenCalledTimes(1);
+        }
+        for (const adultFrom of ['2021-12-11', '2041-12-13']) {
+          await expect(service.update(USER_ID, { adultFrom }, expedition)).rejects.toMatchObject({
+            status: 400,
+            response: { code: 'ADULT_DATE_OUT_OF_RANGE', params: { earliest: '2021-12-12', latest: '2041-12-12' } },
+          });
+        }
+      });
+
+      it('refuses a date of birth, a year typed wrong and a date no school has, by what the sentence says and not by what was typed', async () => {
+        for (const adultFrom of ['2012-05-03', '2010-01-01', '0001-01-01', '2999-12-31', '2099-01-01']) {
+          tx.pupilAdultDate.upsert.mockClear();
+          const error = await service.update(USER_ID, { adultFrom }, expedition).catch((caught: unknown) => caught);
+          expect(error).toMatchObject({ status: 400, response: { code: 'ADULT_DATE_OUT_OF_RANGE' } });
+          const message = String((error as { response: { message: string } }).response.message);
+          expect(message).toContain('mellan 2021-12-12 och 2041-12-12');
+          expect(message).toContain('inte födelsedagen');
+          expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+        }
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+
+      it('does not refuse a day that stands still, as the sync wrote it, and takes a removal', async () => {
+        const old = new Date('2012-05-03T00:00:00.000Z');
+        tx.pupilAdultDate.findUnique.mockResolvedValue({ adultFrom: old });
+        await service.update(USER_ID, { adultFrom: '2012-05-03' }, expedition);
+        expect(tx.pupilAdultDate.upsert).not.toHaveBeenCalled();
+        await service.update(USER_ID, { adultFrom: null }, expedition);
+        expect(tx.pupilAdultDate.deleteMany).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+        // The same stored day moved to another out-of-range day is a change, and is judged.
+        await expect(service.update(USER_ID, { adultFrom: '2012-05-04' }, expedition)).rejects.toMatchObject({ response: { code: 'ADULT_DATE_OUT_OF_RANGE' } });
+      });
+
+      it('counts the days at the school\'s own midnight, not the server\'s', async () => {
+        // 23:30 UTC on 2026-12-12 is already the 13th in Stockholm: the earliest day moves with it.
+        jest.setSystemTime(new Date('2026-12-12T23:30:00.000Z'));
+        tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+        await expect(service.update(USER_ID, { adultFrom: '2021-12-12' }, expedition)).rejects.toMatchObject({
+          response: { code: 'ADULT_DATE_OUT_OF_RANGE', params: { earliest: '2021-12-13', latest: '2041-12-13' } },
+        });
+      });
+    });
+
     it("lets the expedition edit a teacher's details, but not their role", async () => {
       await service.update(USER_ID, { phone: '070-1' }, expedition);
       expect(tx.user.update).toHaveBeenCalledTimes(1);

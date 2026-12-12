@@ -90,6 +90,17 @@ export const A_READER_DOES_NOT_TEACH = 'A_READER_DOES_NOT_TEACH';
 export const A_TEACHER_TEACHES_ALREADY = 'A_TEACHER_TEACHES_ALREADY';
 /** The problem `code` of a day of age (PupilAdultDates) set on somebody who is no pupil. */
 export const ADULT_DATE_NEEDS_A_PUPIL = 'ADULT_DATE_NEEDS_A_PUPIL';
+/** The problem `code` of a day of age that no pupil's can be: too far back or too far ahead (`params`: `earliest` and `latest`, YYYY-MM-DD). */
+export const ADULT_DATE_OUT_OF_RANGE = 'ADULT_DATE_OUT_OF_RANGE';
+/**
+ * The most years back, and ahead, a day of age an administrator sets can lie (g693-L-3). The day takes a pupil's guardians' access to their leave away from that day,
+ * and the field is easy to fill with the pupil's date of BIRTH, which is 6 to 20 years back for a pupil of F to 9, or with a year typed wrong. The API took any date
+ * that exists (0001-01-01 and 2999-12-31 too). A pupil who came of age up to five years ago is a pupil of 23 at most, and one who comes of age within fifteen is
+ * a child of three at least: both are wider than any pupil of F to 9, and neither is a birth date or a typo.
+ * Judged on a day that is CHANGED, in the school's own calendar: a day the sync stored, or one set before this limit, is never refused for standing still.
+ */
+export const ADULT_DATE_YEARS_BACK = 5;
+export const ADULT_DATE_YEARS_AHEAD = 15;
 
 /**
  * Whether a person with this role and profile may carry Users.teaches, the
@@ -845,6 +856,7 @@ export class UsersService {
         const adultFromChanged = dto.adultFrom !== undefined && dto.adultFrom !== storedAdultFrom;
         // Asked here too: row security refuses a write, but a removal by somebody who may not would only touch no row.
         if (adultFromChanged) assertAdministratorMay(user, { kind: 'area', areas: ['PERSONAL'] });
+        if (adultFromChanged && dto.adultFrom) await assertAdultDateIsPlausible(tx, current.schoolId, dto.adultFrom);
         const stillDecides =
           role === 'SCHOOL_ADMIN' && profileDecides(profile.adminProfile) && (dto.isActive ?? current.isActive);
         if (current.role === 'SCHOOL_ADMIN' && profileDecides(current.adminProfile) && current.isActive && !stillDecides) {
@@ -1551,6 +1563,26 @@ function recordedATimplanDecision(
     `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
       'Inaktivera kontot i stället; beslutet behåller sitt namn.',
   );
+}
+
+/** A day of age within ADULT_DATE_YEARS_BACK and ADULT_DATE_YEARS_AHEAD of today at the school, or a 400 that names the two ends. */
+async function assertAdultDateIsPlausible(tx: PrismaClient, schoolId: string, adultFrom: string): Promise<void> {
+  const school = await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } });
+  const today = todayInZone(school?.timezone ?? 'Europe/Stockholm');
+  const around = (years: number): string => {
+    const day = new Date(today);
+    day.setUTCFullYear(day.getUTCFullYear() + years);
+    return day.toISOString().slice(0, 10);
+  };
+  const earliest = around(-ADULT_DATE_YEARS_BACK);
+  const latest = around(ADULT_DATE_YEARS_AHEAD);
+  if (adultFrom < earliest || adultFrom > latest) {
+    throw new BadRequestException({
+      message: `Myndig från ska ligga mellan ${earliest} och ${latest}: dagen eleven fyller 18, inte födelsedagen. En dag som redan har passerat gör eleven myndig direkt.`,
+      code: ADULT_DATE_OUT_OF_RANGE,
+      params: { earliest, latest },
+    });
+  }
 }
 
 /**

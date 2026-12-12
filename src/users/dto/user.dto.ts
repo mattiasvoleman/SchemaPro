@@ -181,7 +181,9 @@ export class UpdateUserDto {
   /**
    * The day a pupil is of age (PupilAdultDates, 20270402090000), YYYY-MM-DD, or null to take it away. From that day they
    * file their own leave requests, no guardian is asked to consent and no guardian reads or writes their leave. Only on a
-   * pupil (400 ADULT_DATE_NEEDS_A_PUPIL for anybody else); the date of birth is not stored. The SS12000 sync writes it
+   * pupil (400 ADULT_DATE_NEEDS_A_PUPIL for anybody else), and a day that CHANGES within five years back and fifteen ahead of today at the
+   * school (400 ADULT_DATE_OUT_OF_RANGE with `earliest` and `latest`, see UsersService; g693-L-3: a date of birth or a wrong year would take the
+   * guardians' access away); the date of birth is not stored. The SS12000 sync writes it
    * where the register gives a birth date, and again after a change made here. Every change is logged with who made it
    * and when (GET .../role-changes). Leaving it out changes nothing; a role change away from pupil clears it.
    */
