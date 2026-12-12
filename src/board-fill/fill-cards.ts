@@ -111,9 +111,10 @@ interface CardTime {
   scores: number[];
 }
 
-type CardOutcome = { placed: FillPlaced[]; lessons: SwapLesson[] } | { reason: FillLeftReason };
+export type CardOutcome = { placed: FillPlaced[]; lessons: SwapLesson[] } | { reason: FillLeftReason };
 
-async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions): Promise<CardOutcome> {
+/** One card laid at the best time that holds, or why none does (the units of E14 lay their cards one at a time with it, fill-units.ts). */
+export async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions): Promise<CardOutcome> {
   const members = card.bricks;
   const possible = worldWith(world, standing, members.map((brick) => brick.lesson));
   const asked = members.map((brick) => {

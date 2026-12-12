@@ -7,6 +7,7 @@
  *   node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-fill.ts <katalog> [--weeks a,b] [--rounds grade,grade-desc,group,school] [--cap 80]
  *                                                                  [--budget 20000] [--move] [--out rader.jsonl] [--dump katalog-för-läggningar]
  *
+ *   `--units` (E14) lägger först de grupper ett ämne har i en årskurs, med elever från flera klasser, som EN enhet (en lektion för varje grupp vid samma tid), och sedan resten en bricka i taget.
  *   `--budget` är tjänstens 20 000 ms som förval: efter den begynns inga nya brickor (`TIME`). Mätningarna i DEPLOYMENT §35.11 kördes med 3 600 000, så att planerarens
  *   egen tid syns och inte tjänstens tak.
  *
@@ -34,6 +35,7 @@ import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } f
 import { join } from 'node:path';
 import { fillByMoving } from '../../src/board-fill/fill-move';
 import { planFill, windowOfFrames, type FillBrick, type FillLeft, type FillPlaced, type FillWorld } from '../../src/board-fill/fill-plan';
+import { planUnits } from '../../src/board-fill/fill-units';
 import { gradeSpanOf } from '../../src/optimization/room-eligibility';
 import { classesWithoutBreakAmong } from '../../src/swaps/lunch-break';
 import type { SwapLesson } from '../../src/swaps/swap-types';
@@ -137,6 +139,7 @@ async function main(): Promise<void> {
   const out = flag('out', '');
   const dump = flag('dump', '');
   const withMove = process.argv.includes('--move');
+  const withUnits = process.argv.includes('--units');
   if (process.argv.includes('--changeover')) throw new Error('--changeover is gone: since E12 the board keeps the ramtid\u2019s minutes between two lessons itself, so the flag would count them twice.');
   if (out) writeFileSync(out, '');
   if (dump) mkdirSync(dump, { recursive: true });
@@ -156,6 +159,7 @@ async function main(): Promise<void> {
       const laid: Array<{ entry: FillPlaced; round: number }> = [];
       let carried: FillBrick[] = [];
       let totalMs = 0;
+      const unitTotals: Array<{ families: number; cards: number; cardsLaid: number; split: number; bricksInCards: number; ms: number }> = [];
       const planned = roundsOf(empty, all, kind, cap);
       const row = (label: string, asked: number, placed: FillPlaced[], left: FillLeft[], stats: { elapsedMs: number; worldMs: number; probeMs: number; costMs: number }, roundNo: number, load: string): void => {
         const reasons: Record<string, number> = {};
@@ -167,13 +171,19 @@ async function main(): Promise<void> {
       const ask = async (label: string, bricks: FillBrick[]): Promise<number> => {
         roundNo += 1;
         const load = uptime();
-        const plan = await planFill(world, bricks, window, { order: 'FEWEST', choice: 'KEEP_OPEN', stepMinutes: 5, starts: 'POINTS', budgetMs });
-        world = { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...plan.placed.map(lessonOfPlaced)] } };
-        for (const entry of plan.placed) laid.push({ entry, round: roundNo });
-        totalMs += plan.stats.elapsedMs;
-        row(label, bricks.length, plan.placed, plan.left, plan.stats, roundNo, load);
+        // E14 (`--units`): the groups a subject has in a year are laid as one unit first, a lesson for each group at one time; the bricks no unit laid are the single step's.
+        const units = withUnits ? await planUnits(world, bricks, window, { stepMinutes: 5, starts: 'POINTS', budgetMs }) : null;
+        if (units) unitTotals.push(units.stats);
+        const around: FillWorld = units && units.standing.length > 0 ? { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...units.standing] } } : world;
+        const plan = await planFill(around, units ? units.singles : bricks, window, { order: 'FEWEST', choice: 'KEEP_OPEN', stepMinutes: 5, starts: 'POINTS', budgetMs });
+        const placedNow = [...(units ? units.placed : []), ...plan.placed];
+        world = { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...placedNow.map(lessonOfPlaced)] } };
+        for (const entry of placedNow) laid.push({ entry, round: roundNo });
+        const stats = { ...plan.stats, elapsedMs: plan.stats.elapsedMs + (units ? units.stats.ms : 0) };
+        totalMs += stats.elapsedMs;
+        row(label, bricks.length, placedNow, plan.left, stats, roundNo, load);
         carried = [...carried.filter((brick) => !bricks.includes(brick)), ...plan.left.map((entry) => entry.brick)];
-        return plan.placed.length;
+        return placedNow.length;
       };
       for (const round of planned) await ask(round.label, round.bricks);
       // Överskottet: det som blev över, en omgång till med samma tak, så länge något läggs.
@@ -187,7 +197,8 @@ async function main(): Promise<void> {
       }
       const finalLessons = world.data.lessons;
       const withoutBreak = classesWithoutBreakAmong(world.data, finalLessons);
-      const summary = { week: name, view: doc.view, rounds: kind, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length };
+      const units = withUnits ? unitTotals.reduce((sum, one) => ({ families: sum.families + one.families, cards: sum.cards + one.cards, cardsLaid: sum.cardsLaid + one.cardsLaid, split: sum.split + one.split, bricksInCards: sum.bricksInCards + one.bricksInCards, ms: sum.ms + one.ms }), { families: 0, cards: 0, cardsLaid: 0, split: 0, bricksInCards: 0, ms: 0 }) : null;
+      const summary = { week: name, view: doc.view, rounds: kind, withUnits, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length, ...(units ? { units } : {}) };
       console.log(`# ${JSON.stringify(summary)}`);
       if (out) appendFileSync(out, `${JSON.stringify({ summary })}\n`);
       if (withMove && carried.length > 0) {
@@ -207,7 +218,7 @@ async function main(): Promise<void> {
       }
       if (dump) {
         writeFileSync(
-          join(dump, `${name}.${kind}.json`),
+          join(dump, `${name}.${kind}${withUnits ? '+u' : ''}.json`),
           JSON.stringify({
             week: name,
             rounds: kind,
