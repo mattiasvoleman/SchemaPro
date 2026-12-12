@@ -615,6 +615,40 @@ describe('the läslogg: a post read by Gör plats and Byt plats is a row (EMPLOY
     expect(named).toBeGreaterThan(0);
   }, 120_000);
 
+  it('a brick or a lesson on the tray is laid with its teachers read though none of their lessons stands, and their posts are recorded (g705 R7, as g702 F10 did for Möjliga tider)', async () => {
+    const world = makeWorld({ seed: 7 });
+    // Teachers the school's lessons never name: with no lesson standing, nothing of their day would be read, and nothing recorded.
+    world.data.postLimited = new Set(['t-only-brick', 't-only-tray']);
+    const { swaps } = service({ world });
+    const brick = { academicYearId: YEAR, studentGroupId: 'c1', subjectId: 'sx', minutes: 60, teacherId: 't-only-brick', coTeacherId: null, roomId: 'r1' };
+    const answer = await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 2 }, limit: 5 } as never, user);
+    expect(answer.proposals.length).toBeGreaterThan(0);
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: ['t-only-brick'] });
+    expect(employmentReads()).toEqual([['t-only-brick']]);
+
+    // A lesson on the tray: the same, with its co-teacher read beside it.
+    (recordRead as jest.Mock).mockClear();
+    const [first] = world.data.lessons as [SwapLesson];
+    const parkedLesson: SwapLesson = { ...first, id: '00000000-0000-4000-8000-0000000000fe', teacherId: 't-only-tray', coTeacherId: 't-co-tray', dayOfWeek: 1, startMinutes: 0, endMinutes: 60 };
+    world.data.postLimited = new Set(['t-only-tray', 't-co-tray']);
+    const onTray = service({ world, tray: [parkedLesson] });
+    const laid = await onTray.swaps.suggest({ lessonId: parkedLesson.id, makeRoom: { dayOfWeek: 2, startTime: '10:00', depth: 2 }, limit: 5 }, user);
+    expect(laid.proposals.length).toBeGreaterThan(0);
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: ['t-only-tray', 't-co-tray'] });
+    expect(employmentReads()).toEqual([['t-co-tray', 't-only-tray']]);
+  }, 120_000);
+
+  it('a lesson that stands adds no teachers to the read, and a brick with no teacher adds none either', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { swaps } = service({ world });
+    const [picked] = world.data.lessons as [SwapLesson];
+    await swaps.suggest({ lessonId: picked.id, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 1 }, limit: 3 }, user);
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, {});
+    const brick = { academicYearId: YEAR, studentGroupId: 'c1', subjectId: 'sx', minutes: 60, teacherId: null, roomId: 'r1' };
+    await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 1 }, limit: 3 } as never, user);
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, {});
+  }, 120_000);
+
   it('a swap of two that goes records the posts of the limited teachers of the two, and a refused one records nothing', async () => {
     const world = makeWorld({ seed: 7 });
     const { swaps } = service({ world });
