@@ -1341,7 +1341,7 @@ async function main(): Promise<void> {
       assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n), versionsBefore + 1);
 
       // What is not the engine's: a lesson on the tray, one with an exemption, one with another class: left, by name, and the rest handed over.
-      const [more] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isLocked" = true AND "isGenerated" = false AND "isParked" = false LIMIT 1`, [year_]);
+      const [more] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isLocked" = true AND "isGenerated" = false AND "isParked" = false ORDER BY id LIMIT 1`, [year_]);
       if (more) {
         await owner.query(`UPDATE "MasterLessons" SET "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [more.id]);
         const partly = await release.release({ academicYearId: year_, lessonIds: [more.id] }, admin_);
