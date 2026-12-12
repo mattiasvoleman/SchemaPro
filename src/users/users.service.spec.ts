@@ -132,6 +132,32 @@ describe('UsersService', () => {
       expect(second).not.toHaveProperty('id');
     });
 
+    // g481-L-4: the key of Users compares bytes, so two people could be given one address in two cases.
+    describe('an address another person has, in either case', () => {
+      it('refuses it with the 409 a duplicate has, asks without case, and writes nothing', async () => {
+        tx.user.findFirst.mockResolvedValue({ id: 'someone-else' });
+
+        const refusal = await service.create(createDto({ role: UserRole.TEACHER, email: 'ANNA@School.se' }), testUser()).catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID, email: { equals: 'ANNA@School.se', mode: 'insensitive' } }, select: { id: true } });
+        expect(tx.user.create).not.toHaveBeenCalled();
+        expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing for a person with no address, and writes an address that nobody has', async () => {
+        tx.user.findFirst.mockResolvedValue(null);
+        tx.user.create.mockResolvedValue({ id: USER_ID, email: null });
+        await service.create(createDto({ role: UserRole.GUARDIAN, email: null }), testUser());
+        expect(tx.user.findFirst).not.toHaveBeenCalled();
+
+        tx.user.create.mockResolvedValue({ id: USER_ID, email: 'ny@school.se' });
+        await service.create(createDto({ role: UserRole.TEACHER, email: 'ny@school.se' }), testUser());
+        expect(tx.user.findFirst).toHaveBeenCalledTimes(1);
+        expect(tx.user.create).toHaveBeenCalledTimes(2);
+      });
+    });
+
     // Personer utan e-postadress (20270310090000): a pupil or a guardian is added with no address, and has no login until there is one.
     describe('with no address', () => {
       it.each([
@@ -1390,6 +1416,36 @@ describe('UsersService', () => {
 
         await service.update(USER_ID, { email: 'alva@school.se' }, testUser());
 
+        expect(written()).toEqual({ email: 'alva@school.se' });
+      });
+
+      it('refuses an address another person has in another case, with the 409 a duplicate has, and writes nothing (g481-L-4)', async () => {
+        withNoAddress({ email: 'alva@skool.se' });
+        tx.user.findFirst.mockResolvedValue({ id: 'someone-else' });
+
+        const refusal = await service.update(USER_ID, { email: 'Anna@School.se' }, testUser()).catch((error: unknown) => error);
+
+        expect(refusal).toBeInstanceOf(ConflictException);
+        // Asked in the person's school, without case, and not of the person themself.
+        expect(tx.user.findFirst).toHaveBeenCalledWith({
+          where: { schoolId: SCHOOL_ID, email: { equals: 'Anna@School.se', mode: 'insensitive' }, id: { not: USER_ID } },
+          select: { id: true },
+        });
+        expect(tx.user.update).not.toHaveBeenCalled();
+      });
+
+      it('asks nothing when the address is not changed, and writes one nobody has', async () => {
+        withNoAddress({ email: 'Alva@School.se' });
+        tx.user.update.mockResolvedValue({ id: USER_ID });
+        tx.user.findFirst.mockClear();
+        await service.update(USER_ID, { email: 'alva@school.se', firstName: 'Alva' }, testUser());
+        expect(tx.user.findFirst).not.toHaveBeenCalled();
+
+        tx.user.update.mockClear();
+        withNoAddress({ email: 'alva@skool.se' });
+        tx.user.findFirst.mockResolvedValue(null);
+        await service.update(USER_ID, { email: 'alva@school.se' }, testUser());
+        expect(tx.user.findFirst).toHaveBeenCalledTimes(1);
         expect(written()).toEqual({ email: 'alva@school.se' });
       });
 

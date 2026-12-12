@@ -428,6 +428,7 @@ export class UsersService {
     try {
       created = await this.prisma.withRls(user, async (tx) => {
         if (dto.role === 'STUDENT' && dto.studentGroupId) await assertHomeIsAClass(tx, dto.studentGroupId);
+        if (email !== null) await assertAddressIsFree(tx, schoolId, email);
         return tx.user.create({
           data: {
             ...(options?.id ? { id: options.id } : {}),
@@ -820,6 +821,7 @@ export class UsersService {
         // a pupil with none does not become a teacher, said here with the way out and not as the database's check.
         const addressChanges = dto.email !== undefined && dto.email.toLowerCase() !== (current.email ?? '').toLowerCase();
         if (addressChanges && current.invitedAt !== null) throw addressOfAnInvitedPerson();
+        if (addressChanges && dto.email) await assertAddressIsFree(tx, current.schoolId, dto.email, id);
         const address = dto.email ?? current.email;
         if (address === null && !mayHaveNoAddress(role)) throw addressRequired(role);
         // Roller i skolan: an administrator's row, and anybody's role,
@@ -1563,6 +1565,21 @@ function recordedATimplanDecision(
     `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
       'Inaktivera kontot i stället; beslutet behåller sitt namn.',
   );
+}
+
+/**
+ * An address no other person of the school has, in either case (g481-L-4). The key of `Users` is (schoolId, email) and compares bytes, so `Anna@skola.se` and
+ * `anna@skola.se` are two rows to it, and a PATCH or a create could give two people one address: the import looks an address up without case (`mode:
+ * 'insensitive'`) and then finds two. A mail address is read without case, so the second is refused as the first duplicate is, with the same 409.
+ * Asked in the transaction that writes; two writes at the same moment can still pass it together (the database has no key that ignores case), which is
+ * the slimmer window it was before.
+ */
+async function assertAddressIsFree(tx: PrismaClient, schoolId: string, email: string, exceptId?: string): Promise<void> {
+  const taken = await tx.user.findFirst({
+    where: { schoolId, email: { equals: email, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
+  });
+  if (taken) throw new ConflictException('A record with these values already exists.');
 }
 
 /** A day of age within ADULT_DATE_YEARS_BACK and ADULT_DATE_YEARS_AHEAD of today at the school, or a 400 that names the two ends. */
