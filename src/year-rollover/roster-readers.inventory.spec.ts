@@ -535,6 +535,9 @@ describe('the roster-reader inventory', () => {
       // through the year's roster basis, as a hand edit does, so a year two steps ahead answers R6's 409 there as PATCH does. Only a lesson Generera keeps asks it (a lock is the only lesson the break is read from).
       // A block's card split and its Ångra (E6-5) cut and put together as those do, and move the card as moveBlockCard does, so both answer it too.
       //
+      // Återställningens kontroll (R1, ScheduleVersionsController.restoreCheck) holds the lessons of a version to the judge of a hand edit before the reader confirms the
+      // restore, which reads pupils through the year's basis, so a year two steps ahead answers R6's 409 there as the hand edit does. The restore itself reads no basis.
+      //
       // Åtgärdsförslag vid vägran fetches the week by Generera's own fetch too (prepareSchedule), but in the background run it starts
       // and not in the request, which answers 202 once the run it is asked about has been checked. A year the fetch then refuses (two
       // steps ahead, with a run to ask about only because it was run before it was) ends the analysis as ENGINE_FAILED, written on the
@@ -598,6 +601,7 @@ describe('the roster-reader inventory', () => {
         'ScbFileController.file',
         'ScheduleExchangeController.apply',
         'ScheduleExchangeController.preview',
+        'ScheduleVersionsController.restoreCheck',
         'StaffingLoadController.delivered',
         'StaffingLoadController.load',
         'StaffingLoadController.suggestTeachers',

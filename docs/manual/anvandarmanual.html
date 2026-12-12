@@ -7603,7 +7603,8 @@
     den en annan lärare prövas bara mot den nya lärarens lektioner (en annan sal prövas inte alls mot
     minuterna). Flyttar du den prövas allt. Det gäller <em>Ångra</em> också: en lektion som har
     flyttats ur ett så tätt läge kan inte ångras tillbaka dit, och för minuterna finns inget
-    <em>Lägg ändå</em>. Att återställa en sparad version (5.5) lägger tillbaka den som den stod.
+    <em>Lägg ändå</em>. Att återställa en sparad version (5.5) lägger tillbaka den som den stod,
+    och frågan före återställningen säger vilka av dess lektioner som då står för tätt.
     Krocklistan visar de lektioner som står för tätt. En förläggning prövas på samma sätt när den
     sparas eller skrivs in (4.2). Ett schema som läses in från en fil prövas inte.
   </p>
@@ -9176,6 +9177,26 @@
     anteckning, och en återställning som inget ändrar lämnar utkastet utan
     ändringar att publicera. En lektion som versionen inte har tas bort vid
     publiceringen, och en som är ny får sina datum då.
+  </p>
+  <p>
+    Frågan säger också, innan du bekräftar, vilka av versionens lektioner som
+    skulle stå mot skolans regler när de läggs tillbaka: ramtiderna, klassens
+    lunch, en tid som är upptagen eller otillgänglig och elevernas ombyte,
+    prövade som när du flyttar en lektion för hand (5.3). Den säger hur många
+    lektioner det gäller, hur många per regel och de första fyrtio vid namn med
+    dag, tid, ämne och klass, aldrig en person. Det är en varning och inget
+    stopp: <span class="ui">Återställ</span> gör återställningen i båda lägena,
+    och lektionerna läggs tillbaka som versionen hade dem, så du rättar dem på
+    brädet efteråt. En lektion som versionen håller med ett undantag (5.3)
+    prövas som undantaget säger. Klassens lunchrast sägs en gång för klassen och
+    veckodagen, och elevernas ombyte och dusch mellan två lektioner för en klass
+    tas med. En lärare, en sal eller en klass som skulle stå på två ställen
+    samtidigt tas inte med i listan: databasen stoppar återställningen och säger
+    vilken lektion det gäller; en delad sal med platser är undantaget, den räknas
+    av Rastra Schema och tas med. Har versionen fler än 2 500 lektioner görs
+    ingen kontroll, och frågan säger det; återställningen går ändå. Kommer
+    kontrollen inte fram, eller är tjänsten äldre än den, ställs frågan som
+    förut.
   </p>
   <p>
     En sparad version kan också vara utgångspunkt för en ny körning: välj den
@@ -13421,8 +13442,10 @@
     ingen krockkontroll görs, eftersom en start bara hålls tills veckan visar
     att den inte kan stå kvar. Återställer du den versionen med
     <span class="ui">Återställ</span> under <span class="ui">Versioner</span> (5.5)
-    i stället för att utgå från den prövas den inte heller mot ramtider, lunch,
-    tillgänglighet eller elevernas ombyte, så kontrollera veckan efteråt. En
+    i stället för att utgå från den, säger frågan före återställningen vilka av
+    filens lektioner som står mot ramtider, lunch, tillgänglighet eller
+    elevernas ombyte. Det är en varning och inget stopp: du kan återställa
+    ändå, och rättar dem på brädet efteråt. En
     lärare, en sal eller en klass som skulle stå på två ställen samtidigt
     stoppas däremot av databasen: återställningen nekas då, med den andra
     lektionen vid namn, och inget skrivs. En rad som nämner en klass, ett ämne, en sal

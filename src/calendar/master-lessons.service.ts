@@ -428,6 +428,8 @@ export interface DayLesson {
   startDate: Date | null;
   endDate: Date | null;
   subject: { name: string };
+  /** The class's name, said by a caller whose lesson the database does not hold (a restore's check), so that a clash names it (lesson-judge.ts namesOf). */
+  studentGroup?: { name: string };
   extraGroups: Array<{ studentGroupId: string }>;
   participants: Array<{ studentId: string }>;
 }
