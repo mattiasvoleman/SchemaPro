@@ -160,6 +160,41 @@ describe("what Ta in says it did to the lessons: it locks them (g554 L-3)", () =
   });
 });
 
+describe("Lås upp omgången (E13): the web's mirror of the gateway's hand-over, held to the source", () => {
+  const RELEASE = readFileSync(join(ROOT, "src", "board-fill", "fill-release.service.ts"), "utf8");
+  const RELEASE_DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill-release.dto.ts"), "utf8");
+  const CONTROLLER = readFileSync(join(ROOT, "src", "board-fill", "board-fill.controller.ts"), "utf8");
+
+  it("asks the route the gateway has, and reads the fields it answers", () => {
+    expect(CONTROLLER).toMatch(/@Controller\('api\/v1\/board-fill'\)/);
+    expect(CONTROLLER).toMatch(/@Post\('release'\)/);
+    const theirs = fieldsOf(RELEASE, "FillReleaseResult");
+    const ours = fieldsOf(WEB, "FillReleased");
+    expect(ours.length).toBeGreaterThan(0);
+    expect(sorted(ours)).toEqual(sorted(theirs));
+  });
+
+  it("names the version within what the gateway takes, and sends no more lessons than it takes at once", () => {
+    const cap = /@MaxLength\((\d+)\)\s*\n\s*versionName\?: string;/.exec(RELEASE_DTO)?.[1];
+    expect(cap, "FillReleaseDto.versionName has no @MaxLength").toBeDefined();
+    expect(FILL_VERSION_NAME_MAX).toBeLessThanOrEqual(Number(cap));
+    // A Ta in lays at most FILL_MAX_BRICKS and moves at most FILL_MAX_MOVED: the lessons of one round are always within what a hand-over takes.
+    const most = Number(/FILL_RELEASE_MAX_LESSONS = (\d+);/.exec(RELEASE_DTO)?.[1]);
+    expect(most).toBeGreaterThanOrEqual(FILL_MAX_BRICKS + 30);
+  });
+
+  it("says the reasons a lesson is left as the gateway names them, and its two refusals have a sentence in both languages", () => {
+    const reasons = [...(/export type ReleaseKeptReason = ([^;]*);/.exec(RELEASE)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    expect(sorted(reasons)).toEqual(["EXEMPT", "FROM_PLACEMENT", "OTHERS", "PARKED"]);
+    // The one that has a sentence of the catalogue's; a lesson gone is said of the round by the dialog itself (handOverStale), since the Ta in's "proposal" is no word for it.
+    for (const messages of [sv, en]) {
+      expect(Object.keys(messages.common.codes)).toContain("BOARD_RELEASE_GENERATE_RUNNING");
+      expect(messages.fillDialog.handOverStale).toMatch(/\S/);
+    }
+    expect(RELEASE).toContain("export const BOARD_RELEASE_GENERATE_RUNNING = 'BOARD_RELEASE_GENERATE_RUNNING';");
+  });
+});
+
 describe("Fråga motorn (E7b): the web's mirror of the gateway's answer, held to the source", () => {
   const ASK = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.service.ts"), "utf8");
   const ASK_PURE = readFileSync(join(ROOT, "src", "board-fill", "ask-engine.ts"), "utf8");

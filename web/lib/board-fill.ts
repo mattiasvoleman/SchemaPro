@@ -94,6 +94,29 @@ export interface FillApplied {
   moved?: string[];
 }
 
+/** What a hand-over answers (src/board-fill/fill-release.service.ts, FillReleaseResult). */
+export interface FillReleased {
+  academicYearId: string;
+  /** The version saved before the write; null when nothing was handed over. */
+  versionId: string | null;
+  /** The lessons handed over now, and the ones that were the machine's and unlocked already. */
+  released: number;
+  already: number;
+  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, or with other classes or named pupils). */
+  kept: Array<{ lessonId: string; reason: string }>;
+  /** What this left the year as: the Ångra of the round before it restores only while the year still holds this. */
+  after: string;
+}
+
+/**
+ * "Lås upp omgången" (E13): the lessons a Ta in laid or moved, handed to the engine as its own: unlocked, and the machine's, so that Generera can start from them
+ * ("Årets grundschema som det är") instead of holding them fast. After a version, in one transaction; nothing moves.
+ */
+export function releaseFill(academicYearId: string, lessonIds: readonly string[], versionName?: string): Promise<FillReleased> {
+  const name = versionName?.trim().slice(0, FILL_VERSION_NAME_MAX);
+  return api.post<FillReleased>("/api/v1/board-fill/release", { academicYearId, lessonIds: [...lessonIds], ...(name ? { versionName: name } : {}) });
+}
+
 export interface FillRequest {
   academicYearId: string;
   scope: FillScope;

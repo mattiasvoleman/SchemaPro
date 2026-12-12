@@ -13,7 +13,7 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
@@ -104,7 +104,7 @@ interface FillRun {
   /** Of a class over the cap: how many of its bricks, first in the tray's order, its earlier rounds asked and left. The next round goes on past them. */
   passed: number;
   /** `after` is what the Ta in left the year as: the Ångra restores only while it still is that (absent from an older gateway, and then no Ångra is offered here). */
-  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string }>;
+  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean }>;
 }
 
 /** The run one round on, when the round at hand left `unlaid` of what it asked. */
@@ -158,6 +158,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
   const [mayMove, setMayMove] = useState(false);
+  // Lås upp omgången (E13): the lessons a Ta in lays are handed to the engine as they are laid, unlocked and the machine's, instead of locked and the school's. Off: as before.
+  const [handOver, setHandOver] = useState(false);
+  /** The round whose hand-over is on its way. */
+  const [releasing, setReleasing] = useState<string | null>(null);
   const [cap, setCap] = useState(String(FILL_MAY_MOVE_DEFAULT));
   const [askedToMove, setAskedToMove] = useState<number | null>(null);
   const [phase, setPhase] = useState<"idle" | "asking" | "engine" | "taking">("idle");
@@ -566,6 +570,35 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     }
   };
 
+  /**
+   * "Lås upp omgången" (E13): the lessons a round laid and moved, handed to the engine: unlocked and the machine's, so that Generera can start from them ("Årets grundschema som det är")
+   * and not hold them fast. It changes the year, so the last round's Ångra is held to the year as this leaves it (and puts back the lock with the lessons: the version before the round has
+   * them locked).
+   */
+  /** Why a hand-over was refused: a lesson of the round is gone (a hand edit or a Generera has taken it) is said of the round, not as the Ta in's "proposal" is. */
+  const handOverReason = (failure: unknown): string => (failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("handOverStale") : apiErrorText(failure, tCommon));
+  const handOverRound = async (entry: FillRun["taken"][number]) => {
+    setReleasing(entry.versionId);
+    try {
+      const handed = await releaseFill(yearId, entry.ids);
+      setRun((current) =>
+        current === null
+          ? current
+          : {
+              ...current,
+              taken: current.taken.map((one, index) => ({ ...one, ...(one.versionId === entry.versionId ? { released: true } : {}), ...(index === current.taken.length - 1 ? { after: handed.after } : {}) })),
+            },
+      );
+      for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      onApplied?.();
+      toast.success(t("handedOver", { released: handed.released, already: handed.already, kept: handed.kept.length }));
+    } catch (failure) {
+      toast.error(handOverReason(failure));
+    } finally {
+      setReleasing(null);
+    }
+  };
+
   const take = async () => {
     if (!proposal || phase !== "idle") return;
     // A proposal is a round of the run only while it was made for the round at hand: one made for a class, and left standing when the reader chose the school, is taken in as the
@@ -583,12 +616,33 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const answer = await (guard ? guard(write) : write());
       if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
       const movedNow = answer.moved?.length ?? 0;
-      const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(answer.after ? { after: answer.after } : {}) };
-      lastTakenToast = toast.success(movedNow > 0 ? t("takenMoved", { count: answer.laid.length, moved: movedNow }) : t("taken", { count: answer.laid.length }), {
-        description: t("takenNote"),
-        duration: UNDO_TOAST_MS,
-        action: { label: t("undo"), onClick: () => void takeBack(entry) },
-      });
+      const ids = [...answer.laid.map((laid) => laid.lessonId), ...(answer.moved ?? [])];
+      // Handed over as they are laid when the reader asked for it (E13): a second write, after the first has committed, and no part of the Ta in. When it fails the lessons stand
+      // laid and locked as before, and the round says so and keeps its button.
+      let handed: FillReleased | null = null;
+      if (handOver && ids.length > 0) {
+        try {
+          handed = await releaseFill(proposal.academicYearId, ids);
+        } catch (failure) {
+          toast.error(`${t("handOverFailed")} ${handOverReason(failure)}`);
+        }
+      }
+      const after = handed?.after ?? answer.after;
+      const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(after ? { after } : {}), ids, ...(handed !== null ? { released: true } : {}) };
+      lastTakenToast = toast.success(
+        handed !== null
+          ? movedNow > 0
+            ? t("takenMovedHandedOver", { count: answer.laid.length, moved: movedNow })
+            : t("takenHandedOver", { count: answer.laid.length })
+          : movedNow > 0
+            ? t("takenMoved", { count: answer.laid.length, moved: movedNow })
+            : t("taken", { count: answer.laid.length }),
+        {
+          description: handed !== null && handed.kept.length > 0 ? `${t("takenNote")} ${t("handOverKept", { count: handed.kept.length })}` : t("takenNote"),
+          duration: UNDO_TOAST_MS,
+          action: { label: t("undo"), onClick: () => void takeBack(entry) },
+        },
+      );
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       show(null);
       setAnswer(null);
@@ -760,6 +814,13 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 <Input type="number" inputMode="numeric" min={1} max={FILL_MAY_MOVE_MAX} step={1} className="h-11 w-20" value={cap} onChange={(event) => setCap(event.target.value)} onBlur={() => setCap(String(capNumber))} />
               </label>
             ) : null}
+            <label className="mt-1 flex min-h-9 items-center gap-2 font-medium">
+              <input type="checkbox" name="fill-hand-over" checked={handOver} onChange={(event) => setHandOver(event.target.checked)} aria-describedby="fill-hand-over-hint" />
+              {t("handOver")}
+            </label>
+            <p id="fill-hand-over-hint" className="ml-6 text-xs text-muted-foreground">
+              {t("handOverHint")}
+            </p>
             <div>
               <Button type="button" size="sm" className="min-h-11" onClick={() => (leftOverNext ? proposeLeftOver() : void propose())} disabled={phase !== "idle" || (!leftOverNext && request() === null) || (inRounds && trayFetching)} data-writes="SCHEMALAGGNING DRIFT">
                 {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
@@ -790,9 +851,33 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           <div className="grid gap-1 text-sm">
             <ul className="list-none text-muted-foreground">
               {run.taken.map((entry) => (
-                <li key={entry.versionId}>{t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}</li>
+                <li key={entry.versionId}>
+                  {t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}
+                  {entry.released ? (
+                    <span> {t("roundHandedOver")}</span>
+                  ) : entry.ids.length > 0 ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-2 min-h-11"
+                      onClick={() => void handOverRound(entry)}
+                      disabled={releasing !== null || restoring || phase !== "idle"}
+                      aria-describedby="fill-hand-over-round-hint"
+                      data-writes="SCHEMALAGGNING DRIFT"
+                    >
+                      {releasing === entry.versionId ? <Loader2 className="animate-spin" /> : null}
+                      {t(entry.at < run.planned ? "handOverRound" : "handOverLeftOver", { at: entry.at + 1 })}
+                    </Button>
+                  ) : null}
+                </li>
               ))}
             </ul>
+            {run.taken.some((entry) => !entry.released && entry.ids.length > 0) ? (
+              <p id="fill-hand-over-round-hint" className="text-xs text-muted-foreground">
+                {t("handOverRoundHint")}
+              </p>
+            ) : null}
             {running !== null && round === null ? <p ref={roundLine} tabIndex={-1} role="status" className="font-medium outline-none">{t("roundsDone", { laid: running.taken.reduce((sum, entry) => sum + entry.laid, 0), left: scopeBricks.length })}</p> : null}
             {(() => {
               // Only the last round's Ångra is offered, only with what its Ta in left the year as, and the reader is asked first with the numbers.
