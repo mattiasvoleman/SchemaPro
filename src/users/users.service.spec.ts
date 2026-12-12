@@ -514,6 +514,44 @@ describe('UsersService', () => {
       expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'CREATED', 'KNOWN']);
     });
 
+    it('answers a person whose address another person of the school holds in another case as KNOWN, and writes nobody for it (g481-L-4, as `create` refuses it)', async () => {
+      tx.user.findMany.mockResolvedValue([{ email: 'Elev2@School.se' }]);
+
+      const outcomes = await service.createUninvitedMany([person(1), person(2), person(3)], testUser());
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'CREATED']);
+      // One statement for the whole call, for the school, in the lower case, without regard to case, and only for people who were not refused.
+      expect(tx.user.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.user.findMany).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL_ID, email: { in: ['elev1@school.se', 'elev2@school.se', 'elev3@school.se'], mode: 'insensitive' } },
+        select: { email: true },
+      });
+      const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: Array<{ id: string }> }).data.map((row) => row.id);
+      expect(written.sort()).toEqual([PUPIL_ID(1), PUPIL_ID(3)]);
+    });
+
+    it('writes the first of two people of one call whose addresses differ only in case, and answers the second as KNOWN', async () => {
+      tx.user.findMany.mockResolvedValue([]);
+
+      const outcomes = await service.createUninvitedMany(
+        [person(1, { email: 'Anna@School.se' }), person(2, { role: 'TEACHER', studentGroupId: undefined, email: 'anna@school.se' }), person(3, { email: 'anna@school.se' })],
+        testUser(),
+      );
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'KNOWN', 'KNOWN']);
+      expect((tx.user.createManyAndReturn.mock.calls[0]![0] as { data: Array<{ id: string }> }).data.map((row) => row.id)).toEqual([PUPIL_ID(1)]);
+    });
+
+    it('asks nothing about addresses of people who have none, or whom the file refused', async () => {
+      const outcomes = await service.createUninvitedMany(
+        [person(1, { email: null, role: 'STUDENT' }), person(2, { role: 'TEACHER', studentGroupId: undefined, email: null })],
+        testUser(),
+      );
+
+      expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'REFUSED']);
+      expect(tx.user.findMany).not.toHaveBeenCalled();
+    });
+
     it('gives the statement the people in the order of the address, nulls last, and answers in the order it was asked: two imports writing the same people at once wait in one direction', async () => {
       writesAllBut((email) => email === 'b@school.se');
 

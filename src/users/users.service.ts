@@ -514,10 +514,28 @@ export class UsersService {
         }
         if (person.role === 'STUDENT' && person.studentGroupId && notClasses.has(person.studentGroupId)) refused.set(index, homeIsNotAClass());
       }
+      // An address another person of the school has, in either case, is held (g481-L-4, as `create` asks it): the key of Users compares bytes, so `ANNA@skola.se` is no conflict to the
+      // INSERT below, and a person of another role (or of the same file) with `anna@skola.se` would be given a second row for one address. One statement for the whole call, asked of the
+      // people the loop above did not refuse. Of two people of the call that differ only in case the first is written and the second is KNOWN, as the second `create` of the old loop was.
+      // (Two calls at the same moment can still pass it together: the database has no key that ignores case.)
+      const asked = [...new Set(people.filter((person, index) => !refused.has(index) && person.email !== null).map((person) => (person.email as string).toLowerCase()))];
+      const held = new Set(
+        asked.length === 0
+          ? []
+          : ((await tx.user.findMany({ where: { schoolId, email: { in: asked, mode: 'insensitive' } }, select: { email: true } })) ?? []).map((row) => (row.email ?? '').toLowerCase()),
+      );
+      const taken = new Set<number>();
+      const seen = new Set<string>();
+      for (const [index, person] of people.entries()) {
+        if (refused.has(index) || person.email === null) continue;
+        const address = person.email.toLowerCase();
+        if (held.has(address) || seen.has(address)) taken.add(index);
+        else seen.add(address);
+      }
       // In the order of the address, whatever the order of the file: two imports that write overlapping people at once take their addresses in one order and so wait for each
       // other in one direction, never in a circle (the unique index holds an address from the row that wrote it until it commits). The answers are given by id, in the order asked.
       const writing = people
-        .filter((_, index) => !refused.has(index))
+        .filter((_, index) => !refused.has(index) && !taken.has(index))
         .sort((a, b) => (a.email === b.email ? (a.id < b.id ? -1 : 1) : a.email === null ? 1 : b.email === null ? -1 : a.email < b.email ? -1 : 1));
       const wrote = new Set<string>();
       for (let at = 0; at < writing.length; at += UNINVITED_BATCH) {
