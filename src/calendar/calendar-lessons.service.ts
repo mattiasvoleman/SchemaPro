@@ -46,7 +46,7 @@ import type {
   CancelLessonDto,
   ChangeRoomDto,
 } from './dto/lesson-action.dto';
-import { CALENDAR_LESSON_COMPLETED, CALENDAR_LESSON_NOT_CANCELLED, CALENDAR_LESSON_NOT_SCHEDULED, LESSON_NOT_FOUND, ROOM_NOT_FOUND, SUBSTITUTE_NOT_ACTIVE_TEACHER } from '../common/problems';
+import { CALENDAR_LESSON_COMPLETED, CALENDAR_LESSON_NOT_CANCELLED, CALENDAR_LESSON_NOT_SCHEDULED, LESSON_NOT_FOUND, ROOM_HELD_BY_BOOKING, ROOM_NOT_FOUND, ROOM_TAKEN_BY_LESSON, SUBSTITUTE_NOT_ACTIVE_TEACHER } from '../common/problems';
 
 export interface LessonActionResult {
   id: string;
@@ -828,9 +828,10 @@ export class CalendarLessonsService {
         clash &&
         !(await sharedRoomTakes(tx, lesson.schoolId, id, dto.roomId, lesson.startsAt, lesson.endsAt))
       ) {
-        throw new ConflictException(
-          'That room is already booked by another lesson at this time.',
-        );
+        throw new ConflictException({
+          message: 'That room is already booked by another lesson at this time.',
+          code: ROOM_TAKEN_BY_LESSON,
+        });
       }
 
       // The room must not be held by an approved self-service booking either.
@@ -844,9 +845,10 @@ export class CalendarLessonsService {
         select: { id: true },
       });
       if (bookingClash) {
-        throw new ConflictException(
-          'That room is reserved by an approved booking at this time.',
-        );
+        throw new ConflictException({
+          message: 'That room is reserved by an approved booking at this time.',
+          code: ROOM_HELD_BY_BOOKING,
+        });
       }
     }
 

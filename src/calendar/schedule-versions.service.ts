@@ -1091,9 +1091,10 @@ function toHHMM(time: Date): string {
 function parseHHMM(value: string): Date {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
   if (!match) {
-    throw new BadRequestException(
-      `Version snapshot contains an invalid time: "${value}".`,
-    );
+    throw new BadRequestException({
+      message: `Version snapshot contains an invalid time: "${value}".`,
+      code: VERSION_SNAPSHOT_INVALID,
+    });
   }
   const d = new Date(0);
   d.setUTCHours(Number(match[1]), Number(match[2]), 0, 0);

@@ -275,6 +275,12 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
   };
 }
 
+/** The most lessons a request of these patches may hold: the cap of its dearest kind (MASS_EDIT_CAPS), or the lock's when it changes nothing but the lock. What `MASS_EDIT_TOO_MANY` says as `max`. */
+function capOfItems(items: ReadonlyArray<{ patch: object }>): number {
+  const judged = items.map((item) => capKindOf(item.patch)).filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
+  return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map((kind) => MASS_EDIT_CAPS[kind]));
+}
+
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
   if (!(error instanceof HttpException)) return null;
@@ -457,7 +463,7 @@ export class MassEditService {
 
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     // More lessons than any request takes, in Swedish (the validator only holds the size of what it looks at), and the two lists that say what the question said: they hold lessons of the request (g563 L-3).
-    if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: tooManyLessonsSentence(dto.items.length), code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_MAX_LOCK_ITEMS } });
+    if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: tooManyLessonsSentence(dto.items.length), code: MASS_EDIT_TOO_MANY, params: { max: capOfItems(dto.items) } });
     for (const [name, list] of [['expectedClashing', dto.expectedClashing], ['expectedParked', dto.expectedParked]] as const) {
       if (list !== undefined && list.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: `${name}: högst ${MASS_EDIT_MAX_LOCK_ITEMS} lektioner, som frågan sa (${list.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_MAX_LOCK_ITEMS } });
     }
@@ -485,9 +491,11 @@ export class MassEditService {
       // The cap of the dearest kind in the request: a lesson that is judged costs what its kind costs (`MASS_EDIT_CAPS`), and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
       const limiting = judged.reduce((least, kind) => (MASS_EDIT_CAPS[kind] < MASS_EDIT_CAPS[least] ? kind : least));
       if (dto.items.length > MASS_EDIT_CAPS[limiting]) {
-        throw new BadRequestException(
-          `items: högst ${MASS_EDIT_CAPS[limiting]} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
-        );
+        throw new BadRequestException({
+          message: `items: högst ${MASS_EDIT_CAPS[limiting]} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
+          code: MASS_EDIT_TOO_MANY,
+          params: { max: MASS_EDIT_CAPS[limiting] },
+        });
       }
     }
     // A name the school gives a version is held to what a named version is (a name you can see, no NUL: the database refuses that one with a 500 after the lock is taken).
