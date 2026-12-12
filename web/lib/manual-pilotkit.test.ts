@@ -9,7 +9,8 @@ import type { FormatDescriptor } from "@/lib/skola24-format-types";
 
 /*
  * P1 Pilotkit: the user manual's 3.7 (Första veckan på en ny skola) and 3.8 (Flytta från Skola24, Untis, aSc eller
- * Excel) hold against the code they describe.
+ * Excel) hold against the code they describe. 3.9 (Ditt första schema, F1) stands in the same stretch of the chapter and its labels
+ * are held to the same rules: the buttons it names are the app's, each in the one message that says it.
  *
  * A guide for a school that moves is read by someone who will do exactly what it says. It must not say that a file is read
  * when no reader exists, nor name a menu row that is not in the menu, nor a button that has another name. The structure of
@@ -61,10 +62,24 @@ function numberedStarts(message: string): string[] {
   return [...message.matchAll(/\{([^{}]*) #[^{}]*\}/g)].map((match) => decode(match[1]!).toLowerCase());
 }
 
+/**
+ * What a button says before its argument: "Föreslå omgång" in "Föreslå omgång {at} av {of}", "Hela skolan" in "Hela skolan ({count} kvar)".
+ * A manual names the button by what stays the same from one round to the next, so a message that goes on with an argument is accepted
+ * by its start. A message with no argument has no such start: it is accepted whole or not at all.
+ */
+function startBeforeArgument(message: string): string | null {
+  const at = message.indexOf("{");
+  if (at <= 0) return null;
+  const start = decode(message.slice(0, at)).replace(/\($/, "").trim().toLowerCase();
+  return start === "" ? null : start;
+}
+
 function messageTexts(node: unknown, into: Set<string> = new Set()): Set<string> {
   if (typeof node === "string") {
     into.add(readable(node));
     for (const start of numberedStarts(node)) into.add(start);
+    const before = startBeforeArgument(node);
+    if (before !== null) into.add(before);
   } else if (node !== null && typeof node === "object") {
     for (const value of Object.values(node)) messageTexts(value, into);
   }
@@ -114,6 +129,19 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Spara som mall": "columnMapping.save.title",
   "Timplan per årskurs": "setup.yearTimplansButton",
   "Vad innehåller tabellen?": "scheduleExchange.table.kindLabel",
+  // 3.9 Ditt första schema (F1): the card, the board's tray and the fill dialog, by the message each is written in. "Föreslå omgång" and "Hela skolan"
+  // go on with a number in the dialog ("Föreslå omgång 2 av 6", "Hela skolan (118 kvar)"), the way the manual names them.
+  "Så gick tiden": "generate.timeoutAccount.title",
+  "Att lägga": "boardTray.button",
+  "Lägg det som går": "fillDialog.button",
+  "Hela skolan": "fillDialog.scopeSchool",
+  "Föreslå omgång": "fillDialog.proposeRound",
+  "Ta in i schemat": "fillDialog.take",
+  "Ångra omgång": "fillDialog.undoRound",
+  "Föreslå det som blev över": "fillDialog.proposeLeftOver",
+  "Fråga motorn": "fillDialog.ask",
+  "Gör plats": "swaps.dropOffers.room",
+  "Utgå från ett schema": "generate.startTitle",
 };
 
 /** Whether the message at a dotted path says the label, as a whole or as the start of a plural branch that goes on with a count. */
@@ -122,7 +150,7 @@ function homeSays(messages: unknown, path: string, label: string): boolean {
   for (const key of path.split(".")) node = node !== null && typeof node === "object" ? (node as Record<string, unknown>)[key] : undefined;
   if (typeof node !== "string") return false;
   const wanted = label.toLowerCase();
-  return readable(node) === wanted || numberedStarts(node).includes(wanted);
+  return readable(node) === wanted || numberedStarts(node).includes(wanted) || startBeforeArgument(node) === wanted;
 }
 
 /** The admin menu as `group label › row label`, read from the file that holds it (it is server-only and imports icons). */
@@ -144,7 +172,7 @@ function adminMenuPaths(): Set<string> {
 
 const MENU = adminMenuPaths();
 
-/** The two sections: from 3.7's heading to the end of the chapter. */
+/** The three sections: from 3.7's heading to the end of the chapter. */
 function pilotkitOf(manual: string): string {
   const start = manual.indexOf('<h3 id="s37"');
   if (start < 0) return "";
@@ -193,6 +221,7 @@ function problemsOf(manual: string, world: World = REAL): string[] {
   const section = pilotkitOf(manual);
   if (section === "") return ["the manual has no section 3.7 (id s37)"];
   if (!section.includes('<h3 id="s38"')) problems.push("the manual has no section 3.8 (id s38)");
+  if (!section.includes('<h3 id="s39"')) problems.push("the manual has no section 3.9 (id s39)");
 
   for (const path of spans(section, "path")) {
     if (!MENU.has(path)) problems.push(`the path "${path}" is not a row of the admin menu`);
@@ -291,7 +320,7 @@ function problemsOf(manual: string, world: World = REAL): string[] {
   return problems;
 }
 
-describe("the first week and the move (3.7, 3.8) say what the program does", () => {
+describe("the first week, the move and the first schedule (3.7, 3.8, 3.9) say what the program does", () => {
   it("holds against the menu, the labels, the Skola24 descriptions, the exchange and Vad kom in", () => {
     expect(problemsOf(MANUAL)).toEqual([]);
   });
@@ -354,6 +383,9 @@ describe("the check finds what it is for", () => {
     ["a lesson limit that is not the code's", inSection((x) => x.replace(/högst 5 000\s+lektioner/, "högst 8 000 lektioner"))],
     ["a Untis week marker the reader does not use", inSection((x) => x.replace(/B-vecka/g, "Vecka B"))],
     ["a section that is gone", (m) => m.replace('<h3 id="s37"', '<h3 id="s37x"')],
+    ["3.9 gone", (m) => m.replace('<h3 id="s39"', '<h3 id="s39x"')],
+    ["a button in 3.9 that the app does not have", inSection((x) => x.replace(/<span class="ui">Lägg det som\s+går<\/span>/, '<span class="ui">Lägg allt som går</span>'))],
+    ["a button in 3.9 that has no home in this test", inSection((x) => x.replace('<span class="ui">Fråga motorn</span>', '<span class="ui">Hela urvalet</span>'))],
     ["a file whose words say the opposite of its data-reads", inSection((x) => x.replace("<td>Läses: namn och e-postadress.", "<td>Läses inte: namn och e-postadress."))],
     ["a file that is only named, said to be read", inSection((x) => x.replace("Känns igen och namnges, men läses inte: Rastra Schema har ingen import av förskolans", "Läses in som personal: Rastra Schema har ingen import av förskolans"))],
     ["a label that has no home in this test", inSection((x) => x.replace('<span class="ui">Kontrollera veckan</span>', '<span class="ui">Läs in tabellen</span>'))],
