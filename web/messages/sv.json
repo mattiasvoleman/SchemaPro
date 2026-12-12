@@ -13560,6 +13560,7 @@
       "limit5": "Fast breddformat: märkena är inte lika långa som det de ersätter, så kolumnpositioner kan ändras.",
       "limit6": "Märkenas nummer följer ordningen i filen. En fil sorterad på efternamn avslöjar därför vilken plats i bokstavsordningen en person har.",
       "limit7": "Namn på färre än tre bokstäver söks inte i löpande text, om de inte står i din egen lista (där gränsen är två bokstäver). Ett namn som Bo står annars kvar i en kommentar.",
+      "limit8": "Ett värde som redan ser ut som ett märke, till exempel PNR-0001 i en kolumn som får stå kvar, lämnas som det är och kan förväxlas med ett märke som verktyget delar ut. Två personnummer vars sista siffror en kalkylbladsexport har tappat (som 8,00101E+09) kan inte skiljas åt om de har samma födelsedatum, och får samma märke.",
       "numbering": "Märkena är PNR (personnummer), SAM (samordningsnummer), TF (TF-nummer), TEL (telefon), NAMN, FORNAMN, EFTERNAMN, SIGN (signatur), TEXT (övrig text) och epost-…@exempel.invalid. Samma värde har samma märke i hela körningen.",
       "offline": "Filen och den här rapporten gjordes i webbläsaren. Ingenting skickades någonstans."
     }

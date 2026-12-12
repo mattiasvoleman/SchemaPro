@@ -13560,6 +13560,7 @@
       "limit5": "Fixed-width formats: the markers are not as long as what they replace, so column positions may shift.",
       "limit6": "The markers' numbers follow the order of the file. A file sorted by surname therefore reveals where in the alphabet a person falls.",
       "limit7": "Names of fewer than three letters are not looked for in running text unless they are in your own list (where the limit is two letters). A name such as Bo otherwise stays in a comment.",
+      "limit8": "A value that already looks like a marker, such as PNR-0001 in a column that is kept, is left as it is and can be mistaken for a marker the tool hands out. Two personal numbers whose last digits a spreadsheet export has dropped (such as 8.00101E+09) cannot be told apart when they share a birth date, and get the same marker.",
       "numbering": "The markers are PNR (personal identity number), SAM (coordination number), TF (TF number), TEL (phone), NAMN (name), FORNAMN (first name), EFTERNAMN (surname), SIGN (signature), TEXT (other text) and epost-…@exempel.invalid. The same value has the same marker throughout the run.",
       "offline": "The file and this report were made in the browser. Nothing was sent anywhere."
     }

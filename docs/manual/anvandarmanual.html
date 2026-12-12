@@ -13703,7 +13703,11 @@
       egen lista (där gränsen är två). Ett personnummer med plus (född före 1900) och
       samma siffror hos någon född hundra år senare får samma märke.
       Märkenas nummer följer filens ordning, så en fil sorterad på efternamn avslöjar
-      vilken plats i bokstavsordningen en person har. <strong>Titta därför alltid i
+      vilken plats i bokstavsordningen en person har. Ett värde som redan ser ut som ett märke,
+      till exempel PNR-0001 i en kolumn som får stå kvar, lämnas som det är och kan förväxlas med
+      ett märke som verktyget delar ut. Två personnummer vars sista siffror en kalkylbladsexport har
+      tappat (som 8,00101E+09) kan inte skiljas åt om de har samma födelsedatum, och får samma märke.
+      <strong>Titta därför alltid i
       förhandsvisningen</strong>, och skicka inte filen om något som ser personligt ut finns
       kvar. Verktyget gör inte en fil &rdquo;anonym&rdquo; i dataskyddsförordningens mening:
       det byter personuppgifter mot märken, och vad som är kvar är skolans att bedöma.
