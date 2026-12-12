@@ -148,12 +148,10 @@ export default function TimetablePage() {
     propagatedLessons: number;
     removedCalendarLessons?: number;
     removedWithDayWork?: number;
-  }): string => {
-    const saved = t("editSaved", { count: result.propagatedLessons ?? 0 });
-    if (!result.removedCalendarLessons) return saved;
-    const removed = `${saved}. ${t("editRemoved", { count: result.removedCalendarLessons })}`;
-    return result.removedWithDayWork && result.removedWithDayWork > 0 ? `${removed} ${t("editRemovedCarried", { count: result.removedWithDayWork, removed: result.removedCalendarLessons })}` : removed;
-  };
+    audienceLessons?: number;
+  }): string =>
+    // editSaved says what moved along in its own words, so calendarSaid is asked of what is removed, what the rows carried and who the lessons are for, and not of the moved ones twice (g561, g565).
+    calendarSaid(t, t("editSaved", { count: result.propagatedLessons ?? 0 }), { ...result, propagatedLessons: 0 });
   /**
    * The saved toast, or — when a new teacher drew the staffing policy's WARN,
    * or the move broke the post's ämnesfördelning — the same line as a warning
@@ -167,6 +165,7 @@ export default function TimetablePage() {
       propagatedLessons: number;
       removedCalendarLessons?: number;
       removedWithDayWork?: number;
+      audienceLessons?: number;
       warnings?: StaffingWarning[];
       lockedByMove?: true;
     },

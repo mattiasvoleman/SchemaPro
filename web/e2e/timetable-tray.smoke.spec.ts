@@ -60,7 +60,7 @@ test("Att lägga: the head says how many lessons are laid, the button opens the 
   await expect(rows.nth(1)).toContainText("Anna Lind, 60 min, varje vecka");
   // The brick nobody teaches cannot be laid; the other can.
   await expect(panel.getByRole("button", { name: "Lägg Bild 8A" })).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Lägg Engelska 7B" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true })).toBeVisible();
 
   await panel.getByRole("button", { name: "Stäng Att lägga" }).click();
   await expect(panel).toHaveCount(0);
@@ -71,8 +71,8 @@ test("Att lägga: a brick is laid from a time the gateway offers, with the room 
   const { misses, laid } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
   await trayButton(page).click();
   const panel = page.getByRole("region", { name: "Att lägga" });
-  await panel.getByRole("button", { name: "Lägg Engelska 7B" }).click();
-  const form = panel.getByRole("form", { name: "Lägg Engelska 7B" });
+  await panel.getByRole("button", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true }).click();
+  const form = panel.getByRole("form", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true });
   await expect(form).toBeVisible();
 
   const first = form.getByRole("button", { name: /^1\. / });
@@ -99,7 +99,7 @@ test("Att lägga: the panel with a lay form open passes axe in both themes, and 
   const { misses } = await open(page, baseURL!, { width: 1280, height: 800 }, "light");
   await trayButton(page).click();
   const panel = page.getByRole("region", { name: "Att lägga" });
-  await panel.getByRole("button", { name: "Lägg Engelska 7B" }).click();
+  await panel.getByRole("button", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true }).click();
   await expect(panel.getByRole("button", { name: /^1\. / })).toBeVisible();
   const desk = await scanBothSchemes(page, "timetable-tray", true);
   expect(desk, desk.join("\n")).toEqual([]);
@@ -171,8 +171,8 @@ test("Att lägga: a lay the judge refuses offers Gör plats for the time, says w
 
   await trayButton(page).click();
   const panel = page.getByRole("region", { name: "Att lägga" });
-  await panel.getByRole("button", { name: "Lägg Engelska 7B" }).click();
-  const form = panel.getByRole("form", { name: "Lägg Engelska 7B" });
+  await panel.getByRole("button", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true }).click();
+  const form = panel.getByRole("form", { name: "Lägg Engelska 7B, Anna Lind, 60 min", exact: true });
   await form.getByRole("button", { name: /^1\. / }).click();
   await expect(form.getByRole("combobox", { name: "Sal" })).not.toHaveValue("");
   await form.getByRole("button", { name: "Lägg", exact: true }).click();

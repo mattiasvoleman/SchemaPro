@@ -1197,7 +1197,7 @@ export function classHalfRefusal(error: unknown): ClassHalfReason | null {
 const CLASS_HALF_MESSAGES: Record<ClassHalfReason, string> = {
   HALF_OF_NOT_A_CLASS: 'En halvklass är en halva av en klass, inte av en undervisningsgrupp.',
   HALF_NOT_A_TEACHING_GROUP: 'En halvklass är en undervisningsgrupp och kan inte göras till en klass.',
-  HALF_IN_OTHER_YEAR: 'En halvklass ligger i samma läsår som sin klass.',
+  HALF_IN_OTHER_YEAR: 'En halvklass måste ligga i samma läsår som sin klass.',
   HALF_LINK_IS_FIXED:
     'En halvklass hör till den klass den delades ur och kan inte flyttas till en annan klass.',
   CLASS_HAS_HALVES:

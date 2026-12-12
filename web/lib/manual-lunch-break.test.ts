@@ -21,7 +21,8 @@ const DIALOG = read("web", "components", "schedule", "fill-dialog.tsx");
 const ENGINE = read("optimization-engine", "app", "solver", "scheduler_solver.py");
 const translateCodes = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 // A sentence says `also` only when the school's own hours take part (class-lunch.ts `causes`); the web fills a name the case does not give with 0 (lib/problem-codes.ts).
-const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, ...values });
+// `withMinutes` likewise (g462 L-7): the sentence chooses on it for an ombyte clash, and a translator that is not given a name it mentions says nothing.
+const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, withMinutes: 0, ...values });
 const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 
 describe("anvandarmanual 4.2, the warnings of the class's lunch: the sentences (E7a PR 5 and 6)", () => {

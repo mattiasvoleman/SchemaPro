@@ -854,6 +854,25 @@ describe('BoardFillService', () => {
       expect(prisma.withRls.mock.calls.length).toBe(callsBefore);
     });
 
+    it('refuses more than FILL_MAX_MOVED lessons moved in one Ta in with 400 BOARD_FILL_TOO_MANY_MOVED, in Swedish, the figure flat, and no transaction (g577 L-8)', async () => {
+      // 11 bricks with 3 moves each are 33 moves and 44 writes: past the moves' own limit and well inside the writes'.
+      const refs = Array.from({ length: 11 }, (_, index) => ({
+        key: `${POST_A}|${TEACHER}|60|${index + 1}`,
+        dayOfWeek: 2,
+        startTime: '09:00',
+        moves: [0, 1, 2].map((n) => ({ lessonId: `lesson-${index}-${n}`, dayOfWeek: 3, startTime: '10:00' })),
+      }));
+      const callsBefore = prisma.withRls.mock.calls.length;
+      const refused = await service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs as never }, asAdmin).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(BadRequestException);
+      expect((refused as BadRequestException).getResponse()).toMatchObject({
+        code: 'BOARD_FILL_TOO_MANY_MOVED',
+        params: { max: FILL_MAX_MOVED },
+        message: 'Ta in flyttar högst 30 lektioner som redan ligger. Ta färre åt gången.',
+      });
+      expect(prisma.withRls.mock.calls.length).toBe(callsBefore);
+    });
+
     it('answers 409 BOARD_FILL_TIMED_OUT, in words, when the transaction runs out of its time: nothing was written, and fewer at a time is the way on (g523)', async () => {
       const expired = new Prisma.PrismaClientKnownRequestError('Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 15000 ms.', { code: 'P2028', clientVersion: 'test' });
       tray.writeBrick.mockRejectedValue(expired);

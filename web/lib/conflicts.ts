@@ -88,6 +88,8 @@ export interface ConflictHit {
    * server never sends would be a second vocabulary for one rule.
    */
   pupilBufferOnly?: true;
+  /** With pupilBufferOnly: the minutes the pupils need between the two lessons, the earlier one's after it and the later one's before it, as the gateway's `pupilMinutes` says them (g462 L-7, g711 L3). */
+  pupilMinutes?: number;
   /** CHANGEOVER only: whose minutes they are and how many, the gateway's `params.resource` and `params.minutes`. DAY: the lesson's own margins cross the day's edge, and no other lesson is named. */
   resource?: "TEACHER" | "ROOM" | "GROUP" | "DAY";
   minutes?: number;
@@ -332,6 +334,12 @@ export function corridorOfLesson(
   studentGroupId: string,
 ): number {
   return corridorOf(frames, gradeSpanOf?.get(studentGroupId));
+}
+
+/** What the pupils of two lessons that share no minute need between them for their ombyte and dusch: the earlier one's minutes after it plus the later one's before it. */
+function pupilGapOf(a: Placement, b: Placement): number {
+  const aFirst = b.startMinutes >= a.endMinutes;
+  return aFirst ? (a.minutesAfter ?? 0) + (b.minutesBefore ?? 0) : (b.minutesAfter ?? 0) + (a.minutesBefore ?? 0);
 }
 
 /**
@@ -749,7 +757,13 @@ export function validatePlacement(
       hits.push({
         kind: "GROUP",
         otherLessonId: other.id ?? undefined,
-        ...(shareTheClock ? {} : { pupilBufferOnly: true as const }),
+        ...(shareTheClock
+          ? {}
+          : {
+              pupilBufferOnly: true as const,
+              // What the pupils need between the two: the earlier lesson's minutes after it and the later one's before it (the sum `pupilsOverlap` widens each side by).
+              ...(pupilGapOf(candidate, other) > 0 ? { pupilMinutes: pupilGapOf(candidate, other) } : {}),
+            }),
       });
     } else if (pupilsClose && (groupClash || studentBusy)) {
       closeFor("GROUP");

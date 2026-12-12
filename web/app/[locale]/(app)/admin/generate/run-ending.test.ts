@@ -244,6 +244,7 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
     "ENGINE_UNAVAILABLE",
     "GENERATE_REFUSED",
     "GENERATE_SERVICE_ERROR",
+    "DATABASE_BUSY",
     "DATABASE_CONNECTION_LOST",
     "GENERATE_WRITE_CONFLICT",
     "GENERATE_LOCK_TIMEOUT",

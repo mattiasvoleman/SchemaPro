@@ -447,6 +447,14 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     }
   };
 
+  /** Lets a question to the engine go: its answer, if it comes, is no one's, and the button is the reader's again (g572 L-6). */
+  const cancelAsking = () => {
+    asking.current?.abort();
+    asking.current = null;
+    setPhase("idle");
+    setError(null);
+  };
+
   /** What is left over after the plan, in rounds of its own, and the first of them asked at once. */
   /**
    * "Gör plats för de valda" (E13 d): what was left, chosen brick by brick, asked again with "får flytta" on, together with what the proposal laid. The question is those bricks and
@@ -858,6 +866,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {phase === "engine" ? <Loader2 className="animate-spin" /> : null}
                   {phase === "engine" ? t("askingEngine") : t("ask")}
                 </Button>
+                {/* The question takes 20 to 45 seconds and has no other way out than the dialog's own X (g572 L-6): Avbryt lets it go and gives the button back. */}
+                {phase === "engine" ? (
+                  <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={cancelAsking}>
+                    {tCommon("cancel")}
+                  </Button>
+                ) : null}
               </div>
               <p id="fill-ask-hint" className="text-xs text-muted-foreground">
                 {askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}

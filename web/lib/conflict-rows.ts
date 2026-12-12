@@ -83,7 +83,7 @@ function reasonOf(
         values: {
           reason: hit.kind === "GROUP" && other && !sharesAClass(lesson, other) ? "PUPILS" : hit.kind,
           ...otherOf(other, names),
-          ...(hit.pupilBufferOnly ? { pupilTime: 1 } : {}),
+          ...(hit.pupilBufferOnly ? { pupilTime: 1, ...(hit.pupilMinutes ? { minutes: hit.pupilMinutes, withMinutes: 1 } : {}) } : {}),
         },
       };
     case "AVAILABILITY":

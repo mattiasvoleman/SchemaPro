@@ -414,7 +414,7 @@ describe("the board's keys: the list of keys", () => {
         expect(row.does).toBeTruthy();
       }
       for (const sentence of [
-        "pickedUp", "markerFree", "markerTaken", "markerRank", "markerClosed", "markerInTheWay", "markerCrowded", "numberNone", "placed", "refused", "letGo", "length", "lengthLimit", "lengthRefused",
+        "pickedUp", "markerFree", "markerTaken", "markerRank", "markerClosed", "markerInTheWay", "markerCrowded", "numberNone", "numberWaiting", "placed", "refused", "letGo", "length", "lengthLimit", "lengthRefused",
         "locked", "unlocked", "parked", "removed", "beside", "keysTitle", "allMarked", "dayAll", "dayAllHint",
       ]) {
         expect(typeof board[sentence], sentence).toBe("string");

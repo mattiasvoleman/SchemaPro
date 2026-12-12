@@ -445,6 +445,23 @@ describe("what the page holds to while a question is on its way and after it (g5
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
+  it("lets the question go with Avbryt, which gives the button back and says nothing of an answer that comes after (g572 L-6)", async () => {
+    let answerNow: (value: AskAnswer) => void = () => undefined;
+    ask.mockReturnValue(new Promise<AskAnswer>((resolve) => (answerNow = resolve)));
+    view();
+    await screen.findByRole("option", { name: /7A \(\d+ kvar\)/ });
+    expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    const again = await screen.findByRole("button", { name: /^Fråga motorn$/ });
+    expect((again as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
+    answerNow(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByText(/Motorn har bevisat/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says nothing of an answer that arrives after the dialog was let go of: the question was dropped, and its answer is no one's", async () => {
     let answerNow: (value: AskAnswer) => void = () => undefined;
     ask.mockReturnValue(new Promise<AskAnswer>((resolve) => (answerNow = resolve)));
