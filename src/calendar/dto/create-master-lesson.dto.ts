@@ -15,7 +15,7 @@ import {
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
 
-const TIME = /^\d{2}:\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
  * Manually adds a lesson to the master timetable (independent of the AI
@@ -58,10 +58,10 @@ export class CreateMasterLessonDto {
   @Max(7)
   dayOfWeek!: number;
 
-  @Matches(TIME, { message: 'startTime must be HH:MM.' })
+  @Matches(TIME, { message: 'startTime must be HH:MM, 00:00–23:59.' })
   startTime!: string;
 
-  @Matches(TIME, { message: 'endTime must be HH:MM.' })
+  @Matches(TIME, { message: 'endTime must be HH:MM, 00:00–23:59.' })
   endTime!: string;
 
   /** Manually placed lessons are often meant to stay put — lock on create. */

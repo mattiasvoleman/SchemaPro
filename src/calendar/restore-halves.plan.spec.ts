@@ -1,5 +1,5 @@
 import { pairTemplates } from './restore-calendar';
-import { cutRunsTheVersionHolds, runsToJoin, runsTheVersionHolds, type VersionTemplate, type YearTemplate } from './restore-halves';
+import { afterJoin, cutRunsTheVersionHolds, runsToJoin, runsTheVersionHolds, type VersionTemplate, type YearTemplate } from './restore-halves';
 
 /*
  * THE WHOLE PLAN OF A RESTORE, OVER RANDOM WORLDS, WITH NO DATABASE (g659). The unit tests of restore-halves.ts ask each function for what it finds; a restore runs them one after the other on
@@ -85,11 +85,9 @@ function restore(input: { year: Half[]; version: VersionTemplate[] }) {
   const restored = input.version.map(({ versionId: _versionId, splitOfVersionId: _splitOfVersionId, ...fields }) => fields);
   const byId = (id: string): Half => current.find((half) => half.id === id)!;
   const join = (first: Half, later: readonly YearTemplate[], endDate: string | null) => {
-    const gone = new Set(later.map((half) => half.id));
+    // The rows are modelled here (they are the table's); the lessons' shape after a join is the restore's own (afterJoin), not a copy of it (g659 F5).
     for (const half of later) for (const row of byId(half.id).rows) first.rows.add(row);
-    first.endDate = endDate;
-    for (const half of current) if (half.splitOfId && gone.has(half.splitOfId) && !gone.has(half.id)) half.splitOfId = first.id;
-    current = current.filter((half) => !gone.has(half.id));
+    current = afterJoin(current, first, later.map((half) => half.id), endDate) as Half[];
   };
   for (const run of runsTheVersionHolds(current, restored)) join(byId(run[0]!.id), run.slice(1), run[run.length - 1]!.endDate);
   for (const run of runsToJoin(current, input.version)) join(byId(run.first.id), run.later, run.later[run.later.length - 1]!.endDate);

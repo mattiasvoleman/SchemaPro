@@ -263,6 +263,19 @@ describe("the choice of where a run starts", () => {
       expect(select).toHaveValue("v-new");
       expect(within(select).getAllByRole("option")).toHaveLength(2);
       expect(state.versionsFor).toContain("y-1");
+      // The chooser is not part of the radio's label: its name is the choice's own words, and no label stands inside another (g477 L-5).
+      const radio = await choice("generate.startVersion");
+      expect(radio.closest("label")!.textContent).not.toContain("generate.startVersionPick");
+      expect(select.closest("label")!.contains(radio)).toBe(false);
+      // The label has the card's padding, so a press anywhere in the card chooses it (a strip around the label was not part of it before), and the chooser stands under the
+      // text with its own: measured in a browser at 320, 375 and 1280 px (g477 L-5, F-6).
+      const card = radio.closest("label")!.parentElement!;
+      expect(card.firstElementChild).toBe(radio.closest("label"));
+      expect(card).not.toHaveClass("px-3");
+      expect(radio.closest("label")).toHaveClass("px-3", "pt-2");
+      expect(select.closest("label")!.parentElement).toHaveClass("pl-[37px]");
+      // Nothing in the card is wider than the screen: a fieldset is as wide as its widest content unless told otherwise.
+      expect(card.closest("fieldset")).toHaveClass("min-w-0");
 
       await user.click(runButton());
       await waitFor(() =>
@@ -447,6 +460,25 @@ describe("what a finished run says of its start", () => {
     const note = await screen.findByTestId("generate-started-from");
     expect(note).toHaveTextContent("generate.startNoteHoldReleasedUnwritten(4|generate.startDrop.TEACHER_CHANGED(4))");
     expect(note).not.toHaveTextContent("generate.startNoteHoldReleased(");
+  });
+
+  it("says no counts when any one of the three is missing, as the gateway reads each alone: held 3 with moved and laid missing is not '3 stayed' (g477 L-7)", async () => {
+    for (const counts of [{ held: 3, moved: null, laid: 2 }, { held: 3, moved: 1, laid: null }, { held: null, moved: 1, laid: 2 }]) {
+      state.job = finished({ source: "CURRENT", versionName: null, engine: "USED", offered: 6, used: 6, ...counts, dropped: {} });
+      const { unmount } = render(<GeneratePage />);
+      const note = await screen.findByTestId("generate-started-from");
+      expect(note).toHaveTextContent("generate.startNoteNoTimetable(6)");
+      expect(note).not.toHaveTextContent("startNoteCounts");
+      unmount();
+    }
+  });
+
+  it("says nothing of the start for a run that did not succeed, though the job carries what it was asked to start from (g477 L-7)", async () => {
+    state.job = finished({ source: "CURRENT", versionName: null, engine: "USED", offered: 6, used: 6, held: 3, moved: 1, laid: 2, dropped: {} }, { status: "FAILED", solverStatus: null });
+    render(<GeneratePage />);
+    // The page has drawn the failed job (its own words are there) and has no note of the start.
+    await waitFor(() => expect(runButton()).toBeInTheDocument());
+    expect(screen.queryByTestId("generate-started-from")).toBeNull();
   });
 
   it("says a lesson that could not be used as a start in the sentence it always had, for the other sources", async () => {

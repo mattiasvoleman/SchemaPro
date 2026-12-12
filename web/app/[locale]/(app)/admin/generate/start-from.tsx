@@ -136,35 +136,36 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
 
   return (
     <SectionCard id="start-from" title={t("startTitle")} icon={GitBranch} description={t("startHint")}>
-      <fieldset className="space-y-2" disabled={disabled}>
+      <fieldset className="min-w-0 space-y-2" disabled={disabled}>
         <legend className="sr-only">{t("startTitle")}</legend>
         {options.map((option) => {
           const off = option.unavailable !== undefined;
           return (
-            <label
+            <div
               key={option.key}
-              className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-sm",
-                source === option.key && "border-primary bg-primary/5",
-                (off || disabled) && "cursor-not-allowed opacity-70",
-              )}
+              className={cn("rounded-md border text-sm", source === option.key && "border-primary bg-primary/5", (off || disabled) && "opacity-70")}
             >
-              <input
-                type="radio"
-                name={name}
-                value={option.key}
-                checked={source === option.key}
-                disabled={off || disabled}
-                onChange={() => choose(option.key)}
-                className="mt-1 accent-primary"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{option.label}</span>
-                <span className="block text-muted-foreground">{option.body}</span>
-                {off ? <span className="mt-1 block text-foreground">{option.unavailable}</span> : null}
-                {option.extra}
-              </span>
-            </label>
+              {/* The padding is the label's, so the whole card is still what a press chooses; a row with a chooser leaves the bottom padding to the chooser's own (g477 L-5). */}
+              <label className={cn("flex cursor-pointer items-start gap-3 px-3 pt-2", !option.extra && "pb-2", (off || disabled) && "cursor-not-allowed")}>
+                <input
+                  type="radio"
+                  name={name}
+                  value={option.key}
+                  checked={source === option.key}
+                  disabled={off || disabled}
+                  onChange={() => choose(option.key)}
+                  className="mt-1 accent-primary"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{option.label}</span>
+                  <span className="block text-muted-foreground">{option.body}</span>
+                  {off ? <span className="mt-1 block text-foreground">{option.unavailable}</span> : null}
+                </span>
+              </label>
+              {/* Outside the radio's label: a version chooser inside it would be part of the radio's name, and a label inside a label (g477 L-5). */}
+              {/* Under the text, not the radio: the radio's 13 px and the label's gap of 12 px (measured in the browser) are 25 px past the padding. */}
+              {option.extra ? <div className="pr-3 pb-2 pl-[37px]">{option.extra}</div> : null}
+            </div>
           );
         })}
       </fieldset>

@@ -293,7 +293,7 @@ export class CalendarService {
          AND t."date" >= ${fromDate}::date AND t."date" <= ${toDate}::date AND t."date" <> c."date"
          AND c."masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
     `);
-    for (const move of movedAway ?? []) existingKeys.add(`${move.masterLessonId}:${move.date}`);
+    for (const move of movedAway) existingKeys.add(`${move.masterLessonId}:${move.date}`);
 
     /*
      * Every dated closure in the window, not only whole-day class holidays.

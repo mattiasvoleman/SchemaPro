@@ -5,7 +5,7 @@ import { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
 import { corridorOfYear } from '../calendar/lesson-judge';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { reconcilableLessons, removedOnUpdate, rowsCarryingDayWork, standingDays } from '../calendar/propagate-template';
+import { reconcilableLessons, removedOnUpdateAsCarried, rowsCarryingDayWork, standingDays } from '../calendar/propagate-template';
 import { isoWeekday } from '../calendar/publish-days';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { GradeNumbering } from '../common/grade-numbering';
@@ -485,7 +485,7 @@ export class ClassTeacherEngine {
       ? await scope.master(tx, change.masterLessonId)
       : await tx.masterLesson.findUnique({
           where: { id: change.masterLessonId },
-          select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true, roomId: true },
+          select: { dayOfWeek: true, startTime: true, endTime: true, recurrence: true, startDate: true, endDate: true, roomId: true },
         });
     if (!lesson) return null;
     const rows = scope
@@ -508,7 +508,15 @@ export class ClassTeacherEngine {
     // A row that would land beside a row of the lesson that stays (a cancelled one, one with a register) is taken as well (NO TWIN, propagateTemplateChange): the days those rows
     // stand on are asked, in one more statement, of a move that changes the weekday only.
     const standing = lesson.dayOfWeek === change.targetDayOfWeek ? undefined : (await standingDays(tx, [change.masterLessonId], now)).get(change.masterLessonId);
-    const removed = removedOnUpdate(rows, { dayOfWeek: lesson.dayOfWeek }, after, timezone, now, standing);
+    // A change that moves nothing (the weekday and the clock are the lesson's own) is carried as the editor carries an edit that moved nothing: it takes only the rows that no longer stand, and
+    // leaves a row a klasslärare has moved for its day (onlyDrift, g656 #3). Where two rows of the lesson would land on one day, the heavier keeps it, as the edit decides (g645 F5, g656 #2).
+    const onlyDrift =
+      lesson.dayOfWeek === change.targetDayOfWeek &&
+      lesson.startTime?.getTime() === change.targetStart.getTime() &&
+      lesson.endTime?.getTime() === change.targetEnd.getTime() &&
+      // Another room is a change of the slot to the editor (slotMoved in MasterLessonsService.update): it carries every row then, and takes a row a klasslärare has moved that no longer stands.
+      (change.targetRoomId === null || change.targetRoomId === lesson.roomId);
+    const removed = await removedOnUpdateAsCarried(tx, rows, { dayOfWeek: lesson.dayOfWeek }, after, timezone, now, { ...(standing ? { standing } : {}), lessonRoomId: lesson.roomId, onlyDrift });
     if (removed.length === 0) return null;
     const noted = scope ? await scope.notedAmong(tx, removed.map((row) => row.id)) : await substituteNotedLessons(tx, removed.map((row) => row.id));
     // What the rows carry of their day, of every kind Direkt says of the rows it takes (a vikarie, a room of its own, a note, a log, a pupil moved ...): two statements for the rows that are taken, and none

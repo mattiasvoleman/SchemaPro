@@ -22,7 +22,13 @@ describe("a busy server on the proposal's read", () => {
     expect(classifyProposalError(busy, english)).toEqual({ kind: "OTHER", message: BUSY });
   });
 
-  it("is the engine's unavailable kind for a start, as before: the start has a kind for a 503", () => {
-    expect(classifyStartError(new ApiError(503, BUSY, "DATABASE_BUSY"), swedish)).toEqual({ kind: "UNAVAILABLE" });
+  it("is not the engine's unavailable kind for a start: a busy database is said with its own sentence, and a 503 without that code still is (g456 L-2)", () => {
+    expect(classifyStartError(new ApiError(503, BUSY, "DATABASE_BUSY"), swedish)).toEqual({
+      kind: "OTHER",
+      message: "Servern är upptagen just nu, och inget har gjorts. Försök igen om en stund.",
+      code: "DATABASE_BUSY",
+      params: null,
+    });
+    expect(classifyStartError(new ApiError(503, "Service Unavailable"), swedish)).toEqual({ kind: "UNAVAILABLE" });
   });
 });

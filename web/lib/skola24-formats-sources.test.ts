@@ -3,7 +3,8 @@ import { formatById } from "@/lib/skola24-formats";
 
 /**
  * What a source page does NOT say is not written as DOKUMENTERAT. Each case is a claim checked against the page itself on 2026-11-21
- * (the review of PR 370): the label of a column is the page's own word only when the page prints it.
+ * (the review of PR 370): the label of a column is the page's own word only when the page prints it. The one case that is not checked against a
+ * printed word is the Elever description's separator: it is our own reading of a sentence, and is marked TOLKAT (g428).
  */
 describe("the Extens description", () => {
   const extens = formatById("skola24-extens-franvaro")!;
