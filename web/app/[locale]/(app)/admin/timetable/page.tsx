@@ -1534,7 +1534,7 @@ export default function TimetablePage() {
           </Button>
         ) : null}
         {/* How to drag, click and key the grid's writes: no use where the grid takes no pointer. */}
-        {/* Not on a phone, where nothing is dragged and three sentences about keys are a line of their own (g470 L-5). */}
+        {/* Not on a narrow screen (under 768 px), where little is dragged and three sentences about keys are a line of their own: a wide screen with a keyboard has them, and `?` on a lesson is the narrow screen's (g470 L-5). */}
         <span className="hidden text-xs text-muted-foreground md:inline" data-writes="SCHEMALAGGNING DRIFT">
           {t("dragHint")}
         </span>

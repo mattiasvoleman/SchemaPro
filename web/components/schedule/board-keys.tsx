@@ -435,9 +435,10 @@ export function BoardKeys(props: BoardKeysProps) {
       }
 
       // A profile that does not write the schedule has the board inert for the pointer (data-writes-inert, area-refusal.tsx), and the keys that write are inert with it: they would only
-      // be refused by the gateway, with a 403 after the card had been picked up, moved and put down (g464 L-5). The arrows above, which only move focus, are the reading's.
+      // be refused by the gateway, with a 403 after the card had been picked up, moved and put down (g464 L-5). The arrows above, which only move focus, are the reading's, and so is B,
+      // which writes nothing (it draws the lesson's three weeks beside the board).
       const column = event.target instanceof Element ? event.target.closest("[data-writes-inert]") : null;
-      if (column && getComputedStyle(column).pointerEvents === "none") return;
+      if (column && getComputedStyle(column).pointerEvents === "none" && key !== "b" && key !== "B") return;
 
       if ((key === " " && !event.shiftKey) || (key === "m" || key === "M")) {
         consume();

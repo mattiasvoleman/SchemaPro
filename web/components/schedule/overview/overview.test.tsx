@@ -187,6 +187,19 @@ describe("the rows are mounted a batch at a time, and every one is reached", () 
   });
 });
 
+describe("the subscription to the list's media query (g648 F15)", () => {
+  it("is made once and not again at each render: one function for every render, so React does not unsubscribe and subscribe again", () => {
+    const add = vi.fn();
+    const remove = vi.fn();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: add, removeEventListener: remove }));
+    const { rerender } = render(wrap(<OverviewView {...props()} />));
+    rerender(wrap(<OverviewView {...props()} />));
+    rerender(wrap(<OverviewView {...props()} />));
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+  });
+});
+
 describe("the page keys at the edge of the rows (g648 F13)", () => {
   it("leaves PageUp at the first row and PageDown at the last to the browser, which scrolls the page, and keeps the arrows the grid's", () => {
     render(wrap(<OverviewView {...props()} />));

@@ -75,10 +75,10 @@ export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
           style={{ top: `${px(box.slot.startMinutes)}px`, height: `${Math.max(14, (box.slot.endMinutes - box.slot.startMinutes) * scale.pxPerMinute)}px` }}
         >
           {/* What arrives is named at the top and what leaves at the bottom, so that the two of one place can both be read. */}
-          {/* The label is cut where a box is narrow or short, so the whole of it is the title (a press, a hover) and the type is 11 px, not 10 (g516 L-7). */}
+          {/* 11 px, not 10 (g516 L-7). The label is still cut where a box is narrow or short: this layer takes no pointer and is hidden from a reader (aria-hidden), so a title here would
+              never be shown; the proposal's own card in the list has the whole text. */}
           <span
             data-swap-label={box.arrives ? "top" : "bottom"}
-            title={box.texts.join(" · ")}
             className={cn("block max-w-full truncate bg-background/90 px-1 text-[11px] font-semibold leading-3 text-foreground", !box.arrives && "mt-auto")}
           >
             {box.texts.join(" · ")}

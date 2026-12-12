@@ -542,6 +542,14 @@ describe("TimetableGrid overlap lanes", () => {
     expect(button.querySelector("[data-lesson-mark] > .sr-only")?.textContent).toBe("Undantag: lektionen står mot ramtiden med flit.");
   });
 
+  it("says the word once on a block's card too, whose sentence names the member before the word: 'Undantag Franska: Undantag: ...' (g487 L-3)", () => {
+    const marked = makeLesson({ id: "b", title: "Biologi", mark: "Undantag", markLabel: "Franska: Undantag: ramtiden." });
+    render(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked]} />);
+    const button = screen.getByRole("button", { name: /Biologi/ });
+    expect(button).not.toHaveAccessibleName(expect.stringMatching(/Undantag\s*Franska/));
+    expect(button).toHaveAccessibleName(expect.stringMatching(/Franska: Undantag: ramtiden\./));
+  });
+
   it("draws the mark as the word on a day of up to two lanes, and as a sign on a day of three or more, where the card is too narrow for the word and it would take the lesson's name", () => {
     const marked = makeLesson({ id: "b", title: "Biologi", mark: "Undantag", markLabel: "ramtiden" });
     const { rerender } = render(<TimetableGrid lessons={[makeLesson({ id: "a", title: "Algebra" }), marked]} />);

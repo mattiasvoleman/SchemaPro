@@ -82,6 +82,20 @@ describe("the board's keys for a profile that does not write the schedule (g464 
     }
   });
 
+  it("still draws the lesson's three weeks beside the board on B: nothing is written by it, so it is the reading's like the arrows", async () => {
+    const style = inert();
+    try {
+      const { onLessonCommand } = await board();
+      card("mon-9").focus();
+      key("mon-9", { key: "b" });
+      expect(onLessonCommand).toHaveBeenCalledWith("mon-9", "beside");
+      key("mon-9", { key: "L" });
+      expect(onLessonCommand).toHaveBeenCalledTimes(1);
+    } finally {
+      style.remove();
+    }
+  });
+
   it("is the board's keys as before for a profile that writes: the same keys pick up and lock", async () => {
     const { container, onLessonCommand } = await board();
     card("mon-9").focus();

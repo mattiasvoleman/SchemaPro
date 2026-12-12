@@ -278,6 +278,14 @@ describe("laying a brick", () => {
     expect(post).toHaveBeenCalledWith("/api/v1/master-lessons/possible-times", expect.objectContaining({ brick: brickSubject }), expect.anything());
   });
 
+  it("has the Lägg fields (the day, the start and the room) at least 44 px on a touch screen (g509 L-7)", async () => {
+    await open();
+    await screen.findByRole("button", { name: /1\. Tisdag 09:00–10:00/ });
+    for (const field of [screen.getByRole("combobox", { name: "Dag" }), screen.getByRole("textbox", { name: /Start/ }), screen.getByRole("combobox", { name: "Sal" })]) {
+      expect(field.className, field.getAttribute("aria-label") ?? field.id).toContain("min-h-11");
+    }
+  });
+
   it("asks about a lesson on the parking by the lesson, which knows its extra classes and pupils, and not by what the brick knows of it", async () => {
     await open("Lägg Svenska 7B");
     fireEvent.change(screen.getByRole("textbox", { name: /Start/ }), { target: { value: "13:00" } });

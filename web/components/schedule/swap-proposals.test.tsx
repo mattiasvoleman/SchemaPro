@@ -330,6 +330,23 @@ describe("Byt plats: two marked lessons", () => {
     expect(screen.queryByRole("button", { name: "Tillämpa" })).not.toBeInTheDocument();
   });
 
+  it("puts the refusal in a live region that was on the page before the answer, empty: what is put into a region that is there is read, what comes with it may not be (g516 L-5)", async () => {
+    let answer: (value: unknown) => void = () => {};
+    swaps.pair.mutateAsync.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    list(PAIR, () => "Måndag 08:00");
+    const empty = await waitFor(() => {
+      const regions = screen.getAllByRole("status").filter((region) => region.textContent === "" && region.getAttribute("aria-live") === "polite");
+      expect(regions).toHaveLength(1);
+      return regions[0]!;
+    });
+    await act(async () =>
+      answer({ academicYearId: "y-1", ok: false, refusals: [{ lessonId: "l-a", reason: "FRAME", params: {}, text: "Tiden ligger utanför klassens ramtid." }] }),
+    );
+    // The same element, now holding the sentence.
+    expect(empty).toHaveTextContent("Bytet går inte:");
+    expect(empty).toHaveTextContent("utanför klassens ramtid");
+  });
+
   it.each([
     ["SAME_UNIT", /ligger parallellt och flyttas alltid tillsammans/],
     ["SAME_PLACE", /börjar samtidigt/],

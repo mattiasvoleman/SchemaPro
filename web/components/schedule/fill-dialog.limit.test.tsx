@@ -113,6 +113,10 @@ describe("the most a proposal holds", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Klass" }), { target: { value: screen.getByRole("option", { name: "8A (230 kvar)" }).getAttribute("value") } });
     expect(screen.getByRole("radio", { name: "En klass" })).toHaveAccessibleDescription(/Det är 230 brickor kvar, och ett förslag rymmer högst/);
     expect(screen.getByRole("radio", { name: "En klass" })).toHaveAccessibleDescription(/Ett förslag rymmer högst/);
+    // Every scope choice is described, not only the class's.
+    const radios = screen.getAllByRole("radio");
+    expect(radios.length).toBeGreaterThan(1);
+    for (const radio of radios) expect(radio).toHaveAccessibleDescription(/Ett förslag rymmer högst/);
   });
 
   it("counts what the gateway counts: a year with more left than the limit, of which a block's bricks are never laid, has fewer to lay than the limit and is not told it is over", async () => {

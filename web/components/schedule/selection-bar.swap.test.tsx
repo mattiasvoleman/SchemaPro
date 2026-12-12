@@ -79,6 +79,9 @@ describe("Byt plats in the selection's bar", () => {
       expect(button).toHaveAttribute("title", "Markera exakt två lektioner för att byta plats på dem.");
       // The same sentence is what the button is described by, for a keyboard and a screen reader (g516 L-4).
       expect(button).toHaveAccessibleDescription("Markera exakt två lektioner för att byta plats på dem.");
+      // `title` alone gives that description too: the pointer to a sentence of its own is what the row asked for.
+      expect(button).toHaveAttribute("aria-describedby", "bulk-swap-needs-two");
+      expect(document.getElementById("bulk-swap-needs-two")).toHaveTextContent("Markera exakt två lektioner för att byta plats på dem.");
       view.unmount();
     }
     draw([lesson("a"), lesson("b")]);

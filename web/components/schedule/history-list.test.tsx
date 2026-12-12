@@ -1,6 +1,7 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import sv from "@/messages/sv.json";
@@ -107,6 +108,22 @@ describe("the list of the session's steps", () => {
     await act(async () => {});
     expect(calls).toEqual(["undo c"]);
     expect(hook.result.current.steps().done.map((entry) => entry.label)).toEqual(["a", "b"]);
+  });
+
+  it("walks under StrictMode too, whose second run of the effects must put the list back as present (g521 L-7)", async () => {
+    const entries = ["a", "b"].map((label) => step(label, { what: "bulk-delete", count: 1 }));
+    const hook = renderHook(() => useScheduleHistory());
+    act(() => entries.forEach((entry) => hook.result.current.push(entry)));
+    render(
+      <StrictMode>
+        <NextIntlClientProvider locale="sv" messages={sv}>
+          <HistoryList history={hook.result.current} subjectById={subjectById} teacherById={teacherById} roomById={roomById} groupLabel={groupLabel} showError={vi.fn()} />
+        </NextIntlClientProvider>
+      </StrictMode>,
+    );
+    await open();
+    await userEvent.click(screen.getByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ }));
+    await waitFor(() => expect(entries[1]!.undo).toHaveBeenCalled());
   });
 
   it("does not say it got to a step when another stands where it was asked to go: a write answered during the walk put one of its own there (g587 L-5)", async () => {

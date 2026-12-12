@@ -187,7 +187,8 @@ for (const size of VIEWPORTS) {
 
       const sheet = page.getByRole("dialog", { name: "Byt plats" });
       await expect(sheet).toBeVisible();
-      expect(distinct(asked.pair)).toEqual([{ lessonId: MATH_7A, otherLessonId: SWEDISH_7B }]);
+      // The question is sent by an effect after the sheet is drawn: it is waited for, and not read in the tick the sheet appeared in (it was missing in one run of three).
+      await expect.poll(() => distinct(asked.pair)).toEqual([{ lessonId: MATH_7A, otherLessonId: SWEDISH_7B }]);
       // The swap with its price, before and after, and the lessons in words.
       await expect(sheet.getByRole("heading", { level: 3, name: /^Byte/ })).toBeVisible();
       await expect(sheet.getByText("60 min → 30 min")).toBeVisible();
@@ -256,7 +257,7 @@ for (const size of VIEWPORTS) {
       const room = page.getByRole("dialog", { name: "Gör plats" });
       await expect(room).toBeVisible();
       await expect(room.getByText("2 förslag, de bästa först")).toBeVisible();
-      expect(distinct(asked.suggest)).toEqual([{ lessonId: MATH_7A_WED, makeRoom: { dayOfWeek: 3, startTime: "10:45", otherRooms: true }, limit: 8 }]);
+      await expect.poll(() => distinct(asked.suggest)).toEqual([{ lessonId: MATH_7A_WED, makeRoom: { dayOfWeek: 3, startTime: "10:45", otherRooms: true }, limit: 8 }]);
       await expect(room.getByText("Svenska 7A").first()).toBeVisible();
       await expect(room.getByText("60 min → 30 min")).toBeVisible();
       await expect(room.getByText("(flyttas för att göra plats, nivå 1)").first()).toBeVisible();

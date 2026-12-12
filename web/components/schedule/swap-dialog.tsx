@@ -723,19 +723,22 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         </Notice>
       ) : null}
 
-      {found?.refusals && found.refusals.length > 0 ? (
-        <div className="space-y-1 text-sm" data-swap-refusals>
-          <p className="font-medium">{t("pair.refused")}</p>
-          <ul className="list-disc space-y-1 pl-5">
-            {found.refusals.map((refusal, index) => (
-              <li key={`${refusal.lessonId}-${index}`}>
-                {labelOf?.(refusal.lessonId) ? <span className="font-medium">{labelOf(refusal.lessonId)}: </span> : null}
-                {refusal.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      {/* The live region is on the page before the question is answered, empty, so that what is put in it is read: "Bytet går inte" is said when it comes (g516 L-5). */}
+      <div role="status" aria-live="polite" className="empty:!mt-0 empty:h-0">
+        {found?.refusals && found.refusals.length > 0 ? (
+          <div className="space-y-1 text-sm" data-swap-refusals>
+            <p className="font-medium">{t("pair.refused")}</p>
+            <ul className="list-disc space-y-1 pl-5">
+              {found.refusals.map((refusal, index) => (
+                <li key={`${refusal.lessonId}-${index}`}>
+                  {labelOf?.(refusal.lessonId) ? <span className="font-medium">{labelOf(refusal.lessonId)}: </span> : null}
+                  {refusal.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
 
       {found && found.proposals.length > 0 ? (
         <>
