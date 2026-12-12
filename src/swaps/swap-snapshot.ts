@@ -16,6 +16,7 @@ import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rost
 import { constraintOf, frameOf, minutesOfTime, sittingOf } from './board-rules';
 import type { LunchRule } from './swap-gaps';
 import type { SwapLesson } from './swap-types';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /*
  * WHAT THE SEARCH READS, ONCE.
@@ -156,7 +157,7 @@ export async function readSwapData(
     where: { id: academicYearId },
     select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true, startDate: true, endDate: true },
   });
-  if (!year) throw new NotFoundException('Academic year not found.');
+  if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
   const schoolId = year.schoolId;
   const basis = await rostersOfYear(tx, user, academicYearId, year);
 

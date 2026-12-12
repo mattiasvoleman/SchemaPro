@@ -35,6 +35,7 @@ import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
 import { cardsAmong } from './block-cards';
+import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /*
  * LÄGG DET SOM GÅR (E7a), THE GATEWAY: a proposal for the bricks of the tray, and "Ta in" that writes it.
@@ -622,11 +623,11 @@ export class BoardFillService {
       case 'SCHOOL':
         return tray.bricks;
       case 'CLASS': {
-        if (dto.studentGroupId === undefined) throw new BadRequestException('studentGroupId: name the class to fill.');
+        if (dto.studentGroupId === undefined) throw new BadRequestException({ message: 'studentGroupId: name the class to fill.', code: REQUEST_NOT_VALID, params: { reason: 'CLASS_MISSING' } });
         return tray.bricks.filter((brick) => brick.studentGroupId === dto.studentGroupId);
       }
       case 'GRADE': {
-        if (dto.gradeLevel === undefined) throw new BadRequestException('gradeLevel: name the year to fill.');
+        if (dto.gradeLevel === undefined) throw new BadRequestException({ message: 'gradeLevel: name the year to fill.', code: REQUEST_NOT_VALID, params: { reason: 'YEAR_MISSING' } });
         const inYear = new Map<string, boolean>();
         const grade = dto.gradeLevel;
         return tray.bricks.filter((brick) => {
@@ -640,7 +641,7 @@ export class BoardFillService {
         });
       }
       case 'BRICKS': {
-        if (dto.bricks === undefined) throw new BadRequestException('bricks: name the bricks to fill.');
+        if (dto.bricks === undefined) throw new BadRequestException({ message: 'bricks: name the bricks to fill.', code: REQUEST_NOT_VALID, params: { reason: 'BRICKS_MISSING' } });
         const wanted = new Set(dto.bricks.map((ref: FillBrickRefDto) => keyOf({ postId: ref.postId, teacherId: ref.teacherId ?? null, minutes: ref.minutes, nth: ref.nth })));
         const found = tray.bricks.filter((brick) => wanted.has(keyOf(brick)));
         if (found.length !== wanted.size) throw stale();
@@ -690,7 +691,7 @@ export class BoardFillService {
       });
     }
     const keys = dto.items.map((item) => item.key);
-    if (new Set(keys).size !== keys.length) throw new BadRequestException('items: a brick is named twice.');
+    if (new Set(keys).size !== keys.length) throw new BadRequestException({ message: 'items: a brick is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     // The lessons that stand and are moved first (fill-move.ts): at most the most one Ta in moves, and no lesson twice.
     const moves = dto.items.flatMap((item) => item.moves ?? []);
     if (moves.length > FILL_MAX_MOVED) {
@@ -700,14 +701,14 @@ export class BoardFillService {
         params: { max: FILL_MAX_MOVED },
       });
     }
-    if (new Set(moves.map((move) => move.lessonId)).size !== moves.length) throw new BadRequestException('items: a lesson is moved twice.');
+    if (new Set(moves.map((move) => move.lessonId)).size !== moves.length) throw new BadRequestException({ message: 'items: a lesson is moved twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     return this.prisma.withRls(
       user,
       async (tx) => {
         const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
         // The year is the school's before its lock is taken (the row is read under row-level security, so another school's year is not found): an exclusive lock on a
         // year that is nobody's here would queue the school that owns it behind a stranger's request, and every hand edit of that school behind the queue.
-        if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException('Läsåret finns inte.');
+        if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         // The year's lock EXCLUSIVE, as the three other writers of many lessons take it (Generera's persist, an apply of a candidate, a restore): a hand edit takes it
         // shared and runs beside others, which is right for one lesson and wrong for a Ta in. Two proposals made on the same basis (two administrators filling two
         // classes of one teacher) both pass the basis and the judge when each reads the grundschema without the other's uncommitted lessons, and both commit: a

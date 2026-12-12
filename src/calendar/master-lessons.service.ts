@@ -86,6 +86,7 @@ import { marginPastTheDay, nearTheDaysEdge } from '../swaps/changeover';
 import { DAY_END_MINUTES } from '../common/solver-grid';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
 
 export interface MasterLessonConflict {
   /** DAY: the pupils' minutes or the corridor cross the engine's day (marginPastTheDay). It names no other lesson, carries `corridorMinutes`, and is said only to a writer of the grid. */
@@ -559,7 +560,7 @@ export class MasterLessonsService {
           })()
         : await readYear();
       if (!year) {
-        throw new NotFoundException('Academic year not found.');
+        throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       }
       // Beside other edits, never inside a rewrite of the year (an apply, a
       // Generera write, a restore): at most 5 s, then 409 SCHEDULE_BUSY. On
@@ -598,7 +599,7 @@ export class MasterLessonsService {
         endDate: parseDateOrNull(dto.endDate),
       };
       if (candidate.startMinutes >= candidate.endMinutes) {
-        throw new BadRequestException('startTime must be before endTime.');
+        throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
       }
 
       // The one judge (lesson-judge.ts): the clash rule, and the board's and the other schools'
@@ -614,7 +615,7 @@ export class MasterLessonsService {
       // Undantag med flit: the rules the request named that the time really breaks, saved on the lesson by name. The lesson is locked in the
       // same breath (an exemption rests on the lock), so a request that says the opposite is no request.
       const exempted = verdict!.exempted;
-      if (exempted.length > 0 && dto.isLocked === false) throw new BadRequestException(EXEMPTION_NEEDS_LOCK);
+      if (exempted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
 
       const created = await tx.masterLesson.create({
         data: {
@@ -728,7 +729,7 @@ export class MasterLessonsService {
   async judgeMoves(dto: JudgeLessonsDto, user: AuthenticatedUser): Promise<LessonJudgement> {
     return this.prisma.withRls(user, async (tx) => {
       const ids = dto.moves.map((move) => move.lessonId);
-      if (new Set(ids).size !== ids.length) throw new BadRequestException('moves: a lesson is named twice.');
+      if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'moves: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
       const lessons = await tx.masterLesson.findMany({
         where: { id: { in: ids } },
         select: {
@@ -746,10 +747,10 @@ export class MasterLessonsService {
           },
         },
       });
-      if (lessons.length !== ids.length) throw new NotFoundException('Master lesson not found.');
+      if (lessons.length !== ids.length) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       const leader = lessons[0]!;
       if (lessons.some((lesson) => lesson.academicYearId !== leader.academicYearId)) {
-        throw new BadRequestException('moves: the lessons are not of one läsår.');
+        throw new BadRequestException({ message: 'moves: the lessons are not of one läsår.', code: REQUEST_NOT_VALID, params: { reason: 'LESSONS_OF_TWO_YEARS' } });
       }
       const rosters = await rostersOfYear(tx, user, leader.academicYearId, {
         settledCurrent: leader.school._count.academicYears > 0,
@@ -814,7 +815,7 @@ export class MasterLessonsService {
             placed = true;
           }
         }
-        if (candidate.startMinutes >= candidate.endMinutes) throw new BadRequestException('startTime must be before endTime.');
+        if (candidate.startMinutes >= candidate.endMinutes) throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
         // An exemption is asked of a lesson that is placed, not of one on the tray or going there (granskaren g467, L-3: the PATCH refuses it).
         const exempt = parking || (lesson.isParked && move.isParked !== false) ? undefined : move.exempt;
         return { lesson, candidate, stands, landing, parking, occupies, placed, exempt };
@@ -915,7 +916,7 @@ export class MasterLessonsService {
       });
       let lesson = await readLesson();
       if (!lesson) {
-        throw new NotFoundException('Master lesson not found.');
+        throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       }
       // The year read without a lock, then the edit's share of the year's
       // regeneration lock before any row is locked (as on create).
@@ -970,15 +971,15 @@ export class MasterLessonsService {
           dto.endDate !== undefined ? parseDateOrNull(dto.endDate) : lesson.endDate,
       };
       if (candidate.startMinutes >= candidate.endMinutes) {
-        throw new BadRequestException('startTime must be before endTime.');
+        throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
       }
       if (lesson.fromPlacement) assertPlacedLessonStands(lesson, candidate);
       // Undantag med flit: a lesson from a förläggning stands as the post says, and no exemption is given it here.
-      if (lesson.fromPlacement && (dto.exempt?.length ?? 0) > 0) throw new BadRequestException(EXEMPTION_NOT_FOR_PLACED);
+      if (lesson.fromPlacement && (dto.exempt?.length ?? 0) > 0) throw new BadRequestException({ message: EXEMPTION_NOT_FOR_PLACED, code: EXEMPT_NOT_FOR_PLACED });
       // Only for a lesson that stays on the tray. The request that parks a lesson may carry `exempt` (Gör om of a parking sends the snapshot of the
       // lesson as it stood, exemption and all): parking is not judged and ends the exemption, so nothing is saved and nothing is refused.
       if ((dto.exempt?.length ?? 0) > 0 && lesson.isParked && dto.isParked !== false) {
-        throw new BadRequestException(EXEMPTION_NOT_FOR_TRAY);
+        throw new BadRequestException({ message: EXEMPTION_NOT_FOR_TRAY, code: EXEMPT_NOT_FOR_TRAY });
       }
 
       // Where the lesson stands now, as the judge reads it: for LÅT STÅ below, and for whether an exemption it carries is still for this time.
@@ -1096,7 +1097,7 @@ export class MasterLessonsService {
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
         granted = verdict!.exempted;
       }
-      if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException(EXEMPTION_NEEDS_LOCK);
+      if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
       /*
        * UNDANTAG MED FLIT, for the time it was given for. An exemption the lesson carries ends with an edit that is not asked yes again:
        * it moved (another day, clock, weeks or classes: a placement the judge asked everything of, and which holds), its lock is taken
@@ -1540,14 +1541,14 @@ export class MasterLessonsService {
   ): Promise<T> {
     const [held] = await tx.$queryRaw<Array<{ updatedAt: Date; roomId: string | null; teacherId: string | null; coTeacherId: string | null }>>`
       SELECT "updatedAt", "roomId", "teacherId", "coTeacherId" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
-    if (!held) throw new NotFoundException('Master lesson not found.');
+    if (!held) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     const unwritten =
       held.updatedAt.getTime() === read.updatedAt.getTime() &&
       held.roomId === read.roomId &&
       held.teacherId === read.teacherId &&
       held.coTeacherId === read.coTeacherId;
     const now = unwritten ? read : await readAgain();
-    if (!now) throw new NotFoundException('Master lesson not found.');
+    if (!now) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     const changed = changedSince(now, expected, writes);
     if (changed.length > 0) throw lessonChanged(changed);
     return now;
@@ -1625,7 +1626,7 @@ export class MasterLessonsService {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {
-      throw new BadRequestException('startTime must be before endTime.');
+      throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
     }
     try {
       return await this.moveBlockCardWork(dto, user, startTime, endTime);
@@ -1676,7 +1677,7 @@ export class MasterLessonsService {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {
-      throw new BadRequestException('startTime must be before endTime.');
+      throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
     }
     return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told, reach);
   }
@@ -2160,7 +2161,7 @@ export class MasterLessonsService {
         sameTimes: { select: { requirements: posts } },
       },
     });
-    if (!block) throw new NotFoundException('Blocket finns inte.');
+    if (!block) throw new NotFoundException({ message: 'Blocket finns inte.', code: BLOCK_NOT_FOUND });
     await lockYearForGrundschemaEdit(tx, block.academicYearId);
     const members = [
       ...block.requirements,
@@ -2189,7 +2190,7 @@ export class MasterLessonsService {
     if (dto.lessonIds) {
       const ofBlock = new Set(lessons.map((lesson) => lesson.id));
       if (dto.lessonIds.some((id) => !ofBlock.has(id))) {
-        throw new BadRequestException('lessonIds: varje lektion måste höra till blockets poster.');
+        throw new BadRequestException({ message: 'lessonIds: varje lektion måste höra till blockets poster.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_NOT_OF_BLOCK' } });
       }
     }
     const named = dto.lessonIds ? new Set(dto.lessonIds) : null;
@@ -2740,13 +2741,13 @@ export class MasterLessonsService {
         select: { ...LESSON_SELECT, schoolId: true },
       });
       if (!lesson) {
-        throw new NotFoundException('Master lesson not found.');
+        throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       }
       await lockYearForGrundschemaEdit(tx, lesson.academicYearId);
       // The lesson's own row before its calendar rows, in the order update() takes them (the year, the lesson, its rows): a delete that took the rows first and the lesson
       // after waited for an edit that held the lesson and wanted the rows, and the database ended one of them as a deadlock (g551, ~3 in 10 when both came at once).
       const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
-      if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+      if (held.length === 0) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
 
       // Remove still-SCHEDULED materialized lessons that have not begun and
       // carry no attendance. Lessons already begun or held and lessons with

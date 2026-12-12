@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { PrismaService } from '../database/prisma.service';
 import { requireVersionName } from './schedule-version-name';
 import type { ScheduleVersionSummary } from './schedule-versions.service';
+import { SCHEDULE_VERSION_NOT_FOUND } from '../common/problems';
 
 /**
  * Namnet på en version (E9: döp om). En version är en ögonblicksbild, och bara namnet kan ändras: lektionerna i den är det de var. Ligger för sig själv och
@@ -21,7 +22,7 @@ export class ScheduleVersionNamesService {
     const trimmed = requireVersionName(name);
     return this.prisma.withRls(user, async (tx) => {
       const found = await tx.scheduleVersion.findUnique({ where: { id: versionId }, select: { id: true } });
-      if (!found) throw new NotFoundException('Schedule version not found.');
+      if (!found) throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       const version = await tx.scheduleVersion.update({
         where: { id: versionId },
         data: { name: trimmed },
