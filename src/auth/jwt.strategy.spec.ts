@@ -569,6 +569,10 @@ describe('JwtStrategy', () => {
       await expect(strategy.validate(NO_SCHOOL, payload())).rejects.toThrow(
         'No active user profile is linked to this account.',
       );
+      // And says so by a code, which the web reads before it reads the English (g415 L-7 b).
+      await expect(strategy.validate(NO_SCHOOL, payload())).rejects.toMatchObject({
+        response: { code: 'NO_ACTIVE_PROFILE' },
+      });
     });
 
     it('rejects a subject with no profile row', async () => {

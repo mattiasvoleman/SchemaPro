@@ -10,6 +10,9 @@ import { HUVUDMAN_MEMBER } from '../users/supabase-admin.service';
 import { huvudmanReaderOf, isHuvudmanMember } from './huvudman-reader';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
+
+/** The code of the one 401 that is not "sign in again": the token is good and no person in a school is linked to it. web/lib/api-error-text.ts says it in the reader's language. */
+export const NO_ACTIVE_PROFILE = 'NO_ACTIVE_PROFILE';
 import { schoolAccountOf } from './school-account';
 import { closedSchoolsOf, schoolChoiceOf, schoolNotAvailable } from './school-choice';
 import {
@@ -201,8 +204,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       };
     }
 
-    throw new UnauthorizedException(
-      'No active user profile is linked to this account.',
-    );
+    // A code beside the sentence (g415 L-7 b): the web knew this 401, the one that is not "sign in again", only by its English, and a gateway that rewords it would have
+    // sent the reader back to a sign-in that cannot help. The sentence stays, for a web that has not been deployed with the code yet.
+    throw new UnauthorizedException({
+      message: 'No active user profile is linked to this account.',
+      code: NO_ACTIVE_PROFILE,
+    });
   }
 }
