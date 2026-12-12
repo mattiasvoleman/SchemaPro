@@ -59,7 +59,7 @@ What success means:
 - The schemaläggare trusts the generator, because every refusal names its cause.
 - Teachers and families see the published truth without calling the school.
 
-The owner's engineering thresholds (brief of 2026-08-05: LCP, bundle size, solver time, API latency, coverage, WCAG) are measured in `docs/verification-baseline.md`. Several are not met, so no page may claim them.
+The owner's engineering thresholds (brief of 2026-08-05: LCP, bundle size, the engine's run time, API latency, coverage, WCAG) are measured in `docs/verification-baseline.md`. Several are not met, so no page may claim them.
 
 ## Positioning
 
@@ -68,7 +68,7 @@ The owner's engineering thresholds (brief of 2026-08-05: LCP, bundle size, solve
 **What a neighbouring product could not truthfully claim** (from vendor pages read 2026-10-05/06, see the Gap Analysis & Roadmap document):
 - **The generator explains itself.** It never answers just "infeasible". It names the cause in the school's own words with the numbers involved, ends with a remedy, ranks causes and probes which rule to relax. The comparison rates this ahead of Skola24, Untis, aSc and Lectio.
 - **The national timplan is data.** Skolförordningen bilaga 1–4 is versioned and scoped by cohort, the 2028 tioårig grundskola included. Teaching time is reconciled in three layers per pupil: planned against the timplan, scheduled against planned, delivered against scheduled. No leader ships the national table.
-- **Tjänstefördelning works in minutes.** Behörighet is data, uppdrag count toward load, and a solver proposes a staffing. Skola24 stores no behörighet.
+- **Tjänstefördelning works in minutes.** Behörighet is data, uppdrag count toward load, and the engine proposes a staffing. Skola24 stores no behörighet.
 - **Vikarie planning never breaks a hard rule.** It has a cover board, ranked suggestions and *Fördela dagen*. Skola24 has no vikarie module.
 - **Privacy is built in.** Row-level security covers every table. The engine sees only anonymous ids and minutes, never names. No personnummer is stored.
 
@@ -265,7 +265,7 @@ The manuals are ordered by workflow, not by feature, and end steps with *Kontrol
 - A teacher is never named in engine messages, push, the public viewer, notices to substitutes, or family views of a cancelled or covered lesson.
 - An absence reason is a category from a fixed list. Only the teacher and school leadership ever see it.
 - Push text names no person, subject, group or room, because it shows on a locked screen.
-- The engine is not called AI.
+- The engine is not called AI in running text. The exceptions are the tagline and the web's "AI-motorn" (the next two rules).
 - The engine is called **motorn** in Swedish running text and *the engine* in English, and not "solvern" (decided 2026-12-12); the web's "AI-motorn" may stand.
 - The tagline is **AI-driven schemaläggning & närvaro** (decided 2026-12-12, the brand's choice: solving the schedule with constraints and optimisation is AI in the classical sense, so the claim is not untrue), and it is not changed in a clean-up. Each mobile app keeps its own line: "Schema och närvaro för personal och elever" for Rastra, "Frånvaro, ledighet och schema för dina barn" for Rastra vårdnadshavare.
 
@@ -280,7 +280,7 @@ The manuals are ordered by workflow, not by feature, and end steps with *Kontrol
 
   They contain no screenshots or images, and no English version exists.
 - **Competitive research** with dated sources: the Gap Analysis & Roadmap document of 2026-10-05/06.
-- **The measured baseline,** `docs/verification-baseline.md`. Seven of fifteen rows pass, seven fail against a measured number and one is not measured (2026-12-12). The solver is validated at 1,300 pupils (about 9.5 min) and times out at 2,000, against a target of 2,000 in under 10 s; for weeks shaped like a real school's, the line between a week it lays and one it does not is measured in DEPLOYMENT §35.
+- **The measured baseline,** `docs/verification-baseline.md`. Seven of fifteen rows pass, seven fail against a measured number and one is not measured (2026-12-12). The engine is validated at 1,300 pupils (about 9.5 min) and times out at 2,000, against a target of 2,000 in under 10 s; for weeks shaped like a real school's, the line between a week it lays and one it does not is measured in DEPLOYMENT §35.
 - **The security audit,** `docs/SECURITY_AUDIT.md` (2026-07-11): 11 findings, all recorded as fixed. It has not been done again, and says so.
 - **A sakbeskrivning for a school's dataskyddsombud,** `docs/dataskydd-sakbeskrivning.md` (2026-11-23): what the system does with personal data, belagt in the code. It says itself that it is not an avtalsmall, a registerförteckning or a legal assessment, and it lists what only the owner can answer (its section 13).
 - **Public reference data:** skolförordningen bilaga 1–4 (grundskola 6 890 h; 7 424 h from HT 2028), seeded in `prisma/migrations/20261006090000_den_nationella_timplanen_ar_referensdata`.

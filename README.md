@@ -8,7 +8,7 @@ paths and storage keys keep the old name; see PRODUCT.md.
 
 AI-driven school scheduling & attendance platform. A school admin sets up the
 catalog (subjects, rooms, groups, teachers), defines the curriculum demand and
-availability constraints, and lets a CP-SAT solver generate a conflict-free
+availability constraints, and lets the engine (CP-SAT) generate a conflict-free
 master timetable — which is then published into a dated calendar that powers
 teacher/student schedule views and offline-first attendance tracking.
 
@@ -40,7 +40,7 @@ teacher/student schedule views and offline-first attendance tracking.
   `PrismaService.withRls()` so PostgreSQL RLS is enforced end-to-end. Also the
   PII-masking proxy in front of the engine.
 - **Engine** (`optimization-engine/`): Python FastAPI + Google OR-Tools
-  CP-SAT solver. Receives **only anonymized UUIDs and numbers** — never names,
+  CP-SAT. Receives **only anonymized UUIDs and numbers** — never names,
   emails or free text. Returns a weekly plan plus a conflict analysis.
 - **Mobile** (`mobile/`): Expo/React Native app for teachers, pupils and
   guardians. Supabase sign-in, tokens in `expo-secure-store`, offline
@@ -66,8 +66,8 @@ manual (`docs/manual/anvandarmanual.html`, 2.1).
    hard or soft) (`/admin/requirements`, `/admin/constraints`).
 3. **Generate** — `/admin/generate` starts an optimization job
    (`POST /api/v1/optimization/jobs`). The gateway anonymizes the data, calls
-   the solver, writes `MasterLessons` back, and the UI polls job status. If the
-   model is infeasible, the solver's conflict report explains why.
+   the engine, writes `MasterLessons` back, and the UI polls job status. If the
+   model is infeasible, the engine's conflict report explains why.
 4. **Review & publish** — `/admin/timetable` shows the master timetable per
    group/teacher. Clicking a lesson opens an adjust dialog (day, time, room,
    teacher) validated against the rest of the timetable
@@ -163,7 +163,7 @@ lockfile is written by npm 11, which CI pins. Internal and store builds,
 credentials and push on a device: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 §15.
 
-### Docker (Postgres + API + solver)
+### Docker (Postgres + API + engine)
 
 ```bash
 JWT_SECRET=<your-supabase-jwt-secret> \
@@ -172,7 +172,7 @@ docker compose up --build
 ```
 
 Boots Postgres (with RLS roles bootstrapped), applies migrations, and starts
-the API on `:4000` and the solver on `:8000`.
+the API on `:4000` and the engine on `:8000`.
 
 ## Bootstrapping the first admin
 
@@ -211,7 +211,7 @@ Follows the non-negotiable constraints in `.cursorrules`:
 | --- | --- | --- |
 | API e2e (Jest + supertest) | `npm run test:e2e` | Boots the real Nest app with a mocked database — no Postgres needed. Covers attendance ingestion, CRUD, RBAC and validation. |
 | Web (Playwright) | `cd web && npx playwright test` (one suite: `--project=smoke`, `a11y`, `visual`, `document-size`) | Runs against a stub of Supabase and the gateway that the run starts itself (`web/e2e/stub/`), so it needs no backend. smoke: locale routing, auth gating, the login form and the board's flows; a11y: axe on every signed-in page and the accessibility trees; visual: pixel baselines made on CI's runner. Run `npx playwright install chromium` once first. |
-| Solver (pytest) | `npm run test:engine` | The full CP-SAT suite. |
+| Engine (pytest) | `npm run test:engine` | The full CP-SAT suite. |
 | API unit (Jest) | `npm run test:unit` | The gateway's services against a Prisma mock; `npm run test:cov` runs it with the e2e project for the combined coverage. |
 | Web unit (Vitest) | `cd web && npm run test:unit` | Components, pages and libraries; `test:unit:cov` for coverage. |
 | Mobile (Jest) | `npm run test:mobile` | The app's unit suite; `test:mobile:cov` for coverage. |
@@ -224,9 +224,9 @@ Follows the non-negotiable constraints in `.cursorrules`:
 ├── prisma/               # Schema + migrations (RLS policies live here)
 ├── web/                  # Next.js app (admin/teacher/student UIs, sv+en)
 ├── mobile/               # Expo app (offline attendance, schedule, notices)
-├── optimization-engine/  # FastAPI + OR-Tools CP-SAT solver
+├── optimization-engine/  # FastAPI + OR-Tools CP-SAT
 ├── test/                 # API e2e tests
-├── docker-compose.yml    # Postgres + API + solver
+├── docker-compose.yml    # Postgres + API + engine
 ├── deploy/               # docker-compose.prod.yml
 ├── docs/                 # runbook, manuals, verification baseline
 └── scripts/              # db-init (local roles), test (RLS suite), bench, operator
