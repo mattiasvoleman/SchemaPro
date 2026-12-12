@@ -404,7 +404,7 @@ describe('JwtStrategy', () => {
         const READER = {
           member_id: '44444444-4444-4444-8444-444444444444',
           huvudman_id: '55555555-5555-4555-8555-555555555555',
-          huvudman_name: 'Vimmerby kommun',
+          huvudman_name: 'Exempelby kommun',
           member_role: 'PLANERARE',
           first_name: 'Pia',
           last_name: 'Planerare',

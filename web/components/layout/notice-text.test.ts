@@ -100,7 +100,7 @@ describe("where an alarm leads (Krisläge), and an administrator who teaches (Us
 describe("the expedition's notice of days that clash with a lesson (Lokal)", () => {
   // The hirer is not a user and a notice goes on as e-mail and push: if a newer gateway puts a name or a room in the meta, the
   // sentence still must not say it.
-  const meta = { days: 3, organisation: "Hjo innebandy", contactName: "Kim Kontakt", roomName: "Idrottshallen" };
+  const meta = { days: 3, organisation: "Exempelby innebandy", contactName: "Kim Kontakt", roomName: "Idrottshallen" };
 
   it("says how many days clash, in both languages, with the plural right", () => {
     expect(say("sv", row("EXTERNAL_BOOKING_CLASH", meta))).toBe("3 dagar av externa bokningar står nu i en sal som har en lektion. Se Externa bokningar.");
@@ -111,7 +111,7 @@ describe("the expedition's notice of days that clash with a lesson (Lokal)", () 
 
   it("never says the hirer, the contact or the room", () => {
     for (const text of [say("sv", row("EXTERNAL_BOOKING_CLASH", meta)), say("en", row("EXTERNAL_BOOKING_CLASH", meta))]) {
-      expect(text).not.toMatch(/Hjo|Kim|Kontakt|Idrottshallen/);
+      expect(text).not.toMatch(/Exempelby|Kim|Kontakt|Idrottshallen/);
     }
   });
 

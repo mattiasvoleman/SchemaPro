@@ -197,6 +197,14 @@ statements, thirty-eight `VALIDATE CONSTRAINT`, are safe to repeat).
 
 A migration that opens with a guard of function bodies (`md5(pg_proc.prosrc)` against the body it was written for, as `20270321090000` and `20270323090000` do) stops, and changes nothing, only when the file runs as one statement, which `migrate deploy` does. Run by hand with `psql -f` and without `-v ON_ERROR_STOP=1` or `-1`, the guard's error is printed and the `CREATE OR REPLACE` that follow still run and write over the body the guard was there to protect.
 
+### 2.2 Two migrations whose comments were edited after they ran (X1, omgång 17)
+
+`20261006100000_en_larare_har_en_tjanst` and `20261010100000_ett_amne_kan_vaga_mer_an_sina_minuter` each had one SQL comment edited after they had
+run, to take a real municipality's name out of a public repo. Only a comment changed: no statement did. `prisma migrate deploy` ("No pending migrations to apply") and
+`prisma migrate status` ("Database schema is up to date") are not affected, since neither compares a checksum of an applied migration with the file; the
+`_prisma_migrations` checksum of these two is therefore no longer the sha256 of the file, and stays so. Nothing in `scripts/` compares it for them. A check that does
+compare the file's sha256 with production's (as `prod-efter.sql` does for the migrations that name it) has to leave these two out.
+
 ## 3. Create the API's least-privilege database role
 
 The API must **never** connect as `postgres` (the owner bypasses RLS). Create
@@ -3930,7 +3938,7 @@ UUID, and as the owner:
 
 ```sql
 insert into "Huvudmen" (name, "organisationNumber", "municipalityCode")
-values ('Exempelkommun', '2120000001', '0884');
+values ('Exempelkommun', '2120000001', '9901');
 
 insert into "HuvudmanMembers" ("huvudmanId", "authId", email, "firstName", "lastName", role, "invitedAt")
 values (
@@ -6864,7 +6872,7 @@ while the file's transaction is open.
   `app.ss12000_source_secrets` in 20261212090300, `app.meal_letter` and `app.meal_letter_schools` in 20270123090000 (with
   their `COMMENT ON FUNCTION`). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets
   whatever it does not repeat. Do not edit the migration after it has run: its checksum is in production's
-  `_prisma_migrations`.
+  `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 26.3 What is not done here
 
@@ -7180,7 +7188,7 @@ they are created), `ACCESS SHARE` on the tables they read until it commits: that
   `absence_stats_month`, `_plan`, `_trim` in 20270121090000; `gallring_purge` in 20270204091000; `gallring_pseudonymise` in
   20270206091000. The whole file is `scripts/prod-checks/jobbdorrar-aterstallning.sql`, built from those bodies and proved to restore bodies,
   attributes and comments (`md5(prosrc)` of each of the 38 equals the "Before" column after it has run). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets whatever it does not repeat.
-  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations`.
+  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 29.3 What is not done here
 

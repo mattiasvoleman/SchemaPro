@@ -483,7 +483,7 @@ export function validityState(
 // Inställningar (StaffingPolicy)
 // ---------------------------------------------------------------------------
 
-/** Vimmerby's riktmärke, offered by a button and never written by default. */
+/** A municipality's riktmärke, offered by a button and never written by default. */
 export const SUGGESTED_FULL_TIME_MINUTES = 1080;
 export const CHECK_MODES: StaffingCheckMode[] = ["OFF", "WARN", "REFUSE"];
 export const LOAD_MODELS: StaffingLoadModel[] = ["MINUTES", "FACTOR"];

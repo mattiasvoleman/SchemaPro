@@ -257,8 +257,8 @@ const DAY_KEYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "satur
  * It was 1.1 px, which suits a school of hour-long lessons and cuts a
  * 40-minute one in half: 40 x 1.1 = 44 px, less 12 px of padding, leaves
  * exactly two 16 px rows — the title and the group — and the room begins at
- * pixel 32 and is clipped mid-glyph. That is not an edge case anywhere: at
- * Kunskapsskolan half the week is 40-minute lessons.
+ * pixel 32 and is clipped mid-glyph. That is not an edge case anywhere: a
+ * school can have half its week in 40-minute lessons.
  *
  * So the grid is measured against the lessons it actually draws, and a school
  * of hour-long lessons keeps the compact grid it has (60 / 60 = 1.0, below the

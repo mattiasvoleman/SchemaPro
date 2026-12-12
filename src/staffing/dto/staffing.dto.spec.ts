@@ -38,7 +38,7 @@ describe('UpsertStaffingPolicyDto mirrors the table CHECKs, bound for bound', ()
     await expect(failing(UpsertStaffingPolicyDto, {})).resolves.toEqual([]);
   });
 
-  it('accepts the Bilaga M frame and the Vimmerby riktmärke', async () => {
+  it('accepts the Bilaga M frame and the municipal riktmärke', async () => {
     await expect(
       failing(UpsertStaffingPolicyDto, {
         fullTimeTeachingMinutesPerWeek: 1080,

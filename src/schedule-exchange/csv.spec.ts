@@ -3,11 +3,11 @@ import { CSV_BOM, guardFormula, parseCsv, unguardFormula, writeCsv } from './csv
 
 describe('parseCsv', () => {
   it('reads a ;-separated file with a BOM and CRLF, the way Swedish Excel writes it', () => {
-    const parsed = parseCsv(`${CSV_BOM}Namn;Ort\r\nÅsa;Örebro\r\nBo;Lund\r\n`);
+    const parsed = parseCsv(`${CSV_BOM}Namn;Ort\r\nÅsa;Östra Provby\r\nBo;Lund\r\n`);
     expect(parsed).toEqual({
       rows: [
         ['Namn', 'Ort'],
-        ['Åsa', 'Örebro'],
+        ['Åsa', 'Östra Provby'],
         ['Bo', 'Lund'],
       ],
       delimiter: ';',
@@ -156,9 +156,9 @@ describe('writeCsv', () => {
   it('writes ; with a BOM and CRLF after every line, quoting only where needed', () => {
     const text = writeCsv([
       ['Namn', 'Ort'],
-      ['Åsa', 'Örebro'],
+      ['Åsa', 'Östra Provby'],
     ]);
-    expect(text).toBe(`${CSV_BOM}Namn;Ort\r\nÅsa;Örebro\r\n`);
+    expect(text).toBe(`${CSV_BOM}Namn;Ort\r\nÅsa;Östra Provby\r\n`);
   });
 
   it('writes with a comma when asked', () => {

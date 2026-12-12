@@ -4292,7 +4292,7 @@ model StaffingPolicy {
 
   /// Riktmärke undervisning för en heltid, in minutes per week. NULL, and NO
   /// default: the central agreement fixes no weekly teaching measure, kommuner
-  /// differ (Vimmerby 1 080, national median 1 090), and a default would be a
+  /// differ (one municipality 1 080, national median 1 090), and a default would be a
   /// number nobody at the school chose. Null = no load comparison: every
   /// teacher reads NO_TARGET and the over-allocation check is inert. The form
   /// suggests 1 080 with its source.

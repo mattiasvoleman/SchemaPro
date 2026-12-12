@@ -114,12 +114,12 @@ describe("Vem har läst om en person?", () => {
           entries: [
             {
               id: "h2", at: "2026-10-13T07:15:00.000Z", kind: "PEOPLE", channel: "WEB",
-              reader: { type: "PERSON", id: "m", name: "Pia Planerare", role: "SCHOOL_ADMIN", huvudman: { name: "Vimmerby kommun", role: "PLANERARE" } },
+              reader: { type: "PERSON", id: "m", name: "Pia Planerare", role: "SCHOOL_ADMIN", huvudman: { name: "Exempelby kommun", role: "PLANERARE" } },
               others: 0,
             },
             {
               id: "h1", at: "2026-10-12T10:00:00.000Z", kind: "PEOPLE", channel: "INTEGRATION",
-              reader: { type: "KEY", id: "hk", name: "Elevregistret", huvudman: { name: "Vimmerby kommun", role: null } },
+              reader: { type: "KEY", id: "hk", name: "Elevregistret", huvudman: { name: "Exempelby kommun", role: null } },
               others: 0,
             },
           ],
@@ -133,8 +133,8 @@ describe("Vem har läst om en person?", () => {
     const table = await screen.findByRole("table", { name: "Läsningar om Ada Ek" });
     const rows = within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell").map((cell) => cell.textContent));
     expect(rows.map((row) => row.slice(1, 3))).toEqual([
-      ["Pia Planerare (Vimmerby kommun)", "Huvudmannens planerare"],
-      ["Integration: Elevregistret (Vimmerby kommun)", "–"],
+      ["Pia Planerare (Exempelby kommun)", "Huvudmannens planerare"],
+      ["Integration: Elevregistret (Exempelby kommun)", "–"],
     ]);
   });
 
