@@ -55283,7 +55283,7 @@ BEGIN
   merged := jsonb_build_object(
       'schoolId', app.current_school_id(),
       'roomId', (SELECT id FROM "Rooms" WHERE name = 'Idrottshallen' AND "schoolId" = app.current_school_id()),
-      'organisation', 'Hjo IF', 'contactName', 'Kim Kontakt', 'contactPhone', '070-123 45 67',
+      'organisation', 'Exempelby IF', 'contactName', 'Kim Kontakt', 'contactPhone', '070-123 45 67',
       'weekdays', jsonb_build_array(2), 'intervalWeeks', 1,
       'startDate', (pg_temp.k3_tuesday(current_date + 100))::text, 'endDate', (pg_temp.k3_tuesday(current_date + 100) + 56)::text,
       'startTime', '18:00', 'endTime', '20:00') || p_over;
@@ -55387,9 +55387,9 @@ BEGIN
   PERFORM pg_temp.k3_refuses(format($q$UPDATE "ExternalBookings" SET "roomId" = (SELECT id FROM "Rooms" WHERE name = 'Klassrum 12') WHERE id = %L$q$, series), 'XB409', 'a series moved to another room');
   PERFORM pg_temp.k3_refuses(format($q$UPDATE "ExternalBookings" SET "skippedDates" = ARRAY[current_date] WHERE id = %L$q$, series), 'XB409', 'changed skipped dates');
   PERFORM pg_temp.k3_refuses(format($q$UPDATE "ExternalBookings" SET "registeredById" = %L WHERE id = %L$q$, other_user, series), 'XB409', 'a series handed to another registrar');
-  UPDATE "ExternalBookings" SET organisation = 'Hjo innebandyförening', "contactName" = 'Ny Kontakt', "contactPhone" = NULL, "contactEmail" = 'ny@example.invalid', note = 'Nyckel 4' WHERE id = series;
+  UPDATE "ExternalBookings" SET organisation = 'Exempelby innebandyförening', "contactName" = 'Ny Kontakt', "contactPhone" = NULL, "contactEmail" = 'ny@example.invalid', note = 'Nyckel 4' WHERE id = series;
   SELECT * INTO s FROM "ExternalBookings" WHERE id = series;
-  IF s.organisation <> 'Hjo innebandyförening' OR s."contactPhone" IS NOT NULL OR s."updatedAt" < s."createdAt" THEN RAISE EXCEPTION 'lokal 440: the contact was not changed as asked: %', s; END IF;
+  IF s.organisation <> 'Exempelby innebandyförening' OR s."contactPhone" IS NOT NULL OR s."updatedAt" < s."createdAt" THEN RAISE EXCEPTION 'lokal 440: the contact was not changed as asked: %', s; END IF;
   PERFORM pg_temp.k3_refuses(format($q$UPDATE "ExternalBookings" SET "contactEmail" = NULL WHERE id = %L$q$, series), '23514', 'taking the last way to reach the contact');
 
   -- Cancelled once, and not back.
@@ -55403,7 +55403,7 @@ BEGIN
   series := pg_temp.k3_series();
   DELETE FROM "ExternalBookings" WHERE id = series;
   IF NOT EXISTS (SELECT 1 FROM "ExternalBookings" WHERE id = series) THEN RAISE EXCEPTION 'lokal 440: a series that runs was removed'; END IF;
-  DELETE FROM "ExternalBookings" WHERE "organisation" = 'Hjo IF' AND "cancelledAt" IS NULL AND id <> series;
+  DELETE FROM "ExternalBookings" WHERE "organisation" = 'Exempelby IF' AND "cancelledAt" IS NULL AND id <> series;
   -- (the owner's fixtures may not have an over-and-done series, so the "over" case is the owner side's, section 444)
 
   -- A room that is let out is not deleted, and nor is a resource.

@@ -4780,7 +4780,7 @@ BEGIN
   VALUES (m, res, admin_, 'Matteprov', 10, now() + interval '400 days', now() + interval '400 days 1 hour');
   -- Cancelled, so that the matrix can delete it (an administrator removes a series that is over or cancelled).
   INSERT INTO "ExternalBookings" ("schoolId", "roomId", organisation, "contactName", "contactPhone", weekdays, "startDate", "endDate", "startTime", "endTime", "registeredById", "cancelledAt")
-  VALUES (m, room_, 'Hjo innebandy', 'Kim Kontakt', '070-0000000', ARRAY[2]::smallint[], current_date + 400, current_date + 410, '18:00', '20:00', admin_, now()) RETURNING id INTO series;
+  VALUES (m, room_, 'Exempelby innebandy', 'Kim Kontakt', '070-0000000', ARRAY[2]::smallint[], current_date + 400, current_date + 410, '18:00', '20:00', admin_, now()) RETURNING id INTO series;
   INSERT INTO "RoomBookings" ("schoolId", "roomId", "bookedById", title, "startsAt", "endsAt", "updatedAt", "externalBookingId")
   VALUES (m, room_, admin_, 'Extern bokning', (current_date + 405)::timestamp AT TIME ZONE 'Europe/Stockholm' + interval '18 hours', (current_date + 405)::timestamp AT TIME ZONE 'Europe/Stockholm' + interval '20 hours', now(), series);
 END $$;

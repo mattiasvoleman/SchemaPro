@@ -876,7 +876,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
   const cells = (weeks: number[], odd: number[]): number =>
     weeks.reduce((sum, count, period) => sum + (odd[period]! > 0 ? 1 : 0) + (count - odd[period]! > 0 ? 1 : 0), 0);
 
-  // Åk 9 at Kunskapsskolan Västerås: slöjd switches groups on 3/4 January, Musik and Bild on 10/11, and
+  // Åk 9 at a school with this shape: slöjd switches groups on 3/4 January, Musik and Bild on 10/11, and
   // Hemkunskap ends on 21 December and starts again on 11 January (found 2026-11-19).
   const slojdAutumn = [{ startDate: '2026-08-18', endDate: '2027-01-03' }];
   const slojdSpring = [{ startDate: '2027-01-04', endDate: '2027-06-07' }];
