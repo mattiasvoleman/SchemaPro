@@ -1732,6 +1732,15 @@ describe('Scheduling surface (e2e)', () => {
       await (body === undefined ? call : call.send(body as object)).expect(404);
     });
 
+    // What a restore would break (R1): a read of the version, asked before the reader confirms. The administrator's request gets through the pipe to the handler (the version is
+    // not there, and that is what it answers); a teacher's is the guard's.
+    it('answers the check of a restore for a version that is not there with 404, and denies it to a teacher', async () => {
+      harness.tx['scheduleVersion']!['findUnique']!.mockResolvedValue(null);
+      await request(http()).get(`/api/v1/schedule-versions/${VERSION_ID}/restore-check`).set('x-test-user', admin()).expect(404);
+      await request(http()).get(`/api/v1/schedule-versions/${VERSION_ID}/restore-check`).set('x-test-user', asUser({ role: 'TEACHER' as never })).expect(403);
+      await request(http()).get('/api/v1/schedule-versions/not-a-uuid/restore-check').set('x-test-user', admin()).expect(400);
+    });
+
     it('denies a teacher restoring a snapshot over the live timetable', async () => {
       await request(http())
         .post(`/api/v1/schedule-versions/${VERSION_ID}/restore`)

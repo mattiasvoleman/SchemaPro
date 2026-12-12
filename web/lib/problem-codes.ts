@@ -112,6 +112,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   RESTORE_SLOT_TAKEN: [],
   RESTORE_VERSION_GONE: [],
   RESTORE_VERSION_OUTDATED: [],
+  RESTORE_CHECK_TOO_MANY: ["lessons", "max"],
   ROOM_CLASH: [],
   ROOM_IS_LET_OUT: [],
   ROOM_LENT_TO_OTHER_SCHOOL: [],

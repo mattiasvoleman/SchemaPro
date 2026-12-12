@@ -130,7 +130,7 @@ export async function publiceringVersionChecks(owner: Client, api: PrismaService
     });
 
     await check('(pv-d) a restore tells the staff room once it has committed, everyone in the direct mode and the administrators in the draft mode, and a restore that fails tells nobody', async () => {
-      const controller = new ScheduleVersionsController(versions, new ScheduleVersionNamesService(api), new ScheduleVersionAnnouncer(api, realtime as never));
+      const controller = new ScheduleVersionsController(versions, new ScheduleVersionNamesService(api), new ScheduleVersionAnnouncer(api, realtime as never), {} as never);
       const [version] = await versionsOf();
       told.length = 0;
       const restored = await controller.restore(version!.id, a.caller);
