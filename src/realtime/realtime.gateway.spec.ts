@@ -8,7 +8,7 @@ import {
   type TxMock,
 } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
-import { RealtimeGateway } from './realtime.gateway';
+import { RECHECK_MS, RealtimeGateway } from './realtime.gateway';
 import {
   COVER_BOARD_UPDATED_EVENT,
   LESSON_UPDATED_EVENT,
@@ -699,6 +699,224 @@ describe('RealtimeGateway', () => {
 
       expect(server.to).not.toHaveBeenCalled();
       expect(emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recheckSockets: the role is read again, not once (g672-F5)', () => {
+    type Recheckable = FakeSocket & { leave: jest.Mock };
+    /** A socket that has connected as the row says, held by the server as a live one. */
+    const live = async (row: Record<string, unknown> = activeProfileRow(), auth: Record<string, unknown> = {}): Promise<Recheckable> => {
+      jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
+      arrangeProfile(row);
+      const client = Object.assign(makeSocket({ token: TOKEN, ...auth }), { leave: jest.fn().mockResolvedValue(undefined) });
+      await connect(client);
+      const held = ((server as unknown as { sockets?: { sockets: Map<string, unknown> } }).sockets ??= { sockets: new Map() }).sockets;
+      held.set(`socket-${held.size}`, client);
+      client.join.mockClear();
+      return client;
+    };
+    const profileOfSocket = (client: Recheckable) => client.data['profile'] as Profile & { reader?: true };
+    const NOBODY = () => tx.$queryRaw.mockResolvedValue([]);
+    const MEMBER = '66666666-6666-4666-8666-666666666666';
+    const readerRow = [{ member_id: MEMBER, huvudman_id: 'h', huvudman_name: 'Exempelby kommun', member_role: 'PLANERARE', first_name: 'Pia', last_name: 'Planerare', school_id: SCHOOL_ID }];
+
+    it('changes nothing for a login whose answer is the same, and asks the database again with the connection\'s own choice', async () => {
+      const client = await live(activeProfileRow(), { school: SCHOOL_ID });
+      prisma.withVerifiedSubject.mockClear();
+
+      await gateway.recheckSockets();
+
+      expect(prisma.withVerifiedSubject).toHaveBeenCalledTimes(1);
+      expect(prisma.withVerifiedSubject).toHaveBeenCalledWith(AUTH_ID, expect.any(Function), { school: SCHOOL_ID });
+      expect(client.leave).not.toHaveBeenCalled();
+      expect(client.join).not.toHaveBeenCalled();
+      expect(client.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('takes a demoted administrator out of the admins\' room, keeps the staff room, and refreshes the roster the others see', async () => {
+      const client = await live(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+      profileOfSocket(client).editingLessonId = 'lesson-1';
+      arrangeProfile(activeProfileRow({ role: 'TEACHER' }));
+
+      await gateway.recheckSockets();
+
+      expect(client.leave).toHaveBeenCalledTimes(1);
+      expect(client.leave).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(client.join).not.toHaveBeenCalled();
+      expect(client.disconnect).not.toHaveBeenCalled();
+      expect(profileOfSocket(client)).toMatchObject({ role: 'TEACHER', editingLessonId: null });
+      // The roster of the admins that remain is sent again, without this socket (it is no longer in the room it is read from).
+      fetchSockets.mockResolvedValue([]);
+      await flushPresence();
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, { peers: [] });
+    });
+
+    it('puts a teacher who became an administrator in the admins\' room', async () => {
+      const client = await live(activeProfileRow({ role: 'TEACHER' }));
+      arrangeProfile(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+
+      await gateway.recheckSockets();
+
+      expect(client.join).toHaveBeenCalledWith([`admin:${SCHOOL_ID}`]);
+      expect(client.leave).not.toHaveBeenCalled();
+      expect(profileOfSocket(client).role).toBe('SCHOOL_ADMIN');
+    });
+
+    it('moves a socket whose answer is another school\'s row to that school\'s rooms and no longer the old ones', async () => {
+      const OTHER = '44444444-4444-4444-8444-444444444444';
+      const OTHER_ROW = '55555555-5555-4555-8555-555555555555';
+      const client = await live(activeProfileRow({ role: 'TEACHER' }));
+      arrangeProfile(activeProfileRow({ id: OTHER_ROW, schoolId: OTHER, role: 'TEACHER' }));
+
+      await gateway.recheckSockets();
+
+      expect(client.leave.mock.calls.map(([room]) => room).sort()).toEqual([`staff:${SCHOOL_ID}`, `user:${USER_ID}`]);
+      expect(client.join).toHaveBeenCalledWith([`user:${OTHER_ROW}`, `staff:${OTHER}`]);
+      expect(profileOfSocket(client)).toMatchObject({ userId: OTHER_ROW, schoolId: OTHER });
+    });
+
+    it('disconnects a login that was deactivated, whose row is gone, or whose reader membership ended', async () => {
+      for (const arrange of [
+        () => { arrangeProfile(activeProfileRow({ isActive: false })); NOBODY(); },
+        () => { tx.user.findFirst.mockResolvedValue(null); NOBODY(); },
+      ]) {
+        const client = await live();
+        arrange();
+
+        await gateway.recheckSockets();
+
+        expect(client.disconnect).toHaveBeenCalledWith(true);
+        expect(client.leave).not.toHaveBeenCalled();
+        (server as unknown as { sockets: { sockets: Map<string, unknown> } }).sockets.sockets.clear();
+      }
+      // A huvudman's reader, who had a row at no school: their membership ended.
+      tx.user.findFirst.mockResolvedValue(null);
+      tx.$queryRaw.mockResolvedValue(readerRow);
+      jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
+      const reader = Object.assign(makeSocket({ token: TOKEN, school: SCHOOL_ID }), { leave: jest.fn() });
+      await connect(reader);
+      (server as unknown as { sockets: { sockets: Map<string, unknown> } }).sockets.sockets.set('reader', reader);
+      expect(reader.disconnect).not.toHaveBeenCalled();
+      NOBODY();
+
+      await gateway.recheckSockets();
+
+      expect(reader.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('keeps a huvudman\'s reader where it is while the membership holds', async () => {
+      tx.user.findFirst.mockResolvedValue(null);
+      tx.$queryRaw.mockResolvedValue(readerRow);
+      jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
+      const reader = Object.assign(makeSocket({ token: TOKEN, school: SCHOOL_ID }), { leave: jest.fn() });
+      await connect(reader);
+      reader.join.mockClear();
+      const held = ((server as unknown as { sockets?: { sockets: Map<string, unknown> } }).sockets ??= { sockets: new Map() }).sockets;
+      held.set('reader', reader);
+
+      await gateway.recheckSockets();
+
+      expect(reader.disconnect).not.toHaveBeenCalled();
+      expect(reader.leave).not.toHaveBeenCalled();
+      expect(reader.join).not.toHaveBeenCalled();
+      expect((reader.data['profile'] as { reader?: true }).reader).toBe(true);
+    });
+
+    it('turns a reader into the person the login has become: the reader mark goes and the person\'s own room comes, so the person can hold a lesson in the roster (found open in the review of #718)', async () => {
+      tx.user.findFirst.mockResolvedValue(null);
+      tx.$queryRaw.mockResolvedValue(readerRow);
+      jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
+      const client = Object.assign(makeSocket({ token: TOKEN, school: SCHOOL_ID }), { leave: jest.fn().mockResolvedValue(undefined) });
+      await connect(client);
+      client.join.mockClear();
+      const held = ((server as unknown as { sockets?: { sockets: Map<string, unknown> } }).sockets ??= { sockets: new Map() }).sockets;
+      held.set('reader', client);
+      // The huvudman's member is given a row at the school, as an administrator.
+      arrangeProfile(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+
+      await gateway.recheckSockets();
+
+      expect(client.join).toHaveBeenCalledWith([`user:${USER_ID}`]);
+      expect(client.leave).not.toHaveBeenCalled();
+      expect(profileOfSocket(client).reader).toBeUndefined();
+      // Now an editor: the heartbeat of their board is kept, which a reader's is not.
+      await gateway.onPresence(client as unknown as Socket, { editingLessonId: 'lesson-9' });
+      expect(profileOfSocket(client).editingLessonId).toBe('lesson-9');
+    });
+
+    it('says the new roster when a teacher becomes an administrator, and keeps the name the person has now', async () => {
+      const client = await live(activeProfileRow({ role: 'TEACHER' }));
+      arrangeProfile(activeProfileRow({ role: 'SCHOOL_ADMIN', firstName: 'Berit', lastName: 'Cederström' }));
+
+      await gateway.recheckSockets();
+      fetchSockets.mockResolvedValue([remoteSocket(profileOfSocket(client))]);
+      await flushPresence();
+
+      expect(profileOfSocket(client).label).toBe('Berit C.');
+      expect(server.to).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+      expect(emit).toHaveBeenCalledWith(TIMETABLE_PRESENCE_EVENT, { peers: [{ userId: USER_ID, label: 'Berit C.', editingLessonId: null }] });
+    });
+
+    it('treats an error from the database as no answer: nothing is revoked and nothing moves, and the next pass asks again', async () => {
+      const client = await live(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+      prisma.withVerifiedSubject.mockRejectedValueOnce(new Error('connection terminated'));
+
+      await gateway.recheckSockets();
+
+      expect(client.disconnect).not.toHaveBeenCalled();
+      expect(client.leave).not.toHaveBeenCalled();
+      arrangeProfile(activeProfileRow({ role: 'TEACHER' }));
+      await gateway.recheckSockets();
+      expect(client.leave).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+    });
+
+    it('leaves a socket that has not finished connecting to handleConnection', async () => {
+      const connecting = Object.assign(makeSocket({ token: TOKEN }), { leave: jest.fn() });
+      ((server as unknown as { sockets?: { sockets: Map<string, unknown> } }).sockets ??= { sockets: new Map() }).sockets.set('connecting', connecting);
+      prisma.withVerifiedSubject.mockClear();
+
+      await gateway.recheckSockets();
+
+      expect(prisma.withVerifiedSubject).not.toHaveBeenCalled();
+      expect(connecting.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('does not start a pass while one is running', async () => {
+      await live();
+      let release!: () => void;
+      prisma.withVerifiedSubject.mockClear();
+      prisma.withVerifiedSubject.mockImplementation(() => new Promise((resolve) => { release = () => resolve(activeProfileRow()); }));
+
+      const first = gateway.recheckSockets();
+      await gateway.recheckSockets();
+      expect(prisma.withVerifiedSubject).toHaveBeenCalledTimes(1);
+      release();
+      await first;
+      // It is free again afterwards.
+      prisma.withVerifiedSubject.mockImplementation(() => Promise.resolve(activeProfileRow()));
+      await gateway.recheckSockets();
+      expect(prisma.withVerifiedSubject).toHaveBeenCalledTimes(2);
+    });
+
+    it('runs every RECHECK_MS once the module is up, and stops when it is taken down', async () => {
+      const client = await live(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+      arrangeProfile(activeProfileRow({ role: 'TEACHER' }));
+      gateway.onModuleInit();
+
+      await jest.advanceTimersByTimeAsync(RECHECK_MS - 1);
+      expect(client.leave).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(client.leave).toHaveBeenCalledWith(`admin:${SCHOOL_ID}`);
+
+      gateway.onModuleDestroy();
+      arrangeProfile(activeProfileRow({ role: 'SCHOOL_ADMIN' }));
+      await jest.advanceTimersByTimeAsync(RECHECK_MS * 3);
+      expect(client.join).not.toHaveBeenCalled();
+    });
+
+    it('is one minute: the window in which a revoked role still hears the school', () => {
+      expect(RECHECK_MS).toBe(60_000);
     });
   });
 });

@@ -669,6 +669,9 @@ export class Ss12000Service {
    * app.leave_requests_tell_new_mentors, which answers the service principal
    * for its own school (20261101090000), and hands the e-mail and the push
    * to the delivery once its transaction has committed.
+   *
+   * The fields of a person read here are the five of ROSTER_FIELDS (src/import/import-body-door.pipe.ts), which the door judges for a personnummer and a NUL
+   * and judges nothing else: read a sixth and it goes in that list, and the spec of the door fails until it does (g718b N-2).
    */
   async importPersons(
     schoolId: string,

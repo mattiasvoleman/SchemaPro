@@ -13,6 +13,12 @@
  * is refused too when another school or a huvudman is tied to it, because a delete cascades through those rows and would reach
  * the other end (a room lent to a real school, a teacher shared with one, a school a kommun owns).
  *
+ * PEOPLE ARE NOT ONLY ROWS OF `Users` (g426-L-2). A real person can be in the school with no row there: the contact of an external booking (a name, a
+ * telephone number and an address), the kitchen's address, and the third party a leave request names as a contact. The seed writes none of them, so
+ * anything of the kind that stands there was typed by somebody after it, and a telephone number is no name reserved for anything: it cannot be judged,
+ * and is counted. An address is judged as the people's are, by the names reserved for examples (`isReservedAddress`). Such rows are refused with a
+ * count, and the way back is to remove them in the product, as for a tester's own people.
+ *
  * An empty school is refused: a school with nobody in it proves nothing, and the seed always makes people.
  *
  * THE DATABASE IS JUDGED TOO, when the demo school is not there to reset. `db:seed` and `db:seed --reset` run against whatever DIRECT_URL
@@ -46,6 +52,8 @@ export interface SchoolFacts {
   huvudmanTies: number;
   /** Rows that tie it to another school: a travel time, a room on loan, a teacher shared with it. */
   otherSchoolTies: number;
+  /** Contacts held outside `Users` that may be a real person's: see `isRealContact` (g426-L-2). */
+  contactsOutsideUsers: number;
 }
 
 export type Refusal =
@@ -53,6 +61,7 @@ export type Refusal =
   | { code: 'NOT_THE_DEMO_SCHOOL' }
   | { code: 'NO_PEOPLE' }
   | { code: 'PEOPLE_OUTSIDE_THE_DEMO'; count: number }
+  | { code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST'; count: number }
   | { code: 'TIED_TO_A_HUVUDMAN'; count: number }
   | { code: 'TIED_TO_ANOTHER_SCHOOL'; count: number };
 
@@ -67,6 +76,26 @@ export function isDemoAddress(email: string | null, domain: string = DEMO.domain
   const at = email.indexOf('@');
   if (at < 1) return false;
   return email.slice(at + 1).toLowerCase() === domain.toLowerCase();
+}
+
+/**
+ * Whether an address is one at a name reserved for examples (`isReservedDomain`): exactly one `@`, something before it, and a reserved domain after it.
+ * Nothing (null) is not an address of any kind, and so not one at a reserved name.
+ */
+export function isReservedAddress(email: string | null): boolean {
+  if (email === null) return false;
+  const at = email.indexOf('@');
+  if (at < 1 || email.indexOf('@', at + 1) !== -1) return false;
+  return isReservedDomain(email.slice(at + 1));
+}
+
+/**
+ * Whether a contact held outside `Users` may be a real person's: an address that is not at a name reserved for examples, or a telephone number
+ * (which no reservation covers) or a name given with nothing to judge it by (`named`, for a table where the name is the only thing a row can carry).
+ */
+export function isRealContact(contact: { email?: string | null; phone?: string | null; named?: boolean }): boolean {
+  if (contact.email != null && !isReservedAddress(contact.email)) return true;
+  return contact.phone != null || contact.named === true;
 }
 
 const RESERVED_TOP_DOMAINS: readonly string[] = ['test', 'example', 'invalid', 'localhost'];
@@ -104,6 +133,7 @@ export function judgeDemoSchool(facts: SchoolFacts, spec: DemoSpec = DEMO): Refu
   if (facts.emails.length === 0) return { code: 'NO_PEOPLE' };
   const outside = facts.emails.filter((email) => !isDemoAddress(email, spec.domain)).length;
   if (outside > 0) return { code: 'PEOPLE_OUTSIDE_THE_DEMO', count: outside };
+  if (facts.contactsOutsideUsers > 0) return { code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: facts.contactsOutsideUsers };
   if (facts.huvudmanTies > 0) return { code: 'TIED_TO_A_HUVUDMAN', count: facts.huvudmanTies };
   if (facts.otherSchoolTies > 0) return { code: 'TIED_TO_ANOTHER_SCHOOL', count: facts.otherSchoolTies };
   return null;
@@ -120,6 +150,8 @@ export function refusalText(refusal: Refusal, spec: DemoSpec = DEMO): string {
       return 'Skolan har inga personer, och en skola utan personer är inget bevis för att det är demoskolan. Ingenting är raderat.';
     case 'PEOPLE_OUTSIDE_THE_DEMO':
       return `${refusal.count} ${refusal.count === 1 ? 'person' : 'personer'} i skolan har en adress som inte slutar på @${spec.domain}. Då är det ingen demoskola, och ingenting är raderat.`;
+    case 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST':
+      return `${refusal.count} ${refusal.count === 1 ? 'kontaktuppgift' : 'kontaktuppgifter'} utanför personlistan (en extern bokning, köksadressen eller en kontaktperson i en ledighetsansökan) är ett telefonnummer, ett namn eller en adress som inte är på ett namn som är reserverat för exempel. Då kan det vara en riktig persons. Ingenting är raderat. En extern bokning tas bort i produkten och köksadressen sätts om, men en kontaktperson i en ledighetsansökan går inte att ändra eller ta bort när ansökan är lagd: den ansökan måste gallras, eller raden tas bort av den som driftar, innan du kör igen.`;
     case 'TIED_TO_A_HUVUDMAN':
       return `Skolan har ${refusal.count} ${refusal.count === 1 ? 'koppling' : 'kopplingar'} till en huvudman. Då är det ingen demoskola, och ingenting är raderat.`;
     case 'TIED_TO_ANOTHER_SCHOOL':

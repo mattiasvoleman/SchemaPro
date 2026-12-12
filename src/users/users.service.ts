@@ -90,6 +90,17 @@ export const A_READER_DOES_NOT_TEACH = 'A_READER_DOES_NOT_TEACH';
 export const A_TEACHER_TEACHES_ALREADY = 'A_TEACHER_TEACHES_ALREADY';
 /** The problem `code` of a day of age (PupilAdultDates) set on somebody who is no pupil. */
 export const ADULT_DATE_NEEDS_A_PUPIL = 'ADULT_DATE_NEEDS_A_PUPIL';
+/** The problem `code` of a day of age that no pupil's can be: too far back or too far ahead (`params`: `earliest` and `latest`, YYYY-MM-DD). */
+export const ADULT_DATE_OUT_OF_RANGE = 'ADULT_DATE_OUT_OF_RANGE';
+/**
+ * The most years back, and ahead, a day of age an administrator sets can lie (g693-L-3). The day takes a pupil's guardians' access to their leave away from that day,
+ * and the field is easy to fill with the pupil's date of BIRTH, which is 6 to 20 years back for a pupil of F to 9, or with a year typed wrong. The API took any date
+ * that exists (0001-01-01 and 2999-12-31 too). A pupil who came of age up to five years ago is a pupil of 23 at most, and one who comes of age within fifteen is
+ * a child of three at least: both are wider than any pupil of F to 9, and neither is a birth date or a typo.
+ * Judged on a day that is CHANGED, in the school's own calendar: a day the sync stored, or one set before this limit, is never refused for standing still.
+ */
+export const ADULT_DATE_YEARS_BACK = 5;
+export const ADULT_DATE_YEARS_AHEAD = 15;
 
 /**
  * Whether a person with this role and profile may carry Users.teaches, the
@@ -417,6 +428,7 @@ export class UsersService {
     try {
       created = await this.prisma.withRls(user, async (tx) => {
         if (dto.role === 'STUDENT' && dto.studentGroupId) await assertHomeIsAClass(tx, dto.studentGroupId);
+        if (email !== null) await assertAddressIsFree(tx, schoolId, email);
         return tx.user.create({
           data: {
             ...(options?.id ? { id: options.id } : {}),
@@ -502,10 +514,28 @@ export class UsersService {
         }
         if (person.role === 'STUDENT' && person.studentGroupId && notClasses.has(person.studentGroupId)) refused.set(index, homeIsNotAClass());
       }
+      // An address another person of the school has, in either case, is held (g481-L-4, as `create` asks it): the key of Users compares bytes, so `ANNA@skola.se` is no conflict to the
+      // INSERT below, and a person of another role (or of the same file) with `anna@skola.se` would be given a second row for one address. One statement for the whole call, asked of the
+      // people the loop above did not refuse. Of two people of the call that differ only in case the first is written and the second is KNOWN, as the second `create` of the old loop was.
+      // (Two calls at the same moment can still pass it together: the database has no key that ignores case.)
+      const asked = [...new Set(people.filter((person, index) => !refused.has(index) && person.email !== null).map((person) => (person.email as string).toLowerCase()))];
+      const held = new Set(
+        asked.length === 0
+          ? []
+          : ((await tx.user.findMany({ where: { schoolId, email: { in: asked, mode: 'insensitive' } }, select: { email: true } })) ?? []).map((row) => (row.email ?? '').toLowerCase()),
+      );
+      const taken = new Set<number>();
+      const seen = new Set<string>();
+      for (const [index, person] of people.entries()) {
+        if (refused.has(index) || person.email === null) continue;
+        const address = person.email.toLowerCase();
+        if (held.has(address) || seen.has(address)) taken.add(index);
+        else seen.add(address);
+      }
       // In the order of the address, whatever the order of the file: two imports that write overlapping people at once take their addresses in one order and so wait for each
       // other in one direction, never in a circle (the unique index holds an address from the row that wrote it until it commits). The answers are given by id, in the order asked.
       const writing = people
-        .filter((_, index) => !refused.has(index))
+        .filter((_, index) => !refused.has(index) && !taken.has(index))
         .sort((a, b) => (a.email === b.email ? (a.id < b.id ? -1 : 1) : a.email === null ? 1 : b.email === null ? -1 : a.email < b.email ? -1 : 1));
       const wrote = new Set<string>();
       for (let at = 0; at < writing.length; at += UNINVITED_BATCH) {
@@ -809,6 +839,7 @@ export class UsersService {
         // a pupil with none does not become a teacher, said here with the way out and not as the database's check.
         const addressChanges = dto.email !== undefined && dto.email.toLowerCase() !== (current.email ?? '').toLowerCase();
         if (addressChanges && current.invitedAt !== null) throw addressOfAnInvitedPerson();
+        if (addressChanges && dto.email) await assertAddressIsFree(tx, current.schoolId, dto.email, id);
         const address = dto.email ?? current.email;
         if (address === null && !mayHaveNoAddress(role)) throw addressRequired(role);
         // Roller i skolan: an administrator's row, and anybody's role,
@@ -845,6 +876,7 @@ export class UsersService {
         const adultFromChanged = dto.adultFrom !== undefined && dto.adultFrom !== storedAdultFrom;
         // Asked here too: row security refuses a write, but a removal by somebody who may not would only touch no row.
         if (adultFromChanged) assertAdministratorMay(user, { kind: 'area', areas: ['PERSONAL'] });
+        if (adultFromChanged && dto.adultFrom) await assertAdultDateIsPlausible(tx, current.schoolId, dto.adultFrom);
         const stillDecides =
           role === 'SCHOOL_ADMIN' && profileDecides(profile.adminProfile) && (dto.isActive ?? current.isActive);
         if (current.role === 'SCHOOL_ADMIN' && profileDecides(current.adminProfile) && current.isActive && !stillDecides) {
@@ -1551,6 +1583,41 @@ function recordedATimplanDecision(
     `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
       'Inaktivera kontot i stället; beslutet behåller sitt namn.',
   );
+}
+
+/**
+ * An address no other person of the school has, in either case (g481-L-4). The key of `Users` is (schoolId, email) and compares bytes, so `Anna@skola.se` and
+ * `anna@skola.se` are two rows to it, and a PATCH or a create could give two people one address: the import looks an address up without case (`mode:
+ * 'insensitive'`) and then finds two. A mail address is read without case, so the second is refused as the first duplicate is, with the same 409.
+ * Asked in the transaction that writes; two writes at the same moment can still pass it together (the database has no key that ignores case), which is
+ * the slimmer window it was before.
+ */
+async function assertAddressIsFree(tx: PrismaClient, schoolId: string, email: string, exceptId?: string): Promise<void> {
+  const taken = await tx.user.findFirst({
+    where: { schoolId, email: { equals: email, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    select: { id: true },
+  });
+  if (taken) throw new ConflictException('A record with these values already exists.');
+}
+
+/** A day of age within ADULT_DATE_YEARS_BACK and ADULT_DATE_YEARS_AHEAD of today at the school, or a 400 that names the two ends. */
+async function assertAdultDateIsPlausible(tx: PrismaClient, schoolId: string, adultFrom: string): Promise<void> {
+  const school = await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } });
+  const today = todayInZone(school?.timezone ?? 'Europe/Stockholm');
+  const around = (years: number): string => {
+    const day = new Date(today);
+    day.setUTCFullYear(day.getUTCFullYear() + years);
+    return day.toISOString().slice(0, 10);
+  };
+  const earliest = around(-ADULT_DATE_YEARS_BACK);
+  const latest = around(ADULT_DATE_YEARS_AHEAD);
+  if (adultFrom < earliest || adultFrom > latest) {
+    throw new BadRequestException({
+      message: `Myndig från ska ligga mellan ${earliest} och ${latest}: dagen eleven fyller 18, inte födelsedagen. En dag som redan har passerat gör eleven myndig direkt.`,
+      code: ADULT_DATE_OUT_OF_RANGE,
+      params: { earliest, latest },
+    });
+  }
 }
 
 /**
