@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient, type ScheduleCandidateRunStatus } from '@pri
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { DEFAULT_CANDIDATES_CONFIG, type CandidatesConfig } from '../config/configuration';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, isPoolBusy, retryOnceIfBusyOrConflict, retryOnceIfBusyOrConflictOrConnectionLost } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, isConnectionLost, isPoolBusy, retryOnceIfBusyOrConflict, retryOnceIfBusyOrConflictOrConnectionLost } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -691,7 +691,8 @@ function failureOf(error: unknown): RunFailure {
   // code the page has a sentence for, and not the driver's own English (g424-L-4): the run took minutes in the engine and its result was lost.
   // So does one whose write the database aborted for another writer, twice (a deadlock, 40P01, or 40001: a write is made once more, store and
   // finish): Prisma's text for it names the source file and the statement, and the page shows a run's text when the run has no code (g622).
-  if (isPoolBusy(error) || isWriteConflict(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null };
+  // So does a run whose end or heartbeat lost its connection to the database twice (isConnectionLost): the driver's own text has no code and no sentence of the page's (g623 F6).
+  if (isPoolBusy(error) || isWriteConflict(error) || isConnectionLost(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null };
   return { message: error instanceof Error ? error.message : 'The candidate run failed.', code: null, params: null };
 }
 

@@ -947,7 +947,8 @@ describe('ScheduleCandidatesService', () => {
         tx.scheduleCandidateRun.update.mockRejectedValueOnce(lost()).mockRejectedValueOnce(lost());
         await startAndRun(dto({ count: 2 }));
         expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
-        expect(run).toMatchObject({ status: 'FAILED' });
+        // Two lost connections end the run in the page's sentence for a database that could not be written to, and not in the driver's English with no code (g623 F6).
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_DETAIL });
 
         tx.scheduleCandidate.create.mockClear();
         run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
