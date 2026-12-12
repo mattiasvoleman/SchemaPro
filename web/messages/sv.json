@@ -9497,6 +9497,7 @@
       "ENGINE_UNAVAILABLE": "Tjänsten nådde inte schemamotorn, eller fick ett fel av den, så inget schema sparades. Vänta en stund och kör Generera igen.",
       "GENERATE_REFUSED": "Körningen nekades innan motorn fick något att räkna på, så inget schema sparades. Kontrollera skolans uppgifter och kör Generera igen.",
       "GENERATE_SERVICE_ERROR": "Tjänsten fick ett fel under körningen, så inget schema sparades. Kör Generera igen, och hör av dig om det upprepas.",
+      "DATABASE_BUSY": "Servern var upptagen under körningen, så inget schema sparades. Kör Generera igen om en stund.",
       "DATABASE_CONNECTION_LOST": "Anslutningen till databasen bröts under körningen. Titta i grundschemat om det hann skrivas innan du kör Generera igen.",
       "GENERATE_WRITE_CONFLICT": "Databasen avbröt skrivningen därför att en annan skrivning pågick samtidigt, så ingenting skrevs. Kör Generera igen.",
       "GENERATE_LOCK_TIMEOUT": "Skrivningen väntade på en rad som någon annan höll och gav upp, så ingenting skrevs. Kör Generera igen.",

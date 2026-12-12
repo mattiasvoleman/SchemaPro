@@ -9497,6 +9497,7 @@
       "ENGINE_UNAVAILABLE": "The service did not reach the schedule engine, or the engine answered with an error, so no schedule was saved. Wait a moment and run Generate again.",
       "GENERATE_REFUSED": "The run was refused before the engine had anything to work on, so no schedule was saved. Check the school's data and run Generate again.",
       "GENERATE_SERVICE_ERROR": "The service met an error during the run, so no schedule was saved. Run Generate again, and get in touch if it repeats.",
+      "DATABASE_BUSY": "The server was busy during the run, so no timetable was saved. Run Generera again in a moment.",
       "DATABASE_CONNECTION_LOST": "The connection to the database was lost during the run. Look at the grundschema to see whether it was written before you run Generate again.",
       "GENERATE_WRITE_CONFLICT": "The database ended the write because another write was going on at the same time, so nothing was written. Run Generate again.",
       "GENERATE_LOCK_TIMEOUT": "The write waited for a row somebody else held and gave up, so nothing was written. Run Generate again.",
