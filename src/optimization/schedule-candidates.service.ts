@@ -1355,7 +1355,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
   ): Promise<'stored' | 'finished' | 'stopped'> {
     const applicable = APPLICABLE.has(status);
     const summary = sentenceCodeOf(solution.conflicts?.summaryCode, solution.conflicts?.summaryParams);
-    return retryOnceIfBusyOrConflict(() => this.prisma.withRls(user, async (tx) => {
+    const stored = await retryOnceIfBusyOrConflict(() => this.prisma.withRls(user, async (tx) => {
       const current = await this.lockedStatus(tx, plan.runId);
       if (current !== 'RUNNING') {
         await markCancelled(tx, plan.runId);
@@ -1402,9 +1402,11 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           finishedAt: new Date(),
         },
       });
-      this.logger.log(`Candidate run stopped at its first candidate [runId=${plan.runId}, status=${status}]`);
       return 'finished';
     }), (error) => this.logger.warn(`A candidate's write was not started or was aborted: trying once more [runId=${plan.runId}, ordinal=${candidate.ordinal}, ${errorName(error)}]`));
+    // Said when the transaction has committed, and not in it: a commit that is refused (a lost connection, a deadlock) must not have been logged as a run that stopped (g622 Obs 1).
+    if (stored === 'finished') this.logger.log(`Candidate run stopped at its first candidate [runId=${plan.runId}, status=${status}]`);
+    return stored;
   }
 
   /**
@@ -1426,11 +1428,11 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
     draft: { unplaced: RunUnplaced | null; draftNotes: AiEngineConflictDetail[] },
     succeeded: boolean,
   ): Promise<void> {
-    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
+    const superseded = await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
       const current = await this.lockedStatus(tx, plan.runId);
       if (current !== 'RUNNING') {
         await markCancelled(tx, plan.runId);
-        return;
+        return undefined;
       }
       if (!succeeded) {
         await tx.scheduleCandidateRun.update({
@@ -1444,7 +1446,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
             finishedAt: new Date(),
           },
         });
-        return;
+        return undefined;
       }
       await tx.scheduleCandidateRun.update({
         where: { id: plan.runId },
@@ -1456,9 +1458,10 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           finishedAt: new Date(),
         },
       });
-      const count = await removeFinished(tx, { academicYearId: plan.academicYearId, id: { not: plan.runId } });
-      this.logger.log(`Candidate run succeeded [runId=${plan.runId}, superseded=${count}]`);
+      return removeFinished(tx, { academicYearId: plan.academicYearId, id: { not: plan.runId } });
     }), (error) => this.logger.warn(`A candidate run's end was not started or was aborted: trying once more [runId=${plan.runId}, ${errorName(error)}]`));
+    // Said when the transaction has committed, and not in it: a commit that is refused must not have been logged as a run that succeeded (g622 Obs 1).
+    if (superseded !== undefined) this.logger.log(`Candidate run succeeded [runId=${plan.runId}, superseded=${superseded}]`);
   }
 
   /**

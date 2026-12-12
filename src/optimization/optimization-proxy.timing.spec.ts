@@ -839,7 +839,7 @@ describe('OptimizationProxyService: a call the road to the engine closed is said
     });
     // It may still be solving: a schemaförslag run keeps its deadline on this, and the page says to wait.
     expect(engineMayStillBeSolving(thrown)).toBe(true);
-    expect(errors.some((line) => line.includes('closed a call after 285 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
+    expect(errors.some((line) => line.includes('ended after 285 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
   });
 
   it.each([

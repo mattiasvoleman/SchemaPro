@@ -443,11 +443,14 @@ export function jobView(
     job.answerStoredAt != null &&
     now.getTime() - job.answerStoredAt.getTime() <= KEPT_ANSWER_LIFETIME_MS &&
     (job.status === 'FAILED' || abandoned !== null);
+  // A run stored as ENGINE_ANSWER_KEPT whose answer is not there to write any more (the sweep took it after 24 hours, or the process died after the commit that marked it): the sentence that says the answer
+  // is kept for 24 hours is not true of it, and it is read as the run that was given up (g635 F7).
+  const answerGone = stored.code === ENGINE_ANSWER_KEPT && !answerKept;
   const failure = say(
     abandoned && answerKept
       ? sentenceOf(ENGINE_ANSWER_KEPT, null, ANSWER_KEPT_MESSAGE, [])
-      : abandoned || stored.code === ENGINE_RUN_ABANDONED
-        ? sentenceOf(ENGINE_RUN_ABANDONED, lastSeenParams(job), abandoned ? ABANDONED_MESSAGE : stored.message, [])
+      : abandoned || answerGone || stored.code === ENGINE_RUN_ABANDONED
+        ? sentenceOf(ENGINE_RUN_ABANDONED, lastSeenParams(job), abandoned || answerGone ? ABANDONED_MESSAGE : stored.message, [])
         : stored,
   );
 

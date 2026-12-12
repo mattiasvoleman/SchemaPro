@@ -751,7 +751,7 @@ describe('the candidate basis', () => {
     expect(changedParts(partsOf(counted(40)), partsOf(counted(41), 1))).toEqual(['rosters']);
   });
 
-  it('reads a lock’s exemption from the class’s meal, as a change of rosters (Undantag med flit)', () => {
+  it('reads a lock’s exemption from the class’s meal, as a change of the rules and not of the classes and groups (Undantag med flit, g469 L-1)', () => {
     const locked = (exemptFromLunch?: true) => {
       const real = school();
       real.payload.fixedLessons = [
@@ -770,8 +770,8 @@ describe('the candidate basis', () => {
       return real;
     };
     expect(partsOf(locked(true), 1)).toEqual(partsOf(locked(true)));
-    // A run solved before an administrator let the lesson stand over the meal answered another question: it is stale, in the rosters' part.
-    expect(changedParts(partsOf(locked()), partsOf(locked(true), 1))).toEqual(['rosters']);
+    // A run solved before an administrator let the lesson stand over the meal answered another question: it is stale, in the rules' part, and the classes' and groups' are as they were.
+    expect(changedParts(partsOf(locked()), partsOf(locked(true), 1))).toEqual(['rules']);
     // A lock without it hashes as it always did.
     expect(partsOf(locked(), 1)).toEqual(partsOf(locked()));
   });

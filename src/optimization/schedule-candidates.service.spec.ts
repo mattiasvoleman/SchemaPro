@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
@@ -917,10 +917,14 @@ describe('ScheduleCandidatesService', () => {
             throw error;
           }
         });
+        const log = jest.spyOn(Logger.prototype, 'log');
         await startAndRun(dto({ count: 2 }));
         expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
         expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
         expect(stored).toHaveLength(2);
+        // Said once, for the end that committed: the first try, whose commit was lost, said nothing (g622 Obs 1).
+        expect(log.mock.calls.filter(([line]) => String(line).startsWith('Candidate run succeeded'))).toHaveLength(1);
+        log.mockRestore();
       });
 
       it('is made once more when the first try had committed and its answer was lost: the second finds the run finished under the lock, and writes nothing', async () => {

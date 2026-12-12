@@ -18,6 +18,7 @@ import {
   type Realiser,
   type SuggestionsStored,
 } from './suggestions';
+import { ANALYSIS_ALIVE_SECONDS } from './suggestions-running';
 import {
   SUGGESTIONS_NOT_FOR_THIS_RUN,
   SUGGESTIONS_RUN_IS_OLD,
@@ -534,6 +535,33 @@ describe('SuggestionsService', () => {
       expect(renewals().length).toBeGreaterThanOrEqual(3);
       engine.release();
       await service.settled();
+    });
+
+    it('stops renewing an analysis whose engine call has no answer after the route\'s own limit: a run that never ends does not hold the year for ever (g506 L-5)', async () => {
+      const engine = engineHeldOpen();
+      await service.start(JOB_ID, user);
+      await jest.advanceTimersByTimeAsync(ANALYSIS_ALIVE_SECONDS * 1000);
+      const renewed = renewals().length;
+      expect(renewed).toBeGreaterThanOrEqual(ANALYSIS_ALIVE_SECONDS * 1000 / ANALYSIS_HEARTBEAT_MS - 1);
+      await jest.advanceTimersByTimeAsync(ANALYSIS_HEARTBEAT_MS * 10);
+      expect(renewals()).toHaveLength(renewed);
+      engine.release();
+      await service.settled();
+    });
+
+    it('writes the column once more when the connection was lost, and the analysis does not stand RUNNING until its lease ends (rm 2026-12-05)', async () => {
+      let lost = 0;
+      const original = tx.$executeRaw.getMockImplementation();
+      tx.$executeRaw.mockImplementation(async (statement: unknown, ...rest: unknown[]) => {
+        // The end of the analysis is the UPDATE that writes the whole column ("= ${json}::jsonb"), not the claim's or a renewal's jsonb_set.
+        if (/SET "suggestions" = \$1::jsonb|SET "suggestions" = \?::jsonb/.test(sqlOf([statement])) && !/jsonb_set/.test(sqlOf([statement])) && lost++ === 0) throw new Error('Connection terminated unexpectedly');
+        return original ? (original as (...args: unknown[]) => unknown)(statement, ...rest) : 1;
+      });
+      await service.start(JOB_ID, user);
+      await service.settled();
+      const ends = columnCalls().filter((call) => !/jsonb_set/.test(sqlOf(call)) && /DONE|FAILED|REFUSED/.test(JSON.stringify((call[0] as Prisma.Sql).values)));
+      expect(ends.length).toBeGreaterThanOrEqual(2);
+      expect(writtenBy(columnCalls()[columnCalls().length - 1]!)).toMatchObject({ state: expect.stringMatching(/DONE|FAILED|REFUSED/) });
     });
 
     it('lets a renewal that fails cost nothing: the analysis goes on, and the failure is said', async () => {

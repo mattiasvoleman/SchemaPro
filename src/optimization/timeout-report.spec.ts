@@ -362,9 +362,13 @@ describe('timeoutReportOf', () => {
     let phases = 0;
     while (phases < 5_000 && timeoutReportOf(full(0, phases + 1)) !== null) phases += 1;
 
+    // The number is the migration's own, read from it and not written here a second time (g423 L-2): a column check that is raised or lowered moves this bound with it.
+    const migration = readFileSync(join(__dirname, '..', '..', 'prisma/migrations/20270228090000_en_korning_som_fick_slut_pa_tid_sparar_var_tiden_gick/migration.sql'), 'utf8');
+    const columnLimit = Number(/OptimizationJobs_report_is_a_small_object[\s\S]*?octet_length\([^)]*\)\s*<=\s*(\d+)/.exec(migration)?.[1]);
+    expect(columnLimit).toBeGreaterThan(0);
     const fullest = timeoutReportOf(full(stages, phases));
     expect(fullest).not.toBeNull();
-    expect(JSON.stringify(fullest).length * 2).toBeLessThanOrEqual(8192);
+    expect(JSON.stringify(fullest).length * 2).toBeLessThanOrEqual(columnLimit);
   });
 
   it('accepts the least a report is: no stage and no search, as a solve that closed before any step reports', () => {
