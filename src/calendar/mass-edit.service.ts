@@ -457,7 +457,7 @@ export class MassEditService {
 
   async edit(dto: MassEditDto, user: AuthenticatedUser): Promise<MassEditResult> {
     // More lessons than any request takes, in Swedish (the validator only holds the size of what it looks at), and the two lists that say what the question said: they hold lessons of the request (g563 L-3).
-    if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException(tooManyLessonsSentence(dto.items.length));
+    if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: tooManyLessonsSentence(dto.items.length), code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_MAX_LOCK_ITEMS } });
     for (const [name, list] of [['expectedClashing', dto.expectedClashing], ['expectedParked', dto.expectedParked]] as const) {
       if (list !== undefined && list.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: `${name}: högst ${MASS_EDIT_MAX_LOCK_ITEMS} lektioner, som frågan sa (${list.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_MAX_LOCK_ITEMS } });
     }

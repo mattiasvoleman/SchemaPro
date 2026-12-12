@@ -86,7 +86,7 @@ import { marginPastTheDay, nearTheDaysEdge } from '../swaps/changeover';
 import { DAY_END_MINUTES } from '../common/solver-grid';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
-import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
 
 export interface MasterLessonConflict {
   /** DAY: the pupils' minutes or the corridor cross the engine's day (marginPastTheDay). It names no other lesson, carries `corridorMinutes`, and is said only to a writer of the grid. */
@@ -615,7 +615,7 @@ export class MasterLessonsService {
       // Undantag med flit: the rules the request named that the time really breaks, saved on the lesson by name. The lesson is locked in the
       // same breath (an exemption rests on the lock), so a request that says the opposite is no request.
       const exempted = verdict!.exempted;
-      if (exempted.length > 0 && dto.isLocked === false) throw new BadRequestException(EXEMPTION_NEEDS_LOCK);
+      if (exempted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
 
       const created = await tx.masterLesson.create({
         data: {
@@ -975,11 +975,11 @@ export class MasterLessonsService {
       }
       if (lesson.fromPlacement) assertPlacedLessonStands(lesson, candidate);
       // Undantag med flit: a lesson from a förläggning stands as the post says, and no exemption is given it here.
-      if (lesson.fromPlacement && (dto.exempt?.length ?? 0) > 0) throw new BadRequestException(EXEMPTION_NOT_FOR_PLACED);
+      if (lesson.fromPlacement && (dto.exempt?.length ?? 0) > 0) throw new BadRequestException({ message: EXEMPTION_NOT_FOR_PLACED, code: EXEMPT_NOT_FOR_PLACED });
       // Only for a lesson that stays on the tray. The request that parks a lesson may carry `exempt` (Gör om of a parking sends the snapshot of the
       // lesson as it stood, exemption and all): parking is not judged and ends the exemption, so nothing is saved and nothing is refused.
       if ((dto.exempt?.length ?? 0) > 0 && lesson.isParked && dto.isParked !== false) {
-        throw new BadRequestException(EXEMPTION_NOT_FOR_TRAY);
+        throw new BadRequestException({ message: EXEMPTION_NOT_FOR_TRAY, code: EXEMPT_NOT_FOR_TRAY });
       }
 
       // Where the lesson stands now, as the judge reads it: for LÅT STÅ below, and for whether an exemption it carries is still for this time.
@@ -1097,7 +1097,7 @@ export class MasterLessonsService {
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
         granted = verdict!.exempted;
       }
-      if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException(EXEMPTION_NEEDS_LOCK);
+      if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
       /*
        * UNDANTAG MED FLIT, for the time it was given for. An exemption the lesson carries ends with an edit that is not asked yes again:
        * it moved (another day, clock, weeks or classes: a placement the judge asked everything of, and which holds), its lock is taken
