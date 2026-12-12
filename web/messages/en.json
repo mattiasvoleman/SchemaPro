@@ -2293,7 +2293,7 @@
       "intro": {
         "SOLVED": "The engine has solved the week with exactly this change: in the analysis it laid a timetable that keeps every rule, with the change made. The timetable is not saved.",
         "SOLVED_TOGETHER": "The engine has solved the week with exactly {total, plural, one {this change, which covers several posts,} other {these # changes}} together: in the analysis it laid a timetable that keeps every rule, with the changes made. The timetable is not saved. None of them is shown to be enough on its own.",
-        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. They may help, but no more than that is shown."
+        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. The timetable is not saved. They may help, but no more than that is shown."
       },
       "proof": {
         "SOLVED": "Solves the week (checked)",
@@ -2326,9 +2326,9 @@
       "moreMayHelp": "The engine's list had {count, plural, one {# more change, which is} other {# more changes, which are}} not shown here. Nothing in the list has been checked.",
       "caveat": "Worked out {when}, on the week as it was then. It shows that the week can be laid, not how long the next Generera takes on it. The engine found these changes, and they are not necessarily the cheapest. Nothing changes until you save on the page that owns the data.",
       "verdict": {
-        "SOLVABLE_AS_IS": "The engine found a timetable that keeps every rule, with nothing changed. The week can be laid: the run that ended just did not get to find it. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free. Run Generera again.",
-        "SOLVABLE_AS_IS_CHANGED": "The engine found a timetable that keeps every rule, with nothing changed. The week as it looks now can be laid, and the run that was refused was made on a week that has been changed since. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free. Run Generera again.",
-        "UNCHECKED": "The engine found a timetable without any rule giving way, but did not get to check it against the rules. Run Generera again.",
+        "SOLVABLE_AS_IS": "The engine found a timetable that keeps every rule, with nothing changed. The timetable is not saved. The week can be laid: the run that ended just did not get to find it. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free, to the extent the week has any of them. Run Generera again.",
+        "SOLVABLE_AS_IS_CHANGED": "The engine found a timetable that keeps every rule, with nothing changed. The timetable is not saved. The week as it looks now can be laid, and the run that was refused was made on a week that has been changed since. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free, to the extent the week has any of them. Run Generera again.",
+        "UNCHECKED": "The engine found a timetable without any rule giving way, but did not get to check it against the rules. The timetable is not saved. Run Generera again.",
         "NOT_FOUND": "The engine found no timetable within {seconds, number} s, not even with the five rules that may give way. That is no proof that the week is impossible.",
         "HARD_REFUSAL": "A rule that never gives way is in the way of the week, so no change to the five rules can help. The cause is under Detected conflicts."
       },

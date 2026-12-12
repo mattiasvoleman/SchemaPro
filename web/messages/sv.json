@@ -2293,7 +2293,7 @@
       "intro": {
         "SOLVED": "Motorn har löst veckan med just den här ändringen: i analysen lade den ett schema som håller alla regler, med ändringen gjord. Schemat sparas inte.",
         "SOLVED_TOGETHER": "Motorn har löst veckan med just {total, plural, one {den här ändringen, som gäller flera tjänster,} other {de # ändringarna}} tillsammans: i analysen lade den ett schema som håller alla regler, med ändringarna gjorda. Schemat sparas inte. Ingen av dem är visad räcka ensam.",
-        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. De kan hjälpa, men mer är inte visat."
+        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. Schemat sparas inte. De kan hjälpa, men mer är inte visat."
       },
       "proof": {
         "SOLVED": "Löser veckan (kontrollerat)",
@@ -2326,9 +2326,9 @@
       "moreMayHelp": "Motorns lista hade {count, plural, one {# ändring} other {# ändringar}} till. De visas inte här, och inget i listan är kontrollerat.",
       "caveat": "Räknat {when}, på veckan som den såg ut då. Det visar att veckan går att lägga, inte hur lång tid nästa Generera tar på den. Motorn hittade de här ändringarna, och det är inte säkert att de är de billigaste. Ingenting ändras förrän du sparar på sidan som äger uppgiften.",
       "verdict": {
-        "SOLVABLE_AS_IS": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Veckan går alltså att lägga: körningen som tog slut hann bara inte hitta det. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria. Kör Generera igen.",
-        "SOLVABLE_AS_IS_CHANGED": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Veckan som den ser ut nu går alltså att lägga, och körningen som vägrades gjordes på en vecka som sedan har ändrats. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria. Kör Generera igen.",
-        "UNCHECKED": "Motorn hittade ett schema utan att någon regel behövde ge vika, men hann inte kontrollera det mot reglerna. Kör Generera igen.",
+        "SOLVABLE_AS_IS": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Schemat sparas inte. Veckan går alltså att lägga: körningen som tog slut hann bara inte hitta det. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria, i den mån veckan har några av dem. Kör Generera igen.",
+        "SOLVABLE_AS_IS_CHANGED": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Schemat sparas inte. Veckan som den ser ut nu går alltså att lägga, och körningen som vägrades gjordes på en vecka som sedan har ändrats. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria, i den mån veckan har några av dem. Kör Generera igen.",
+        "UNCHECKED": "Motorn hittade ett schema utan att någon regel behövde ge vika, men hann inte kontrollera det mot reglerna. Schemat sparas inte. Kör Generera igen.",
         "NOT_FOUND": "Motorn hittade inget schema inom {seconds, number} s, inte ens med de fem reglerna som får ge vika. Det är inget bevis för att veckan är omöjlig.",
         "HARD_REFUSAL": "En regel som aldrig får ge vika hindrar veckan, så ingen ändring av de fem reglerna kan hjälpa. Orsaken står under Upptäckta konflikter."
       },
