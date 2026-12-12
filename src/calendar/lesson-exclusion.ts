@@ -91,6 +91,9 @@ export function lessonExclusionConflict(hit: LessonExclusion, other?: NamedLesso
 /**
  * The lesson the trigger named, by class, subject, day and clock, read in a transaction of its own as the caller (the write that met the refusal is rolled
  * back). Undefined when it is gone or cannot be read: the refusal is then told without it.
+ *
+ * Known and accepted (g675 I-4): the other lesson is read as it stands committed. A row that the same transaction wrote and that the refusal rolled back is not found
+ * (no lesson is named), and in a swap where both lessons move, the other one is named at its old time. Rare, and a sentence without a lesson is still a sentence.
  */
 export async function nameTheOtherLesson(prisma: PrismaService, user: AuthenticatedUser, id: string): Promise<(NamedLesson & { id: string }) | undefined> {
   try {

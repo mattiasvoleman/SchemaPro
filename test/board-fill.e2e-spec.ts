@@ -287,6 +287,13 @@ describe('Lägg det som går (e2e)', () => {
       expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } });
     });
 
+    it('answers a question to the engine that holds more bricks than a question holds with 400, the code, and the two figures flat, before anything is read (g700 F3)', async () => {
+      const hold = Array.from({ length: FILL_ASK_MAX_BRICKS + 1 }, (_, index) => ({ key: BRICK_KEY.replace(/\|\d+$/, `|${index + 1}`), dayOfWeek: 2, startTime: '09:00' }));
+      const response = await askEngine({ academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: GROUP_ID, hold, basis: 'a1'.repeat(16) }).set(as('FULL')).expect(400);
+      expect(response.body).toMatchObject({ status: 400, code: 'BOARD_FILL_ASK_TOO_MANY', params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } });
+      expect(harness.tx['optimizationJob']!['findFirst']).not.toHaveBeenCalled();
+    });
+
     it('answers a question to the engine while Generera runs with 409, the code, and the reason flat', async () => {
       harness.tx['optimizationJob']!['findFirst']!.mockResolvedValue({ id: 'job' });
       try {

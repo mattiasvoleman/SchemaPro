@@ -98,6 +98,9 @@ export function saysWhere(cell: string, place: string): boolean {
 /**
  * The rows whose Var cell says that their buttons stand first or last in a place ("Filterraden, först") and are not: the first (or the last) controls of that place in the order the page draws them are not all
  * of the row's buttons. `controls` are the list's (label and place), `drawn` the page's controls in the tree's order (g667 H01: what a note says is held to the page, not to the prose around it).
+ *
+ * A limit, accepted (g668 I-3): only controls the list has are counted for first and last, so a button that the list names through an `alsoOnThePage` line and not as a control of its own does not count, and a note
+ * that says "först" can hold for the controls the list has though not for the page.
  */
 export function positionsOff(markup: string, controls: ReadonlyArray<{ label: string; where: string }>, drawn: readonly string[]): string[] {
   return buttonRows(markup).flatMap((row) => {
@@ -135,6 +138,8 @@ export function rowsOutOfOrder(markup: string, controls: ReadonlyArray<{ label: 
 /**
  * The controls whose "where" in the list is not where the table says they are: either the control's own row has it in its Var column (the row may say that its buttons are first or last in it: "Filterraden, först"), or the "where" is
  * a button of another row's first cell and that row's third cell names the control (the choices under Vy, the items of Fler åtgärder, what the dialog Justera lektion holds).
+ *
+ * A limit, accepted (g668 I-4, I-5): the Var cell is read on its own, and not against `phrasesBorrowed`'s reading of the same row at another moment; a row that fails both is told twice, once by each.
  */
 export function whereLacks(markup: string, controls: ReadonlyArray<{ label: string; where: string }>): string[] {
   const rows = buttonRows(markup);
@@ -172,6 +177,9 @@ const KEY_ROWS = Object.values((MESSAGES['boardKeys'] as { keys: Record<string, 
  * Whether a file asks for the message `key` ("timetable.versions") the way the web app does: through a translator made for the key's namespace (`const t = useTranslations("timetable")`) and called with the rest
  * of the key as a literal (`t("versions")`). The file is read as TypeScript (a syntax tree, not text): a comment, a string that holds `//` or `/*`, a prop or an `type="button"` asks for nothing, and the last part of
  * the key alone ("versions", "button", "publish") is not found in another namespace (g660 N6: the version of this that stripped comments with two regular expressions was wrong for a string with `//` in it).
+ *
+ * Limits, accepted (g666 I-3, I-4): the translators are one set for the whole file and not one per function, so a `t` of another namespace in another function of the file counts as the key's; and the rest of the
+ * key is matched as the tail of what the call names, so a flat tree cannot prove where the boundary between two places of the page lies.
  */
 export function asked(source: string, key: string): boolean {
   const [namespace, ...rest] = key.split('.');

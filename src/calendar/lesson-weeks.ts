@@ -72,6 +72,9 @@ export function runsOnDay(window: LessonWindow, day: string): boolean {
 /**
  * Måndagarna i de veckor av läsåret som har en skoldag (måndag till fredag) i sig, i ordning: en vecka som bara har en lördag i läsåret är ingen vecka av det,
  * och ett läsår som börjar på en onsdag har sin första vecka (med två dagar som räknas).
+ *
+ * `weeksOfYear` (school-weeks.ts) räknar den veckan med, så ett läsår som börjar en lördag eller söndag har en vecka mer där: en veckas nummer i det ena är inte dess nummer i det andra,
+ * och en vecka namnges av sin måndag (g552 L-4).
  */
 export function schoolWeeksOfYear(year: YearDays): string[] {
   const mondays: string[] = [];
