@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
 import { PIPES_METADATA } from '@nestjs/common/constants';
 import { Ss12000Controller } from '../integration/integration.controller';
 import { ImportController } from './import.controller';
-import { DOOR_MAX_ROWS, ImportBodyDoor } from './import-body-door.pipe';
+import { DOOR_MAX_ROWS, ImportBodyDoor, ROSTER_FIELDS } from './import-body-door.pipe';
 
 const door = new ImportBodyDoor();
 const BODY = { type: 'body' } as const;
@@ -188,5 +190,31 @@ describe('ImportBodyDoor on the SS12000 roster: a body with persons is looked at
     const others = Object.getOwnPropertyNames(Ss12000Controller.prototype).filter((name) => name !== 'constructor' && name !== 'importPersons');
     expect(others.length).toBeGreaterThan(5);
     for (const name of others) expect(pipesOf(name)).not.toContain(ImportBodyDoor);
+  });
+});
+
+describe('the door judges the fields of a roster person that importPersons reads, and no others (g718b N-2)', () => {
+  const read = (file: string): string => readFileSync(join(__dirname, '..', 'integration', file), 'utf8');
+  const fieldsOf = (text: string, pattern: RegExp): string[] => [...new Set([...text.matchAll(pattern)].map((match) => match[1] as string))].sort();
+
+  it('lists the fields Ss12000Service.importPersons reads from a person: a sixth read there is a sixth to judge here', () => {
+    const source = read('ss12000.service.ts');
+    const start = source.indexOf('async importPersons(');
+    expect(start).toBeGreaterThan(0);
+    // The method ends at the first line that is only its closing brace, at the indentation of a method.
+    const end = source.indexOf('\n  }\n', start);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    const names = fieldsOf(body, /\bperson\??\.(\w+)/g);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names).toEqual([...ROSTER_FIELDS].sort());
+  });
+
+  it('lists the fields the controller says a person carries', () => {
+    const source = read('integration.controller.ts');
+    const start = source.indexOf('persons?: Array<{');
+    expect(start).toBeGreaterThan(0);
+    const block = source.slice(start, source.indexOf('}>', start));
+    expect(fieldsOf(block, /\b(\w+)\??:/g).filter((name) => name !== 'persons')).toEqual([...ROSTER_FIELDS].sort());
   });
 });

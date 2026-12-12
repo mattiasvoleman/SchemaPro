@@ -51,7 +51,7 @@ export class ImportBodyDoor implements PipeTransform {
  * personnummer stored, and 0.13 % of random UUIDs read as one (measured, 400 000 UUID v4), so a school's list of 2 000 persons, each with an id,
  * would be refused whole in nine cases out of ten.
  */
-const ROSTER_FIELDS = ['givenName', 'familyName', 'email', 'groupDisplayName', 'responsibleEmails'] as const;
+export const ROSTER_FIELDS = ['givenName', 'familyName', 'email', 'groupDisplayName', 'responsibleEmails'] as const;
 function rosterFieldsOf(person: unknown): unknown {
   if (person === null || typeof person !== 'object' || Array.isArray(person)) return person;
   return Object.fromEntries(ROSTER_FIELDS.filter((field) => field in person).map((field) => [field, (person as Record<string, unknown>)[field]]));
