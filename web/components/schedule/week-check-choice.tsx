@@ -24,7 +24,7 @@ import type { WeekCheckResult } from "@/lib/week-check";
  *
  * ASKED FOR BY A BUTTON, not with the check. It is up to twelve checks of the
  * engine in a row (about half a minute), and Generera's own question before a
- * run ("Åk 9 är 95 % full. Kör ändå?") must not wait for it.
+ * run ("Åk 9 är minst 95 % full. Kör ändå?") must not wait for it.
  *
  * WHAT IT SAYS, AND WHAT IT CANNOT. The floor is what no choice of teachers can
  * beat: above 100 % it is decisive, no choice helps; below it, a choice MIGHT

@@ -94,8 +94,8 @@ export function LessonList({ lessons, groupLabel, subjects, names, conflicts, ex
     const to = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? ids.length - 1 : null;
     if (to === null || to < 0 || to >= ids.length) return;
     event.preventDefault();
-    // Shift marks what is passed: the row left and the row come to.
-    if (event.shiftKey && writable) onSelectMany([ids[at]!, ids[to]!]);
+    // Shift marks what is passed: the row left, the row come to and every row between (an arrow passes none, Home and End all the way, g683 F10).
+    if (event.shiftKey && writable) onSelectMany(ids.slice(Math.min(at, to), Math.max(at, to) + 1));
     setActive(ids[to]!);
     body.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(ids[to]!)}"][data-col="${col}"]`)?.focus();
   };
@@ -151,7 +151,7 @@ export function LessonList({ lessons, groupLabel, subjects, names, conflicts, ex
           </label>
           <span className="text-xs text-muted-foreground">{t("keys")}</span>
           <span role="status" className="sr-only">
-            {markedCount > 0 ? t("marked", { count: markedCount }) : ""}
+            {t("marked", { count: markedCount })}
           </span>
         </div>
       ) : null}

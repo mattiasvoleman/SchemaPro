@@ -55,9 +55,11 @@ export function addressSearch(current: string, address: TimetableAddress): strin
   const put = (key: string, value: string | null) => (value === null ? params.delete(key) : params.set(key, value));
   put("view", address.view);
   put("per", address.per === NO_ADDRESS.per ? null : address.per);
-  put("group", address.groups.length > 0 ? address.groups.join(",") : null);
-  put("teacher", address.teachers.length > 0 ? address.teachers.join(",") : null);
-  put("room", address.rooms.length > 0 ? address.rooms.join(",") : null);
+  // Written as it is read: no more of a list than `readAddress` keeps, so that an address the page writes is the address it reads back (g653 F9).
+  const list = (ids: readonly string[]) => (ids.length > 0 ? ids.slice(0, MOST_IDS).join(",") : null);
+  put("group", list(address.groups));
+  put("teacher", list(address.teachers));
+  put("room", list(address.rooms));
   put("beside", address.beside);
   put("color", address.colour === NO_ADDRESS.colour ? null : address.colour);
   // A comma is safe in a query and reads better than %2C in a link that is copied.

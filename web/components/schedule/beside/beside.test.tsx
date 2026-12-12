@@ -149,11 +149,11 @@ describe("BesideView", () => {
     expect(headings[2]).toMatch(/^Sal Salong 3/);
   });
 
-  it("does not repeat the kind for a room called exactly Sal, nor for Sal 101 (g653 F14)", () => {
-    for (const room of ["Sal", "Sal 101"]) {
+  it("does not repeat the kind for a room called exactly Sal, nor for Sal 101 or Sal101 (g653 F14)", () => {
+    for (const room of ["Sal", "Sal 101", "Sal101"]) {
       show({ names: { ...names, room: () => room } });
       const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent ?? "");
-      expect(headings[2], room).toMatch(room === "Sal" ? /^Sal\d/ : /^Sal 101/);
+      expect(headings[2], room).toMatch(room === "Sal" ? /^Sal\d/ : room === "Sal 101" ? /^Sal 101/ : /^Sal101/);
       expect(headings[2], room).not.toMatch(/Sal Sal/);
       cleanup();
     }
