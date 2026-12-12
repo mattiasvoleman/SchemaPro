@@ -751,7 +751,7 @@ describe('the candidate basis', () => {
     expect(changedParts(partsOf(counted(40)), partsOf(counted(41), 1))).toEqual(['rosters']);
   });
 
-  it('reads a lock’s exemption from the class’s meal, as a change of rosters (Undantag med flit)', () => {
+  it('reads a lock’s exemption from the class’s meal, as a change of the rules and not of the classes and groups (Undantag med flit, g469 L-1)', () => {
     const locked = (exemptFromLunch?: true) => {
       const real = school();
       real.payload.fixedLessons = [
@@ -770,10 +770,36 @@ describe('the candidate basis', () => {
       return real;
     };
     expect(partsOf(locked(true), 1)).toEqual(partsOf(locked(true)));
-    // A run solved before an administrator let the lesson stand over the meal answered another question: it is stale, in the rosters' part.
-    expect(changedParts(partsOf(locked()), partsOf(locked(true), 1))).toEqual(['rosters']);
+    // A run solved before an administrator let the lesson stand over the meal answered another question: it is stale, in the rules' part, and the classes' and groups' are as they were.
+    expect(changedParts(partsOf(locked()), partsOf(locked(true), 1))).toEqual(['rules']);
     // A lock without it hashes as it always did.
     expect(partsOf(locked(), 1)).toEqual(partsOf(locked()));
+  });
+
+  it('keeps the exemptions out of the rules\' part for every school that has none, and takes only the locks that carry one into it (g469 L-1)', () => {
+    const lock = (id: string, startTime: string, exemptFromLunch?: true) => ({
+      id,
+      teacherId: 't-anna',
+      coTeacherId: null,
+      studentGroupId: 'grp-7a',
+      roomId: 'room-hall',
+      dayOfWeek: 2 as const,
+      startTime,
+      endTime: '13:00:00',
+      ...(exemptFromLunch ? { exemptFromLunch } : {}),
+    });
+    const two = (secondStart: string, exempt: boolean) => {
+      const real = school();
+      real.payload.fixedLessons = [lock('lock-a', '12:00:00', exempt ? true : undefined), lock('lock-b', secondStart)];
+      return real;
+    };
+    const rulesOf = (real: School) => basisInputsOf(anonymised(real)).rules as Record<string, unknown>;
+    // A school with no exemption has no key for it: its rules' part hashes as it did before the key moved, and BASIS_VERSION is not raised for it.
+    expect(rulesOf(two('12:00:00', false))).not.toHaveProperty('lockedLunchExemptions');
+    // One that has one reads that lock and not the other.
+    expect((rulesOf(two('12:00:00', true))['lockedLunchExemptions'] as unknown[]).length).toBe(1);
+    // Another lock of that school that is moved is a change of the locks and not of the rules: the sentence on the page is about what changed.
+    expect(changedParts(partsOf(two('12:00:00', true)), partsOf(two('12:30:00', true)))).not.toContain('rules');
   });
 
   it('reads a conflict pair either way round as one pair', () => {

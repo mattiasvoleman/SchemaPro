@@ -104,8 +104,9 @@ class TimeGrid:
             return 0
         if total >= self.day_end_minutes:
             return self.slots_per_day
-        # Outward, never inward: a window that starts mid-slot covers that slot,
-        # or a lesson could be placed in the half of it the school has taken.
+        # Floored at BOTH ends (g662 I-1): a start mid-slot is the slot it falls in, so the window covers that slot (outward); an end mid-slot is the slot it falls
+        # in as well, so the window stops before it (inward): a mark ending 11:57 on a five-minute grid releases 11:55-12:00. The gateway rounds the same way
+        # (src/common/class-lunch.ts, src/optimization/room-loan-windows.ts) and the lunch oracles hold to it: changing one end is a contract change.
         offset = total - self.day_start_minutes
         return offset // self.slot_minutes
 

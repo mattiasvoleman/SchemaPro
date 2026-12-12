@@ -103,3 +103,5 @@ def test_an_analysis_yields_to_a_short_solve_as_it_does_to_a_generera(at_zero: N
         with pytest.raises(HTTPException) as busy:
             asyncio.run(suggest_changes.suggest_changes_route(payload, request, _settings()))  # type: ignore[arg-type]
     assert busy.value.status_code == 429
+    # It does not say a timetable is being generated when none is (g493 L-7): a staffing search is running.
+    assert busy.value.detail == "Another solve is running on this engine. Try again in a moment."

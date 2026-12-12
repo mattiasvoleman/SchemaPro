@@ -6938,7 +6938,7 @@ about it, and takes the abandonment off the row.
    five minutes as the job `generate-runs-sweep` in the gateway's runner (`JobRuns`).
 3. **The page's own read.** `GET /optimization/jobs/:id` and the history show an active run past its lease as `FAILED`
    `ENGINE_RUN_ABANDONED`, finished when the lease ran out, before the sweep has come round. The page says
-   "Körningen avbröts när tjänsten startades om. Kör Generera igen." and offers "Kör igen", also after a reload when the year's
+   "Körningen avbröts innan den blev klar, till exempel när tjänsten startades om. Kör Generera igen." and offers "Kör igen", also after a reload when the year's
    newest run is such a run, and the history names it "Avbröts".
 
 ### 27.3 One active run per year, and how it meets the other refusals

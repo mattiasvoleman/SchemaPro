@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import type { CoverPoolPreference, PrismaClient, TeacherQualificationKind } from '@prisma/client';
+import { Prisma, type CoverPoolPreference, type PrismaClient, type TeacherQualificationKind } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { rawKeyRefusal } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isoWeekday } from '../calendar/publish-days';
 import { PrismaService } from '../database/prisma.service';
@@ -30,6 +31,7 @@ import {
   type QualificationRow,
 } from './cover-context';
 import { lockCoverDay, lockLessonsTogether, lockTeachersTogether } from './cover-decisions';
+import { rethrowCoverError } from './cover-errors';
 import { loadDayStore } from './day-apply-store';
 import { readSiteMap, travelBreaches, type PlacedLesson, type SiteMap } from '../common/site-travel';
 import { compareRanked, poolTier, rankCandidate, type RankReason } from './cover-rank';
@@ -270,12 +272,18 @@ export class CoverSuggestionsService {
           throw naming(error, item.lessonId);
         }
       }
-      await day.flush();
+      try {
+        await day.flush();
+      } catch (error) {
+        // A reference to a row that is gone (an absence removed while the day was decided) aborts the transaction, so nothing can be read to name the lesson in it: the
+        // refusal is carried out and named after the rollback, below (g614 L-1).
+        throw isKeyRefusal(error) ? new DayKeyRefused(error) : error;
+      }
       await this.cover.tellWithin(tx, user, all);
       // Last before the commit: what has been withdrawn by now refuses the apply (everything above is rolled back).
       await refuseWithdrawn(tx, dto.items, lessons, day.hadDecision);
       return { effects: all, already: 0 };
-    });
+    }).catch((error: unknown) => this.nameWhatIsGone(error, dto, user));
     if (outcome.already > 0) {
       this.logger.log(`Cover day had been applied [date=${date}, items=${outcome.already}]`);
       return { applied: 0, alreadyApplied: outcome.already };
@@ -283,6 +291,21 @@ export class CoverSuggestionsService {
     const report = await this.cover.afterCommit(user, outcome.effects);
     this.logger.log(`Cover day applied [date=${date}, items=${dto.items.length}]`);
     return { applied: dto.items.length, ...unsaid(report) };
+  }
+
+  /**
+   * What a reference to a row that is gone says, once the apply is rolled back (g614 L-1): the lesson of the first item whose absence no longer exists, as the
+   * item-by-item path names it (404 COVER_NOT_AFFECTED, with the lesson), and not the bare 400 COVER_INVALID a foreign key gives. Any other failure, and a key that is
+   * refused for another reason, goes out as the write would have sent it.
+   */
+  private async nameWhatIsGone(error: unknown, dto: ApplyDto, user: AuthenticatedUser): Promise<never> {
+    if (!(error instanceof DayKeyRefused)) throw error;
+    const ids = [...new Set(dto.items.map((item) => item.absenceId))];
+    const found = await this.prisma.withRls(user, (tx) => tx.teacherAbsence.findMany({ where: { id: { in: ids } }, select: { id: true } }));
+    const have = new Set((found ?? []).map((row) => row.id));
+    const gone = dto.items.find((item) => !have.has(item.absenceId));
+    if (gone) throw naming(notAffected(), gone.lessonId);
+    return rethrowCoverError(error.refusal);
   }
 
   // ---------------------------------------------------------------------
@@ -589,6 +612,17 @@ const placed = (row: { id: string; start: number; end: number; roomId?: string |
   end: Math.round(row.end / 60_000),
   roomId: row.roomId ?? null,
 });
+
+/** A key the day's writes were refused for (23503, P2003): carried out of the transaction, which it aborts, to be named after the rollback. */
+class DayKeyRefused extends Error {
+  constructor(readonly refusal: unknown) {
+    super('The day\'s writes were refused by a key.');
+  }
+}
+
+function isKeyRefusal(error: unknown): boolean {
+  return (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') || rawKeyRefusal(error) === 'FOREIGN_KEY';
+}
 
 /**
  * The absences again, after the writes: one withdrawn, or moved off the lesson, while the day was decided refuses the apply, as reading each item's

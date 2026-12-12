@@ -13,8 +13,13 @@
  * a mutant are not run, and Stryker calls it a survivor. So the list is held to
  * Stryker's plan first (listProblems). If it is wrong, the run ends here, before
  * the first mutant: no mutant has a verdict, there is no report, and
- * mutation-slice.mjs makes the night red. It does not go on without a list: the
- * floors are measured with one, and without it a slice can take longer than its job.
+ * mutation-slice.mjs makes the night red. A list that cannot be made at all is not
+ * a wrong one, and the run goes on without it in four cases (g588 L-8): the variable
+ * is not set (a direct `npx stryker run`; mutation-slice.mjs always sets it), the dry
+ * run never reported its tests, an exception is thrown while the list is made or
+ * held to the plan (Stryker logs it, as above), and a plan without a mutant (the file
+ * is written with none). The floors are measured with a list, and without it a slice
+ * can take longer than its job.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
