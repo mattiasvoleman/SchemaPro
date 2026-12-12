@@ -220,7 +220,8 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: stale });
     const written = (await store.decisionsOn([L2]))[0]!;
     expect(written).toMatchObject({ substituteId: SUB, removedTeachers: [{ teacherId: ABSENT, role: 'LEAD' }] });
-    expect((await store.decisionsOn([L1, L2])).map((row) => row.calendarLessonId)).toEqual([L1, L2]);
+    // Each lesson's decisions are in the order they were made; there is no order between two lessons (their times may be the same millisecond, g614 L-5).
+    expect((await store.decisionsOn([L1, L2])).map((row) => row.calendarLessonId).sort()).toEqual([L1, L2]);
 
     await expect(store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L1, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: null, existing: decision({ id: 'gone' }) as never })).rejects.toThrow('has read');
     await expect(store.retargetDecision('gone', SUB)).rejects.toThrow('has read');
@@ -266,6 +267,28 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
       expect.stringContaining('SET "substituteId" = v."substituteId" FROM'),
     ]);
     expect(rawSql().some((sql) => sql.includes('app.personal_data_read'))).toBe(true);
+  });
+
+  it('stamps a lesson\'s decisions one after another and no other lesson\'s: a day of many lessons is not stamped far ahead of the clock (g614 L-5)', async () => {
+    const T = new Date('2026-10-14T06:00:00.000Z').getTime();
+    jest.spyOn(Date, 'now').mockReturnValue(T);
+    try {
+      const { store, flush } = await open();
+      const write = (lessonId: string, absenceId: string, substituteId: string, absentTeacherId: string) =>
+        store.writeDecision({ schoolId: 'school', absenceId, lessonId, absentTeacherId, decision: 'SUBSTITUTE', removed: [], substituteId, decidedByUserId: 'admin', existing: undefined });
+      await write(L1, ABS, SUB, ABSENT);
+      await write(L1, ABS_VIK, SUB, VIK);
+      await write(L3, ABS, VIK, ABSENT);
+      await flush();
+      const made = tx.teacherAbsenceCover.createMany.mock.calls[0]![0].data as Array<{ calendarLessonId: string; absenceId: string; decidedAt: Date }>;
+      const at = (lessonId: string, absenceId: string) => made.find((row) => row.calendarLessonId === lessonId && row.absenceId === absenceId)!.decidedAt.getTime();
+      // The same lesson's second decision is the newer by a millisecond, so that Ångra takes it first; another lesson is not behind them.
+      expect(at(L1, ABS_VIK) - at(L1, ABS)).toBe(1);
+      expect(at(L1, ABS)).toBe(T);
+      expect(at(L3, ABS)).toBe(T);
+    } finally {
+      jest.restoreAllMocks();
+    }
   });
 
   it('judges touching times as free: a lesson that ends when another begins, and an absence that ends when a lesson begins, do not meet', async () => {

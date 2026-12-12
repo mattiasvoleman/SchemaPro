@@ -777,6 +777,51 @@ async function main(): Promise<void> {
       assert.ok(counts.every((c) => c.sent <= 90), 'the decision grew');
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
+
+    await check('(fd-e) en frånvaro som tas bort medan dagens beslut skrivs: tillämpningen nekas med lektionen namngiven, och ingenting skrivs (g614 L-1)', async () => {
+      await clone('probe_fd_w', TEMPLATE);
+      const w = await build('probe_fd_w', rng(7000 + SEED), { lessonsPerClass: [4, 5], classCount: 8 });
+      const branch = await services('probe_fd_w', 'branch');
+      const proposal = await branch.suggestions.proposal(DAY, [], w.admin);
+      const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
+      assert.ok(items.length >= 4, `${items.length} proposals`);
+      // The absence of the last item goes just before the day's decisions are inserted: after everything the apply read and checked, and before the key to it is asked.
+      const target = items[items.length - 1]!;
+      const named = items.find((item) => item.absenceId === target.absenceId)!.lessonId;
+      const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
+      const remover = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_w') });
+      await remover.connect();
+      const coversBefore = await owner.teacherAbsenceCover.count({ where: { schoolId: w.S } });
+      const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const query = prototype.query;
+      let removed = false;
+      prototype.query = function (this: Client, ...args: unknown[]) {
+        const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
+        if (!removed && this !== remover && /^\s*INSERT INTO "public"\."TeacherAbsenceCovers"/.test(String(text))) {
+          removed = true;
+          return remover
+            .query(`SET lock_timeout = '5s'`)
+            .then(() => remover.query(`DELETE FROM "TeacherAbsences" WHERE "id" = '${target.absenceId}'`))
+            .then(() => query.apply(this, args));
+        }
+        return query.apply(this, args);
+      };
+      try {
+        const refusal = await branch.suggestions.apply(DAY, { basis: proposal.basis, items } as never, w.admin).then(
+          () => null,
+          (error: unknown) => error as { getStatus?: () => number; getResponse?: () => { code?: string; params?: { lessonId?: string } } },
+        );
+        assert.ok(removed, 'the decisions were never inserted: nothing was between the checks and the writes');
+        assert.ok(refusal?.getStatus, `the apply was not refused as a request: ${String(refusal)}`);
+        assert.deepEqual([refusal!.getStatus!(), refusal!.getResponse!().code, refusal!.getResponse!().params?.lessonId], [404, 'COVER_NOT_AFFECTED', named]);
+        assert.equal(await owner.teacherAbsenceCover.count({ where: { schoolId: w.S } }), coversBefore, 'a decision was left behind by a refused apply');
+      } finally {
+        prototype.query = query;
+        await remover.end().catch(() => undefined);
+        await owner.$disconnect();
+        await branch.close();
+      }
+    });
   } finally {
     for (const name of ['probe_fd_w', 'probe_fd_a', 'probe_fd_b', TEMPLATE]) await drop(name).catch(() => undefined);
     await server.end();
