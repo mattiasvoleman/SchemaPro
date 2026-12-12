@@ -11,7 +11,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "playwright test",
+    "test": "playwright test --project=smoke --project=a11y --project=document-size --project=visual --project=visual-mobile",
+    "test:pseudonym-browsers": "playwright test --project=pseudonym-firefox --project=pseudonym-webkit",
     "test:smoke": "playwright test --project=smoke",
     "test:a11y": "playwright test --project=a11y",
     "test:visual": "playwright test --project=visual --project=visual-mobile",
@@ -53,6 +54,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
+    "@formatjs/icu-messageformat-parser": "^3.5.16",
     "@playwright/test": "^1.61.1",
     "@testing-library/jest-dom": "^7.0.0",
     "@testing-library/react": "^16.3.2",
@@ -67,6 +69,7 @@
     "postcss": "^8.5.10",
     "tailwindcss": "^3.4.13",
     "typescript": "^5.6.3",
+    "use-intl": "^4.13.5",
     "vitest": "^4.1.12"
   },
   "overrides": {
