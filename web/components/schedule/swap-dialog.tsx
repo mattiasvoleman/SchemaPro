@@ -255,8 +255,9 @@ function ProposalCard({ proposal, pickedIds, teacherName, roomName, applying, on
           </span>
         </h3>
         <div className="flex flex-wrap items-center gap-2">
+          {/* The state is in the label ("Visas på brädet"): a toggle with aria-pressed keeps ONE label, and this one changes, so a reader would be told it twice and differently (g516 L-5). */}
           {onShow ? (
-            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-pressed={shown && !drawFailed} aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
+            <Button size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-describedby={`swap-${proposal.id}`} onClick={onShow}>
               {shown && !drawFailed ? t("shownOnBoard") : t("showOnBoard")}
             </Button>
           ) : null}
@@ -493,10 +494,10 @@ export function SwapDialog({
             ) : null}
 
             {suggestion.proposals.length === 0 ? (
-              <p className="text-sm font-medium">{t("none")}</p>
+              <p className="text-sm font-medium" role="status">{t("none")}</p>
             ) : (
               <>
-                <p className="text-sm font-medium">{t("found", { count: suggestion.proposals.length })}</p>
+                <p className="text-sm font-medium" role="status">{t("found", { count: suggestion.proposals.length })}</p>
                 <ul className="space-y-3" aria-label={t("title")}>
                   {suggestion.proposals.map((proposal) => (
                     <ProposalCard
@@ -738,7 +739,7 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
 
       {found && found.proposals.length > 0 ? (
         <>
-          <p className="text-sm font-medium">{t("found", { count: found.proposals.length })}</p>
+          <p className="text-sm font-medium" role="status">{t("found", { count: found.proposals.length })}</p>
           <ul className="space-y-3" aria-label={t(ask.kind === "pair" ? "pair.title" : ask.kind === "swap" ? "pair.dropTitle" : "room.title")}>
             {found.proposals.map((proposal) => (
               <ProposalCard

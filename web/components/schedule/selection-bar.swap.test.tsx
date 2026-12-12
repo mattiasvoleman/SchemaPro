@@ -77,10 +77,13 @@ describe("Byt plats in the selection's bar", () => {
       const button = screen.getByRole("button", { name: "Byt plats" });
       expect(button).toBeDisabled();
       expect(button).toHaveAttribute("title", "Markera exakt två lektioner för att byta plats på dem.");
+      // The same sentence is what the button is described by, for a keyboard and a screen reader (g516 L-4).
+      expect(button).toHaveAccessibleDescription("Markera exakt två lektioner för att byta plats på dem.");
       view.unmount();
     }
     draw([lesson("a"), lesson("b")]);
     expect(screen.getByRole("button", { name: "Byt plats" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Byt plats" })).not.toHaveAttribute("aria-describedby");
   });
 
   it("fetches nothing until it is pressed, then opens the dialog with the two lessons in the order they were marked, and the page's question around an apply", async () => {

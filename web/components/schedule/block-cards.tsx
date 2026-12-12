@@ -542,7 +542,8 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
               markLabel:
                 parts
                   .filter((part) => part.mark)
-                  .map((part) => `${part.title}: ${part.markLabel ?? part.mark}`)
+                  // The member by its subject, and by its group too when another member of the card has the same subject (two language groups of one block): "Franska: ..." would not say which.
+                  .map((part) => `${parts.filter((other) => other.title === part.title).length > 1 ? `${part.title} ${part.subtitle.split(" · ")[0]}`.trim() : part.title}: ${part.markLabel ?? part.mark}`)
                   .join(" ") || undefined,
               remoteEditor: parts.find((part) => part.remoteEditor)?.remoteEditor,
               recurrenceNote: [parts[0]!.recurrenceNote, card.complete ? null : say.current.t("split")]
