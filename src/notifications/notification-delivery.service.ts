@@ -534,9 +534,12 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const hidden = await hiddenNow();
       // How long the row has waited: an alarm is true for its ten minutes from when it was written, not from when it is sent (g479 L-4).
       const waited = Math.max(0, (Date.now() - row.createdAt.getTime()) / 1000);
-      const open = openPushes(row, plan.push[j]!, await closedAmong(requests))
-        .filter((push) => !hidden.has(push.n))
-        .filter((push) => !(push.y === 'CRISIS_ALARM' && waited >= URGENT_PUSH_TTL_SECONDS));
+      const asked = openPushes(row, plan.push[j]!, await closedAmong(requests)).filter((push) => !hidden.has(push.n));
+      const open = asked.filter((push) => !(push.y === 'CRISIS_ALARM' && waited >= URGENT_PUSH_TTL_SECONDS));
+      // Counted as done and not as failed, and said here: an alarm that was left out is otherwise nowhere to be seen (no packet, no failure).
+      if (open.length < asked.length) {
+        this.logger.warn(`Alarm push left out, its ${URGENT_PUSH_TTL_SECONDS} s were spent in the queue [pushes=${asked.length - open.length}, waited=${Math.round(waited)} s]`);
+      }
       // Counted BEFORE the request: Expo has no idempotency key, and a packet that was on its way when this process died
       // must not be sent again by the next.
       if (!(await this.store.advance(row, { pushDone: j + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };

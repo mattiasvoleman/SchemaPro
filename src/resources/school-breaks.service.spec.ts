@@ -1277,6 +1277,15 @@ describe('SchoolBreaksService', () => {
         expect(tx.academicYear.findUnique).toHaveBeenCalledWith({ where: { id: YEAR_ID }, select: { id: true } });
       });
 
+      it('reads the year the caller cannot lock once, however many new rows it counts (g498 L-6)', async () => {
+        years = [];
+        tx.academicYear.findUnique.mockResolvedValue({ id: YEAR_ID });
+        tx.calendarLesson.findMany.mockResolvedValue([]);
+        const result = await service.applyCalendar(calendar([sportlov, pask], { dryRun: true }), testUser());
+        expect(result).toMatchObject({ dryRun: true, created: 2 });
+        expect(tx.academicYear.findUnique).toHaveBeenCalledTimes(1);
+      });
+
       it('counts nothing for rows that are already there', async () => {
         tx.schoolBreak.findMany.mockResolvedValue([storedBreak({ name: 'Sportlov' })]);
         const result = await service.applyCalendar(calendar([sportlov], { dryRun: true }), testUser());

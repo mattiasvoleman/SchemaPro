@@ -1033,13 +1033,23 @@ describe('NotificationDeliveryService (push)', () => {
 
     it('is not sent at all once its ten minutes are spent, and that is a packet done and not a failure; its end is still sent, for it is true whenever it comes', async () => {
       phones();
+      const warned = jest.spyOn(logOf(delivery), 'warn').mockImplementation(() => undefined);
       store.forward(-11 * 60_000);
       await delivery.enqueue([alarm('CRISIS_ALARM', {}), alarm('CRISIS_ENDED', { endedAt: '2027-01-12T09:40:00.000Z' })]);
       await delivery.idle();
+      expect(warned).toHaveBeenCalledWith(expect.stringMatching(/^Alarm push left out, its 600 s were spent in the queue \[pushes=1, waited=6\d\d s\]$/));
       expect(sentOf().map((message) => (message['data'] as { type: string }).type)).toEqual(['CRISIS_ENDED']);
       expect(sentOf()[0]).toMatchObject({ ttl: 600 });
       expect(store.count('DONE')).toBe(1);
       expect(store.rows[0]).toMatchObject({ pushFailed: 0 });
+    });
+
+    it('is never given more than its ten minutes, though the database\'s clock stands ahead of this process (a row written a little in the future has waited nothing)', async () => {
+      phones();
+      store.forward(30_000);
+      await delivery.enqueue([alarm('CRISIS_ALARM', {})]);
+      await delivery.idle();
+      expect(sentOf()[0]).toMatchObject({ ttl: 600 });
     });
 
     it('sends an alarm that did not wait with its ten minutes whole', async () => {

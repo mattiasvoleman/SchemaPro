@@ -991,6 +991,23 @@ describe('CoverSuggestionsService', () => {
       expect(cover.afterCommit).not.toHaveBeenCalled();
     });
 
+    it('apply names the lesson also when the key refusal comes from a raw statement (P2010 with 23503 under it), as the day\'s UPDATEs of its own decisions give it (g614 L-1)', async () => {
+      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const real = dayStore.loadDayStore;
+      jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
+        ...(await real(...args)),
+        flush: async () => {
+          throw new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: '23503' } } } });
+        },
+      }));
+      const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
+      tx.teacherAbsence.findMany.mockImplementation(async (query: { where?: { id?: unknown; status?: unknown } }) =>
+        query.where?.id && query.where.status === undefined ? [] : (before as (q: unknown) => Promise<unknown>)(query),
+      );
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({ response: { code: 'COVER_NOT_AFFECTED', params: { lessonId: LESSON } } });
+    });
+
     it('apply answers a key refusal that is not a missing absence as the write would: COVER_INVALID, not a lesson that is not affected (g614 L-1)', async () => {
       const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
