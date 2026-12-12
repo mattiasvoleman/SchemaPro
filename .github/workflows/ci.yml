@@ -194,6 +194,19 @@ jobs:
             console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
           '
 
+      # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
+      # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
+      # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together).
+      - name: Check what the image declares
+        run: |
+          user="$(docker image inspect --format '{{.Config.User}}' schemapro-api:ci)"
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' schemapro-api:ci)"
+          echo "user: ${user:-none}, command: $cmd"
+          case "$user" in
+            ''|root|0|root:*|0:*) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+          esac
+          if [ "$cmd" != '["node","dist/main.js"]' ]; then echo "::error::the image starts with $cmd, not [\"node\",\"dist/main.js\"]"; exit 1; fi
+
   web:
     name: Web — typecheck, build, bundle & browser gates
     runs-on: ubuntu-latest
@@ -486,7 +499,8 @@ jobs:
       # transaction. 34 560 rows (32 classes of 25 lessons a week) is over the database's bind limit of 32 767, which the read of the rows used to fail on, and the
       # adoptions are set statements and not one for each row (the probe asserts a handful of statements for any size, and that no statement takes long: a plan that
       # reads the school's rows once for each row of the set does). A second, small school has a tenth of its lessons come back with another class: those rows are
-      # taken and laid again, the rest adopted. As the API role; it builds its own schools (slug probe-stor-skola-*) and drops them.
+      # taken and laid again, the rest adopted. As the API role; it builds its own schools (slug probe-stor-skola-*) and drops them The same changed rows in the big school too
+      # (32 classes, 10 %: the rewrite of changed rows ran only on the small one, never on a chunk of 5 000; g624 F6): 21 s on a laptop, 167 statements.
       - name: Stor skola probe
         env:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
@@ -495,6 +509,7 @@ jobs:
           CLASSES=32 CHANGED=0 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
           CLASSES=4 CHANGED=10 VARIANT=ci npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
           CLASSES=16 CHANGED=0 KEPT=3 VARIANT=ci-kept npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
+          CLASSES=32 CHANGED=10 VARIANT=ci-changed npx ts-node --transpile-only scripts/test/probe-stor-skola.ts
 
       # Dela en lektion från en vecka (E6-2): a lesson cut at a Monday (and with a period in three), put together again, as the API role against the database. The rows follow
       # their own date and keep their ids, attendance, vikarie and note; every day the lesson ran on is run by exactly one half (40 random worlds); the refusals have their
