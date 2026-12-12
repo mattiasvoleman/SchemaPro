@@ -340,6 +340,19 @@ describe('Lägg det som går (e2e)', () => {
       expect(response.body).not.toHaveProperty('params');
     });
 
+    it('says a request no page makes with 400, REQUEST_NOT_VALID and the reason flat: a lesson moved twice (K2)', async () => {
+      const move = { lessonId: '77777777-7777-4777-8777-777777777777', dayOfWeek: 3, startTime: '10:00' };
+      const response = await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00', moves: [move, move] }] }).set(as('FULL')).expect(400);
+      expect(response.body).toMatchObject({ status: 400, code: 'REQUEST_NOT_VALID', params: { reason: 'NAMED_TWICE' } });
+    });
+
+    it('says a year that is not the school\'s with 404 and its code, and no params (K2)', async () => {
+      harness.tx['academicYear']!['findUnique']!.mockResolvedValue(null);
+      const response = await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00' }] }).set(as('FULL')).expect(404);
+      expect(response.body).toMatchObject({ status: 404, code: 'ACADEMIC_YEAR_NOT_FOUND' });
+      expect(response.body).not.toHaveProperty('params');
+    });
+
     it('lets the school\'s question in Direkt through as it is: 409, its code, and the two dates flat', async () => {
       const tray = harness.app.get(BoardTrayService);
       const versions = harness.app.get(ScheduleVersionsService);

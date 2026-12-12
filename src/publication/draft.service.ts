@@ -37,6 +37,7 @@ import {
   type PublishModeName,
 } from './publications.service';
 import { putPublishedMastersBack } from './draft-discard';
+import { ACADEMIC_YEAR_NOT_FOUND, DRAFT_RANGE_OUTSIDE } from '../common/problems';
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
@@ -353,7 +354,7 @@ export class DraftService {
         const { today, start, end } = await this.yearOf(tx, dto.academicYearId);
         const from = maxOf(dto.validFrom ?? today, today, start);
         const to = minOf(dto.validTo ?? end, end);
-        if (from > to) throw new BadRequestException('Intervallet ligger före i dag eller utanför läsåret.');
+        if (from > to) throw new BadRequestException({ message: 'Intervallet ligger före i dag eller utanför läsåret.', code: DRAFT_RANGE_OUTSIDE });
         const gates = settleGates([await lunchFinding(tx, schoolId)], DEFAULT_GATE_POLICY);
         if (gateVerdict(gates).needsAcknowledgement && dto.acknowledgeWarnings !== true) {
           throw new ConflictException({
@@ -443,7 +444,7 @@ export class DraftService {
       where: { id: academicYearId },
       select: { startDate: true, endDate: true, school: { select: { timezone: true } } },
     });
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     return {
       today: asDay(todayInZone(year.school.timezone)),
       start: asDay(year.startDate),

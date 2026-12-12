@@ -8,6 +8,7 @@ import { codeForDisplay, newCode, tokenHashOf } from './public-token';
 import type { CreatePublicLinkDto } from './dto/publication.dto';
 import { recordRead } from '../access-log/access-log';
 import { DEFAULT_VIEWER_MODES, modeFor, viewerIsOn, type ViewerMode, type ViewerModes } from './viewer-modes';
+import { PUBLIC_LINK_NOT_FOUND } from '../common/problems';
 
 export const PUBLIC_GROUP_TOO_SMALL = 'PUBLIC_GROUP_TOO_SMALL';
 export const PUBLIC_TEACHER_NOT_SHOWABLE = 'PUBLIC_TEACHER_NOT_SHOWABLE';
@@ -208,7 +209,7 @@ export class PublicLinksService {
     // A revoked link answers nothing and frames nowhere.
     return this.prisma.withRls(user, async (tx) => {
       const found = await tx.publicTimetableLink.findUnique({ where: { id }, select: { id: true, revokedAt: true } });
-      if (!found) throw new NotFoundException('Länken finns inte.');
+      if (!found) throw new NotFoundException({ message: 'Länken finns inte.', code: PUBLIC_LINK_NOT_FOUND });
       const row = await tx.publicTimetableLink.update({
         where: { id },
         data: { revokedAt: found.revokedAt ?? new Date() },

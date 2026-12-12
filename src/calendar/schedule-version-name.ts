@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { VERSION_NAME_INVALID } from '../common/problems';
 
 /**
  * Namnet på en version som en människa har skrivit (E9, g518 L-7): trimmat, och ett namn som inte syns är inget namn.
@@ -13,7 +14,7 @@ import { BadRequestException } from '@nestjs/common';
  */
 export function requireVersionName(name: string): string {
   const trimmed = name.trim();
-  if (trimmed.replace(/[\s\p{Cf}͏ᅟᅠ឴឵⠀ㅤﾠ]/gu, '').length === 0) throw new BadRequestException('name: a version needs a name you can see.');
-  if (trimmed.includes('\u0000')) throw new BadRequestException('name: a version name has no NUL character.');
+  if (trimmed.replace(/[\s\p{Cf}͏ᅟᅠ឴឵⠀ㅤﾠ]/gu, '').length === 0) throw new BadRequestException({ message: 'name: a version needs a name you can see.', code: VERSION_NAME_INVALID });
+  if (trimmed.includes('\u0000')) throw new BadRequestException({ message: 'name: a version name has no NUL character.', code: VERSION_NAME_INVALID });
   return trimmed;
 }

@@ -16,6 +16,7 @@ import { blockCardStale, MasterLessonsService, notABlockCard, type LessonWarning
 import { massEditTimeoutMs } from './mass-edit.service';
 import { toDateString } from './publish-days';
 import { exemptionsOf } from './lesson-exemption';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 export const BLOCK_SPLIT_TOO_BIG = 'BLOCK_SPLIT_TOO_BIG';
 /** The card's lessons were cut into parts that run different weeks: a lov that only some of its classes' årskurser have (SchoolBreaks, minGradeLevel) decides what a cut leaves of each. */
@@ -248,7 +249,7 @@ export class BlockCardSplitService {
     const moved = new Set(parts);
     // The lessons put together are the ones that are moved back: a half that names neither is no half of this card.
     if (dto.halves.some((half) => !moved.has(half.keepId) && !half.partIds.some((id) => moved.has(id)))) {
-      throw new BadRequestException('halves: varje lektion eller dess del ska stå bland korten som flyttas tillbaka.');
+      throw new BadRequestException({ message: 'halves: varje lektion eller dess del ska stå bland korten som flyttas tillbaka.', code: REQUEST_NOT_VALID, params: { reason: 'HALVES_NOT_AMONG_CARDS' } });
     }
     await lockYearsOfLessonsForGrundschemaEdit(tx, parts);
     await this.lessons.holdBlockCard(tx, parts);

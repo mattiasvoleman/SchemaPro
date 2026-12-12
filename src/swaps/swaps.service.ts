@@ -51,6 +51,7 @@ import type {
   SwapSlot,
   SwapUnit,
 } from './swap-types';
+import { LESSON_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 export const SWAP_STALE = 'SWAP_STALE';
 export const SWAP_SPLITS_PARALLEL = 'SWAP_SPLITS_PARALLEL';
@@ -255,9 +256,9 @@ export class SwapsService {
   // ---------------------------------------------------------------------------
 
   async suggest(dto: SuggestSwapsDto, user: AuthenticatedUser): Promise<SwapSuggestion> {
-    if ((dto.lessonId === undefined) === (dto.brick === undefined)) throw new BadRequestException('Name either lessonId or brick, and not both.');
+    if ((dto.lessonId === undefined) === (dto.brick === undefined)) throw new BadRequestException({ message: 'Name either lessonId or brick, and not both.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_AND_BRICK' } });
     if (dto.brick !== undefined && dto.makeRoom === undefined) {
-      throw new BadRequestException('A brick has no place to swap with: ask it with makeRoom.');
+      throw new BadRequestException({ message: 'A brick has no place to swap with: ask it with makeRoom.', code: REQUEST_NOT_VALID, params: { reason: 'BRICK_HAS_NO_SWAP' } });
     }
     if (dto.makeRoom !== undefined) return this.suggestRoom(dto, user);
     return this.suggestSwaps({ ...dto, lessonId: dto.lessonId! }, user);
@@ -271,7 +272,7 @@ export class SwapsService {
         where: { id: dto.lessonId },
         select: { id: true, academicYearId: true, isParked: true, fromPlacement: true, school: { select: { timezone: true } } },
       });
-      if (!picked) throw new NotFoundException('Master lesson not found.');
+      if (!picked) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       const empty = (immovable: SwapSuggestion['immovable']): SwapSuggestion => ({
         lessonId: picked.id,
         academicYearId: picked.academicYearId,
@@ -574,13 +575,13 @@ export class SwapsService {
    * hand move does. Nothing is written.
    */
   async pair(dto: PairSwapDto, user: AuthenticatedUser): Promise<SwapPair> {
-    if (dto.lessonId === dto.otherLessonId) throw new BadRequestException('Name two different lessons.');
+    if (dto.lessonId === dto.otherLessonId) throw new BadRequestException({ message: 'Name two different lessons.', code: REQUEST_NOT_VALID, params: { reason: 'TWO_LESSONS_NEEDED' } });
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.masterLesson.findMany({ where: { id: { in: [dto.lessonId, dto.otherLessonId] } }, select: STORED_LESSON_SELECT });
       const first = rows.find((row) => row.id === dto.lessonId);
       const second = rows.find((row) => row.id === dto.otherLessonId);
-      if (!first || !second) throw new NotFoundException('Master lesson not found.');
-      if (first.academicYearId !== second.academicYearId) throw new BadRequestException('The lessons are not of one läsår.');
+      if (!first || !second) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
+      if (first.academicYearId !== second.academicYearId) throw new BadRequestException({ message: 'The lessons are not of one läsår.', code: REQUEST_NOT_VALID, params: { reason: 'LESSONS_OF_TWO_YEARS' } });
       const academicYearId = first.academicYearId;
       const cannot = (immovable: NonNullable<SwapPair['immovable']>, lessonId: string): SwapPair => ({
         academicYearId,
@@ -802,8 +803,8 @@ export class SwapsService {
 
   async apply(dto: ApplySwapDto, user: AuthenticatedUser): Promise<SwapApplyResult> {
     // A brick is laid by a swap that makes room for one, said before anything is read.
-    if (dto.lay !== undefined && dto.forBrick !== true) throw new BadRequestException('lay: a brick is laid only by a swap that makes room for one (forBrick).');
-    if (dto.forBrick !== true && dto.lessonId === undefined) throw new BadRequestException('lessonId: name the lesson the schemaläggare picked.');
+    if (dto.lay !== undefined && dto.forBrick !== true) throw new BadRequestException({ message: 'lay: a brick is laid only by a swap that makes room for one (forBrick).', code: REQUEST_NOT_VALID, params: { reason: 'LAY_WITHOUT_BRICK' } });
+    if (dto.forBrick !== true && dto.lessonId === undefined) throw new BadRequestException({ message: 'lessonId: name the lesson the schemaläggare picked.', code: REQUEST_NOT_VALID, params: { reason: 'PICKED_MISSING' } });
     try {
       return await this.applyIn(dto, user);
     } catch (error) {
@@ -816,11 +817,11 @@ export class SwapsService {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       const ids = [...new Set(dto.moves.map((move) => move.lessonId))].sort();
-      if (ids.length !== dto.moves.length) throw new BadRequestException('moves: a lesson is named twice.');
+      if (ids.length !== dto.moves.length) throw new BadRequestException({ message: 'moves: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
       // The lessons the schemaläggare chose themselves, and so may be locked: the picked one and, for a swap of two marked, the other. With
       // forBrick the moves make room for a lesson that stands nowhere and no lesson of them was chosen: every one is an automat's to move.
       const chosen = dto.forBrick === true ? [] : [dto.lessonId!, ...(dto.alsoPicked ?? [])];
-      if (chosen.some((id) => !ids.includes(id))) throw new BadRequestException('lessonId: the picked lesson is not among the moves.');
+      if (chosen.some((id) => !ids.includes(id))) throw new BadRequestException({ message: 'lessonId: the picked lesson is not among the moves.', code: REQUEST_NOT_VALID, params: { reason: 'PICKED_NOT_IN_MOVES' } });
 
       // The edit's share of the year's regeneration lock, then the rows held to
       // COMMIT in id order, before anything is read: the slots compared below
@@ -879,7 +880,7 @@ export class SwapsService {
       }
       const leader = rows[0]!;
       if (rows.some((row) => row.academicYearId !== leader.academicYearId)) throw swapStale();
-      if (dto.lay !== undefined && dto.lay.academicYearId !== leader.academicYearId) throw new BadRequestException('lay: not the läsår of the moves.');
+      if (dto.lay !== undefined && dto.lay.academicYearId !== leader.academicYearId) throw new BadRequestException({ message: 'lay: not the läsår of the moves.', code: REQUEST_NOT_VALID, params: { reason: 'LAY_OF_OTHER_YEAR' } });
 
       // The minutes are the parsed clocks' — the very values written below — so that
       // the clash rule judges the time that is stored.
@@ -894,12 +895,12 @@ export class SwapsService {
         const row = byId.get(move.lessonId)!;
         const length = move.from.endMinutes - move.from.startMinutes;
         if (move.to.startMinutes >= move.to.endMinutes || move.to.endMinutes - move.to.startMinutes !== length) {
-          throw new BadRequestException('moves: a lesson keeps its length.');
+          throw new BadRequestException({ message: 'moves: a lesson keeps its length.', code: REQUEST_NOT_VALID, params: { reason: 'LENGTH_CHANGED' } });
         }
-        if (move.to.dayOfWeek < 1 || move.to.dayOfWeek > WEEKDAY_MAX) throw new BadRequestException('moves: no such weekday.');
+        if (move.to.dayOfWeek < 1 || move.to.dayOfWeek > WEEKDAY_MAX) throw new BadRequestException({ message: 'moves: no such weekday.', code: REQUEST_NOT_VALID, params: { reason: 'NO_SUCH_WEEKDAY' } });
         // The school week is Monday to Friday: the judge refuses a Saturday (SCHOOL_DAY) on every other road, and a lesson written there is locked by
         // this very write and sent to the engine as a fixed lesson on a day it does not schedule. One move is enough to ask for it (g514 L-4).
-        if (move.to.dayOfWeek > SCHOOL_WEEK_END) throw new BadRequestException('moves: not a school day (Monday to Friday).');
+        if (move.to.dayOfWeek > SCHOOL_WEEK_END) throw new BadRequestException({ message: 'moves: not a school day (Monday to Friday).', code: REQUEST_NOT_VALID, params: { reason: 'NOT_A_SCHOOL_DAY' } });
         // Where the page saw it, or the proposal is about a timetable that has moved. A room change is seen the same way: the lesson stands in the
         // room the proposal says it leaves.
         if (
@@ -911,13 +912,13 @@ export class SwapsService {
         ) {
           throw swapStale();
         }
-        if (move.room !== undefined && move.room.to === move.room.from) throw new BadRequestException('moves: a room change names another room.');
+        if (move.room !== undefined && move.room.to === move.room.from) throw new BadRequestException({ message: 'moves: a room change names another room.', code: REQUEST_NOT_VALID, params: { reason: 'ROOM_NOT_CHANGED' } });
       }
       // A room the move gives a lesson is one of this school's (RLS shows the school's rooms and no others).
       const givenRooms = [...new Set(moves.flatMap((move) => (move.room ? [move.room.to] : [])))];
       if (givenRooms.length > 0) {
         const found = await tx.room.findMany({ where: { id: { in: givenRooms } }, select: { id: true } });
-        if (found.length !== givenRooms.length) throw new BadRequestException('moves: no such room.');
+        if (found.length !== givenRooms.length) throw new BadRequestException({ message: 'moves: no such room.', code: REQUEST_NOT_VALID, params: { reason: 'NO_SUCH_ROOM' } });
       }
 
       // The weekdays the lessons land on: their lunch locks before the world is read (a class's one break is asked of that world, and two writes that read it side by side take it
@@ -1228,7 +1229,7 @@ export class SwapsService {
  */
 function clockMinutes(value: string): number {
   const minutes = minutesOf(parseTimeString(value));
-  if (clockOf(minutes) !== value) throw new BadRequestException(`moves: ${value} is not a clock of the day (HH:MM, 00:00–23:59).`);
+  if (clockOf(minutes) !== value) throw new BadRequestException({ message: `moves: ${value} is not a clock of the day (HH:MM, 00:00–23:59).`, code: REQUEST_NOT_VALID, params: { reason: 'NOT_A_CLOCK' } });
   return minutes;
 }
 

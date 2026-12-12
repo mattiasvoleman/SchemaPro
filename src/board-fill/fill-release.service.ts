@@ -11,6 +11,7 @@ import { lockYearForRegeneration } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { stale } from './board-fill.service';
 import type { FillReleaseDto } from './dto/fill-release.dto';
+import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /*
  * LÅS UPP OMGÅNGEN (E13, a): the lessons a Ta in laid, handed to the engine.
@@ -58,7 +59,7 @@ export class FillReleaseService {
   ) {}
 
   async release(dto: FillReleaseDto, user: AuthenticatedUser): Promise<FillReleaseResult> {
-    if (new Set(dto.lessonIds).size !== dto.lessonIds.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    if (new Set(dto.lessonIds).size !== dto.lessonIds.length) throw new BadRequestException({ message: 'lessonIds: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     try {
       return await this.releaseIn(dto, user);
     } catch (error) {
@@ -71,7 +72,7 @@ export class FillReleaseService {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The year is the school's before its lock is taken, as Ta in's is (a year that is nobody's here would queue the school that owns it behind a stranger).
-      if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException('Läsåret finns inte.');
+      if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
       await lockYearForRegeneration(tx, dto.academicYearId);
       const runs = await tx.optimizationJob.findMany({ where: { academicYearId: dto.academicYearId, status: { in: ['PENDING', 'RUNNING'] } }, select: { status: true, leaseUntil: true, createdAt: true } });
       if (runs.some((run) => abandonedAt(run, new Date()) === null)) {

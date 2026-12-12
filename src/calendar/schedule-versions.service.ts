@@ -38,6 +38,7 @@ import {
   type TemplatePairing,
 } from './restore-calendar';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
+import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
 /**
  * One lesson inside a version snapshot (times as `HH:MM`, dates as
@@ -318,7 +319,7 @@ export class ScheduleVersionsService {
         },
       });
       if (!version) {
-        throw new NotFoundException('Schedule version not found.');
+        throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       }
       return {
         id: version.id,
@@ -349,7 +350,7 @@ export class ScheduleVersionsService {
         },
       });
       if (!version) {
-        throw new NotFoundException('Schedule version not found.');
+        throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       }
 
       // The year's regeneration lock, second, as Generera's persist and a
@@ -397,7 +398,7 @@ export class ScheduleVersionsService {
 
     const lessons = version.lessons as unknown as VersionLesson[];
     if (!Array.isArray(lessons)) {
-      throw new BadRequestException('Version snapshot is malformed.');
+      throw new BadRequestException({ message: 'Version snapshot is malformed.', code: VERSION_SNAPSHOT_INVALID });
     }
 
     // Every time is parsed before the wipe. A throw would roll the
@@ -767,7 +768,7 @@ export class ScheduleVersionsService {
         select: { id: true },
       });
       if (!version) {
-        throw new NotFoundException('Schedule version not found.');
+        throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       }
       await tx.scheduleVersion.delete({ where: { id: versionId } });
       return { id: versionId };
@@ -835,7 +836,7 @@ export class ScheduleVersionsService {
       select: { id: true, schoolId: true },
     });
     if (!year) {
-      throw new NotFoundException('Academic year not found.');
+      throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     }
 
     const lessons = await tx.masterLesson.findMany({
@@ -1106,13 +1107,13 @@ function parseHHMM(value: string): Date {
  */
 function checkedFields(lesson: VersionLesson): Record<string, never> {
   if (!Number.isInteger(lesson.dayOfWeek) || lesson.dayOfWeek < 1 || lesson.dayOfWeek > 7) {
-    throw new BadRequestException(`Version snapshot contains an invalid weekday: "${String(lesson.dayOfWeek)}".`);
+    throw new BadRequestException({ message: `Version snapshot contains an invalid weekday: "${String(lesson.dayOfWeek)}".`, code: VERSION_SNAPSHOT_INVALID });
   }
   if (lesson.recurrence !== undefined && !SNAPSHOT_RECURRENCES.includes(lesson.recurrence)) {
-    throw new BadRequestException(`Version snapshot contains an invalid recurrence: "${String(lesson.recurrence)}".`);
+    throw new BadRequestException({ message: `Version snapshot contains an invalid recurrence: "${String(lesson.recurrence)}".`, code: VERSION_SNAPSHOT_INVALID });
   }
   if (typeof lesson.isLocked !== 'boolean') {
-    throw new BadRequestException(`Version snapshot contains an invalid lock: "${String(lesson.isLocked)}".`);
+    throw new BadRequestException({ message: `Version snapshot contains an invalid lock: "${String(lesson.isLocked)}".`, code: VERSION_SNAPSHOT_INVALID });
   }
   return {};
 }
