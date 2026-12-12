@@ -140,6 +140,8 @@ function useMergeCandidates(lesson: MasterLesson | null | undefined): Half[] {
     );
     return () => {
       stale = true;
+      // What was found is of that opening: a dialog opened again for the same lesson asks again and offers nothing until it is answered (g684 F10 c).
+      setFound(null);
     };
   }, [id]);
   return found && found.id === id ? found.halves : [];
