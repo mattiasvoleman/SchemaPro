@@ -141,6 +141,83 @@ Added since 2026-10-11:
 - changing many lessons: *Byt plats*, *Gör plats*, *Annan ledig sal*, *Flera på en gång* (move, room, teacher, parking, lock and removal for a selection, with the answer before the write, and an *Ångra*), and a change from week N for a lesson, a block card or a selection;
 - seeing and keeping the week: *Översikten* (a row for every class, teacher or room), the view beside the board with a lesson's class, teacher and room, an address that holds what the page shows, a saved version at every publication and a history with a way back to each step, and a refusal with a message when someone else changed the lesson first. The database itself holds a teacher, a room and a class once at a time: a double booking is refused at commit (DEPLOYMENT §53).
 
+**Modules on main** (2026-12-12; one line each, the user manual's chapter in brackets: A for the administrator's manual, L for the teacher's and V for the guardian's). The gateway has 53 modules under `src/` (46 that are the product and 7 that are plumbing), beside the engine and the apps.
+
+*Planning: grunddata, timplan and tjänst*
+- `src/resources`: The school's grunddata: läsår, ämnen, salar, klasser, timplansposter, ramtider, raster, lunchsittningar, lov and availability, kept by the administrator; teachers set their own arbetstid. [A 3.1-3.4, 4.2, 4.4, 4.5, 5.1]
+- `src/school-units`: The school's skolenheter and their årskurs span; units linked to the SS12000 source take name and code from it. Administrator. [A 3.4]
+- `src/sites`: Skolområden and the minutes of travel between them: a lesson edit and a vikarie suggestion warn, and a teacher's load counts restid. Administrator. [A 2.5, 3.3]
+- `src/timplan`: The lokal timplan in minutes per week, its decision, the check against skolförordningen and täckning; the Undervisningstid card for families. Administrator writes; teachers read. [A 4.1; V 7]
+- `src/staffing`: Tjänstefördelning: each teacher's tjänst, behörighet, uppdrag and load in minutes against riktmärke, plus unstaffed posts. Administrator; teachers read their own Min tjänst. [A 4.3; L 3.2]
+- `src/requirement-placements`: Förlagda poster: the administrator places a timplanspost's lessons, or a parallel block's, at fixed times before Generera, judged by the board's own clash rule. [A 4.2]
+- `src/supervision`: Rastvaktsschema: rastvaktsområden and the passes of the year laid over the raster, showing breaks nobody watches and each teacher's passes. Administrator writes; teachers read. [A 4.6]
+- `src/analysis`: Analys och planering: nyckeltal per teacher and school, cost basis per pupil and löneunderlag with konton; every administrator reads figures, payroll needs HR-läs. [A 6.21]
+- `src/year-rollover`: Rulla vidare: carries a läsår, its tjänster and uppdrag into the next, then Aktivera moves the pupils on. Administrator, each June. [A 8, 8.1-8.3]
+
+*Scheduling and the board*
+- `src/optimization`: Generera: runs the engine for the grundschema as a queue entry, Kontrollera veckan, room and staffing proposals, Schemaförslag and the school's optimization profile. Administrator. [A 5.1, 5.2, 5.4, 5.9, 4.3]
+- `src/calendar`: Editing the grundschema with a judge, Möjliga tider and many lessons at once; saved versions; cancel, vikarie and room on dated lessons. Administrator. [A 5.3, 5.5, 6.1]
+- `src/board-tray`: Att lägga: a brick on the tray for each lesson the week lacks, and the write that lays one or locks many lessons. Administrator. [A 5.3]
+- `src/board-fill`: Lägg det som går proposes where missing lessons fit, Ta in writes the proposal, Fråga motorn asks the engine the same question. Administrator. [A 5.3]
+- `src/swaps`: Byt plats, Gör plats and Annan ledig sal: suggests and applies swaps and move chains, with the answer shown before the write. Administrator. [A 5.3]
+- `src/class-teacher`: Klasslärarens schema: a klasslärare edits their class's week inside the frame the schemaläggare sets, in a draft the schemaläggare or they publish. [A 6.19; L 3.6]
+- `src/exams`: Provplanering: the school's exams and skrivsalar, with invigilators, laid by a planner that asks the engine; an exam is a schemabrytande aktivitet. Administrator. [A 6.5]
+
+*Publishing and the calendar*
+- `src/publication`: Publishing with validity, draft and gates; Avbokning; schemabrytande aktiviteter; printed weeks; and Schemavisaren for anyone with a link or code. Administrator. [A 5.6, 5.7, 5.8, 6.5, 7.1]
+- `src/calendar-feed`: Kalenderprenumeration: a personal feed of the published week, for the calendar app of a teacher, pupil, guardian or administrator, opened by a secret address. [A 7.6; L 3.3; V 3.1]
+
+*The school day: absence, cover and attendance*
+- `src/cover`: Vikarieplanering: lärarfrånvaro, the Vikarietavla with ranked suggestions and Fördela dagen, Vikariefrågan to colleagues, the vikarie pool, hours and rastvakt cover. Administrator; teachers and vikarier. [A 6.2, 6.3, 6.4; L 7]
+- `src/attendance`: Närvaro: a teacher records each lesson's attendance in its first minutes, also from the offline app; the administrator reads summaries. [A 6.6; L 4.1-4.3]
+- `src/school-day`: Skolans dag i ett svep: day and week of classes, teachers and rooms as grids, and who and what is free. Administrator and teachers. [A 6.15; L 3.5]
+- `src/lesson-moves`: Elevens lektion för dagen: a teacher, mentor or administrator moves one pupil, for one date, from a lesson to a parallel one. [A 6.1]
+- `src/lesson-log`: Lektionslogg: a teacher's topic and homework for a lesson, seen by its pupils and guardians, plus a substitute note; the klassbok prints a class's period. [A 6.11; L 3.4]
+- `src/crisis`: Krisläge: an alarm for utrymning or inrymning with the teachers' uppropet, a live view and a protocol. Administrator starts; teachers mark pupils. [A 6.14; L 4.7; V 6.3]
+- `src/room-bookings`: Lokalbokningar: a teacher books a room; a room that needs approval waits for the administrator's decision. [A 6.8; L 5]
+- `src/local`: Lokal: bookable resources that are not rooms, associations that hire a room after school, and a utilisation report. Administrator; teachers book resources. [A 6.22; L 5.1]
+- `src/meal-counts`: Måltidskollen: portions per lunch sitting for the kitchen, as a page and Excel file and a daily letter to the kitchen. Administrator. [A 6.18]
+- `src/absence-watch`: Frånvarobevakning: limits the administrator sets for absence, counted nightly, with findings and a digest for mentor, rektor, kansli or guardian. [A 6.12; L 4.5; V 6.2]
+- `src/absence-stats`: Frånvarostatistik över tid: absence month by month over three läsår per class and pupil, with patterns for a development talk. Administrator and mentor. [A 6.17; L 4.9]
+- `src/reporting-rate`: Rapporteringsgrad: each teacher's share of held lessons with a saved register, with optional reminders. Administrator reads all; a teacher reads their own. [A 6.13; L 4.6]
+
+*Families and pupils*
+- `src/family`: Guardian links, the family's published week (Mina barn), sick reports, and leave requests that the school decides; guardian, pupil of age, mentor and administrator. [A 6.7, 6.23; L 4.4; V 3, 4, 5]
+- `src/ack`: Kvittens: a teacher or administrator asks a guardian to confirm a message, sees who confirmed and when, and one reminder goes out. [A 6.16; L 4.8; V 6.4]
+- `src/checklists`: Checklistor: instruction proofs (which pupils have been instructed) and consent lists, with the consent asked of guardians through Kvittens. Teacher and administrator. [A 6.20; L 4.10, 4.11]
+- `src/notifications`: Notiser: each person's inbox, e-mail and push preferences, device registration, and delivery of mail and push that survives a restart. All roles. [A 6.10; L 6; V 6, 6.1]
+
+*People and access*
+- `src/users`: The school's people: invitations, administrator profiles and role changes, pupils in bulk, skyddad identitet, and the list of schools a login belongs to. Administrator. [A 3.5, 2.2, 2.3]
+- `src/sign-in`: Logga in med skolkonto: the administrator chooses Microsoft or Google sign-in per e-mail domain and may require it for staff; the operator turns it on. [A 7.5]
+- `src/huvudman`: Huvudman: a kommun or friskola owner keeps its members, its schools and its SS12000 keys; its members read the owned schools as läsare. Kommunadministratör. [A 2.4, 7.4]
+- `src/sharing`: Delade lokaler och lärare: the minutes between schools of one huvudman, teachers two schools share, and salslån between the schools. Administrator. [A 2.5]
+- `src/access-log`: Läslogg: shows the administrator who has read a person's information, when and through which channel (web, app, integration, calendar). [A 7.4]
+- `src/gallring`: Gallring: the school's retention decisions, with a preview, and the nightly job that applies them and pseudonymises a departed person. Administrator. [A 7.4]
+- `src/school-export`: Hela skolans data: rektor or a full administrator orders a file of everything, kept three days, and Registerutdrag for one person. [A 7.4]
+
+*Data in and out*
+- `src/import`: CSV import of teachers, pupils, guardians, groups, subjects, rooms, behörighet, uppdrag, timplan and timplansposter. Administrator. [A 3.6, 3.8]
+- `src/import-templates`: Kolumnmappning: a school's saved column mappings for its import files, so differently named columns are read the same way each time. Administrator. [A 3.6]
+- `src/intake`: Vad kom in: a read-only count of what the school's grunddata holds and what is missing before Generera. Administrator. [A 3.7]
+- `src/schedule-exchange`: Schema som fil: exports the grundschema as a table, Untis or aSc file, and imports one after a preview, even as a saved version. Administrator. [A 7.7, 3.8]
+- `src/integration`: SS12000 both ways: pulls the roster through a reviewed diff, serves data to systems with an API key, and records rektor's attendance-sharing decision. Administrator. [A 7.2, 7.3]
+
+*Operation (plumbing)*
+- `src/auth`: Plumbing: verifies the sign-in token and decides which role and administrator profile may call each route.
+- `src/config`: Plumbing: validates the environment at startup and exposes typed settings to every module.
+- `src/database`: Plumbing: the shared database service and connection pool that every module reads and writes through.
+- `src/health`: Plumbing: liveness and readiness probes (/health, /health/ready) without sign-in, for the operator's hosting.
+- `src/jobs`: Plumbing: the job runner that the nightly and periodic jobs of other modules register with, and the count readiness reports.
+- `src/openapi`: Plumbing: serves the OpenAPI description of /api/v1 to administrators, for the school's IT department; no web page calls it. [A 7.3]
+- `src/realtime`: Plumbing: Socket.IO live updates for staff, so the board, the Vikarietavla and Krisläge refresh and show who is editing.
+
+*The other two parts of the product*
+- `optimization-engine/`: The engine (motorn): a FastAPI service on OR-Tools CP-SAT that lays the grundschema, rooms, staffing and exams, checks a week and names refusal causes. [A 5.1, 5.2]
+- `mobile/`: Expo apps: staff and pupils (schedule, offline attendance, vikarie requests, Krisläge) and guardians (Mina barn week, sick report, leave, Kvittens); only Krisläge for administrators. [L 4; V 8]
+
+Three directories under `src/` have no module of their own: `common` (shared rules and readers that many modules import), `demo-school` (when the demo school may be deleted and made again) and `operator` (helpers for the script that makes a school and its first administrator).
+
 **Constraints that shape design today:**
 - Sign-in is by e-mail and password, and for staff a school account (Microsoft Entra ID or Google Workspace) that a school can choose and then require. The school account is built and off until the operator takes the setup steps (DEPLOYMENT §11); guardians and pupils sign in with a password. SSO through Skolfederation, BankID and Freja is not built yet, and municipal procurement expects it.
 - The generator models parallel blocks (a språkval can be a block, which lays its posts at the same times), A/B weeks (a post can go odd or even weeks, and the two are planned separately), a teacher's daily cap and days, and *Sprid ämnen över veckan* as a weight (the user manual, chapters 3–5). What it does not do is lay the week of a school of a certain form within its budget: a högstadium with most subjects in groups across the classes, half groups, teachers on long chains of parallel groups and subjects that run one term only gets a TIMEOUT where a school whose subjects are taught class by class gets one within about half a minute (DEPLOYMENT §35, user manual 5.2). A refused or timed-out week says why and offers changes; it does not lay itself. What a school can do then is lay it on the board: *Lägg det som går* reached 84 to 95 % of the lessons of a measured whole-school week of that form (a ceiling, measured without the judge), what it left the engine proved impossible with the rest standing, and no measured road lays the week whole (DEPLOYMENT §35.11).
