@@ -67,13 +67,15 @@ Gatewayen begränsar anropen per klientadress. Standardvärdet är ${defaults.TH
 
 Alla fel har samma form, \`application/problem+json\` enligt RFC 7807 (schemat \`Problem\`): \`type\`, \`title\`, \`status\`, \`detail\`, \`instance\` (sökvägen) och \`traceId\` (ett id som loggen kan matchas mot), och vid behov \`errors\` (fältvisa valideringsfel), \`code\` (ett maskinläsbart namn att förgrena på) och \`params\` (värdena i kodens mening). Interna detaljer, stackspår och SQL lämnar aldrig gatewayen.
 
+Varje operation listar de fel den kan svara med. 400, 401, 403 och 429 är desamma för varje route bakom vakten. **404** (det anropet pekar ut finns inte, eller finns inte på den här skolan) och **409** (anropet strider mot hur det står just nu) listas på de operationer där en läsning av källan finner att gatewayens egen kod kan ge dem. Ett fel som bara kastas genom en variabel eller ett gränssnitt hittas inte, så att ett 404 eller 409 saknas på en operation är inget löfte om att den aldrig svarar så; \`code\` säger vilket fel det är och \`params\` bär det som meningen behöver. Därutöver kan varje skrivande route svara 409 \`WRITE_CONFLICT\` när databasen avbryter en ändring för att en annan skrev samtidigt, och 409 när en unik nyckel redan finns; det står inte på varje operation. En rad som tillhör en annan skola svarar 404, aldrig 403.
+
 ## Svar
 
 Förfrågningskroppar och frågeparametrar beskrivs ur DTO-klasserna, med deras regler (gränser, format, uppräkningar). Svar beskrivs som JSON-objekt: de är i regel databasens rader eller tjänsternas sammanställningar och har ingen egen klass att läsa ett schema ur. Ett lyckat svar utan \`content\` är ett svar vars innehåll beskrivningen inte säger något om, för att routen saknar typad returtyp (204 är svaret utan innehåll). En route som svarar med en fil (den sätter Content-Disposition eller skriver svaret själv) anges som en fil, \`format: binary\`, och inte som JSON.
 
 ## English summary
 
-Rastra's administration API: every route under \`/api/v1\`, generated from the gateway's controllers and DTO classes. Authentication is a Supabase JWT as a Bearer token; the school is chosen with the \`${SCHOOL_HEADER_NAME}\` header when a login has roles at several schools. Dates are ISO 8601, ids are UUIDs, errors are RFC 7807 \`application/problem+json\`, and every read of personal data is written to the access log (läslogg). Not covered: the SS12000 providers (\`/ss12000/*\`, integration key), the public routes (\`/public/v1/*\`) and the health probes.
+Rastra's administration API: every route under \`/api/v1\`, generated from the gateway's controllers and DTO classes. Authentication is a Supabase JWT as a Bearer token; the school is chosen with the \`${SCHOOL_HEADER_NAME}\` header when a login has roles at several schools. Dates are ISO 8601, ids are UUIDs, errors are RFC 7807 \`application/problem+json\` (an operation lists the 404 and 409 it can answer, with a \`code\` that says which), and every read of personal data is written to the access log (läslogg). Not covered: the SS12000 providers (\`/ss12000/*\`, integration key), the public routes (\`/public/v1/*\`) and the health probes.
 `.trim();
 
 /** The security scheme of the bearer token. */

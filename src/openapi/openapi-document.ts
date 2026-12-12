@@ -16,6 +16,7 @@ import {
 } from '@nestjs/swagger';
 import type { ProblemDetails } from '../common/interfaces/problem-details.interface';
 import { API_DESCRIPTION, BEARER_DESCRIPTION, SCHOOL_HEADER_NAME, SCHOOL_PARAMETER_DESCRIPTION } from './description';
+import { CONFLICT_ANSWERS, NOT_FOUND_ANSWERS } from './problem-answers';
 import { operationIdOf, routesOf, type HttpVerb, type RouteInfo } from './route-table';
 
 /** The routes the document describes: the gateway's own, versioned in the path. */
@@ -77,6 +78,12 @@ const COMMON_RESPONSES: Readonly<Record<string, ResponseObject>> = {
   Forbidden: problem(
     'Personens roll eller administratörsprofil får inte anropet (`x-roles`, `x-admin-write`), eller kontot har ingen aktiv roll på den skola som anropet pekar ut. `code` säger vilket.',
   ),
+  NotFound: problem(
+    'Det anropet pekar ut finns inte, eller finns inte på den här skolan: en lektion, ett läsår, en version, en klass eller något annat som anropet namnger i sökvägen eller i kroppen. En rad som tillhör en annan skola är alltid 404 och aldrig 403. `code` säger vad som saknas (`LESSON_NOT_FOUND`, `ACADEMIC_YEAR_NOT_FOUND`, …) och `params` det som meningen behöver.',
+  ),
+  Conflict: problem(
+    'Anropet strider mot hur det står just nu: en dubbelbokning, en ändring som någon annan hunnit göra, ett lås, en körning som pågår, eller en ändring som databasen avbröt för att en annan skrev samtidigt. Inget sparades. `code` säger vilket (`MASTER_LESSON_REFUSED`, `SCHEDULE_BUSY`, `WRITE_CONFLICT`, …), och `params` det som meningen behöver.',
+  ),
   TooManyRequests: {
     ...problem('För många anrop från samma adress inom tidsfönstret. Vänta `Retry-After` sekunder.'),
     headers: {
@@ -90,7 +97,18 @@ const COMMON_STATUSES: ReadonlyArray<readonly [string, string]> = [
   ['400', 'BadRequest'],
   ['401', 'Unauthorized'],
   ['403', 'Forbidden'],
+  ['404', 'NotFound'],
+  ['409', 'Conflict'],
   ['429', 'TooManyRequests'],
+];
+
+/**
+ * The common answers every operation lists, and those it lists only when something on its way can give them: a 404 or a 409 is a fact about the route's own reading and writing
+ * (src/openapi/problem-answers.ts, read off the source by test/utils/problem-answers-analysis.ts), where 400, 401, 403 and 429 are the same for every route behind the guard.
+ */
+const answersOf = (operationId: string | undefined): readonly string[] => [
+  ...(operationId !== undefined && NOT_FOUND_ANSWERS.has(operationId) ? ['404'] : []),
+  ...(operationId !== undefined && CONFLICT_ANSWERS.has(operationId) ? ['409'] : []),
 ];
 
 const SCHOOL_PARAMETER: ParameterObject = {
@@ -210,7 +228,11 @@ export function shapeOperation(operation: OperationObject, route: RouteInfo): Sh
     responses[status] = shaped;
   }
   if (!route.isPublic) {
-    for (const [status, name] of COMMON_STATUSES) responses[status] = { $ref: `#/components/responses/${name}` };
+    const specific = answersOf(route.operationId);
+    for (const [status, name] of COMMON_STATUSES) {
+      if ((status === '404' || status === '409') && !specific.includes(status)) continue;
+      responses[status] = { $ref: `#/components/responses/${name}` };
+    }
   }
 
   const writesAsAdministrator =
