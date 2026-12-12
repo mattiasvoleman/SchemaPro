@@ -2758,6 +2758,22 @@ describe('MasterLessonsService', () => {
       const found = await service.findConflicts(tx as never, basis, identity, candidate({ teacherId: null, roomId: null }), { against: [touching] });
       expect(kinds(found)).toEqual(['GROUP']);
       expect(found[0]!.message).toContain('ombyte eller dusch');
+      // The 20 minutes the pupils need between the two, as a number the judge can send flat and the sentence can say (g462 L-7).
+      expect(found[0]!.pupilMinutes).toBe(20);
+    });
+
+    it('says the sum of the earlier lesson’s shower and the later one’s ombyte as the minutes the pupils need between them, and not for a clash by the clock (g462 L-7)', async () => {
+      arrangeBuffers([
+        { studentGroupId: GROUP_ID, subjectId: OTHER_SUBJECT_ID, minutesAfter: 20 },
+        { studentGroupId: GROUP_ID, subjectId: SUBJECT_ID, minutesBefore: 10 },
+      ]);
+      const before = given({ studentGroupId: GROUP_ID, startTime: t('09:00'), endTime: t('10:00') });
+      const found = await service.findConflicts(tx as never, basis, identity, candidate({ teacherId: null, roomId: null }), { against: [before] });
+      expect(found.map((one) => one.pupilMinutes)).toEqual([30]);
+      // Lessons that share the clock are the plain rule's, and have no gap to say.
+      const sharing = given({ studentGroupId: GROUP_ID, startTime: t('10:00'), endTime: t('11:00') });
+      const same = await service.findConflicts(tx as never, basis, identity, candidate({ teacherId: null, roomId: null }), { against: [sharing] });
+      expect(same.map((one) => one.pupilMinutes)).toEqual([undefined]);
     });
 
     it('does not hold a lesson of the template to the date when the date’s lessons do not include it', async () => {

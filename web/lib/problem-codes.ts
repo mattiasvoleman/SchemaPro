@@ -84,7 +84,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   MASS_EDIT_TIMED_OUT: ["seconds"],
   MASS_EDIT_ANSWER_CHANGED: ["going", "clashing", "names"],
   MASS_EDIT_LESSON_GONE: [],
-  MASTER_LESSON_REFUSED: ["reason", "schools?", "resource?", "pupilTime?", "className?", "subjectName?", "day?", "start?", "end?", "noBreak?", "onMeal?", "minutes?", "windowStart?", "windowEnd?", "dated?", "periodFrom?", "periodTo?", "periodMany?", "merged?", "cut?", "also?"],
+  MASTER_LESSON_REFUSED: ["reason", "schools?", "resource?", "pupilTime?", "className?", "subjectName?", "day?", "start?", "end?", "noBreak?", "onMeal?", "minutes?", "withMinutes?", "windowStart?", "windowEnd?", "dated?", "periodFrom?", "periodTo?", "periodMany?", "merged?", "cut?", "also?"],
   NOTIFICATION_TYPE_NOT_OFFERED: [],
   NOTIFICATION_TYPE_REQUIRED: [],
   NOT_A_BLOCK_CARD: [],
