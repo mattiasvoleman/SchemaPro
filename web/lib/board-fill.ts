@@ -94,6 +94,45 @@ export interface FillApplied {
   moved?: string[];
 }
 
+/** What a hand-over answers (src/board-fill/fill-release.service.ts, FillReleaseResult). */
+export interface FillReleased {
+  academicYearId: string;
+  /** The version saved before the write; null when nothing was handed over. */
+  versionId: string | null;
+  /** The lessons handed over now, and the ones that were the machine's and unlocked already. */
+  released: number;
+  already: number;
+  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, or with other classes or named pupils). */
+  kept: Array<{ lessonId: string; reason: string }>;
+  /** What this left the year as: the Ångra of the round before it restores only while the year still holds this. */
+  after: string;
+}
+
+/**
+ * "Lås upp omgången" (E13): the lessons a Ta in laid or moved, handed to the engine as its own: unlocked, and the machine's, so that Generera can start from them
+ * ("Årets grundschema som det är") instead of holding them fast. After a version, in one transaction; nothing moves.
+ */
+export function releaseFill(academicYearId: string, lessonIds: readonly string[], versionName?: string): Promise<FillReleased> {
+  const name = versionName?.trim().slice(0, FILL_VERSION_NAME_MAX);
+  return api.post<FillReleased>("/api/v1/board-fill/release", { academicYearId, lessonIds: [...lessonIds], ...(name ? { versionName: name } : {}) });
+}
+
+/** The reasons a brick that was left is one that "får flytta" may make room for (src/board-fill/fill-move.ts, MOVABLE_REASONS): held to the gateway's list by board-fill.contract.test.ts. */
+export const FILL_MOVABLE_REASONS: readonly FillLeftReason[] = ["NO_FREE_START", "NO_ROOM", "JUDGE"];
+
+/**
+ * A brick named as the tray names it, from the key an answer gives it (`postId|teacherId or -|minutes|nth`, src/board-fill/brick-key.ts): what a question about chosen bricks
+ * (scope BRICKS) takes. Null for a key that is not one.
+ */
+export function brickRefOfKey(key: string): { postId: string; teacherId: string | null; minutes: number; nth: number } | null {
+  const [postId, teacher, minutes, nth, ...rest] = key.split("|");
+  if (!postId || !teacher || rest.length > 0) return null;
+  const length = Number(minutes);
+  const index = Number(nth);
+  if (!Number.isInteger(length) || length <= 0 || !Number.isInteger(index) || index <= 0) return null;
+  return { postId, teacherId: teacher === "-" ? null : teacher, minutes: length, nth: index };
+}
+
 export interface FillRequest {
   academicYearId: string;
   scope: FillScope;
@@ -234,12 +273,18 @@ export function fillFailureOf(error: unknown): FillFailure {
  */
 export type FillShownReason = FillLeftReason | "TIME_TRIED" | "OTHER";
 
+/**
+ * The reason a brick that was left is shown under, by the count and by the list alike (g715 F8). A reason a newer gateway gave that this page has no sentence for is "OTHER", so that every brick left is
+ * counted and listed somewhere. A brick the time ran out on after it had been tried is a reason of its own for the reader (TIME_TRIED): "not tried" is not what is true of it (g536 L-6).
+ */
+export function shownReasonOf(entry: { reason: string; tried?: boolean }): FillShownReason {
+  return entry.reason === "TIME" && entry.tried === true ? "TIME_TRIED" : (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? (entry.reason as FillLeftReason) : "OTHER";
+}
+
 export function fillFigures(proposal: FillProposal): { laid: number; asked: number; left: number; byReason: Partial<Record<FillShownReason, number>> } {
   const byReason: Partial<Record<FillShownReason, number>> = {};
   for (const entry of proposal.left) {
-    // A reason a newer gateway gave that this page has no sentence for is counted as "OTHER", so that every brick left is counted somewhere. A brick the time ran out on after it
-    // had been tried is a reason of its own for the reader (TIME_TRIED): "not tried" is not what is true of it (g536 L-6).
-    const reason: FillShownReason = entry.reason === "TIME" && entry.tried === true ? "TIME_TRIED" : (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? entry.reason : "OTHER";
+    const reason = shownReasonOf(entry);
     byReason[reason] = (byReason[reason] ?? 0) + 1;
   }
   return { laid: proposal.placed.length, asked: proposal.asked, left: proposal.left.length, byReason };
