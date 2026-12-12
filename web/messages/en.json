@@ -2697,6 +2697,7 @@
     "noTeacherHint": "Give the post a teacher and the brick is laid with the next proposal.",
     "noTeacherLine": "{lesson}: {count, plural, one {# brick} other {# bricks}}",
     "blockBricks": "{count, plural, one {# brick is in a parallel block and is not laid by the fill.} other {# bricks are in parallel blocks and are not laid by the fill.}}",
+    "blockCards": "Parallel blocks are laid as cards: a lesson for each part at the same time, and the whole block or none of it.",
     "tooManyForTakeIn": "There are {count} bricks left, and a proposal holds at most {max}. Take a class or a year at a time.",
     "mayMove": "May lessons that already stand be moved?",
     "mayMoveHint": "Off: nothing that stands is moved. On: a brick that would not fit is laid by moving the lesson that stands in the way to a free place. A locked lesson is never moved, and only lessons that stand alone.",

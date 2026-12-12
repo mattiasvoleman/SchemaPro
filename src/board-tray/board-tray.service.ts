@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readBlockCards } from '../board-fill/read-block-cards';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
@@ -63,6 +64,8 @@ export interface TrayBrick {
   endDate: string | null;
   /** A post in a parallel block is laid with its block: the members share this id. */
   blockId: string | null;
+  /** The card the fill lays it in (E7c, board-fill/block-cards.ts): the bricks of one block with the same number are taken together, and a block is laid whole. Absent: the fill cannot lay it as a card. */
+  card?: number;
   /** Why the brick cannot be laid on its own, or null. */
   cannotPlace: 'BLOCK' | 'NO_TEACHER' | null;
   /**
@@ -377,6 +380,11 @@ export class BoardTrayService {
     }
     // The longest lessons first, then in a fixed order, so that a brick keeps its place from one read to the next.
     bricks.sort((a, b) => b.minutes - a.minutes || order(a.postId, b.postId) || order(a.teacherId ?? '', b.teacherId ?? '') || a.nth - b.nth);
+    // The year's blocks the fill can lay, marked on their bricks (E7c). A class's tray holds only that class's, which is never a whole block of several.
+    if (groupId === undefined) {
+      const cards = await readBlockCards(tx, academicYearId, bricks);
+      cards.forEach((card, at) => card.bricks.forEach((brick) => (brick.card = at)));
+    }
     return {
       academicYearId,
       bricks,

@@ -2697,6 +2697,7 @@
     "noTeacherHint": "Ge posten en lärare, så läggs brickan med nästa förslag.",
     "noTeacherLine": "{lesson}: {count, plural, one {# bricka} other {# brickor}}",
     "blockBricks": "{count, plural, one {# bricka ligger i ett parallellt block och läggs inte av påfyllningen.} other {# brickor ligger i parallella block och läggs inte av påfyllningen.}}",
+    "blockCards": "Parallella block läggs som kort: en lektion för varje del i samma tid, och hela blocket eller inget av det.",
     "tooManyForTakeIn": "Det är {count} brickor kvar, och ett förslag rymmer högst {max}. Ta en klass eller en årskurs i taget.",
     "mayMove": "Får lektioner som redan ligger flyttas?",
     "mayMoveHint": "Av: ingenting som ligger flyttas. På: en bricka som annars inte får plats läggs genom att lektionen som står i vägen flyttas till en ledig plats. En låst lektion flyttas aldrig, och bara lektioner som står ensamma.",

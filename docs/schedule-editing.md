@@ -646,7 +646,32 @@ Ett förslag och *Ta in* rymmer 160 brickor (`FILL_MAX_BRICKS`, 80 före E7c). I
 
 **Taket** höjdes från 80 till 160 efter mätning (*Taket sedan E7c* ovan). *Flera på en gång* har sina tak kvar: de satser som mättes i (mg-am) och (mg-ao) ligger nära budgeten.
 
-**Kvar:** **parallella block som ett kort**: planeraren lägger blockets poster i samma tid, och *Ta in* skriver kortet helt och låser blocket, som en kortflytt.
+### Parallella block som ett kort
+
+Påfyllningen lägger blocket som kort: en lektion för varje post i samma tid. En enskild blockbricka kan fortfarande inte läggas (`cannotPlace: 'BLOCK'`).
+
+**Hela blocket eller inget av det.** Generera vägrar ett block där några lektioner är låsta eller flyttade för hand medan resten är kvar att lägga (`BLOCK_PARTLY_LOCKED`), och det påfyllningen lägger blir låst. Enheten är därför blockets alla återstående kort: får ett av dem ingen tid tas de andra tillbaka ur förslaget, och blocket sägs som kvar.
+
+**Vilka block** (`block-cards.ts`). Ett block tas bara när ingenting av det är kvar för Generera att lägga efteråt:
+
+- det varken följer ett annat blocks tider eller följs (`sameTimesAsBlockId`),
+- det har inga förläggningar, som Generera själv lägger,
+- ingen post delar sina lektioner mellan lärare,
+- varje lektion att lägga har en lärare,
+- ingen post har en lektion som Generera lagt och ingen tagit över (varken handlagd, låst, öppnad för en klass eller fylld med elever): den lägger Generera om,
+- posterna saknar samma lektioner, så att varje kort blir helt.
+
+Övriga står kvar som i dag, med skälet sagt.
+
+**Facket** märker de blockbrickor påfyllningen kan lägga med kortet de hör till (`card`, `board-tray.service.ts` via `read-block-cards.ts`), bara för hela årets fack. Förslaget och *Ta in* tar blocken bland de brickor de gäller (`cardsAmong`): ett block bara när alla dess kortbrickor är med.
+
+**Planeraren** (`fill-cards.ts`) lägger korten före de enskilda brickorna: en tid där varje posts lärare, grupp och elever är fria samtidigt, en sal för varje post utan att två får samma (en delad rymmer flera), posterna mot varandra och till sist domaren om hela kortet, med de andra lektionerna `alongside`. Får ett kort ingen tid läggs inget av blocket. De enskilda brickorna läggs sedan runt dem.
+
+**Ta in** skriver kortet helt i samma transaktion, varje lektion med sin sal och låst; en request som delar ett kort över två tider, eller tar bara en del av ett block, är `409 BOARD_FILL_STALE` och skriver inget.
+
+**Dialogen** räknar blockets lektioner bland det som går att lägga för *Hela skolan* och för *En årskurs* när alla blockets brickor hör dit; omgångsplanen håller ett blocks grupper i samma omgång och lägger kortbrickorna först i den. *Fråga om bara det som blev över* erbjuds inte när förslaget har blockkort, eftersom frågan till motorn inte kan hålla dem.
+
+**Hålls av** `fill-cards.spec.ts`, `block-cards.spec.ts`, `board-fill.service.spec.ts`, `board-tray.service.spec.ts`, `fill-rounds.test.ts`, `fill-dialog.blocks.test.tsx` och `(fp-z)` i `probe-lagg-det-som-gar.ts` mot databasen med fixturens block.
 
 ## Tier 3
 

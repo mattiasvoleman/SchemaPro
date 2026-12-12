@@ -30,6 +30,8 @@ export interface TrayBrick {
   endDate: string | null;
   /** A post in a parallel block is laid with its block. */
   blockId: string | null;
+  /** The card the fill lays it in (E7c): the bricks of one block with the same number are taken together, and a block whole. Absent: the fill cannot lay it as a card. */
+  card?: number;
   cannotPlace: "BLOCK" | "NO_TEACHER" | null;
   /** How many times the server judges free, when it says. */
   possibleTimes: number | null;
