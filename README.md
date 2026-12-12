@@ -6,7 +6,7 @@ but the mobile apps, which are **Rastra** and **Rastra vårdnadshavare**. The
 repository, packages, code identifiers, database, environment variables, API
 paths and storage keys keep the old name; see PRODUCT.md.
 
-School scheduling & attendance platform. A school admin sets up the
+AI-driven school scheduling & attendance platform. A school admin sets up the
 catalog (subjects, rooms, groups, teachers), defines the curriculum demand and
 availability constraints, and lets a CP-SAT solver generate a conflict-free
 master timetable — which is then published into a dated calendar that powers

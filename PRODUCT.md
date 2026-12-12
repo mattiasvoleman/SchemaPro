@@ -72,7 +72,7 @@ The owner's engineering thresholds (brief of 2026-08-05: LCP, bundle size, solve
 - **Vikarie planning never breaks a hard rule.** It has a cover board, ranked suggestions and *Fördela dagen*. Skola24 has no vikarie module.
 - **Privacy is built in.** Row-level security covers every table. The engine sees only anonymous ids and minutes, never names. No personnummer is stored.
 
-**Describe the engine by what it does, not as AI** (decided 2026-10-11). It is a constraint solver (OR-Tools CP-SAT), with no ML and no language model. Copy says what it does: it computes a schedule that keeps every rule, and says why when it can't. The plain name is **motorn** in Swedish and **the engine** in English (decided 2026-12-12): the words the app already uses most (about 210 and 150 uses in `web/messages`), and the technical names stay as they are (`optimization-engine/`, `AI_ENGINE_URL`). "AI-motorn" (5 uses in `web/messages/sv.json`), "solvern" (7) and the web tagline's "AI-driven" (`sv.json`, `tagline`) say something the product does not and are to go; the README no longer says them.
+**Describe the engine by what it does, not as AI** (decided 2026-10-11). It is a constraint solver (OR-Tools CP-SAT), with no ML and no language model. Copy says what it does: it computes a schedule that keeps every rule, and says why when it can't. The plain name in running text is **motorn** in Swedish and **the engine** in English (decided 2026-12-12): the words the app already uses most (about 210 and 150 uses in `web/messages`), and the technical names stay as they are (`optimization-engine/`, `AI_ENGINE_URL`). "solvern" (7 uses in `web/messages/sv.json`) is jargon to a Swedish reader and is replaced by "motorn" (U10b); "AI-motorn" in the web copy may stand. The tagline is the brand's own choice and keeps "AI-driven" (see Brand Commitments).
 
 ## Operating Context
 
@@ -266,8 +266,8 @@ The manuals are ordered by workflow, not by feature, and end steps with *Kontrol
 - An absence reason is a category from a fixed list. Only the teacher and school leadership ever see it.
 - Push text names no person, subject, group or room, because it shows on a locked screen.
 - The engine is not called AI.
-- The engine is called **motorn** in Swedish copy and *the engine* in English, never "AI-motorn" or "solvern" (decided 2026-12-12).
-- The tagline is **schemaläggning & närvaro** (decided 2026-12-12): the web's tagline without "AI-driven", which says something the engine is not. Each mobile app keeps its own line: "Schema och närvaro för personal och elever" for Rastra, "Frånvaro, ledighet och schema för dina barn" for Rastra vårdnadshavare.
+- The engine is called **motorn** in Swedish running text and *the engine* in English, and not "solvern" (decided 2026-12-12); the web's "AI-motorn" may stand.
+- The tagline is **AI-driven schemaläggning & närvaro** (decided 2026-12-12, the brand's choice: solving the schedule with constraints and optimisation is AI in the classical sense, so the claim is not untrue), and it is not changed in a clean-up. Each mobile app keeps its own line: "Schema och närvaro för personal och elever" for Rastra, "Frånvaro, ledighet och schema för dina barn" for Rastra vårdnadshavare.
 
 ## Evidence on Hand
 
