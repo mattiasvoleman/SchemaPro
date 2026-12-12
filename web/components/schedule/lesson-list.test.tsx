@@ -276,8 +276,13 @@ describe("the list with a keyboard", () => {
     view({ onSelection });
     fireEvent.keyDown(box(BOXES[0]!), { key: "End", shiftKey: true });
     expect(onSelection).toHaveBeenLastCalledWith(["mon-8-a", "mon-8-b", "mon-9", "wed"]);
-    fireEvent.keyDown(box(BOXES[3]!), { key: "Home", shiftKey: true });
-    expect(onSelection).toHaveBeenLastCalledWith(["mon-8-a", "mon-8-b", "mon-9", "wed"]);
+  });
+
+  it("marks every row between with Shift and Home too: from a fresh list, so that End has not marked them already (g683 F10)", () => {
+    const onSelection = vi.fn();
+    view({ onSelection });
+    fireEvent.keyDown(box(BOXES[2]!), { key: "Home", shiftKey: true });
+    expect(onSelection).toHaveBeenLastCalledWith(["mon-8-a", "mon-8-b", "mon-9"]);
   });
 
   it("marks every row the filters show with Ctrl+A or Cmd+A, in place of the browser's select-all, and leaves other chords alone", () => {

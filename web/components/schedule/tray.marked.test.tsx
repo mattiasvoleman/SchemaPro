@@ -225,6 +225,23 @@ describe("Lägg det som går about the marked bricks", () => {
     expect(screen.queryByRole("button", { name: /för de markerade/ })).toBeNull();
   });
 
+  it("lets every mark of a part go when one brick of the part is laid, not only the one laid: the part's key is a new one and the bricks left are numbered again (g683 F11, g722 F6)", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const three = [brick({ nth: 1 }), brick({ nth: 2 }), brick({ nth: 3 })];
+    tray = { ...TRAY, bricks: [...three, ...TRAY.bricks.slice(2)] };
+    page({}, client);
+    await screen.findByRole("checkbox", { name: "Markera alla (4)" });
+    const boxes = screen.getAllByRole("checkbox", { name: "Markera Matematik 7A, Anna Ek, 60 min" });
+    fireEvent.click(boxes[0]!);
+    fireEvent.click(boxes[1]!);
+    expect(screen.getByText("2 brickor markerade")).toBeInTheDocument();
+    // One of them is laid by hand: the part has a new key, and its two bricks left are numbered from one. Neither carries a mark over.
+    tray = { ...TRAY, bricks: [brick({ nth: 1, partKey: "fedcba9876543210" }), brick({ nth: 2, partKey: "fedcba9876543210" }), ...TRAY.bricks.slice(2)] };
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByText(/brickor markerade/)).toBeNull());
+    expect(screen.queryByText(/bricka markerad/)).toBeNull();
+  });
+
   it("asks about exactly as many marked bricks as a proposal holds (g683)", async () => {
     tray = { ...TRAY, bricks: Array.from({ length: 160 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 160 }, groups: [{ studentGroupId: "g1", left: 160 }] };
     page();

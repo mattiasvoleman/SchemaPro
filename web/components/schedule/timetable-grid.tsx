@@ -1175,7 +1175,7 @@ function TimetableGridInner({
       if (event.key === "Escape") endDrag(false);
     };
 
-    // The system took the pointer (a gesture, a palm, a call): no pointerup follows, and a drag that waits for one stays on screen with no Escape on a phone (mr-7).
+    // The system took the pointer (a gesture, a palm, a call): no pointerup follows, and a drag that waits for one stays on screen with no Escape on a touch screen: a tablet's grid, and the drag of a lesson from the tray, which every width has (a phone's grid has no drag of its own, mr-7).
     const onCancel = (event: PointerEvent) => {
       if (event.pointerId === dragRef.current?.pointerId) endDrag(false);
     };

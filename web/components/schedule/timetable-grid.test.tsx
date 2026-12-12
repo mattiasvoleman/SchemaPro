@@ -1535,6 +1535,18 @@ describe("movable bands", () => {
     expect(onBandMove).not.toHaveBeenCalled();
   });
 
+  it("leaves the meal where it is dragged when another finger's pointer is taken by the system (pointercancel of another pointerId)", () => {
+    const onBandMove = vi.fn();
+    render(<TimetableGrid lessons={[]} bands={[meal()]} editable onBandMove={onBandMove} />);
+
+    pointerDown(screen.getByRole("button", { name: "Flytta lunchen" }), { clientX: x(1), clientY: y(660) });
+    pointerMove({ clientX: x(2), clientY: y(720) });
+    pointerCancel({ pointerId: 2 });
+    pointerUp({ clientX: x(2), clientY: y(720) });
+
+    expect(onBandMove).toHaveBeenCalledTimes(1);
+  });
+
   it("lets Escape put it back", () => {
     const onBandMove = vi.fn();
     render(

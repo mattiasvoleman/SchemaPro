@@ -143,6 +143,12 @@ describe("the krocklista says an exemption apart (Undantag med flit)", () => {
     expect(conflicts).toBeTruthy();
   });
 
+  it("tells which lesson the exemption's Öppna opens, by the sentence beside it, as the conflicts' do (g462 L-4)", () => {
+    draw({ lessonById: both, exemptions: new Map([["g", ["FRAME"] as const]]) });
+    const section = screen.getByRole("heading", { name: "Undantag" }).closest("section")!;
+    expect(within(section).getByRole("button", { name: "Öppna" })).toHaveAccessibleDescription(/^Kemi med 8B, måndag 14:30–15:30/);
+  });
+
   it("opens the lesson from the exemption's row too", () => {
     const { onGo } = draw({ lessonById: both, exemptions: new Map([["g", ["FRAME"] as const]]) });
     const section = screen.getByRole("heading", { name: "Undantag" }).closest("section")!;
