@@ -87,7 +87,7 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -365,6 +365,35 @@ describe("SWAP_BREAKS_BOARD_RULE, said rule by rule", () => {
   it("is the general sentence when no rule is sent", () => {
     const error = apiError(409, "x", "SWAP_BREAKS_BOARD_RULE");
     expect(apiErrorText(error, swedish)).toBe("Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.");
+  });
+});
+
+/**
+ * SCHEDULE_BUSY says what it is that holds the grundschema (g568b L-6): the gateway sends `by` flat, the sentence is the one the gateway's own says (so that a Swedish
+ * reader loses nothing, and an English one gets their language), and a value this web does not know is the gateway's own sentence.
+ */
+describe("SCHEDULE_BUSY, said by what holds the grundschema", () => {
+  it.each([
+    ["RUN", "Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund.", "The base timetable is being rewritten by another run right now. Try again in a moment."],
+    [
+      "LESSON",
+      "En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.",
+      "Another change holds this lesson or the lunch window's day and has to finish first. Try again in a moment.",
+    ],
+    [
+      "EDIT",
+      "Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs. Försök igen om en stund.",
+      "The base timetable is being rewritten right now: a proposal is being applied, a change of several lessons is being made, Ta in is writing, Generera is saving or a version is being restored. Try again in a moment.",
+    ],
+  ])("%s", (by, sv, en) => {
+    const error = apiError(409, "En mening som gatewayen sa.", "SCHEDULE_BUSY", { by });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is the gateway's own sentence for a value this web has no words for, and when none is sent", () => {
+    expect(apiErrorText(apiError(409, "Gatewayens egen mening.", "SCHEDULE_BUSY", { by: "SOMETHING_NEW" }), swedish)).toBe("Gatewayens egen mening.");
+    expect(apiErrorText(apiError(409, "Gatewayens egen mening.", "SCHEDULE_BUSY"), swedish)).toBe("Gatewayens egen mening.");
   });
 });
 

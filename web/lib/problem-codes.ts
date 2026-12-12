@@ -115,6 +115,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   ROOM_LENT_TO_OTHER_SCHOOL: [],
   ROOM_LOAN_LOCAL_ROOM_IS_ANOTHER: [],
   ROOM_TYPE_NOT_FOUND: [],
+  SCHEDULE_BUSY: ["by"],
   SCHOOL_ID_INVALID: [],
   SCHOOL_PART_NAME_TAKEN: [],
   SCHOOL_PART_SPAN_INVALID: [],
@@ -157,6 +158,8 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
 
 /** The reasons of a refused hand edit that common.codes.MASTER_LESSON_REFUSED has words for (src/calendar/lesson-judge.ts LessonRefusalReason). */
 const REFUSAL_REASONS: ReadonlySet<string> = new Set(["SCHOOL_DAY", "TEACHER", "ROOM", "GROUP", "PUPILS", "AVAILABILITY", "CHANGEOVER", "FRAME", "LUNCH", "GRADE_RULE", "OTHER_SCHOOL"]);
+/** What holds the grundschema when a write gives up waiting, as common.codes.SCHEDULE_BUSY has words for it (src/optimization/regeneration-lock.ts ScheduleBusyBy). */
+const SCHEDULE_BUSY_BY: ReadonlySet<string> = new Set(["RUN", "LESSON", "EDIT"]);
 /** The ones whose sentence names the other lesson, by class, subject, day and time. */
 const NAMES_THE_OTHER_LESSON: ReadonlySet<string> = new Set(["TEACHER", "ROOM", "GROUP", "PUPILS", "CHANGEOVER"]);
 
@@ -201,5 +204,7 @@ export function problemSentence(code: string, sent: unknown, t: ProblemLookup): 
     // "behöver  minuter" without the minutes is not a sentence.
     if (reason === "CHANGEOVER" && values["minutes"] === "") return undefined;
   }
+  // Likewise what holds the grundschema: a value this web has no words for (a newer gateway's) is the gateway's own sentence, which says what it says.
+  if (code === "SCHEDULE_BUSY" && !SCHEDULE_BUSY_BY.has(String(values["by"]))) return undefined;
   return t(`codes.${code}`, PROBLEM_CODES[code].length > 0 ? values : undefined);
 }
