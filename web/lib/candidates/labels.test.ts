@@ -125,6 +125,11 @@ describe("why a run ended without a batch", () => {
     ).toBe("2 poster saknar lärare.");
   });
 
+  it("says a refusal through the engine's own function, so that a figure the gateway writes with a comma has its numeric twin and a sentence of a branch has its default (g438 L-2)", () => {
+    const lookup = engine({ STAFF_TEACHER_OVER_SCOPE: "{hoursNumber} timmar över {limitNumber}" });
+    expect(runErrorText(t, lookup, { errorCode: "STAFF_TEACHER_OVER_SCOPE", error: "English", errorParams: { hours: "602,5", limit: "600" } as never })).toBe("602.5 timmar över 600");
+  });
+
   it("falls back to the stored English, then to a plain sentence, never to nothing", () => {
     const lookup = engine({ NEEDS_PARAMS: "{count} saknas" });
     expect(runErrorText(t, lookup, run("NEEDS_PARAMS"))).toBe("English for the log");

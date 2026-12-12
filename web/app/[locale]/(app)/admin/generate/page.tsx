@@ -298,7 +298,7 @@ export default function GeneratePage() {
   const [startFrom, setStartFrom] = useState<StartFrom | null>(null);
   /*
    * Kontrollera veckan: the engine's quick checks on the week, in seconds. Asked for by its own button, and before every
-   * run (`run` below): a week they find tight or impossible is asked about first ("Åk 7 är 94 % full. Kör ändå?").
+   * run (`run` below): a week they find tight or impossible is asked about first ("Åk 7 är minst 94 % full. Kör ändå?").
    */
   const weekCheck = useWeekCheck();
   const [askingBeforeRun, setAskingBeforeRun] = useState(false);

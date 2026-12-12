@@ -507,6 +507,24 @@ describe("a save the gateway's validation refuses", () => {
     expect(screen.queryByText("ValidationMaxLength(100).")).not.toBeInTheDocument();
     expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
   });
+
+  it("takes back the sentence at the field the reader changed, and no other: one corrected field is not left marked until the next save, and one not touched stays (g427 L-2)", async () => {
+    createMock.mockRejectedValue(
+      new ApiError(400, "One or more fields failed validation.", undefined, undefined, ["name must be shorter than or equal to 100 characters", "color must be a string"], "POST"),
+    );
+    const user = userEvent.setup();
+    render(<SubjectsPage />);
+    await openCreate(user);
+    await user.type(screen.getByLabelText("name"), "Svenska");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByText("ValidationMaxLength(100).")).toBeInTheDocument();
+    expect(screen.getByLabelText("color")).toHaveAttribute("aria-invalid", "true");
+    await user.type(screen.getByLabelText("name"), "x");
+    expect(screen.queryByText("ValidationMaxLength(100).")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
+    // The colour was not touched: it is still refused, and still said.
+    expect(screen.getByLabelText("color")).toHaveAttribute("aria-invalid", "true");
+  });
 });
 
 describe("the Faktor field (staffing Fas 3)", () => {

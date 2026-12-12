@@ -70,10 +70,14 @@ export interface ValidationProblem {
   raw: string;
 }
 
+/** `items.0.each value in ids must be …`: Nest puts the parent path of a nested list in front of class-validator's own sentence (g427 L-7). */
+const NESTED_EACH = new RegExp(`^${NAME}\\.${EACH}`);
+
 export function readValidation(sentence: string): ValidationProblem {
   const raw = sentence.trim();
-  const each = raw.startsWith(EACH);
-  const rest = each ? raw.slice(EACH.length) : raw;
+  const parent = NESTED_EACH.exec(raw);
+  const each = parent !== null || raw.startsWith(EACH);
+  const rest = parent !== null ? raw.slice(parent[0].length) : each ? raw.slice(EACH.length) : raw;
   for (const [pattern, key, names] of SHAPES) {
     const match = pattern.exec(rest);
     if (!match) continue;
@@ -81,7 +85,9 @@ export function readValidation(sentence: string): ValidationProblem {
     names.forEach((name, index) => {
       values[name] = match[index + 2] ?? "";
     });
-    return { field: match[1] ?? null, each, phrase: { key, values }, raw };
+    // A nested list's property is the parent's path and the list's own name: "items.0.ids".
+    const field = match[1] === undefined ? null : parent !== null ? `${parent[1]}.${match[1]}` : match[1];
+    return { field, each, phrase: { key, values }, raw };
   }
   return { field: PREFIXED.exec(raw)?.[1] ?? null, each: false, phrase: null, raw };
 }
