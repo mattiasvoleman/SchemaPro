@@ -6872,7 +6872,7 @@ while the file's transaction is open.
   `app.ss12000_source_secrets` in 20261212090300, `app.meal_letter` and `app.meal_letter_schools` in 20270123090000 (with
   their `COMMENT ON FUNCTION`). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets
   whatever it does not repeat. Do not edit the migration after it has run: its checksum is in production's
-  `_prisma_migrations`.
+  `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 26.3 What is not done here
 
@@ -7188,7 +7188,7 @@ they are created), `ACCESS SHARE` on the tables they read until it commits: that
   `absence_stats_month`, `_plan`, `_trim` in 20270121090000; `gallring_purge` in 20270204091000; `gallring_pseudonymise` in
   20270206091000. The whole file is `scripts/prod-checks/jobbdorrar-aterstallning.sql`, built from those bodies and proved to restore bodies,
   attributes and comments (`md5(prosrc)` of each of the 38 equals the "Before" column after it has run). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets whatever it does not repeat.
-  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations`.
+  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 29.3 What is not done here
 

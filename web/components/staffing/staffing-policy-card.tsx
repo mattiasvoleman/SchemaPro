@@ -156,9 +156,11 @@ export function StaffingPolicyCard({ id = "staffing-policy" }: { id?: string }) 
           {/* The source, in full: a number offered without its provenance is a
               number the school cannot defend at the samverkan table. It says
               whose kind of source it is ("a municipality's riktmärke") and not
-              which municipality: the repo holds no real municipality (X1), and
-              a school that must cite it by name finds it where the number came
-              from. */}
+              which municipality: the repo holds no real municipality (X1), so
+              the municipality is not named here and a school has to look up the
+              principles itself, in the staffing principles the municipality has
+              published. A source that can be cited openly is the teachers'
+              union's published survey of working hours, a median of 1,090. */}
           <p id={`${id}-riktmarke-source`} className="text-xs text-foreground">
             {t("riktmarkeSource")}
           </p>
