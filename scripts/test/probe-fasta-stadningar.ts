@@ -272,11 +272,15 @@ async function main(): Promise<void> {
         await tx.$executeRaw(Prisma.sql`UPDATE "FixedCleaningSettings" SET "runs" = false, "reference" = 'b' WHERE "schoolId" = ${id}::uuid`);
         await tx.$executeRaw(Prisma.sql`UPDATE "FixedCleaningSettings" SET "runs" = true, "reference" = 'c' WHERE "schoolId" = ${id}::uuid`);
       });
-      const rows = await owner.$queryRaw<{ runs: boolean; reference: string; at: Date }[]>(
-        Prisma.sql`SELECT "runs", "reference", "decidedAt" AS at FROM "FixedCleaningDecisions" WHERE "schoolId" = ${id}::uuid ORDER BY "decidedAt", "id"`,
+      const rows = await owner.$queryRaw<{ runs: boolean; reference: string }[]>(
+        Prisma.sql`SELECT "runs", "reference" FROM "FixedCleaningDecisions" WHERE "schoolId" = ${id}::uuid ORDER BY "decidedAt", "id"`,
       );
       assert.deepEqual(rows.map((row) => row.reference), ['a', 'b', 'c'], 'the order of the times is the order the decisions were made in');
-      assert.ok(rows[0]!.at < rows[1]!.at && rows[1]!.at < rows[2]!.at, 'three decisions, three times');
+      // Counted in the database, to the microsecond: a JavaScript Date has milliseconds, and three statements of one transaction can all fall in one of them.
+      const [times] = await owner.$queryRaw<{ n: bigint }[]>(
+        Prisma.sql`SELECT count(DISTINCT "decidedAt") AS n FROM "FixedCleaningDecisions" WHERE "schoolId" = ${id}::uuid`,
+      );
+      assert.equal(Number(times!.n), 3, 'three decisions, three times');
       const [row] = await owner.$queryRaw<{ same: boolean }[]>(
         Prisma.sql`SELECT (s."decidedAt" = (SELECT max(d."decidedAt") FROM "FixedCleaningDecisions" d WHERE d."schoolId" = s."schoolId")) AS same FROM "FixedCleaningSettings" s WHERE s."schoolId" = ${id}::uuid`,
       );
