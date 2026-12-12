@@ -61,6 +61,7 @@
       "EXAM_NO_ROOMS": "Ingen sal är markerad som skrivsal. Markera de salar som får användas.",
       "EXAM_ROOM": "Salen finns inte, eller provet har fler platser än salen rymmer.",
       "EXAM_TOO_MANY": "Planera högst {limit} prov åt gången: välj de prov som hör till en provvecka.",
+      "EXAM_WINDOW": "{reason, select, DATE {Provets fönster ska börja och sluta på en dag som finns i kalendern} YEAR {Läsåret finns inte} LENGTH {Fönstret ska börja före sitt slut och rymma högst 31 dagar} INSIDE_YEAR {Fönstret ska ligga inom läsåret} FIXED {Ett fast prov har ett datum och en starttid, och inga dagliga gränser} START {Bara ett fast prov har en starttid} LIMITS {De dagliga gränserna ska ligga i ordning: tidigaste start före senaste slut} other {Provets fönster stämmer inte}}.",
       "EXTERNAL_BOOKINGS_REGISTERED": "Personen har registrerat en extern bokning som pågår till {date}. Avboka den under Externa bokningar först, eller låt en kollega registrera den på nytt.",
       "EXTERNAL_BOOKING_IS_RUNNING": "Serien pågår. Avboka den först.",
       "HALF_IN_OTHER_YEAR": "En halvklass måste ligga i samma läsår som sin klass.",

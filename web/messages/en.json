@@ -61,6 +61,7 @@
       "EXAM_NO_ROOMS": "No room is marked as an exam room. Mark the rooms that may be used.",
       "EXAM_ROOM": "The room does not exist, or the exam has more seats than the room holds.",
       "EXAM_TOO_MANY": "Plan at most {limit} exams at a time: choose the exams that belong to one exam week.",
+      "EXAM_WINDOW": "{reason, select, DATE {The exam's window must begin and end on a day that is in the calendar} YEAR {The school year does not exist} LENGTH {The window must begin before it ends and hold at most 31 days} INSIDE_YEAR {The window must lie within the school year} FIXED {A fixed exam has a date and a start time, and no daily limits} START {Only a fixed exam has a start time} LIMITS {The daily limits must be in order: the earliest start before the latest end} other {The exam's window does not fit}}.",
       "EXTERNAL_BOOKINGS_REGISTERED": "The person has registered an external booking that runs until {date}. Cancel it under External bookings first, or let a colleague register it again.",
       "EXTERNAL_BOOKING_IS_RUNNING": "The series is running. Cancel it first.",
       "HALF_IN_OTHER_YEAR": "A half class must be in the same school year as its class.",

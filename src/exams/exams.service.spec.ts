@@ -255,6 +255,29 @@ describe('ExamsService', () => {
       expect(await refused({ earliestStart: '12:00', latestEnd: '09:00' })).toBe('EXAM_WINDOW');
     });
 
+    it('says why a window is refused flat in params.reason, one value for each of the seven sentences (g452 L-2)', async () => {
+      const reasonOf = async (over: Partial<ExamDescriptionDto>) => {
+        try {
+          await service.create({ ...description(over), academicYearId: YEAR }, user);
+        } catch (error) {
+          const body = (error as { getResponse: () => { code: string; params?: { reason?: string }; message: string } }).getResponse();
+          return { code: body.code, reason: body.params?.reason, sentence: body.message };
+        }
+        return null;
+      };
+      expect(await reasonOf({ windowFrom: '2030-11-31', windowTo: '2030-11-31' })).toMatchObject({ code: 'EXAM_WINDOW', reason: 'DATE' });
+      tx.academicYear.findUnique.mockResolvedValueOnce(null);
+      expect(await reasonOf({})).toMatchObject({ code: 'EXAM_WINDOW', reason: 'YEAR' });
+      expect(await reasonOf({ windowFrom: '2030-10-11', windowTo: '2030-10-07' })).toMatchObject({ reason: 'LENGTH' });
+      expect(await reasonOf({ windowFrom: '2030-10-01', windowTo: '2030-11-15' })).toMatchObject({ reason: 'LENGTH' });
+      expect(await reasonOf({ windowFrom: '2030-08-01', windowTo: '2030-08-05' })).toMatchObject({ reason: 'INSIDE_YEAR' });
+      expect(await reasonOf({ windowKind: 'FIXED' })).toMatchObject({ reason: 'FIXED' });
+      expect(await reasonOf({ fixedStart: '08:20' })).toMatchObject({ reason: 'START' });
+      expect(await reasonOf({ earliestStart: '12:00', latestEnd: '09:00' })).toMatchObject({ reason: 'LIMITS' });
+      // The sentence stays beside it, Swedish, for a client that has no sentence for the reason.
+      expect(await reasonOf({ fixedStart: '08:20' })).toMatchObject({ sentence: 'fixedStart: bara ett fast prov har en starttid.' });
+    });
+
     it('is written as a fixed exam with its start, and daily bounds on a week', async () => {
       tx.exam.create.mockResolvedValue({ id: 'e1' });
       tx.exam.findUnique.mockResolvedValue(row());
