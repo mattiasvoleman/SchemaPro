@@ -13,7 +13,7 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
@@ -104,7 +104,7 @@ interface FillRun {
   /** Of a class over the cap: how many of its bricks, first in the tray's order, its earlier rounds asked and left. The next round goes on past them. */
   passed: number;
   /** `after` is what the Ta in left the year as: the Ångra restores only while it still is that (absent from an older gateway, and then no Ångra is offered here). */
-  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean }>;
+  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean; /** Set when the button (not the Ta in) handed the round over: how many rounds were taken then. A later round's Ångra puts back a version older than this hand-over, and with it the lock. */ releasedAt?: number }>;
 }
 
 /** The run one round on, when the round at hand left `unlaid` of what it asked. */
@@ -589,7 +589,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const outcome = await undo(entry.versionId, entry.laid, entry.moved, entry.after);
       if (outcome === "CHANGED") setChanged(entry.versionId);
       if (outcome === "DONE") {
-        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, taken: current.taken.slice(0, -1) } : current));
+        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, taken: current.taken.slice(0, -1).map((one, _, rest) => (one.releasedAt !== undefined && one.releasedAt > rest.length ? { ...one, released: false, releasedAt: undefined } : one)) } : current));
         // What the dialog proposed was made on the schedule before the restore: Ta in would be refused, and its outlines are drawn on a board that is gone.
         if (mounted.current) discard();
       }
@@ -614,7 +614,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           ? current
           : {
               ...current,
-              taken: current.taken.map((one, index) => ({ ...one, ...(one.versionId === entry.versionId ? { released: true } : {}), ...(index === current.taken.length - 1 ? { after: handed.after } : {}) })),
+              taken: current.taken.map((one, index) => ({ ...one, ...(one.versionId === entry.versionId ? { released: true, releasedAt: current.taken.length } : {}), ...(index === current.taken.length - 1 ? { after: handed.after } : {}) })),
             },
       );
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
@@ -1004,8 +1004,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {movedNoWay ? <p className="mt-1 text-muted-foreground">{t(proposal.moved.length >= (askedToMove ?? 0) ? "moveCapReached" : "moveNoWay", { max: askedToMove ?? 0 })}</p> : null}
                   {/* The bricks themselves, by the reason they were left for (E13 d): the ones "får flytta" can make room for have a box. */}
                   {REASONS.flatMap((reason) => {
-                    const of = proposal.left.filter((entry) => entry.reason === reason);
-                    if (of.length === 0 || (reason === "TIME" && proposal.placed.length > 0)) return [];
+                    const of = proposal.left.filter((entry) => shownReasonOf(entry) === reason);
+                    if (of.length === 0 || ((reason === "TIME" || reason === "TIME_TRIED") && proposal.placed.length > 0)) return [];
                     const movable = FILL_MOVABLE_REASONS.includes(reason as never);
                     return [
                       <details key={reason} className="mt-1">

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
-import { applyFill, askEngine, BOARD_FILL_STALE, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposalOfAnswer, proposeFill, undoFill, type AskAnswer, type FillProposal } from "./board-fill";
+import { applyFill, askEngine, BOARD_FILL_STALE, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposalOfAnswer, proposeFill, releaseFill, shownReasonOf, undoFill, type AskAnswer, type FillProposal } from "./board-fill";
 import { fillPreview } from "./fill-store";
 
 const post = vi.hoisted(() => vi.fn());
@@ -144,6 +144,14 @@ describe("what is said", () => {
     expect(fillFigures(proposal())).toEqual({ laid: 2, asked: 4, left: 2, byReason: { NO_FREE_START: 1, TIME: 1 } });
   });
 
+  it("names the reason a brick is shown under once, for the count and for the list: a reason it has no word for is OTHER (g715 F8)", () => {
+    expect(shownReasonOf({ reason: "NO_ROOM" })).toBe("NO_ROOM");
+    expect(shownReasonOf({ reason: "TIME" })).toBe("TIME");
+    expect(shownReasonOf({ reason: "TIME", tried: true })).toBe("TIME_TRIED");
+    expect(shownReasonOf({ reason: "JUDGE", tried: true })).toBe("JUDGE");
+    expect(shownReasonOf({ reason: "SOMETHING_NEWER" })).toBe("OTHER");
+  });
+
   it("counts a brick the time ran out on after it was tried apart from one it ran out before it was begun on, and a TIME of an older gateway with no `tried` as the second (g536 L-6)", () => {
     const base = proposal();
     const withTried = proposal({ left: [...base.left, { ...base.left[1]!, key: "t|t|60|5", tried: true }, { ...base.left[1]!, key: "t|t|60|6", tried: true }, { ...base.left[1]!, key: "t|t|60|7", tried: false }] });
@@ -174,6 +182,20 @@ describe("the preview store", () => {
     expect(seen).toEqual([4, null]);
     fillPreview.set(null);
     expect(fillPreview.get()).toBeNull();
+  });
+});
+
+describe("releaseFill (Lås upp omgången, E13; review g715)", () => {
+  it("posts the year and the lessons to the route the gateway has, with the version's name cut to what the gateway takes, and hands on the answer", async () => {
+    const answer = { academicYearId: "y1", versionId: "v1", released: 2, already: 0, kept: [], after: "a".repeat(32) };
+    post.mockResolvedValue(answer);
+    const ids = ["l1", "l2"] as const;
+    expect(await releaseFill("y1", ids)).toEqual(answer);
+    expect(post).toHaveBeenLastCalledWith("/api/v1/board-fill/release", { academicYearId: "y1", lessonIds: ["l1", "l2"] });
+    await releaseFill("y1", ids, `  ${"x".repeat(FILL_VERSION_NAME_MAX + 20)}  `);
+    expect(post).toHaveBeenLastCalledWith("/api/v1/board-fill/release", { academicYearId: "y1", lessonIds: ["l1", "l2"], versionName: "x".repeat(FILL_VERSION_NAME_MAX) });
+    await releaseFill("y1", ids, "   ");
+    expect(post).toHaveBeenLastCalledWith("/api/v1/board-fill/release", { academicYearId: "y1", lessonIds: ["l1", "l2"] });
   });
 });
 

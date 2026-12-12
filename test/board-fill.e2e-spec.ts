@@ -307,6 +307,20 @@ describe('Lägg det som går (e2e)', () => {
       }
     });
 
+    it.each(['FULL', 'REKTOR', 'SCHEMALAGGARE'])('lets an administrator with the profile %s hand a round to the engine, and answers 200 with the version, the count and what was left (E13, review g715)', async (profile) => {
+      const versions = harness.app.get(ScheduleVersionsService);
+      const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
+      spies.push(version);
+      const other = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2';
+      const row = (id: string, over: Record<string, unknown> = {}) => ({ id, isLocked: true, isGenerated: false, isParked: false, fromPlacement: false, exemptFrom: [] as string[], extraGroups: [], participants: [], ...over });
+      harness.tx['masterLesson']!['findMany']!.mockResolvedValueOnce([row(LESSON_ID), row(other, { exemptFrom: ['FRAME'] })]);
+      const response = await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID, other] }).set(as(profile)).expect(200);
+      expect(response.body).toEqual({ academicYearId: YEAR_ID, versionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', released: 1, already: 0, kept: [{ lessonId: other, reason: 'EXEMPT' }], after: 'f'.repeat(32) });
+      expect(version).toHaveBeenCalledWith(expect.anything(), YEAR_ID, 'Före överlämning till motorn', expect.objectContaining({ role: 'SCHOOL_ADMIN' }));
+      // Only the lesson that is handed over is written, in the year asked about, and only its two flags.
+      expect(harness.tx['masterLesson']!['updateMany']).toHaveBeenCalledWith({ where: { id: { in: [LESSON_ID] }, academicYearId: YEAR_ID }, data: { isLocked: false, isGenerated: true } });
+    });
+
     it('answers a hand-over of a lesson that is gone with 409 BOARD_FILL_STALE, and one while a Generera goes with its own code (E13)', async () => {
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([]);
       const gone = await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID] }).set(as('SCHEMALAGGARE')).expect(409);

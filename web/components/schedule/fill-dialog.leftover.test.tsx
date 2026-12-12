@@ -115,6 +115,27 @@ describe("what was left, brick by brick under its reason", () => {
     expect(screen.queryByRole("checkbox", { name: "Svenska 7A, 45 min" })).toBeNull();
   });
 
+  it("lists a brick under the reason the figures count it under: the time that ran out after a try is its own list, and a reason this page has no word for is listed as Annat (g715 F8)", async () => {
+    propose.mockResolvedValue({
+      ...LEFT,
+      placed: [],
+      left: [
+        { ...brick("p1|t1|60|2"), reason: "TIME" },
+        { ...brick("p3|t3|60|1", { postId: "p3", teacherId: "t3", subjectId: "s2" }), reason: "TIME", tried: true },
+        { ...brick("p4|t4|90|1", { postId: "p4", teacherId: "t4", minutes: 90 }), reason: "FUTURE_REASON" },
+      ],
+    });
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findAllByText(/: visa de \d+ brickorna/);
+    expect(screen.getAllByText(/: visa de \d+ brickorna/).map((node) => node.textContent)).toEqual([
+      "Tiden tog slut: visa de 1 brickorna",
+      "Tiden tog slut under försöket: visa de 1 brickorna",
+      "Annat: visa de 1 brickorna",
+    ]);
+  });
+
   it("offers nothing to ask until a brick is chosen, and says how many are chosen on the button", async () => {
     view();
     await proposeNow();
@@ -145,6 +166,24 @@ describe("what was left, brick by brick under its reason", () => {
     ]);
     // The box the cap is in is on now, since the question was asked with it.
     expect((screen.getByRole("checkbox", { name: /Får lektioner som redan ligger flyttas/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("asks with the cap the reader typed in the box and not the default, and lets go of the choice when a new answer is shown (review g715)", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Får lektioner som redan ligger flyttas/ }));
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
+    await screen.findByText(/Ta in i schemat/);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "Matematik 7A, 60 min" })[0]!);
+    propose.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för de valda (1)" }));
+    await waitFor(() => expect(propose).toHaveBeenCalledTimes(1));
+    expect((propose.mock.calls[0]![0] as { mayMove: { max: number } }).mayMove).toEqual({ max: 12 });
+    // The new answer leaves bricks over again: none of them is chosen, whatever was chosen before.
+    await screen.findByText(/Ta in i schemat/);
+    expect(screen.queryByRole("button", { name: /Gör plats för de valda/ })).toBeNull();
+    for (const box of screen.getAllByRole("checkbox", { name: /Matematik 7A, 60 min|Matematik 7A, 90 min|Svenska 7A, 60 min/ })) expect((box as HTMLInputElement).checked).toBe(false);
   });
 
   it("shows the new answer, with no brick chosen in it, and takes it in as it takes in any proposal", async () => {

@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { testUser } from '../../test/utils/prisma-mock';
 import { Role } from '../auth/enums/role.enum';
+import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { BOARD_FILL_STALE } from './board-fill.service';
 import { BOARD_RELEASE_GENERATE_RUNNING, FillReleaseService } from './fill-release.service';
 
@@ -11,7 +13,7 @@ jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(as
 /*
  * LÅS UPP OMGÅNGEN (E13, a): the lessons of a Ta in handed to the engine, unlocked and the machine's. What is held here is what the service decides: which lessons it hands over,
  * which it leaves and why, that nothing is written (and no version made) when there is nothing to hand over, and the refusals. The write itself against Postgres is
- * scripts/test/probe-aterlamning.ts (the same flags, the change log, the version, and that Generera then starts from them).
+ * scripts/test/probe-lagg-det-som-gar.ts, (fp-ac) and (fp-ad) (the same flags, the change log, the version, the year's lock, and that Generera then starts from them).
  */
 
 const YEAR = '44444444-4444-4444-8444-444444444444';
@@ -54,6 +56,8 @@ describe('FillReleaseService: what it hands over', () => {
     // Set-based, and only the two flags: nothing moves.
     expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [id(1), id(2), id(3)] }, academicYearId: YEAR }, data: { isLocked: false, isGenerated: true } });
+    // The lessons are read in the year named and in no other: a lesson of another year is not the omgång, and is 409 BOARD_FILL_STALE (the database answers with the rows of this year only).
+    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1), id(2), id(3)] }, academicYearId: YEAR } }));
     expect(masters.handedOverIn).toHaveBeenCalledTimes(1);
     expect((masters.handedOverIn.mock.calls[0] as unknown[])[3]).toEqual([expect.objectContaining({ id: id(1) }), expect.objectContaining({ id: id(2) }), expect.objectContaining({ id: id(3) })]);
   });
@@ -120,5 +124,20 @@ describe('FillReleaseService: what it refuses', () => {
   it('is 404 for a year that is not the school’s and 400 for a lesson named twice', async () => {
     await expect(service([row(1)], { year: false }).release.release(ask([1]), user)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service([row(1)]).release.release(ask([1, 1]), user)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('is 409 WRITE_CONFLICT, and not a 500, when the database cancels the write for a deadlock or a conflict with another (g715 M25)', async () => {
+    const prisma = {
+      withRls: async () => {
+        throw new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock.', { code: 'P2034', clientVersion: 'test' });
+      },
+    };
+    const release = new FillReleaseService(prisma as never, { handedOverIn: jest.fn() } as never, { snapshotInTransaction: jest.fn() } as never);
+    const error = await release.release(ask([1]), user).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: WRITE_CONFLICT });
+    // Another failure is not told as a conflict: it goes on as it is.
+    const broken = new FillReleaseService({ withRls: async () => Promise.reject(new Error('boom')) } as never, {} as never, {} as never);
+    await expect(broken.release(ask([1]), user)).rejects.toThrow('boom');
   });
 });

@@ -57,6 +57,8 @@
  *          twice they are counted as already; a lesson with an exemption, one on the tray and one with another class are left, by name; a lesson gone is 409 BOARD_FILL_STALE
  *          and nothing is written; no hand-over while a Generera of the year goes (409 BOARD_RELEASE_GENERATE_RUNNING); and what "får flytta" reads as a wall changes with it
  *          (E13 c): the lessons of the Ta in are locked units to the swap search before the hand-over and loose ones after it.
+ *   (fp-ad) the same, what (fp-ac) does not hold (review g715): another school's lessons and year, another year of the school; three hand-overs at once (one version, one line a lesson,
+ *          the year's lock); who the log names; the staff room told; the version restored puts the flags back on the same lessons.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -89,7 +91,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac', 'ad', 'ae', 'af'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 /** (fp-z)'s school, of its own. */
@@ -1357,6 +1359,54 @@ async function main(): Promise<void> {
       await owner.query(`INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "leaseUntil") VALUES ($1, $2, 'RUNNING', now() + interval '5 minutes')`, [seeded_.school, year_]);
       const running = await refusal(release.release({ academicYearId: year_, lessonIds: ids }, admin_));
       assert.deepEqual([running.status, running.code], [409, 'BOARD_RELEASE_GENERATE_RUNNING']);
+    });
+
+    await check('(fp-ad) Lås upp omgången, what the first check does not hold (E13, review g715): another school\'s or another year\'s lessons are not handed over, three at once make one version and one line each, the version is the one before and puts the flags back, the log names who, and the staff room is told', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[21]!, letters: 'AB', pupils: 8 });
+      const stranger_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[22]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const release = new FillReleaseService(api, masters, versions);
+      await takeOutOf(year_, [seeded_.classes[0]!.id], 6);
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: seeded_.classes[0]!.id }, admin_);
+      const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      const ids = applied.laid.map((entry) => entry.lessonId);
+      assert.ok(ids.length >= 3);
+      const flagsOf = async (some: string[]) => q<{ id: string; isLocked: boolean; isGenerated: boolean }>(`SELECT id, "isLocked", "isGenerated" FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id`, [some]);
+      const before = await flagsOf(ids);
+
+      // Another school's lessons, with its year or with this one, and a lesson of another year of this school: nothing is handed over and nothing is written.
+      const strangers = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id LIMIT 3`, [stranger_.year])).map((row) => row.id);
+      const versionsOfYear = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = ANY($1::uuid[])`, [[year_, stranger_.year]]))[0]!.n);
+      const versionsAt = await versionsOfYear();
+      assert.deepEqual((await refusal(release.release({ academicYearId: year_, lessonIds: strangers }, admin_))).code, 'BOARD_FILL_STALE');
+      assert.deepEqual((await refusal(release.release({ academicYearId: year_, lessonIds: [...ids, strangers[0]!] }, admin_))).code, 'BOARD_FILL_STALE');
+      assert.equal((await refusal(release.release({ academicYearId: stranger_.year, lessonIds: strangers }, admin_))).status, 404);
+      const otherYear = (await q<{ id: string }>(`INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'next', current_date + 400, current_date + 700, false, 'NIOARIG', now()) RETURNING id`, [seeded_.school]))[0]!.id;
+      await owner.query(`UPDATE "MasterLessons" SET "academicYearId" = $2 WHERE id = $1`, [ids[0]!, otherYear]);
+      assert.equal((await refusal(release.release({ academicYearId: year_, lessonIds: [ids[0]!] }, admin_))).code, 'BOARD_FILL_STALE', 'a lesson of another year is not the year\'s');
+      await owner.query(`UPDATE "MasterLessons" SET "academicYearId" = $2 WHERE id = $1`, [ids[0]!, year_]);
+      assert.deepEqual(await flagsOf(ids), before, 'nothing written');
+      assert.equal(await versionsOfYear(), versionsAt, 'no version');
+
+      // Three at once: one hands over and makes the version, the others find them handed over (the year's lock), and each lesson has one line.
+      const told_ = told.length;
+      const settled = await Promise.allSettled([1, 2, 3].map(() => release.release({ academicYearId: year_, lessonIds: ids }, admin_)));
+      const done = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
+      assert.equal(done.length, 3, JSON.stringify(settled.filter((result) => result.status === 'rejected')));
+      assert.deepEqual(done.map((result) => result.released).sort(), [0, 0, ids.length]);
+      assert.equal(await versionsOfYear(), versionsAt + 1, 'one version');
+      const logs = await q<{ masterLessonId: string; actorId: string | null; before: { isLocked: boolean }; after: { isLocked: boolean } }>(`SELECT "masterLessonId", "actorId", before, after FROM "ScheduleChangeLogs" WHERE "academicYearId" = $1 AND "masterLessonId" = ANY($2::uuid[]) AND action = 'UPDATE' AND (after->>'isGenerated')::boolean IS TRUE`, [year_, ids]);
+      assert.equal(logs.length, ids.length, 'one line for each lesson');
+      assert.ok(logs.every((log) => log.actorId === admin_.userId && log.before.isLocked && !log.after.isLocked), 'who did it, and what the flags were');
+      assert.ok(told.slice(told_).some((entry) => ids.every((id) => entry.options?.lessonIds?.includes(id))), 'the staff room is told of the lessons');
+
+      // The version is the one BEFORE the write: restored, the lessons are locked and the school\'s again, the same lessons.
+      const handed = done.find((result) => result.released > 0)!;
+      const idsBefore = (await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [year_])).map((row) => row.id);
+      await versions.restore(handed.versionId!, admin_, { expectedState: handed.after });
+      assert.ok((await flagsOf(ids)).every((lesson) => lesson.isLocked && !lesson.isGenerated), 'locked and the school\'s again');
+      assert.deepEqual((await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [year_])).map((row) => row.id), idsBefore, 'no lesson made again');
     });
 
     await check('(fp-z) a parallel block with every lesson out is laid back as cards and taken in whole: a lesson for each post at each time, a room each, all locked (E7c)', async () => {

@@ -273,12 +273,18 @@ export function fillFailureOf(error: unknown): FillFailure {
  */
 export type FillShownReason = FillLeftReason | "TIME_TRIED" | "OTHER";
 
+/**
+ * The reason a brick that was left is shown under, by the count and by the list alike (g715 F8). A reason a newer gateway gave that this page has no sentence for is "OTHER", so that every brick left is
+ * counted and listed somewhere. A brick the time ran out on after it had been tried is a reason of its own for the reader (TIME_TRIED): "not tried" is not what is true of it (g536 L-6).
+ */
+export function shownReasonOf(entry: { reason: string; tried?: boolean }): FillShownReason {
+  return entry.reason === "TIME" && entry.tried === true ? "TIME_TRIED" : (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? (entry.reason as FillLeftReason) : "OTHER";
+}
+
 export function fillFigures(proposal: FillProposal): { laid: number; asked: number; left: number; byReason: Partial<Record<FillShownReason, number>> } {
   const byReason: Partial<Record<FillShownReason, number>> = {};
   for (const entry of proposal.left) {
-    // A reason a newer gateway gave that this page has no sentence for is counted as "OTHER", so that every brick left is counted somewhere. A brick the time ran out on after it
-    // had been tried is a reason of its own for the reader (TIME_TRIED): "not tried" is not what is true of it (g536 L-6).
-    const reason: FillShownReason = entry.reason === "TIME" && entry.tried === true ? "TIME_TRIED" : (FILL_LEFT_REASONS as readonly string[]).includes(entry.reason) ? entry.reason : "OTHER";
+    const reason = shownReasonOf(entry);
     byReason[reason] = (byReason[reason] ?? 0) + 1;
   }
   return { laid: proposal.placed.length, asked: proposal.asked, left: proposal.left.length, byReason };
