@@ -34,6 +34,20 @@ describe("useSecondsSince", () => {
     expect(result.current).toBe(0);
   });
 
+  it("counts from the clock and not from its own ticks: a tab that was throttled and woke up says the seconds that have passed, rounded down", () => {
+    const { result } = renderHook(() => useSecondsSince(true));
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(1);
+    // The browser held the timer back for 3.7 s (a tab in the background): the next tick finds 5.7 s on the clock, and 5 whole seconds have passed.
+    act(() => {
+      vi.setSystemTime(Date.now() + 3_700);
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(5);
+  });
+
   it("starts again from 0 the next time it becomes active, and stops ticking when it does not", () => {
     const { result, rerender } = renderHook(({ active }) => useSecondsSince(active), { initialProps: { active: true } });
     act(() => {

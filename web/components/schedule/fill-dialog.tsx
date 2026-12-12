@@ -115,10 +115,6 @@ function onward(run: Pick<FillRun, "rounds" | "at" | "passed">, unlaid: number):
 }
 
 /**
- * What the fill can lay of the bricks a scope holds: the lessons it lays on their own, and a parallel block's cards when every brick of the block's cards is in the scope (the
- * gateway lays a block whole or not at all, board-fill/block-cards.ts).
- */
-/**
  * Whole seconds since `active` last became true, ticking once a second, and 0 while it is not (g577 L-6: a Ta in that holds the year's lock for up to two
  * minutes said only "Tar in…" and gave no sign of progress). Here and not in a module of its own: the dialog is the only reader, and a new module re-slices the chunks.
  */
@@ -139,6 +135,10 @@ export function useSecondsSince(active: boolean): number {
 /** From how many seconds Ta in says how long it has gone on: a write that finishes in a few seconds needs no counter changing under the reader's eyes. */
 const TAKING_SAYS_SECONDS_FROM = 5;
 
+/**
+ * What the fill can lay of the bricks a scope holds: the lessons it lays on their own, and a parallel block's cards when every brick of the block's cards is in the scope (the
+ * gateway lays a block whole or not at all, board-fill/block-cards.ts).
+ */
 function layableAmong(bricks: readonly TrayBrick[], inScope: (brick: TrayBrick) => boolean): TrayBrick[] {
   const cut = new Set(bricks.filter((brick) => brick.card !== undefined && !inScope(brick)).map((brick) => brick.blockId));
   return bricks.filter((brick) => inScope(brick) && (brick.card !== undefined ? !cut.has(brick.blockId) : !brick.cannotPlace));
@@ -161,7 +161,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [cap, setCap] = useState(String(FILL_MAY_MOVE_DEFAULT));
   const [askedToMove, setAskedToMove] = useState<number | null>(null);
   const [phase, setPhase] = useState<"idle" | "asking" | "engine" | "taking">("idle");
-  const takingSeconds = useSecondsSince(phase === "taking");
+  /** The write itself is on its way (and not the question before it, which the reader answers in their own time): the seconds Ta in says are counted from here. */
+  const [writing, setWriting] = useState(false);
+  const takingSeconds = useSecondsSince(writing);
   /** The engine's last answer to a question (Fråga motorn, E7b): what it laid is in `proposal` too, so that Ta in takes it in as it takes in the fill's; what it proved or could not decide is said here. */
   const [answer, setAnswer] = useState<AskAnswer | null>(null);
   /** What the answer is the answer to (the scope as it was asked): an answer is read only beside the selection it was given for, and not beside another the reader has chosen since. */
@@ -573,8 +575,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     setPhase("taking");
     onTaking?.(true);
     setError(null);
+    const write = () => {
+      setWriting(true);
+      return applyFill(proposal, versionName ?? undefined);
+    };
     try {
-      const answer = await (guard ? guard(() => applyFill(proposal, versionName ?? undefined)) : applyFill(proposal, versionName ?? undefined));
+      const answer = await (guard ? guard(write) : write());
       if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
       const movedNow = answer.moved?.length ?? 0;
       const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(answer.after ? { after: answer.after } : {}) };
@@ -618,6 +624,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       }
     } finally {
       onTaking?.(false);
+      setWriting(false);
       setPhase("idle");
     }
   };
