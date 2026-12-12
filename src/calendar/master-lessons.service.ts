@@ -2699,6 +2699,32 @@ export class MasterLessonsService {
     this.announce(tx, schoolId, mode, ids);
   }
 
+  /**
+   * Lessons handed to the engine (Lås upp omgången, E13): unlocked, and the machine's. The write itself is the caller's, set-based, under the year's lock; this is what every lesson
+   * write leaves, the change log (what the flags were, and what they are now) and the announcement, once for all of them.
+   */
+  async handedOverIn(
+    tx: PrismaClient,
+    schoolId: string,
+    academicYearId: string,
+    lessons: ReadonlyArray<{ id: string; isLocked: boolean; isGenerated: boolean }>,
+    user: AuthenticatedUser,
+    mode: 'DIRECT' | 'DRAFT',
+  ): Promise<void> {
+    await tx.scheduleChangeLog.createMany({
+      data: lessons.map((lesson) => ({
+        schoolId,
+        academicYearId,
+        masterLessonId: lesson.id,
+        actorId: user.userId ?? null,
+        action: 'UPDATE' as const,
+        before: { isLocked: lesson.isLocked, isGenerated: lesson.isGenerated },
+        after: { isLocked: false, isGenerated: true },
+      })),
+    });
+    this.announce(tx, schoolId, mode, lessons.map((lesson) => lesson.id));
+  }
+
   // ---------------------------------------------------------------------
   // Delete
   // ---------------------------------------------------------------------

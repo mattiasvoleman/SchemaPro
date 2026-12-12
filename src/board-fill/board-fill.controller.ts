@@ -9,6 +9,8 @@ import { RolesGuard } from '../auth/roles.guard';
 import { AskEngineService, type AskEngineAnswer } from './ask-engine.service';
 import { BoardFillService, type FillApplyResult, type FillProposal } from './board-fill.service';
 import { AskEngineDto, FillApplyDto, FillProposeDto } from './dto/fill.dto';
+import { FillReleaseDto } from './dto/fill-release.dto';
+import { FillReleaseService, type FillReleaseResult } from './fill-release.service';
 
 /** Lägg det som går (E7a): a proposal for the tray's bricks, and "Ta in". The doors are the board's: Schemaläggning's and Drift's, as the lesson's own. */
 @Controller('api/v1/board-fill')
@@ -19,6 +21,7 @@ export class BoardFillController {
   constructor(
     private readonly fill: BoardFillService,
     private readonly ask: AskEngineService,
+    private readonly release: FillReleaseService,
   ) {}
 
   /**
@@ -53,5 +56,16 @@ export class BoardFillController {
   @HttpCode(200)
   apply(@Body() dto: FillApplyDto, @CurrentUser() user: AuthenticatedUser): Promise<FillApplyResult> {
     return this.fill.apply(dto, user);
+  }
+
+  /**
+   * `POST /api/v1/board-fill/release` — "Lås upp omgången" (E13): the lessons a Ta in laid or moved, handed to the engine as its own, so that Generera can start from them instead
+   * of holding them. Unlocked and the machine's, after a version, in one transaction; nothing moves and no rule is asked. 409 BOARD_FILL_STALE and nothing written when a lesson is gone;
+   * 409 BOARD_RELEASE_GENERATE_RUNNING while a Generera of the year goes. The answer says how many were handed over, how many already were, and which were left and why.
+   */
+  @Post('release')
+  @HttpCode(200)
+  releaseLessons(@Body() dto: FillReleaseDto, @CurrentUser() user: AuthenticatedUser): Promise<FillReleaseResult> {
+    return this.release.release(dto, user);
   }
 }
