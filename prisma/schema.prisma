@@ -6966,6 +6966,22 @@ model FixedCleaningSetting {
   @@map("FixedCleaningSettings")
 }
 
+/// The decisions on the fixed cleanings, one row each time a school decided (P3b, g720 F1, 20270403090000): what (runs), the reference, who (NULL once the person is deleted) and when.
+/// Append-only. Written by a trigger on FixedCleaningSettings, never by an API role; the school's administrators read it (Dataskydd).
+model FixedCleaningDecision {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId    String   @db.Uuid
+  runs        Boolean
+  reference   String?
+  decidedById String?  @db.Uuid
+  decidedAt   DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  @@index([schoolId, decidedAt(sort: Desc)])
+  /// Removing a person finds the rows that name them.
+  @@index([decidedById, schoolId])
+  @@map("FixedCleaningDecisions")
+}
+
 /// Optimeringsprofilen (P5, 20270314090000): the five weights Generera's sliders set, one row per school. They were the browser's
 /// (localStorage); they are the school's, so that every scheduler sees the profile the school runs with. No row is the defaults
 /// (src/optimization/optimization-profile.ts). The weights are relative, 0..1000 as the engine's request takes them.

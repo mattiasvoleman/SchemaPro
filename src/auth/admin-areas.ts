@@ -410,6 +410,8 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // De fasta städningarna (20270403090000): whether the school runs the cleanings that touch records about people is a gallring decision, like the periods beside it.
   // One row a school, made by the first decision and changed after it; never removed by an arm (it goes with the school).
   FixedCleaningSettings: just('DECIDES', 'insert', 'update'),
+  // Its history: a trigger writes it when the row above is made or changed, and no administrator writes it.
+  FixedCleaningDecisions: readOnly,
   TeacherEmploymentPeriods: only('DECIDES'),
   TeacherEmployments: only('DECIDES'),
   // Omfattning enligt förordningen (20270306090000): rektorns bedömning av lärarens nivå och ett registrerat undantag enligt 11 §

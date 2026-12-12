@@ -14,7 +14,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import type { MessageLookup } from "@/lib/engine-message";
-import { formatRetentionDay, formatRetentionInstant, type FixedCleanings } from "@/lib/retention-types";
+import { formatRetentionDay, formatRetentionInstant, type FixedCleanings, type FixedCleaningsWaiting } from "@/lib/retention-types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,6 +34,12 @@ import { retentionErrorText, useDecideFixedCleanings } from "./use-retention";
 
 type Choice = "PAUSE" | "RUN";
 
+/** What the cleanings would remove, said as the database counted it; null when nothing is older than their time. */
+function waitingText(t: ReturnType<typeof useTranslations>, waiting: FixedCleaningsWaiting, key: "waitingPaused" | "waitingRun"): string | null {
+  if (waiting.absenceMonths + waiting.exportOrders + waiting.reminders === 0) return null;
+  return t(key, { absence: waiting.absenceMonths, orders: waiting.exportOrders, reminders: waiting.reminders });
+}
+
 export function FixedCleaningsCard({ value, timeZone }: { value: FixedCleanings; timeZone: string }) {
   const t = useTranslations("dataProtection.fixedCleanings");
   const tTop = useTranslations("dataProtection");
@@ -41,6 +47,7 @@ export function FixedCleaningsCard({ value, timeZone }: { value: FixedCleanings;
   const [editing, setEditing] = useState(false);
   const decision = value.decision;
   const from = formatRetentionDay(value.pausedFrom, locale);
+  const held = value.runsToday ? null : waitingText(t, value.waiting, "waitingPaused");
 
   return (
     <SectionCard id="fixed-cleanings" title={t("title")} description={t("body")}>
@@ -68,11 +75,29 @@ export function FixedCleaningsCard({ value, timeZone }: { value: FixedCleanings;
             ) : (
               <p className="text-muted-foreground">{t(value.runsToday ? "stateRunsUntil" : "statePausedByDefault", { from })}</p>
             )}
+            {held ? <p className="text-muted-foreground">{held}</p> : null}
           </div>
           {/* The deciders' page (PAGE_GATES DECIDES); the gateway asks the same of the decision (@Decides). */}
           <Button type="button" variant="outline" size="sm" className="shrink-0 self-start" data-writes="DECIDES" onClick={() => setEditing(true)} aria-label={t("changeLabel")}>
             {tTop("change")}
           </Button>
+        </div>
+
+        <div>
+          <h3 className="font-medium">{t("historyTitle")}</h3>
+          {value.history.length === 0 ? (
+            <p className="mt-1 text-muted-foreground">{t("historyEmpty")}</p>
+          ) : (
+            <ul className="mt-1 space-y-0.5">
+              {value.history.map((entry) => (
+                <li key={`${entry.decidedAt}-${entry.runs}`}>
+                  {formatRetentionInstant(entry.decidedAt, locale, timeZone)}: {t(entry.runs ? "historyRun" : "historyPause")},{" "}
+                  {entry.decidedBy ? t("historyBy", { name: entry.decidedBy }) : t("historyByUnknown")}
+                  {entry.reference ? `. ${t("reference", { reference: entry.reference })}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
       {/* Mounted only while open, so it starts from the decision in force each time. */}
@@ -87,7 +112,9 @@ function DecisionDialog({ value, onClose }: { value: FixedCleanings; onClose: ()
   const tErrors = useTranslations("dataProtection.errors") as unknown as MessageLookup;
   const tCommon = useTranslations("common");
   const decide = useDecideFixedCleanings();
-  const initial: Choice = value.runsToday ? "RUN" : "PAUSE";
+  // The decision in force, and "pause" for a school that has none: the choice that removes nothing is the one a click that changes nothing records (turning the cleanings on is
+  // the school's own act, behind the warning). A school with no decision that runs them today still gets "pause" first; saving it is the school's decision to hold them.
+  const initial: Choice = value.decision?.runs ? "RUN" : "PAUSE";
   const [choice, setChoice] = useState<Choice>(initial);
   const [reference, setReference] = useState(value.decision?.reference ?? "");
   const [problem, setProblem] = useState<string | null>(null);
@@ -125,7 +152,7 @@ function DecisionDialog({ value, onClose }: { value: FixedCleanings; onClose: ()
           </FormField>
           {turnsOn ? (
             <Notice tone="warning" title={t("runWarningTitle")}>
-              {t("runWarning")}
+              {t("runWarning")} {waitingText(t, value.waiting, "waitingRun") ?? t("waitingNothing")}
             </Notice>
           ) : null}
           {problem ? <Notice tone="destructive">{problem}</Notice> : null}

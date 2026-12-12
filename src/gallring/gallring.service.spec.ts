@@ -4,6 +4,7 @@ import { createPrismaMock, createTxMock, type TxMock } from '../../test/utils/pr
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../database/prisma.service';
 import { FIXED_CLEANINGS_PAUSED_FROM, GallringService, NIGHTS_ON_THE_PAGE, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
+import { LEDGER_INTERVAL } from '../school-export/school-export';
 import { firstNightFor, RETENTION_DATA_TYPES } from './retention';
 
 type Statement = { strings: string[]; values: unknown[] };
@@ -27,6 +28,7 @@ describe('GallringService', () => {
   let service: GallringService;
   let previews: Array<{ kind: unknown; months: unknown }>;
   let cleaningsRun: boolean;
+  let waiting: { absence_months: bigint; export_orders: bigint; reminders: bigint };
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -34,6 +36,8 @@ describe('GallringService', () => {
     tx = createTxMock();
     previews = [];
     cleaningsRun = true;
+    waiting = { absence_months: BigInt(0), export_orders: BigInt(0), reminders: BigInt(0) };
+    tx['fixedCleaningDecision']!['findMany']!.mockResolvedValue([]);
     tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     tx['user']!['findMany']!.mockResolvedValue([{ id: 'admin-1', firstName: 'Ada', lastName: 'Rektor' }]);
     tx.$queryRaw = jest.fn(async (statement: unknown) => {
@@ -44,6 +48,7 @@ describe('GallringService', () => {
         return [{ cutoff: new Date('2025-10-21T00:00:00Z'), due: BigInt(12), held: BigInt(kind === 'DEPARTED_PEOPLE' ? 1 : 0) }];
       }
       if (text.includes('app.fixed_cleanings_run_today()')) return [{ runs: cleaningsRun }];
+      if (text.includes('app.fixed_cleanings_waiting(')) return [waiting];
       if (text.includes('app.retention_purged_before()')) {
         return [
           { data_type: 'NOTIFICATIONS', purged_before: new Date('2026-04-21T00:00:00Z') },
@@ -132,7 +137,13 @@ describe('GallringService', () => {
       tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
       tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue(null);
       const undecided = await service.overview(admin);
-      expect(undecided.fixedCleanings).toEqual({ runsToday: true, decision: null, pausedFrom: FIXED_CLEANINGS_PAUSED_FROM });
+      expect(undecided.fixedCleanings).toEqual({
+        runsToday: true,
+        decision: null,
+        pausedFrom: FIXED_CLEANINGS_PAUSED_FROM,
+        history: [],
+        waiting: { absenceMonths: 0, exportOrders: 0, reminders: 0 },
+      });
       expect(FIXED_CLEANINGS_PAUSED_FROM).toBe('2027-01-01');
       // The question is the database's, for the caller's own school (it takes no school): the page never works the rule of the day out itself.
       const asked = (tx.$queryRaw as jest.Mock).mock.calls.map((call) => call[0] as Statement).find((statement) => sql(statement).includes('app.fixed_cleanings_run_today()'))!;
@@ -145,7 +156,33 @@ describe('GallringService', () => {
         runsToday: false,
         decision: { runs: false, reference: 'Dnr 12, punkt 4', decidedAt: '2026-12-20T09:00:00.000Z' },
         pausedFrom: '2027-01-01',
+        history: [],
+        waiting: { absenceMonths: 0, exportOrders: 0, reminders: 0 },
       });
+    });
+
+    it('tells the history of the decision newest first with who decided each (null once the person is gone), and what the first night would remove', async () => {
+      tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+      tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue(null);
+      tx['fixedCleaningDecision']!['findMany']!.mockResolvedValue([
+        { id: 'c', schoolId: SCHOOL, runs: false, reference: 'Dnr 12', decidedById: 'admin-1', decidedAt: new Date('2026-12-22T09:00:00Z') },
+        { id: 'b', schoolId: SCHOOL, runs: true, reference: null, decidedById: null, decidedAt: new Date('2026-12-21T09:00:00Z') },
+        { id: 'a', schoolId: SCHOOL, runs: false, reference: null, decidedById: 'admin-1', decidedAt: new Date('2026-12-20T09:00:00Z') },
+      ]);
+      waiting = { absence_months: BigInt(14), export_orders: BigInt(3), reminders: BigInt(120) };
+
+      const overview = await service.overview(admin);
+
+      expect(overview.fixedCleanings.history).toEqual([
+        { runs: false, reference: 'Dnr 12', decidedAt: '2026-12-22T09:00:00.000Z', decidedBy: 'Ada Rektor' },
+        { runs: true, reference: null, decidedAt: '2026-12-21T09:00:00.000Z', decidedBy: null },
+        { runs: false, reference: null, decidedAt: '2026-12-20T09:00:00.000Z', decidedBy: 'Ada Rektor' },
+      ]);
+      expect(overview.fixedCleanings.waiting).toEqual({ absenceMonths: 14, exportOrders: 3, reminders: 120 });
+      // Newest first, at most 100, and the export ledger's own age is what the database is asked with, so the count is the job's.
+      expect(tx['fixedCleaningDecision']!['findMany']).toHaveBeenCalledWith({ orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }], take: 100 });
+      const asked = (tx.$queryRaw as jest.Mock).mock.calls.map((call) => call[0] as Statement).find((statement) => sql(statement).includes('app.fixed_cleanings_waiting('))!;
+      expect(asked.values).toEqual([LEDGER_INTERVAL]);
     });
 
     it('records the decision for the caller\'s school, never the body\'s, as one row that the next decision replaces', async () => {

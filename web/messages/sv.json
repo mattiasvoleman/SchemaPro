@@ -8824,7 +8824,7 @@
     "kind": {
       "ATTENDANCE": {
         "name": "Närvaro",
-        "body": "Närvaroregistreringar för lektioner före gränsdagen. Månadssummor av frånvaro per klass och för skolan, utan enskilda elever och med minst fem elever bakom varje siffra, sparas i tre läsår oavsett detta beslut."
+        "body": "Närvaroregistreringar för lektioner före gränsdagen. Månadssummor av frånvaro per klass och för skolan, utan enskilda elever och med minst fem elever bakom varje siffra, sparas i tre läsår oavsett detta beslut, utom när skolan pausat de fasta städningarna (kortet Fasta städningar nedan): då, och för en skola som inte beslutat något från 2027-01-01, tas de inte bort."
       },
       "ABSENCE_REPORTS": {
         "name": "Frånvaroanmälningar",
@@ -9032,11 +9032,11 @@
       "body": "Utöver gallringsperioderna ovan städar Rastra Schema varje natt några saker av tekniska skäl. Tre av dem rör upptagningar om personer. Från 2027-01-01 kan sådana upptagningar vara allmänna handlingar hos en enskild huvudman, och det som städas går inte att få tillbaka. De tre städningarna är därför pausade för varje skola från 2027-01-01, tills skolan har ett gallringsbeslut och slår på dem här.",
       "itemsTitle": "De tre städningarna",
       "itemAbsence": "Frånvarostatistiken per klass och månad, för månader före de tre senaste läsåren.",
-      "itemExport": "Beställningsraden för en kopia av skolans data (vem som tog den, och när), 13 månader efter att den gjordes.",
+      "itemExport": "Beställningsraden för en kopia av skolans data (vem som tog den, och när), 13 månader efter att den gjordes. En administratör som drar tillbaka sin egen beställning tar bort raden även när städningarna är pausade.",
       "itemReminders": "Listan över lärare som påmints om rapportering, efter 60 dagar.",
-      "continues": "Städningar av tillfälliga filer och teknisk data fortsätter oavsett: exportfilens delar efter 72 timmar, privata schemaförslag, sökningar efter lärarval, push-kvitton, enhetstoken, utgående kö och körloggar. De rör inga handlingar i skolans ärenden.",
+      "continues": "Städningar av tillfälliga filer och teknisk data fortsätter oavsett: exportfilens delar efter 72 timmar, privata schemaförslag, sökningar efter lärarval, push-kvitton, enhetstoken, utgående kö och körloggar. Vi bedömer att de inte rör handlingar i skolans ärenden.",
       "stateRuns": "De tre städningarna körs.",
-      "statePaused": "De tre städningarna är pausade. Inget av det de rör tas bort.",
+      "statePaused": "De tre städningarna är pausade och tar inte bort något.",
       "stateRunsUntil": "Skolan har inte bestämt något. De körs fram till {from} och är pausade från och med den dagen.",
       "statePausedByDefault": "Skolan har inte bestämt något. De pausades automatiskt från och med {from}.",
       "decidedAt": "Beslutat {when}.",
@@ -9048,8 +9048,17 @@
       "choicePause": "Pausa: inget tas bort",
       "choiceRun": "Kör: de städar varje natt",
       "runWarningTitle": "Det som städas går inte att få tillbaka",
-      "runWarning": "Slå bara på städningarna när skolan har ett gallringsbeslut som säger att uppgifterna får tas bort. Första natten tar de bort allt som är äldre än deras tid.",
-      "saved": "Beslutet om de fasta städningarna är sparat."
+      "runWarning": "Slå bara på städningarna när skolan har ett gallringsbeslut som säger att uppgifterna får tas bort.",
+      "saved": "Beslutet om de fasta städningarna är sparat.",
+      "waitingPaused": "Pausen håller kvar det som annars skulle tas bort i dag: {absence, plural, one {# månad frånvarostatistik} other {# månader frånvarostatistik}}, {orders, plural, one {# beställningsrad} other {# beställningsrader}} och {reminders, plural, one {# påminnelse} other {# påminnelser}}.",
+      "waitingRun": "Första natten skulle de ta bort {absence, plural, one {# månad frånvarostatistik} other {# månader frånvarostatistik}}, {orders, plural, one {# beställningsrad} other {# beställningsrader}} och {reminders, plural, one {# påminnelse} other {# påminnelser}}.",
+      "waitingNothing": "I dag finns inget som är äldre än deras tid, så första natten skulle inte ta bort något.",
+      "historyTitle": "Skolans beslut om de fasta städningarna",
+      "historyEmpty": "Skolan har inte beslutat något.",
+      "historyRun": "Kör städningarna",
+      "historyPause": "Pausa städningarna",
+      "historyBy": "av {name}",
+      "historyByUnknown": "av en person som inte längre finns i registret"
     },
     "huvudman": {
       "title": "Huvudman",

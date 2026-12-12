@@ -222,6 +222,50 @@ describe('Administrator profiles and areas (e2e)', () => {
     expect(harness.tx['assignmentScopeAssessment']!['delete']).not.toHaveBeenCalled();
   });
 
+  it('leaves the fixed cleanings to those who decide, and holds the body to its shape (P3b)', async () => {
+    // The decision that turns an irreversible cleaning on: refused to every profile that does not decide, before the service is reached.
+    for (const profile of ['SCHEMALAGGARE', 'EXPEDITION', 'LASARE']) {
+      const refused = await request(http())
+        .post('/api/v1/retention/fixed-cleanings')
+        .set('x-test-user', as(profile, true))
+        .send({ runs: true })
+        .expect(403);
+      expect(refused.body).toMatchObject({ code: 'DECISION_NOT_YOURS' });
+    }
+    expect(harness.prisma.withRls).not.toHaveBeenCalled();
+
+    // The wire contract (the DTO's, which the service spec and the page test never see): a boolean, and a reference of 1 to 200 characters.
+    for (const body of [{}, { runs: 'yes' }, { runs: 1 }, { runs: true, reference: 'x'.repeat(201) }, { runs: true, schoolId: 'another-school' }]) {
+      await request(http()).post('/api/v1/retention/fixed-cleanings').set('x-test-user', as('FULL')).send(body).expect(400);
+    }
+    expect(harness.tx['fixedCleaningSetting']!['upsert']).not.toHaveBeenCalled();
+
+    // Rektor and a full administrator reach the handler: the decision is recorded for the caller's school, a blank reference is no reference.
+    harness.tx['fixedCleaningSetting']!['upsert']!.mockResolvedValue({ schoolId: 'x' });
+    harness.tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue(null);
+    harness.tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+    harness.tx['gallringRun']!['findMany']!.mockResolvedValue([]);
+    harness.tx['fixedCleaningDecision']!['findMany']!.mockResolvedValue([]);
+    harness.tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([]) });
+    try {
+      for (const profile of ['FULL', 'REKTOR']) {
+        const decided = await request(http())
+          .post('/api/v1/retention/fixed-cleanings')
+          .set('x-test-user', as(profile))
+          .send({ runs: false, reference: '   ' })
+          .expect(201);
+        expect(decided.body).toMatchObject({ fixedCleanings: { pausedFrom: '2027-01-01' } });
+        expect(harness.tx['fixedCleaningSetting']!['upsert']).toHaveBeenLastCalledWith(
+          expect.objectContaining({ update: { runs: false, reference: null }, create: expect.objectContaining({ runs: false, reference: null }) }),
+        );
+      }
+    } finally {
+      delete (harness.tx as Record<string, unknown>)['$queryRaw'];
+    }
+    expect(harness.tx['fixedCleaningSetting']!['upsert']).toHaveBeenCalledTimes(2);
+  });
+
   it("hands the rektor's assessments back masked to a planner without HR-läs (and to the huvudman's reader), whole to one with it, and a planner's own row whole", async () => {
     // The table's arms let every administrator read every row of the school, the huvudman's reader included, and a row cannot hide a
     // column: what is about the person (the level, the day, the note, who decided and when) is the gateway's to leave out (hr-visibility).

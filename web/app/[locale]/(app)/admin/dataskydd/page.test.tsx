@@ -40,7 +40,13 @@ const overview = (patch: Partial<RetentionOverview> = {}): RetentionOverview => 
   kinds: undecided(),
   runs: [],
   history: [],
-  fixedCleanings: { runsToday: true, decision: null, pausedFrom: "2027-01-01" },
+  fixedCleanings: {
+    runsToday: true,
+    decision: null,
+    pausedFrom: "2027-01-01",
+    history: [],
+    waiting: { absenceMonths: 0, exportOrders: 0, reminders: 0 },
+  },
   ...patch,
 });
 
@@ -258,7 +264,15 @@ describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
       runsToday: false,
       decision: { runs: false, reference: "Dnr 12, punkt 4", decidedAt: "2026-12-20T09:00:00.000Z" },
       pausedFrom: "2027-01-01",
+      history: [
+        { runs: false, reference: "Dnr 12, punkt 4", decidedAt: "2026-12-20T09:00:00.000Z", decidedBy: "Ada Rektor" },
+        { runs: true, reference: null, decidedAt: "2026-12-18T09:00:00.000Z", decidedBy: null },
+      ],
+      waiting: { absenceMonths: 14, exportOrders: 1, reminders: 120 },
     },
+  });
+  const unchangedState = overview({
+    fixedCleanings: { runsToday: false, decision: null, pausedFrom: "2027-01-01", history: [], waiting: { absenceMonths: 0, exportOrders: 0, reminders: 0 } },
   });
 
   beforeEach(() => {
@@ -291,14 +305,15 @@ describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
     });
     renderPage();
     const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
-    expect(within(card).getByText("De tre städningarna är pausade. Inget av det de rör tas bort.")).toBeInTheDocument();
+    expect(within(card).getByText("De tre städningarna är pausade och tar inte bort något.")).toBeInTheDocument();
     expect(within(card).getByText(/Beslutat 20 december 2026/)).toBeInTheDocument();
-    expect(within(card).getByText(/Referens: Dnr 12, punkt 4/)).toBeInTheDocument();
+    // The reference is in the line of the decision in force and in its row of the history.
+    expect(within(card).getAllByText(/Referens: Dnr 12, punkt 4/)).toHaveLength(2);
   });
 
   it("tells a school that has not decided, after the date, that they were paused for it", async () => {
     get.mockImplementation(async (path: string) => {
-      if (path === "/api/v1/retention") return overview({ fixedCleanings: { runsToday: false, decision: null, pausedFrom: "2027-01-01" } });
+      if (path === "/api/v1/retention") return unchangedState;
       if (path === "/api/v1/users") return [];
       if (path === "/api/v1/school-exports") return [];
       throw new Error(`unexpected GET ${path}`);
@@ -315,8 +330,10 @@ describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
     const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
     await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
     const dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
-    // The school has not decided and they run today: the dialog starts at what is in force, and saving it unchanged is still a decision.
-    expect(within(dialog).getByRole("combobox", { name: "Städningarna" })).toHaveValue("RUN");
+    // The school has not decided and they run today: the dialog still starts at "pause", the choice that removes nothing, so that a save that changes nothing never turns them on.
+    expect(within(dialog).getByRole("combobox", { name: "Städningarna" })).toHaveValue("PAUSE");
+    expect(within(dialog).queryByText("Det som städas går inte att få tillbaka")).not.toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "RUN");
     expect(within(dialog).getByText("Det som städas går inte att få tillbaka")).toBeInTheDocument();
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "PAUSE");
     expect(within(dialog).queryByText("Det som städas går inte att få tillbaka")).not.toBeInTheDocument();
@@ -326,7 +343,7 @@ describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/retention/fixed-cleanings", { runs: false, reference: "Dnr 12, punkt 4" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "De fasta städningarna" })).not.toBeInTheDocument());
     expect(toast.success).toHaveBeenCalledWith("Beslutet om de fasta städningarna är sparat.");
-    expect(await within(card).findByText("De tre städningarna är pausade. Inget av det de rör tas bort.")).toBeInTheDocument();
+    expect(await within(card).findByText("De tre städningarna är pausade och tar inte bort något.")).toBeInTheDocument();
   });
 
   it("sends no reference when the field is empty, and says a refusal in the catalogue's sentence", async () => {
@@ -336,8 +353,107 @@ describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
     const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
     await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
     const dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    // Turning them on is an explicit choice: the dialog does not start there.
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "RUN");
     await user.click(within(dialog).getByRole("button", { name: "Spara beslut" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/retention/fixed-cleanings", { runs: true }));
     expect(await within(dialog).findByText("Bara skolans administratör ser och bestämmer gallringen.")).toBeInTheDocument();
+  });
+
+  const serve = (answer: RetentionOverview) =>
+    get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/retention") return answer;
+      if (path === "/api/v1/users") return [];
+      if (path === "/api/v1/school-exports") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+  it("tells the history of the decision, newest first, with who decided and what, and says so when the person is gone (g720 F1)", async () => {
+    serve(paused);
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    const lines = within(card).getAllByRole("listitem").map((item) => item.textContent ?? "").filter((text) => /Pausa städningarna|Kör städningarna/.test(text));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/20 december 2026.*Pausa städningarna, av Ada Rektor\. Referens: Dnr 12, punkt 4/);
+    expect(lines[1]).toMatch(/18 december 2026.*Kör städningarna, av en person som inte längre finns i registret/);
+  });
+
+  it("says that the school has decided nothing when the history is empty", async () => {
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText("Skolan har inte beslutat något.")).toBeInTheDocument();
+  });
+
+  it("says what the pause holds back, as the database counted it, and nothing when nothing is older than their time (g720 F6)", async () => {
+    serve(paused);
+    const { unmount } = renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText("Pausen håller kvar det som annars skulle tas bort i dag: 14 månader frånvarostatistik, 1 beställningsrad och 120 påminnelser.")).toBeInTheDocument();
+    unmount();
+    serve(unchangedState);
+    renderPage();
+    const empty = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(empty).queryByText(/Pausen håller kvar/)).not.toBeInTheDocument();
+  });
+
+  it("says in the dialog what the first night would remove when they are turned on, and that nothing is waiting when it is not", async () => {
+    const user = userEvent.setup();
+    serve(paused);
+    const { unmount } = renderPage();
+    let card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
+    let dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "RUN");
+    expect(within(dialog).getByText(/Första natten skulle de ta bort 14 månader frånvarostatistik, 1 beställningsrad och 120 påminnelser\./)).toBeInTheDocument();
+    unmount();
+    serve(unchangedState);
+    renderPage();
+    card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
+    dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "RUN");
+    expect(within(dialog).getByText(/första natten skulle inte ta bort något/)).toBeInTheDocument();
+  });
+
+  it("keeps Spara off until the decision changes, and turns the button red only when they are turned on (g720 F12)", async () => {
+    const user = userEvent.setup();
+    serve(paused);
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
+    const dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    const save = within(dialog).getByRole("button", { name: "Spara beslut" });
+    // A decision is in force, and nothing has changed: nothing to save, and no red button for a pause.
+    expect(save).toBeDisabled();
+    expect(save.className).not.toMatch(/bg-destructive/);
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "RUN");
+    expect(save).toBeEnabled();
+    expect(save.className).toMatch(/bg-destructive/);
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "PAUSE");
+    expect(save).toBeDisabled();
+    // The reference holds 200 characters and no more, as the database does.
+    expect(within(dialog).getByLabelText(/Referens i dokumenthanteringsplanen/)).toHaveAttribute("maxlength", "200");
+  });
+
+  it("marks the button that changes the decision for those who decide, and colours the state by what the database says", async () => {
+    serve(paused);
+    const { unmount } = renderPage();
+    let card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" })).toHaveAttribute("data-writes", "DECIDES");
+    // Paused is the quiet state and running the one that warns.
+    expect(within(card).getByText("De tre städningarna är pausade och tar inte bort något.").className).toMatch(/bg-secondary/);
+    unmount();
+    serve(overview());
+    renderPage();
+    card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText("De tre städningarna körs.").className).toMatch(/bg-warning/);
+  });
+
+  it("says that an administrator can still withdraw their own order, and that what goes on regardless is our judgement and not a ruling (g720 F9, F10)", async () => {
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText(/En administratör som drar tillbaka sin egen beställning tar bort raden även när städningarna är pausade/)).toBeInTheDocument();
+    expect(within(card).getByText(/Vi bedömer att de inte rör handlingar i skolans ärenden/)).toBeInTheDocument();
+    expect(within(card).queryByText(/De rör inga handlingar/)).not.toBeInTheDocument();
   });
 });

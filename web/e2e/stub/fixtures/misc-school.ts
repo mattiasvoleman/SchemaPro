@@ -343,7 +343,13 @@ const nightly = (daysAgo: number, attendance: number): GallringRun => ({
 export const RETENTION_OVERVIEW: RetentionOverview = {
   timezone: SCHOOL.timezone,
   nightlyHour: 3,
-  fixedCleanings: { runsToday: true, decision: null, pausedFrom: "2027-01-01" },
+  fixedCleanings: {
+    runsToday: true,
+    decision: null,
+    pausedFrom: "2027-01-01",
+    history: [],
+    waiting: { absenceMonths: 0, exportOrders: 0, reminders: 0 },
+  },
   kinds: RETENTION_KINDS,
   runs: [nightly(1, 21), nightly(2, 17)],
   // Newest first, the earlier attendance period included: the table is append-only.

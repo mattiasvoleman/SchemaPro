@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { requireSchoolId } from '../common/utils/request-context';
 import { sqlStateOf } from '../cover/cover-errors';
 import { PrismaService } from '../database/prisma.service';
+import { LEDGER_INTERVAL } from '../school-export/school-export';
 import type { FixedCleaningsDecisionDto, RetentionDecisionDto, RetentionPreviewQueryDto } from './dto/gallring.dto';
 import {
   DECISION_WAIT_MS,
@@ -125,6 +126,24 @@ export interface FixedCleaningsView {
   decision: { runs: boolean; reference: string | null; decidedAt: string } | null;
   /** The first day a school with no decision has them paused. */
   pausedFrom: string;
+  /** Every decision the school made, newest first, at most 100: what, when and who (g720 F1). */
+  history: FixedCleaningDecisionView[];
+  /** What the first night would remove if they ran now: rows older than each cleaning's time (g720 F6). Counted by the database, by the predicates the cleanings delete by. */
+  waiting: FixedCleaningsWaiting;
+}
+
+export interface FixedCleaningDecisionView {
+  runs: boolean;
+  reference: string | null;
+  decidedAt: string;
+  /** "Förnamn Efternamn", or null once the decider's row is gone. */
+  decidedBy: string | null;
+}
+
+export interface FixedCleaningsWaiting {
+  absenceMonths: number;
+  exportOrders: number;
+  reminders: number;
 }
 
 /** The first day (a school's) the fixed cleanings are paused for a school that has not decided. app.fixed_cleanings_run holds the same date. */
@@ -230,7 +249,7 @@ export class GallringService {
   }
 
   private async read(tx: PrismaClient, schoolId: string): Promise<RetentionOverview> {
-    const [school, decisions, runs, purged, setting, runsToday] = await Promise.all([
+    const [school, decisions, runs, purged, setting, runsToday, fixedHistory, waiting] = await Promise.all([
       tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } }),
       tx.retentionDecision.findMany({ orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }], take: 100 }),
       // Runs, to be told as nights (nightsOf): a school day that was tried more than once is one night, and twenty nights are twenty days of it.
@@ -240,9 +259,15 @@ export class GallringService {
       ),
       tx.fixedCleaningSetting.findUnique({ where: { schoolId } }),
       tx.$queryRaw<Array<{ runs: boolean }>>(Prisma.sql`SELECT app.fixed_cleanings_run_today() AS runs`),
+      tx.fixedCleaningDecision.findMany({ orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }], take: 100 }),
+      tx.$queryRaw<Array<{ absence_months: bigint; export_orders: bigint; reminders: bigint }>>(
+        Prisma.sql`SELECT absence_months, export_orders, reminders FROM app.fixed_cleanings_waiting(${LEDGER_INTERVAL}::interval)`,
+      ),
     ]);
     const timezone = school?.timezone ?? 'Europe/Stockholm';
-    const deciders = [...new Set(decisions.map((d) => d.decidedById).filter((id): id is string => id !== null))];
+    const deciders = [
+      ...new Set([...decisions, ...(fixedHistory ?? [])].map((d) => d.decidedById).filter((id): id is string => id !== null)),
+    ];
     const people = deciders.length
       ? await tx.user.findMany({ where: { id: { in: deciders } }, select: { id: true, firstName: true, lastName: true } })
       : [];
@@ -291,6 +316,17 @@ export class GallringService {
         runsToday: runsToday?.[0]?.runs === true,
         decision: setting ? { runs: setting.runs, reference: setting.reference, decidedAt: setting.decidedAt.toISOString() } : null,
         pausedFrom: FIXED_CLEANINGS_PAUSED_FROM,
+        history: (fixedHistory ?? []).map((d) => ({
+          runs: d.runs,
+          reference: d.reference,
+          decidedAt: d.decidedAt.toISOString(),
+          decidedBy: d.decidedById ? (nameOf.get(d.decidedById) ?? null) : null,
+        })),
+        waiting: {
+          absenceMonths: Number(waiting?.[0]?.absence_months ?? 0),
+          exportOrders: Number(waiting?.[0]?.export_orders ?? 0),
+          reminders: Number(waiting?.[0]?.reminders ?? 0),
+        },
       },
     };
   }
