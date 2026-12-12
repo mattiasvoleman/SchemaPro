@@ -114,7 +114,6 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   ROOM_LENT_TO_OTHER_SCHOOL: [],
   ROOM_LOAN_LOCAL_ROOM_IS_ANOTHER: [],
   ROOM_TYPE_NOT_FOUND: [],
-  SCHEDULE_BUSY: [],
   SCHOOL_ID_INVALID: [],
   SCHOOL_PART_NAME_TAKEN: [],
   SCHOOL_PART_SPAN_INVALID: [],

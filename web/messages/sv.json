@@ -123,7 +123,6 @@
       "ROOM_LENT_TO_OTHER_SCHOOL": "Salen är utlånad till en annan skola under en del av den tiden.",
       "ROOM_LOAN_LOCAL_ROOM_IS_ANOTHER": "Skolan har redan en egen sal för den lånade salen, eller salen står för en annan lånad sal.",
       "ROOM_TYPE_NOT_FOUND": "Salstypen finns inte bland skolans egna salstyper.",
-      "SCHEDULE_BUSY": "Grundschemat ändras av någon annan just nu, och den här ändringen fick vänta för länge. Ingenting ändrades. Försök igen om en stund.",
       "SCHOOL_ID_INVALID": "Skolans id är inte ett giltigt id.",
       "SCHOOL_PART_NAME_TAKEN": "Skolan har redan en skoldel med det namnet.",
       "SCHOOL_PART_SPAN_INVALID": "Den första årskursen ska vara före eller lika med den sista.",
