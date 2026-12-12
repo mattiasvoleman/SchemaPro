@@ -92,6 +92,13 @@ describe("the krocklista", () => {
     expect(onGo).toHaveBeenCalledWith("b");
   });
 
+  it("tells which lesson each button of the same name opens, by the sentence beside it (g462 L-4)", () => {
+    draw();
+    const [first, second] = screen.getAllByRole("button", { name: "Öppna" });
+    expect(first).toHaveAccessibleDescription(/^Matematik med 7A, måndag 10:00–11:00/);
+    expect(second).toHaveAccessibleDescription(/^Kemi med 8B, måndag 10:30–11:30/);
+  });
+
   it("has no way to open a lesson for a reader: the list is then only read", () => {
     draw({ onGo: undefined });
     expect(screen.queryByRole("button", { name: "Öppna" })).toBeNull();
