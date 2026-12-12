@@ -288,6 +288,14 @@ export function TrayPanel({
   );
 }
 
+/**
+ * What a brick is called to a screen reader (g509 L-5): "Matematik 7A, Anna Svensson, 60 min". The row shows the teacher and the length beside the name, and two bricks of one subject
+ * and class that differ only in them had the same button name ("Lägg Matematik 7A") twice, which no one who cannot see the row could tell apart.
+ */
+function brickName(lesson: string, teacher: string, minutes: number, t: (key: "detail", values: { teacher: string; minutes: number }) => string): string {
+  return `${lesson}, ${t("detail", { teacher, minutes })}`;
+}
+
 function BrickRow({
   brick,
   names,
@@ -310,11 +318,13 @@ function BrickRow({
   const t = useTranslations("boardTray");
   const lesson = t("brick", { subject: names.subject(brick.subjectId), className: names.group(brick.studentGroupId) });
   const teacher = brick.teacherId === null ? t("noTeacher") : (names.teacher(brick.teacherId) ?? t("noTeacher"));
+  // What the buttons are called to a screen reader: the subject and class, and what tells two bricks of the same subject and class apart, the teacher and the length (g509 L-5).
+  const named = brickName(lesson, teacher, brick.minutes, t);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
       {writable && brick.cannotPlace === null ? (
         <label className="inline-flex size-11 shrink-0 items-center justify-center sm:size-9" data-writes="SCHEMALAGGNING DRIFT">
-          <input type="checkbox" checked={marked} aria-label={t("markLabel", { lesson })} onChange={(event) => onMark(event.target.checked)} />
+          <input type="checkbox" checked={marked} aria-label={t("markLabel", { lesson: named })} onChange={(event) => onMark(event.target.checked)} />
         </label>
       ) : null}
       <div className="min-w-0 flex-1">
@@ -330,7 +340,7 @@ function BrickRow({
         ) : null}
       </div>
       {writable && brick.cannotPlace === null ? (
-        <Button ref={buttonRef} size="sm" variant="outline" className="min-h-11" aria-expanded={open} aria-label={t("layLabel", { lesson })} data-writes="SCHEMALAGGNING DRIFT" onClick={onLay}>
+        <Button ref={buttonRef} size="sm" variant="outline" className="min-h-11" aria-expanded={open} aria-label={t("layLabel", { lesson: named })} data-writes="SCHEMALAGGNING DRIFT" onClick={onLay}>
           {t("lay")}
         </Button>
       ) : null}
@@ -484,7 +494,7 @@ function BrickForm({
   return (
     <form
       className="grid gap-3 border-t px-3 py-3"
-      aria-label={t("formLabel", { lesson })}
+      aria-label={t("formLabel", { lesson: brickName(lesson, brick.teacherId === null ? t("noTeacher") : (names.teacher(brick.teacherId) ?? t("noTeacher")), brick.minutes, t) })}
       onSubmit={(event) => {
         event.preventDefault();
         void submit();

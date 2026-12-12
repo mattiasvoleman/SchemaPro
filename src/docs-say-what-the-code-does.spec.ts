@@ -87,7 +87,7 @@ describe('PRODUCT.md says what the schema, the gateway, the web and the app hold
   });
 
   it("gives the count of CI's `a11y` project to the project, not to the one spec file that is part of it", () => {
-    // The project runs three files (the signed-in pages, the public pages with the keyboard checks, and the accessibility trees).
+    // The project runs nine files: the signed-in pages, the public pages with the keyboard checks and the accessibility trees (a11y-app, a11y and aria), and six of single pages (`*.a11y.spec.ts`).
     expect(read('web/playwright.config.ts')).toContain('testMatch: /(a11y|a11y-app|aria)\\.spec\\.ts/');
     expect(product).not.toMatch(/a11y-app\.spec\.ts`, \d+ tests/);
     expect(product).toContain("CI's `a11y` project");
@@ -121,6 +121,7 @@ describe('the baseline counts its own scorecard, and PRODUCT.md quotes the count
   const scorecard = baseline.slice(baseline.indexOf('## Scorecard'), baseline.indexOf('## Where the harness stands'));
   const rows = scorecard.split('\n').filter((line) => /^\| (?!Gate\b|:?-)/.test(line));
   const count = (mark: string): number => rows.filter((row) => row.split('|')[2]!.trim().startsWith(mark)).length;
+  const notMeasured = (n: number): string => (n === 1 ? 'one is not measured' : `${word(n)} are not measured`);
 
   it('has the rows it counts', () => {
     expect(rows.length).toBeGreaterThanOrEqual(15);
@@ -129,14 +130,14 @@ describe('the baseline counts its own scorecard, and PRODUCT.md quotes the count
 
   it('says how many pass, fail and are not measured', () => {
     expect(flat(scorecard)).toContain(
-      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass (2026-11-25). ${capital(word(count('✗')))} have a harness`,
+      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass (2026-12-12). ${capital(word(count('✗')))} have a harness`,
     );
-    expect(flat(scorecard)).toContain(`and ${word(count('—'))} are not measured`);
+    expect(flat(scorecard)).toContain(`and ${notMeasured(count('—'))}`);
   });
 
   it('is quoted the same by PRODUCT.md', () => {
     expect(product).toContain(
-      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass, ${word(count('✗'))} fail against a measured number and ${word(count('—'))} are not measured`,
+      `${capital(word(count('✓')))} of ${word(rows.length)} rows pass, ${word(count('✗'))} fail against a measured number and ${notMeasured(count('—'))}`,
     );
   });
 });
@@ -308,6 +309,54 @@ describe('DEPLOYMENT.md', () => {
       expect(text).not.toContain('a budget of 180 s as in production');
     }
     expect(flat(deployment)).toContain("Production's budget was 180 s on 2026-11-18 and 540 s on 2026-11-23, and the day it changed is not read");
+  });
+});
+
+describe('PRODUCT.md lists every module of the gateway, one line each (Q2)', () => {
+  // A module is a directory under src/ that holds a *.module.ts (AppModule is src/app.module.ts and no directory's). The document says which they are, how many,
+  // how many of them are plumbing, and which directories have none: a module added or taken away without a line in PRODUCT.md turns this red.
+  const directories = readdirSync(join(ROOT, 'src'), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+  const hasModule = (directory: string): boolean => readdirSync(join(ROOT, 'src', directory)).some((file) => file.endsWith('.module.ts'));
+  const modules = directories.filter(hasModule).sort();
+  const withoutModule = directories.filter((directory) => !hasModule(directory)).sort();
+  const lines = [...read('PRODUCT.md').matchAll(/^- `src\/([a-z-]+)`: (.*)$/gm)];
+  const listed = lines.map((line) => line[1]!).sort();
+  const plumbing = lines.filter((line) => line[2]!.startsWith('Plumbing:')).length;
+
+  it('has a line for each directory that holds a module, and for no other', () => {
+    expect(listed).toEqual(modules);
+  });
+
+  it('says how many modules there are, and how many of them are plumbing', () => {
+    expect(product).toContain(`The gateway has ${modules.length} modules under \`src/\` (${modules.length - plumbing} that are the product and ${plumbing} that are plumbing)`);
+  });
+
+  it('names the directories that have no module of their own', () => {
+    const sentence = product.slice(product.indexOf(` ${capital(word(withoutModule.length))} directories under \`src/\` have no module of their own`));
+    expect(sentence).not.toBe('');
+    for (const directory of withoutModule) expect(sentence.slice(0, sentence.indexOf('.', 120))).toContain(`\`${directory}\``);
+  });
+});
+
+describe('the numbers the documents quote off a file, one line each (Q2, g710 F2)', () => {
+  it('the README and the audit say as many models as the schema has', () => {
+    const models = (read('prisma/schema.prisma').match(/^model /gm) ?? []).length;
+    expect(flat(read('README.md'))).toContain(`\`prisma/schema.prisma\`, ${models} models on`);
+    expect(flat(read('docs/SECURITY_AUDIT.md'))).toContain(`it has ${models} models today`);
+  });
+
+  it('the baseline says the versions of next and next-intl that web/package.json asks for', () => {
+    const { dependencies } = JSON.parse(read('web/package.json')) as { dependencies: Record<string, string> };
+    expect(flat(baseline)).toContain(`asks for \`next ${dependencies['next']}\` and \`next-intl ${dependencies['next-intl']}\``);
+  });
+
+  it('DEPLOYMENT says as many weeks as the gate has', () => {
+    const source = read('optimization-engine/benchmarks/school_corpus.py');
+    const block = source.slice(source.indexOf('GATE_WEEKS: tuple[str, ...] = ('));
+    const weeks = block.slice(0, block.indexOf('\n)')).split('\n').filter((line) => /^ {4}"[a-z0-9-]+",$/.test(line)).length;
+    expect(flat(deployment)).toContain(`the same ${weeks} weeks (\`GATE_WEEKS\`)`);
   });
 });
 

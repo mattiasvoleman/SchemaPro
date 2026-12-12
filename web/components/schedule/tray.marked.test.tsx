@@ -79,15 +79,15 @@ describe("marking bricks in Att lägga", () => {
   it("gives a box to every brick a proposal could lay, none to a block's brick or one with no teacher, and says how many are marked", async () => {
     page();
     await loaded();
-    expect(screen.getAllByRole("checkbox", { name: "Markera Matematik 7A" })).toHaveLength(2);
-    expect(screen.getAllByRole("checkbox", { name: "Markera Svenska 7B" })).toHaveLength(1);
+    expect(screen.getAllByRole("checkbox", { name: "Markera Matematik 7A, Anna Ek, 60 min" })).toHaveLength(2);
+    expect(screen.getAllByRole("checkbox", { name: "Markera Svenska 7B, Bo Lind, 45 min" })).toHaveLength(1);
     expect(screen.queryByRole("checkbox", { name: "Markera Svenska 7A" })).toBeNull();
     expect(screen.queryByRole("button", { name: /för de markerade/ })).toBeNull();
-    fireEvent.click(box("Markera Matematik 7A"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
     expect(screen.getByText("1 bricka markerad")).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Markera alla (3)" })).toBePartiallyChecked();
     expect(screen.getByRole("button", { name: "Lägg det som går för de markerade (1)" })).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(box("Markera Matematik 7A"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
     expect(screen.queryByText(/markerad/)).toBeNull();
   });
 
@@ -113,10 +113,10 @@ describe("marking bricks in Att lägga", () => {
     expect(fireEvent.keyDown(heading, { key: "a", ctrlKey: true })).toBe(false);
     expect(screen.getByText("3 brickor markerade")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Markera alla (3)" }));
-    fireEvent.keyDown(box("Markera Matematik 7A"), { key: "A", metaKey: true });
+    fireEvent.keyDown(box("Markera Matematik 7A, Anna Ek, 60 min"), { key: "A", metaKey: true });
     expect(screen.getByText("3 brickor markerade")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "Markera alla (3)" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Lägg Matematik 7A" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "Lägg Matematik 7A, Anna Ek, 60 min" })[0]!);
     const field = screen.getByLabelText(/^(Börjar|Start)/);
     expect(fireEvent.keyDown(field, { key: "a", ctrlKey: true })).toBe(true);
     expect(screen.queryByText(/markerade/)).toBeNull();
@@ -145,8 +145,8 @@ describe("Lägg det som går about the marked bricks", () => {
   it("is asked from the panel for just the marked bricks, which the dialog shows as its own scope", async () => {
     page();
     await loaded();
-    fireEvent.click(box("Markera Matematik 7A"));
-    fireEvent.click(box("Markera Svenska 7B"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
+    fireEvent.click(box("Markera Svenska 7B, Bo Lind, 45 min"));
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (2)" }));
     expect(await screen.findByRole("radio", { name: "De markerade brickorna (2)" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /^Föreslå$/ }));
@@ -157,7 +157,7 @@ describe("Lägg det som går about the marked bricks", () => {
   it("opens on the marked bricks from the toolbar's button too, and the other scopes can still be chosen", async () => {
     page();
     await loaded();
-    fireEvent.click(box("Markera Matematik 7A"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
     expect(await screen.findByRole("radio", { name: "De markerade brickorna (1)" })).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "En klass" }));
@@ -172,7 +172,7 @@ describe("Lägg det som går about the marked bricks", () => {
     await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
     expect(await screen.findByRole("radio", { name: "En klass" })).toBeChecked();
-    fireEvent.click(box("Markera Matematik 7A"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (1)" }));
     await waitFor(() => expect(screen.getByRole("radio", { name: "De markerade brickorna (1)" })).toBeChecked());
   });
@@ -180,7 +180,7 @@ describe("Lägg det som går about the marked bricks", () => {
   it("has nothing marked once the panel is closed", async () => {
     const { showPanel } = page();
     await loaded();
-    fireEvent.click(box("Markera Matematik 7A"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
     showPanel(false);
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
     expect(await screen.findByRole("radio", { name: "En klass" })).toBeChecked();
@@ -191,8 +191,8 @@ describe("Lägg det som går about the marked bricks", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     page({}, client);
     await loaded();
-    fireEvent.click(box("Markera Matematik 7A"));
-    fireEvent.click(box("Markera Svenska 7B"));
+    fireEvent.click(box("Markera Matematik 7A, Anna Ek, 60 min"));
+    fireEvent.click(box("Markera Svenska 7B, Bo Lind, 45 min"));
     // A colleague has laid the first: the tray is read again without it.
     tray = { ...TRAY, bricks: TRAY.bricks.slice(1) };
     await client.invalidateQueries();

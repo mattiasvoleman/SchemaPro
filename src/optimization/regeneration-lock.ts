@@ -188,6 +188,7 @@ export function lunchDayBusy(): ConflictException {
   return new ConflictException({
     message: 'En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.',
     code: SCHEDULE_BUSY,
+    params: { by: 'LESSON' satisfies ScheduleBusyBy },
   });
 }
 
@@ -238,6 +239,7 @@ export function grundschemaBeingRewritten(): ConflictException {
     message:
       'Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs. Försök igen om en stund.',
     code: SCHEDULE_BUSY,
+    params: { by: 'EDIT' satisfies ScheduleBusyBy },
   });
 }
 
@@ -260,10 +262,18 @@ export async function lockYearMasters(tx: PrismaClient, academicYearId: string):
   }
 }
 
+/**
+ * What it is that holds the base timetable when a write gives up waiting (SCHEDULE_BUSY), sent flat as `params.by` so that a client can say which: the web has a sentence for each
+ * and falls back to `message` for a value it does not know (g568b L-6). RUN: another run or write of the whole year; LESSON: another change that holds the lesson or the lunch
+ * window's weekday; EDIT: one of the writers of many lessons (a proposal applied, Ta in, Generera saving, a restored version).
+ */
+export type ScheduleBusyBy = 'RUN' | 'LESSON' | 'EDIT';
+
 export function scheduleBusy(code: string = SCHEDULE_BUSY): ConflictException {
   return new ConflictException({
     message: 'Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund.',
     code,
+    params: { by: 'RUN' satisfies ScheduleBusyBy },
   });
 }
 

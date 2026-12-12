@@ -25,6 +25,7 @@ const sentencesOf = (messages: typeof sv): Record<string, string> => messages.co
 const SENT: Record<string, Record<string, string | number>> = {
   ACTIVITY_OWNS_BATCH: { activityId: "0d4c0e1e-6a53-4d37-9d06-0a6a1c9d7e11" },
   BLOCK_SPLIT_TIMED_OUT: { seconds: 15 },
+  BOARD_FILL_TOO_MANY_MOVED: { max: 30 },
   BLOCK_SPLIT_TOO_BIG: { count: 10, cap: 5 },
   CLASS_BOOK_RANGE: { max: 92 },
   DIRECT_REACH_UNANSWERED: { validFrom: "2026-08-01", validTo: "2027-06-11" },
@@ -87,7 +88,7 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -234,6 +235,7 @@ describe("MASTER_LESSON_REFUSED, said reason by reason", () => {
       "Pupils of the class are also in another group that has Kemi with 8B, Wednesday 13:10–14:10.",
     ],
     ["GROUP", { ...other, pupilTime: 1, note: "Klassen är upptagen med ombyte eller dusch." }, "Klassen är upptagen med ombyte eller dusch kring Kemi med 8B, måndag 13:10–14:10.", "The class is busy changing or showering around Kemi with 8B, Monday 13:10–14:10."],
+    ["GROUP", { ...other, pupilTime: 1, note: "Klassen är upptagen med ombyte eller dusch.", minutes: 25, withMinutes: 1 }, "Klassen är upptagen med ombyte eller dusch kring Kemi med 8B, måndag 13:10–14:10: eleverna behöver 25 minuter mellan lektionerna.", "The class is busy changing or showering around Kemi with 8B, Monday 13:10–14:10: the pupils need 25 minutes between the lessons."],
     [
       "CHANGEOVER",
       { resource: "DAY", minutes: 10 },
@@ -341,6 +343,83 @@ describe("LESSON_LOG_TOO_LONG, said field by field", () => {
   it("falls back to the gateway's own sentence when the field is not sent, as for any code whose params are missing", () => {
     const error = apiError(400, "topic: högst 200 tecken.", "LESSON_LOG_TOO_LONG", { max: 200 });
     expect(apiErrorText(error, swedish)).toBe("topic: högst 200 tecken.");
+  });
+});
+
+/**
+ * SWAP_BREAKS_BOARD_RULE names the rule the swap would have broken (g557 L-6): the gateway sends it beside the code, flat, and a gateway that does not (older, or
+ * a rule the sentence has no word for) gets the sentence it always had.
+ */
+describe("SWAP_BREAKS_BOARD_RULE, said rule by rule", () => {
+  it.each([
+    ["LUNCH", "Bytet skulle lägga en lektion mot klassens lunch. Inget ändrades.", "The swap would put a lesson against the class's lunch. Nothing was changed."],
+    ["FRAME", "Bytet skulle lägga en lektion mot ramtiden. Inget ändrades.", "The swap would put a lesson against the frame time. Nothing was changed."],
+    ["GRADE_RULE", "Bytet skulle lägga en lektion mot en regel för årskursen. Inget ändrades.", "The swap would put a lesson against a rule for the year. Nothing was changed."],
+    ["OTHER_SCHOOL", "Bytet skulle lägga en lektion mot en annan skolas tid. Inget ändrades.", "The swap would put a lesson against another school's time. Nothing was changed."],
+    ["SOMETHING_NEW", "Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.", "The swap would put a lesson against a rule the timetable keeps. Nothing was changed."],
+  ])("%s", (rule, sv, en) => {
+    const error = apiError(409, "Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.", "SWAP_BREAKS_BOARD_RULE", { rule });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is the general sentence when no rule is sent", () => {
+    const error = apiError(409, "x", "SWAP_BREAKS_BOARD_RULE");
+    expect(apiErrorText(error, swedish)).toBe("Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.");
+  });
+});
+
+/**
+ * SCHEDULE_BUSY says what it is that holds the grundschema (g568b L-6): the gateway sends `by` flat, the sentence is the one the gateway's own says (so that a Swedish
+ * reader loses nothing, and an English one gets their language), and a value this web does not know is the gateway's own sentence.
+ */
+describe("SCHEDULE_BUSY, said by what holds the grundschema", () => {
+  it.each([
+    ["RUN", "Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund.", "The base timetable is being rewritten by another run right now. Try again in a moment."],
+    [
+      "LESSON",
+      "En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först. Försök igen om en stund.",
+      "Another change holds this lesson or the lunch window's day and has to finish first. Try again in a moment.",
+    ],
+    [
+      "EDIT",
+      "Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs. Försök igen om en stund.",
+      "The base timetable is being rewritten right now: a proposal is being applied, a change of several lessons is being made, Take into the schedule is writing, Generera is saving or a version is being restored. Try again in a moment.",
+    ],
+  ])("%s", (by, sv, en) => {
+    const error = apiError(409, "En mening som gatewayen sa.", "SCHEDULE_BUSY", { by });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is the gateway's own sentence for a value this web has no words for, and when none is sent", () => {
+    expect(apiErrorText(apiError(409, "Gatewayens egen mening.", "SCHEDULE_BUSY", { by: "SOMETHING_NEW" }), swedish)).toBe("Gatewayens egen mening.");
+    expect(apiErrorText(apiError(409, "Gatewayens egen mening.", "SCHEDULE_BUSY"), swedish)).toBe("Gatewayens egen mening.");
+  });
+});
+
+/**
+ * EXAM_WINDOW has seven reasons in one code (g452 L-2): the gateway sends which, flat, and the web says each in both languages; a reason it has no words for is the
+ * gateway's own sentence, which names the field.
+ */
+describe("EXAM_WINDOW, said reason by reason", () => {
+  it.each([
+    ["DATE", "Provets fönster ska börja och sluta på en dag som finns i kalendern.", "The exam's window must begin and end on a day that is in the calendar."],
+    ["YEAR", "Läsåret finns inte.", "The school year does not exist."],
+    ["LENGTH", "Fönstret ska börja före sitt slut och rymma högst 31 dagar.", "The window must begin before it ends and hold at most 31 days."],
+    ["INSIDE_YEAR", "Fönstret ska ligga inom läsåret.", "The window must lie within the school year."],
+    ["FIXED", "Ett fast prov har ett datum och en starttid, och inga dagliga gränser.", "A fixed exam has a date and a start time, and no daily limits."],
+    ["START", "Bara ett fast prov har en starttid.", "Only a fixed exam has a start time."],
+    ["LIMITS", "De dagliga gränserna ska ligga i ordning: tidigaste start före senaste slut.", "The daily limits must be in order: the earliest start before the latest end."],
+  ])("%s", (reason, sv, en) => {
+    const error = apiError(400, "windowTo: en mening gatewayen sa.", "EXAM_WINDOW", { reason });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is the gateway's own sentence for a reason this web has no words for, and when none is sent", () => {
+    expect(apiErrorText(apiError(400, "windowTo: fönstret är konstigt.", "EXAM_WINDOW", { reason: "SOMETHING_NEW" }), swedish)).toBe("windowTo: fönstret är konstigt.");
+    expect(apiErrorText(apiError(400, "windowTo: fönstret är konstigt.", "EXAM_WINDOW"), swedish)).toBe("windowTo: fönstret är konstigt.");
   });
 });
 

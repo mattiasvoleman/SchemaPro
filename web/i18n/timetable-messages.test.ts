@@ -13,13 +13,22 @@ const svT = createTranslator({ locale: "sv", messages: sv, namespace: "timetable
 const enT = createTranslator({ locale: "en", messages: en, namespace: "timetable" });
 
 describe("what a save says of the published lessons (a drag, Justera lektion), in the real words (g565)", () => {
-  it("says one calendar lesson in the singular, and none and from two in the plural", () => {
+  it("says one calendar lesson in the singular, nothing of the calendar for none (not 0 lessons moved along, g565), and the plural from two", () => {
     expect(svT("editSaved", { count: 1 })).toBe("Lektionen uppdaterad — 1 kalenderlektion flyttades med");
-    expect(svT("editSaved", { count: 0 })).toBe("Lektionen uppdaterad — 0 kalenderlektioner flyttades med");
+    expect(svT("editSaved", { count: 0 })).toBe("Lektionen uppdaterad");
     expect(svT("editSaved", { count: 3 })).toBe("Lektionen uppdaterad — 3 kalenderlektioner flyttades med");
     expect(enT("editSaved", { count: 1 })).toBe("Lesson updated — 1 calendar lesson moved along");
-    expect(enT("editSaved", { count: 0 })).toBe("Lesson updated — 0 calendar lessons moved along");
+    expect(enT("editSaved", { count: 0 })).toBe("Lesson updated");
     expect(enT("editSaved", { count: 3 })).toBe("Lesson updated — 3 calendar lessons moved along");
+  });
+});
+
+describe("who the changed lessons are for, in the real words (g561)", () => {
+  it("says how many lessons got new participants, in the singular and the plural, in both languages", () => {
+    expect(svT("putBackAudience", { count: 1 })).toBe("1 lektion fick nya deltagare");
+    expect(svT("putBackAudience", { count: 4 })).toBe("4 lektioner fick nya deltagare");
+    expect(enT("putBackAudience", { count: 1 })).toBe("1 lesson got new participants");
+    expect(enT("putBackAudience", { count: 4 })).toBe("4 lessons got new participants");
   });
 });
 

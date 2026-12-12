@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { besideWhere } from "@/lib/beside-layout";
 import { cn } from "@/lib/utils";
-import { boardCommands, possibleOf, type BoardCommands } from "@/lib/possible-store";
+import { boardCommands, possibleLoading, possibleOf, type BoardCommands } from "@/lib/possible-store";
 import { optionAt, optionNumbered, roomAt, runAt } from "@/lib/possible-times";
 import {
   focusAfter,
@@ -385,6 +385,11 @@ export function BoardKeys(props: BoardKeysProps) {
         if (/^[1-9]$/.test(key) && !event.altKey && !event.shiftKey) {
           consume();
           const times = possibleOf(id);
+          // The answer is on its way (150 to 400 ms): a digit pressed before it has come is early, and "there is no proposal 1" would say that there is none.
+          if (!times && possibleLoading(id)) {
+            say("numberWaiting");
+            return;
+          }
           const option = times ? optionNumbered(times, Number(key)) : null;
           const length = lesson.endMinutes - lesson.startMinutes;
           // On a phone only the day the lesson is in is drawn, and the marker stays in it (as for the arrows).

@@ -629,7 +629,7 @@ describe('SwapsService.apply', () => {
     const { tx, written } = applyTx(framed);
     const outside = swap.moves.some((move) => move.to.startMinutes !== 480);
     expect(outside).toBe(true);
-    await expect(build(framed, tx).swaps.apply(request, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, rule: 'FRAME' } });
+    await expect(build(framed, tx).swaps.apply(request, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, rule: 'FRAME', params: { rule: 'FRAME' } } });
     expect(written).toHaveLength(0);
   });
 });

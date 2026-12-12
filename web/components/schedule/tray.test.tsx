@@ -207,7 +207,7 @@ describe("the panel of Att lägga", () => {
     panel();
     await screen.findByRole("list");
     expect(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Lägg Svenska 7B" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Lägg Svenska 7A" })).toBeNull();
     expect(screen.getAllByRole("button", { name: /^Lägg / })).toHaveLength(3);
   });
@@ -256,13 +256,13 @@ describe("the panel of Att lägga", () => {
     gateway();
     panel({}, "en");
     expect(await screen.findByRole("list", { name: "5 bricks" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Place Matematik 7A" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Place Matematik 7A, Anna Ek, 60 min" })).toHaveLength(2);
     expect(screen.getByText(/Bo Lind, 45 min, odd weeks/)).toBeInTheDocument();
   });
 });
 
 describe("laying a brick", () => {
-  async function open(name = "Lägg Matematik 7A") {
+  async function open(name = "Lägg Matematik 7A, Anna Ek, 60 min") {
     gateway();
     const view = panel();
     await screen.findByRole("list");
@@ -287,7 +287,7 @@ describe("laying a brick", () => {
   });
 
   it("asks about a lesson on the parking by the lesson, which knows its extra classes and pupils, and not by what the brick knows of it", async () => {
-    await open("Lägg Svenska 7B");
+    await open("Lägg Svenska 7B, Bo Lind, 45 min");
     fireEvent.change(screen.getByRole("textbox", { name: /Start/ }), { target: { value: "13:00" } });
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/master-lessons/room-choices", expect.objectContaining({ lessonId: "l9", dayOfWeek: 1, startTime: "13:00" }), expect.anything()));
     expect(post).toHaveBeenCalledWith("/api/v1/master-lessons/possible-times", expect.objectContaining({ lessonId: "l9" }), expect.anything());
@@ -371,7 +371,7 @@ describe("laying a brick", () => {
   });
 
   it("names the lesson on the parking when the brick is one, so that it is moved back and no new lesson is made", async () => {
-    await open("Lägg Svenska 7B");
+    await open("Lägg Svenska 7B, Bo Lind, 45 min");
     fireEvent.change(screen.getByRole("textbox", { name: /Start/ }), { target: { value: "13:00" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Lägg" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
@@ -403,7 +403,7 @@ describe("laying a brick", () => {
       await openWithStart();
       expect(screen.getByRole("button", { name: "Lägg" })).toBeDisabled();
       expect(screen.getByText("Hämtar salarna …")).toBeInTheDocument();
-      fireEvent.submit(screen.getByRole("form", { name: "Lägg Matematik 7A" }));
+      fireEvent.submit(screen.getByRole("form", { name: "Lägg Matematik 7A, Anna Ek, 60 min" }));
       expect(post).not.toHaveBeenCalledWith("/api/v1/board-tray/lay", expect.anything());
 
       rooms.release(ROOMS);
@@ -451,12 +451,12 @@ describe("laying a brick", () => {
   });
 
   it("puts the focus back on the button that opened the form when it is cancelled, not on the top of a list that may be forty bricks long", async () => {
-    await open("Lägg Svenska 7B");
-    expect(screen.getByRole("button", { name: "Lägg Svenska 7B" })).toHaveAttribute("aria-expanded", "true");
+    await open("Lägg Svenska 7B, Bo Lind, 45 min");
+    expect(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toHaveAttribute("aria-expanded", "true");
     screen.getByRole("button", { name: "Avbryt" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Avbryt" }));
-    expect(screen.getByRole("button", { name: "Lägg Svenska 7B" })).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Lägg Svenska 7B" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toHaveAttribute("aria-expanded", "false");
   });
 
   describe("when the gateway says no", () => {
@@ -594,7 +594,7 @@ describe("laying a brick", () => {
       refuse(new ApiError(500, "boom", "SOMETHING"));
       await layAt();
       expect(await screen.findByRole("alert")).toBeInTheDocument();
-      expect(screen.getByRole("form", { name: "Lägg Matematik 7A" })).toBeInTheDocument();
+      expect(screen.getByRole("form", { name: "Lägg Matematik 7A, Anna Ek, 60 min" })).toBeInTheDocument();
       expect(toast.success).not.toHaveBeenCalled();
     });
   });
@@ -612,7 +612,7 @@ describe("in Direkt, where the school is asked before a change that reaches fami
     gateway();
     panel({ guard, declined: isDeclined });
     await screen.findByRole("list");
-    fireEvent.click(screen.getByRole("button", { name: "Lägg Svenska 7B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" }));
     fireEvent.change(screen.getByRole("textbox", { name: /Start/ }), { target: { value: "13:00" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "Lägg" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
@@ -635,7 +635,7 @@ describe("in Direkt, where the school is asked before a change that reaches fami
     expect(post).not.toHaveBeenCalledWith("/api/v1/board-tray/lay", expect.anything());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(screen.getByRole("form", { name: "Lägg Svenska 7B" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lägg" })).toBeEnabled();
   });
 

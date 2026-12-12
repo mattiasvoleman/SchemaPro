@@ -75,7 +75,7 @@ async function press() {
     </QueryClientProvider>,
   );
   await screen.findByRole("list");
-  fireEvent.click(screen.getByRole("button", { name: "Lägg Svenska 7B" }));
+  fireEvent.click(screen.getByRole("button", { name: "Lägg Svenska 7B, Bo Lind, 45 min" }));
   fireEvent.change(screen.getByRole("textbox", { name: /Start/ }), { target: { value: "13:00" } });
   await waitFor(() => expect(screen.getByRole("button", { name: "Lägg" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
@@ -115,7 +115,7 @@ describe("Att lägga in Direkt", () => {
     expect(lays()).toBe(0);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(screen.getByRole("form", { name: "Lägg Svenska 7B" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Lägg Svenska 7B, Bo Lind, 45 min" })).toBeInTheDocument();
   });
 
   it("asks when the page's state was stale and the gateway refuses the lay: the question, then the lay again", async () => {
