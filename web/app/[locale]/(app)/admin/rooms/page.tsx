@@ -183,6 +183,11 @@ export default function RoomsPage() {
   const [form, setForm] = useState<RoomForm>(EMPTY_FORM);
   // What the last save was refused for: the fields it names draw their own sentence (FormProblems), beside the toast.
   const [saveFailure, setSaveFailure] = useState<unknown>(null);
+  /** A change of the form takes back what the last save was refused for: a sentence left at a field the reader has corrected is no longer true (g427 L-2). */
+  const edit = (patch: Partial<RoomForm>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setSaveFailure(null);
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -412,7 +417,7 @@ export default function RoomsPage() {
               <Input
                 value={form.name}
                 placeholder={t("namePlaceholder")}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                onChange={(e) => edit({ name: e.target.value })}
               />
             </FormField>
             <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
@@ -420,7 +425,7 @@ export default function RoomsPage() {
                 <Input
                   value={form.code}
                   placeholder={t("codePlaceholder")}
-                  onChange={(e) => setForm({ ...form, code: e.target.value })}
+                  onChange={(e) => edit({ code: e.target.value })}
                 />
               </FormField>
               <FormField id="room-capacity" label={tCommon("capacity")} field="capacity">
@@ -428,7 +433,7 @@ export default function RoomsPage() {
                   type="number"
                   min={1}
                   value={form.capacity}
-                  onChange={(e) => setForm({ ...form, capacity: e.target.value })}
+                  onChange={(e) => edit({ capacity: e.target.value })}
                 />
               </FormField>
             </div>
@@ -436,7 +441,7 @@ export default function RoomsPage() {
               {(control) => (
                 <Select
                   value={form.roomTypeId}
-                  onValueChange={(value) => setForm({ ...form, roomTypeId: value })}
+                  onValueChange={(value) => edit({ roomTypeId: value })}
                 >
                   <SelectTrigger {...control}>
                     <SelectValue />
@@ -455,7 +460,7 @@ export default function RoomsPage() {
               {(control) => (
                 <Select
                   value={form.stage}
-                  onValueChange={(value) => setForm({ ...form, stage: value })}
+                  onValueChange={(value) => edit({ stage: value })}
                 >
                   <SelectTrigger {...control}>
                     <SelectValue />
@@ -481,7 +486,7 @@ export default function RoomsPage() {
                     min={0}
                     max={12}
                     value={form.minGradeLevel}
-                    onChange={(e) => setForm({ ...form, minGradeLevel: e.target.value })}
+                    onChange={(e) => edit({ minGradeLevel: e.target.value })}
                   />
                 </FormField>
                 <FormField id="room-max-grade" label={t("stageTo")} field="maxGradeLevel">
@@ -490,7 +495,7 @@ export default function RoomsPage() {
                     min={0}
                     max={12}
                     value={form.maxGradeLevel}
-                    onChange={(e) => setForm({ ...form, maxGradeLevel: e.target.value })}
+                    onChange={(e) => edit({ maxGradeLevel: e.target.value })}
                   />
                 </FormField>
               </div>
@@ -499,7 +504,7 @@ export default function RoomsPage() {
             {siteName.size > 0 ? (
               <FormField id="room-site" label={t("site")} hint={t("siteHint")} field="siteId">
                 {(control) => (
-                  <Select value={form.siteId} onValueChange={(value) => setForm({ ...form, siteId: value })}>
+                  <Select value={form.siteId} onValueChange={(value) => edit({ siteId: value })}>
                     <SelectTrigger {...control}>
                       <SelectValue />
                     </SelectTrigger>
@@ -526,7 +531,7 @@ export default function RoomsPage() {
                     maxLength={60}
                     placeholder={t("buildingPlaceholder")}
                     aria-describedby="room-place-hint"
-                    onChange={(e) => setForm({ ...form, building: e.target.value })}
+                    onChange={(e) => edit({ building: e.target.value })}
                   />
                 </FormField>
                 <FormField
@@ -544,7 +549,7 @@ export default function RoomsPage() {
                     value={form.floor}
                     placeholder={t("floorPlaceholder")}
                     aria-describedby="room-place-hint"
-                    onChange={(e) => setForm({ ...form, floor: e.target.value })}
+                    onChange={(e) => edit({ floor: e.target.value })}
                   />
                 </FormField>
               </div>
@@ -562,7 +567,7 @@ export default function RoomsPage() {
                 id="room-approval"
                 checked={form.requiresApproval}
                 onCheckedChange={(checked) =>
-                  setForm({ ...form, requiresApproval: checked })
+                  edit({ requiresApproval: checked })
                 }
               />
             </div>
@@ -580,7 +585,7 @@ export default function RoomsPage() {
                   aria-describedby={
                     noCapacityForShared ? "room-shared-hint room-shared-capacity" : "room-shared-hint"
                   }
-                  onChange={(e) => setForm({ ...form, canBeShared: e.target.checked })}
+                  onChange={(e) => edit({ canBeShared: e.target.checked })}
                 />
                 {tPlacement("room.canBeShared")}
               </label>

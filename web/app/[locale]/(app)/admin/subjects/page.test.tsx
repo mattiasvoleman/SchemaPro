@@ -507,6 +507,21 @@ describe("a save the gateway's validation refuses", () => {
     expect(screen.queryByText("ValidationMaxLength(100).")).not.toBeInTheDocument();
     expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
   });
+
+  it("takes the sentences back when the reader changes the form: a field they have corrected is not left marked until the next save (g427 L-2)", async () => {
+    createMock.mockRejectedValue(
+      new ApiError(400, "One or more fields failed validation.", undefined, undefined, ["name must be shorter than or equal to 100 characters"], "POST"),
+    );
+    const user = userEvent.setup();
+    render(<SubjectsPage />);
+    await openCreate(user);
+    await user.type(screen.getByLabelText("name"), "Svenska");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(await screen.findByText("ValidationMaxLength(100).")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("name"), "x");
+    expect(screen.queryByText("ValidationMaxLength(100).")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("name")).not.toHaveAttribute("aria-invalid");
+  });
 });
 
 describe("the Faktor field (staffing Fas 3)", () => {

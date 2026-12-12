@@ -171,6 +171,11 @@ export default function SubjectsPage() {
   const [form, setForm] = useState<SubjectForm>(EMPTY_FORM);
   // What the last save was refused for: the fields it names draw their own sentence (FormProblems), beside the toast.
   const [saveFailure, setSaveFailure] = useState<unknown>(null);
+  /** A change of the form takes back what the last save was refused for: a sentence left at a field the reader has corrected is no longer true (g427 L-2). */
+  const edit = (patch: Partial<SubjectForm>) => {
+    setForm((current) => ({ ...current, ...patch }));
+    setSaveFailure(null);
+  };
   // Svenska and SvA are ONE national subject, SV_SVA; a school writes SV or SVA.
   const suggested = nationalByCode.get(form.code.trim().toUpperCase().replace(/^SVA?$/, "SV_SVA"));
 
@@ -418,7 +423,7 @@ export default function SubjectsPage() {
               <Input
                 value={form.name}
                 placeholder={t("namePlaceholder")}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                onChange={(e) => edit({ name: e.target.value })}
               />
             </FormField>
             <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
@@ -426,7 +431,7 @@ export default function SubjectsPage() {
                 <Input
                   value={form.code}
                   placeholder={t("codePlaceholder")}
-                  onChange={(e) => setForm({ ...form, code: e.target.value })}
+                  onChange={(e) => edit({ code: e.target.value })}
                 />
               </FormField>
               <FormField id="subject-color" label={tCommon("color")} field="color">
@@ -434,7 +439,7 @@ export default function SubjectsPage() {
                   type="color"
                   className="h-9 w-full p-1"
                   value={form.color}
-                  onChange={(e) => setForm({ ...form, color: e.target.value })}
+                  onChange={(e) => edit({ color: e.target.value })}
                 />
               </FormField>
             </div>
@@ -458,7 +463,7 @@ export default function SubjectsPage() {
                       setCreatingType(true);
                       return;
                     }
-                    setForm({ ...form, requiredRoomTypeId: value });
+                    edit({ requiredRoomTypeId: value });
                   }}
                 >
                   <SelectTrigger {...control}>
@@ -486,7 +491,7 @@ export default function SubjectsPage() {
                 {(control) => (
                   <Select
                     value={form.nationalCode}
-                    onValueChange={(value) => setForm({ ...form, nationalCode: value })}
+                    onValueChange={(value) => edit({ nationalCode: value })}
                   >
                     <SelectTrigger {...control}>
                       {/*
@@ -543,7 +548,7 @@ export default function SubjectsPage() {
                 bytes it does not have (/admin/subjects, review 2026-10-08).
               */}
               {suggested && form.nationalCode === OUTSIDE_TIMPLAN ? (
-                <Button variant="outline" onClick={() => setForm({ ...form, nationalCode: suggested.code })}>
+                <Button variant="outline" onClick={() => edit({ nationalCode: suggested.code })}>
                   {t("nationalCodeSuggestion", { code: suggested.code, name: suggested.name })}
                 </Button>
               ) : null}
@@ -563,7 +568,7 @@ export default function SubjectsPage() {
                 <Select
                   value={form.qualificationSubjectId}
                   disabled={qualificationHeirs.length > 0}
-                  onValueChange={(value) => setForm({ ...form, qualificationSubjectId: value })}
+                  onValueChange={(value) => edit({ qualificationSubjectId: value })}
                 >
                   <SelectTrigger {...control}>
                     <SelectValue />
@@ -587,7 +592,7 @@ export default function SubjectsPage() {
               <Switch
                 id="subject-counts-toward-timplan"
                 checked={form.countsTowardTimplan}
-                onCheckedChange={(checked) => setForm({ ...form, countsTowardTimplan: checked })}
+                onCheckedChange={(checked) => edit({ countsTowardTimplan: checked })}
               />
             </div>
             <FormField
@@ -603,7 +608,7 @@ export default function SubjectsPage() {
                 inputMode="decimal"
                 className="max-w-28"
                 value={form.loadFactor}
-                onChange={(e) => setForm({ ...form, loadFactor: e.target.value })}
+                onChange={(e) => edit({ loadFactor: e.target.value })}
               />
             </FormField>
             <fieldset className="space-y-3">
@@ -613,8 +618,8 @@ export default function SubjectsPage() {
                 id="subject-distribution"
                 perDay={form.maxLessonsPerDay}
                 apart={form.minDaysBetween}
-                onPerDay={(value) => setForm({ ...form, maxLessonsPerDay: value })}
-                onApart={(value) => setForm({ ...form, minDaysBetween: value })}
+                onPerDay={(value) => edit({ maxLessonsPerDay: value })}
+                onApart={(value) => edit({ minDaysBetween: value })}
               />
               {/*
                 What the grundschema already breaks under the rule as typed,
@@ -640,7 +645,7 @@ export default function SubjectsPage() {
                     className="size-4"
                     checked={form[key]}
                     aria-describedby="subject-placement-hint"
-                    onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
+                    onChange={(e) => edit({ [key]: e.target.checked })}
                   />
                   {tPlacement(key === "notFirstInDay" ? "subject.notFirst" : "subject.notLast")}
                 </label>
@@ -694,7 +699,7 @@ export default function SubjectsPage() {
                   })) as RoomType;
                   // Select what was just created, so the administrator is back
                   // exactly where they were interrupted.
-                  setForm({ ...form, requiredRoomTypeId: created.id });
+                  edit({ requiredRoomTypeId: created.id });
                   setNewTypeName("");
                   setCreatingType(false);
                 } catch (error) {
