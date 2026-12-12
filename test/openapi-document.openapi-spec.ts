@@ -1,11 +1,12 @@
 import 'reflect-metadata';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openapiV3 } from '@apidevtools/openapi-schemas';
 import Ajv from 'ajv-draft-04';
 import addFormats from 'ajv-formats';
 import type { OpenAPIObject, OperationObject, ParameterObject, PathItemObject, SchemaObject } from '@nestjs/swagger';
 import { ModulesContainer } from '@nestjs/core';
+import { CONFLICT_ANSWERS, NOT_FOUND_ANSWERS } from '../src/openapi/problem-answers';
 import { routesOf } from '../src/openapi/route-table';
 import { OpenApiService } from '../src/openapi/openapi.service';
 import { createTestApp, type TestHarness } from './utils/test-app';
@@ -303,9 +304,49 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
 
     it('describes the error body of every route once, as RFC 7807', () => {
       expect(schema('Problem').required).toEqual(['type', 'title', 'status', 'detail', 'instance', 'traceId']);
-      expect(document.components?.responses?.['Forbidden']).toMatchObject({
-        content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } },
-      });
+      for (const name of ['Forbidden', 'NotFound', 'Conflict']) {
+        expect(document.components?.responses?.[name]).toMatchObject({
+          content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } },
+        });
+      }
+    });
+
+    it('names, in the descriptions of the shared answers, only codes that the gateway sends', () => {
+      const sources = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const path = join(dir, entry.name);
+          if (entry.isDirectory()) return sources(path);
+          return /\.ts$/.test(entry.name) && !/\.(?:spec|e2e-spec|openapi-spec)\.ts$/.test(entry.name) && !path.includes(join('src', 'openapi')) ? [readFileSync(path, 'utf8')] : [];
+        });
+      const text = sources(join(__dirname, '..', 'src')).join('\n');
+      const unknown: string[] = [];
+      for (const name of ['BadRequest', 'Unauthorized', 'Forbidden', 'NotFound', 'Conflict', 'TooManyRequests']) {
+        const description = (document.components?.responses?.[name] as { description?: string } | undefined)?.description ?? '';
+        for (const [, code] of description.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)) if (!text.includes(`'${code}'`) && !text.includes(`= '${code}'`)) unknown.push(`${name}: ${code}`);
+      }
+      noneOf(unknown, 'Codes a shared answer names that no source file of the gateway contains');
+    });
+
+    it('lists 404 and 409 on the operations that can answer them (K1), as the same Problem every route answers with, and on no others', () => {
+      const wrong: string[] = [];
+      for (const { key, operation } of operationsOf(document)) {
+        const id = operation.operationId ?? '';
+        const answers: Array<[string, ReadonlySet<string>, string]> = [
+          ['404', NOT_FOUND_ANSWERS, 'NotFound'],
+          ['409', CONFLICT_ANSWERS, 'Conflict'],
+        ];
+        for (const [status, ids, name] of answers) {
+          const listed = operation.responses[status];
+          if (ids.has(id) !== (listed !== undefined)) wrong.push(`${key}: ${status} ${listed ? 'listed' : 'missing'}`);
+          if (listed && (listed as { $ref?: string }).$ref !== `#/components/responses/${name}`) wrong.push(`${key}: ${status} is not the shared ${name}`);
+        }
+      }
+      noneOf(wrong, 'Operations whose 404 or 409 is not what problem-answers.ts says');
+      // Not a list of everything and not an empty one: a write to a lesson says both, a plain list of the school's own answers neither.
+      expect(document.paths['/api/v1/master-lessons/{id}']?.patch?.responses).toMatchObject({ '404': expect.anything(), '409': expect.anything() });
+      expect(NOT_FOUND_ANSWERS.size).toBeGreaterThan(100);
+      expect(CONFLICT_ANSWERS.size).toBeGreaterThan(100);
+      expect(operationsOf(document).some(({ operation }) => operation.responses['404'] === undefined && operation.responses['409'] === undefined)).toBe(true);
     });
   });
 
