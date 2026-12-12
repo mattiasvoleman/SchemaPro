@@ -267,6 +267,15 @@ describe("the choice of where a run starts", () => {
       const radio = await choice("generate.startVersion");
       expect(radio.closest("label")!.textContent).not.toContain("generate.startVersionPick");
       expect(select.closest("label")!.contains(radio)).toBe(false);
+      // The label has the card's padding, so a press anywhere in the card chooses it (a strip around the label was not part of it before), and the chooser stands under the
+      // text with its own: measured in a browser at 320, 375 and 1280 px (g477 L-5, F-6).
+      const card = radio.closest("label")!.parentElement!;
+      expect(card.firstElementChild).toBe(radio.closest("label"));
+      expect(card).not.toHaveClass("px-3");
+      expect(radio.closest("label")).toHaveClass("px-3", "pt-2");
+      expect(select.closest("label")!.parentElement).toHaveClass("pl-[37px]");
+      // Nothing in the card is wider than the screen: a fieldset is as wide as its widest content unless told otherwise.
+      expect(card.closest("fieldset")).toHaveClass("min-w-0");
 
       await user.click(runButton());
       await waitFor(() =>

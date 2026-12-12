@@ -136,16 +136,17 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
 
   return (
     <SectionCard id="start-from" title={t("startTitle")} icon={GitBranch} description={t("startHint")}>
-      <fieldset className="space-y-2" disabled={disabled}>
+      <fieldset className="min-w-0 space-y-2" disabled={disabled}>
         <legend className="sr-only">{t("startTitle")}</legend>
         {options.map((option) => {
           const off = option.unavailable !== undefined;
           return (
             <div
               key={option.key}
-              className={cn("rounded-md border px-3 py-2 text-sm", source === option.key && "border-primary bg-primary/5", (off || disabled) && "opacity-70")}
+              className={cn("rounded-md border text-sm", source === option.key && "border-primary bg-primary/5", (off || disabled) && "opacity-70")}
             >
-              <label className={cn("flex cursor-pointer items-start gap-3", (off || disabled) && "cursor-not-allowed")}>
+              {/* The padding is the label's, so the whole card is still what a press chooses; a row with a chooser leaves the bottom padding to the chooser's own (g477 L-5). */}
+              <label className={cn("flex cursor-pointer items-start gap-3 px-3 pt-2", !option.extra && "pb-2", (off || disabled) && "cursor-not-allowed")}>
                 <input
                   type="radio"
                   name={name}
@@ -162,7 +163,8 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
                 </span>
               </label>
               {/* Outside the radio's label: a version chooser inside it would be part of the radio's name, and a label inside a label (g477 L-5). */}
-              {option.extra ? <div className="ml-7">{option.extra}</div> : null}
+              {/* Under the text, not the radio: the radio's 13 px and the label's gap of 12 px (measured in the browser) are 25 px past the padding. */}
+              {option.extra ? <div className="pr-3 pb-2 pl-[37px]">{option.extra}</div> : null}
             </div>
           );
         })}
