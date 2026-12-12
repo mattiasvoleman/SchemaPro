@@ -20,7 +20,8 @@ same week byte for byte:
   * pupils: the classes' sizes are the form's; a group's pupils are drawn from the year's classes with a `mixing` tuned per year until the mean number of classes a
     group draws from is the form's (`_order_pupils` of the corpus). Language groups ("M2") are always drawn from the whole year; a subject with twice as many groups as
     the year has classes is the halves of the classes, and shares the halves with every other such subject (a half is a group of its own, as in the register).
-  * lessons: a post's minutes a week are the form's; they are cut into lessons of a length the school uses (the form's length table), exactly when it can be.
+  * lessons: a post's minutes a week are the form's; they are cut into lessons of one length the school uses (the form's length table), exactly when it can be, and
+    otherwise to the nearest multiple of five (the drift is written in the assumptions).
   * terms: the half-group posts run one term each, a half in the autumn when another subject's half is in the spring (the rotation of a class's two halves), and the
     posts of the other term subjects take the rest of the form's count; posts every other week are posts of the length the form says.
   * blocks: two subjects that rotate a class's halves are two blocks of two posts a class (one a term); a third subject is a block of one.
@@ -212,11 +213,13 @@ class Post:
     half: tuple[int, int] | None = None
 
 
-def split_minutes(total: int, weights: dict[int, int]) -> tuple[int, int, list[int] | None]:
-    """(lessons a week, minutes of the longest, the list of lengths when they differ) for a post of `total` minutes.
+def split_minutes(total: int, weights: dict[int, int]) -> tuple[int, int]:
+    """(lessons a week, minutes of a lesson) for a post of `total` minutes a week.
 
-    An exact split into lessons of one length the school uses comes first, the length it uses most among those that give no more than eight lessons; with none,
-    the minutes are cut into near-equal lessons of a multiple of five around the length it uses most, the longest first (the engine's canonical list)."""
+    An exact split into lessons of one length the school uses comes first, the length it uses most among those that give no more than eight lessons. With none, the
+    number of lessons is the minutes over the length the school uses most (among those that fit), and the lesson is the minutes over that, to a multiple of five: a post
+    whose minutes do not divide gets up to a couple of minutes a lesson more or less than the form says. The post has one length: M10's measuring scripts (the fill, the
+    held lessons of *Håll resten* and *Fråga motorn*) know one length a post, and a list of lengths would be measured as the longest of them."""
     best: tuple[float, int, int] | None = None
     for lessons in range(1, 13):
         if total % lessons:
@@ -229,12 +232,9 @@ def split_minutes(total: int, weights: dict[int, int]) -> tuple[int, int, list[i
         if best is None or score > best[0]:
             best = (score, lessons, length)
     if best is not None:
-        return best[1], best[2], None
-    units = max(1, round(total / 5))
+        return best[1], best[2]
     lessons = max(1, min(12, round(total / max(15, _typical(weights, total)))))
-    base, extra = divmod(units, lessons)
-    parts = [min(240, max(15, 5 * (base + (1 if index < extra else 0)))) for index in range(lessons)]
-    return lessons, parts[0], (parts if len(set(parts)) > 1 else None)
+    return lessons, min(240, max(15, 5 * round(total / lessons / 5)))
 
 
 def _typical(weights: dict[int, int], total: int) -> int:
@@ -575,8 +575,10 @@ class Builder:
         form = self.form
         rooms = self.rooms()
         requirements: list[dict[str, object]] = []
+        drift = 0
         for post in self.posts:
-            lessons, length, lengths = split_minutes(post.minutes, form.lengths)
+            lessons, length = split_minutes(post.minutes, form.lengths)
+            drift += lessons * length - post.minutes
             row: dict[str, object] = {
                 "id": _uid(f"req-{post.key}"),
                 "subjectId": _uid(f"subject-{post.label}"),
@@ -588,8 +590,6 @@ class Builder:
                 "minGradeLevel": post.year,
                 "maxGradeLevel": post.year,
             }
-            if lengths is not None:
-                row["lessonLengths"] = lengths
             room = ROOM_OF.get(post.code)
             if room is not None and self.keeps_room.get(room, False):
                 row["requiredRoomType"] = room
@@ -600,6 +600,7 @@ class Builder:
             if post.recurrence is not None:
                 row["recurrence"] = post.recurrence
             requirements.append(row)
+        self.assumptions.append(f"lesson lengths: posts are cut into one length each; {drift:+d} minutes a week over all posts against the form (rounding to a multiple of five)")
         pairs = sorted({
             tuple(sorted(pair)) for year in self.years for groups in self.memberships[year] for pair in combinations(sorted(groups), 2)
         })

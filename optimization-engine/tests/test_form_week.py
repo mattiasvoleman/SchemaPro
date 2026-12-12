@@ -102,12 +102,12 @@ def test_posts_every_other_week_and_the_minutes_cut_into_lessons_the_school_uses
     # 180 minutes of one class post, cut into the lessons the school uses most among the exact splits: 3 x 60 (its length table has 40 and 60, and 60 is more of it).
     class_post = next(r for r in requirements if r["minGradeLevel"] == 5 and r["studentGroupSize"] == 20 and r["lessonsPerWeek"] * r["minutesPerLesson"] == 180)
     assert (class_post["lessonsPerWeek"], class_post["minutesPerLesson"]) == (3, 60)
-    # Minutes no exact split of a length the school uses fills are cut into near-equal lessons of a multiple of five, the longest first.
-    lessons, longest, lengths = fw.split_minutes(175, {40: 30})
-    assert lengths is not None and lessons == len(lengths) == 4 and longest == lengths[0] == 45 and sum(lengths) == 175
-    assert lengths == sorted(lengths, reverse=True) and all(x % 5 == 0 for x in lengths)
+    # Minutes no exact split of a length the school uses fills are cut into lessons of the length it uses most, to a multiple of five: 175 is four lessons of 45.
+    assert fw.split_minutes(175, {40: 30}) == (4, 45)
     # A length the school does use, that divides the minutes, is taken whole.
-    assert fw.split_minutes(160, {40: 30}) == (4, 40, None)
+    assert fw.split_minutes(160, {40: 30}) == (4, 40)
+    # A post has one length: no week of this builder carries a list of lengths.
+    assert not any("lessonLengths" in r for r in requirements)
 
 
 def test_how_many_posts_each_teacher_has_is_the_form_s_table_and_the_heaviest_keep_to_the_ceiling():
