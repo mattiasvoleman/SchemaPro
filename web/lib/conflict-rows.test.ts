@@ -83,6 +83,17 @@ describe("the rows of the krocklista", () => {
     );
   });
 
+  it("says how many minutes the pupils need between the two, as a refused save says it (g462 L-7, g711 L3)", () => {
+    const rows = conflictRows(
+      new Map([["a", [{ kind: "GROUP" as const, otherLessonId: "b", pupilBufferOnly: true as const, pupilMinutes: 25 }]]]),
+      lessonById,
+      names,
+    );
+    expect(problemSentence("MASTER_LESSON_REFUSED", rows[0]!.reasons[0]!.values, swedish)).toBe(
+      "Klassen är upptagen med ombyte eller dusch kring Kemi med 8B, måndag 10:30–11:30: eleverna behöver 25 minuter mellan lektionerna.",
+    );
+  });
+
   it("says the closed hours and the board's rules with no other lesson, and the room lock as the list's own", () => {
     const rows = conflictRows(
       new Map([

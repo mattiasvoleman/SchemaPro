@@ -26,6 +26,14 @@ export const EXAM_TOO_MANY = 'EXAM_TOO_MANY';
 export const badExam = (code: string, message: string, params?: Record<string, string | number>) =>
   new BadRequestException({ message, code, ...(params ? { params } : {}) });
 
+/**
+ * Why an exam's window is refused, flat in `params.reason` (g452 L-2): the one code had seven sentences, each beginning with the field it is about, and an English reader saw
+ * the Swedish. The web has a sentence for each value in both languages and falls back to `message` for one it does not know.
+ */
+export type ExamWindowReason = 'DATE' | 'YEAR' | 'LENGTH' | 'INSIDE_YEAR' | 'FIXED' | 'START' | 'LIMITS';
+
+export const badExamWindow = (reason: ExamWindowReason, message: string) => badExam(EXAM_WINDOW, message, { reason });
+
 export const conflictingExam = (code: string, message: string, params?: Record<string, string | number>) =>
   new ConflictException({ message, code, ...(params ? { params } : {}) });
 

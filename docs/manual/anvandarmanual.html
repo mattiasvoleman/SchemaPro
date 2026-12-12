@@ -8365,7 +8365,9 @@
     <span class="ui">Sätt tillbaka</span> står det under raden om att lektionen
     är tillbaka i schemat. Följer publicerade lektioner med säger meddelandet
     också hur många <em>kalenderlektioner</em> som <em>flyttades med</em> och
-    hur många som <em>togs bort</em>, i samma ord som efter en dragning.
+    hur många som <em>togs bort</em>, i samma ord som efter en dragning. Har
+    ändringen gett lektionen nya klasser eller elever som deltar säger meddelandet också hur
+    många lektioner som <em>fick nya deltagare</em>.
     Meddelandet har en knapp,
     <span class="ui">Lås upp</span>, som tar låset av igen om flytten bara var en
     provning. Det står några sekunder; vill du ta låset av efteråt gör du det med
@@ -8752,7 +8754,10 @@
   <p>
     Stänger du dialogen medan motorn räknar släpps frågan och ingenting skrivs,
     men motorn räknar klart: en ny fråga för skolan nekas tills den har gjort det
-    (högst ungefär en minut). Medan <span class="ui">Generera</span> pågår, eller en
+    (högst ungefär en minut). <span class="ui">Avbryt</span> under frågan gör
+    detsamma: frågan släpps och knappen är din igen, men motorn räknar klart, och en
+    ny fråga nekas med <em>En fråga till motorn pågår redan för skolan</em> till dess.
+    Medan <span class="ui">Generera</span> pågår, eller en
     annan fråga till motorn för skolan, går det inte att fråga:
     <em>Generera pågår. Vänta tills den är klar och fråga sedan.</em> Frågan
     håller inget lås i schemat medan motorn räknar, så ändras schemat under tiden
@@ -9114,8 +9119,9 @@
       eller flytta en förlagd lektion, står det vilket. Har någon lagt något
       sedan dess som gör att en lärare, en sal eller en klass skulle dubbelbokas
       står samma mening som vid en flytt för hand, och bryter flytten en regel
-      som schemat håller står <em>Bytet skulle lägga en lektion mot en regel
-      som schemat håller. Inget ändrades.</em>
+      som schemat håller står <em>Bytet skulle lägga en lektion mot klassens
+      lunch. Inget ändrades.</em>, med regeln i stället för klassens lunch:
+      ramtiden, en regel för årskursen eller en annan skolas tid.
       Förslagen hämtas på nytt och ingenting har ändrats.
     </li>
   </ol>
@@ -13852,7 +13858,11 @@
       egen lista (där gränsen är två). Ett personnummer med plus (född före 1900) och
       samma siffror hos någon född hundra år senare får samma märke.
       Märkenas nummer följer filens ordning, så en fil sorterad på efternamn avslöjar
-      vilken plats i bokstavsordningen en person har. <strong>Titta därför alltid i
+      vilken plats i bokstavsordningen en person har. Ett värde som redan ser ut som ett märke,
+      till exempel PNR-0001 i en kolumn som får stå kvar, lämnas som det är och kan förväxlas med
+      ett märke som verktyget delar ut. Två personnummer vars sista siffror en kalkylbladsexport har
+      tappat (som 8,00101E+09) kan inte skiljas åt om de har samma födelsedatum, och får samma märke.
+      <strong>Titta därför alltid i
       förhandsvisningen</strong>, och skicka inte filen om något som ser personligt ut finns
       kvar. Verktyget gör inte en fil &rdquo;anonym&rdquo; i dataskyddsförordningens mening:
       det byter personuppgifter mot märken, och vad som är kvar är skolans att bedöma.

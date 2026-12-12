@@ -11,7 +11,7 @@ import { BUTTON, BUTTON_OUTLINE, CARD, FIELD, LABEL, TABLE, TD, TH } from "./sty
 
 type Done = Extract<RunResult, { ok: true }>;
 
-const LIMITS = ["report.limit1", "report.limit2", "report.limit3", "report.limit4", "report.limit5", "report.limit6", "report.limit7"] as const;
+const LIMITS = ["report.limit1", "report.limit2", "report.limit3", "report.limit4", "report.limit5", "report.limit6", "report.limit7", "report.limit8"] as const;
 
 function noteOnPage(say: Say, note: Note): string {
   switch (note.code) {

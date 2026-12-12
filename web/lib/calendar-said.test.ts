@@ -65,6 +65,25 @@ describe("calendarSaid, in English", () => {
   });
 });
 
+describe("calendarSaid, the lessons whose participants changed (g561)", () => {
+  const sayV = (audience?: number | null, moved = 0, removed = 0) => calendarSaid(svT as never, SV, { propagatedLessons: moved, removedCalendarLessons: removed, audienceLessons: audience });
+  const sayE = (audience?: number | null, moved = 0, removed = 0) => calendarSaid(enT as never, EN, { propagatedLessons: moved, removedCalendarLessons: removed, audienceLessons: audience });
+
+  it("says nothing when none changed, or the answer has no count (an older gateway)", () => {
+    expect(sayV(0)).toBe(SV);
+    expect(sayV(undefined)).toBe(SV);
+    expect(sayV(null)).toBe(SV);
+  });
+
+  it("is a sentence of its own after the moved ones and before the removed ones, in both languages", () => {
+    expect(sayV(1)).toBe(`${SV}. 1 lektion fick nya deltagare`);
+    expect(sayV(3, 2)).toBe(`${SV} — 2 kalenderlektioner flyttades med. 3 lektioner fick nya deltagare`);
+    expect(sayV(3, 2, 1)).toBe(`${SV} — 2 kalenderlektioner flyttades med. 3 lektioner fick nya deltagare. 1 kalenderlektion togs bort — ${SV_ADVICE}`);
+    expect(sayE(1)).toBe(`${EN}. 1 lesson got new participants`);
+    expect(sayE(2, 1, 1)).toBe(`${EN} — 1 calendar lesson moved along. 2 lessons got new participants. 1 calendar lesson was removed — ${EN_ADVICE}`);
+  });
+});
+
 describe("calendarSaid, what the removed rows carried (Direkt says it, as the publication does)", () => {
   const sayV = (removed: number, carried?: number | null, moved = 0) =>
     calendarSaid(svT as never, SV, { propagatedLessons: moved, removedCalendarLessons: removed, removedWithDayWork: carried });

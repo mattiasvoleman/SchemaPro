@@ -43,6 +43,7 @@ export type RunEndingKey =
   | "ENGINE_UNAVAILABLE"
   | "GENERATE_REFUSED"
   | "GENERATE_SERVICE_ERROR"
+  | "DATABASE_BUSY"
   | "DATABASE_CONNECTION_LOST"
   | "GENERATE_WRITE_CONFLICT"
   | "GENERATE_LOCK_TIMEOUT"
@@ -123,6 +124,8 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
     case "ENGINE_UNAVAILABLE":
     case "GENERATE_REFUSED":
     case "GENERATE_SERVICE_ERROR":
+    // The pool had no connection for one of the run's own transactions, twice (src/optimization/run-failure.ts): a busy server, said by the page and not by the gateway's English (g452 L-3).
+    case "DATABASE_BUSY":
     case "DATABASE_CONNECTION_LOST":
     case "GENERATE_WRITE_CONFLICT":
     case "GENERATE_LOCK_TIMEOUT":
