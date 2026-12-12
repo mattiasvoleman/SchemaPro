@@ -47,7 +47,7 @@ teacher/student schedule views and offline-first attendance tracking.
   attendance queue in local SQLite with exponential-backoff sync, read-only
   schedule tab, notices, Krisläge (an alarm, and the roll call for a teacher),
   cover requests, and for guardians absence, leave and Kvittens.
-- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 189
+- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 190
   models on 2026-12-12); RLS enabled on every table (see “Security model”
   below).
 

@@ -19,6 +19,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccessLogCard } from "./access-log-card";
+import { FixedCleaningsCard } from "./fixed-cleanings-card";
 import { HuvudmanCard } from "./huvudman-card";
 import { HistoryCard } from "./history-card";
 import { KindsCard } from "./kinds-card";
@@ -54,6 +55,7 @@ export default function DataProtectionPage() {
       ) : data ? (
         <>
           <KindsCard kinds={data.kinds} timeZone={data.timezone} />
+          <FixedCleaningsCard value={data.fixedCleanings} timeZone={data.timezone} />
           <RunsCard runs={data.runs} timeZone={data.timezone} />
           <HistoryCard history={data.history} timeZone={data.timezone} />
         </>

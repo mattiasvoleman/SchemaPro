@@ -57,12 +57,29 @@ export interface GallringRun {
   waiting: Record<string, number>;
 }
 
+/**
+ * The three fixed cleanings that touch records about people (P3b): paused for a school from `pausedFrom` until it decides, or by its own decision.
+ * `runsToday` is the database's answer (app.fixed_cleanings_run_today), whatever the decision and the day.
+ */
+export interface FixedCleanings {
+  runsToday: boolean;
+  decision: { runs: boolean; reference: string | null; decidedAt: string } | null;
+  /** ISO day. */
+  pausedFrom: string;
+}
+
+export interface FixedCleaningsInput {
+  runs: boolean;
+  reference?: string;
+}
+
 export interface RetentionOverview {
   timezone: string;
   nightlyHour: number;
   kinds: RetentionKind[];
   runs: GallringRun[];
   history: RetentionDecision[];
+  fixedCleanings: FixedCleanings;
 }
 
 export interface PurgedBefore {

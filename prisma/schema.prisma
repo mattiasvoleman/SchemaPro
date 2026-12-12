@@ -325,6 +325,7 @@ model School {
   gallringLoginFailures   GallringLoginFailure[]
   ackSettings             AckSetting?
   optimizationProfile     OptimizationProfile?
+  fixedCleaningSetting    FixedCleaningSetting?
   ackRequests             AckRequest[]
   /// Checklistor (20270129091000).
   instructionTemplates    InstructionTemplate[]
@@ -6947,6 +6948,22 @@ model ReportingDigest {
 
   @@id([schoolId, periodEnd])
   @@map("ReportingDigests")
+}
+
+/// De fasta städningarna (P3b, 20270403090000): whether the school runs the fixed cleanings that touch records about people (absence statistics, the export's
+/// ledger, the reporting-reminder ledger). One row per school, made by the first decision and changed after it. No row is "run until 2027-01-01, paused from then"
+/// (app.fixed_cleanings_run). No person is named: the time is stamped by a trigger and `reference` points into the dokumenthanteringsplan. The administrator who
+/// decides writes it (RLS), and no arm removes it: it goes with the school.
+model FixedCleaningSetting {
+  schoolId  String   @id @db.Uuid
+  runs      Boolean
+  /// The dokumenthanteringsplan's reference, at most 200 characters.
+  reference String?
+  decidedAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("FixedCleaningSettings")
 }
 
 /// Optimeringsprofilen (P5, 20270314090000): the five weights Generera's sliders set, one row per school. They were the browser's

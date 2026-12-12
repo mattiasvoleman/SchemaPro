@@ -20352,6 +20352,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('ExamSittings', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('Exams', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('ExternalBookings', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
+  ('FixedCleaningSettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
   ('FrameTimes', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
   ('GallringLoginFailures', '{}', '{}', '{}', '{}'),
   ('GallringRuns', '{}', '{}', '{}', '{}'),
@@ -71064,4 +71065,267 @@ BEGIN
   PERFORM pg_temp.ut_expect('603 a session with no person is refused (LV403)', pg_temp.ut_try(format($q$SELECT app.leave_request_withdraw(%L)$q$, current_setting('ut.t603a'))), 'LV403');
   RAISE NOTICE 'ut 603: % checks', current_setting('ut.checks');
 END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 570: De fasta städningarna kan pausas per skola (P3b, 20270403090000). The decision's table with its columns, its one key
+-- and its three arms and no other, none for a PostgREST role; the API's role selects, inserts the school, the answer and the reference
+-- and updates the answer and the reference, and deletes nothing; the time of the decision is the database's; the two functions are
+-- definers with a fixed search_path, and the one the page asks is run by the API role alone and answers for its own school. PG 17's
+-- MAINTAIN is the owner's alone.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+DO $$
+DECLARE
+  cols text;
+  def text;
+  n integer;
+  r text;
+  t text;
+  c text;
+BEGIN
+  SELECT string_agg(a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' ORDER BY a.attnum) INTO cols
+    FROM pg_attribute a WHERE a.attrelid = 'public."FixedCleaningSettings"'::regclass AND a.attnum > 0 AND NOT a.attisdropped;
+  IF cols IS DISTINCT FROM 'schoolId:uuid,runs:boolean,reference:text,decidedAt:timestamp(6) with time zone' THEN
+    RAISE EXCEPTION 'fasta städningar 570: FixedCleaningSettings has the columns %', cols;
+  END IF;
+
+  -- One row per school, which goes with the school, and the school is the only key.
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public."FixedCleaningSettings"'::regclass AND contype = 'p'
+                  AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = 'public."FixedCleaningSettings"'::regclass AND attname = 'schoolId')]) THEN
+    RAISE EXCEPTION 'fasta städningar 570: the school is not the key';
+  END IF;
+  SELECT count(*) INTO n FROM pg_constraint c
+   WHERE c.conrelid = 'public."FixedCleaningSettings"'::regclass AND c.contype = 'f' AND c.confrelid = 'public."Schools"'::regclass AND c.confdeltype = 'c';
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 570: FixedCleaningSettings does not cascade with its school'; END IF;
+  SELECT count(*) INTO n FROM pg_constraint WHERE conrelid = 'public."FixedCleaningSettings"'::regclass AND contype = 'f';
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 570: FixedCleaningSettings has % keys, not the school''s alone', n; END IF;
+  -- No column names a person: the table is not in the removal or the subject-access inventories, and must stay out of them.
+  IF EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'public."FixedCleaningSettings"'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+              AND a.attname IN ('decidedById', 'userId', 'personId', 'createdById', 'updatedById')) THEN
+    RAISE EXCEPTION 'fasta städningar 570: the decision names a person';
+  END IF;
+  SELECT pg_get_constraintdef(c.oid) INTO def FROM pg_constraint c
+   WHERE c.conrelid = 'public."FixedCleaningSettings"'::regclass AND c.conname = 'FixedCleaningSettings_reference_is_short';
+  IF def IS NULL OR def NOT LIKE '%200%' THEN RAISE EXCEPTION 'fasta städningar 570: the reference has no length check: %', def; END IF;
+
+  -- Row security is on, and the arms are the three, for the API's role alone, for the school's administrators.
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public."FixedCleaningSettings"'::regclass) THEN
+    RAISE EXCEPTION 'fasta städningar 570: row security is not on';
+  END IF;
+  SELECT string_agg(policyname || ':' || cmd || ':' || roles::text, ',' ORDER BY policyname) INTO def
+    FROM pg_policies WHERE schemaname = 'public' AND tablename = 'FixedCleaningSettings';
+  IF def IS DISTINCT FROM 'fixed_cleaning_settings_admin_insert:INSERT:{app_authenticated},fixed_cleaning_settings_admin_select:SELECT:{app_authenticated},fixed_cleaning_settings_admin_update:UPDATE:{app_authenticated}' THEN
+    RAISE EXCEPTION 'fasta städningar 570: the arms are %', def;
+  END IF;
+  FOR c IN SELECT policyname FROM pg_policies WHERE tablename = 'FixedCleaningSettings' LOOP
+    SELECT coalesce(qual, '') || ' ' || coalesce(with_check, '') INTO def FROM pg_policies WHERE tablename = 'FixedCleaningSettings' AND policyname = c;
+    IF def NOT LIKE '%current_school_id()%' OR def NOT LIKE '%''SCHOOL_ADMIN''::"UserRole"%' THEN
+      RAISE EXCEPTION 'fasta städningar 570: % is not the school''s administrators'': %', c, def;
+    END IF;
+    IF c NOT LIKE '%select' AND def NOT LIKE '%current_user_decides()%' THEN
+      RAISE EXCEPTION 'fasta städningar 570: % is not the deciders'': %', c, def;
+    END IF;
+  END LOOP;
+
+  -- Privileges: select; insert and update by column; no delete, no truncate; none for a PostgREST role.
+  IF NOT has_table_privilege('app_authenticated', 'public."FixedCleaningSettings"', 'SELECT') THEN
+    RAISE EXCEPTION 'fasta städningar 570: the API role cannot read the decision';
+  END IF;
+  FOREACH t IN ARRAY ARRAY['schoolId', 'runs', 'reference'] LOOP
+    IF NOT has_column_privilege('app_authenticated', 'public."FixedCleaningSettings"', t, 'INSERT') THEN
+      RAISE EXCEPTION 'fasta städningar 570: the API role cannot insert %', t;
+    END IF;
+  END LOOP;
+  FOREACH t IN ARRAY ARRAY['runs', 'reference'] LOOP
+    IF NOT has_column_privilege('app_authenticated', 'public."FixedCleaningSettings"', t, 'UPDATE') THEN
+      RAISE EXCEPTION 'fasta städningar 570: the API role cannot change %', t;
+    END IF;
+  END LOOP;
+  FOREACH t IN ARRAY ARRAY['schoolId', 'decidedAt'] LOOP
+    IF has_column_privilege('app_authenticated', 'public."FixedCleaningSettings"', t, 'UPDATE') THEN
+      RAISE EXCEPTION 'fasta städningar 570: the API role changes %', t;
+    END IF;
+  END LOOP;
+  IF has_column_privilege('app_authenticated', 'public."FixedCleaningSettings"', 'decidedAt', 'INSERT') THEN
+    RAISE EXCEPTION 'fasta städningar 570: the API role writes the time of the decision';
+  END IF;
+  FOREACH t IN ARRAY ARRAY['DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+    IF has_table_privilege('app_authenticated', 'public."FixedCleaningSettings"', t) THEN
+      RAISE EXCEPTION 'fasta städningar 570: the API role holds % on FixedCleaningSettings', t;
+    END IF;
+  END LOOP;
+  FOREACH r IN ARRAY ARRAY['authenticated', 'anon'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r)
+       AND (has_any_column_privilege(r, 'public."FixedCleaningSettings"', 'SELECT') OR has_any_column_privilege(r, 'public."FixedCleaningSettings"', 'INSERT')
+            OR has_any_column_privilege(r, 'public."FixedCleaningSettings"', 'UPDATE') OR has_table_privilege(r, 'public."FixedCleaningSettings"', 'DELETE')) THEN
+      RAISE EXCEPTION 'fasta städningar 570: % holds a privilege on FixedCleaningSettings', r;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role')
+     AND has_table_privilege('service_role', 'public."FixedCleaningSettings"', 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') THEN
+    RAISE EXCEPTION 'fasta städningar 570: service_role writes FixedCleaningSettings';
+  END IF;
+  IF current_setting('server_version_num')::int >= 170000 THEN
+    FOREACH r IN ARRAY ARRAY['authenticated', 'app_authenticated', 'service_role', 'anon'] LOOP
+      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) AND has_table_privilege(r, 'public."FixedCleaningSettings"', 'MAINTAIN') THEN
+        RAISE EXCEPTION 'fasta städningar 570: % holds MAINTAIN on FixedCleaningSettings', r;
+      END IF;
+    END LOOP;
+  END IF;
+
+  -- The functions: definers with a fixed search_path. The rule takes any school and is the cleanings' (no principal runs it); the page's answers for the caller's own school and is run by the API role alone.
+  SELECT count(*) INTO n FROM pg_proc p JOIN pg_namespace s ON s.oid = p.pronamespace
+   WHERE s.nspname = 'app' AND p.proname = 'fixed_cleanings_run' AND p.prosecdef AND p.provolatile = 's'
+     AND p.proconfig::text LIKE '%search_path=%public%pg_temp%'
+     AND NOT has_function_privilege('app_authenticated', p.oid, 'EXECUTE')
+     AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE') AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+     AND (NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') OR NOT has_function_privilege('service_role', p.oid, 'EXECUTE'));
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 570: app.fixed_cleanings_run is not a stable definer with a fixed search_path that no API role runs'; END IF;
+  SELECT count(*) INTO n FROM pg_proc p JOIN pg_namespace s ON s.oid = p.pronamespace
+   WHERE s.nspname = 'app' AND p.proname = 'fixed_cleanings_run_today' AND p.prosecdef AND p.provolatile = 's' AND p.pronargs = 0
+     AND p.proconfig::text LIKE '%search_path=%public%pg_temp%'
+     AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')
+     AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE') AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+     AND (NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') OR NOT has_function_privilege('service_role', p.oid, 'EXECUTE'));
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 570: app.fixed_cleanings_run_today is not a stable definer without arguments, run by the API role alone'; END IF;
+
+  -- The three cleanings still carry their gate (the migration's mutants are in the probe; here the bodies).
+  FOREACH t IN ARRAY ARRAY['absence_stats_trim', 'school_export_expire', 'reporting_remind'] LOOP
+    IF (SELECT p.prosrc FROM pg_proc p JOIN pg_namespace s ON s.oid = p.pronamespace WHERE s.nspname = 'app' AND p.proname = t) NOT LIKE '%app.fixed_cleanings_run(%' THEN
+      RAISE EXCEPTION 'fasta städningar 570: app.% does not ask whether the school has paused the cleanings', t;
+    END IF;
+  END LOOP;
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 571: vem som läser och skriver skolans beslut om de fasta städningarna. Every administrator profile reads the row; full
+-- and rektor (those who decide) make it and change it, in no other school than their own; the expedition, the schemaläggare and
+-- the läsare read and are refused the write. A teacher, a pupil and a guardian read nothing and write nothing. The other school's
+-- administrator reads nothing of this school's, and its own row it makes. Nobody deletes the row and the time is the database's.
+-- PostgREST's role is refused all of it. The answer of app.fixed_cleanings_run_today is the caller's own school's.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+CREATE FUNCTION pg_temp.fc_refuses(stmt text, expected text, what text) RETURNS void LANGUAGE plpgsql AS $f$
+DECLARE got text := 'none';
+BEGIN
+  BEGIN
+    EXECUTE stmt;
+  EXCEPTION WHEN OTHERS THEN
+    got := SQLSTATE;
+  END;
+  IF got IS DISTINCT FROM expected THEN
+    RAISE EXCEPTION 'fasta städningar: % should be refused with %, was %', what, expected, got USING ERRCODE = 'P0001';
+  END IF;
+END
+$f$;
+CREATE FUNCTION pg_temp.fc_as(auth text) RETURNS void LANGUAGE sql AS $f$
+  SELECT set_config('request.jwt.claims', json_build_object('sub', auth)::text, true);
+  SELECT set_config('request.headers', '', true);
+$f$;
+DO $$
+DECLARE
+  school uuid;
+  other uuid;
+  who text;
+  n bigint;
+  v boolean;
+  stamped boolean;
+BEGIN
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000001');
+  school := app.current_school_id();
+  IF school IS NULL OR (SELECT slug FROM "Schools" WHERE id = school) IS DISTINCT FROM 'rls-skyddad-school' THEN
+    RAISE EXCEPTION 'fasta städningar 571: the full administrator is not in rls-skyddad-school; fixtures did not run';
+  END IF;
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000031');
+  other := app.current_school_id();
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000001');
+  IF EXISTS (SELECT 1 FROM "FixedCleaningSettings" WHERE "schoolId" IN (school, other)) THEN
+    RAISE EXCEPTION 'fasta städningar 571: a school starts with a row';
+  END IF;
+
+  -- Nobody who does not decide makes the first row for their own school: the expedition, the schemaläggare, the läsare, a teacher.
+  FOREACH who IN ARRAY ARRAY['03', '04', '05', '07'] LOOP
+    PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e500000000' || who);
+    PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, false)$q$, school), '42501', format('…%s deciding for the school', who));
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM "FixedCleaningSettings" WHERE "schoolId" = school) THEN RAISE EXCEPTION 'fasta städningar 571: a refused insert left a row'; END IF;
+
+  -- Those who decide make the row, then change it. A second insert is the key's. The time is the database's.
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000002');
+  INSERT INTO "FixedCleaningSettings" ("schoolId", "runs", "reference") VALUES (school, false, 'Dnr 1, punkt 2');
+  SELECT "runs" INTO v FROM "FixedCleaningSettings" WHERE "schoolId" = school;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'fasta städningar 571: rektor''s decision reads back as %', v; END IF;
+  SELECT "decidedAt" > now() - interval '5 minutes' INTO stamped FROM "FixedCleaningSettings" WHERE "schoolId" = school;
+  IF stamped IS DISTINCT FROM true THEN RAISE EXCEPTION 'fasta städningar 571: the decision is not stamped now'; END IF;
+  PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs", "decidedAt") VALUES (%L, true, '2000-01-01')$q$, other), '42501', 'writing the time of the decision');
+  PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, true)$q$, school), '23505', 'a second row for a school');
+  PERFORM pg_temp.fc_refuses(format($q$UPDATE "FixedCleaningSettings" SET "reference" = repeat('x', 201) WHERE "schoolId" = %L$q$, school), '23514', 'a reference of 201 characters');
+  PERFORM pg_temp.fc_refuses(format($q$UPDATE "FixedCleaningSettings" SET "decidedAt" = '2000-01-01' WHERE "schoolId" = %L$q$, school), '42501', 'changing the time of the decision');
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000001');
+  UPDATE "FixedCleaningSettings" SET "runs" = true, "reference" = NULL WHERE "schoolId" = school;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 571: the full administrator could not change the decision'; END IF;
+  PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, false)$q$, other), '42501', 'full deciding for another school');
+  PERFORM pg_temp.fc_refuses(format($q$UPDATE "FixedCleaningSettings" SET "schoolId" = %L WHERE "schoolId" = %L$q$, other, school), '42501', 'full moving the row to another school');
+  -- The row is the school's for good: the API's role holds no DELETE.
+  PERFORM pg_temp.fc_refuses('DELETE FROM "FixedCleaningSettings"', '42501', 'a delete of the decision');
+
+  -- Every other administrator profile reads it and writes nothing: the expedition, the schemaläggare, the läsare.
+  FOREACH who IN ARRAY ARRAY['03', '04', '05'] LOOP
+    PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e500000000' || who);
+    SELECT "runs" INTO v FROM "FixedCleaningSettings" WHERE "schoolId" = school;
+    IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'fasta städningar 571: …% reads the decision as %', who, v; END IF;
+    PERFORM pg_temp.fc_refuses(format($q$UPDATE "FixedCleaningSettings" SET "runs" = false WHERE "schoolId" = %L$q$, school), '42501', format('…%s changing the decision', who));
+    PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, false)$q$, other), '42501', format('…%s deciding for another school', who));
+  END LOOP;
+
+  -- A teacher, a pupil and a guardian read nothing and write nothing.
+  FOREACH who IN ARRAY ARRAY['06', '07', '11', '12', '21', '22'] LOOP
+    PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e500000000' || who);
+    SELECT count(*) INTO n FROM "FixedCleaningSettings";
+    IF n <> 0 THEN RAISE EXCEPTION 'fasta städningar 571: % …% reads % rows', app.current_user_role(), who, n; END IF;
+    UPDATE "FixedCleaningSettings" SET "runs" = false;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 0 THEN RAISE EXCEPTION 'fasta städningar 571: % …% changed the decision', app.current_user_role(), who; END IF;
+    PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, false)$q$, school), '42501', format('%s …%s deciding', app.current_user_role(), who));
+  END LOOP;
+
+  -- The other school: it reads nothing of this school's, and decides its own. Its answer is its own: no row, and the day decides.
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000031');
+  SELECT count(*) INTO n FROM "FixedCleaningSettings";
+  IF n <> 0 THEN RAISE EXCEPTION 'fasta städningar 571: the other school reads % of this school''s rows', n; END IF;
+  UPDATE "FixedCleaningSettings" SET "runs" = false WHERE "schoolId" = school;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'fasta städningar 571: the other school changed this school''s decision'; END IF;
+  IF app.fixed_cleanings_run_today() IS DISTINCT FROM ((now() AT TIME ZONE coalesce((SELECT "timezone" FROM "Schools" WHERE id = other), 'Europe/Stockholm'))::date < DATE '2027-01-01') THEN
+    RAISE EXCEPTION 'fasta städningar 571: the other school with no decision does not get the rule of the day';
+  END IF;
+  INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (other, false);
+  IF app.fixed_cleanings_run_today() IS DISTINCT FROM false THEN RAISE EXCEPTION 'fasta städningar 571: the other school paused the cleanings and is told they run'; END IF;
+  SELECT count(*) INTO n FROM "FixedCleaningSettings";
+  IF n <> 1 THEN RAISE EXCEPTION 'fasta städningar 571: the other school reads % rows, not its own one', n; END IF;
+  -- This school's answer is its own decision (run), whatever the other's: nobody asks for another school's.
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000001');
+  IF app.fixed_cleanings_run_today() IS DISTINCT FROM true THEN RAISE EXCEPTION 'fasta städningar 571: this school decided to run them and is told otherwise'; END IF;
+  -- A teacher, a pupil and a guardian are told the same of their own school: the question is no secret from the school's own people.
+  PERFORM pg_temp.fc_as('00000000-0000-4000-8000-e50000000011');
+  IF app.fixed_cleanings_run_today() IS DISTINCT FROM true THEN RAISE EXCEPTION 'fasta städningar 571: a pupil is told another answer than the school''s'; END IF;
+  PERFORM pg_temp.fc_refuses(format($q$SELECT app.fixed_cleanings_run(%L)$q$, school), '42501', 'a pupil asking the rule of any school');
+  PERFORM set_config('app.test_rls571_school', school::text, true);
+END $$;
+
+-- PostgREST's role, as the full administrator: no grant at all.
+SELECT pg_temp.fc_as('00000000-0000-4000-8000-e50000000001');
+SET LOCAL ROLE authenticated;
+DO $$
+BEGIN
+  PERFORM pg_temp.fc_refuses('SELECT count(*) FROM "FixedCleaningSettings"', '42501', 'PostgREST''s read of the decision');
+  PERFORM pg_temp.fc_refuses(format($q$INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (%L, false)$q$, current_setting('app.test_rls571_school')), '42501', 'PostgREST''s decision');
+  PERFORM pg_temp.fc_refuses('SELECT app.fixed_cleanings_run_today()', '42501', 'PostgREST''s question');
+END $$;
+SET LOCAL ROLE app_authenticated;
 ROLLBACK;

@@ -6,7 +6,7 @@ import { Role } from '../auth/enums/role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { RetentionDecisionDto, RetentionPreviewQueryDto } from './dto/gallring.dto';
+import { FixedCleaningsDecisionDto, RetentionDecisionDto, RetentionPreviewQueryDto } from './dto/gallring.dto';
 import {
   GallringService,
   type PurgedBeforeView,
@@ -39,6 +39,12 @@ export class GallringController {
   @Post('decisions')
   decide(@Body() dto: RetentionDecisionDto, @CurrentUser() user: AuthenticatedUser): Promise<RetentionOverview> {
     return this.gallring.decide(dto, user);
+  }
+
+  /** The school's decision to run or to pause the fixed cleanings that touch records about people (P3b). */
+  @Post('fixed-cleanings')
+  decideFixedCleanings(@Body() dto: FixedCleaningsDecisionDto, @CurrentUser() user: AuthenticatedUser): Promise<RetentionOverview> {
+    return this.gallring.decideFixedCleanings(dto, user);
   }
 
   @Get('purged-before')

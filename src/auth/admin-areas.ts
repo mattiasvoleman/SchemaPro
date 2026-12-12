@@ -407,6 +407,9 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // never deleted by an arm. LeaveConsents has no administrator's arm at all: only the functions write it.
   LeavePolicies: just('DECIDES', 'insert', 'update'),
   RetentionDecisions: just('DECIDES', 'insert'),
+  // De fasta städningarna (20270403090000): whether the school runs the cleanings that touch records about people is a gallring decision, like the periods beside it.
+  // One row a school, made by the first decision and changed after it; never removed by an arm (it goes with the school).
+  FixedCleaningSettings: just('DECIDES', 'insert', 'update'),
   TeacherEmploymentPeriods: only('DECIDES'),
   TeacherEmployments: only('DECIDES'),
   // Omfattning enligt förordningen (20270306090000): rektorns bedömning av lärarens nivå och ett registrerat undantag enligt 11 §

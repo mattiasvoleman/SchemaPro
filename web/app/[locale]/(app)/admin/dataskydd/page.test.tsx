@@ -40,6 +40,7 @@ const overview = (patch: Partial<RetentionOverview> = {}): RetentionOverview => 
   kinds: undecided(),
   runs: [],
   history: [],
+  fixedCleanings: { runsToday: true, decision: null, pausedFrom: "2027-01-01" },
   ...patch,
 });
 
@@ -248,5 +249,95 @@ describe("/admin/dataskydd", () => {
     renderPage();
     expect(await screen.findByText("Gallringsinställningarna kunde inte läsas")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ändra gallringsperioden/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("/admin/dataskydd: de fasta städningarna (P3b)", () => {
+  const paused = overview({
+    fixedCleanings: {
+      runsToday: false,
+      decision: { runs: false, reference: "Dnr 12, punkt 4", decidedAt: "2026-12-20T09:00:00.000Z" },
+      pausedFrom: "2027-01-01",
+    },
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/retention") return overview();
+      if (path === "/api/v1/users") return [];
+      if (path === "/api/v1/school-exports") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+  });
+
+  it("names the three cleanings and what goes on regardless, and says that a school with no decision is paused from 2027-01-01", async () => {
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText(/Frånvarostatistiken per klass och månad/)).toBeInTheDocument();
+    expect(within(card).getByText(/Beställningsraden för en kopia av skolans data/)).toBeInTheDocument();
+    expect(within(card).getByText(/Listan över lärare som påmints om rapportering, efter 60 dagar/)).toBeInTheDocument();
+    expect(within(card).getByText(/exportfilens delar efter 72 timmar/)).toBeInTheDocument();
+    expect(within(card).getByText("De tre städningarna körs.")).toBeInTheDocument();
+    expect(within(card).getByText(/Skolan har inte bestämt något\. De körs fram till 1 januari 2027 och är pausade/)).toBeInTheDocument();
+  });
+
+  it("shows the database's answer and the decision, with its reference, when the school has paused them", async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/retention") return paused;
+      if (path === "/api/v1/users") return [];
+      if (path === "/api/v1/school-exports") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText("De tre städningarna är pausade. Inget av det de rör tas bort.")).toBeInTheDocument();
+    expect(within(card).getByText(/Beslutat 20 december 2026/)).toBeInTheDocument();
+    expect(within(card).getByText(/Referens: Dnr 12, punkt 4/)).toBeInTheDocument();
+  });
+
+  it("tells a school that has not decided, after the date, that they were paused for it", async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/retention") return overview({ fixedCleanings: { runsToday: false, decision: null, pausedFrom: "2027-01-01" } });
+      if (path === "/api/v1/users") return [];
+      if (path === "/api/v1/school-exports") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    expect(within(card).getByText(/De pausades automatiskt från och med 1 januari 2027/)).toBeInTheDocument();
+  });
+
+  it("saves a decision to pause with its reference, and shows the answer it gets back; turning them on warns that it cannot be undone", async () => {
+    const user = userEvent.setup();
+    post.mockResolvedValue(paused);
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
+    const dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    // The school has not decided and they run today: the dialog starts at what is in force, and saving it unchanged is still a decision.
+    expect(within(dialog).getByRole("combobox", { name: "Städningarna" })).toHaveValue("RUN");
+    expect(within(dialog).getByText("Det som städas går inte att få tillbaka")).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Städningarna" }), "PAUSE");
+    expect(within(dialog).queryByText("Det som städas går inte att få tillbaka")).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText(/Referens i dokumenthanteringsplanen/), "  Dnr 12, punkt 4  ");
+    await user.click(within(dialog).getByRole("button", { name: "Spara beslut" }));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/retention/fixed-cleanings", { runs: false, reference: "Dnr 12, punkt 4" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "De fasta städningarna" })).not.toBeInTheDocument());
+    expect(toast.success).toHaveBeenCalledWith("Beslutet om de fasta städningarna är sparat.");
+    expect(await within(card).findByText("De tre städningarna är pausade. Inget av det de rör tas bort.")).toBeInTheDocument();
+  });
+
+  it("sends no reference when the field is empty, and says a refusal in the catalogue's sentence", async () => {
+    const user = userEvent.setup();
+    post.mockRejectedValue(new ApiError(403, "no", "RETENTION_PREVIEW_IS_THE_ADMINS"));
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Fasta städningar" })).closest("section")!;
+    await user.click(within(card).getByRole("button", { name: "Ändra beslutet om de fasta städningarna" }));
+    const dialog = await screen.findByRole("dialog", { name: "De fasta städningarna" });
+    await user.click(within(dialog).getByRole("button", { name: "Spara beslut" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/retention/fixed-cleanings", { runs: true }));
+    expect(await within(dialog).findByText("Bara skolans administratör ser och bestämmer gallringen.")).toBeInTheDocument();
   });
 });

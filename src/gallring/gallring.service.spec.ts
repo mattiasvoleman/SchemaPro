@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../database/prisma.service';
-import { GallringService, NIGHTS_ON_THE_PAGE, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
+import { FIXED_CLEANINGS_PAUSED_FROM, GallringService, NIGHTS_ON_THE_PAGE, nightsOf, RETENTION_INVALID, RETENTION_MONTHS_ONLY_FOR_A_PERIOD, RETENTION_PREVIEW_IS_THE_ADMINS } from './gallring.service';
 import { firstNightFor, RETENTION_DATA_TYPES } from './retention';
 
 type Statement = { strings: string[]; values: unknown[] };
@@ -26,12 +26,14 @@ describe('GallringService', () => {
   let tx: TxMock;
   let service: GallringService;
   let previews: Array<{ kind: unknown; months: unknown }>;
+  let cleaningsRun: boolean;
 
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-10-21T12:00:00Z'));
     tx = createTxMock();
     previews = [];
+    cleaningsRun = true;
     tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     tx['user']!['findMany']!.mockResolvedValue([{ id: 'admin-1', firstName: 'Ada', lastName: 'Rektor' }]);
     tx.$queryRaw = jest.fn(async (statement: unknown) => {
@@ -41,6 +43,7 @@ describe('GallringService', () => {
         previews.push({ kind, months });
         return [{ cutoff: new Date('2025-10-21T00:00:00Z'), due: BigInt(12), held: BigInt(kind === 'DEPARTED_PEOPLE' ? 1 : 0) }];
       }
+      if (text.includes('app.fixed_cleanings_run_today()')) return [{ runs: cleaningsRun }];
       if (text.includes('app.retention_purged_before()')) {
         return [
           { data_type: 'NOTIFICATIONS', purged_before: new Date('2026-04-21T00:00:00Z') },
@@ -122,6 +125,56 @@ describe('GallringService', () => {
     const invalid = service.preview({ dataType: 'ATTENDANCE', months: 12 }, admin);
     await expect(invalid).rejects.toBeInstanceOf(BadRequestException);
     await expect(invalid).rejects.toMatchObject({ response: { code: RETENTION_INVALID } });
+  });
+
+  describe('the fixed cleanings that touch records about people (P3b)', () => {
+    it('says what the database says they do today, and the school\'s decision, or none', async () => {
+      tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+      tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue(null);
+      const undecided = await service.overview(admin);
+      expect(undecided.fixedCleanings).toEqual({ runsToday: true, decision: null, pausedFrom: FIXED_CLEANINGS_PAUSED_FROM });
+      expect(FIXED_CLEANINGS_PAUSED_FROM).toBe('2027-01-01');
+      // The question is the database's, for the caller's own school (it takes no school): the page never works the rule of the day out itself.
+      const asked = (tx.$queryRaw as jest.Mock).mock.calls.map((call) => call[0] as Statement).find((statement) => sql(statement).includes('app.fixed_cleanings_run_today()'))!;
+      expect(asked.values).toEqual([]);
+
+      cleaningsRun = false;
+      tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL, runs: false, reference: 'Dnr 12, punkt 4', decidedAt: new Date('2026-12-20T09:00:00Z') });
+      const paused = await service.overview(admin);
+      expect(paused.fixedCleanings).toEqual({
+        runsToday: false,
+        decision: { runs: false, reference: 'Dnr 12, punkt 4', decidedAt: '2026-12-20T09:00:00.000Z' },
+        pausedFrom: '2027-01-01',
+      });
+    });
+
+    it('records the decision for the caller\'s school, never the body\'s, as one row that the next decision replaces', async () => {
+      tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+      tx['fixedCleaningSetting']!['upsert']!.mockResolvedValue({ schoolId: SCHOOL });
+      tx['fixedCleaningSetting']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL, runs: true, reference: null, decidedAt: new Date('2026-12-20T09:00:00Z') });
+
+      const overview = await service.decideFixedCleanings({ runs: true, schoolId: 'another-school' } as never, admin);
+
+      expect(tx['fixedCleaningSetting']!['upsert']).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL },
+        create: { schoolId: SCHOOL, runs: true, reference: null },
+        update: { runs: true, reference: null },
+        select: { schoolId: true },
+      });
+      expect(overview.fixedCleanings.decision?.runs).toBe(true);
+      await service.decideFixedCleanings({ runs: false, reference: 'Dnr 12' }, admin);
+      expect(tx['fixedCleaningSetting']!['upsert']).toHaveBeenLastCalledWith(
+        expect.objectContaining({ update: { runs: false, reference: 'Dnr 12' }, create: { schoolId: SCHOOL, runs: false, reference: 'Dnr 12' } }),
+      );
+    });
+
+    it('answers the database\'s refusal of a caller who does not decide as the coded 403', async () => {
+      tx['fixedCleaningSetting']!['upsert']!.mockRejectedValue(refusal('42501'));
+      await expect(service.decideFixedCleanings({ runs: true }, admin)).rejects.toMatchObject({
+        status: 403,
+        response: { code: RETENTION_PREVIEW_IS_THE_ADMINS },
+      });
+    });
   });
 
   it('gives any role the "gallrat före" dates of its school, in the page\'s order', async () => {

@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import {
   MAX_MONTHS,
   MIN_MONTHS,
@@ -36,6 +36,19 @@ export class RetentionDecisionDto {
   months?: number;
 
   /** The dokumenthanteringsplan's reference (dnr, punkt). */
+  @IsOptional()
+  @Transform(blankIsAbsent)
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200)
+  reference?: string;
+}
+
+/** Whether the school runs the fixed cleanings that touch records about people (P3b), with the dokumenthanteringsplan's reference as for a period. */
+export class FixedCleaningsDecisionDto {
+  @IsBoolean()
+  runs!: boolean;
+
   @IsOptional()
   @Transform(blankIsAbsent)
   @IsString()
