@@ -86,7 +86,7 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -174,8 +174,8 @@ describe("a problem with a code the web has a sentence for", () => {
 
   it("fills the sentence from the params the gateway sent", () => {
     const tooLong = apiError(400, "topic: högst 200 tecken.", "LESSON_LOG_TOO_LONG", { field: "topic", max: 200 });
-    expect(apiErrorText(tooLong, swedish)).toBe("Texten är för lång: högst 200 tecken.");
-    expect(apiErrorText(tooLong, english)).toBe("The text is too long: at most 200 characters.");
+    expect(apiErrorText(tooLong, swedish)).toBe("Ämnet är för lång: högst 200 tecken.");
+    expect(apiErrorText(tooLong, english)).toBe("The topic is too long: at most 200 characters.");
     const clash = apiError(400, "x", "TEMPLATE_FIELDS_CONFLICT", { a: "firstName", b: "fullName" });
     expect(apiErrorText(clash, swedish)).toBe("Fälten firstName och fullName läser samma celler och kan inte placeras tillsammans.");
   });
@@ -211,7 +211,7 @@ describe("a problem with a code the web has a sentence for", () => {
     expect(apiErrorText(apiError(400, DETAIL, "LESSON_LOG_TOO_LONG", { field: "topic", max: 200 }), echo)).toBe("common.codes.LESSON_LOG_TOO_LONG");
     expect(asked).toEqual([
       ["codes.DATABASE_BUSY", undefined],
-      ["codes.LESSON_LOG_TOO_LONG", { max: 200 }],
+      ["codes.LESSON_LOG_TOO_LONG", { field: "topic", max: 200 }],
     ]);
   });
 });
@@ -306,6 +306,40 @@ describe("MASTER_LESSON_REFUSED, said reason by reason", () => {
   it("is said for a Saturday and a Sunday, which a school with a weekend lesson has", () => {
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "ROOM", ...other, day: 6 }), swedish)).toContain("lördag");
     expect(apiErrorText(apiError(409, DETAIL, "MASTER_LESSON_REFUSED", { reason: "ROOM", ...other, day: 7 }), english)).toContain("Sunday");
+  });
+});
+
+describe("LANGUAGE_BLOCK_HAS_OTHER_LESSONS, which two things can cause (g452 L-5)", () => {
+  it("names each cause with the way out of it, and says that a rename also serves the other", () => {
+    const error = apiError(409, "Blockets poster har andra lektioner.", "LANGUAGE_BLOCK_HAS_OTHER_LESSONS");
+    const said = apiErrorText(error, swedish);
+    expect(said).toMatch(/Har de andra lektioner: ändra blockets lektioner med Ändra lektioner/);
+    expect(said).toMatch(/Har de andra veckor: byt namn på blocket, så skapas ett nytt\. Det går också när lektionerna skiljer\./);
+    const saidEnglish = apiErrorText(error, english);
+    expect(saidEnglish).toMatch(/If the lessons differ: change the block's lessons/);
+    expect(saidEnglish).toMatch(/If the weeks differ: rename the block, so a new one is created\. That also works when the lessons differ\./);
+  });
+});
+
+/**
+ * LESSON_LOG_TOO_LONG says which text is too long (g452 L-4): the gateway sends the field it measured, and a field the sentence has no word for
+ * is said as "the text" rather than not said, so that a sentence is never left with a hole in it.
+ */
+describe("LESSON_LOG_TOO_LONG, said field by field", () => {
+  it.each([
+    ["topic", "Ämnet är för lång: högst 200 tecken.", "The topic is too long: at most 200 characters."],
+    ["homework", "Läxan är för lång: högst 200 tecken.", "The homework is too long: at most 200 characters."],
+    ["body", "Notisen är för lång: högst 200 tecken.", "The note is too long: at most 200 characters."],
+    ["something-new", "Texten är för lång: högst 200 tecken.", "The text is too long: at most 200 characters."],
+  ])("%s", (field, sv, en) => {
+    const error = apiError(400, `${field}: högst 200 tecken.`, "LESSON_LOG_TOO_LONG", { field, max: 200 });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("falls back to the gateway's own sentence when the field is not sent, as for any code whose params are missing", () => {
+    const error = apiError(400, "topic: högst 200 tecken.", "LESSON_LOG_TOO_LONG", { max: 200 });
+    expect(apiErrorText(error, swedish)).toBe("topic: högst 200 tecken.");
   });
 });
 
