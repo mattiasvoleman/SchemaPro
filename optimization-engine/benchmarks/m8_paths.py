@@ -681,7 +681,11 @@ def _road_job(task) -> dict[str, object]:
 def _save(args, rows: list) -> None:
     """The rows so far, written to `--out` after every one: a run of hours that fails at row k keeps rows 1 to k-1 (g437 L-5)."""
     if args.out:
-        Path(args.out).write_text(json.dumps(rows, indent=1))
+        # Written beside the file and moved over it: a run that is killed in the middle of the write (a kill, not an exception) keeps the rows of the write before.
+        target = Path(args.out)
+        partial = target.with_name(target.name + ".part")
+        partial.write_text(json.dumps(rows, indent=1))
+        partial.replace(target)
 
 
 def cmd_road(args) -> int:

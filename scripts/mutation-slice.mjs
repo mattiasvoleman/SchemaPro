@@ -90,8 +90,9 @@
  * know the specs, the test runner's own files (jest.mutation.config.js, jest.base.js
  * and test/utils/stryker-*.cjs), tsconfig.json and tsconfig.build.json, the versions
  * in package-lock.json, the version of Node or of Stryker, or the files the specs import
- * and `mutate` leaves out (controllers, modules, DTOs, enums), which can all move a
- * score, and `--remeasure` does not ask it (g588 L-9).
+ * and `mutate` leaves out (controllers, modules, DTOs, enums, decorators, interfaces,
+ * main.ts, http-defaults.ts and the generated files: stryker.conf.json says which),
+ * which can all move a score, and `--remeasure` does not ask it (g588 L-9).
  *
  * A NEW FILE. A file in `mutate` that the dealing does not know goes to the
  * slice with the least seconds so far, counting the files placed before it (in

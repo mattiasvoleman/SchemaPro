@@ -143,3 +143,21 @@ def test_a_room_double_booked_by_the_roads_own_lessons_is_not_verified(monkeypat
     # A road that was not verified (`--no-verify`) says nothing of its rooms either.
     skipped = paths._road_row(week, "years:x", 1, types.SimpleNamespace(verify=False, mode="count", det_budget=5.0), [stage], None, clashing)
     assert skipped["verified"] is None and skipped["roomFaults"] is None
+
+
+def test_a_room_double_booked_in_a_later_period_only_is_not_verified() -> None:
+    """The rooms are read period by period (g437 L-4): two lessons that clash only in the LAST period are a fault too, and the engine's own timetable of a week with terms has none."""
+    week = build_week(SchoolShape(classes_per_year=2, group_subjects=2, mixing=1.0, term_subjects=2))
+    stage = paths.run_stage(
+        week.request, label="laid", free=0, encoding="pairs", cohorts=week.cohorts, mode="count", budget=0, deterministic_budget=5, seed=1,
+    )
+    assert stage.status == "FIRST_SCHEDULE", stage.row()
+    lessons = list(stage.lessons)
+    assert paths._room_faults(week, lessons) == []
+    later_only = next(r for r in week.request.requirements if r.periods is not None and r.periods[0] is False)
+    all_year = next(r for r in week.request.requirements if r.periods is None)
+    anchor = next(lesson for lesson in lessons if lesson.requirement_id == all_year.id)
+    moved = next(lesson for lesson in lessons if lesson.requirement_id == later_only.id)
+    clash = moved.model_copy(update={"room_id": anchor.room_id, "day_of_week": anchor.day_of_week, "start_time": anchor.start_time, "end_time": anchor.end_time})
+    faults = paths._room_faults(week, [clash if lesson is moved else lesson for lesson in lessons])
+    assert any("overlap" in fault for fault in faults), faults
