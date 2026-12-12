@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openapiV3 } from '@apidevtools/openapi-schemas';
 import Ajv from 'ajv-draft-04';
@@ -309,6 +309,22 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
           content: { 'application/problem+json': { schema: { $ref: '#/components/schemas/Problem' } } },
         });
       }
+    });
+
+    it('names, in the descriptions of the shared answers, only codes that the gateway sends', () => {
+      const sources = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const path = join(dir, entry.name);
+          if (entry.isDirectory()) return sources(path);
+          return /\.ts$/.test(entry.name) && !/\.(?:spec|e2e-spec|openapi-spec)\.ts$/.test(entry.name) && !path.includes(join('src', 'openapi')) ? [readFileSync(path, 'utf8')] : [];
+        });
+      const text = sources(join(__dirname, '..', 'src')).join('\n');
+      const unknown: string[] = [];
+      for (const name of ['BadRequest', 'Unauthorized', 'Forbidden', 'NotFound', 'Conflict', 'TooManyRequests']) {
+        const description = (document.components?.responses?.[name] as { description?: string } | undefined)?.description ?? '';
+        for (const [, code] of description.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)) if (!text.includes(`'${code}'`) && !text.includes(`= '${code}'`)) unknown.push(`${name}: ${code}`);
+      }
+      noneOf(unknown, 'Codes a shared answer names that no source file of the gateway contains');
     });
 
     it('lists 404 and 409 on the operations that can answer them (K1), as the same Problem every route answers with, and on no others', () => {

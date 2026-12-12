@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import * as ts from 'typescript';
 
 /**
@@ -23,12 +23,16 @@ type FunctionLike = ts.Node & { body?: ts.Node };
 interface ClassInfo {
   methods: Map<string, FunctionLike>;
   props: Map<string, string>;
+  /** The class it extends, if any: a method it does not define itself may be its base's, which is not followed. */
+  base: string | null;
 }
 
 type Edge =
   | { kind: 'function'; name: string; file: string }
   | { kind: 'self'; cls: string; name: string }
-  | { kind: 'service'; cls: string; prop: string; name: string };
+  | { kind: 'service'; cls: string; prop: string; name: string }
+  /** A call this reading does not follow (a namespace or default import, a static method), named so that it can be told. */
+  | { kind: 'unfollowed'; form: string; where: string };
 
 interface Facts {
   notFound: boolean;
@@ -41,6 +45,10 @@ export interface ProblemAnswers {
   notFound: string[];
   /** The operationIds of the handlers that can answer 409. */
   conflict: string[];
+  /** Every handler the reading saw, so that a route whose handler it could not see (a composed decorator) is told, not missed. */
+  handlers: string[];
+  /** The calls on the way from a handler that the reading does not follow, by handler: `form  where`. A form met here is a gap in the list, not a promise. */
+  unfollowed: Array<{ handler: string; form: string }>;
 }
 
 const HTTP_DECORATOR = /^(Get|Post|Put|Patch|Delete)\b/;
@@ -67,6 +75,8 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
   const functions = new Map<string, Map<string, FunctionLike[]>>();
   const imports = new Map<string, Map<string, { from: string; name: string }>>();
   const reexports = new Map<string, string[]>();
+  /** The names a file imports as `* as name` or as the default of a module of the gateway: what a call through them goes to is not followed. */
+  const unfollowedImports = new Map<string, Map<string, string>>();
   const controllers: string[] = [];
 
   for (const file of sourceFiles(srcRoot)) {
@@ -74,9 +84,11 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
     const own = new Map<string, FunctionLike[]>();
     const imported = new Map<string, { from: string; name: string }>();
     const reexported: string[] = [];
+    const opaque = new Map<string, string>();
     functions.set(file, own);
     imports.set(file, imported);
     reexports.set(file, reexported);
+    unfollowedImports.set(file, opaque);
     const addFunction = (name: string, node: FunctionLike): void => void own.set(name, [...(own.get(name) ?? []), node]);
 
     source.forEachChild((node) => {
@@ -86,11 +98,14 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
         if (from && bindings && ts.isNamedImports(bindings)) {
           for (const element of bindings.elements) imported.set(element.name.text, { from, name: (element.propertyName ?? element.name).text });
         }
+        if (from && bindings && ts.isNamespaceImport(bindings)) opaque.set(bindings.name.text, 'namespace import');
+        if (from && node.importClause.name) opaque.set(node.importClause.name.text, 'default import');
       } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
         const from = resolveModule(file, node.moduleSpecifier.text);
         if (from) reexported.push(from);
       } else if (ts.isClassDeclaration(node) && node.name) {
-        const info: ClassInfo = { methods: new Map(), props: new Map() };
+        const extended = node.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression.getText() ?? null;
+        const info: ClassInfo = { methods: new Map(), props: new Map(), base: extended };
         for (const member of node.members) {
           if (ts.isMethodDeclaration(member)) info.methods.set(member.name.getText(), member);
           else if (ts.isConstructorDeclaration(member)) {
@@ -152,11 +167,24 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
       }
       if (ts.isCallExpression(child)) {
         const callee = child.expression;
-        if (ts.isIdentifier(callee)) facts.edges.push({ kind: 'function', name: callee.text, file });
-        else if (ts.isPropertyAccessExpression(callee) && cls !== null) {
-          if (callee.expression.kind === ts.SyntaxKind.ThisKeyword) facts.edges.push({ kind: 'self', cls, name: callee.name.text });
-          else if (ts.isPropertyAccessExpression(callee.expression) && callee.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
-            facts.edges.push({ kind: 'service', cls, prop: callee.expression.name.text, name: callee.name.text });
+        const here = basename(file);
+        if (ts.isIdentifier(callee)) {
+          const opaque = unfollowedImports.get(file)?.get(callee.text);
+          if (opaque === 'default import') facts.edges.push({ kind: 'unfollowed', form: opaque, where: `${here}: ${callee.text}()` });
+          else facts.edges.push({ kind: 'function', name: callee.text, file });
+        } else if (ts.isPropertyAccessExpression(callee)) {
+          const target = callee.expression;
+          if (ts.isIdentifier(target)) {
+            const opaque = unfollowedImports.get(file)?.get(target.text);
+            if (opaque === 'namespace import') facts.edges.push({ kind: 'unfollowed', form: opaque, where: `${here}: ${target.text}.${callee.name.text}()` });
+            else if (classes.has(target.text) && classes.get(target.text)!.methods.has(callee.name.text)) {
+              facts.edges.push({ kind: 'unfollowed', form: 'static method', where: `${here}: ${target.text}.${callee.name.text}()` });
+            }
+          } else if (cls !== null) {
+            if (target.kind === ts.SyntaxKind.ThisKeyword) facts.edges.push({ kind: 'self', cls, name: callee.name.text });
+            else if (ts.isPropertyAccessExpression(target) && target.expression.kind === ts.SyntaxKind.ThisKeyword) {
+              facts.edges.push({ kind: 'service', cls, prop: target.name.text, name: callee.name.text });
+            }
           }
         }
       }
@@ -166,7 +194,8 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
     return facts;
   };
 
-  const reaches = (handler: FunctionLike, cls: string): { notFound: boolean; conflict: boolean } => {
+  const reaches = (handler: FunctionLike, cls: string): { notFound: boolean; conflict: boolean; unfollowed: Set<string> } => {
+    const unfollowed = new Set<string>();
     const seen = new Set<ts.Node>();
     const queue: Array<[FunctionLike, string | null]> = [[handler, cls]];
     let notFound = false;
@@ -179,32 +208,39 @@ export function analyseProblemAnswers(srcRoot: string, operationIdOf: (controlle
       notFound ||= facts.notFound;
       conflict ||= facts.conflict;
       for (const edge of facts.edges) {
-        if (edge.kind === 'function') {
+        if (edge.kind === 'unfollowed') unfollowed.add(`${edge.form}  ${edge.where}`);
+        else if (edge.kind === 'function') {
           for (const found of resolveFunction(edge.file, edge.name)) queue.push([found, null]);
         } else if (edge.kind === 'self') {
           const method = classes.get(edge.cls)?.methods.get(edge.name);
           if (method) queue.push([method, edge.cls]);
+          else if (classes.get(edge.cls)?.base) unfollowed.add(`inherited method  ${edge.cls}.${edge.name}() (of ${classes.get(edge.cls)!.base})`);
         } else {
           const type = classes.get(edge.cls)?.props.get(edge.prop);
           const method = type && !NOT_FOLLOWED.has(type) ? classes.get(type)?.methods.get(edge.name) : undefined;
           if (method && type) queue.push([method, type]);
+          else if (type && classes.get(type)?.base && !NOT_FOLLOWED.has(type)) unfollowed.add(`inherited method  ${type}.${edge.name}() (of ${classes.get(type)!.base})`);
         }
       }
     }
-    return { notFound, conflict };
+    return { notFound, conflict, unfollowed };
   };
 
   const notFound: string[] = [];
   const conflict: string[] = [];
+  const handlers: string[] = [];
+  const unfollowedBy: Array<{ handler: string; form: string }> = [];
   for (const controller of controllers) {
     for (const [name, method] of classes.get(controller)!.methods) {
       const decorators = ts.canHaveDecorators(method) ? (ts.getDecorators(method) ?? []) : [];
       if (!decorators.some((decorator) => HTTP_DECORATOR.test(decorator.expression.getText()))) continue;
       const answers = reaches(method, controller);
       const id = operationIdOf(controller, name);
+      handlers.push(id);
+      for (const form of [...answers.unfollowed].sort()) unfollowedBy.push({ handler: id, form });
       if (answers.notFound) notFound.push(id);
       if (answers.conflict) conflict.push(id);
     }
   }
-  return { notFound: notFound.sort(), conflict: conflict.sort() };
+  return { notFound: notFound.sort(), conflict: conflict.sort(), handlers: handlers.sort(), unfollowed: unfollowedBy };
 }

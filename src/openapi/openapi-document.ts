@@ -79,7 +79,7 @@ const COMMON_RESPONSES: Readonly<Record<string, ResponseObject>> = {
     'Personens roll eller administratörsprofil får inte anropet (`x-roles`, `x-admin-write`), eller kontot har ingen aktiv roll på den skola som anropet pekar ut. `code` säger vilket.',
   ),
   NotFound: problem(
-    'Det anropet pekar ut finns inte, eller finns inte på den här skolan: en lektion, ett läsår, en version, en klass eller något annat som anropet namnger i sökvägen eller i kroppen. En rad som tillhör en annan skola är alltid 404 och aldrig 403. `code` säger vad som saknas (`LESSON_NOT_FOUND`, `ACADEMIC_YEAR_NOT_FOUND`, …) och `params` det som meningen behöver.',
+    'Det anropet pekar ut finns inte, eller finns inte på den här skolan: en lektion, ett läsår, en version, en klass eller något annat som anropet namnger i sökvägen eller i kroppen. En rad som tillhör en annan skola är alltid 404 och aldrig 403. `code`, när kastet har en, säger vad som saknas (`LESSON_NOT_FOUND`, `SUPERVISION_YEAR_NOT_FOUND`, …) och `params` det som meningen behöver.',
   ),
   Conflict: problem(
     'Anropet strider mot hur det står just nu: en dubbelbokning, en ändring som någon annan hunnit göra, ett lås, en körning som pågår, eller en ändring som databasen avbröt för att en annan skrev samtidigt. Inget sparades. `code` säger vilket (`MASTER_LESSON_REFUSED`, `SCHEDULE_BUSY`, `WRITE_CONFLICT`, …), och `params` det som meningen behöver.',

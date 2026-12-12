@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OpenAPIObject, PathItemObject } from '@nestjs/swagger';
 import { OpenApiService } from '../src/openapi/openapi.service';
 import { operationIdOf } from '../src/openapi/route-table';
-import { analyseProblemAnswers } from './utils/problem-answers-analysis';
+import { analyseProblemAnswers, type ProblemAnswers } from './utils/problem-answers-analysis';
 import { createTestApp, type TestHarness } from './utils/test-app';
 
 /**
@@ -16,6 +16,25 @@ import { createTestApp, type TestHarness } from './utils/test-app';
  * `npm run openapi:generate` runs this file with OPENAPI_WRITE=1, which writes the list instead of comparing with it, and then writes the document.
  */
 const FILE = join(__dirname, '..', 'src', 'openapi', 'problem-answers.ts');
+
+/**
+ * Routes the reading lists and the document must not: they answer 200 with a report of one answer per row, and a row that is not found or that clashes is said in the
+ * report and never as the answer. Each is held to its reason: an entry the reading no longer finds, or a route that is gone, fails below, so an entry cannot outlive it.
+ */
+const REPORTED_PER_ROW: Readonly<Record<string, string>> = {
+  ExamsController_apply: 'the proposal is written lesson by lesson and each refusal is a line of the report (exam-planner.service.ts)',
+  ImportController_importStudents: 'a row that cannot be written is a line of the report (import.service.ts)',
+  ImportController_importTeachers: 'a row that cannot be written is a line of the report (import.service.ts)',
+  UsersController_inviteMany: 'each invitation is tried on its own and a refusal is a line of the report (users.service.ts)',
+};
+
+/**
+ * Routes whose 404 the reading cannot see: an `update` or a `delete` of a row that is not there is a P2025, which the filter answers 404 (http-exception.filter.ts), and no
+ * NotFoundException stands on the way. Listed one at a time with the line that gives it; an entry the reading finds by itself is redundant and fails below.
+ */
+const FOUND_BY_THE_FILTER: Readonly<Record<string, string>> = {
+  IntegrationKeysController_revoke: '`tx.integrationApiKey.update({ where: { id } })` with no check before it (integration.controller.ts): a key that is not there is a P2025',
+};
 
 const VERBS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch'] as const;
 
@@ -45,11 +64,21 @@ const render = (notFound: readonly string[], conflict: readonly string[]): strin
     listing('CONFLICT_ANSWERS', conflict),
   ].join('\n');
 
+/** What the document lists: the reading, less the routes that answer with a report, and the routes the filter gives a 404 the reading cannot see. */
+const listed = (answers: ProblemAnswers, documented: ReadonlySet<string>) => ({
+  notFound: [...new Set([...answers.notFound.filter((id) => !(id in REPORTED_PER_ROW)), ...Object.keys(FOUND_BY_THE_FILTER)])].filter((id) => documented.has(id)).sort(),
+  conflict: answers.conflict.filter((id) => !(id in REPORTED_PER_ROW) && documented.has(id)),
+});
+
 describe('src/openapi/problem-answers.ts (openapi)', () => {
   let harness: TestHarness;
+  let documented: Set<string>;
+  let answers: ProblemAnswers;
 
   beforeAll(async () => {
     harness = await createTestApp();
+    documented = operationIdsOf(harness.app.get(OpenApiService).document());
+    answers = analyseProblemAnswers(join(__dirname, '..', 'src'), operationIdOf);
   });
 
   afterAll(async () => {
@@ -57,24 +86,53 @@ describe('src/openapi/problem-answers.ts (openapi)', () => {
   });
 
   it('is the list the source gives', () => {
-    const documented = operationIdsOf(harness.app.get(OpenApiService).document());
-    const answers = analyseProblemAnswers(join(__dirname, '..', 'src'), operationIdOf);
-    const generated = render(
-      answers.notFound.filter((id) => documented.has(id)),
-      answers.conflict.filter((id) => documented.has(id)),
-    );
+    const now = listed(answers, documented);
+    const generated = render(now.notFound, now.conflict);
     if (process.env['OPENAPI_WRITE'] === '1') {
       writeFileSync(FILE, generated);
       return;
     }
     const committed = existsSync(FILE) ? readFileSync(FILE, 'utf8') : '';
     if (committed !== generated) {
-      const a = committed.split('\n');
-      const b = generated.split('\n');
-      const line = a.findIndex((text, index) => text !== b[index]);
+      const listedIn = (text: string, name: string): Set<string> => {
+        const body = new RegExp(`export const ${name}[^\\[]*\\[([^\\]]*)\\]`).exec(text)?.[1] ?? '';
+        return new Set([...body.matchAll(/'([^']+)'/g)].map((match) => match[1]!));
+      };
+      const changes: string[] = [];
+      for (const [name, after] of [['NOT_FOUND_ANSWERS (404)', now.notFound], ['CONFLICT_ANSWERS (409)', now.conflict]] as const) {
+        const before = listedIn(committed, name.split(' ')[0]!);
+        const added = after.filter((id) => !before.has(id));
+        const removed = [...before].filter((id) => !after.includes(id));
+        if (added.length > 0) changes.push(`${name} gains ${added.length}: ${added.slice(0, 12).join(', ')}${added.length > 12 ? ', …' : ''}`);
+        if (removed.length > 0) changes.push(`${name} loses ${removed.length}: ${removed.slice(0, 12).join(', ')}${removed.length > 12 ? ', …' : ''}`);
+      }
       throw new Error(
-        `src/openapi/problem-answers.ts is not what the source says. Run \`npm run openapi:generate\` and commit the result.\nline ${line + 1}:\n  committed: ${a[line] ?? '(end of file)'}\n  generated: ${b[line] ?? '(end of file)'}`,
+        `src/openapi/problem-answers.ts is not what the source says. Run \`npm run openapi:generate\` and commit the result.\n${changes.length > 0 ? changes.join('\n') : 'Only the header or the order differs.'}`,
       );
     }
+  });
+
+  it('keeps its exceptions exact: a route that answers with a report is one the reading lists, and a route the filter answers is one it does not find itself', () => {
+    const wrong: string[] = [];
+    for (const id of Object.keys(REPORTED_PER_ROW)) {
+      if (!documented.has(id)) wrong.push(`${id}: in REPORTED_PER_ROW but not a route of the document`);
+      else if (!answers.notFound.includes(id) && !answers.conflict.includes(id)) wrong.push(`${id}: in REPORTED_PER_ROW but the reading does not list it any more, so the exception has no reason left`);
+    }
+    for (const id of Object.keys(FOUND_BY_THE_FILTER)) {
+      if (!documented.has(id)) wrong.push(`${id}: in FOUND_BY_THE_FILTER but not a route of the document`);
+      else if (answers.notFound.includes(id)) wrong.push(`${id}: in FOUND_BY_THE_FILTER but the reading finds its 404 itself, so the entry is redundant`);
+    }
+    if (wrong.length > 0) throw new Error(`Exceptions that do not hold:\n${wrong.map((line) => `  ${line}`).join('\n')}`);
+  });
+
+  it('has seen the handler of every route of the document, and meets on the way from them no call it does not follow', () => {
+    // A route whose handler the reading could not see (a decorator that is composed from the HTTP ones, a route table that grew a kind) would be missing from both lists without a word.
+    const seen = new Set(answers.handlers);
+    const unseen = [...documented].filter((id) => !seen.has(id)).sort();
+    if (unseen.length > 0) throw new Error(`Routes of the document whose handler the reading did not see:\n${unseen.map((id) => `  ${id}`).join('\n')}`);
+    // A namespace or default import, a static method or a method of a base class is a call the reading does not follow, so a refusal thrown only there is not found. None is met today
+    // on the way from a route of the document; one that comes must be followed (taught to the reading) or named here with its reason, in a diff.
+    const gaps = answers.unfollowed.filter(({ handler }) => documented.has(handler)).map(({ handler, form }) => `  ${handler}: ${form}`);
+    if (gaps.length > 0) throw new Error(`Calls on the way from a route of the document that the reading does not follow:\n${gaps.join('\n')}`);
   });
 });
