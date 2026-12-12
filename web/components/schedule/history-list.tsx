@@ -43,6 +43,8 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
   const [walking, setWalking] = useState(false);
   const clock = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { timeStyle: "short" });
 
+  // Read in render, with no subscription of its own: the page's `useScheduleHistory()` bumps its state on every change and returns a new object, so the page renders and this list with it. A list
+  // drawn by something that holds the history without that state would not follow it (g521 L-6).
   const { done, undone, lost = 0 } = history.steps();
   // Oldest first, as the steps were taken: the ones done, then the ones undone in the order a redo takes them.
   const lines: Line[] = [

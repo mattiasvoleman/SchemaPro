@@ -97,7 +97,8 @@ describe("the rows of the overview", () => {
   });
 
   it("spans whole hours, from the earliest start to the latest end, and at least four hours", () => {
-    expect(overview([lesson("a", { startTime: "08:20:00", endTime: "09:10:00" }), lesson("b", { startTime: "13:00:00", endTime: "14:40:00", dayOfWeek: 2 })])).toMatchObject({ start: 480, end: 900 });
+    // 08:40 rounds down to 08:00 and 14:10 up to 15:00, not to the nearest half hour: a measure of 30 minutes would give 08:30 and 14:30 (g648 F17).
+    expect(overview([lesson("a", { startTime: "08:40:00", endTime: "09:10:00" }), lesson("b", { startTime: "13:00:00", endTime: "14:10:00", dayOfWeek: 2 })])).toMatchObject({ start: 480, end: 900 });
     expect(overview([lesson("a", { startTime: "09:00:00", endTime: "10:00:00" })])).toMatchObject({ start: 540, end: 780 });
   });
 });

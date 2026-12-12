@@ -1175,12 +1175,19 @@ function TimetableGridInner({
       if (event.key === "Escape") endDrag(false);
     };
 
+    // The system took the pointer (a gesture, a palm, a call): no pointerup follows, and a drag that waits for one stays on screen with no Escape on a phone (mr-7).
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId === dragRef.current?.pointerId) endDrag(false);
+    };
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
     };
   }, [
@@ -1248,12 +1255,18 @@ function TimetableGridInner({
       if (event.key === "Escape") clear();
     };
 
+    const onCancel = (event: PointerEvent) => {
+      if (event.pointerId === bandDragRef.current?.pointerId) clear();
+    };
+
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey);
     };
   }, [bandDraggingId, locate, dayStartMinutes, dayEndMinutes, onBandMove]);
