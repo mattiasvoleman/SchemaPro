@@ -13,7 +13,7 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
@@ -158,6 +158,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
   const [mayMove, setMayMove] = useState(false);
+  // The bricks of what was left that the reader has chosen to make room for (E13 d): by key, and let go whenever a proposal is shown or taken away.
+  const [pickedLeft, setPickedLeft] = useState<ReadonlySet<string>>(new Set());
   // Lås upp omgången (E13): the lessons a Ta in lays are handed to the engine as they are laid, unlocked and the machine's, instead of locked and the school's. Off: as before.
   const [handOver, setHandOver] = useState(false);
   /** The round whose hand-over is on its way. */
@@ -311,6 +313,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const show = (next: FillProposal | null) => {
     setProposal(next);
+    setPickedLeft(new Set());
     fillPreview.set(
       next
         ? {
@@ -325,8 +328,11 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     );
   };
 
-  const propose = async (next = round, among = rounds) => {
-    const body = request(next);
+  const propose = async (next = round, among = rounds, only?: FillRequest) => {
+    // `only` is a question about some of the selection's bricks (Gör plats för de valda): it is the selection's own as far as the run is concerned, so what it is the answer to is the
+    // selection and not its list, and a Ta in of it goes on as the round's (the bricks it does not name stay on the tray, as what a proposal leaves does).
+    const selection = request(next);
+    const body = only ?? selection;
     if (body === null || phase !== "idle") return;
     // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
     if (mayMove) setCap(String(capNumber));
@@ -344,8 +350,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       if (answer === null) setError({ text: t("errors.proposeFailed"), stale: false });
       else {
         show(answer);
-        setProposedFor(selectionOf(body));
-        setVersionName(versionNameOf(body, next, among));
+        setProposedFor(selectionOf(only !== undefined && selection !== null ? selection : body));
+        setVersionName(versionNameOf(selection ?? body, next, among));
         setAskedToMove(body.mayMove?.max ?? null);
       }
     } catch (failure) {
@@ -442,6 +448,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   };
 
   /** What is left over after the plan, in rounds of its own, and the first of them asked at once. */
+  /**
+   * "Gör plats för de valda" (E13 d): what was left, chosen brick by brick, asked again with "får flytta" on, together with what the proposal laid. The question is those bricks and
+   * nothing else, so the bricks that were left and not chosen are not in it, and what was laid is laid again as the planner lays it: a proposal is a whole answer, and a Ta in of it
+   * is the one that writes. Only the bricks "får flytta" can make room for are offered (NO_FREE_START, NO_ROOM, JUDGE).
+   */
+  const makeRoomForPicked = () => {
+    if (!proposal || phase !== "idle" || pickedLeft.size === 0) return;
+    const refs = [...proposal.placed.map((entry) => entry.key), ...pickedLeft].flatMap((key) => brickRefOfKey(key) ?? []);
+    if (refs.length > FILL_MAX_BRICKS) return;
+    setMayMove(true);
+    setCap(String(capNumber));
+    void propose(round, rounds, { academicYearId: yearId, scope: "BRICKS", bricks: refs, mayMove: { max: capNumber } });
+  };
+
   const proposeLeftOver = () => {
     if (running === null) return;
     const more = planRounds(scopeBricks, groupById, FILL_MAX_BRICKS);
@@ -968,6 +988,52 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                     ))}
                   </ul>
                   {movedNoWay ? <p className="mt-1 text-muted-foreground">{t(proposal.moved.length >= (askedToMove ?? 0) ? "moveCapReached" : "moveNoWay", { max: askedToMove ?? 0 })}</p> : null}
+                  {/* The bricks themselves, by the reason they were left for (E13 d): the ones "får flytta" can make room for have a box. */}
+                  {REASONS.flatMap((reason) => {
+                    const of = proposal.left.filter((entry) => entry.reason === reason);
+                    if (of.length === 0 || (reason === "TIME" && proposal.placed.length > 0)) return [];
+                    const movable = FILL_MOVABLE_REASONS.includes(reason as never);
+                    return [
+                      <details key={reason} className="mt-1">
+                        <summary className="cursor-pointer font-medium">{t("showLeft", { reason: t(`leftReasonName.${reason}`), count: of.length })}</summary>
+                        <ul className="mt-1 max-h-48 list-none overflow-y-auto pl-1 text-muted-foreground">
+                          {of.map((entry) => (
+                            <li key={entry.key}>
+                              {movable ? (
+                                <label className="flex min-h-9 items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={pickedLeft.has(entry.key)}
+                                    disabled={phase !== "idle"}
+                                    onChange={(event) =>
+                                      setPickedLeft((current) => {
+                                        const next = new Set(current);
+                                        if (event.target.checked) next.add(entry.key);
+                                        else next.delete(entry.key);
+                                        return next;
+                                      })
+                                    }
+                                  />
+                                  {t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })}
+                                </label>
+                              ) : (
+                                t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>,
+                    ];
+                  })}
+                  {pickedLeft.size > 0 ? (
+                    <div className="mt-1">
+                      <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={makeRoomForPicked} disabled={phase !== "idle" || proposal.placed.length + pickedLeft.size > FILL_MAX_BRICKS} aria-describedby="fill-make-room-hint" data-writes="SCHEMALAGGNING DRIFT">
+                        {phase === "asking" ? <Loader2 className="animate-spin" /> : null}
+                        {t("makeRoomPicked", { count: pickedLeft.size })}
+                      </Button>
+                      <p id="fill-make-room-hint" className="text-xs text-muted-foreground">{t("makeRoomPickedHint")}</p>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
               {proposal.placed.length > 0 ? (

@@ -117,6 +117,22 @@ export function releaseFill(academicYearId: string, lessonIds: readonly string[]
   return api.post<FillReleased>("/api/v1/board-fill/release", { academicYearId, lessonIds: [...lessonIds], ...(name ? { versionName: name } : {}) });
 }
 
+/** The reasons a brick that was left is one that "får flytta" may make room for (src/board-fill/fill-move.ts, MOVABLE_REASONS): held to the gateway's list by board-fill.contract.test.ts. */
+export const FILL_MOVABLE_REASONS: readonly FillLeftReason[] = ["NO_FREE_START", "NO_ROOM", "JUDGE"];
+
+/**
+ * A brick named as the tray names it, from the key an answer gives it (`postId|teacherId or -|minutes|nth`, src/board-fill/brick-key.ts): what a question about chosen bricks
+ * (scope BRICKS) takes. Null for a key that is not one.
+ */
+export function brickRefOfKey(key: string): { postId: string; teacherId: string | null; minutes: number; nth: number } | null {
+  const [postId, teacher, minutes, nth, ...rest] = key.split("|");
+  if (!postId || !teacher || rest.length > 0) return null;
+  const length = Number(minutes);
+  const index = Number(nth);
+  if (!Number.isInteger(length) || length <= 0 || !Number.isInteger(index) || index <= 0) return null;
+  return { postId, teacherId: teacher === "-" ? null : teacher, minutes: length, nth: index };
+}
+
 export interface FillRequest {
   academicYearId: string;
   scope: FillScope;

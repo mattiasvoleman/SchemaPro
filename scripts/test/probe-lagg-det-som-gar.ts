@@ -55,7 +55,8 @@
  *   (fp-ac) Lås upp omgången (E13): the lessons a Ta in laid, handed to the engine: unlocked and the machine's, after a version ("Före överlämning till motorn"), a line in
  *          the change log for each, nothing moved, and from then on the lessons Generera replaces (generatedMastersWhere) and no longer the lessons it keeps; handed over
  *          twice they are counted as already; a lesson with an exemption, one on the tray and one with another class are left, by name; a lesson gone is 409 BOARD_FILL_STALE
- *          and nothing is written; no hand-over while a Generera of the year goes (409 BOARD_RELEASE_GENERATE_RUNNING).
+ *          and nothing is written; no hand-over while a Generera of the year goes (409 BOARD_RELEASE_GENERATE_RUNNING); and what "får flytta" reads as a wall changes with it
+ *          (E13 c): the lessons of the Ta in are locked units to the swap search before the hand-over and loose ones after it.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -70,6 +71,8 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService, applyTimeoutMs, type FillProposal } from '../../src/board-fill/board-fill.service';
 import { FillReleaseService } from '../../src/board-fill/fill-release.service';
+import { readSwapData } from '../../src/swaps/swap-snapshot';
+import { SwapContext } from '../../src/swaps/swap-context';
 import { FILL_MAX_BRICKS, FILL_MAX_WRITES } from '../../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
@@ -1304,6 +1307,13 @@ async function main(): Promise<void> {
       const flagsOf = async (some: string[]) => q<{ id: string; isLocked: boolean; isGenerated: boolean; day: number; start: string; roomId: string | null }>(`SELECT id, "isLocked", "isGenerated", "dayOfWeek" AS day, "startTime"::text AS start, "roomId" FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id`, [some]);
       const before = await flagsOf(ids);
       assert.ok(before.every((lesson) => lesson.isLocked && !lesson.isGenerated), 'what the fill laid is the school\'s: locked, by hand');
+      // "Får flytta" moves what the swap search does not hold as a wall: a locked lesson is one, whatever its owner.
+      const wallsOf = async () =>
+        api.withRls(admin_, async (tx) => {
+          const context = new SwapContext(await readSwapData(tx, admin_, year_), {});
+          return ids.map((id) => context.unitOf.get(id)?.locked);
+        });
+      assert.ok((await wallsOf()).every((locked) => locked === true), 'what the fill laid is a wall to the move round');
       const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n);
       const logsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "academicYearId" = $1`, [year_]))[0]!.n);
 
@@ -1312,6 +1322,7 @@ async function main(): Promise<void> {
       const after = await flagsOf(ids);
       assert.ok(after.every((lesson) => !lesson.isLocked && lesson.isGenerated), 'unlocked, and the machine\'s');
       assert.deepEqual(after.map(({ id, day, start, roomId }) => ({ id, day, start, roomId })), before.map(({ id, day, start, roomId }) => ({ id, day, start, roomId })), 'nothing moved');
+      assert.ok((await wallsOf()).every((locked) => locked === false), 'and no wall to the move round: "får flytta" may move them');
       // From now on they are what the next Generera replaces, and no longer what it keeps.
       const replaced = await owner.query<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isParked" = false AND "fromPlacement" = false AND "isGenerated" = true AND "isLocked" = false`, [year_]);
       assert.ok(ids.every((id) => replaced.rows.some((row) => row.id === id)), 'the lessons Generera replaces now include the omgång');
