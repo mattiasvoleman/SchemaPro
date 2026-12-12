@@ -174,7 +174,7 @@ describe("a problem with a code the web has a sentence for", () => {
 
   it("fills the sentence from the params the gateway sent", () => {
     const tooLong = apiError(400, "topic: högst 200 tecken.", "LESSON_LOG_TOO_LONG", { field: "topic", max: 200 });
-    expect(apiErrorText(tooLong, swedish)).toBe("Ämnet är för lång: högst 200 tecken.");
+    expect(apiErrorText(tooLong, swedish)).toBe("Ämnet är för långt: högst 200 tecken.");
     expect(apiErrorText(tooLong, english)).toBe("The topic is too long: at most 200 characters.");
     const clash = apiError(400, "x", "TEMPLATE_FIELDS_CONFLICT", { a: "firstName", b: "fullName" });
     expect(apiErrorText(clash, swedish)).toBe("Fälten firstName och fullName läser samma celler och kan inte placeras tillsammans.");
@@ -327,7 +327,7 @@ describe("LANGUAGE_BLOCK_HAS_OTHER_LESSONS, which two things can cause (g452 L-5
  */
 describe("LESSON_LOG_TOO_LONG, said field by field", () => {
   it.each([
-    ["topic", "Ämnet är för lång: högst 200 tecken.", "The topic is too long: at most 200 characters."],
+    ["topic", "Ämnet är för långt: högst 200 tecken.", "The topic is too long: at most 200 characters."],
     ["homework", "Läxan är för lång: högst 200 tecken.", "The homework is too long: at most 200 characters."],
     ["body", "Notisen är för lång: högst 200 tecken.", "The note is too long: at most 200 characters."],
     ["something-new", "Texten är för lång: högst 200 tecken.", "The text is too long: at most 200 characters."],

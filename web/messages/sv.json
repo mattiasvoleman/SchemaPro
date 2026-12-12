@@ -88,7 +88,7 @@
       "LESSON_LENGTHS_TOO_MANY_KINDS": "En timplanspost kan ha högst tre olika lektionslängder.",
       "LESSON_LOG_NOT_YOURS": "Bara lektionens lärare och dess vikarie skriver lektionens logg.",
       "LESSON_LOG_RANGE": "Perioden är inte giltig. Ange två riktiga dagar, där den andra inte ligger före den första, och inte fler dagar än som tillåts åt gången.",
-      "LESSON_LOG_TOO_LONG": "{field, select, topic {Ämnet är} homework {Läxan är} body {Notisen är} other {Texten är}} för lång: högst {max} tecken.",
+      "LESSON_LOG_TOO_LONG": "{field, select, topic {Ämnet är för långt} homework {Läxan är för lång} body {Notisen är för lång} other {Texten är för lång}}: högst {max} tecken.",
       "LESSON_LOG_TOPIC_ONE_LINE": "Ämnet ska vara en enda rad.",
       "MASS_EDIT_TIMED_OUT": "Ändringen hann inte på {seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.",
       "MASS_EDIT_ANSWER_CHANGED": "Sedan du prövade har schemat ändrats: {going} går nu och {clashing} krockar. Svaret gäller inte längre för: {names}. Ingenting ändrades. Pröva igen.",
