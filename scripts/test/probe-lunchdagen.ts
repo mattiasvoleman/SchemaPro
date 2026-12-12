@@ -275,11 +275,15 @@ async function main(): Promise<void> {
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
         const real = prototype.query;
         for (const prior of ['0', '1s', '30s']) {
-          let sent = 0;
+          // Counted per connection: `Client.prototype.query` is the whole process's, and a statement of ANOTHER connection that happens to be sent while the lock is taken (a COMMIT
+          // that an earlier check left on a timer, a pool's own) is not the lock's. The lock's connection is the one that sent the weekday lock; what that one sends in the call is counted.
+          const seen: Array<{ client: Client; text: string }> = [];
           const [used, after] = await prisma.withRls(admin, async (tx: any) => {
             await tx.$executeRawUnsafe(`SELECT set_config('lock_timeout', '${prior}', true)`);
             prototype.query = function (this: Client, ...args: unknown[]) {
-              sent += 1;
+              const first = args[0] as unknown;
+              const text = typeof first === 'string' ? first : typeof first === 'object' && first !== null && 'text' in first ? String((first as { text: unknown }).text) : '';
+              seen.push({ client: this, text });
               return real.apply(this, args);
             };
             try {
@@ -287,8 +291,10 @@ async function main(): Promise<void> {
             } finally {
               prototype.query = real;
             }
+            const lockClient = seen.find((statement) => /grundschema-lunch-day/.test(statement.text))?.client;
+            assert.ok(lockClient, `with lock_timeout ${prior}: no statement took the weekday lock`);
             const row = (await tx.$queryRawUnsafe(`SELECT current_setting('lock_timeout') AS v`)) as Array<{ v: string }>;
-            return [sent, row[0]!.v];
+            return [seen.filter((statement) => statement.client === lockClient).length, row[0]!.v];
           });
           assert.equal(used, 1, `with lock_timeout ${prior}: ${used} statements for two weekdays`);
           assert.equal(after, prior, `lock_timeout is ${after} after the lock, the caller had ${prior}`);
