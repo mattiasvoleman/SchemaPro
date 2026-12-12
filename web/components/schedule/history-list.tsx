@@ -152,7 +152,9 @@ export function HistoryList({ history, subjectById, teacherById, roomById, group
         if (!present.current) break;
         const now = history.steps().done.length;
         if (now === target) {
-          reached = true;
+          // The number is the target; the step is too: a write answered during the walk puts a step of its own and empties what could be redone, and the count can then be reached with
+          // another step than the one asked for. The walk stops without saying it got there (g587 L-5).
+          reached = target === 0 || history.steps().done[target - 1] === lines[target - 1]?.entry;
           break;
         }
         const moved = await (now > target ? history.undo() : history.redo());

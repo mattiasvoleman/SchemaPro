@@ -119,7 +119,9 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   // "Klass 7A", "Lärare A. Ek", "Sal A12": the kind of the week before its name, unless the name says it already ("Sal 101" is not "Sal Sal 101").
   const named = (kind: keyof typeof kindWord, name: string) => {
     const word = t(kindWord[kind], { name: "" }).trim().toLocaleLowerCase();
-    return name.toLocaleLowerCase().startsWith(word) ? name : t(kindWord[kind], { name });
+    // The word and then a space or the end of the name: "Sal" is in "Sal 101" and not in "Salong 3" (g653 F14).
+    const lower = name.toLocaleLowerCase();
+    return lower === word || lower.startsWith(`${word} `) ? name : t(kindWord[kind], { name });
   };
   // Stäng takes its own button away, and focus with it (to <body>, where Tab starts from the top of the page): focus is handed on first, to the lesson's own card on the board (the first
   // one in the page, the board stands before this view) or else to the board's card that is in the tab order.

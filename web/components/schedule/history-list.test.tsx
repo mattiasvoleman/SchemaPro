@@ -2,6 +2,7 @@ import { act, render, renderHook, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import sv from "@/messages/sv.json";
 import { useScheduleHistory, type HistoryEntry, type HistoryLesson, type ScheduleHistory } from "@/lib/use-schedule-history";
 import { HistoryList } from "./history-list";
@@ -106,6 +107,26 @@ describe("the list of the session's steps", () => {
     await act(async () => {});
     expect(calls).toEqual(["undo c"]);
     expect(hook.result.current.steps().done.map((entry) => entry.label)).toEqual(["a", "b"]);
+  });
+
+  it("does not say it got to a step when another stands where it was asked to go: a write answered during the walk put one of its own there (g587 L-5)", async () => {
+    const info = vi.spyOn(toast, "info").mockImplementation(() => 0 as never);
+    const entries = ["a", "b", "c"].map((label) => step(label, { what: "bulk-delete", count: 1 }));
+    const { hook } = setup(entries);
+    await open();
+    const history = hook.result.current as ScheduleHistory;
+    const real = history.steps;
+    // After the walk's two undos the first step that stands is not the one the list showed: another is in its place.
+    history.steps = () => {
+      const now = real();
+      const undone = (entry: HistoryEntry) => vi.mocked(entry.undo).mock.calls.length > 0;
+      return undone(entries[2]!) && undone(entries[1]!) ? { ...now, done: now.done.map((entry) => ({ ...entry })) } : now;
+    };
+    await userEvent.click(screen.getAllByRole("button", { name: /Gå tillbaka hit: Tog bort 1 lektion/ })[1]!);
+    await waitFor(() => expect(entries[1]!.undo).toHaveBeenCalled());
+    await act(async () => {});
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
   });
 
   it("goes forward to a step that was undone: it and the ones before it are done again, in order", async () => {
