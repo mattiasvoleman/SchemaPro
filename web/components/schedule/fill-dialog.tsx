@@ -629,6 +629,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const askedOfEngine = shown ? Math.max(0, shown.asked - shown.left.length - shown.holding.length - shown.notAsked.length) : 0;
   /** The engine was put no question: every brick of the scope was one the tray could not lay or one the question could not name, and so "lade 0 lektioner" would say that it was asked and found nothing (g572 L-3). */
   const engineAskedNothing = shown !== null && shown.outcome === "LAID" && (shown.status === "NOT_ASKED" || (askedOfEngine === 0 && shown.placed.length + shown.refused.length === 0));
+  /** What the choices of scope are described by: the note of what Ta in takes, and the warning when the selection is more than that (g577 L-7). */
+  const limitIds = !inRounds && scopeLeft > FILL_MAX_BRICKS ? "fill-take-in-limit fill-too-many" : "fill-take-in-limit";
   const engineText = (sentence: Parameters<typeof engineMessage>[1]) => engineMessage(tEngine as unknown as MessageLookup, sentence);
   /** What the fill left that a question to the engine is about: a brick the tray cannot lay (a block's, a post with no teacher) is not. */
   const leftOverCount = proposal !== null && proposal.answeredBy === "FILL" ? proposal.left.filter((entry) => entry.reason !== "BLOCK" && entry.reason !== "NO_TEACHER").length : 0;
@@ -660,12 +662,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             <legend className="mb-1 font-medium">{t("scopeLegend")}</legend>
             {bricks.length > 0 ? (
               <label className="flex min-h-9 items-center gap-2">
-                <input type="radio" name="fill-scope" checked={scope === "BRICKS"} onChange={() => setScope("BRICKS")} />
+                <input type="radio" name="fill-scope" checked={scope === "BRICKS"} onChange={() => setScope("BRICKS")} aria-describedby={limitIds} />
                 {t("scopeBricks", { count: bricks.length })}
               </label>
             ) : null}
             <label className="flex min-h-9 items-center gap-2">
-              <input type="radio" name="fill-scope" checked={scope === "CLASS"} onChange={() => setScope("CLASS")} />
+              <input type="radio" name="fill-scope" checked={scope === "CLASS"} onChange={() => setScope("CLASS")} aria-describedby={limitIds} />
               {t("scopeClass")}
             </label>
             {scope === "CLASS" ? (
@@ -679,7 +681,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             ) : null}
             {grades.length > 0 ? (
               <label className="flex min-h-9 items-center gap-2">
-                <input type="radio" name="fill-scope" checked={scope === "GRADE"} onChange={() => setScope("GRADE")} />
+                <input type="radio" name="fill-scope" checked={scope === "GRADE"} onChange={() => setScope("GRADE")} aria-describedby={limitIds} />
                 {t("scopeGrade")}
               </label>
             ) : null}
@@ -693,12 +695,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               </NativeSelect>
             ) : null}
             <label className="flex min-h-9 items-center gap-2">
-              <input type="radio" name="fill-scope" checked={scope === "SCHOOL"} onChange={() => setScope("SCHOOL")} />
+              <input type="radio" name="fill-scope" checked={scope === "SCHOOL"} onChange={() => setScope("SCHOOL")} aria-describedby={limitIds} />
               {t("scopeSchool", { count: left })}
             </label>
-            <p className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
+            <p id="fill-take-in-limit" className="text-xs text-muted-foreground">{t("takeInLimit", { max: FILL_MAX_BRICKS })}</p>
             {!inRounds && scopeLeft > FILL_MAX_BRICKS ? (
-              <Notice tone="warning" role="status">
+              <Notice tone="warning" role="status" id="fill-too-many">
                 {t(scope === "BRICKS" ? "tooManyMarked" : "tooManyForTakeIn", { count: scopeLeft, max: FILL_MAX_BRICKS })}
               </Notice>
             ) : null}
