@@ -2258,8 +2258,8 @@
         "RULES_MEASURED": "Relax the rule the rows under Detected conflicts point out, and run again.",
         "PROBE_CHANGED_WEEK": "Read the rows under Detected conflicts: they say what the probe changed in the week. It is not a rule to relax but a change to the basis.",
         "TIGHT_WEEK": "Free time in those years: a teacher of their own for each parallel group and block, or widen the frame times. Another run on the same basis gives the same answer.",
-        "SHORT_CLOCK": "Run again: this run was given less time than the engine usually has. If it repeats, contact whoever runs the service.",
-        "SLOW_SETUP": "Run again. If it repeats, contact whoever runs the service.",
+        "SHORT_CLOCK": "This run was given less time than the engine usually has, and another run on the same week usually gets about as little. Contact whoever runs the service.",
+        "SLOW_SETUP": "The preparation usually takes about as long on the next run of the same week. Contact whoever runs the service.",
         "NOTHING_FOUND": "Run again. Check the week says whether the week is already too full before you run."
       },
       "technicalTitle": "Technical details",
