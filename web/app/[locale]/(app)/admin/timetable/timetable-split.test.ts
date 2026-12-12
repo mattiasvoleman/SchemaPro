@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import * as lazyPieces from "./timetable-lazy";
@@ -172,6 +174,49 @@ describe("the timetable page's split", () => {
   it("takes no Radix Select for itself: the pickers are the lesson dialogs' chunk's, and what the page draws until they arrive is native (B1)", () => {
     const taking = files.filter((file) => valueImports(file.source, file.name).includes("@/components/ui/select")).map((file) => file.name);
     expect(taking).toEqual([]);
+  });
+
+  it("reaches no Radix Select through any static import, not only through its own (review of #714: a picker module in the first load, or a module a hook takes, gave the margin back and passed)", () => {
+    // Every value import from every file here, followed through the web's own modules (`@/…` and paths). A dynamic import() is not one, which is the point of the lazy pieces.
+    const web = resolve(__dirname, "../../../../..");
+    const SELECT = join(web, "components/ui/select.tsx");
+    const resolveImport = (from: string, specifier: string): string | null => {
+      const base = specifier.startsWith("@/") ? join(web, specifier.slice(2)) : specifier.startsWith(".") ? resolve(dirname(from), specifier) : null;
+      return base === null ? null : [`${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")].find((path) => existsSync(path)) ?? null;
+    };
+    const asWritten = (file: string): string[] => {
+      const parsed = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const found: string[] = [];
+      for (const node of parsed.statements) {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+          const clause = node.importClause;
+          const named = clause?.namedBindings;
+          const onlyTypes = clause !== undefined && (clause.isTypeOnly || (clause.name === undefined && named !== undefined && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((e) => e.isTypeOnly)));
+          if (!onlyTypes) found.push(node.moduleSpecifier.text);
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+          const named = node.exportClause;
+          const onlyTypes = node.isTypeOnly || (named !== undefined && ts.isNamedExports(named) && named.elements.length > 0 && named.elements.every((e) => e.isTypeOnly));
+          if (!onlyTypes) found.push(node.moduleSpecifier.text);
+        }
+      }
+      return found;
+    };
+    const chains: string[] = [];
+    const seen = new Set<string>();
+    const queue: Array<[string, string[]]> = files.map((file) => [join(__dirname, file.name), [file.name]]);
+    for (const [entry] of queue) seen.add(entry);
+    while (queue.length > 0) {
+      const [file, via] = queue.shift()!;
+      for (const specifier of asWritten(file)) {
+        const path = resolveImport(file, specifier);
+        if (specifier === "@radix-ui/react-select" || path === SELECT) chains.push([...via, specifier].join(" > "));
+        else if (path && !seen.has(path)) {
+          seen.add(path);
+          queue.push([path, [...via, relative(web, path)]]);
+        }
+      }
+    }
+    expect(chains).toEqual([]);
   });
 
   it("has hooks that never import the page, which would make a cycle", () => {

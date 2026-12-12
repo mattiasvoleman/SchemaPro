@@ -16,22 +16,34 @@ import type { ViewKind } from "@/app/[locale]/(app)/admin/timetable/timetable-he
  * the pickers' look away and not the page's views. The choices are named here, once, for both.
  */
 
-export const VIEW_CHOICES = [
-  ["board", "viewCombined"],
-  ["resources", "viewResources"],
-  ["overview", "viewOverview"],
-  ["list", "viewList"],
-] as const;
-export const PER_CHOICES = [
-  ["group", "viewByGroup"],
-  ["teacher", "viewByTeacher"],
-  ["room", "viewByRoom"],
-] as const;
-export const COLOUR_CHOICES = [
-  ["subject", "colourSubject"],
-  ["teacher", "colourTeacher"],
-  ["room", "colourRoom"],
-] as const;
+/**
+ * The pickers' names and choices, asked for here and nowhere else, one literal t("…") each: the manual's inventory of the board's controls
+ * (docs/manual/bradets-kontroller.json, owner "viewControls", read by src/manual-board.spec.ts) finds a key only through a literal call of a translator of its namespace.
+ */
+export function usePickerTexts() {
+  const t = useTranslations("timetable");
+  return {
+    viewLabel: t("viewLabel"),
+    views: [
+      ["board", t("viewCombined")],
+      ["resources", t("viewResources")],
+      ["overview", t("viewOverview")],
+      ["list", t("viewList")],
+    ] as const,
+    perLabel: t("viewPerLabel"),
+    pers: [
+      ["group", t("viewByGroup")],
+      ["teacher", t("viewByTeacher")],
+      ["room", t("viewByRoom")],
+    ] as const,
+    colourLabel: t("colourLabel"),
+    colours: [
+      ["subject", t("colourSubject")],
+      ["teacher", t("colourTeacher")],
+      ["room", t("colourRoom")],
+    ] as const,
+  };
+}
 
 export interface ViewControlsProps {
   view: ViewKind;
@@ -57,29 +69,29 @@ export function ViewControlsSkeleton({ showPer }: { showPer: boolean }) {
 
 /** The pickers as native selects: what stands there if the Radix ones never arrive. */
 export function ViewControlsNative({ view, onView, showPer, per, onPer, colour, onColour }: ViewControlsProps) {
-  const t = useTranslations("timetable");
+  const text = usePickerTexts();
   return (
     <>
-      <NativeSelect className="w-40" aria-label={t("viewLabel")} value={view} onChange={(event) => onView(event.target.value as ViewKind)}>
-        {VIEW_CHOICES.map(([value, key]) => (
+      <NativeSelect className="w-40" aria-label={text.viewLabel} value={view} onChange={(event) => onView(event.target.value as ViewKind)}>
+        {text.views.map(([value, label]) => (
           <option key={value} value={value}>
-            {t(key)}
+            {label}
           </option>
         ))}
       </NativeSelect>
       {showPer ? (
-        <NativeSelect className="w-32" aria-label={t("viewPerLabel")} value={per} onChange={(event) => onPer(event.target.value as OverviewPer)}>
-          {PER_CHOICES.map(([value, key]) => (
+        <NativeSelect className="w-32" aria-label={text.perLabel} value={per} onChange={(event) => onPer(event.target.value as OverviewPer)}>
+          {text.pers.map(([value, label]) => (
             <option key={value} value={value}>
-              {t(key)}
+              {label}
             </option>
           ))}
         </NativeSelect>
       ) : null}
-      <NativeSelect className="w-36" aria-label={t("colourLabel")} value={colour} onChange={(event) => onColour(event.target.value as AddressColour)}>
-        {COLOUR_CHOICES.map(([value, key]) => (
+      <NativeSelect className="w-36" aria-label={text.colourLabel} value={colour} onChange={(event) => onColour(event.target.value as AddressColour)}>
+        {text.colours.map(([value, label]) => (
           <option key={value} value={value}>
-            {t(key)}
+            {label}
           </option>
         ))}
       </NativeSelect>

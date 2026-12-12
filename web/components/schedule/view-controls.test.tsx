@@ -64,6 +64,21 @@ describe("what stands in their place", () => {
     expect(without.container.querySelectorAll("[aria-hidden='true']")).toHaveLength(2);
   });
 
+  it("stands in the width of each picker in all three versions: the skeleton, the native select and the Radix trigger (review of #714: a width changed in one of three copies moved the toolbar when the pickers came)", () => {
+    const widthOf = (element: Element) => /\bw-\d+\b/.exec(element.getAttribute("class") ?? "")?.[0];
+    const radix = wrap(<ViewControls {...props()} />);
+    const radixWidths = screen.getAllByRole("combobox").map(widthOf);
+    radix.unmount();
+    const native = wrap(<ViewControlsNative {...props()} />);
+    const nativeWidths = screen.getAllByRole("combobox").map(widthOf);
+    native.unmount();
+    const { container } = wrap(<ViewControlsSkeleton showPer />);
+    const skeletonWidths = [...container.querySelectorAll("[aria-hidden='true']")].map(widthOf);
+    expect(radixWidths).toEqual(["w-40", "w-32", "w-36"]);
+    expect(nativeWidths).toEqual(radixWidths);
+    expect(skeletonWidths).toEqual(radixWidths);
+  });
+
   it("is the same three pickers as native selects, with the same names and the same choices, if the code never arrives", async () => {
     const p = props();
     const radix = wrap(<ViewControls {...p} />);
