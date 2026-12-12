@@ -263,6 +263,10 @@ describe("the choice of where a run starts", () => {
       expect(select).toHaveValue("v-new");
       expect(within(select).getAllByRole("option")).toHaveLength(2);
       expect(state.versionsFor).toContain("y-1");
+      // The chooser is not part of the radio's label: its name is the choice's own words, and no label stands inside another (g477 L-5).
+      const radio = await choice("generate.startVersion");
+      expect(radio.closest("label")!.textContent).not.toContain("generate.startVersionPick");
+      expect(select.closest("label")!.contains(radio)).toBe(false);
 
       await user.click(runButton());
       await waitFor(() =>

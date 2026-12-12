@@ -141,30 +141,29 @@ export function StartFromCard({ year, value, onChange, disabled }: StartFromCard
         {options.map((option) => {
           const off = option.unavailable !== undefined;
           return (
-            <label
+            <div
               key={option.key}
-              className={cn(
-                "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2 text-sm",
-                source === option.key && "border-primary bg-primary/5",
-                (off || disabled) && "cursor-not-allowed opacity-70",
-              )}
+              className={cn("rounded-md border px-3 py-2 text-sm", source === option.key && "border-primary bg-primary/5", (off || disabled) && "opacity-70")}
             >
-              <input
-                type="radio"
-                name={name}
-                value={option.key}
-                checked={source === option.key}
-                disabled={off || disabled}
-                onChange={() => choose(option.key)}
-                className="mt-1 accent-primary"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{option.label}</span>
-                <span className="block text-muted-foreground">{option.body}</span>
-                {off ? <span className="mt-1 block text-foreground">{option.unavailable}</span> : null}
-                {option.extra}
-              </span>
-            </label>
+              <label className={cn("flex cursor-pointer items-start gap-3", (off || disabled) && "cursor-not-allowed")}>
+                <input
+                  type="radio"
+                  name={name}
+                  value={option.key}
+                  checked={source === option.key}
+                  disabled={off || disabled}
+                  onChange={() => choose(option.key)}
+                  className="mt-1 accent-primary"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{option.label}</span>
+                  <span className="block text-muted-foreground">{option.body}</span>
+                  {off ? <span className="mt-1 block text-foreground">{option.unavailable}</span> : null}
+                </span>
+              </label>
+              {/* Outside the radio's label: a version chooser inside it would be part of the radio's name, and a label inside a label (g477 L-5). */}
+              {option.extra ? <div className="ml-7">{option.extra}</div> : null}
+            </div>
           );
         })}
       </fieldset>
