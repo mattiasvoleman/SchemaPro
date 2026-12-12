@@ -27,6 +27,7 @@ import { orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass
 import { requireVersionName } from './schedule-version-name';
 import { ScheduleVersionsService } from './schedule-versions.service';
 import { LessonSplitService, SPLIT_BLOCK, SPLIT_PARKED } from './lesson-split.service';
+import { MASS_EDIT_TOO_MANY, REQUEST_NOT_VALID } from '../common/problems';
 
 /*
  * E5b, FLERA PÅ EN GÅNG: A CHANGE OF MANY LESSONS IN ONE TRANSACTION.
@@ -458,24 +459,24 @@ export class MassEditService {
     // More lessons than any request takes, in Swedish (the validator only holds the size of what it looks at), and the two lists that say what the question said: they hold lessons of the request (g563 L-3).
     if (dto.items.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException(tooManyLessonsSentence(dto.items.length));
     for (const [name, list] of [['expectedClashing', dto.expectedClashing], ['expectedParked', dto.expectedParked]] as const) {
-      if (list !== undefined && list.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException(`${name}: högst ${MASS_EDIT_MAX_LOCK_ITEMS} lektioner, som frågan sa (${list.length} är för många).`);
+      if (list !== undefined && list.length > MASS_EDIT_MAX_LOCK_ITEMS) throw new BadRequestException({ message: `${name}: högst ${MASS_EDIT_MAX_LOCK_ITEMS} lektioner, som frågan sa (${list.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_MAX_LOCK_ITEMS } });
     }
     const ids = dto.items.map((item) => item.lessonId);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('items: a lesson is named twice.');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'items: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     // A change from a week, and its undo, are changes of teacher alone: what else a lesson is changed in has no part of the year to apply to.
     const cuts = dto.from !== undefined || dto.items.some((item) => item.mergeInto !== undefined);
     if (cuts) {
       // Without `from` the request is the Ångra: it takes the locks off again, of a part and of a lesson that was changed whole (it started at the week or after it).
       if (dto.items.some((item) => !changesTeacherOnly(item.patch, dto.from === undefined) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
-        throw new BadRequestException('from: bara ett byte av lärare kan gälla från en vecka.');
+        throw new BadRequestException({ message: 'from: bara ett byte av lärare kan gälla från en vecka.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_ONLY_TEACHER' } });
       }
-      if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException(`items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`);
+      if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException({ message: `items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_FROM_CAP } });
       // A lesson that is refused is set aside WHOLE (the tray has no weeks), and the undo of a request that did that is a request the rule above refuses (it puts a lesson back on the board, which is no change of teacher):
       // a change from a week leaves what cannot go where it is (KEEP) or is cancelled (CANCEL), and the page offers nothing else for a teacher (g685).
-      if (dto.from !== undefined && dto.onClash === 'PARK') throw new BadRequestException('from: ett byte av lärare från en vecka ställer inte undan någon lektion (PARK): välj KEEP eller CANCEL.');
+      if (dto.from !== undefined && dto.onClash === 'PARK') throw new BadRequestException({ message: 'from: ett byte av lärare från en vecka ställer inte undan någon lektion (PARK): välj KEEP eller CANCEL.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_NOT_PARK' } });
     }
     // A lesson with nothing to change is no request: it would be counted as one that goes, and a request of only those would save a version of nothing (g535 L-8).
-    if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException('items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).');
+    if (dto.items.some((item) => !changesSomething(item.patch))) throw new BadRequestException({ message: 'items: varje lektion säger vad den ändras till (en dag, en tid, en sal, en lärare, ett lås, en lektion som ställs undan eller ett undantag).', code: REQUEST_NOT_VALID, params: { reason: 'ITEM_CHANGES_NOTHING' } });
     // What a request may hold depends on what it changes: what a lesson costs depends on what it changes, and a lock alone costs least (`MASS_EDIT_CAPS` and `MASS_EDIT_MAX_LOCK_UNITS`, mass-edit.dto.ts). In Swedish, with the
     // numbers, for the client that is not the page (the page counts before it asks, and its button is off for more).
     const kinds = [...new Set(dto.items.map((item) => capKindOf(item.patch)))];
@@ -507,13 +508,13 @@ export class MassEditService {
     // The ids as the database prints them: the validator takes upper case, and one lesson in two spellings is a lesson named twice (g683b).
     const ids = dto.lessonIds.map((id) => id.toLowerCase());
     this.holdToDeleteCap(ids.length, 'tas bort');
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'lessonIds: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     return this.inOneTransaction(user, ids.length, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       const rows = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, academicYearId: true } });
       if (rows.length !== ids.length) throw lessonsGone(ids, rows);
       const yearId = rows[0]!.academicYearId;
-      if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('lessonIds: lessons of one läsår.');
+      if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException({ message: 'lessonIds: lessons of one läsår.', code: REQUEST_NOT_VALID, params: { reason: 'LESSONS_OF_TWO_YEARS' } });
       await lockYearForRegeneration(tx, yearId);
       // The lock waited for whoever held the year: a lesson a colleague has taken away meanwhile is said as the ones that were gone before (with its code), and not as the 404 of a removal of nothing (g683b).
       const held = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true } });
@@ -540,7 +541,7 @@ export class MassEditService {
   async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
     const ids = dto.lessonIds.map((id) => id.toLowerCase());
     this.holdToDeleteCap(ids.length, 'läggs tillbaka');
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('lessonIds: a lesson is named twice.');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'lessonIds: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     try {
       return await this.inOneTransaction(user, ids.length, async (tx) => {
         const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -572,7 +573,7 @@ export class MassEditService {
   }
 
   private holdToDeleteCap(count: number, doing: 'tas bort' | 'läggs tillbaka'): void {
-    if (count > MASS_DELETE_CAP) throw new BadRequestException(`Högst ${MASS_DELETE_CAP} lektioner åt gången ${doing} (${count} är för många).`);
+    if (count > MASS_DELETE_CAP) throw new BadRequestException({ message: `Högst ${MASS_DELETE_CAP} lektioner åt gången ${doing} (${count} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_DELETE_CAP } });
   }
 
   /** One transaction held to the mass edit's time, with its answers to a write conflict and to time running out. */
@@ -635,7 +636,7 @@ export class MassEditService {
     // The year's lock is the year's of THESE lessons, so they are read before it.
     let rows = await readRows();
     const yearId = rows[0]!.academicYearId;
-    if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException('items: lessons of one läsår.');
+    if (rows.some((row) => row.academicYearId !== yearId)) throw new BadRequestException({ message: 'items: lessons of one läsår.', code: REQUEST_NOT_VALID, params: { reason: 'LESSONS_OF_TWO_YEARS' } });
     // A request that changes the lock alone is counted in units, before the lock of the year: a lesson 1, and a lesson with an exemption 2 (the unlock ends it, and the undo says it again, which
     // asks the judge and costs twice as much). More than the cap is a 400 now and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds with the year held.
     if (dto.items.every((item) => isLockOnly(item.patch))) {
@@ -957,7 +958,7 @@ export class MassEditService {
       const posted = members.map((item) => `${byId.get(item.lessonId)!.studentGroupId}:${byId.get(item.lessonId)!.subjectId}`);
       if (new Set(posted).size !== posted.length) continue;
       const says = members.flatMap((item) => (item.card ? [item.card] : []));
-      if (says.length > 1) throw new BadRequestException('items: only one lesson of a card says how the card is undone.');
+      if (says.length > 1) throw new BadRequestException({ message: 'items: only one lesson of a card says how the card is undone.', code: REQUEST_NOT_VALID, params: { reason: 'UNDO_ONE_LESSON_PER_CARD' } });
       const left = new Set((says[0]?.leave ?? []).map((lesson) => lesson.id));
       const named = new Set(members.map((item) => item.lessonId));
       const block = await readLessonBlock(tx, leader);

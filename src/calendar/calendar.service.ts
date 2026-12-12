@@ -32,6 +32,7 @@ import { asModelError } from './materialise-refusals';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
+import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER } from '../common/problems';
 
 /**
  * The notes publish writes on a lesson it cancels for a closed teacher or
@@ -149,7 +150,7 @@ export function publishWindow(
   const fromDate = clampDate(dto.fromDate ?? maxDate(yearStart, today), yearStart, yearEnd);
   const toDate = clampDate(dto.toDate ?? yearEnd, yearStart, yearEnd);
   if (fromDate > toDate) {
-    throw new BadRequestException('fromDate must not be after toDate.');
+    throw new BadRequestException({ message: 'fromDate must not be after toDate.', code: DATE_RANGE_ORDER });
   }
   return { fromDate, toDate };
 }
@@ -231,7 +232,7 @@ export class CalendarService {
       },
     });
     if (!year) {
-      throw new NotFoundException('Academic year not found.');
+      throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     }
 
     const timezone = year.school.timezone;

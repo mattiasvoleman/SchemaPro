@@ -19,6 +19,7 @@ import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from './own-of-lesso
 import { boardPostOf, boardPostShape, coveringLocksOf, type BoardPartView, type BoardPost, type BoardPostView, type KeptForCount } from '../requirement-placements/placement-board';
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
+import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 
 /*
  * ATT LÄGGA (E4): the grundschema's tray. One BRICK for each lesson a timplanspost has left, counted as Generera counts it, with one exception: a lesson that was cut from a week and has a half
@@ -151,9 +152,9 @@ export class BoardTrayService {
    */
   async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser): Promise<LayBrickResult> {
     const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } });
-    if (!year) throw new NotFoundException('Läsåret finns inte.');
+    if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const post = await tx.teachingRequirement.findUnique({ where: { id: dto.postId }, select: { academicYearId: true } });
-    if (!post || post.academicYearId !== dto.academicYearId) throw new NotFoundException('Timplansposten finns inte i läsåret.');
+    if (!post || post.academicYearId !== dto.academicYearId) throw new NotFoundException({ message: 'Timplansposten finns inte i läsåret.', code: TEACHING_POST_NOT_FOUND });
     await enterGrundschemaWrite(tx, requireSchoolId(user));
     await lockYearForGrundschemaEdit(tx, dto.academicYearId);
     await lockPostForShares(tx, dto.postId);
@@ -279,7 +280,7 @@ export class BoardTrayService {
   /** The year's tray read inside a transaction the caller holds (the fill's propose and apply read it under their own locks). */
   async trayIn(tx: PrismaClient, academicYearId: string, groupId: string | undefined): Promise<BoardTrayResponse> {
     const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-    if (!year) throw new NotFoundException('Läsåret finns inte.');
+    if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const [posts, rows, lessons, aside, blocks] = await Promise.all([
       tx.teachingRequirement.findMany({ where: { academicYearId }, select: BOARD_POST_SELECT, orderBy: { id: 'asc' } }),
       tx.teachingRequirementPlacement.findMany({ where: { requirement: { academicYearId } }, select: VIEW_SELECT }),

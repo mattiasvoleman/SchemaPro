@@ -46,6 +46,7 @@ import type {
   CancelLessonDto,
   ChangeRoomDto,
 } from './dto/lesson-action.dto';
+import { CALENDAR_LESSON_COMPLETED, CALENDAR_LESSON_NOT_CANCELLED, CALENDAR_LESSON_NOT_SCHEDULED, LESSON_NOT_FOUND, ROOM_NOT_FOUND, SUBSTITUTE_NOT_ACTIVE_TEACHER } from '../common/problems';
 
 export interface LessonActionResult {
   id: string;
@@ -303,7 +304,7 @@ export class CalendarLessonsService {
     dto: CancelLessonDto,
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
-      throw new BadRequestException('Only scheduled lessons can be cancelled.');
+      throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
     return tx.calendarLesson.update({
       where: { id: lesson.id },
@@ -343,7 +344,7 @@ export class CalendarLessonsService {
   /** The reinstatement itself, in the caller's transaction (see cancelInTransaction). */
   async reinstateInTransaction(tx: PrismaClient, lesson: LessonForAction): Promise<LessonActionResult> {
     if (lesson.status !== 'CANCELLED') {
-      throw new BadRequestException('Only cancelled lessons can be reinstated.');
+      throw new BadRequestException({ message: 'Only cancelled lessons can be reinstated.', code: CALENDAR_LESSON_NOT_CANCELLED });
     }
     return tx.calendarLesson.update({
       where: { id: lesson.id },
@@ -496,12 +497,12 @@ export class CalendarLessonsService {
     const store = options.store ?? this.directStore(tx, user);
     const lesson = await store.lesson(id);
     if (lesson.status === 'COMPLETED') {
-      throw new BadRequestException('Completed lessons cannot be reassigned.');
+      throw new BadRequestException({ message: 'Completed lessons cannot be reassigned.', code: CALENDAR_LESSON_COMPLETED });
     }
 
     const substitute = await store.substitute(teacherId);
     if (!substitute || !substitute.isActive || substitute.role !== 'TEACHER') {
-      throw new BadRequestException('The substitute must be an active teacher.');
+      throw new BadRequestException({ message: 'The substitute must be an active teacher.', code: SUBSTITUTE_NOT_ACTIVE_TEACHER });
     }
 
     const teachers = lesson.teachers ?? [];
@@ -794,7 +795,7 @@ export class CalendarLessonsService {
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
     const lesson = await this.requireLesson(tx, id);
     if (lesson.status === 'COMPLETED') {
-      throw new BadRequestException('Completed lessons cannot be changed.');
+      throw new BadRequestException({ message: 'Completed lessons cannot be changed.', code: CALENDAR_LESSON_COMPLETED });
     }
     // No-op: same room and nothing else to record — return without notifying.
     if (lesson.roomId === dto.roomId && dto.note === undefined) {
@@ -807,7 +808,7 @@ export class CalendarLessonsService {
         select: { id: true },
       });
       if (!room) {
-        throw new BadRequestException('Room not found.');
+        throw new BadRequestException({ message: 'Room not found.', code: ROOM_NOT_FOUND });
       }
 
       const clash = await tx.calendarLesson.findFirst({
@@ -1086,7 +1087,7 @@ export class CalendarLessonsService {
       select: LESSON_FOR_ACTION_SELECT,
     });
     if (!lesson) {
-      throw new NotFoundException('Lesson not found.');
+      throw new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
     }
     return lesson;
   }

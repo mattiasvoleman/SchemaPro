@@ -25,6 +25,7 @@ import { addDays, dayOf, parseDay } from './school-weeks';
 import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
 import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 /**
  * DELA EN LEKTION FRÅN EN VECKA, OCH SLÅ IHOP IGEN (E6-2, Veckor på brädet).
@@ -194,12 +195,12 @@ export class LessonSplitService {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     const first = await this.read(tx, id);
-    if (!first) throw new NotFoundException('Master lesson not found.');
+    if (!first) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     await claimYearBesidePublication(tx, schoolId, first.academicYearId);
     // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
     await lockYearForGrundschemaEdit(tx, first.academicYearId);
     const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
-    if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+    if (held.length === 0) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
     const lesson = (await this.read(tx, id))!;
 
@@ -345,13 +346,13 @@ export class LessonSplitService {
       throw new BadRequestException({ message: 'En lektion slås inte ihop med sig själv.', code: 'MERGE_SAME_LESSON' });
     }
     const probe = await this.read(tx, dto.firstId);
-    if (!probe) throw new NotFoundException('Master lesson not found.');
+    if (!probe) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
     await lockYearForGrundschemaEdit(tx, probe.academicYearId);
     // Both rows in id order, as every writer that takes two lessons does.
     const ids = [dto.firstId, dto.secondId].sort();
     const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
-    if (held.length !== 2) throw new NotFoundException('Master lesson not found.');
+    if (held.length !== 2) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
     const a = (await this.read(tx, dto.firstId))!;
     const b = (await this.read(tx, dto.secondId))!;
 
@@ -413,7 +414,7 @@ export class LessonSplitService {
   async mergeCandidates(id: string, user: AuthenticatedUser): Promise<MergeCandidate[]> {
     return this.prisma.withRls(user, async (tx) => {
       const lesson = await this.read(tx, id);
-      if (!lesson) throw new NotFoundException('Master lesson not found.');
+      if (!lesson) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       if (lesson.fromPlacement) return [];
       const siblings = await tx.masterLesson.findMany({
         where: {

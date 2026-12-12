@@ -18,6 +18,7 @@ import {
 } from './possible-times';
 import { BRICK_ID, clock, PossibleTimesService, STORED_LESSON_SELECT, swapLessonOfRow, type PossibleBlocker } from './possible-times.service';
 import { roomChoicesOf, type RoomChoice } from './room-choices';
+import { LESSON_NOT_FOUND, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
 
 /*
  * E3: "VAD KAN LIGGA HÄR?" AND THE ROOM CHOOSER.
@@ -97,11 +98,11 @@ export class WhatFitsService {
 
   async whatFits(dto: WhatFitsDto, user: AuthenticatedUser): Promise<WhatFits> {
     for (const candidate of dto.candidates) {
-      if ((candidate.lessonId === undefined) === (candidate.brick === undefined)) throw new BadRequestException('Each candidate names either lessonId or brick, and not both.');
-      if (candidate.brick && candidate.brick.academicYearId !== dto.academicYearId) throw new BadRequestException('A brick is of another läsår than the question.');
+      if ((candidate.lessonId === undefined) === (candidate.brick === undefined)) throw new BadRequestException({ message: 'Each candidate names either lessonId or brick, and not both.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_AND_BRICK' } });
+      if (candidate.brick && candidate.brick.academicYearId !== dto.academicYearId) throw new BadRequestException({ message: 'A brick is of another läsår than the question.', code: REQUEST_NOT_VALID, params: { reason: 'BRICK_OF_OTHER_YEAR' } });
     }
     const ids = dto.candidates.flatMap((candidate) => (candidate.lessonId ? [candidate.lessonId] : []));
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('candidates: a lesson is named twice.');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'candidates: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
     const started = Date.now();
     const startMinutes = minutesOfClock(dto.startTime);
 
@@ -127,15 +128,15 @@ export class WhatFitsService {
       const entries: Entry[] = dto.candidates.map((candidate, index) => {
         if (candidate.lessonId !== undefined) {
           const row = rowOf.get(candidate.lessonId);
-          if (!row) throw new NotFoundException('Master lesson not found.');
-          if (row.academicYearId !== dto.academicYearId) throw new BadRequestException('A lesson is of another läsår than the question.');
+          if (!row) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
+          if (row.academicYearId !== dto.academicYearId) throw new BadRequestException({ message: 'A lesson is of another läsår than the question.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_OF_OTHER_YEAR' } });
           return { index, lesson: swapLessonOfRow(row), unplaced: row.isParked, lessonId: row.id, placed: row.fromPlacement };
         }
         const brick = (candidate as FitCandidateDto).brick!;
         const group = groupName.get(brick.studentGroupId);
         const subject = subjectName.get(brick.subjectId);
-        if (group === undefined) throw new NotFoundException('Student group not found in the year.');
-        if (subject === undefined) throw new NotFoundException('Subject not found.');
+        if (group === undefined) throw new NotFoundException({ message: 'Student group not found in the year.', code: STUDENT_GROUP_NOT_FOUND });
+        if (subject === undefined) throw new NotFoundException({ message: 'Subject not found.', code: SUBJECT_NOT_FOUND });
         const lesson: SwapLesson = {
           id: `${BRICK_ID}#${index}`,
           subjectId: brick.subjectId,
@@ -188,7 +189,7 @@ export class WhatFitsService {
           continue;
         }
         const unit = context.unitOf.get(entry.lesson.id);
-        if (!unit) throw new NotFoundException('The lesson is not in the year read.');
+        if (!unit) throw new NotFoundException({ message: 'The lesson is not in the year read.', code: LESSON_NOT_FOUND });
         const subject: PossibleSubject = { unit, lesson: entry.lesson, unplaced: entry.unplaced };
         const probe = probeAt(world, subject, prepare(world, subject), dto.dayOfWeek, startMinutes);
         switch (probe.kind) {
@@ -275,7 +276,7 @@ export class WhatFitsService {
   }
 
   async roomChoices(dto: RoomChoicesDto, user: AuthenticatedUser): Promise<RoomChoices> {
-    if ((dto.lessonId === undefined) === (dto.brick === undefined)) throw new BadRequestException('Name either lessonId or brick, and not both.');
+    if ((dto.lessonId === undefined) === (dto.brick === undefined)) throw new BadRequestException({ message: 'Name either lessonId or brick, and not both.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_AND_BRICK' } });
     const started = Date.now();
     const startMinutes = minutesOfClock(dto.startTime);
     return this.prisma.withRls(user, async (tx) => {
@@ -294,7 +295,7 @@ export class WhatFitsService {
       const data = await readSwapData(tx, user, found.academicYearId);
       const context = await this.possible.contextOf(tx, data, found.lesson.unplaced ? [found.lesson.lesson] : []);
       const unit = context.unitOf.get(found.lesson.lesson.id);
-      if (!unit) throw new NotFoundException('The lesson is not in the year read.');
+      if (!unit) throw new NotFoundException({ message: 'The lesson is not in the year read.', code: LESSON_NOT_FOUND });
       const world = await this.possible.worldOf(tx, data, context, unit.members);
       const subject: PossibleSubject = { unit, lesson: found.lesson.lesson, unplaced: found.lesson.unplaced };
       // The rooms the school lets several lessons share are free to the prune whoever sits in them; the judge counts the pupils, so it is

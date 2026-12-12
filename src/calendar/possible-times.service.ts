@@ -31,6 +31,7 @@ import { readClosedWeeks } from './school-weeks';
 import { sharedSeatsByRoom } from '../common/shared-rooms';
 import { readSharedMode } from '../common/shared-rooms.reader';
 import type { PossibleTimesDto } from './dto/possible-times.dto';
+import { LESSON_NOT_FOUND, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
 
 /*
  * E3: POST /api/v1/master-lessons/possible-times. The reading half of the board's "Välj, se, lägg": which times a lesson (or a
@@ -226,7 +227,7 @@ export class PossibleTimesService {
 
   async possibleTimes(dto: PossibleTimesDto, user: AuthenticatedUser): Promise<PossibleTimes> {
     if ((dto.lessonId === undefined) === (dto.brick === undefined)) {
-      throw new BadRequestException('Name either lessonId or brick, and not both.');
+      throw new BadRequestException({ message: 'Name either lessonId or brick, and not both.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_AND_BRICK' } });
     }
     const started = Date.now();
     return this.prisma.withRls(user, async (tx) => {
@@ -262,7 +263,7 @@ export class PossibleTimesService {
       const unplaced = found.lesson.unplaced ? [found.lesson.lesson] : [];
       const context = await this.contextOf(tx, data, unplaced);
       const unit = context.unitOf.get(found.lesson.lesson.id);
-      if (!unit) throw new NotFoundException('The lesson is not in the year read.');
+      if (!unit) throw new NotFoundException({ message: 'The lesson is not in the year read.', code: LESSON_NOT_FOUND });
       const subject: PossibleSubject = { unit, lesson: found.lesson.lesson, unplaced: found.lesson.unplaced };
       // The lessons that move with it: a block's, a half's. A brick is no lesson yet and moves with nothing.
       if (!found.lesson.unplaced) found.view.lessonIds = unit.members.map((member) => member.id);
@@ -367,7 +368,7 @@ export class PossibleTimesService {
   }> {
     if (dto.lessonId !== undefined) {
       const row = await tx.masterLesson.findUnique({ where: { id: dto.lessonId }, select: STORED_LESSON_SELECT });
-      if (!row) throw new NotFoundException('Master lesson not found.');
+      if (!row) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
       const lesson = swapLessonOfRow(row);
       const unplaced = row.isParked;
       return {
@@ -393,8 +394,8 @@ export class PossibleTimesService {
       tx.studentGroup.findFirst({ where: { id: brick.studentGroupId, academicYearId: brick.academicYearId }, select: { name: true } }),
       tx.subject.findUnique({ where: { id: brick.subjectId }, select: { name: true } }),
     ]);
-    if (!group) throw new NotFoundException('Student group not found in the year.');
-    if (!subject) throw new NotFoundException('Subject not found.');
+    if (!group) throw new NotFoundException({ message: 'Student group not found in the year.', code: STUDENT_GROUP_NOT_FOUND });
+    if (!subject) throw new NotFoundException({ message: 'Subject not found.', code: SUBJECT_NOT_FOUND });
     const lesson: SwapLesson = {
       id: BRICK_ID,
       subjectId: brick.subjectId,

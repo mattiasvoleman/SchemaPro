@@ -1,5 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 /**
  * VEM EN LEKTION GÄLLER, OCH RADERNA SOM BÄR DET (E9, beslutet ~16:45, syskonfelet i #549).
@@ -54,7 +55,7 @@ export async function audienceUnderLock(tx: PrismaClient, masterLessonId: string
   const held = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT m."id" FROM "MasterLessons" m WHERE m."id" = ${masterLessonId}::uuid FOR NO KEY UPDATE OF m
   `);
-  if (held.length === 0) throw new NotFoundException('Master lesson not found.');
+  if (held.length === 0) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
   const [row] = await tx.$queryRaw<Array<{ groupIds: string[] | null; studentIds: string[] | null }>>(Prisma.sql`
     SELECT ARRAY(SELECT g."studentGroupId" FROM "MasterLessonGroups" g WHERE g."masterLessonId" = ${masterLessonId}::uuid) AS "groupIds",
            ARRAY(SELECT p."studentId" FROM "MasterLessonStudents" p WHERE p."masterLessonId" = ${masterLessonId}::uuid) AS "studentIds"

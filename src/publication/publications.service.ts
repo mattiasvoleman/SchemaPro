@@ -67,6 +67,7 @@ import type {
   PublishTimetableDto,
   UpsertPublicationSettingsDto,
 } from './dto/publication.dto';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 export type PublishModeName = 'DIRECT' | 'DRAFT';
 
@@ -898,7 +899,7 @@ export class PublicationsService {
       where: { id: academicYearId },
       select: { id: true, startDate: true, endDate: true, school: { select: { timezone: true } } },
     });
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     return { id: year.id, startDate: year.startDate, endDate: year.endDate, timezone: year.school.timezone };
   }
 
