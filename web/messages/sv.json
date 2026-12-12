@@ -94,6 +94,7 @@
       "MASS_EDIT_ANSWER_CHANGED": "Sedan du prövade har schemat ändrats: {going} går nu och {clashing} krockar. Svaret gäller inte längre för: {names}. Ingenting ändrades. Pröva igen.",
       "RESTORE_ALREADY_BACK": "En eller flera av lektionerna finns redan igen, så Ångra går inte.",
       "BOARD_FILL_GENERATE_RUNNING": "Generera pågår för läsåret. Ta in när körningen är klar: annars kastas det schema den tar fram.",
+      "BOARD_FILL_TOO_MANY_MOVED": "Ta in flyttar högst {max} lektioner som redan ligger. Ta färre åt gången.",
       "RESTORE_CHANGED_SINCE": "Schemat har ändrats sedan dess, så Ångra går inte: det som gjorts efteråt skulle försvinna. Versionen från före finns i Versioner.",
       "RESTORE_REFERENCE_GONE": "Något som en lektion hänvisar till (en sal, lärare, klass, elev eller ett ämne) har tagits bort, så Ångra går inte.",
       "RESTORE_SLOT_TAKEN": "En av tiderna är upptagen, så Ångra går inte. Versionen ”Före borttagning” i Versioner har lektionerna.",
