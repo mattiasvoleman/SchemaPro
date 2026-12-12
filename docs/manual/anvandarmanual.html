@@ -1692,7 +1692,8 @@
   </p>
   <p>
     Har skolan ett elevregister som stöder SS12000 kan personerna hämtas
-    därifrån i stället för att läggas in för hand — se 7.2.
+    därifrån i stället för att läggas in för hand — se 7.2, där det också står
+    att hämtningen inte är prövad mot en leverantörs riktiga register.
   </p>
 
   <h3 id="s36"><span class="num">3.6</span>Importera från fil (CSV)</h3>
@@ -4369,7 +4370,7 @@
       stängdes har domarens ord på sitt kort (<em>Klassen är markerad som inte tillgänglig
       då.</em>). Varningen för klassen och dagen sägs för varje klass som har en post på
       sidan, också en klass som ännu inte har någon förläggning, och för en klass som är med i veckan
-      genom en undervisningsgrupp eller en halva som har en post. En lunch du lagt för hand för klassen den
+      genom en undervisningsgrupp eller en halva som har en post eller en lektion som Generera bevarar. En lunch du lagt för hand för klassen den
       veckodagen, i alla läsårets veckor, räddar dagen: då sägs ingen varning. Lektionen sparas
       alltid, och varningen säger om Generera kommer att vägra veckan på grund av
       den: det gör den för klassens lunch och när en lektion som motorn lägger
@@ -6701,7 +6702,10 @@
     skolan en halv sekund efter det sista draget, och alla som schemalägger ser
     samma profil på vilken dator de än sitter. Det som en webbläsare höll
     tidigare ger den första schemaläggare som öppnar sidan åt en skola som
-    ännu inte har någon profil, en gång. Har skolan en profil gäller den.
+    ännu inte har någon profil, en gång. Har skolan en profil gäller den, och det
+    webbläsaren höll tas bort utan besked. Webbläsaren minns inte vilken skola
+    värdena gällde: hör inloggningen till flera skolor får den första skola utan
+    profil som öppnas dem.
     Reglagen ändras av rektor, en fullständig administratör och en schemaläggare;
     en läsare ser profilen men kan inte ändra den.
   </p>
@@ -7138,7 +7142,7 @@
       Generera-sidan namnger dem. Det är inte antalet delade lärare som avgör
       utan kedjan: upp till åtta lärare med två parallella grupper var läggs på
       några sekunder, men två lärare med tre grupper vardera gör att tiden tar
-      slut (åk 7 blir 95 % full), och tre sådana gör veckan så full (105 %) att
+      slut (åk 7 blir minst 95 % full), och tre sådana gör veckan så full (minst 105 %) att
       Rastra Schema vägrar den. Det gäller de veckor som är mätta; hur många
       kedjor en annan skola klarar beror på hur full veckan redan är. Antalet
       klasser är inte det som stoppar: ett schema där varje ämne ligger per klass
@@ -7531,7 +7535,7 @@
   </p>
   <p>
     Har någon annan hunnit ändra lektionen sedan din sida läste den, gör
-    sparandet inte din ändring: den hade lagt ditt värde över hens. Sidan säger
+    Rastra Schema inte din ändring: den hade lagt ditt värde över hens. Sidan säger
     det som det är, inte som en schemakonflikt: <em>Lektionen har ändrats av
     någon annan sedan du läste den, och din ändring gjordes inte.</em> Efter det
     står vad lektionen har blivit i det din ändring gällde, till exempel
@@ -7574,8 +7578,8 @@
   <p>
     En lektion som Generera har lagt från en förläggning (4.2) är förlagd och
     har ordet <em>Förlagd</em> i sin text. Den går inte att flytta eller ändra
-    här: ett drag av den nekas redan under dragningen, och i lektionens dialog
-    och i en sparning står <em>Lektionen är förlagd, och Generera skriver om den
+    här: ett drag av den nekas redan under dragningen, och i lektionens dialog, så
+    snart du ändrar något där, och i en sparning står <em>Lektionen är förlagd, och Generera skriver om den
     från förläggningen. Ändra den i Förlägg i veckan (eller på timplansposten),
     eller för ett parallellt block med Förlägg … under Block på sidan
     Timplansposter.</em> Att låsa, låsa upp eller parkera den går, liksom att
@@ -7612,6 +7616,11 @@
     lektioner mellan lärare (4.2, <em>Dela lektionerna mellan lärare</em>) får
     en annan lärare, läggs till eller flyttas till andra veckor, så att en
     lärare får fler eller färre av postens lektioner än delningen ger.
+  </p>
+  <p>
+    Sparandet varnar också när ändringen bryter postens ämnesfördelning, eller
+    lämnar en lärares dag eller vecka över lärarens regler, också på en tid som
+    kontrollen kallade ledig. Det är varningar, inget nej.
   </p>
   <h4>Möjliga tider: var en lektion kan stå</h4>
   <p>
@@ -7708,7 +7717,9 @@
     kontrollen säger då <em>Lektionen läggs ändå: ramtiden</em> (eller
     <em>klassens lunch</em>, eller <em>ramtiden och klassens lunch</em>).
     <span class="ui">Spara</span> lägger lektionen. Ångrar du dig före Spara tar
-    <span class="ui">Ta tillbaka Lägg ändå</span> bort undantaget igen.
+    <span class="ui">Ta tillbaka Lägg ändå</span> bort undantaget igen. Knappen
+    finns också på en lektion som redan har ett sparat undantag: Spara tar då
+    bort undantaget, och låset står som det stod.
   </p>
   <ul>
     <li><strong>Bara de två reglerna.</strong> Allt annat nekas alltid, hur du än
@@ -7766,8 +7777,9 @@
     egen lunch, tar därför rasten hos de klasser vars elever går i gruppen. Kontrollen
     räknar på samma sätt. En flytt för hand, <em>Möjliga tider</em>, ett byte,
     <em>Gör plats</em>, en bricka, <em>Flera på en gång</em> och
-    <em>Lägg det som går</em> med dess <em>Ta in</em> lägger därför aldrig en
-    lektion så att en klass inte har rast kvar, och säger det i stället för att
+    <em>Lägg det som går</em> med dess <em>Ta in</em> lägger därför inte en
+    lektion så att en klass inte har rast kvar, utom i det som står under
+    <em>Vad som inte frågas</em> längre ned, och säger det i stället för att
     låta Generera neka veckan efteråt.
   </p>
   <ul>
@@ -7872,8 +7884,8 @@
     Ett parallellt block (4.2), till exempel <em>Språkval åk 7</em>, visas som
     ett kort för varje tid blockets lektioner står på. Kortet har blockets namn
     och visar alla lektionernas grupper, lärare och salar, även när ett filter
-    bara visar några av dem. Drar du kortet, eller flyttar det med
-    piltangenterna, flyttas alla kortets lektioner tillsammans. Flytten
+    bara visar några av dem. Drar du kortet, eller tar upp det med
+    Mellanslag och flyttar det med pilarna, flyttas alla kortets lektioner tillsammans. Flytten
     kontrolleras som en flytt: varje lektion mot resten av schemat, och ingen
     av dem är i vägen för de andra. Krockar någon av dem på den nya tiden säger
     sidan det och flyttar inget. Har lektionerna elever i flera klasser frågar
@@ -8160,7 +8172,7 @@
       bara rymmer den ena går inte ihop, hur de än placerats.
     </p>
   </div>
-  <h4>Byta plats på två lektioner</h4>
+  <h4>Byta plats med hjälp av Parkering</h4>
   <p>
     Två lektioner som ska byta plats blockerar varandra: den ena kan inte dras
     dit den andra står. Under rutnätet finns därför
@@ -8189,7 +8201,7 @@
   </p>
   <p>
     Du behöver inte alltid låsa själv. Flyttar du en olåst lektion för hand —
-    drar den, flyttar den med piltangenterna eller ändrar dag, klockslag, längd
+    drar den, tar upp den med Mellanslag och flyttar den med pilarna eller ändrar dag, klockslag, längd
     eller veckor i <span class="ui">Justera lektion</span> — eller lägger tillbaka
     den från Parkering, med <span class="ui">Sätt tillbaka</span> eller genom att
     dra den till schemat, låses den när du sparar, annars lägger nästa generering
@@ -8254,7 +8266,9 @@
     många som är kvar, och raden bredvid hur många av årets lektioner som är
     lagda (<em>31 av 36 lektioner lagda</em>). En bricka du lägger själv, med
     <span class="ui">Lägg …</span> på brickan, blir en <strong>låst</strong>
-    lektion direkt: den står i schemat, och Generera låter den stå. Listan är
+    lektion direkt: den står i schemat, och Generera låter den stå. Formuläret
+    under brickan beskrivs i avsnittet om att lägga lektioner som saknas i
+    grundschemat, längre fram. Listan är
     inte den som också heter <em>Att lägga</em> under
     <span class="ui">Förlägg i veckan</span> (4.2): där läggs förläggningar som
     gäller först från nästa Generera, och inget i grundschemat flyttas.
@@ -8651,7 +8665,10 @@
     <span class="ui">Tillämpa</span> har en <span class="ui">Ångra</span>-knapp
     i femton sekunder; därefter återställer du versionen <em>Före byte</em>
     under <span class="ui">Versioner</span> (5.5). Grundschemats egen
-    ångra-historik töms vid ett byte, som vid en återställd version.
+    ångra-historik töms vid ett byte, som vid en återställd version. I Direkt
+    ställs frågan <em>Ändringen når familjerna direkt</em> (5.7) vid
+    <span class="ui">Tillämpa</span>, om skolan inte har svarat på den och bytet
+    flyttar publicerade lektioner; svarar du inte flyttas ingenting.
   </p>
   <div class="note">
     <span class="label">Kalenderlektioner som bytet tar bort — och vad Ångra ger tillbaka</span>
@@ -8701,6 +8718,9 @@
       skulle bytet nu dela upp parallella lektioner eller flytta en låst
       lektion, nekas <span class="ui">Tillämpa</span> med ett meddelande som
       säger vilket och förslagen hämtas på nytt. Inget har då ändrats.
+      <span class="ui">Ångra</span> nekas på samma sätt om någon har ändrat
+      schemat efter bytet: <em>Schemat har ändrats sedan bytet, så det går inte
+      att ångra härifrån. Återställ versionen ”Före byte” under Versioner.</em>
     </p>
   </div>
 
@@ -8772,7 +8792,10 @@
     nya tiden. På nivå 2 flyttas det som stod i vägen för att en nivå 1-lektion
     fick plats, och på nivå 3 det som stod i vägen för den. Ingenting flyttas
     utan att det stod i vägen för något som flyttar, och ett förslag har så få
-    nivåer som möjligt. Lektionerna som flyttas hamnar på en tid där skolans egna
+    nivåer som möjligt.
+  </p>
+  <p>
+    Lektionerna som flyttas hamnar på en tid där skolans egna
     lektioner börjar, i en plats som är tom eller som en annan lektion i förslaget
     lämnar. Ligger en av dem parallellt med andra lektioner följer de med, som
     vid ett byte. Hela förslaget prövas som ett enda drag, mot samma regler som en
@@ -8860,7 +8883,8 @@
     <em>Läggs med blocket</em> (en lektion i ett parallellt block läggs med sitt
     block) eller <em>Saknar lärare</em>. De två sista går inte att lägga ensamma och har
     ingen knapp <span class="ui">Lägg …</span>. Den som bara får läsa
-    grundschemat ser brickorna men inte knappen.
+    grundschemat ser brickorna men inte knappen. Många brickor på en gång läggs
+    med knappen i avsnittet om att lägga det som går, ovan.
   </p>
   <p>
     <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
@@ -11739,7 +11763,8 @@
       identitet nämns alltså aldrig. I en skola som publicerar via utkast ser klassläraren inte heller
       vilken lektion i skolans utkast en krock är med, bara att salen eller klassen är upptagen.
       <em>Tar en ändring av mallen bort kommande lektioner ur kalendern</em> (de skulle hamna på en tid
-      som redan har börjat eller efter mallens slut) står det med antal innan den publiceras, och
+      som redan har börjat, utanför mallens veckor eller på en dag där lektionen redan finns i kalendern)
+      står det med antal innan den publiceras, och
       därtill om någon skrivit lektionslogg eller läxa på dem. En lektion som redan flyttats för ett
       datum, eller fått en annan sal för det, stoppar en ändring av mallen tills datumet har passerat
       eller lektionen är tillbakaflyttad, annars skulle den hamna på en tredje dag eller i mallens sal
@@ -12405,7 +12430,8 @@
     Har kommunen ett elevregister som följer SS12000 2.1 — IST, Edlevo eller
     ett annat — kan Rastra Schema hämta skolans elever, personal, vårdnadshavare,
     klasser och undervisningsgrupper därifrån. Registret är då källan, och
-    Rastra Schema följer det. Allt görs under
+    Rastra Schema följer det. Hämtningen följer standarden men har inte körts
+    mot en leverantörs riktiga register: prova den med en skola först. Allt görs under
     <span class="path">Integrationer › Elevregister</span>.
   </p>
   <div class="note">
@@ -13850,8 +13876,9 @@
     8A:s), det som krockar med nästa års lärare, salar och ramtider flyttas, och
     klasser som inte har någon föregångare, som en ny årskurs 7, läggs från
     början. Inget skrivs förrän du trycker <span class="ui">Generera
-    schema</span>, och du kan välja om. Det är det säkraste första schemat nästa
-    år kan få, eftersom det liknar det skolan redan arbetar efter.
+    schema</span>, och du kan välja om. Det liknar det skolan redan arbetar efter:
+    lektionerna ligger kvar där inget krockar. Klasser som går ut, som årskurs 9,
+    har ingen efterträdare, och deras lektioner följer inte med.
   </p>
 
   <h3 id="s82"><span class="num">8.2</span>Planera nästa läsår före aktiveringen</h3>
