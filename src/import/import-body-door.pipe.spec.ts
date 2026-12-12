@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { PIPES_METADATA } from '@nestjs/common/constants';
+import { Ss12000Controller } from '../integration/integration.controller';
 import { ImportController } from './import.controller';
 import { DOOR_MAX_ROWS, ImportBodyDoor } from './import-body-door.pipe';
 
@@ -118,5 +119,49 @@ describe('ImportBodyDoor: no personnummer and no NUL in any value of an import (
   it('is on every route of the import controller, as the controller\'s own pipe', () => {
     const pipes = Reflect.getMetadata(PIPES_METADATA, ImportController) as unknown[];
     expect(pipes).toContain(ImportBodyDoor);
+  });
+});
+
+describe('ImportBodyDoor on the SS12000 roster: a body with persons is looked at as a body with rows (g677-L-2)', () => {
+  const person = (over: Record<string, unknown> = {}) => ({ givenName: 'Anna', familyName: 'Berg', email: 'anna@skola.example', groupDisplayName: '7A', responsibleEmails: ['vh@skola.example'], ...over });
+
+  it('lets a clean roster through as it is, and a body with neither rows nor persons', () => {
+    const body = { persons: [person(), person({ givenName: 'Bo' })] };
+    expect(door.transform(body, BODY)).toBe(body);
+    const other = { somethingElse: [person({ givenName: '900101-1234' })] };
+    expect(door.transform(other, BODY)).toBe(other);
+  });
+
+  it.each([
+    ['a personnummer in a name', { givenName: '900101-1234' }],
+    ['a personnummer with its century in a family name', { familyName: '19900101-1234' }],
+    ['a TF number in a class name', { groupDisplayName: '19900103TF01' }],
+    ['a personnummer in an address of a guardian, in the list inside the person', { responsibleEmails: ['vh@skola.example', '9001011234'] }],
+  ])('refuses %s, by the place in the list and never by value', (_what, over) => {
+    const message = messageOf(() => door.transform({ persons: [person(), person(over)] }, BODY));
+    expect(message).toMatch(/^Post 2 har något som ser ut som ett personnummer eller ett TF-nummer\. Rastra sparar inga personnummer, så ingenting har lästs in\. Ta bort uppgiften och skicka listan igen\.$/);
+    expect(message).not.toMatch(/\d{4}/);
+  });
+
+  it('refuses a NUL in a class name or a name with its own sentence, and counts places in the list', () => {
+    expect(messageOf(() => door.transform({ persons: [person({ groupDisplayName: '7\u0000A' })] }, BODY))).toBe(
+      'Post 1 har ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet och skicka listan igen.',
+    );
+    const bad = person({ givenName: 'An\u0000na' });
+    expect(messageOf(() => door.transform({ persons: [person(), bad, person(), bad] }, BODY))).toMatch(/^Posterna 2 och 4 har ett nolltecken/);
+  });
+
+  it('keeps the file\'s own wording for a body with rows, and rows win when a body has both', () => {
+    expect(messageOf(() => door.transform({ rows: [row({ note: '900101-1234' })] }, BODY))).toMatch(/^Rad 1 har .* Ta bort uppgiften ur filen och läs in den igen\.$/);
+    const both = { rows: [row()], persons: [person({ givenName: '900101-1234' })] };
+    expect(door.transform(both, BODY)).toBe(both);
+  });
+
+  it('is on the roster route as its own pipe, and on no other route of that controller', () => {
+    const pipesOf = (name: string): unknown[] => (Reflect.getMetadata(PIPES_METADATA, (Ss12000Controller.prototype as unknown as Record<string, () => unknown>)[name]!) as unknown[] | undefined) ?? [];
+    expect(pipesOf('importPersons')).toContain(ImportBodyDoor);
+    const others = Object.getOwnPropertyNames(Ss12000Controller.prototype).filter((name) => name !== 'constructor' && name !== 'importPersons');
+    expect(others.length).toBeGreaterThan(5);
+    for (const name of others) expect(pipesOf(name)).not.toContain(ImportBodyDoor);
   });
 });

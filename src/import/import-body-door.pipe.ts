@@ -25,17 +25,25 @@ const DEPTH = 4;
  * every route of the gateway is a decision of its own (it changes every route's answer) and is not made here.
  *
  * Only the body of a request whose body has `rows`: nothing else of the controller (the user, the query) is looked at.
+ *
+ * THE SS12000 ROSTER IS THE SAME DOOR (g677-L-2). `POST /ss12000/v1/import/persons` (an integration key, an untyped `{ persons: [...] }`) writes a
+ * person's names and a class name into the same tables as the import of the people file, and it stood outside this door: a personnummer in
+ * `givenName` was stored, and a NUL in `groupDisplayName` reached the table as the driver's own sentence and a 500. A body that has `persons` and
+ * no `rows` is therefore looked at the same way, by the place of the person in the list ("Post 3": the caller sends a list and not a file, so no
+ * line numbers). The route says it with the pipe on its own method.
  */
 @Injectable()
 export class ImportBodyDoor implements PipeTransform {
   transform(value: unknown, metadata: ArgumentMetadata): unknown {
     if (metadata.type !== 'body' || value === null || typeof value !== 'object') return value;
-    const body = value as { rows?: unknown; rowNumbers?: unknown };
-    if (!Array.isArray(body.rows)) return value;
-    const numbers = Array.isArray(body.rowNumbers) ? (body.rowNumbers as unknown[]) : [];
+    const body = value as { rows?: unknown; persons?: unknown; rowNumbers?: unknown };
+    const roster = !Array.isArray(body.rows) && Array.isArray(body.persons);
+    const list = Array.isArray(body.rows) ? body.rows : roster ? (body.persons as unknown[]) : null;
+    if (list === null) return value;
+    const numbers = !roster && Array.isArray(body.rowNumbers) ? (body.rowNumbers as unknown[]) : [];
     const personal: number[] = [];
     const nul: number[] = [];
-    body.rows.forEach((row, position) => {
+    list.forEach((row, position) => {
       const found = { personal: false, nul: false };
       look(row, DEPTH, found);
       const number = typeof numbers[position] === 'number' ? (numbers[position] as number) : position + 1;
@@ -44,25 +52,30 @@ export class ImportBodyDoor implements PipeTransform {
     });
     if (personal.length > 0) {
       throw new BadRequestException(
-        `${rowsText(personal)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. Ta bort uppgiften ur filen och läs in den igen.`,
+        `${rowsText(personal, roster)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. ${roster ? 'Ta bort uppgiften och skicka listan igen.' : 'Ta bort uppgiften ur filen och läs in den igen.'}`,
       );
     }
     if (nul.length > 0) {
       throw new BadRequestException(
-        `${rowsText(nul)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet ur filen och läs in den igen.`,
+        `${rowsText(nul, roster)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. ${roster ? 'Ta bort tecknet och skicka listan igen.' : 'Ta bort tecknet ur filen och läs in den igen.'}`,
       );
     }
     return value;
   }
 }
 
-/** "Rad 3 har", "Rad 3, 7 och 12 har", "Rad 3, 7, … och 14 till har": the rows by the file's own numbers, and no value. */
-function rowsText(rows: readonly number[]): string {
+/**
+ * "Rad 3 har", "Rad 3, 7 och 12 har", "Rad 3, 7, … och 14 till har": the rows by the file's own numbers, and no value. A roster says "Post 3 har",
+ * "Posterna 3 och 7 har": the places in the list it sent.
+ */
+function rowsText(rows: readonly number[], roster = false): string {
+  const one = roster ? 'Post' : 'Rad';
+  const many = roster ? 'Posterna' : 'Raderna';
   const shown = [...new Set(rows)].sort((a, b) => a - b);
-  if (shown.length === 1) return `Rad ${shown[0]} har`;
+  if (shown.length === 1) return `${one} ${shown[0]} har`;
   const listed = shown.slice(0, DOOR_MAX_ROWS).join(', ');
   const rest = shown.length - DOOR_MAX_ROWS;
-  return rest > 0 ? `Raderna ${listed} och ${rest} till har` : `Raderna ${shown.slice(0, -1).join(', ')} och ${shown[shown.length - 1]} har`;
+  return rest > 0 ? `${many} ${listed} och ${rest} till har` : `${many} ${shown.slice(0, -1).join(', ')} och ${shown[shown.length - 1]} har`;
 }
 
 /**

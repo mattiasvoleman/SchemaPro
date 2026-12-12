@@ -16,11 +16,13 @@ import {
   Req,
   ServiceUnavailableException,
   UseGuards,
+  UsePipes,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ApiBody, type SchemaObject } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../auth/decorators/public.decorator';
+import { ImportBodyDoor } from '../import/import-body-door.pipe';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Area } from '../auth/decorators/area.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -351,9 +353,12 @@ export class Ss12000Controller {
     );
   }
 
+  // The same door on the values as the people import has (src/import/import-body-door.pipe.ts): no personnummer and no NUL in a name, an address or a
+  // class name. The body is untyped, so the global ValidationPipe has nothing to say about it, and this is the whole of its check (g677-L-2).
   @Post('import/persons')
   @RequireScope('ss12000.v1.import')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UsePipes(ImportBodyDoor)
   importPersons(
     @Req() req: IntegrationRequest,
     @Body()
