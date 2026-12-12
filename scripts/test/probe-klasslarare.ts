@@ -830,6 +830,78 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [ending]);
   });
 
+  // The preview says what the publication does (g645 F5, g656 #2/#3): the same change asked of the preview and then carried out, on rows the database holds. The rows are put there by hand, and the lesson's own ids are chosen so that
+  // the id alone would keep the wrong row.
+  const rowWithId = async (id: string, masterId: string, date: string): Promise<string> => {
+    await owner.query(
+      `INSERT INTO "CalendarLessons" (id, "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", date, "startsAt", "endsAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7::date, ($7::date + time '10:00') AT TIME ZONE 'Europe/Stockholm', ($7::date + time '11:00') AT TIME ZONE 'Europe/Stockholm', now())`,
+      [id, s, masterId, svenska, g4a, sal1, date],
+    );
+    await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'LEAD')`, [s, id, karin.userId]);
+    return id;
+  };
+  const cleanup = async (masterId: string) => {
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "masterLessonId" = $1`, [masterId]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [masterId]);
+  };
+  const survivorsOf = async (masterId: string) => (await owner.query(`SELECT id, date::text AS date FROM "CalendarLessons" WHERE "masterLessonId" = $1 ORDER BY date, id`, [masterId])).rows as Array<{ id: string; date: string }>;
+
+  await check('(kl-o3) two rows of one lesson that land on one day: the preview names the row the publication takes (g645 F5, g656 #2)', async () => {
+    const mm = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
+    const plainId = '00000000-0000-4000-8000-0000000000a1';
+    const vikarieId = 'ffffffff-0000-4000-8000-0000000000a2';
+    const day = await plus(monday, 14);
+    await rowWithId(plainId, mm, day);
+    await rowWithId(vikarieId, mm, day);
+    await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'SUBSTITUTE')`, [s, vikarieId, lars.userId]);
+    const move = { kind: 'TEMPLATE_MOVE' as const, masterLessonId: mm, targetDayOfWeek: 2, targetStart: '10:00', targetEnd: '11:00' };
+    const preview = await verdictOf(move);
+    const made = await teacherService.create(g4a, { ...move, baseVersion: (await template(mm)).version }, karin);
+    const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
+    const left = await survivorsOf(mm);
+    assert.deepEqual(left.map((row) => row.id), [vikarieId], 'the row with the vikarie keeps the day');
+    await cleanup(mm);
+    assert.equal((preview as { removes?: { withDayWork: number } }).removes?.withDayWork, (outcome as unknown as { removed: { withDayWork: number } }).removed.withDayWork, 'the preview says what the publication took');
+  });
+
+  const handMovedWorld = async () => {
+    const mm = await master(svenska, g4a, sal1, karin, 1, '10:00', '11:00');
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = $2::date WHERE id = $1`, [mm, await plus(monday, 7)]);
+    const r1 = await dated(mm, svenska, g4a, sal1, karin, monday, '10:00', '11:00');
+    const lastDay = await plus(monday, 7);
+    const r2 = await dated(mm, svenska, g4a, sal1, karin, lastDay, '10:00', '11:00');
+    const beyond = await plus(monday, 14);
+    const moved = await teacherService.create(g4a, { kind: 'OCCASION_MOVE', calendarLessonId: r2, baseVersion: (await occasion(r2, lastDay)).version, targetDate: beyond, targetStart: '10:00', targetEnd: '11:00' }, karin);
+    const published = (await adminService.publish(g4a, [moved.id], sara)).outcomes[0]!;
+    return { mm, r1, r2, beyond };
+  };
+
+  await check('(kl-o4) a change that moves nothing, with a row a klasslärare has moved past the template’s end: the preview and the publication leave it (g656 #3)', async () => {
+    const { mm, r1, r2 } = await handMovedWorld();
+    const move = { kind: 'TEMPLATE_MOVE' as const, masterLessonId: mm, targetDayOfWeek: 1, targetStart: '10:00', targetEnd: '11:00' };
+    const preview = await verdictOf(move);
+    const made = await teacherService.create(g4a, { ...move, baseVersion: (await template(mm)).version }, karin);
+    const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
+    const left = await survivorsOf(mm);
+    await cleanup(mm);
+    assert.deepEqual(left.map((row) => row.id).sort(), [r1, r2].sort(), 'the row the klasslärare moved is left');
+    assert.equal((preview as { removes?: unknown }).removes, undefined, 'and the preview says nothing is taken');
+  });
+
+  await check('(kl-o5) the same change with another room is a change of the slot to the editor, which then takes the row too, and the preview says so', async () => {
+    const { mm, r1, r2 } = await handMovedWorld();
+    const move = { kind: 'TEMPLATE_MOVE' as const, masterLessonId: mm, targetDayOfWeek: 1, targetStart: '10:00', targetEnd: '11:00', targetRoomId: sal2 };
+    const preview = await verdictOf(move);
+    const made = await teacherService.create(g4a, { ...move, baseVersion: (await template(mm)).version }, karin);
+    const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
+    const left = await survivorsOf(mm);
+    await cleanup(mm);
+    const said = (preview as { removes?: { lessons: number } }).removes?.lessons ?? 0;
+    const took = (outcome as unknown as { removed?: { lessons: number } }).removed?.lessons ?? 0;
+    assert.equal(said, took, `the preview said ${said} and the publication took ${took}`);
+  });
+
   await check('(kl-p) a läsår that has ended is history, a date outside the läsår is no school day, and the klasslärare’s words are added to the lesson’s note', async () => {
     const oldYear = (
       await one<{ id: string }>(

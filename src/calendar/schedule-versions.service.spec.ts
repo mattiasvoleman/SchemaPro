@@ -271,6 +271,33 @@ describe('ScheduleVersionsService', () => {
       expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
     });
 
+    it('says a version was saved when the transaction has committed, and says nothing of a save the commit refused (g525 Obs 2, g701)', async () => {
+      arrangeYear();
+      timetable([masterLessonRow()]);
+      const log = jest.spyOn(Logger.prototype, 'log');
+      // The hooks of the tests before this one are due on a later turn too: let them say what they have, and count from here.
+      await afterCommit();
+      log.mockClear();
+      const said = () => log.mock.calls.filter(([line]) => String(line).startsWith('Schedule version saved'));
+
+      const committed = prisma.withRls.getMockImplementation()!;
+      await service.create(YEAR_ID, 'Draft v1', testUser({ userId: USER_ID }));
+      expect(said()).toHaveLength(0);
+      await afterCommit();
+      expect(said()).toHaveLength(1);
+
+      log.mockClear();
+      prisma.withRls.mockImplementation(async (user: unknown, fn: (client: unknown) => Promise<unknown>) =>
+        committed(user, async (client: unknown) => {
+          await fn(client);
+          throw new Error('commit refused');
+        }),
+      );
+      await expect(service.create(YEAR_ID, 'Draft v2', testUser({ userId: USER_ID }))).rejects.toThrow('commit refused');
+      await afterCommit();
+      expect(said()).toHaveLength(0);
+    });
+
     it('snapshots every master lesson with HH:MM times and flattened relations', async () => {
       arrangeYear();
       timetable([masterLessonRow()]);

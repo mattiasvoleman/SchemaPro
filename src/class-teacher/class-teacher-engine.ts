@@ -513,7 +513,9 @@ export class ClassTeacherEngine {
     const onlyDrift =
       lesson.dayOfWeek === change.targetDayOfWeek &&
       lesson.startTime?.getTime() === change.targetStart.getTime() &&
-      lesson.endTime?.getTime() === change.targetEnd.getTime();
+      lesson.endTime?.getTime() === change.targetEnd.getTime() &&
+      // Another room is a change of the slot to the editor (slotMoved in MasterLessonsService.update): it carries every row then, and takes a row a klasslärare has moved that no longer stands.
+      (change.targetRoomId === null || change.targetRoomId === lesson.roomId);
     const removed = await removedOnUpdateAsCarried(tx, rows, { dayOfWeek: lesson.dayOfWeek }, after, timezone, now, { ...(standing ? { standing } : {}), lessonRoomId: lesson.roomId, onlyDrift });
     if (removed.length === 0) return null;
     const noted = scope ? await scope.notedAmong(tx, removed.map((row) => row.id)) : await substituteNotedLessons(tx, removed.map((row) => row.id));

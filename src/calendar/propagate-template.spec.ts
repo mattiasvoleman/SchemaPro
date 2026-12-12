@@ -984,6 +984,14 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
       expect(db.$queryRaw).not.toHaveBeenCalled();
     });
 
+    it('asks nothing of rows that do not change day: two rows of one day that only the clock moves stay on it, and no row is weighed (g701)', async () => {
+      const clockOnly = { ...after, dayOfWeek: 2, startTime: time(15), endTime: time(16) };
+      const twins = [{ id: 'one', date: day('2026-10-13') }, { id: 'two', date: day('2026-10-13') }];
+      const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, twins, { dayOfWeek: 2 }, clockOnly, 'Europe/Stockholm', NOW, { lessonRoomId: null });
+      expect(removed).toEqual([]);
+      expect(db.$queryRaw).not.toHaveBeenCalled();
+    });
+
     describe('an edit that moves nothing (onlyDrift)', () => {
       // Wednesday to Wednesday at 15:00 for a lesson whose template window ended on 14 October: the rows after it no longer stand.
       const same = { ...to, endDate: day('2026-10-14') };

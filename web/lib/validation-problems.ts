@@ -42,7 +42,7 @@ const SHAPES: ReadonlyArray<readonly [RegExp, string, readonly string[]]> = [
   [new RegExp(`^${NAME} must be an email$`), "email", []],
   [new RegExp(`^${NAME} must be a valid ISO 8601 date string$`), "isoDate", []],
   [new RegExp(`^${NAME} must be (?:a real date in )?YYYY-MM-DD(?: form)?\\.?$`), "date", []],
-  [new RegExp(`^${NAME} must be HH:MM\\.?$`), "time", []],
+  [new RegExp(`^${NAME} must be HH:MM(?:, 00:00–23:59)?\\.?$`), "time", []],
 ];
 
 /** `property: sentence`, the form the gateway's own DTO messages and services write when they name the field. */
