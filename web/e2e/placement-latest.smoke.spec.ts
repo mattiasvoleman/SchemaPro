@@ -3,6 +3,11 @@ import { scanBothSchemes } from "./axe";
 import { askForScenario, freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 import { PLACEMENT_WEEK_SCENARIO } from "./stub/fixtures/timplan-board";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Förlägg i veckan, "Visa senaste schemat" in a browser: the lessons the last Generera laid, drawn pale behind the week for the class that is
  * picked. What jsdom cannot say: the pale lessons are where their time is and beside each other when they are parallel, they take no pointer

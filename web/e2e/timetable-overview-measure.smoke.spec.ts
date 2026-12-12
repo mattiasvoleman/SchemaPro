@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { signIn } from "./signed-in";
 import { loadWorld, serveLoadWorld, type LoadLesson, type LoadWorld } from "./timetable-world";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * The measurements behind the overview's default (E8, PR 1).
  *

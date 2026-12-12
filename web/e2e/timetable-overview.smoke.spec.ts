@@ -3,6 +3,11 @@ import { scanBothSchemes } from "./axe";
 import { settle, signIn, watchStubMisses } from "./signed-in";
 import { loadWorld, serveLoadWorld, type LoadWorld } from "./timetable-world";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * The overview of /admin/timetable (E8, PR 1) in a school of 800 lessons (e2e/timetable-world.ts): 40 classes, a row each.
  *

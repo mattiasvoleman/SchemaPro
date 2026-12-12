@@ -2,6 +2,11 @@ import { expect, test } from "@playwright/test";
 import { SCHOOL_WEBSITE, SHARE_TOKEN } from "./stub/fixtures/gateway-public";
 import { GROUPS } from "./stub/fixtures/world";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Schemavisaren in a frame (Utskrift och inbäddning, 20261102090000), in a
  * real browser against the web server as CI runs it: the headers the proxy
