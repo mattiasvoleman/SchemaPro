@@ -32,6 +32,8 @@ export interface FillPlaced extends FillBrickView {
   noRoom: boolean;
   /** How many lessons that stood were moved to make room for it ("får flytta"): absent for a brick laid in the free. */
   moves?: number;
+  /** The parallel block the lesson was laid in a card of: its block's lessons are taken in together or not at all. Absent for a lesson of no block. */
+  blockId?: string;
 }
 
 /** The reasons the gateway leaves a brick for that the page has a sentence for: held to the gateway's own lists by board-fill.contract.test.ts. */
