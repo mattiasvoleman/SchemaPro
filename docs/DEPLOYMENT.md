@@ -193,6 +193,14 @@ its header (20270115090100 does: `DROP INDEX CONCURRENTLY
 "CalendarLessons_subjectId_schoolId_idx"` is its step 2, and its other
 statements, thirty-eight `VALIDATE CONSTRAINT`, are safe to repeat).
 
+### 2.2 Two migrations whose comments were edited after they ran (X1, omgång 17)
+
+`20261006100000_en_larare_har_en_tjanst` and `20261010100000_ett_amne_kan_vaga_mer_an_sina_minuter` each had one SQL comment edited after they had
+run, to take a real municipality's name out of a public repo. Only a comment changed: no statement did. `prisma migrate deploy` ("No pending migrations to apply") and
+`prisma migrate status` ("Database schema is up to date") are not affected, since neither compares a checksum of an applied migration with the file; the
+`_prisma_migrations` checksum of these two is therefore no longer the sha256 of the file, and stays so. Nothing in `scripts/` compares it for them. A check that does
+compare the file's sha256 with production's (as `prod-efter.sql` does for the migrations that name it) has to leave these two out.
+
 ## 3. Create the API's least-privilege database role
 
 The API must **never** connect as `postgres` (the owner bypasses RLS). Create

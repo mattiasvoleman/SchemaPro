@@ -154,7 +154,11 @@ export function StaffingPolicyCard({ id = "staffing-policy" }: { id?: string }) 
             </Button>
           </div>
           {/* The source, in full: a number offered without its provenance is a
-              number the school cannot defend at the samverkan table. */}
+              number the school cannot defend at the samverkan table. It says
+              whose kind of source it is ("a municipality's riktmärke") and not
+              which municipality: the repo holds no real municipality (X1), and
+              a school that must cite it by name finds it where the number came
+              from. */}
           <p id={`${id}-riktmarke-source`} className="text-xs text-foreground">
             {t("riktmarkeSource")}
           </p>
