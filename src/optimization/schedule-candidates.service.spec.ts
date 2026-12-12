@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
@@ -917,10 +917,14 @@ describe('ScheduleCandidatesService', () => {
             throw error;
           }
         });
+        const log = jest.spyOn(Logger.prototype, 'log');
         await startAndRun(dto({ count: 2 }));
         expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
         expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
         expect(stored).toHaveLength(2);
+        // Said once, for the end that committed: the first try, whose commit was lost, said nothing (g622 Obs 1).
+        expect(log.mock.calls.filter(([line]) => String(line).startsWith('Candidate run succeeded'))).toHaveLength(1);
+        log.mockRestore();
       });
 
       it('is made once more when the first try had committed and its answer was lost: the second finds the run finished under the lock, and writes nothing', async () => {
@@ -931,19 +935,90 @@ describe('ScheduleCandidatesService', () => {
           if (run.status === 'SUCCEEDED' && attempts++ === 0) throw lost();
           return result;
         });
-        await startAndRun(dto({ count: 2 }));
-        expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
-        // The end was written once, and its removal of the older runs once: the second try left at the lock.
-        expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(1);
-        expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(1);
-        expect(stored).toHaveLength(2);
+        const log = jest.spyOn(Logger.prototype, 'log');
+        try {
+          await startAndRun(dto({ count: 2 }));
+          expect(run).toMatchObject({ status: 'SUCCEEDED', progress: 2 });
+          // The end was written once, and its removal of the older runs once: the second try left at the lock.
+          expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(1);
+          expect(tx.scheduleCandidateRun.deleteMany).toHaveBeenCalledTimes(1);
+          expect(stored).toHaveLength(2);
+          // The run did succeed, and the try that found it so says it: once (g705 R4: before, no line at all).
+          expect(log.mock.calls.filter(([line]) => String(line).startsWith('Candidate run succeeded')).length).toBe(1);
+        } finally {
+          log.mockRestore();
+        }
+      });
+
+      it('says that a first candidate ended the run once, for the write that committed, and says nothing of it for a run that went on or was refused (g622 Obs 1)', async () => {
+        const deadlock = () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' });
+        const original = prisma.withRls.getMockImplementation()!;
+        let attempts = 0;
+        prisma.withRls.mockImplementation(async (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => {
+          const before = { ...run };
+          try {
+            const result = await original(userArg, fn);
+            // The write that ends the run at its first candidate is the only one that leaves it FAILED here: its COMMIT is refused, and nothing of it reached the database.
+            if (run.status === 'FAILED' && attempts++ === 0) throw deadlock();
+            return result;
+          } catch (error) {
+            run = before;
+            throw error;
+          }
+        });
+        const log = jest.spyOn(Logger.prototype, 'log');
+        try {
+          proxy.solveCandidate.mockResolvedValueOnce(solved({ status: 'INFEASIBLE', lessons: [], lunches: null, conflicts: conflictAnalysis }));
+          await startAndRun();
+          expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATES_FIRST_FAILED });
+          const said = (start: string) => log.mock.calls.filter(([line]) => String(line).startsWith(start)).length;
+          expect(said('Candidate run stopped')).toBe(1);
+          expect(said('Candidate run succeeded')).toBe(0);
+        } finally {
+          log.mockRestore();
+        }
+      });
+
+      it('says nothing of a success for a run that was cancelled before its end, and for one with nothing applicable, and nothing of a stop for a run that went the whole way (g622 Obs 1)', async () => {
+        const original = prisma.withRls.getMockImplementation()!;
+        prisma.withRls.mockImplementation(async (userArg: AuthenticatedUser, fn: (client: unknown) => Promise<unknown>) => {
+          const result = await original(userArg, fn);
+          // A DELETE sets the run CANCELLING after the last candidate is stored: the end finds it so under its lock and cancels it.
+          if (stored.length === 2 && run.status === 'RUNNING') run.status = 'CANCELLING';
+          return result;
+        });
+        const log = jest.spyOn(Logger.prototype, 'log');
+        try {
+          await startAndRun(dto({ count: 2 }));
+          const said = (start: string) => log.mock.calls.filter(([line]) => String(line).startsWith(start)).length;
+          expect(run.status).not.toBe('SUCCEEDED');
+          expect(said('Candidate run succeeded')).toBe(0);
+          // Nothing applicable: the run ends FAILED, and that is not a success either.
+          prisma.withRls.mockImplementation(original);
+          run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
+          proxy.solveCandidate.mockResolvedValue(solved({ lessons: [], lunches: null, rejected: true }));
+          await startAndRun(dto({ count: 2 }));
+          expect(run).toMatchObject({ status: 'FAILED', errorCode: CANDIDATES_NONE_APPLICABLE });
+          expect(said('Candidate run succeeded')).toBe(0);
+          // A run that went the whole way has not stopped at its first candidate.
+          log.mockClear();
+          run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
+          proxy.solveCandidate.mockResolvedValue(solved());
+          await startAndRun(dto({ count: 2 }));
+          expect(run).toMatchObject({ status: 'SUCCEEDED' });
+          expect(said('Candidate run succeeded')).toBe(1);
+          expect(said('Candidate run stopped')).toBe(0);
+        } finally {
+          log.mockRestore();
+        }
       });
 
       it('is made twice at most, and a candidate\'s write is not made once more after a lost connection (it would insert the candidate again)', async () => {
         tx.scheduleCandidateRun.update.mockRejectedValueOnce(lost()).mockRejectedValueOnce(lost());
         await startAndRun(dto({ count: 2 }));
         expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
-        expect(run).toMatchObject({ status: 'FAILED' });
+        // Two lost connections end the run in the page's sentence for a database that could not be written to, and not in the driver's English with no code (g623 F6).
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_DETAIL });
 
         tx.scheduleCandidate.create.mockClear();
         run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };

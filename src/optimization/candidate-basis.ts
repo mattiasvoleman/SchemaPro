@@ -569,6 +569,17 @@ export function basisInputsOf(source: BasisSource): BasisInputs {
             },
           }
         : {}),
+      // Undantag med flit: a lock that stands over its class's meal on purpose, beside the lock it is of. A run solved before the answer yes
+      // was another question, and the one that says so is the rules': the school let a rule give way, which is no change of its classes or groups
+      // (g469 L-1). Only when a lock carries one, so every other school's part hashes as before. A school that has one reads one run as stale, once,
+      // when the key moves; BASIS_VERSION is not raised for it, which would make every open run of every school stale.
+      ...(payload.fixedLessons.some((lesson) => lesson.exemptFromLunch === true)
+        ? {
+            lockedLunchExemptions: payload.fixedLessons
+              .filter((lesson) => lesson.exemptFromLunch === true)
+              .map((lesson) => fixedLessonContent(lesson, realOf)),
+          }
+        : {}),
       storedRules: source.storedRules,
     },
     rosters: {
@@ -594,15 +605,6 @@ export function basisInputsOf(source: BasisSource): BasisInputs {
             lockedStudentCounts: payload.fixedLessons
               .filter((lesson) => lesson.studentCount !== undefined)
               .map((lesson) => ({ ...fixedLessonContent(lesson, realOf), studentCount: lesson.studentCount })),
-          }
-        : {}),
-      // Undantag med flit: a lock that stands over its class's meal on purpose, beside the lock it is of. A run solved before the answer yes
-      // was another question. Only when a lock carries one, so every other school's part hashes as before.
-      ...(payload.fixedLessons.some((lesson) => lesson.exemptFromLunch === true)
-        ? {
-            lockedLunchExemptions: payload.fixedLessons
-              .filter((lesson) => lesson.exemptFromLunch === true)
-              .map((lesson) => fixedLessonContent(lesson, realOf)),
           }
         : {}),
       // Elevernas håltimmar: the pupils' cohorts, in real ids (a lock by its

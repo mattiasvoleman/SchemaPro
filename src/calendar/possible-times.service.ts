@@ -254,7 +254,10 @@ export class PossibleTimesService {
       }
 
       const reading = Date.now();
-      const data = await readSwapData(tx, user, academicYearId);
+      // A brick on the tray is laid by this answer, so its teachers' day rules are read though none of their lessons stands (g567 L-9, g702 F10): a teacher whose lessons are all out is ranked with no day
+      // limit otherwise, and the read of the post is never recorded. As the proposal and the question to the engine read them (board-fill).
+      const alsoTeacherIds = found.lesson.unplaced ? [found.lesson.lesson.teacherId, found.lesson.lesson.coTeacherId].filter((id): id is string => id !== null) : [];
+      const data = await readSwapData(tx, user, academicYearId, alsoTeacherIds.length > 0 ? { alsoTeacherIds } : {});
       const indexing = Date.now();
       const unplaced = found.lesson.unplaced ? [found.lesson.lesson] : [];
       const context = await this.contextOf(tx, data, unplaced);

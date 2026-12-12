@@ -1320,7 +1320,11 @@ describe('OptimizationJobsService', () => {
         tx.optimizationJob.findUnique.mockResolvedValue(failed(23 * hour));
         await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: true });
         tx.optimizationJob.findUnique.mockResolvedValue(failed(25 * hour));
-        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: false });
+        // Said as the run given up, and not as an answer kept for 24 hours: it is not there (g635 F7).
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: false, errorCode: ENGINE_RUN_ABANDONED, error: ABANDONED_MESSAGE });
+        // The same for a row that says it is kept and has no answer at all (the process died after the commit that marked it).
+        tx.optimizationJob.findUnique.mockResolvedValue(row({ status: 'FAILED', error: ANSWER_KEPT_MESSAGE, errorCode: ENGINE_ANSWER_KEPT, answerStoredAt: null }));
+        await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ status: 'FAILED', answerKept: false, errorCode: ENGINE_RUN_ABANDONED, error: ABANDONED_MESSAGE });
         // A lapsed run (the sweep has not come round) with an answer that old.
         tx.optimizationJob.findUnique.mockResolvedValue(running(new Date(Date.now() - 60_000), { answerStoredAt: new Date(Date.now() - 25 * hour) }));
         await expect(service.get(JOB_ID, testUser())).resolves.toMatchObject({ answerKept: false });
