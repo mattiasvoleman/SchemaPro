@@ -312,7 +312,7 @@ describe("Kontrollera veckan: the button", () => {
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
     const region = await screen.findByRole("region", { name: "weekCheck.title" });
     expect(within(region).getByText("weekCheck.verdict.TIGHT")).toBeInTheDocument();
-    // "Åk 7 ligger på 94 % av ramtiden", and the row a refused run would show under it.
+    // "Åk 7 ligger på minst 94 % av ramtiden", and the row a refused run would show under it.
     expect(within(region).getByText("weekCheck.yearTight(7|94)")).toBeInTheDocument();
     expect(within(region).getByText("engineMessages.TIGHT_WEEK_LOAD(7|2068|2200|94)")).toBeInTheDocument();
     // Not a question: nothing was asked to run.

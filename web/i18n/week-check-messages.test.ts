@@ -7,7 +7,7 @@ import sv from "@/messages/sv.json";
 
 /**
  * Kontrollera veckan's own words, checked against the catalogues as the reader gets them. The component tests echo
- * keys, so they prove which sentence is said, never what the catalogue holds: "Åk 7 är 94 % full. Kör ändå?" is the
+ * keys, so they prove which sentence is said, never what the catalogue holds: "Åk 7 är minst 94 % full. Kör ändå?" is the
  * sentence the phase was asked for, and it is only ever read through the real ICU.
  */
 

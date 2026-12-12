@@ -144,7 +144,7 @@ export function runErrorText(
   if (code) {
     // Through the same function as every other engine sentence (defaults of a sentence's branches, the numeric twin of a figure the gateway writes with a comma): an empty
     // English comes back for a code the catalogue lacks or a sentence that cannot be said, and the ladder goes on (g438 L-2).
-    const said = engineMessage(tEngine, { code, message: "", params: run.errorParams as Record<string, string | number> | null | undefined });
+    const said = engineMessage(tEngine, { code, message: "", params: run.errorParams });
     if (said !== "") return said;
   }
   return run.error ?? t("runErrors.generic");
