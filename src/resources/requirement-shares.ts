@@ -131,7 +131,6 @@ export async function lockPostsForShares(tx: PrismaClient, requirementIds: reado
 }
 
 /** Deletes a row's shares: the first of a replacing write's three statements. */
-
 export async function clearShares(tx: PrismaClient, requirementId: string): Promise<void> {
   await tx.teachingRequirementShare.deleteMany({ where: { requirementId } });
 }

@@ -171,9 +171,14 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
   const otherDays = new Map<string, Promise<DayRead>>();
   let sites: Promise<SiteMap> | undefined;
   const read: string[] = [];
-  // Each decision's time later than the one before it, as one write after another gave them: Ångra takes a lesson's newest first.
-  let last = 0;
-  const stamp = (): Date => new Date((last = Math.max(Date.now(), last + 1)));
+  // Each decision's time later than the one before it ON THE SAME LESSON, as one write after another gave them: Ångra takes a lesson's newest first, and only a lesson's own
+  // decisions are compared. One counter for the whole day put the 200th decision of an apply 199 ms ahead of the clock; one per lesson keeps it a millisecond or two (g614 L-5).
+  const lastOn = new Map<string, number>();
+  const stamp = (lessonId: string): Date => {
+    const at = Math.max(Date.now(), (lastOn.get(lessonId) ?? 0) + 1);
+    lastOn.set(lessonId, at);
+    return new Date(at);
+  };
 
   const lessonOf = (id: string): LessonState => {
     const lesson = lessons.get(id);
@@ -316,7 +321,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       let row = args.existing ? decisions.find((candidate) => candidate.id === args.existing!.id) : undefined;
       if (args.existing) {
         if (!row) throw new Error('A day apply writes the decisions it has read.');
-        Object.assign(row, { decision: args.decision, removedTeachers, substituteId: args.substituteId, previousNote, decidedByUserId: args.decidedByUserId, decidedAt: stamp() });
+        Object.assign(row, { decision: args.decision, removedTeachers, substituteId: args.substituteId, previousNote, decidedByUserId: args.decidedByUserId, decidedAt: stamp(args.lessonId) });
         if (row.write !== 'NEW') row.write = 'WRITTEN';
       } else {
         row = {
@@ -330,7 +335,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
           substituteId: args.substituteId,
           previousNote,
           decidedByUserId: args.decidedByUserId,
-          decidedAt: stamp(),
+          decidedAt: stamp(args.lessonId),
           write: 'NEW',
         };
         decisions.push(row);

@@ -203,6 +203,22 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     const counted = await service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Lärarens lov', startDate: day(D, 40), endDate: day(D, 44) }], dryRun: true }, asTeacher);
     assert.equal(counted.created, 1, 'the count is a read: it is not a promise the write will go');
   });
+
+  await check('(kg) a dry run against the year of another school is refused as the write is, and not counted (g498 L-6)', async () => {
+    // An administrator of another school: the year is not theirs, so a read finds no row (RLS), where a teacher of this school finds it and is only not allowed to lock it (kf).
+    const stranger = await owner.school.create({ data: { name: 'Kalenderprob 2', slug: `${randomUUID().slice(0, 8)}-kalender`, timezone: TZ } });
+    const outsider = await owner.user.create({ data: { schoolId: stranger.id, authId: randomUUID(), role: 'SCHOOL_ADMIN', firstName: 'outsider', lastName: 'Probe', email: `outsider@${slug}.test`, adminProfile: 'FULL' } });
+    const asOutsider: AuthenticatedUser = { authId: outsider.authId, role: Role.SCHOOL_ADMIN, userId: outsider.id, schoolId: stranger.id, adminProfile: 'FULL' as const };
+    const lovBefore = await breakCount();
+    await lesson(g7.id, day(D, 51));
+    const ask = (dryRun: boolean) =>
+      rejection(() => service.applyCalendar({ academicYearId: year.id, breaks: [{ name: 'Främmande lov', startDate: day(D, 50), endDate: day(D, 52) }], dryRun }, asOutsider));
+    const written = await ask(false);
+    const dry = await ask(true);
+    assert.equal(written.status, 409);
+    assert.deepEqual([dry.status, dry.message], [written.status, written.message]);
+    assert.equal(await breakCount(), lovBefore);
+  });
 }
 
 main().catch((error) => {
