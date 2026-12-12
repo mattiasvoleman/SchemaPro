@@ -876,7 +876,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
   const cells = (weeks: number[], odd: number[]): number =>
     weeks.reduce((sum, count, period) => sum + (odd[period]! > 0 ? 1 : 0) + (count - odd[period]! > 0 ? 1 : 0), 0);
 
-  // Åk 9 at Kunskapsskolan Västerås: slöjd switches groups on 3/4 January, Musik and Bild on 10/11, and
+  // Åk 9 at a school with this shape: slöjd switches groups on 3/4 January, Musik and Bild on 10/11, and
   // Hemkunskap ends on 21 December and starts again on 11 January (found 2026-11-19).
   const slojdAutumn = [{ startDate: '2026-08-18', endDate: '2027-01-03' }];
   const slojdSpring = [{ startDate: '2027-01-04', endDate: '2027-06-07' }];
@@ -884,15 +884,15 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
   const musikSpring = [{ startDate: '2027-01-11', endDate: '2027-06-07' }];
   const hemkunskapAutumn = [{ startDate: '2026-08-18', endDate: '2026-12-21' }];
   const hemkunskapSpring = [{ startDate: '2027-01-11', endDate: '2027-06-07' }];
-  const KUNSKAPSSKOLAN = [slojdAutumn, slojdSpring, musikAutumn, musikSpring, hemkunskapAutumn, hemkunskapSpring, [ALL_YEAR]];
+  const GRADE_NINE_PERIODS = [slojdAutumn, slojdSpring, musikAutumn, musikSpring, hemkunskapAutumn, hemkunskapSpring, [ALL_YEAR]];
 
   it('cuts the school this was found at into two periods, where it was four with six weeks to solve', () => {
-    const before = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN)!;
+    const before = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS)!;
     // The autumn to the week of 21 December, then the two weeks of the lov, each its own, then the spring.
     expect(before.weeks).toEqual([19, 1, 1, 22]);
     expect(cells(before.weeks, before.oddWeeks)).toBe(6);
 
-    const after = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([JULLOV]))!;
+    const after = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([JULLOV]))!;
     // The week of 21 December has a Monday of school and is the autumn's last; 28 December and 4 January have none.
     expect(after.weeks).toEqual([19, 22]);
     expect(after.oddWeeks).toEqual([9, 11]);
@@ -916,7 +916,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
   });
 
   it('says in its sentences the days of the weeks the period is: a Monday, a Sunday or the läsår’s own day', () => {
-    const periods = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([JULLOV]))!;
+    const periods = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([JULLOV]))!;
     for (const [period, expected] of [
       [0, ' Counted for the weeks from 2026-08-17 to 2027-01-10, which is when these run together.'],
       [1, ' Counted for the weeks from 2027-01-11 to 2027-06-11, which is when these run together.'],
@@ -954,7 +954,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
       lov('2027-03-01', '2027-03-05'),
       lov('2027-03-29', '2027-04-02'),
     ];
-    const periods = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school(four))!;
+    const periods = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school(four))!;
     // The autumn is 19 weeks less the höstlov; the spring 22 weeks less the sportlov and the påsklov.
     expect(periods.weeks).toEqual([18, 20]);
     // One run of days each: no stretch of the autumn lies in the spring, and the spring is not cut at its lov.
@@ -969,7 +969,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
 
   it('leaves a week that is only partly a lov a school week, whichever of its days the lov takes', () => {
     // 28 December to 7 January: the week of the 28th is closed, the week of 4 January has its Friday.
-    const partly = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lov('2026-12-28', '2027-01-07')]))!;
+    const partly = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lov('2026-12-28', '2027-01-07')]))!;
     expect(partly.weeks).toEqual([19, 1, 22]);
     expect(partly.weekPeriods.filter((period) => period === null)).toHaveLength(1);
     expect(partly.weekPeriods[19]).toBeNull();
@@ -994,48 +994,48 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
 
   describe('a break for some årskurser', () => {
     const lower = (min: number | null, max: number | null) => lov('2026-12-22', '2027-01-09', [min, max]);
-    const unchanged = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN)!;
+    const unchanged = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS)!;
 
     it('is a lov for the school only where every group of the year is inside it', () => {
       // Åk 1 to 6 are off; åk 9 is taught, so the weeks are school weeks and the cut is the one it was.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 6)], [3, 9]))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 6)], [3, 9]))).toEqual(unchanged);
       // Only åk 3 and åk 6 are in the school: both off, so the weeks are closed.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 6)], [3, 6, 3]))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 6)], [3, 6, 3]))!.weeks).toEqual([19, 22]);
       // The bounds are inclusive, and one bound is enough: from åk 7, to åk 6.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(7, null)], [7, 9]))!.weeks).toEqual([19, 22]);
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(null, 6)], [1, 6]))!.weeks).toEqual([19, 22]);
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(null, 6)], [1, 7]))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(7, null)], [7, 9]))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(null, 6)], [1, 6]))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(null, 6)], [1, 7]))).toEqual(unchanged);
     });
 
     it('is no lov for a group with no årskurs, which only a break for the whole school closes', () => {
       // A nivågrupp across several years is not shown to be inside, and publish keeps its lessons (breakCoversGroup).
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 6)], [3, null]))).toEqual(unchanged);
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([JULLOV], [3, null, 9]))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 6)], [3, null]))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([JULLOV], [3, null, 9]))!.weeks).toEqual([19, 22]);
       // A year that lists no group is asked as one group of no year.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 9)], []))).toEqual(unchanged);
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([JULLOV], []))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 9)], []))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([JULLOV], []))!.weeks).toEqual([19, 22]);
     });
 
     it('closes a day for a group by any one of the breaks, the school’s own and a span’s together', () => {
       // åk 1–6 and åk 7–9 by two breaks: every group is off every day.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 6), lower(7, 9)], [3, 9]))!.weeks).toEqual([19, 22]);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 6), lower(7, 9)], [3, 9]))!.weeks).toEqual([19, 22]);
       // But åk 7 is in neither of åk 1–6 and åk 8–9: a school week.
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lower(1, 6), lower(8, 9)], [3, 7, 9]))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lower(1, 6), lower(8, 9)], [3, 7, 9]))).toEqual(unchanged);
     });
 
     it('does not take a prao week for åk 9 from the school, whose other years are taught', () => {
       const prao = lov('2027-01-04', '2027-01-08', [9, 9]);
-      expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([prao], [7, 9]))).toEqual(unchanged);
+      expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([prao], [7, 9]))).toEqual(unchanged);
       // A school that holds only åk 9 has no school in that week: it is not one of its weeks.
-      const onlyNine = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([prao], [9]))!;
+      const onlyNine = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([prao], [9]))!;
       expect(onlyNine.weekPeriods[21 - 1]).toBeNull();
       expect(onlyNine.weeks).toEqual([19, 1, 22]);
     });
   });
 
   it('is the cut it was where no break closes a week: the same periods, to the last number', () => {
-    const unchanged = yearPeriodsOf(YEAR, KUNSKAPSSKOLAN)!;
-    const same = (days: SchoolDays | undefined) => expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, days)).toEqual(unchanged);
+    const unchanged = yearPeriodsOf(YEAR, GRADE_NINE_PERIODS)!;
+    const same = (days: SchoolDays | undefined) => expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, days)).toEqual(unchanged);
     same(undefined);
     same(school([]));
     // A day, a Saturday and Sunday, the days of a week that has two days beside it, a break outside the läsår.
@@ -1061,7 +1061,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
     expect(yearPeriodsOf(YEAR, [[{ startDate: '2026-12-28', endDate: '2027-01-03' }]], school([JULLOV]))!.weeks).toEqual([41, 1]);
     expect(yearPeriodsOf(YEAR, [[{ startDate: null, endDate: '2027-06-12' }]], school([JULLOV]))).toBeNull();
     // A lov over the whole läsår has no school week to cut.
-    expect(yearPeriodsOf(YEAR, KUNSKAPSSKOLAN, school([lov('2026-01-01', '2027-12-31')]))).toBeNull();
+    expect(yearPeriodsOf(YEAR, GRADE_NINE_PERIODS, school([lov('2026-01-01', '2027-12-31')]))).toBeNull();
   });
 
   it('keeps the weeks of a lov that an entry is dated in alone: a lovskola is a week, as it was, and not every week', () => {
@@ -1069,7 +1069,7 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
     // refuses one): read as every period it would take its hour in every week of the year. Its week stays a week of
     // the cut, for it and the entries that run in it; the other week of the lov is none.
     const inLov = [{ startDate: '2026-12-28', endDate: '2027-01-03' }];
-    const periods = yearPeriodsOf(YEAR, [...KUNSKAPSSKOLAN, inLov], school([JULLOV]))!;
+    const periods = yearPeriodsOf(YEAR, [...GRADE_NINE_PERIODS, inLov], school([JULLOV]))!;
     expect(periods.weeks).toEqual([19, 1, 22]);
     expect(periods.weekPeriods.slice(18, 23)).toEqual([0, 1, null, 2, 2]);
     expect(periods.masks[periods.masks.length - 1]).toEqual([false, true, false]);
@@ -1080,11 +1080,11 @@ describe('yearPeriodsOf: a week with no school day is no week of the cut', () =>
       [{ from: '2027-01-11', to: '2027-06-11' }],
     ]);
     // A post outside the läsår is every period, as it was.
-    const outside = yearPeriodsOf(YEAR, [...KUNSKAPSSKOLAN, [{ startDate: '2027-07-01', endDate: '2027-07-10' }]], school([JULLOV]))!;
+    const outside = yearPeriodsOf(YEAR, [...GRADE_NINE_PERIODS, [{ startDate: '2027-07-01', endDate: '2027-07-10' }]], school([JULLOV]))!;
     expect(outside.weeks).toEqual([19, 22]);
     expect(outside.masks[outside.masks.length - 1]).toBeUndefined();
     // An entry that touches a week with school as well is dated against the school weeks alone: no week of the lov is kept.
-    const across = yearPeriodsOf(YEAR, [...KUNSKAPSSKOLAN, [{ startDate: '2026-12-28', endDate: '2027-01-12' }]], school([JULLOV]))!;
+    const across = yearPeriodsOf(YEAR, [...GRADE_NINE_PERIODS, [{ startDate: '2026-12-28', endDate: '2027-01-12' }]], school([JULLOV]))!;
     expect(across.weeks).toEqual([19, 1, 21]);
     expect(across.weekPeriods.filter((period) => period === null)).toHaveLength(2);
     // Where it is dated against school weeks it is cut: a post of the autumn that ends in the lov is the autumn's, and

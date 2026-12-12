@@ -265,7 +265,7 @@ describe('RealtimeGateway', () => {
       jwt.verifyAsync.mockResolvedValue({ sub: AUTH_ID });
       tx.user.findFirst.mockResolvedValue(null);
       tx.$queryRaw.mockResolvedValue([
-        { member_id: MEMBER, huvudman_id: 'h', huvudman_name: 'Vimmerby kommun', member_role: 'PLANERARE',
+        { member_id: MEMBER, huvudman_id: 'h', huvudman_name: 'Exempelby kommun', member_role: 'PLANERARE',
           first_name: 'Pia', last_name: 'Planerare', school_id: SCHOOL_ID },
       ]);
       const client = makeSocket({ token: TOKEN, school: SCHOOL_ID });

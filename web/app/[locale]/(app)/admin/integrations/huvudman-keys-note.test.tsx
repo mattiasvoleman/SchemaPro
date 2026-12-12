@@ -20,7 +20,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 const get = api.get as unknown as Mock;
 
-const owner = { id: "h", name: "Vimmerby kommun", organisationNumber: null, since: "2026-10-01T08:00:00.000Z", acceptedBy: null };
+const owner = { id: "h", name: "Exempelby kommun", organisationNumber: null, since: "2026-10-01T08:00:00.000Z", acceptedBy: null };
 const view = (patch: Partial<SchoolHuvudman>): SchoolHuvudman => ({ owner, requests: [], readers: [], keys: [], history: [], ...patch });
 
 function renderNote() {

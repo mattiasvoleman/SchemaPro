@@ -16,7 +16,7 @@
 --   * Three decimals: the factors schools publish are 0.6, 0.75, 1.15, 1.333;
 --     three places carry all of them, and NUMERIC(4,3) holds 0.000..9.999.
 --   * CHECK 0.5..3.0 (Subjects_loadFactor_is_sane), mirroring the DTO. The
---     range holds every published model we found (Vimmerby's 0.6–0.8 for
+--     range holds every published model we found (one municipality's 0.6–0.8 for
 --     praktisk-estetiska ämnen, Skola24 examples above 1 for heavy-rättning
 --     subjects) with room; below a half a lesson is barely counted, which is
 --     what teacherLoadPercent per row is for, and above three is a typo. The

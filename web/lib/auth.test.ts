@@ -159,7 +159,7 @@ describe("getSession, the login's schools", () => {
 
 describe("getSession, the huvudman's reader (Huvudman)", () => {
   const fetchMock = vi.fn();
-  const HUVUDMAN = { id: "h-1", name: "Vimmerby kommun", role: "PLANERARE" as const, memberId: "m-1", firstName: "Pia", lastName: "Planerare" };
+  const HUVUDMAN = { id: "h-1", name: "Exempelby kommun", role: "PLANERARE" as const, memberId: "m-1", firstName: "Pia", lastName: "Planerare" };
   const reads = (schoolId: string, current = false): MySchool => ({
     schoolId,
     schoolName: "Granen",

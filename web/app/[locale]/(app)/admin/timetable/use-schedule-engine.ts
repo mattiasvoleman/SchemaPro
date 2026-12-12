@@ -35,7 +35,7 @@ export function useScheduleEngine(inputs: Pick<TimetableReads, "groups" | "shown
 
   /*
    * The groups, split by kind. A school has a couple of dozen classes and can
-   * have hundreds of teaching groups — Kunskapsskolan has 24 and 300 — so one
+   * have hundreds of teaching groups, so one
    * flat list buries the class a rektor is looking for.
    */
   /** The groups of the year on screen: a lesson added here belongs to it. */

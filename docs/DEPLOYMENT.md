@@ -197,6 +197,14 @@ statements, thirty-eight `VALIDATE CONSTRAINT`, are safe to repeat).
 
 A migration that opens with a guard of function bodies (`md5(pg_proc.prosrc)` against the body it was written for, as `20270321090000` and `20270323090000` do) stops, and changes nothing, only when the file runs as one statement, which `migrate deploy` does. Run by hand with `psql -f` and without `-v ON_ERROR_STOP=1` or `-1`, the guard's error is printed and the `CREATE OR REPLACE` that follow still run and write over the body the guard was there to protect.
 
+### 2.2 Two migrations whose comments were edited after they ran (X1, omgång 17)
+
+`20261006100000_en_larare_har_en_tjanst` and `20261010100000_ett_amne_kan_vaga_mer_an_sina_minuter` each had one SQL comment edited after they had
+run, to take a real municipality's name out of a public repo. Only a comment changed: no statement did. `prisma migrate deploy` ("No pending migrations to apply") and
+`prisma migrate status` ("Database schema is up to date") are not affected, since neither compares a checksum of an applied migration with the file; the
+`_prisma_migrations` checksum of these two is therefore no longer the sha256 of the file, and stays so. Nothing in `scripts/` compares it for them. A check that does
+compare the file's sha256 with production's (as `prod-efter.sql` does for the migrations that name it) has to leave these two out.
+
 ## 3. Create the API's least-privilege database role
 
 The API must **never** connect as `postgres` (the owner bypasses RLS). Create
@@ -3930,7 +3938,7 @@ UUID, and as the owner:
 
 ```sql
 insert into "Huvudmen" (name, "organisationNumber", "municipalityCode")
-values ('Exempelkommun', '2120000001', '0884');
+values ('Exempelkommun', '2120000001', '9901');
 
 insert into "HuvudmanMembers" ("huvudmanId", "authId", email, "firstName", "lastName", role, "invitedAt")
 values (
@@ -6864,7 +6872,7 @@ while the file's transaction is open.
   `app.ss12000_source_secrets` in 20261212090300, `app.meal_letter` and `app.meal_letter_schools` in 20270123090000 (with
   their `COMMENT ON FUNCTION`). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets
   whatever it does not repeat. Do not edit the migration after it has run: its checksum is in production's
-  `_prisma_migrations`.
+  `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 26.3 What is not done here
 
@@ -7180,7 +7188,7 @@ they are created), `ACCESS SHARE` on the tables they read until it commits: that
   `absence_stats_month`, `_plan`, `_trim` in 20270121090000; `gallring_purge` in 20270204091000; `gallring_pseudonymise` in
   20270206091000. The whole file is `scripts/prod-checks/jobbdorrar-aterstallning.sql`, built from those bodies and proved to restore bodies,
   attributes and comments (`md5(prosrc)` of each of the 38 equals the "Before" column after it has run). Copy the whole statement, language and settings included, because `CREATE OR REPLACE` resets whatever it does not repeat.
-  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations`.
+  Do not edit the migration after it has run: its checksum is in production's `_prisma_migrations` (except the two named in 2.2, whose comments were edited to take a name out).
 
 ### 29.3 What is not done here
 
@@ -7939,7 +7947,7 @@ So what the clique rows buy is a smaller model and a search that does a little m
 
 **What it is.** §35.1–35.10 measured one road to a first timetable, Generera from nothing, in the engine. The product has more. *Lägg det som går* (the board's fill, `src/board-fill/fill-plan.ts`, E7a) lays bricks one at a time with no engine. *Fråga motorn* (E7b) asks the engine whether the bricks the fill left can be laid with every other lesson standing (`pinnedLessons`). A Generera that lets the lessons the school locked stand sends them as locked lessons (`fixedLessons`, the post's count reduced by them), and *Håll resten* (E11) sends the lessons the machine laid last time the same way, so a Generera that keeps locks and *Håll resten* put the same question to the engine, and *Fråga motorn* puts it with pins instead of locks. M10 measured these on the corpus's weeks of the school's form with three scripts: `scripts/bench/first-schedule-export.py` (the weeks, empty; a week with terms as its autumn week, the posts that run in the autumn and all year, without the terms' mask), `scripts/bench/first-schedule-fill.ts` (the fill round by round, with the service's own options and its cap of 80 bricks, which `FILL_MAX_BRICKS` was then and is not since E7c (160); `--cap` defaults to 80) and `scripts/bench/first-schedule-engine.py` (`ask` and `hold`: the engine on what the fill left, and on a week with part of it held).
 
-**The weeks.** The whole school's form, `n30-g10-m0-s1-t5-y0.0.0.3.10.10-h`: 30 classes in the years 4–9, ten subjects in groups in years 8 and 9 and three in year 7, half groups, terms, five minutes between lessons; in its autumn view 302 posts and 724 lessons (868 over the year). With it the three-classes-a-year form `n9-g10-m0-s1-t5-h` (234 lessons in the autumn) and the corpus's weeks of 207 to 546 lessons, from the forms that are laid easily (every subject by class, `n24-g0-m0-s1`) to the ones that are not. **The `n9` weeks have 207–288 lessons; the week of about 800 is the whole school's.** The weeks are the corpus's (§35.7: random groups of pupils, lessons of 60 or 90 minutes, no dining hall), and "has a timetable" is known only for the cliff weeks (they have witnesses), not for the whole school's week.
+**The weeks.** The whole school's form, `n30-g10-m0-s1-t5-y0.0.0.3.10.10-h`: 30 classes in the years 4–9, ten subjects in groups in years 8 and 9 and three in year 7, half groups, terms, five minutes between lessons; in its autumn view 302 posts and 724 lessons (868 over the year). With it the three-classes-a-year form `n9-g10-m0-s1-t5-h` (234 lessons in the autumn) and the corpus's weeks of 207 to 546 lessons, from the forms that are laid easily (every subject by class, `n24-g0-m0-s1`) to the ones that are not. **The `n9` weeks have 207–288 lessons; the corpus's week of 30 classes has 724 in its autumn view.** The weeks are the corpus's (§35.7: random groups of pupils, lessons of 60 or 90 minutes, no dining hall), and "has a timetable" is known only for the cliff weeks (they have witnesses), not for the whole school's week.
 
 **(a) *Lägg det som går* from an empty week.** `planFill` as the service runs it (fewest starts first, keep open, points, 5-minute steps), each round's lessons locked in the world the next round reads (as *Ta in* does), then the bricks that were left asked again with the same cap until a round lays none. **No judge:** the figures are what the planner lays, so a ceiling for what the judge lets through, and the seconds are the planner's alone (a proposal is given 20 s with the judge's questions in them, a *Ta in* of 80 lessons takes 15–40 s at 20 ms to the database: `docs/schedule-editing.md`). Lessons laid, of the bricks:
 

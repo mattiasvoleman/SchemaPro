@@ -4465,8 +4465,8 @@ class SchedulerSolver:
         NAMED BY DELETION, not by a rule of thumb and not by CP-SAT's
         assumption cores. The first version named "the classes that cannot
         avoid a packed day", which is one way a week fails and not the way a
-        real one did: twenty-four classes with no lessons at all, sent to a
-        hall of 115 seats, cannot be seated in five thirty-minute waves — no
+        real one did: a school's classes with no lessons at all, sent to a
+        hall too small to seat them in five thirty-minute waves — no
         packed day anywhere — and the school read "0 class(es)". Assumption
         literals were tried next and could not reproduce the proof in ten
         seconds: with assumptions CP-SAT runs one thread and keeps presolve

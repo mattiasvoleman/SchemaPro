@@ -13,7 +13,7 @@ import { IsBoolean, IsEnum, IsInt, IsNumber, IsOptional, IsPositive, Max, Min } 
  *
  * The one field with NO default is the riktmärke, fullTimeTeachingMinutesPerWeek.
  * The central agreement fixes no weekly teaching measure and kommuner differ
- * (Vimmerby 1 080, national median 1 090), so absent and null both mean "the
+ * (one municipality 1 080, national median 1 090), so absent and null both mean "the
  * school has not chosen one" and every teacher reads NO_TARGET. The form
  * suggests 1 080 and cites its source; this class supplies nothing.
  *

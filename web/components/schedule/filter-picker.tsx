@@ -29,8 +29,8 @@ import { cn } from "@/lib/utils";
  * places out of four.
  *
  * SECTIONS ARE OPTIONAL and exist for the one list that needs them. A school
- * has a couple of dozen classes and can have hundreds of teaching groups —
- * Kunskapsskolan has 24 and 300 — so mixing those two into one list buries the
+ * has a couple of dozen classes and can have hundreds of teaching groups, so
+ * mixing those two into one list buries the
  * class a rektor wants. Teachers and rooms are one list each and pass a single
  * unlabelled section.
  */

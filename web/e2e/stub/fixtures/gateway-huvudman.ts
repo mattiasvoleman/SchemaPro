@@ -16,7 +16,7 @@ export const HUVUDMAN_OF_STUB = {
   id: "0f0f0f0f-0000-4000-8000-000000000001",
   name: "Exempelkommun",
   organisationNumber: "2120000001",
-  municipalityCode: "0884",
+  municipalityCode: "9901",
 };
 const OTHER_HUVUDMAN = { id: "0f0f0f0f-0000-4000-8000-000000000002", name: "Grannkommunen", organisationNumber: null };
 

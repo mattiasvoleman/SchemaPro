@@ -673,7 +673,7 @@ describe('SS12000 v2.0 provider (e2e)', () => {
         // A tagged template's strings (the key resolver's), or Prisma.sql's.
         const text = (Array.isArray(statement) ? statement : ((statement as { strings?: string[] }).strings ?? [])).join('?');
         if (text.includes('app.huvudman_key_owner()')) {
-          return [{ huvudman_id: HUVUDMAN, name: 'Vimmerby kommun', organisation_number: '2120000688', municipality_code: '0884',
+          return [{ huvudman_id: HUVUDMAN, name: 'Exempelby kommun', organisation_number: '2120000001', municipality_code: '9901',
                     created_at: new Date('2026-01-01T00:00:00Z'), updated_at: new Date('2026-01-01T00:00:00Z') }];
         }
         if (text.includes('app.huvudman_key_schools()')) return [W.school, SECOND].sort().map((school_id) => ({ school_id }));
@@ -713,7 +713,7 @@ describe('SS12000 v2.0 provider (e2e)', () => {
 
     it('begins /organisations with the huvudman', async () => {
       const res = await v2('/organisations', HKEY).expect(200);
-      expect(res.body.data[0]).toMatchObject({ id: HUVUDMAN, organisationType: 'Huvudman', displayName: 'Vimmerby kommun' });
+      expect(res.body.data[0]).toMatchObject({ id: HUVUDMAN, organisationType: 'Huvudman', displayName: 'Exempelby kommun' });
     });
 
     it("gives a school's employment figures only where that school shares them, as the school's own key would", async () => {
