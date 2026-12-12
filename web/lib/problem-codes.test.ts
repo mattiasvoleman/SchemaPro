@@ -383,7 +383,7 @@ describe("SCHEDULE_BUSY, said by what holds the grundschema", () => {
     [
       "EDIT",
       "Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs. Försök igen om en stund.",
-      "The base timetable is being rewritten right now: a proposal is being applied, a change of several lessons is being made, Ta in is writing, Generera is saving or a version is being restored. Try again in a moment.",
+      "The base timetable is being rewritten right now: a proposal is being applied, a change of several lessons is being made, Take into the schedule is writing, Generera is saving or a version is being restored. Try again in a moment.",
     ],
   ])("%s", (by, sv, en) => {
     const error = apiError(409, "En mening som gatewayen sa.", "SCHEDULE_BUSY", { by });
