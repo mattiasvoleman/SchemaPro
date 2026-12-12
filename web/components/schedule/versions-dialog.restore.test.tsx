@@ -39,11 +39,13 @@ const ASKED: DirectReach = { academicYearId: "y-1", mode: "DIRECT", period: { fr
 const ANSWERED: DirectReach = { ...ASKED, ask: false, audience: null, acknowledgedAt: "2026-08-18T10:00:00.000Z" };
 const RESTORED = { restoredLessons: 2, safetyVersionId: "s-9" };
 
-function gateway(states: DirectReach[], restore: (body: unknown, call: number) => unknown) {
+function gateway(states: DirectReach[], restore: (body: unknown, call: number) => unknown, check?: () => unknown) {
   let read = 0;
   let calls = 0;
   get.mockImplementation(async (path: string) => {
     if (path.startsWith("/api/v1/schedule-versions?")) return VERSIONS;
+    // What the restore would break (R1): a gateway that has the route answers it; one that has none (a test that says nothing of it) answers as it did before.
+    if (path.endsWith("/restore-check") && check) return check();
     if (path.startsWith("/api/v1/schedule-versions/")) return { ...VERSIONS.find((version) => path.endsWith(version.id)), lessons: [] };
     if (path === "/api/v1/publication-settings/direct-reach") return states[Math.min(read++, states.length - 1)];
     throw new Error(`no route ${path}`);
@@ -490,5 +492,127 @@ describe("while the restore is working: the X and a click outside the dialog do 
 
     finish(RESTORED);
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  });
+});
+
+/*
+ * WHAT THE RESTORE WOULD BREAK, SAID IN THE QUESTION (R1, g480 L-3): the gateway asks the version's lessons what a hand edit asks a lesson, and the question says
+ * which of them stand against the ramtid, the lunch, the unavailability and the pupils' changeover before the reader presses Återställ. A warning and no stop: the restore
+ * goes on, with the body it always had.
+ */
+const BREAK = (over: Record<string, unknown> = {}) => ({
+  subjectName: "Matematik",
+  groupName: "7A",
+  dayOfWeek: 1,
+  startTime: "09:00",
+  endTime: "10:00",
+  reasons: [{ reason: "FRAME", params: {}, text: "Tiden ligger utanför ramtiden." }],
+  ...over,
+});
+const CHECK = (over: Record<string, unknown> = {}) => ({
+  versionId: "v-a",
+  versionName: "Före lovet",
+  asked: 40,
+  breaking: 2,
+  byReason: { LUNCH: 1, FRAME: 2 },
+  listed: [BREAK(), BREAK({ subjectName: "Svenska", dayOfWeek: 3, startTime: "11:00", endTime: "11:50", reasons: [{ reason: "FRAME", params: {}, text: "x" }, { reason: "NOT_A_RULE_OF_THIS_WEB", params: {}, text: "Regeln finns bara hos tjänsten." }] })],
+  truncated: false,
+  ...over,
+});
+const question = () => screen.findByRole("dialog", { name: "Återställa ”Före lovet”?" });
+
+describe("what the restore would break, in the question before it is confirmed (R1)", () => {
+  it("says how many lessons stand against the rules, by rule, and names them with the sentence of each reason", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK());
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText("2 lektioner av 40 i versionen står mot reglerna")).toBeInTheDocument();
+    // Per rule, the ones a school thinks of first first, whatever order the gateway counted them in.
+    expect(within(asked).getByText("Per regel: ramtid 2, lunch 1.")).toBeInTheDocument();
+    const items = within(asked).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Måndag 09:00–10:00: Matematik 7A");
+    expect(items[0]).toHaveTextContent("Tiden ligger utanför ramtiden för klassens stadium");
+    // A day and a time, and every reason of the lesson, a reason this web has no words for in the gateway's own.
+    expect(items[1]).toHaveTextContent("Onsdag 11:00–11:50: Svenska 7A");
+    expect(items[1]).toHaveTextContent("Regeln finns bara hos tjänsten.");
+    // It is a warning: the button is there, and the question still says what it said.
+    expect(within(asked).getByRole("button", { name: "Återställ" })).toBeEnabled();
+    expect(within(asked).getByText(/Hela grundschemat ersätts med versionen/)).toBeInTheDocument();
+  });
+
+  it("says it in English to an English reader, from the reason and its params, not from the gateway's Swedish", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ breaking: 1, byReason: { FRAME: 1 }, listed: [BREAK({ reasons: [{ reason: "FRAME", params: {}, text: "Tiden ligger utanför ramtiden." }] })] }));
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    const asked = await screen.findByRole("dialog");
+    expect(await within(asked).findByText("1 lesson of 40 in the version break the rules")).toBeInTheDocument();
+    expect(within(asked).getByText("By rule: frame time 1.")).toBeInTheDocument();
+    expect(asked).toHaveTextContent("The time is outside the frame time of the class's stage");
+    expect(asked).not.toHaveTextContent("Tiden ligger utanför ramtiden");
+  });
+
+  it("says how many more there are when the gateway names the first of them only", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ breaking: 57, truncated: true, byReason: { FRAME: 57 } }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText("57 lektioner av 40 i versionen står mot reglerna")).toBeInTheDocument();
+    expect(within(asked).getByText("… och 55 till")).toBeInTheDocument();
+  });
+
+  it("says so when none of them does, and says nothing of a break", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ breaking: 0, byReason: {}, listed: [] }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText("Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte.")).toBeInTheDocument();
+    expect(within(asked).queryByRole("list")).toBeNull();
+  });
+
+  it("asks the question as it was when the check does not come, or the gateway has no such route: no warning and no error", async () => {
+    for (const check of [
+      () => {
+        throw new ApiError(404, "Not Found");
+      },
+      () => {
+        throw new ApiError(500, "Internal Server Error");
+      },
+      () => ({ lessons: [] }),
+    ]) {
+      cleanup();
+      toast.error.mockReset();
+      gateway([ANSWERED], () => RESTORED, check);
+      await renderDialog();
+      await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+      const asked = await question();
+      await waitFor(() => expect(get.mock.calls.some((call) => String(call[0]).endsWith("/restore-check"))).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(within(asked).queryByRole("list")).toBeNull();
+      expect(within(asked).queryByText(/står mot/)).toBeNull();
+      expect(toast.error).not.toHaveBeenCalled();
+      // The restore goes on as it did.
+      await userEvent.click(within(asked).getByRole("button", { name: "Återställ" }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalled());
+      toast.success.mockReset();
+    }
+  });
+
+  it("asks again each time the question is opened, and sends the restore with the body it always had", async () => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK());
+    await renderDialog();
+    const asks = () => get.mock.calls.filter((call) => String(call[0]).endsWith("/schedule-versions/v-a/restore-check")).length;
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    await within(asked).findByText(/står mot reglerna/);
+    expect(asks()).toBe(1);
+    await userEvent.click(within(asked).getByRole("button", { name: "Avbryt" }));
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    await within(await question()).findByText(/står mot reglerna/);
+    expect(asks()).toBe(2);
+    await userEvent.click(within(await question()).getByRole("button", { name: "Återställ" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(restores()).toEqual([{}]);
   });
 });
