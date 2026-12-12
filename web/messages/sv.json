@@ -2746,6 +2746,7 @@
     "answeredBy": "Påfyllningen svarade, och den bevisar ingenting. Det som blev över ligger kvar i Att lägga.",
     "take": "Ta in i schemat",
     "taking": "Tar in…",
+    "takingFor": "Tar in… {seconds, number} s",
     "discard": "Kasta",
     "taken": "{count, plural, one {Lade och låste # lektion.} other {Lade och låste # lektioner.}} Nästa Generera lägger inte om {count, plural, one {den} other {dem}}. En version sparades före: se Versioner.",
     "takenNote": "Ångra sätter tillbaka hela schemat som det var före påfyllningen.",

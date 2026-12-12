@@ -2746,6 +2746,7 @@
     "answeredBy": "The fill answered, and it proves nothing. What is left over stays in Att lägga.",
     "take": "Take into the schedule",
     "taking": "Taking in…",
+    "takingFor": "Taking in… {seconds, number} s",
     "discard": "Discard",
     "taken": "{count, plural, one {Laid and locked # lesson.} other {Laid and locked # lessons.}} The next Generera does not move {count, plural, one {it} other {them}}. A version was saved before: see Versions.",
     "takenNote": "Undo puts the whole schedule back as it was before the fill.",
