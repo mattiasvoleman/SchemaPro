@@ -148,6 +148,16 @@ describe('what can lie here: the bricks that fit an empty time', () => {
     expect(forParked.stands).toBeNull();
   });
 
+  it('reads the day rules of the teachers of the bricks it is asked about, as Möjliga tider does, though none of their lessons stands (g702 F10)', async () => {
+    const svc = service(txFor());
+    // The co-teacher of a brick is read as its teacher is (a distinct one, so that leaving it out is seen), and a teacher of two bricks is read once.
+    await ask(svc, { candidates: [{ brick: brick({ teacherId: 't-a' }) }, { brick: brick({ teacherId: 't-b', coTeacherId: 't-c' }) }, { brick: brick({ teacherId: 't-a' }) }] });
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, { alsoTeacherIds: ['t-a', 't-b', 't-c'] });
+    // A brick with no teacher adds none, and a lesson that stands has its teacher among the lessons read already.
+    await ask(svc, { candidates: [{ brick: brick() }] });
+    expect(readSwapData).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), YEAR, {});
+  });
+
   it('answers where a lesson already stands as standing, and a förläggning’s lesson as not for the board', async () => {
     const mover = world.data.lessons[0]!;
     const row = (over: Record<string, unknown>) => ({ ...rowOf(mover), isLocked: false, isGenerated: true, fromPlacement: false, studentGroup: { name: mover.groupName }, extraGroups: [], participants: [], ...over });

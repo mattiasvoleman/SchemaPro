@@ -160,7 +160,10 @@ export class WhatFitsService {
       });
 
       // 2. The school as it stands, with the lessons that stand nowhere known to it.
-      const data = await readSwapData(tx, user, dto.academicYearId);
+      // The bricks and the lessons on the tray are laid by this answer, so their teachers' day rules are read though none of their lessons stands, and the read of the post is recorded below (g702 F10: Möjliga tider
+      // does the same for the one it is asked about).
+      const alsoTeacherIds = [...new Set(entries.filter((entry) => entry.unplaced).flatMap((entry) => [entry.lesson.teacherId, entry.lesson.coTeacherId]).filter((id): id is string => id !== null))];
+      const data = await readSwapData(tx, user, dto.academicYearId, alsoTeacherIds.length > 0 ? { alsoTeacherIds } : {});
       const context = await this.possible.contextOf(tx, data, entries.filter((entry) => entry.unplaced).map((entry) => entry.lesson));
       const reads = new SwapReads(data.lessons);
       await reads.warm(tx, data);
