@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, type SchoolBreak } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
@@ -250,6 +250,7 @@ export class SchoolBreaksService {
         const touchedIndex: number[] = [];
         const madeInThisList = new Map<string, number>();
         let datesMoved = false;
+        let yearSeen: boolean | undefined;
 
         for (const [index, row] of wanted.entries()) {
           if (row.id !== null) {
@@ -298,6 +299,13 @@ export class SchoolBreaksService {
           madeInThisList.set(key, items.length);
           datesMoved = true;
           if (dryRun) {
+            // A year the caller cannot see (under RLS, a year of another school or none): the write is refused by the composite foreign key, and the dry run answers as the
+            // write does, with the same refusal and no more, and not with a count of lessons for a year it never found (g498 L-6). The bounds are read FOR SHARE, which a
+            // role that cannot write the year (a teacher) is not given either: it reads the year plainly, once, and a year it can see is counted as before.
+            if (year === null) {
+              yearSeen ??= (await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } })) !== null;
+              if (!yearSeen) throw new ConflictException('The operation references a record that does not exist.');
+            }
             touched.push({ ...row, id: '', schoolId, academicYearId: dto.academicYearId } as unknown as SchoolBreak);
             touchedIndex.push(items.length);
             items.push({ index, id: null, action: 'CREATED', removedCalendarLessons: 0 });

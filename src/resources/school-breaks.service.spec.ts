@@ -1253,6 +1253,30 @@ describe('SchoolBreaksService', () => {
         expect((asked['OR'] as unknown[]).length).toBe(2);
       });
 
+      it('answers a year the caller cannot see as the write does, with the same refusal and no count of lessons (g498 L-6)', async () => {
+        // No year stored: what RLS shows for a year of another school, or for none. The write is refused by the foreign key; the dry run must not say 200 and a count.
+        years = [];
+        tx.academicYear.findUnique.mockResolvedValue(null);
+        tx.schoolBreak.create.mockRejectedValue(prismaError('P2003'));
+        const written = await service.applyCalendar(calendar([sportlov]), testUser()).catch((error: unknown) => error);
+        const dry = await service.applyCalendar(calendar([sportlov], { dryRun: true }), testUser()).catch((error: unknown) => error);
+        expect(written).toBeInstanceOf(ConflictException);
+        expect(dry).toBeInstanceOf(ConflictException);
+        expect((dry as ConflictException).message).toBe((written as ConflictException).message);
+        expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+        // It says nothing more than the write does: the year is not named as outside, nor as missing.
+        expect(dry).not.toBeInstanceOf(BadRequestException);
+      });
+
+      it('counts a year the caller can see but not lock (a teacher reads it, and FOR SHARE gives no row): the count is a read, not a promise that the write will go (g498 L-6)', async () => {
+        years = [];
+        tx.academicYear.findUnique.mockResolvedValue({ id: YEAR_ID });
+        tx.calendarLesson.findMany.mockResolvedValue([]);
+        const result = await service.applyCalendar(calendar([sportlov], { dryRun: true }), testUser());
+        expect(result).toMatchObject({ dryRun: true, created: 1 });
+        expect(tx.academicYear.findUnique).toHaveBeenCalledWith({ where: { id: YEAR_ID }, select: { id: true } });
+      });
+
       it('counts nothing for rows that are already there', async () => {
         tx.schoolBreak.findMany.mockResolvedValue([storedBreak({ name: 'Sportlov' })]);
         const result = await service.applyCalendar(calendar([sportlov], { dryRun: true }), testUser());
