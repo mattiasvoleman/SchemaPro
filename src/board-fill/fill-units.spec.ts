@@ -3,9 +3,8 @@ import type { RoomNeeds } from '../optimization/room-eligibility';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import type { SwapData, SwapGroup } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
-import type { CardOptions } from './fill-cards';
 import type { FillBrick, FillWorld } from './fill-plan';
-import { planUnits, unitFamiliesOf } from './fill-units';
+import { planUnits, unitFamiliesOf, type UnitOptions } from './fill-units';
 
 /*
  * GRUPPÄMNEN ÅRSKURSVIS (E14), the pure half: the groups a subject has in one year, with pupils from several classes, are laid as one unit, a lesson for each group at one
@@ -75,7 +74,7 @@ function worldWith(data: Partial<SwapData> = {}, over: Partial<FillWorld> = {}):
 
 /** A lesson of each group, taught by t1, t2, t3. */
 const three = (nth = 1): FillBrick[] => [brickOf(`a.${nth}`, 'ga', 't1'), brickOf(`b.${nth}`, 'gb', 't2'), brickOf(`c.${nth}`, 'gc', 't3')];
-const options = (over: Partial<CardOptions> = {}): CardOptions => ({ stepMinutes: 60, ...over });
+const options = (over: Partial<UnitOptions> = {}): UnitOptions => ({ stepMinutes: 60, ...over });
 const at = (list: ReadonlyArray<{ brick: FillBrick; startMinutes: number }>): Array<[string, number]> => list.map((entry) => [entry.brick.key, entry.startMinutes]);
 
 describe('which groups are a unit', () => {

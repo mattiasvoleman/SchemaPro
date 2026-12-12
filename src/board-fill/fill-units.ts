@@ -23,6 +23,11 @@ import { addLessonPoints, pointsOf, startTimesOf, type FillBrick, type FillLeftR
  * Pure, as fill-cards.ts: no database and no clock of its own. The caller lays the single bricks after it, with the standing lessons this returns in the world.
  */
 
+export interface UnitOptions extends CardOptions {
+  /** As FillOptions.growStarts: a unit laid is a start for the units after it. Absent: no. */
+  growStarts?: boolean;
+}
+
 export interface UnitPlan {
   /** The lessons the units laid, in the order they were laid. */
   placed: FillPlaced[];
@@ -210,7 +215,7 @@ async function layUnit(
  * Lays the units: for each family the cards, the biggest family first. A card is laid by as many of its members as can stand at one time (the best such time), and what is left of it by as
  * many of the rest as can stand at another, and so on until fewer than two are left. Nothing is left over by this: what it did not lay comes back in `singles`.
  */
-export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], window: Window, options: CardOptions & { growStarts?: boolean }): Promise<UnitPlan> {
+export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], window: Window, options: UnitOptions): Promise<UnitPlan> {
   const now = options.now ?? Date.now;
   const began = now();
   let points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
