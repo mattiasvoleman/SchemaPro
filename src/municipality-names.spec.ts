@@ -8,6 +8,8 @@ import { join } from 'node:path';
  *
  * The repo is public, and a school's identity must not be readable from it: the municipality of the school this was built for ("<name> kommun" as the huvudman of
  * a fixture, a riktmärke cited by the municipality that published it) says whose school it is. Test data uses invented names (Exempelby, Östra Provby).
+ * The same goes for the name of a school chain, also where it is only a reference to the trade (a chain whose model the product supports): no real school or
+ * chain is named in the repo, and a number said to be a real school's is changed to one that is nobody's.
  *
  * This guard holds every tracked text file to it WITHOUT naming the municipality: it hashes each word of the files (lower case, and without a trailing "s", so the
  * genitive counts) and compares the hash with the one below, which is SHA-256 of the name in lower case. The name is therefore not in the repo, and a file that
@@ -32,6 +34,8 @@ interface Guarded {
 const GUARDED: readonly Guarded[] = [
   // The municipality of the school the product was built for (not named here, by design).
   { sha256: '3b5534070804ff583951bd0eef6c8bb668ba76a82ca9c9aa4055f3c98c3410b9', letters: 8, fnv: 2753232136, inCompounds: true },
+  // A school chain: no real school or chain is named in the repo, also where the name is only a reference to the trade (not named here, by design).
+  { sha256: 'df0b82039a53e0cdabfed50febaa89bc2ccc75b00c0b04fe53c63f85a1bccb3d', letters: 14, fnv: 173878865, inCompounds: true },
 ];
 
 const WORD = /[\p{L}\p{M}]+/gu;
@@ -94,7 +98,7 @@ function guardedWordsIn(text: string, guarded: readonly Guarded[] = GUARDED): Ar
 }
 
 /** Binary or generated files that hold no text this guard reads. */
-const NOT_TEXT = /\.(?:pdf|png|jpe?g|gif|ico|webp|woff2?|ttf|otf|xlsx?|zip|gz|mp4|lock)$/i;
+const NOT_TEXT = /\.(?:pdf|png|jpe?g|gif|ico|webp|woff2?|ttf|otf|xlsx?|zip|gz|mp4)$/i;
 
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })

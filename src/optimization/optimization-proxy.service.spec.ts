@@ -6529,12 +6529,12 @@ describe('OptimizationProxyService', () => {
     });
 
     it('sends to the hall only the classes whose pupils have a lesson this week', async () => {
-      // The register at Kunskapsskolan: twenty-four home classes, none with a
-      // requirement of its own, every lesson on teaching groups drawn from two
-      // of them. For one release every class of the year ate — 530 children in
-      // 115 seats — and the school was told its dining hall could not feed the
-      // two classes it was scheduling. A class is at school when the week has
-      // a lesson its pupils sit in, on the class or on a teaching group.
+      // A register of this shape: twenty home classes, none with a requirement
+      // of its own, every lesson on teaching groups drawn from two of them. For
+      // one release every class of the year ate — 480 children in 100 seats —
+      // and the school was told its dining hall could not feed the two classes
+      // it was scheduling. A class is at school when the week has a lesson its
+      // pupils sit in, on the class or on a teaching group.
       const TG_ID = '66666666-6666-4666-8666-666666666666';
       const IDLE = '55555555-5555-4555-8555-555555555555';
       const HANDPLACED = '77777777-7777-4777-8777-777777777777';
