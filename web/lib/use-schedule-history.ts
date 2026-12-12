@@ -246,6 +246,7 @@ export function useScheduleHistory(): ScheduleHistory {
     refresh();
     const at = ++begun.current.count;
     const { clears } = cut.current;
+    let entry: HistoryEntry | undefined;
     try {
       // A write under way makes the redo of what came before it one of nothing, once it has been answered (its step ends the redo stack).
       const pending = underWay();
@@ -253,12 +254,16 @@ export function useScheduleHistory(): ScheduleHistory {
         if (cut.current.clears !== clears) return null;
         throw new WriteUnanswered();
       }
-      const entry = redoStack.current[redoStack.current.length - 1];
+      entry = redoStack.current[redoStack.current.length - 1];
       if (!entry) return null;
       await entry.redo();
       redoStack.current.pop();
       if (cut.current.clears === clears) insert(entry, at);
       return entry;
+    } catch (error) {
+      // A redo the judge refuses for good is skipped as an undo is: left on top it would shut every older undone step behind it (g471 L-2). It was not redone, so it is in neither stack.
+      if (entry?.refusedUndo?.(error) && cut.current.clears === clears) redoStack.current = redoStack.current.filter((other) => other !== entry);
+      throw error;
     } finally {
       working.current = null;
       refresh();
