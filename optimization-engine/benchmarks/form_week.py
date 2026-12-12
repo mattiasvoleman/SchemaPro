@@ -783,6 +783,11 @@ def _file_name(text: str) -> str:
     return text
 
 
+def _gap_words(gap: int) -> str:
+    """What a gap says: minutes a year needs over its frame, or (1) a proof of another kind."""
+    return "a proof of another kind than a demand over a frame" if gap == 1 else f"{gap} minutes over"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("form", help="the answer to the coordinator's query q3 (outside the repository)")
@@ -799,16 +804,24 @@ def main() -> int:
     gap = document["engineGap"]
     assert isinstance(gap, int)
     if gap > 0 and not args.allow_gap:
-        print(f"{args.name}: the engine's first check still proves the week impossible ({gap} minutes over) after {args.steps} swaps: nothing is written (--allow-gap writes it)", file=sys.stderr)
+        print(f"{args.name}: the engine's first check still proves the week impossible ({_gap_words(gap)}) after {args.steps} swaps: nothing is written (--allow-gap writes it)", file=sys.stderr)
         for line in document["assumptions"]:  # type: ignore[union-attr]
             print("  ", line, file=sys.stderr)
         return 1
+    if gap > 0:
+        print(f"WARNING {args.name}: written with --allow-gap although the engine's first check still proves the week impossible ({_gap_words(gap)}): a measurement on it measures the builder, not the form", file=sys.stderr)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / f"{args.name}.json"
     if target.is_symlink():
         msg = f"{target} is a symbolic link: it is not followed"
         raise SystemExit(msg)
-    target.write_text(json.dumps(document, separators=(",", ":")))
+    # Written to a file of its own and put in place: a hard link where the week goes is replaced and not written through (its other end may be in a checkout).
+    scratch = out_dir / f".{args.name}.json.{os.getpid()}.part"
+    try:
+        scratch.write_text(json.dumps(document, separators=(",", ":")))
+        os.replace(scratch, target)
+    finally:
+        scratch.unlink(missing_ok=True)
     request = document["request"]
     assert isinstance(request, dict)
     print(f"{args.name}: {document['view']}, {len(request['requirements'])} posts, {document['lessonCount']} lessons, {len(request['groupConflicts'])} group pairs")

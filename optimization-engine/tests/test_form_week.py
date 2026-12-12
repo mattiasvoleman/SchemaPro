@@ -6,6 +6,7 @@ The form here is MADE UP, small and nothing like any school: the point is what t
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,7 @@ import form_week as fw  # noqa: E402
 #: Two years of two and three classes, a subject by class, a subject in groups, two subjects that rotate the halves of the classes, one term post, every other week.
 MADE_UP = """
   skola | del | a | b | c | antal | summa | min | max
-  S1 | klasser | 05 |  |  | "2" | "44" | 22 | 22
+  S1 | klasser | 05 |  |  | "2" | "36" | 18 | 18
   S1 | klasser | 06 |  |  | "3" | "63" | 21 | 21
   S1 | poster_klass | 05 | ämne 1 | SV_SVA | "2" | "360" | 180 | 180
   S1 | poster_klass | 06 | ämne 1 | SV_SVA | "3" | "540" | 180 | 180
@@ -39,8 +40,8 @@ MADE_UP = """
   S1 | delade_larare | 02 |  |  | "1" | ∅ | ∅ | ∅
   S1 | delade_larare | 04 |  |  | "1" | ∅ | ∅ | ∅
   S1 | block | 02 | 02 |  | "4" | "960" | 2 | 2
-  S1 | sprakval | 05 | ämne 4 |  | "4" | "1" | 11 | 11
-  S1 | sprakval | 05 | ämne 5 |  | "4" | "1" | 11 | 11
+  S1 | sprakval | 05 | ämne 4 |  | "4" | "1" | 9 | 9
+  S1 | sprakval | 05 | ämne 5 |  | "4" | "1" | 9 | 9
   S1 | terminsposter | 05 | termin | - | "8" | "440" | ∅ | ∅
   S1 | terminsposter | 06 | varannan vecka | - | "3" | "120" | ∅ | ∅
   S1 | rum | CLASSROOM | nej |  | "6" | "132" | 20 | 24
@@ -88,7 +89,7 @@ def test_the_rotation_of_two_half_group_subjects_is_blocks_of_two_posts_with_two
         assert members[0]["periods"] == members[1]["periods"]
         assert members[0]["teacherId"] != members[1]["teacherId"]
     # A half group is a group of its own, the same for both subjects, and the term posts alternate so that a half has each subject once, in different terms.
-    halves = [r for r in requirements if r["minGradeLevel"] == 5 and r["studentGroupSize"] == 11]
+    halves = [r for r in requirements if r["minGradeLevel"] == 5 and r["studentGroupSize"] == 9]
     assert len(halves) == 8
     for group in {r["studentGroupId"] for r in halves}:
         masks = [tuple(r["periods"]) for r in halves if r["studentGroupId"] == group]
@@ -101,7 +102,7 @@ def test_posts_every_other_week_and_the_minutes_cut_into_lessons_the_school_uses
     assert len(every_other) == 3
     assert {r["recurrence"] for r in every_other} == {"ODD_WEEKS", "EVEN_WEEKS"}
     # 180 minutes of one class post, cut into the lessons the school uses most among the exact splits: 3 x 60 (its length table has 40 and 60, and 60 is more of it).
-    class_post = next(r for r in requirements if r["minGradeLevel"] == 5 and r["studentGroupSize"] == 22 and r["lessonsPerWeek"] * r["minutesPerLesson"] == 180)
+    class_post = next(r for r in requirements if r["minGradeLevel"] == 5 and r["studentGroupSize"] == 18 and r["lessonsPerWeek"] * r["minutesPerLesson"] == 180)
     assert (class_post["lessonsPerWeek"], class_post["minutesPerLesson"]) == (3, 60)
     # Minutes no exact split of a length the school uses fills are cut into lessons of the length it uses most, to a multiple of five: 165 is four lessons of 40.
     assert fw.split_minutes(165, {40: 30}) == (4, 40)
@@ -147,7 +148,7 @@ def test_the_arrangement_of_the_teachers_is_asked_of_the_engine_s_first_check_an
 #: Nothing in it makes the engine say no at once.
 LIGHT = """
   skola | del | a | b | c | antal | summa | min | max
-  S1 | klasser | 05 |  |  | "2" | "44" | 22 | 22
+  S1 | klasser | 05 |  |  | "2" | "36" | 18 | 18
   S1 | klasser | 06 |  |  | "3" | "63" | 21 | 21
   S1 | poster_klass | 05 | ämne 1 | SV_SVA | "2" | "360" | 180 | 180
   S1 | poster_klass | 06 | ämne 1 | SV_SVA | "3" | "540" | 180 | 180
@@ -275,10 +276,14 @@ def test_a_week_the_engine_still_refuses_after_the_swaps_is_not_written_unless_i
     _argv(monkeypatch, str(form), str(out), "--steps", "2")
     assert fw.main() == 1
     assert not out.exists()
-    assert "nothing is written" in capsys.readouterr().err
+    refused = capsys.readouterr().err
+    assert "nothing is written" in refused and "minutes over" in refused
     _argv(monkeypatch, str(form), str(out), "--steps", "2", "--allow-gap")
     assert fw.main() == 0
     assert json.loads((out / "form-week.json").read_text())["engineGap"] > 1
+    # A week written over a gap says so on the terminal, with the minutes the year needs over its frame.
+    warned = capsys.readouterr().err
+    assert "WARNING" in warned and "minutes over" in warned
 
 
 def test_a_week_the_engine_does_not_refuse_is_written_with_its_gap_at_zero(tmp_path, monkeypatch):
@@ -373,3 +378,59 @@ def test_a_symbolic_link_in_the_place_of_the_week_is_not_written_through(tmp_pat
 def test_two_schools_in_one_form_are_refused():
     with pytest.raises(ValueError, match="one school"):
         fw.parse_rows(MADE_UP + '  S2 | klasser | 05 |  |  | "2" | "44" | 22 | 22\n')
+
+
+def test_a_proof_of_another_kind_is_not_called_a_minute_over(tmp_path, monkeypatch, capsys):
+    # The made-up form's blocks cannot all be placed: the engine's proof is not a demand over a frame, and counts for 1.
+    assert fw._gap_words(1) == "a proof of another kind than a demand over a frame"
+    assert fw._gap_words(270) == "270 minutes over"
+    _argv(monkeypatch, str(_form_file(tmp_path, MADE_UP)), str(tmp_path / "out"), "--steps", "1")
+    assert fw.main() == 1
+    assert "proof of another kind" in capsys.readouterr().err
+
+
+def test_a_hard_link_in_the_place_of_the_week_is_replaced_and_not_written_through(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    out.mkdir()
+    elsewhere = tmp_path / "elsewhere.json"
+    elsewhere.write_text("kept")
+    os.link(elsewhere, out / "form-week.json")
+    _argv(monkeypatch, str(_form_file(tmp_path)), str(out), "--steps", "2")
+    assert fw.main() == 0
+    assert elsewhere.read_text() == "kept"
+    assert json.loads((out / "form-week.json").read_text())["engineGap"] == 0
+    assert list(out.glob(".*.part")) == []
+
+
+@pytest.mark.parametrize(("flags", "steps"), [(["--steps", "7"], 7), ([], 400)])
+def test_the_steps_asked_for_are_the_steps_the_build_is_given(tmp_path, monkeypatch, flags, steps):
+    seen = {}
+
+    def fake_build(_form, _name, _seed, engine_steps=400):
+        seen["steps"] = engine_steps
+        return {"engineGap": 0, "view": "autumn", "lessonCount": 0, "request": {"requirements": [], "groupConflicts": []}, "assumptions": []}
+
+    monkeypatch.setattr(fw, "build", fake_build)
+    _argv(monkeypatch, str(_form_file(tmp_path)), str(tmp_path / "out"), *flags)
+    assert fw.main() == 0
+    assert seen["steps"] == steps
+
+
+def test_the_improvement_of_the_teachers_is_part_of_assigning_them():
+    def distance(document):
+        line = next(line for line in document["assumptions"] if line.startswith("teachers"))
+        return int(line.split("distance ")[1].split(" ")[0])
+
+    # The best of the first arrangements of the made-up form is 11 from the form's table of teachers, and the swaps of the improvement bring it to 7: with the improvement unplugged, it is 11.
+    assert distance(_week(1)) <= 8
+
+
+@pytest.mark.parametrize(("worse", "kept"), [(True, False), (False, True)], ids=["a worse table is undone", "a better table is kept"])
+def test_a_swap_the_engine_judges_alike_is_kept_only_when_the_teachers_table_does_not_get_worse(monkeypatch, worse, kept):
+    builder = _built(LIGHT)
+    before = {post.key: post.teacher for post in builder.posts}
+    _stub_gaps(builder, [5])
+    counter = iter(range(10_000))
+    monkeypatch.setattr(builder, "_score", lambda _posts_of, _target: next(counter) * (1 if worse else -1))
+    builder.refine_with_engine("light", steps=8)
+    assert ({post.key: post.teacher for post in builder.posts} != before) is kept
