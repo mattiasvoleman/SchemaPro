@@ -65,10 +65,10 @@ export interface PendingMatch {
   rewriteIds: Set<string>;
   /**
    * The day each row's candidates are instances on, by the row's id: the day a row that may not be taken was moved FROM, and the day it stands on for every other row, or, for a row
-   * the lesson was made again for on the time it was moved TO (g627 L-2), its own day. The claim of a master and a day is made on it. A match built by hand may leave it out:
-   * the row's own reading (`standsOn`) is then the day.
+   * the lesson was made again for on the time it was moved TO (g627 L-2), its own day. The claim of a master and a day is made on it. Every row has one: `matchPendingRows` sets it
+   * for all of them, and the decision reads nothing else (g636 L-4: a fallback to the row's own reading that no match ever reached was dropped, so that it is not a branch no test can see).
    */
-  stands?: Map<string, string>;
+  stands: Map<string, string>;
   /**
    * The rows whose candidates are the lessons on the time they were moved TO (g627 L-2), asked only because nothing stood on the time they were moved from. The claim they make on a lesson
    * and a day yields to a claim made by a row that stands there on its own, on the time it was moved from or has: a row moved into the time another row was moved out of does not take that
@@ -216,14 +216,14 @@ export function decidePendingRows(rows: readonly PendingRow[], match: PendingMat
   for (const row of rows) {
     const found = match.candidates.get(row.calendarLessonId)!;
     if (found.length !== 1) continue;
-    const key = `${found[0]!.id}:${match.stands?.get(row.calendarLessonId) ?? standsOn(row, now)}`;
+    const key = `${found[0]!.id}:${match.stands.get(row.calendarLessonId)!}`;
     const into = match.viaNewTime?.has(row.calendarLessonId) ? secondClaims : claims;
     into.set(key, (into.get(key) ?? 0) + 1);
   }
   const decision: PendingDecision = { adopt: [], release: [], remove: [], changedMasterIds: new Set() };
   for (const row of rows) {
     const found = match.candidates.get(row.calendarLessonId)!;
-    const key = found.length === 1 ? `${found[0]!.id}:${match.stands?.get(row.calendarLessonId) ?? standsOn(row, now)}` : null;
+    const key = found.length === 1 ? `${found[0]!.id}:${match.stands.get(row.calendarLessonId)!}` : null;
     const second = match.viaNewTime?.has(row.calendarLessonId) ?? false;
     const alone = key !== null && (second ? !claims.has(key) && secondClaims.get(key) === 1 : claims.get(key) === 1);
     if (key !== null && alone && !taken.has(key)) {
