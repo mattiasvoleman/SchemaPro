@@ -52,16 +52,18 @@
       "DATABASE_BUSY": "Servern är upptagen just nu, och inget har gjorts. Försök igen om en stund.",
       "DIRECT_REACH_UNANSWERED": "Ändringen når elever och vårdnadshavare i den publicerade perioden {validFrom}–{validTo}, och skolan har inte svarat på frågan om det ännu. Inget har ändrats. Gör ändringen i Schema, där frågan ställs.",
       "EMPLOYMENT_PERIOD_OVERLAP": "Perioden överlappar en annan period av tjänsten. Ändra eller ta bort den först: en dag har en tjänst.",
+      "EXAM_BUSY": "Ett annat prov läggs just nu. Försök igen om en stund.",
       "EXAM_CAPS": "Gränsen per vecka kan inte vara lägre än gränsen per dag: en vecka rymmer minst lika många prov som en dag.",
       "EXAM_GROUPS": "En vald klass eller grupp finns inte i läsåret.",
       "EXAM_NOT_FOUND": "Provet finns inte.",
       "EXAM_NOT_PLANNED": "Provet är inte lagt.",
       "EXAM_NO_REPLACEMENT_SUBJECT": "Välj det ämne som provens ersättningslektioner hålls i, ett som inte räknas mot timplanen.",
+      "EXAM_NO_ROOMS": "Ingen sal är markerad som skrivsal. Markera de salar som får användas.",
       "EXAM_ROOM": "Salen finns inte, eller provet har fler platser än salen rymmer.",
       "EXAM_TOO_MANY": "Planera högst {limit} prov åt gången: välj de prov som hör till en provvecka.",
       "EXTERNAL_BOOKINGS_REGISTERED": "Personen har registrerat en extern bokning som pågår till {date}. Avboka den under Externa bokningar först, eller låt en kollega registrera den på nytt.",
       "EXTERNAL_BOOKING_IS_RUNNING": "Serien pågår. Avboka den först.",
-      "HALF_IN_OTHER_YEAR": "En halvklass ligger i samma läsår som sin klass.",
+      "HALF_IN_OTHER_YEAR": "En halvklass måste ligga i samma läsår som sin klass.",
       "HALF_LINK_IS_FIXED": "En halvklass hör till den klass den delades ur och kan inte flyttas till en annan klass.",
       "HALF_MEMBER_IN_OTHER_HALF": "En elev kan bara vara i en av klassens halvor.",
       "HALF_MEMBER_NOT_IN_CLASS": "En elev kan bara placeras i en halva av sin egen klass.",
@@ -77,7 +79,7 @@
       "IMPORT_FILE_TOO_LARGE": "Filen är för stor.",
       "IMPORT_HAS_REFUSALS": "Importen har rader som inte går att placera och skrev ingenting.",
       "IMPORT_UNTIS_NO_GPU001": "GPU001.TXT saknas bland de uppladdade filerna.",
-      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "Blockets poster har andra lektioner eller veckor än språkvalets nya poster, och posterna i ett block måste ha samma lektioner och veckor. Ändra blockets lektioner med Ändra lektioner under Block på Timplansposter, välj en lektionslängd som ger blockets lektioner, eller byt namn på blocket så skapas ett nytt.",
+      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "Blockets poster har andra lektioner eller veckor än språkvalets nya poster, och posterna i ett block måste ha samma lektioner och veckor. Har de andra lektioner: ändra blockets lektioner med Ändra lektioner under Block på Timplansposter, eller välj en lektionslängd som ger blockets lektioner. Har de andra veckor: byt namn på blocket, så skapas ett nytt. Det går också när lektionerna skiljer sig åt.",
       "LANGUAGE_BLOCK_IN_OTHER_GRADE": "Läsåret har redan ett block med det namnet, och det håller poster i en annan årskurs. Språkvalet läggs inte i det. Byt namn på det blocket under Block på Timplansposter, och skapa sedan timplansposterna igen.",
       "LAST_DECIDER": "Skolan behöver minst en aktiv rektor eller fullständig administratör. Ge någon annan den rollen först.",
       "LESSON_CHANGED": "Lektionen har ändrats av någon annan sedan sidan läste den, och din ändring gjordes inte. Läs om schemat och gör ändringen igen om den fortfarande gäller.",
@@ -86,7 +88,7 @@
       "LESSON_LENGTHS_TOO_MANY_KINDS": "En timplanspost kan ha högst tre olika lektionslängder.",
       "LESSON_LOG_NOT_YOURS": "Bara lektionens lärare och dess vikarie skriver lektionens logg.",
       "LESSON_LOG_RANGE": "Perioden är inte giltig. Ange två riktiga dagar, där den andra inte ligger före den första, och inte fler dagar än som tillåts åt gången.",
-      "LESSON_LOG_TOO_LONG": "Texten är för lång: högst {max} tecken.",
+      "LESSON_LOG_TOO_LONG": "{field, select, topic {Ämnet är för långt} homework {Läxan är för lång} body {Notisen är för lång} other {Texten är för lång}}: högst {max} tecken.",
       "LESSON_LOG_TOPIC_ONE_LINE": "Ämnet ska vara en enda rad.",
       "MASS_EDIT_TIMED_OUT": "Ändringen hann inte på {seconds} sekunder, så ingenting skrevs och ingen version sparades. Ändra färre lektioner åt gången.",
       "MASS_EDIT_ANSWER_CHANGED": "Sedan du prövade har schemat ändrats: {going} går nu och {clashing} krockar. Svaret gäller inte längre för: {names}. Ingenting ändrades. Pröva igen.",
@@ -2258,8 +2260,8 @@
         "RULES_MEASURED": "Lätta på regeln som raderna under Upptäckta konflikter pekar ut och kör igen.",
         "PROBE_CHANGED_WEEK": "Läs raderna under Upptäckta konflikter: de säger vad provet ändrade i veckan. Det är ingen regel att lätta, utan en ändring av underlaget.",
         "TIGHT_WEEK": "Frigör tid i de årskurserna: egen lärare per parallell grupp och block, eller vidga ramtiderna. En körning till på samma underlag ger samma besked.",
-        "SHORT_CLOCK": "Kör igen: den här körningen fick kortare tid än motorn brukar ha. Upprepas det, hör av dig till den som driver tjänsten.",
-        "SLOW_SETUP": "Kör igen. Upprepas det, hör av dig till den som driver tjänsten.",
+        "SHORT_CLOCK": "Den här körningen fick kortare tid än motorn brukar ha, och en körning till på samma vecka får oftast ungefär lika kort tid. Hör av dig till den som driver tjänsten.",
+        "SLOW_SETUP": "Förberedelserna tar oftast ungefär lika lång tid vid nästa körning på samma vecka. Hör av dig till den som driver tjänsten.",
         "NOTHING_FOUND": "Kör igen. Kontrollera veckan säger om veckan redan är för full innan du kör."
       },
       "technicalTitle": "Tekniska uppgifter",
@@ -2293,7 +2295,7 @@
       "intro": {
         "SOLVED": "Motorn har löst veckan med just den här ändringen: i analysen lade den ett schema som håller alla regler, med ändringen gjord. Schemat sparas inte.",
         "SOLVED_TOGETHER": "Motorn har löst veckan med just {total, plural, one {den här ändringen, som gäller flera tjänster,} other {de # ändringarna}} tillsammans: i analysen lade den ett schema som håller alla regler, med ändringarna gjorda. Schemat sparas inte. Ingen av dem är visad räcka ensam.",
-        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. De kan hjälpa, men mer är inte visat."
+        "MAY_HELP": "Motorn lade en vecka där de här reglerna fick ge vika, men hann inte kontrollera att ändringarna räcker. De kan hjälpa, men mer är inte visat. Schemat sparas inte."
       },
       "proof": {
         "SOLVED": "Löser veckan (kontrollerat)",
@@ -2326,9 +2328,9 @@
       "moreMayHelp": "Motorns lista hade {count, plural, one {# ändring} other {# ändringar}} till. De visas inte här, och inget i listan är kontrollerat.",
       "caveat": "Räknat {when}, på veckan som den såg ut då. Det visar att veckan går att lägga, inte hur lång tid nästa Generera tar på den. Motorn hittade de här ändringarna, och det är inte säkert att de är de billigaste. Ingenting ändras förrän du sparar på sidan som äger uppgiften.",
       "verdict": {
-        "SOLVABLE_AS_IS": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Veckan går alltså att lägga: körningen som tog slut hann bara inte hitta det. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria. Kör Generera igen.",
-        "SOLVABLE_AS_IS_CHANGED": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Veckan som den ser ut nu går alltså att lägga, och körningen som vägrades gjordes på en vecka som sedan har ändrats. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria. Kör Generera igen.",
-        "UNCHECKED": "Motorn hittade ett schema utan att någon regel behövde ge vika, men hann inte kontrollera det mot reglerna. Kör Generera igen.",
+        "SOLVABLE_AS_IS": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Schemat sparas inte. Veckan går alltså att lägga: körningen som tog slut hann bara inte hitta det. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria, i den mån veckan har några av dem. Kör Generera igen.",
+        "SOLVABLE_AS_IS_CHANGED": "Motorn hittade ett schema som håller alla regler, utan att något behövde ändras. Schemat sparas inte. Veckan som den ser ut nu går alltså att lägga, och körningen som vägrades gjordes på en vecka som sedan har ändrats. Det visar inte att nästa Generera hittar schemat på sin tid, för analysen sökte med de fem reglerna fria, i den mån veckan har några av dem. Kör Generera igen.",
+        "UNCHECKED": "Motorn hittade ett schema utan att någon regel behövde ge vika, men hann inte kontrollera det mot reglerna. Schemat sparas inte. Kör Generera igen.",
         "NOT_FOUND": "Motorn hittade inget schema inom {seconds, number} s, inte ens med de fem reglerna som får ge vika. Det är inget bevis för att veckan är omöjlig.",
         "HARD_REFUSAL": "En regel som aldrig får ge vika hindrar veckan, så ingen ändring av de fem reglerna kan hjälpa. Orsaken står under Upptäckta konflikter."
       },
@@ -2549,7 +2551,7 @@
       "outsideYears": "inte för gruppens årskurser",
       "lockedOut": "ämnet är låst till andra salar",
       "lockLeavesNone": "skolans regel för ämnet pekar på inga salar som passar",
-      "shared": "delas av flera lektioner: domaren räknar eleverna när lektionen läggs"
+      "shared": "delas av flera lektioner: kontrollen räknar eleverna när lektionen läggs"
     },
     "dialog": {
       "title": "Möjliga tider",
@@ -2728,12 +2730,12 @@
     "reasons": {
       "NO_FREE_START": "{count, plural, one {# fick} other {# fick}} ingen ledig tid med det som ligger.",
       "NO_ROOM": "{count, plural, one {# fick} other {# fick}} ingen ledig sal: tid finns, men salarna är upptagna eller stängda.",
-      "JUDGE": "{count, plural, one {# fick} other {# fick}} inga tider som domaren släppte igenom.",
+      "JUDGE": "{count, plural, one {# fick} other {# fick}} inga tider som kontrollen släppte igenom.",
       "LOCK_NO_ROOM": "{count, plural, one {# lades} other {# lades}} inte: skolans regel för {subjects}{more, plural, =0 {} one { och # ämne till} other { och # ämnen till}} pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.",
       "TIME": "{count, plural, one {# hann} other {# hann}} inte prövas: tiden tog slut. Föreslå igen för resten.",
       "TIME_TAKE_FIRST": "{count, plural, one {# hann} other {# hann}} inte prövas: tiden tog slut. Ta in det som lades och föreslå igen för resten.",
       "TIME_TAKE_FIRST_ROUND": "{count, plural, one {# hann} other {# hann}} inte prövas: tiden tog slut. Ta in det som lades; resten kommer med i det som blev över, efter omgångarna.",
-      "TIME_TRIED": "{count, plural, one {# prövades} other {# prövades}} på flera tider som domaren nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.",
+      "TIME_TRIED": "{count, plural, one {# prövades} other {# prövades}} på flera tider som kontrollen nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.",
       "BLOCK": "{count, plural, one {# ligger} other {# ligger}} i ett parallellt block och läggs med blocket.",
       "NO_TEACHER": "{count, plural, one {# saknar} other {# saknar}} lärare.",
       "OTHER": "{count, plural, one {# blev} other {# blev}} över av en orsak som sidan inte har ord för än. Ladda om sidan."
@@ -2744,6 +2746,7 @@
     "answeredBy": "Påfyllningen svarade, och den bevisar ingenting. Det som blev över ligger kvar i Att lägga.",
     "take": "Ta in i schemat",
     "taking": "Tar in…",
+    "takingFor": "Tar in… {seconds, number} s",
     "discard": "Kasta",
     "taken": "{count, plural, one {Lade och låste # lektion.} other {Lade och låste # lektioner.}} Nästa Generera lägger inte om {count, plural, one {den} other {dem}}. En version sparades före: se Versioner.",
     "takenNote": "Ångra sätter tillbaka hela schemat som det var före påfyllningen.",
@@ -3174,7 +3177,7 @@
     "badgeOdd": "udda",
     "badgeEven": "jämna",
     "badgePeriod": "period",
-    "editRemoved": "{count, plural, =1 {1 kalenderlektion togs bort — publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan har en rad.} other {# kalenderlektioner togs bort — publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan har en rad.}}",
+    "editRemoved": "{count, plural, =1 {1 kalenderlektion togs bort — publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan finns i kalendern.} other {# kalenderlektioner togs bort — publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan finns i kalendern.}}",
     "editRemovedCarried": "{removed, plural, =1 {Den bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.} other {{count, plural, =1 {1 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.} other {# av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.}}}}",
     "sharePupils": "{attending} av {total} elever i {group}",
     "pupilTime": "Eleverna upptagna {start}–{end}: {detail}",
@@ -3798,11 +3801,11 @@
     "calendarRemoved": "{count, plural, =1 {1 publicerad lektion i kalendern togs bort, med sin vikarie, lektionslogg och läxa.} other {# publicerade lektioner i kalendern togs bort, med sina vikarier, lektionsloggar och läxor.}}",
     "calendarRemovedCount": "{count, plural, =1 {1 publicerad lektion i kalendern togs bort.} other {# publicerade lektioner i kalendern togs bort.}}",
     "calendarRemovedCarried": "{removed, plural, =1 {Den bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.} other {{count, plural, =1 {1 av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.} other {# av dem bar en vikarie, en anteckning eller annat som lagts på dagen, och det är borta.}}}}",
-    "removesCalendar": "{count, plural, =1 {Tar bort 1 publicerad lektion ur kalendern} other {Tar bort # publicerade lektioner ur kalendern}}: de skulle hamna före nu, utanför lektionens veckor eller en dag där lektionen redan har en rad. {count, plural, =1 {Bär den} other {Bär någon av dem}} en vikarie, en anteckning eller annat som lagts på dagen, försvinner det med raden, och Ångra lägger inte tillbaka det.",
+    "removesCalendar": "{count, plural, =1 {Tar bort 1 publicerad lektion ur kalendern} other {Tar bort # publicerade lektioner ur kalendern}}: de skulle hamna före nu, utanför lektionens veckor eller en dag där lektionen redan finns i kalendern. {count, plural, =1 {Bär den} other {Bär någon av dem}} en vikarie, en anteckning eller annat som lagts på dagen, försvinner det med raden, och Ångra lägger inte tillbaka det.",
     "undo": "Ångra",
     "undone": "Bytet är ångrat. Lektionerna står på sina gamla tider i grundschemat.",
     "undoneCalendar": "{count, plural, =1 {1 publicerad lektion i kalendern flyttades tillbaka.} other {# publicerade lektioner i kalendern flyttades tillbaka.}}",
-    "undoneNotRestored": "{count, plural, =1 {1 kalenderlektion som togs bort kommer inte tillbaka av sig själv. Publicera igen så skapas en ny, men utan det som lagts på den gamla raden (en vikarie, en anteckning, en lektionslogg med läxa), och ingen alls en dag där lektionen redan har en rad.} other {# kalenderlektioner som togs bort kommer inte tillbaka av sig själva. Publicera igen så skapas nya, men utan det som lagts på de gamla raderna (en vikarie, en anteckning, en lektionslogg med läxa), och inga alls en dag där lektionen redan har en rad.}}",
+    "undoneNotRestored": "{count, plural, =1 {1 kalenderlektion som togs bort kommer inte tillbaka av sig själv. Publicera igen så skapas en ny, men utan det som lagts på den gamla raden (en vikarie, en anteckning, en lektionslogg med läxa), och ingen alls en dag där lektionen redan finns i kalendern.} other {# kalenderlektioner som togs bort kommer inte tillbaka av sig själva. Publicera igen så skapas nya, men utan det som lagts på de gamla raderna (en vikarie, en anteckning, en lektionslogg med läxa), och inga alls en dag där lektionen redan finns i kalendern.}}",
     "stale": "Schemat har ändrats sedan förslagen räknades fram. Förslagen hämtas på nytt.",
     "splitsParallel": "Bytet skulle dela upp lektioner som ligger parallellt, så inget ändrades. Förslagen hämtas på nytt.",
     "lockedPartner": "Bytet skulle flytta en låst lektion, så inget ändrades. Förslagen hämtas på nytt.",
@@ -7073,7 +7076,7 @@
     "EXAM_ROOMS_TAKEN": "Andra prov i planen tar skrivsalarna vid varje tid då provet skulle kunna hållas: {writers, plural, one {# elev} other {# elever}} skriver det, och som mest är {seats} platser lediga.",
     "EXAM_INVIGILATORS_TAKEN": "Andra prov i planen tar lärarna vid varje tid då provet skulle kunna hållas: det behövs {needed, plural, one {# vakt} other {# vakter}}, och som mest är {free} {free, plural, one {lärare} other {lärare}} lediga.",
     "EXAM_NOT_REACHED": "Sökningen tog slut innan en plats hittades för provet, trots att det finns en tid som inget annat i planen stoppar. Planera igen.",
-    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Planera färre prov åt gången, ge proven smalare fönster eller färre lärare att välja bland."
+    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Välj de prov som hör till en provvecka, ge proven smalare fönster eller färre lärare att välja bland."
   },
   "timplanCoverage": {
     "title": "Täckning",
@@ -7515,9 +7518,9 @@
   },
   "directReach": {
     "title": "Ändringen når familjerna direkt",
-    "published": "Skolan publicerar i läget Direkt, och schemat är publicerat {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
+    "published": "Skolan publicerar i läget Direkt, och en publicering gäller {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
     "publishedNoPeriod": "Skolan publicerar i läget Direkt. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
-    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. Lärarna ser ändringen i sin kalender.",
+    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. När du tar bort en hel lektion ur schemat skickas ingen notis. Lärarna ser ändringen i sin kalender.",
     "audience": "I skolan finns {pupils, plural, one {# elev} other {# elever}} och {guardians, plural, one {# vårdnadshavare} other {# vårdnadshavare}} som kan få en notis. En ändring når bara dem som har lektionen.",
     "draftOffer": "Vill du arbeta med schemat utan att något når familjerna förrän du publicerar, byt till utkast. Då ligger ändringarna som ett utkast tills du publicerar dem.",
     "onlyOnce": "Frågan ställs en gång. Den ställs igen om skolan byter läge.",
@@ -12132,7 +12135,7 @@
     "verdict": {
       "OK": "Kan publiceras",
       "OKRemoves": "Kan publiceras, men tar bort lektioner ur kalendern",
-      "removes": "{lessons, plural, one {# kommande lektion tas bort} other {# kommande lektioner tas bort}}: de skulle hamna på en tid som redan har börjat eller efter mallens slutdatum.",
+      "removes": "{lessons, plural, one {# kommande lektion tas bort} other {# kommande lektioner tas bort}}: {lessons, plural, one {den skulle} other {de skulle}} hamna på en tid som redan har börjat, utanför mallens veckor eller på en dag där lektionen redan finns i kalendern.",
       "removesDayWork": "{withDayWork, plural, one {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionen.} other {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionerna.}}",
       "REFUSED": "Kan inte publiceras",
       "STALE": "Lektionen har ändrats sedan utkastet skrevs",
@@ -12264,7 +12267,7 @@
         "BUSY": "Servern var upptagen, så publiceringen stannade. {count} utkast är kvar: tryck på Publicera igen om en stund."
       },
       "PUBLISHED": "Publicerad",
-      "removed": "{lessons, plural, one {# kommande lektion togs bort} other {# kommande lektioner togs bort}}: de skulle ha hamnat på en tid som redan har börjat eller efter mallens slutdatum.",
+      "removed": "{lessons, plural, one {# kommande lektion togs bort} other {# kommande lektioner togs bort}}: {lessons, plural, one {den skulle ha hamnat} other {de skulle ha hamnat}} på en tid som redan har börjat, utanför mallens veckor eller på en dag där lektionen redan fanns i kalendern.",
       "removedDayWork": "{withDayWork, plural, one {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionen.} other {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionerna.}}",
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",
@@ -13146,7 +13149,7 @@
     "skipped": "{count, plural, one {# kolumn läses inte, som du valde} other {# kolumner läses inte, som du valde}}: {names}.",
     "dropped": "{count, plural, one {# kolumn som ser ut som personnummer släpptes} other {# kolumner som ser ut som personnummer släpptes}}. Ingenting av dem lämnar webbläsaren.",
     "emptied": "{count, plural, one {# rad har inget i de kolumner som läses och hoppas över} other {# rader har inget i de kolumner som läses och hoppas över}}.",
-    "held": "{count, plural, one {Rad {rows} har} other {Rader {rows} har}} sekretessmarkering i filen (en skyddad identitet i Rastra) och läses inte in, som i Skola24. Resten av filen läses.",
+    "held": "{count, plural, one {Rad {rows} har sekretessmarkering i filen: det är en skyddad identitet, så raden läses inte in och ingen person läggs upp från den} other {Rader {rows} har sekretessmarkering i filen: det är skyddade identiteter, så raderna läses inte in och ingen person läggs upp från dem}}, som i Skola24. Resten av filen läses.",
     "suspectedMark": "Kolumnen {name} kan vara en sekretessmarkering under ett annat namn: {rows, plural, one {en rad har} other {# rader har}} ett värde som skulle markera. {rows, plural, one {Raden läses} other {Raderna läses}} in. Är det en sekretessmarkering, välj ”Behandla som sekretessmarkering”, så läses de inte in.",
     "treatAsMark": "Behandla som sekretessmarkering",
     "treatedMark": "Kolumnen {name} behandlas som en sekretessmarkering: raderna med ett värde i den läses inte in.",

@@ -139,6 +139,21 @@ describe("what a list may promise, and what it does not", () => {
     expect(say(sv, "sv", "offer")).toMatch(/lägger inget schema/);
   });
 
+  it("says it of every sentence that tells of a timetable the engine found, not only of the two proofs (g440 L-1)", () => {
+    // MAY_HELP and the three verdicts say "lade"/"hittade ett schema" too: without the sentence they read as a timetable that is now there.
+    for (const key of ["intro.MAY_HELP", "verdict.SOLVABLE_AS_IS", "verdict.SOLVABLE_AS_IS_CHANGED", "verdict.UNCHECKED"]) {
+      expect(say(sv, "sv", key), `sv ${key}`).toMatch(/Schemat sparas inte\./);
+      expect(say(en, "en", key), `en ${key}`).toMatch(/The timetable is not saved\./);
+    }
+  });
+
+  it("says that the analysis searched with the five rules free only as far as the week has any of them, since a week with none had nothing to free (g510 L-3)", () => {
+    for (const key of ["verdict.SOLVABLE_AS_IS", "verdict.SOLVABLE_AS_IS_CHANGED"]) {
+      expect(say(sv, "sv", key), `sv ${key}`).toMatch(/fem reglerna fria, i den mån veckan har några av dem/);
+      expect(say(en, "en", key), `en ${key}`).toMatch(/five rules free, to the extent the week has any of them/);
+    }
+  });
+
   it("is quoted as the card says it in the handbook, where the same words stand", () => {
     const manual = readFileSync(join(__dirname, "..", "..", "..", "..", "..", "..", "docs", "manual", "anvandarmanual.html"), "utf8")
       .replace(/<[^>]+>/g, "")

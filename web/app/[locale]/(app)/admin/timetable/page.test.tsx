@@ -1574,6 +1574,8 @@ describe("a refusal of the one judge, and the krocklista (E1)", () => {
     expect(await refuse("LUNCH,LUNCH")).not.toContain("moreReasons");
     expect(await refuse("LUNCH,FRAME")).toMatch(/ timetable\.moreReasons\(1\)$/);
     expect(await refuse("LUNCH,FRAME,TEACHER")).toMatch(/ timetable\.moreReasons\(2\)$/);
+    // The sentence the note follows is ended: the echo has no full stop of its own, and a note is not glued to a sentence without one (g651b L-2).
+    expect(await refuse("LUNCH,FRAME")).toMatch(/\)\. timetable\.moreReasons\(1\)$/);
   });
 
   it("has no way to the list for a week without a clash", async () => {

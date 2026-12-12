@@ -40,7 +40,7 @@ describe("anvandarmanual 5.3, Lägg det som går: the words of the lock row and 
   it("says that it is the proposal's time that is left, and for which bricks the judge is asked again, in the order they were tried", () => {
     expect(PLAN).toContain("if (ordered.length > judgeTries) refused.push(");
     expect(MANUAL).not.toContain("Har förslaget tid över");
-    expect(MANUAL).toContain("Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor domaren nekade, i den ordning de prövades");
+    expect(MANUAL).toContain("Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor kontrollen nekade, i den ordning de prövades");
   });
 });
 

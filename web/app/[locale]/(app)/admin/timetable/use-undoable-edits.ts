@@ -95,7 +95,9 @@ export function useUndoableEdits(inputs: {
         // and the reader is told that there are more and where to see them, which is more than a toast that says one rule and stops.
         const reasons = typeof error.params?.["reasons"] === "string" ? new Set(error.params["reasons"].split(",").filter(Boolean)) : new Set<string>();
         const more = reasons.size > 1 ? ` ${t("moreReasons", { count: reasons.size - 1 })}` : "";
-        toast.error(undoOfAMove.has(error) ? t("undoRefused", { why: `${why}${more}` }) : `${why}${more}`);
+        // The sentence before it ends where it ends: a fallback such as "Något gick fel" has no full stop, and "Något gick fel En regel till säger nej" is no sentence (g651b L-2).
+        const said = more !== "" && !/[.!?:]$/.test(why) ? `${why}.` : why;
+        toast.error(undoOfAMove.has(error) ? t("undoRefused", { why: `${said}${more}` }) : `${said}${more}`);
       } else if (isLessonChanged(error)) {
         // Somebody else changed the lesson since the page read it (E9): said as it is, in a module of its own that comes with the first such refusal.
         void import("@/lib/lesson-changed")
