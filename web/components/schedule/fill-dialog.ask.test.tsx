@@ -196,7 +196,7 @@ describe("a laid answer", () => {
     expect(screen.getByText(/Matematik 7A: 7A får ingen lunchrast på måndag/)).toBeTruthy();
     expect(screen.getByText(/Lade 1 av 2/)).toBeTruthy();
     // The place the judge refused is a brick left over, as for the fill's own: it stays in Att lägga.
-    expect(screen.getByText(/1 fick inga tider som domaren släppte igenom/)).toBeTruthy();
+    expect(screen.getByText(/1 fick inga tider som kontrollen släppte igenom/)).toBeTruthy();
   });
 });
 

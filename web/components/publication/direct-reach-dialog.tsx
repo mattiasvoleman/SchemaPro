@@ -73,6 +73,8 @@ export function DirectReachDialog({ reach, onAnswered, onDeclined }: DirectReach
         <DialogHeader>
           <DialogTitle>{t("title")}</DialogTitle>
           <DialogDescription>
+            {/* A publication holds the period, and a school that has never published but went Direkt, Utkast, Direkt has one too: the BASELINE row counts as published (direct_reach_facts), so the sentence says a publication and not "the timetable is published" (g502 L-2).
+                `publishedNoPeriod` cannot be reached from a gateway that sends `ask` only with a period (lib/direct-reach.ts), and stays for one release: the web and the API are deployed separately, so an older gateway may still send `period: null`. It goes in the next round (g502 L-8). */}
             {reach.period ? t("published", { from: reach.period.from, to: reach.period.to }) : t("publishedNoPeriod")}
           </DialogDescription>
         </DialogHeader>

@@ -100,9 +100,9 @@ describe("the words of the file, and the words of the app", () => {
   it("names the file's mark and the app's word for it in one sentence, in both languages", () => {
     const swedish = say(sv, "sv", ["held"], { count: 1, rows: "2" });
     const english = say(en, "en", ["held"], { count: 1, rows: "2" });
-    expect(swedish).toBe("Rad 2 har sekretessmarkering i filen (en skyddad identitet i Rastra) och läses inte in, som i Skola24. Resten av filen läses.");
-    expect(english).toBe("Row 2 has a confidentiality mark in the file (a protected identity in Rastra) and is not read, as in Skola24. The rest of the file is read.");
-    expect(say(sv, "sv", ["held"], { count: 3, rows: "2, 5, 9" })).toMatch(/^Rader 2, 5, 9 har sekretessmarkering i filen \(en skyddad identitet i Rastra\)/);
-    expect(say(en, "en", ["held"], { count: 3, rows: "2, 5, 9" })).toMatch(/^Rows 2, 5, 9 have a confidentiality mark in the file \(a protected identity in Rastra\)/);
+    expect(swedish).toBe("Rad 2 har sekretessmarkering i filen: det är en skyddad identitet, så raden läses inte in och ingen person läggs upp från den, som i Skola24. Resten av filen läses.");
+    expect(english).toBe("Row 2 has a confidentiality mark in the file: that is a protected identity, so the row is not read and no person is added from it, as in Skola24. The rest of the file is read.");
+    expect(say(sv, "sv", ["held"], { count: 3, rows: "2, 5, 9" })).toMatch(/^Rader 2, 5, 9 har sekretessmarkering i filen: det är skyddade identiteter, så raderna läses inte in och ingen person läggs upp från dem, som i Skola24/);
+    expect(say(en, "en", ["held"], { count: 3, rows: "2, 5, 9" })).toMatch(/^Rows 2, 5, 9 have a confidentiality mark in the file: those are protected identities, so the rows are not read and no person is added from them, as in Skola24/);
   });
 });

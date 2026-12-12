@@ -46,8 +46,8 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(MOVE).toContain("new Set<FillLeft['reason']>(['NO_FREE_START', 'NO_ROOM', 'JUDGE'])");
     expect(sv.fillDialog.reasons.NO_FREE_START).toContain("ingen ledig tid");
     expect(sv.fillDialog.reasons.NO_ROOM).toContain("ingen ledig sal");
-    expect(sv.fillDialog.reasons.JUDGE).toContain("inga tider som domaren släppte igenom");
-    expect(MANUAL).toContain("de brickor som blev över av skälen ingen ledig tid, ingen ledig sal och inga tider som domaren släppte igenom");
+    expect(sv.fillDialog.reasons.JUDGE).toContain("inga tider som kontrollen släppte igenom");
+    expect(MANUAL).toContain("de brickor som blev över av skälen ingen ledig tid, ingen ledig sal och inga tider som kontrollen släppte igenom");
     expect(SERVICE.indexOf("await planFill(")).toBeGreaterThan(-1);
     expect(SERVICE.indexOf("await fillByMoving(")).toBeGreaterThan(SERVICE.indexOf("await planFill("));
   });
@@ -95,13 +95,13 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
   it("says that the second round gives up after eight bricks in a row that the judge let none of through, as the planner's patience does", () => {
     expect(PLAN).toContain("options.secondRoundPatience ?? 8");
     expect(PLAN).toContain("fruitless = 0;");
-    expect(MANUAL).toContain("när åtta brickor i rad har prövats på allt de kunde och domaren inte släppt igenom någon av dem");
+    expect(MANUAL).toContain("när åtta brickor i rad har prövats på allt de kunde och kontrollen inte släppt igenom någon av dem");
     expect(MANUAL).toContain("En bricka som läggs börjar om räkningen.");
     // The same patience for one teacher and the co-teacher a brick has (g546 L-3, g567): three bricks in a row of the same people, and the bricks with no teacher have none to give up on.
     expect(PLAN).toContain("brick.lesson.teacherId === null ? null : `${brick.lesson.teacherId}|${brick.lesson.coTeacherId ?? '-'}`");
     expect(PLAN).toContain("options.secondRoundTeacherPatience ?? 3");
     expect(PLAN).toContain("if (teacher !== null && (teacherFruitless.get(teacher) ?? 0) >= teacherPatience) continue;");
-    expect(MANUAL).toContain("när tre brickor i rad med samma lärare, och samma medlärare om de har en, har prövats på allt de kunde utan att domaren släppt igenom någon, frågar förslaget inte om fler tider för de andra brickorna med samma lärare och medlärare");
+    expect(MANUAL).toContain("när tre brickor i rad med samma lärare, och samma medlärare om de har en, har prövats på allt de kunde utan att kontrollen släppt igenom någon, frågar förslaget inte om fler tider för de andra brickorna med samma lärare och medlärare");
   });
 
   it("says of the published lessons that a moved lesson takes its rows with it and tells the families, as a move by hand does", () => {

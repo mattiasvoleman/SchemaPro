@@ -63,7 +63,7 @@
       "EXAM_TOO_MANY": "Plan at most {limit} exams at a time: choose the exams that belong to one exam week.",
       "EXTERNAL_BOOKINGS_REGISTERED": "The person has registered an external booking that runs until {date}. Cancel it under External bookings first, or let a colleague register it again.",
       "EXTERNAL_BOOKING_IS_RUNNING": "The series is running. Cancel it first.",
-      "HALF_IN_OTHER_YEAR": "A half class is in the same school year as its class.",
+      "HALF_IN_OTHER_YEAR": "A half class must be in the same school year as its class.",
       "HALF_LINK_IS_FIXED": "A half class belongs to the class it was split from and cannot be moved to another class.",
       "HALF_MEMBER_IN_OTHER_HALF": "A pupil can only be in one of the class's halves.",
       "HALF_MEMBER_NOT_IN_CLASS": "A pupil can only be placed in a half of their own class.",
@@ -2551,7 +2551,7 @@
       "outsideYears": "not for the group's years",
       "lockedOut": "the subject is locked to other rooms",
       "lockLeavesNone": "the school's rule for the subject points to no room that suits",
-      "shared": "shared by several lessons: the judge counts the pupils when the lesson is placed"
+      "shared": "shared by several lessons: the check counts the pupils when the lesson is placed"
     },
     "dialog": {
       "title": "Possible times",
@@ -2730,12 +2730,12 @@
     "reasons": {
       "NO_FREE_START": "{count, plural, one {# has} other {# have}} no free time with what stands.",
       "NO_ROOM": "{count, plural, one {# has} other {# have}} no free room: there is time, but the rooms are taken or closed.",
-      "JUDGE": "{count, plural, one {# has} other {# have}} no time the judge lets through.",
+      "JUDGE": "{count, plural, one {# has} other {# have}} no time the check lets through.",
       "LOCK_NO_ROOM": "{count, plural, one {# was} other {# were}} not laid: the school's rule for {subjects}{more, plural, =0 {} one { and # more subject} other { and # more subjects}} points to no room that exists or suits the class. Mend the rule under Locked rooms (Availability), and it can be laid.",
       "TIME": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Propose again for the rest.",
       "TIME_TAKE_FIRST": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid and propose again for the rest.",
       "TIME_TAKE_FIRST_ROUND": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid; the rest comes with what is left over, after the rounds.",
-      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the judge refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
+      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the check refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
       "BLOCK": "{count, plural, one {# is} other {# are}} in a parallel block and laid with the block.",
       "NO_TEACHER": "{count, plural, one {# has} other {# have}} no teacher.",
       "OTHER": "{count, plural, one {# was} other {# were}} left for a reason this page has no words for yet. Reload the page."
@@ -7517,7 +7517,7 @@
   },
   "directReach": {
     "title": "The change reaches families straight away",
-    "published": "The school publishes in Direkt mode, and the timetable is published {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
+    "published": "The school publishes in Direkt mode, and a publication holds {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
     "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
     "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. A lesson you remove from the timetable gives no notice. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
@@ -13148,7 +13148,7 @@
     "skipped": "{count, plural, one {# column is not read, as you chose} other {# columns are not read, as you chose}}: {names}.",
     "dropped": "{count, plural, one {# column that looks like personal identity numbers was dropped} other {# columns that look like personal identity numbers were dropped}}. None of it leaves the browser.",
     "emptied": "{count, plural, one {# row has nothing in the columns that are read and is skipped} other {# rows have nothing in the columns that are read and are skipped}}.",
-    "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file (a protected identity in Rastra) and is not read} other {Rows {rows} have a confidentiality mark in the file (a protected identity in Rastra) and are not read}}, as in Skola24. The rest of the file is read.",
+    "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file: that is a protected identity, so the row is not read and no person is added from it} other {Rows {rows} have a confidentiality mark in the file: those are protected identities, so the rows are not read and no person is added from them}}, as in Skola24. The rest of the file is read.",
     "suspectedMark": "The column {name} may be a confidential mark under another name: {rows, plural, one {one row has} other {# rows have}} a value that would mark. {rows, plural, one {The row is read} other {The rows are read}}. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
     "treatAsMark": "Treat as a confidential mark",
     "treatedMark": "The column {name} is treated as a confidential mark: the rows with a value in it are not read.",
