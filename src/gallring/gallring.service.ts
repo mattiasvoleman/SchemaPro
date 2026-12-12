@@ -342,14 +342,14 @@ export class GallringService {
     };
   }
 
-  /** The database's refusals as coded answers: GL403 (not the admin), GL400 and CHECKs (a value out of range). */
+  /** The database's refusals as coded answers: GL403 and FC403 (not the admin), GL400 and CHECKs (a value out of range). */
   private async mapped<T>(body: () => Promise<T>): Promise<T> {
     try {
       return await body();
     } catch (error) {
       if (error instanceof HttpException) throw error;
       const state = sqlStateOf(error);
-      if (state === 'GL403' || state === '42501') {
+      if (state === 'GL403' || state === 'FC403' || state === '42501') {
         throw new ForbiddenException({
           message: 'Bara skolans administratör ser och bestämmer gallringen.',
           code: RETENTION_PREVIEW_IS_THE_ADMINS,

@@ -265,6 +265,24 @@ async function main(): Promise<void> {
       assert.deepEqual(after[2], { runs: true, reference: 'Dnr 2', by: null });
     });
 
+    await check('(6) the time of a decision is its own and not its transaction\'s: three decisions in one transaction are three rows with three times, in the order they were made (g720b F3)', async () => {
+      const id = await school('h2');
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw(Prisma.sql`INSERT INTO "FixedCleaningSettings" ("schoolId", "runs", "reference") VALUES (${id}::uuid, true, 'a')`);
+        await tx.$executeRaw(Prisma.sql`UPDATE "FixedCleaningSettings" SET "runs" = false, "reference" = 'b' WHERE "schoolId" = ${id}::uuid`);
+        await tx.$executeRaw(Prisma.sql`UPDATE "FixedCleaningSettings" SET "runs" = true, "reference" = 'c' WHERE "schoolId" = ${id}::uuid`);
+      });
+      const rows = await owner.$queryRaw<{ runs: boolean; reference: string; at: Date }[]>(
+        Prisma.sql`SELECT "runs", "reference", "decidedAt" AS at FROM "FixedCleaningDecisions" WHERE "schoolId" = ${id}::uuid ORDER BY "decidedAt", "id"`,
+      );
+      assert.deepEqual(rows.map((row) => row.reference), ['a', 'b', 'c'], 'the order of the times is the order the decisions were made in');
+      assert.ok(rows[0]!.at < rows[1]!.at && rows[1]!.at < rows[2]!.at, 'three decisions, three times');
+      const [row] = await owner.$queryRaw<{ same: boolean }[]>(
+        Prisma.sql`SELECT (s."decidedAt" = (SELECT max(d."decidedAt") FROM "FixedCleaningDecisions" d WHERE d."schoolId" = s."schoolId")) AS same FROM "FixedCleaningSettings" s WHERE s."schoolId" = ${id}::uuid`,
+      );
+      assert.equal(row!.same, true, 'the time of the decision in force is the time of the last row of the history');
+    });
+
     await check('(7) what the first night would take is what the three cleanings then remove, kind by kind; a row that is not old is counted by none, and a pause counts the same', async () => {
       const id = await school('w1');
       await decide(id, false);

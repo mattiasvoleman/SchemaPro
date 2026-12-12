@@ -132,6 +132,17 @@ describe('GallringService', () => {
     await expect(invalid).rejects.toMatchObject({ response: { code: RETENTION_INVALID } });
   });
 
+  it('answers FC403, the refusal of what the first night would take to somebody who is not the school\'s administrator, as the coded 403 and not as a 500 (g720b F4)', async () => {
+    tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
+    tx.$queryRaw = jest.fn(async (statement: unknown) => {
+      if (sql(statement).includes('app.fixed_cleanings_waiting(')) throw refusal('FC403');
+      return [];
+    }) as unknown as jest.Mock;
+    const refused = service.overview(admin);
+    await expect(refused).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(refused).rejects.toMatchObject({ response: { code: RETENTION_PREVIEW_IS_THE_ADMINS } });
+  });
+
   describe('the fixed cleanings that touch records about people (P3b)', () => {
     it('says what the database says they do today, and the school\'s decision, or none', async () => {
       tx['retentionDecision']!['findMany']!.mockResolvedValue([]);
