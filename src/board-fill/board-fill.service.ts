@@ -187,7 +187,7 @@ export interface FillApplyResult {
 
 /** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
 export const BOARD_FILL_TOO_MANY = 'BOARD_FILL_TOO_MANY';
-/** A Ta in that names more lessons to move than FILL_MAX_MOVED: the dialog's own cap is lower, so only a call that does not come from the dialog meets it (g577 L-8). */
+/** A Ta in that names more lessons to move than FILL_MAX_MOVED: the dialog's cap (FILL_MAY_MOVE_MAX) is the same 30 and the refusal is for MORE than that, so only a call that does not come from the dialog meets it (g577 L-8). */
 export const BOARD_FILL_TOO_MANY_MOVED = 'BOARD_FILL_TOO_MANY_MOVED';
 
 /** The lessons a Ta in writes: the bricks it lays and the lessons it moves for them (each is a hand edit's write, some forty statements), which its time is sized to. */

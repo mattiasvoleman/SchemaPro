@@ -10,15 +10,15 @@ import { HUVUDMAN_MEMBER } from '../users/supabase-admin.service';
 import { huvudmanReaderOf, isHuvudmanMember } from './huvudman-reader';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
-
-/** The code of the one 401 that is not "sign in again": the token is good and no person in a school is linked to it. web/lib/api-error-text.ts says it in the reader's language. */
-export const NO_ACTIVE_PROFILE = 'NO_ACTIVE_PROFILE';
 import { schoolAccountOf } from './school-account';
 import { closedSchoolsOf, schoolChoiceOf, schoolNotAvailable } from './school-choice';
 import {
   ACCEPTED_ALGORITHMS,
   createSigningKeyProvider,
 } from './signing-key.provider';
+
+/** The code of the one 401 that is not "sign in again": the token is good and no person in a school is linked to it. web/lib/api-error-text.ts says it in the reader's language. */
+export const NO_ACTIVE_PROFILE = 'NO_ACTIVE_PROFILE';
 
 /**
  * Verifies bearer JWTs. Supports both first-party service tokens (which carry

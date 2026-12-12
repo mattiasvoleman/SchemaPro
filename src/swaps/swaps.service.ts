@@ -928,7 +928,8 @@ export class SwapsService {
         throw new ConflictException({
           message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
           code: SWAP_BREAKS_BOARD_RULE,
-          // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body did not reach a client (g557 L-6). It stays there for what reads it.
+          // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, as
+          // `publishedNoPeriod` stays in the Direkt dialog, for what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
           params: { rule: board },
           rule: board,
         });
