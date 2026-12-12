@@ -102,6 +102,9 @@ describe("the timetable page's split", () => {
     "@/components/schedule/versions-dialog",
     "@/components/schedule/swap-dialog",
     "@/components/schedule/selection-bar",
+    // The toolbar's three pickers (B1): Radix Select, ~7.5 KB gzipped, from the lesson dialogs' chunk (lesson-dialogs.ts re-exports them). What the page draws on its own is
+    // view-controls-plain.tsx, which takes no Radix Select either.
+    "@/components/schedule/view-controls",
     "@/components/schedule/block-cards",
     "@/components/timplan/schedule-delta-panel",
     "@/lib/shared-rooms-board",
@@ -158,12 +161,17 @@ describe("the timetable page's split", () => {
 
   it("is fetched where it was fetched, so the lazy pieces are still reachable", () => {
     const joined = [...files.map((file) => file.source), ...Object.values(helpers)].join("\n");
-    // The selection bar comes in the lesson dialogs' chunk (lesson-dialogs.ts re-exports it), so no file here names it.
-    for (const module of LAZY.filter((name) => name !== "@/components/schedule/selection-bar")) {
+    // The selection bar comes in the lesson dialogs' chunk (lesson-dialogs.ts re-exports it), so no file here names it, and nor do the pickers.
+    for (const module of LAZY.filter((name) => name !== "@/components/schedule/selection-bar" && name !== "@/components/schedule/view-controls")) {
       expect(joined, `${module} must still be imported somewhere, dynamically`).toMatch(
         new RegExp(`import\\(\\s*"${module.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}"`),
       );
     }
+  });
+
+  it("takes no Radix Select for itself: the pickers are the lesson dialogs' chunk's, and what the page draws until they arrive is native (B1)", () => {
+    const taking = files.filter((file) => valueImports(file.source, file.name).includes("@/components/ui/select")).map((file) => file.name);
+    expect(taking).toEqual([]);
   });
 
   it("has hooks that never import the page, which would make a cycle", () => {

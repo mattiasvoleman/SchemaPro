@@ -42,6 +42,9 @@ export { ConflictList } from "@/components/schedule/conflict-list";
 // Att lägga (E4): the head in the board's toolbar and the panel under it. The head is drawn as the page mounts, which is when this chunk is
 // fetched anyway, and sharing it keeps their form fields, notices and the possible-times client in the one copy.
 export { TrayHead, TrayPanel } from "@/components/schedule/tray";
+// The toolbar's three pickers (B1): Radix Select, which the page no longer carries in its first load. They are drawn as the page mounts, which is when this chunk is
+// fetched anyway, and the dialogs above use Radix Select too: fetched apart, the pickers would bring a second copy of it (~8 KB gzipped), and from here it is the one.
+export { ViewControls } from "@/components/schedule/view-controls";
 // Lägg det som går (E7a): the button in the board's toolbar, drawn beside the tray's head. The dialog it opens is its own import, fetched when the button is first pressed.
 export { FillHead } from "@/components/schedule/fill-head";
 // The sentence of a refusal (lib/use-api-error-text.ts). The dialogs above already carry lib/api-error-text.ts and the tables it speaks from (form-field, publication-messages), and a chunk Turbopack builds on

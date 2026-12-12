@@ -150,3 +150,10 @@ export let SelectionBar = lazySelectionBar();
 export function resetSelectionBar(): void {
   SelectionBar = lazySelectionBar();
 }
+/*
+ * The toolbar's three pickers, from the lesson dialogs' chunk (B1): Radix Select is ~7.5 KB gzipped of the route's own JavaScript, and the page was 690 B from its
+ * budget. In that chunk and not in one of their own, because the dialogs use Radix Select too and a second chunk would bring a second copy of it. A part of the first
+ * paint, so the page draws where they will stand until they arrive (view-controls-plain.tsx), and native selects if the fetch fails. A lazy() of their own, as the
+ * selection's bar has: the dialogs' are remade when one of them fails, and the pickers on screen would go with them. No reset: they are not a dialog to open again.
+ */
+export const ViewControls = lazy(() => loadLessonDialogs().then((module) => ({ default: module.ViewControls })));
