@@ -38,6 +38,7 @@ const CASES: ReadonlyArray<readonly [string, string, string, string]> = [
   ["startDate must be YYYY-MM-DD.", "startDate", "Fältet ”startDate” måste vara ett datum, ÅÅÅÅ-MM-DD.", "The field “startDate” must be a date, YYYY-MM-DD."],
   ["date must be a real date in YYYY-MM-DD form.", "date", "Fältet ”date” måste vara ett datum, ÅÅÅÅ-MM-DD.", "The field “date” must be a date, YYYY-MM-DD."],
   ["startTime must be HH:MM.", "startTime", "Fältet ”startTime” måste vara ett klockslag, TT:MM.", "The field “startTime” must be a time, HH:MM."],
+  ["endTime must be HH:MM, 00:00–23:59.", "endTime", "Fältet ”endTime” måste vara ett klockslag, TT:MM.", "The field “endTime” must be a time, HH:MM."],
   ["toId should not be null or undefined", "toId", "Fältet ”toId” saknas.", "The field “toId” is missing."],
   ["items.0.name should not be empty", "items.0.name", "Fältet ”items.0.name” får inte vara tomt.", "The field “items.0.name” must not be empty."],
 ];

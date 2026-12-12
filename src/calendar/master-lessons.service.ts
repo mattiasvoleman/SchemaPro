@@ -1379,12 +1379,8 @@ export class MasterLessonsService {
       // Asked only of an edit that can change which days the post's lessons
       // run on — another weekday, other weeks, back from the tray — so a
       // lesson nudged within its own day costs no statement for it.
-      const movesTheWeek =
-        candidate.dayOfWeek !== lesson.dayOfWeek ||
-        dto.recurrence !== undefined ||
-        dto.startDate !== undefined ||
-        dto.endDate !== undefined ||
-        (lesson.isParked && dto.isParked === false);
+      // The weeks count when they CHANGE (changesWindow), not when they are only sent: the dialog sends them as they stood on every save, and a save that changes a room is no change of the week (g511 L-7).
+      const movesTheWeek = candidate.dayOfWeek !== lesson.dayOfWeek || changesWindow || (lesson.isParked && dto.isParked === false);
       // Delade lektioner: a lesson given another teacher, or moved to other
       // weeks or back from the tray, changes whose lessons the weeks hold —
       // asked only at a school with a share at all, counted inside the
@@ -1937,6 +1933,8 @@ export class MasterLessonsService {
         (sibling) => !named.has(sibling.id) && sameSlot(sibling, landing),
       );
       const joining = besideLanding.filter((sibling) => owner !== null && sibling.isGenerated !== owner);
+      // The lessons whose owner this write changes without moving them: told of as well (g465 L-2), or a collaborator's board keeps showing them as the engine's.
+      const ownerChanged = new Set(joining.map((sibling) => sibling.id));
       if (joining.length > 0) {
         await tx.masterLesson.updateMany({
           where: { id: { in: joining.map((sibling) => sibling.id) } },
@@ -1950,6 +1948,7 @@ export class MasterLessonsService {
           (sibling) => leaving.get(sibling.id) === isGenerated && sibling.isGenerated !== isGenerated,
         );
         if (restored.length > 0) {
+          for (const sibling of restored) ownerChanged.add(sibling.id);
           await tx.masterLesson.updateMany({
             where: { id: { in: restored.map((sibling) => sibling.id) } },
             data: { isGenerated },
@@ -2045,7 +2044,7 @@ export class MasterLessonsService {
         tx,
         leader.school.id,
         mode,
-        [...new Set([...results.map((moved) => moved.id), ...lockedIds])],
+        [...new Set([...results.map((moved) => moved.id), ...lockedIds, ...ownerChanged])],
       );
       // As update() tells a class its published lessons moved: one notice per
       // member, to the roster attending it, about its own subject. A caller that writes many lessons in one transaction (Flera på en gång) tells every person

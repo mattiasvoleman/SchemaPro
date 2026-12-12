@@ -616,6 +616,17 @@ describe('MasterLessonsService', () => {
       expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [LESSON_ID, OTHER_LESSON_ID] });
     });
 
+    it('tells at once when there is no transaction to wait for: a lesson made outside one is not held back for a commit that never comes (g465 L-5)', async () => {
+      arrangeCreate();
+      const user = testUser();
+
+      // Not through withRls: the tx is no registered transaction, so commitLocal has no scope and the telling is not held.
+      await service.createIn(tx as never, createDto(), user);
+
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
+      expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: [LESSON_ID] });
+    });
+
     it('names a lesson once when a transaction writes it twice', async () => {
       arrangeCreate();
       const user = testUser();
@@ -3953,6 +3964,19 @@ describe('MasterLessonsService', () => {
         expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
       });
 
+      it('a save that only restates the weeks the lesson has is not asked about the week either: the dialog sends them on every save (g511 L-7)', async () => {
+        arrangeUpdate({}, { roomId: ROOM_ID });
+        const postRead = arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1 },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+
+        await expect(
+          service.update(LESSON_ID, { roomId: ROOM_ID, recurrence: 'ALL_WEEKS', startDate: null, endDate: null }, testUser()),
+        ).resolves.toMatchObject({ warnings: [] });
+        expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
+      });
+
       it('a lesson put back from the tray onto a full Monday warns', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
@@ -6209,6 +6233,9 @@ describe('MasterLessonsService', () => {
         });
         // What the undo must leave behind, with the owner it had.
         expect(result.joined).toEqual([{ id: SPANSKA, isGenerated: false }]);
+        // The lesson the card took in did not move, but its owner changed, and the others' boards hear of it (g465 L-2).
+        await afterCommit();
+        expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: expect.arrayContaining([SPANSKA]) });
       });
 
       it('answers a lesson it lands beside as taken in even when its owner stays, for the undo to leave', async () => {
@@ -6252,6 +6279,9 @@ describe('MasterLessonsService', () => {
           data: { isGenerated: false },
         });
         expect(result.joined).toEqual([]);
+        // The lesson the undo leaves with its owner back is told of too (g465 L-2).
+        await afterCommit();
+        expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL_ID, { lessonIds: expect.arrayContaining([SPANSKA]) });
       });
 
       it('gives no owner back to a lesson named to leave that has since moved away from the card', async () => {

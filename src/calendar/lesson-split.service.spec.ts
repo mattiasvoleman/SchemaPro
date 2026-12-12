@@ -414,6 +414,17 @@ describe('LessonSplitService', () => {
       expect(options).toMatchObject({ forWrite: true, lockRows: [LESSON, OTHER] });
     });
 
+    it('asks nothing of a merge of two halves that are parked: a parked lesson stands nowhere, so it takes no break (g610 L-1/L-3; only mergeIn can reach the test, splitIn refuses a parked lesson first)', async () => {
+      arrangeMerge();
+      const parked = (over: object) => lesson({ isParked: true, isLocked: true, ...over });
+      tx.masterLesson.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+        where.id === LESSON ? parked({ endDate: new Date('2026-11-01T00:00:00.000Z') }) : parked({ id: OTHER, startDate: new Date('2026-11-02T00:00:00.000Z') }),
+      );
+      await service.merge({ firstId: LESSON, secondId: OTHER }, user);
+      expect(asked).not.toHaveBeenCalled();
+      expect(tx.masterLesson.delete).toHaveBeenCalled();
+    });
+
     it('is refused, and nothing is written, when the break says no to the merge', async () => {
       arrangeMerge();
       asked.mockResolvedValue({ ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } });

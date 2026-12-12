@@ -53,17 +53,17 @@ export const MERGE_NOT_THE_SAME = 'MERGE_NOT_THE_SAME';
 
 /** De sex nekandena av delningen, som en mening vardera: det en person kan göra åt det. */
 const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
-  FROM_NOT_A_MONDAY: 'Delningen görs från en måndag: veckans identitet är dess måndag.',
+  FROM_NOT_A_MONDAY: 'Delningen görs från en måndag. Välj måndagen i den vecka du vill dela från.',
   FROM_OUTSIDE_YEAR: 'Veckan ligger utanför läsåret.',
   TO_BEFORE_FROM: 'Perioden slutar före den börjar.',
-  NOTHING_FROM: 'Lektionen hålls inte från den veckan: den slutar före, eller så återstår bara veckor av en annan paritet. Det finns inget att ändra från den veckan.',
-  NOTHING_IN_PERIOD: 'Lektionen hålls inte under perioden (en lov, eller veckor av en annan paritet). Välj en period där den hålls.',
+  NOTHING_FROM: 'Lektionen hålls inte från den veckan: den kan redan vara delad där, eller så slutar den före, eller så återstår bara veckor av en annan paritet. Det finns inget att ändra från den veckan.',
+  NOTHING_IN_PERIOD: 'Lektionen hålls inte under perioden: den infaller i ett lov eller på veckor av en annan paritet. Välj en period där den hålls.',
   INVALID_DATE: 'Datumet finns inte.',
 };
 
 const MERGE_REFUSALS: Record<MergeRefusal, string> = {
   RECURRENCE: 'De två lektionerna har olika paritet (udda och jämna veckor): det är två lektioner och inte två halvor.',
-  OVERLAP: 'De två lektionerna hålls samma vecka: en sammanslagning vore en lektion som hålls en gång mindre.',
+  OVERLAP: 'De två lektionerna hålls samma vecka, så de är inte två halvor av en lektion: en sammanslagning vore en lektion som hålls en gång mindre. Ändra veckorna så att de inte överlappar, om det är halvor du vill slå ihop.',
   GAP: 'Det finns veckor mellan de två lektionerna som lektionen skulle ha hållits i: en sammanslagning lägger till dem. Ändra veckorna först, om det är det du vill.',
 };
 
