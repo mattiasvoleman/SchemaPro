@@ -52,6 +52,7 @@ import {
   type StoredSelection,
 } from './cancellation-core';
 import { syncReplacementsInTransaction, type SyncResult } from './activity-replacements';
+import { CANCELLATION_NOT_FOUND } from '../common/problems';
 
 export { CANCELLATION_CREDIT, CANCELLATION_RANGE, CANCELLATION_REVERSED, CANCELLATION_SCOPE, CANCELLATION_STALE };
 
@@ -443,7 +444,7 @@ export class CancellationBatchesService {
 
   private async requireBatch(tx: PrismaClient, id: string) {
     const row = await tx.cancellationBatch.findUnique({ where: { id }, select: BATCH_SELECT });
-    if (!row) throw new NotFoundException('Avbokningen finns inte.');
+    if (!row) throw new NotFoundException({ message: 'Avbokningen finns inte.', code: CANCELLATION_NOT_FOUND });
     return row;
   }
 

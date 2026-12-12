@@ -39,6 +39,7 @@ import {
   type StoppedBy,
   type Verdict,
 } from './class-teacher.types';
+import { CHANGE_LESSON_CANNOT_MOVE, CHANGE_LESSON_CHANGED, CHANGE_LESSON_GONE, CHANGE_TIME_TAKEN } from '../common/problems';
 
 /** A draft as the Prisma client hands it. */
 export type ChangeRow = ClassTeacherChange;
@@ -831,7 +832,7 @@ export class ClassTeacherEngine {
    */
   private async splitTemplate(tx: PrismaClient, actor: AuthenticatedUser, change: ChangeRow): Promise<void> {
     const original = await tx.masterLesson.findUnique({ where: { id: change.masterLessonId! } });
-    if (!original) throw new ConflictException('The lesson is gone.');
+    if (!original) throw new ConflictException({ message: 'The lesson is gone.', code: CHANGE_LESSON_GONE });
     await this.masters.update(original.id, { endTime: toWallClock(change.keepEnd!) }, actor, tx);
     await this.masters.create(
       {
@@ -884,9 +885,9 @@ export class ClassTeacherEngine {
         movesFrom: { select: { studentId: true } },
       },
     });
-    if (!lesson || lesson.status !== 'SCHEDULED') throw new ConflictException('The lesson can no longer be moved.');
+    if (!lesson || lesson.status !== 'SCHEDULED') throw new ConflictException({ message: 'The lesson can no longer be moved.', code: CHANGE_LESSON_CANNOT_MOVE });
     const state = await lessonState(tx, 'calendar', lesson.id);
-    if (!state || state.version !== change.baseVersion) throw new ConflictException('The lesson has changed.');
+    if (!state || state.version !== change.baseVersion) throw new ConflictException({ message: 'The lesson has changed.', code: CHANGE_LESSON_CHANGED });
     const timezone = await schoolTimezone(tx, schoolId);
     const startsAt = zonedTimeToUtc(targetDate, toWallClock(change.targetStart!), timezone);
     const endsAt = zonedTimeToUtc(targetDate, toWallClock(change.targetEnd!), timezone);
@@ -906,7 +907,7 @@ export class ClassTeacherEngine {
       participantIds: lesson.participants.map((row) => row.studentId),
       timezone,
     });
-    if (clashes.length > 0) throw new ConflictException('The new time is taken.');
+    if (clashes.length > 0) throw new ConflictException({ message: 'The new time is taken.', code: CHANGE_TIME_TAKEN });
     await tx.calendarLesson.update({
       where: { id: lesson.id },
       // The klasslärare's words are added to the lesson's own note ("Ta med gympakläder · Flyttad pga besök"), not put in their place.

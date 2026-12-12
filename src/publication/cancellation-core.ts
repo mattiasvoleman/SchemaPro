@@ -14,6 +14,7 @@ import { selectLessons, type SelectionCandidate, type SelectionRule } from './ca
 import type { CancellationSelectionDto } from './dto/cancellation-batch.dto';
 import type { DigestLesson } from './cancellation-digest';
 import type { ReversePreview } from './cancellation-batches.service';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /*
  * THE AVBOKNING'S OWN PARTS, shared by the bulk avbokning
@@ -757,7 +758,7 @@ export async function yearOf(
     where: { id: academicYearId },
     select: { startDate: true, endDate: true, school: { select: { timezone: true } } },
   });
-  if (!year) throw new NotFoundException('Läsåret finns inte.');
+  if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
   if (selection && (selection.fromDate < asDay(year.startDate) || selection.toDate > asDay(year.endDate))) {
     throw new BadRequestException({
       message: `fromDate/toDate: avbokningen ligger inom läsåret (${asDay(year.startDate)}–${asDay(year.endDate)}).`,

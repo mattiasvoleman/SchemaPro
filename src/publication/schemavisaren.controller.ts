@@ -12,6 +12,7 @@ import { tokenHashOf, viewerTokenOf } from './public-token';
 import { isViewerDate, UUID } from './public-timetable.controller';
 import { StaffViewerThrottlerGuard } from './staff-viewer-throttler.guard';
 import { ViewerMissLimiter } from './viewer-miss-limiter';
+import { PUBLIC_SCHEDULE_NOT_FOUND } from '../common/problems';
 
 /**
  * Schemavisaren for a school whose viewer is for staff (20270118090000,
@@ -57,7 +58,7 @@ export class SchemavisarenStaffController {
     const document = await this.read(raw, target, date, user);
     if (document === null) {
       await this.limiter.miss(`user:${user.userId ?? user.authId}`);
-      throw new NotFoundException('Schemat finns inte.');
+      throw new NotFoundException({ message: 'Schemat finns inte.', code: PUBLIC_SCHEDULE_NOT_FOUND });
     }
     return document;
   }
