@@ -95,7 +95,7 @@ describe("useDirectReachAsk", () => {
     });
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toContain("Ändringen når familjerna direkt");
-    expect(dialog.textContent).toContain("publicerat 2026-08-01–2027-06-11");
+    expect(dialog.textContent).toContain("en publicering gäller 2026-08-01–2027-06-11");
     expect(dialog.textContent).toContain("får eleverna i den och deras vårdnadshavare en notis");
     expect(dialog.textContent).toContain("412 elever och 689 vårdnadshavare");
     expect(run).not.toHaveBeenCalled();

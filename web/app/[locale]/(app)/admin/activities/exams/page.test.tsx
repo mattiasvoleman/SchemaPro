@@ -786,13 +786,16 @@ describe("/admin/activities/exams", () => {
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lagda prov: 3. Kunde inte läggas: 0."));
     });
 
-    it("shows the gateway's refusal of a plan, and leaves the form alone", async () => {
+    it.each([
+      ["sv", "Planera", "Planera de olagda proven", "Ingen sal är markerad som skrivsal. Markera de salar som får användas."],
+      ["en", "Plan", "Plan the exams that are not laid", "No room is marked as an exam room. Mark the rooms that may be used."],
+    ] as const)("shows the web's sentence for the gateway's refusal of a plan, and leaves the form alone (%s; g452 L-2)", async (locale, regionName, buttonName, sentence) => {
       post.mockRejectedValue(new ApiError(400, "Ingen sal är markerad som skrivsal: markera de salar som får användas.", "EXAM_NO_ROOMS"));
-      renderPage();
-      const planner = await screen.findByRole("region", { name: "Planera" });
-      fireEvent.click(await within(planner).findByRole("button", { name: "Planera de olagda proven" }));
-      expect(await within(planner).findByText("Ingen sal är markerad som skrivsal: markera de salar som får användas.")).toBeInTheDocument();
-      expect(within(planner).getByRole("button", { name: "Planera de olagda proven" })).toBeEnabled();
+      renderPage(false, locale);
+      const planner = await screen.findByRole("region", { name: regionName });
+      fireEvent.click(await within(planner).findByRole("button", { name: buttonName }));
+      expect(await within(planner).findByText(sentence)).toBeInTheDocument();
+      expect(within(planner).getByRole("button", { name: buttonName })).toBeEnabled();
     });
 
     it("says the engine's refusal of a whole run in Swedish, with its figures, and not the English the engine sent", async () => {
@@ -808,9 +811,12 @@ describe("/admin/activities/exams", () => {
       expect(await within(planner).findByText(/Det blir för många möjliga kombinationer av prov, sal och vakt/)).toBeInTheDocument();
       expect(planner).not.toHaveTextContent("There are too many");
       expect(planner).toHaveTextContent(/omkring 90000 mot en gräns på 60000/);
+      // The advice is the one that helps now: planning fewer exams at a time does not (g612 L-5).
+      expect(planner).toHaveTextContent(/Välj de prov som hör till en provvecka/);
+      expect(planner).not.toHaveTextContent(/Planera färre prov åt gången/);
     });
 
-    it("shows the gateway's sentence when another exam is being laid at the moment, for the run as a whole and for one exam", async () => {
+    it("says the web's sentence when another exam is being laid at the moment, for the run as a whole and for one exam (g452 L-2)", async () => {
       post.mockImplementation(async (path: string) => {
         if (path === "/api/v1/exams/plan") return PROPOSAL;
         throw new ApiError(409, "Ett annat prov läggs just nu: försök igen.", "EXAM_BUSY");
@@ -820,7 +826,7 @@ describe("/admin/activities/exams", () => {
       fireEvent.click(await within(planner).findByRole("button", { name: "Planera de olagda proven" }));
       await within(planner).findByText("3 av 6 prov kan läggas.");
       fireEvent.click(within(planner).getByRole("button", { name: "Använd valda (3)" }));
-      expect(await within(planner).findByText("Ett annat prov läggs just nu: försök igen.")).toBeInTheDocument();
+      expect(await within(planner).findByText("Ett annat prov läggs just nu. Försök igen om en stund.")).toBeInTheDocument();
       // Nothing was laid, so the proposal can be used again.
       expect(within(planner).getByRole("button", { name: "Använd valda (3)" })).toBeEnabled();
     });

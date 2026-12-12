@@ -12,8 +12,8 @@ const svT = createTranslator({ locale: "sv", messages: sv, namespace: "timetable
 const enT = createTranslator({ locale: "en", messages: en, namespace: "timetable" });
 const SV = "Slöjd · 5.1 · K. Ek tillbaka i schemat";
 const EN = "Crafts · 5.1 · K. Ek back on the grid";
-const SV_ADVICE = "publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan har en rad.";
-const EN_ADVICE = "publish again to restore any the window still covers, except a day the lesson already has a lesson on.";
+const SV_ADVICE = "publicera igen för att lägga tillbaka lektioner som ryms, utom en dag där lektionen redan finns i kalendern.";
+const EN_ADVICE = "publish again to restore any the window still covers, except a day the lesson is already in the calendar.";
 
 describe("calendarSaid, in Swedish", () => {
   const say = (moved?: number | null, removed?: number | null) => calendarSaid(svT as never, SV, { propagatedLessons: moved, removedCalendarLessons: removed });

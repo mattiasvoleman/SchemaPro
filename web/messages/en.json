@@ -52,16 +52,18 @@
       "DATABASE_BUSY": "The server is busy right now, and nothing was done. Try again in a moment.",
       "DIRECT_REACH_UNANSWERED": "The change reaches pupils and guardians in the published period {validFrom}–{validTo}, and the school has not answered the question about that yet. Nothing was changed. Make the change in Schema, where the question is asked.",
       "EMPLOYMENT_PERIOD_OVERLAP": "The period overlaps another period of the post. Change or remove that one first: a day has one post.",
+      "EXAM_BUSY": "Another exam is being planned right now. Try again in a moment.",
       "EXAM_CAPS": "The weekly limit cannot be lower than the daily limit: a week holds at least as many exams as a day.",
       "EXAM_GROUPS": "A chosen class or group is not in the school year.",
       "EXAM_NOT_FOUND": "The exam does not exist.",
       "EXAM_NOT_PLANNED": "The exam has not been scheduled.",
       "EXAM_NO_REPLACEMENT_SUBJECT": "Choose the subject the exams' replacement lessons are held in, one that does not count towards the timplan.",
+      "EXAM_NO_ROOMS": "No room is marked as an exam room. Mark the rooms that may be used.",
       "EXAM_ROOM": "The room does not exist, or the exam has more seats than the room holds.",
       "EXAM_TOO_MANY": "Plan at most {limit} exams at a time: choose the exams that belong to one exam week.",
       "EXTERNAL_BOOKINGS_REGISTERED": "The person has registered an external booking that runs until {date}. Cancel it under External bookings first, or let a colleague register it again.",
       "EXTERNAL_BOOKING_IS_RUNNING": "The series is running. Cancel it first.",
-      "HALF_IN_OTHER_YEAR": "A half class is in the same school year as its class.",
+      "HALF_IN_OTHER_YEAR": "A half class must be in the same school year as its class.",
       "HALF_LINK_IS_FIXED": "A half class belongs to the class it was split from and cannot be moved to another class.",
       "HALF_MEMBER_IN_OTHER_HALF": "A pupil can only be in one of the class's halves.",
       "HALF_MEMBER_NOT_IN_CLASS": "A pupil can only be placed in a half of their own class.",
@@ -77,7 +79,7 @@
       "IMPORT_FILE_TOO_LARGE": "The file is too large.",
       "IMPORT_HAS_REFUSALS": "The import has rows that cannot be placed, and wrote nothing.",
       "IMPORT_UNTIS_NO_GPU001": "GPU001.TXT is missing among the uploaded files.",
-      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "The block's entries have other lessons or weeks than the language choice's new entries, and the entries of a block must have the same lessons and weeks. Change the block's lessons with Change lessons under Blocks on Curriculum entries, choose a lesson length that gives the block's lessons, or rename the block so a new one is created.",
+      "LANGUAGE_BLOCK_HAS_OTHER_LESSONS": "The block's entries have other lessons or weeks than the language choice's new entries, and the entries of a block must have the same lessons and weeks. If the lessons differ: change the block's lessons with Change lessons under Blocks on Curriculum entries, or choose a lesson length that gives the block's lessons. If the weeks differ: rename the block, so a new one is created. That also works when the lessons differ.",
       "LANGUAGE_BLOCK_IN_OTHER_GRADE": "The school year already has a block with that name, and it holds entries in another grade. The language choice is not put in it. Rename that block under Blocks on Curriculum entries, and then create the curriculum entries again.",
       "LAST_DECIDER": "The school needs at least one active principal or full administrator. Give someone else that role first.",
       "LESSON_CHANGED": "The lesson was changed by someone else after the page read it, and your change was not made. Reload the timetable and make the change again if it still applies.",
@@ -86,7 +88,7 @@
       "LESSON_LENGTHS_TOO_MANY_KINDS": "A curriculum entry can have at most three different lesson lengths.",
       "LESSON_LOG_NOT_YOURS": "Only the lesson's teacher and its substitute write the lesson log.",
       "LESSON_LOG_RANGE": "The period is not valid. Give two real days, the second no earlier than the first, and no more days than are allowed at a time.",
-      "LESSON_LOG_TOO_LONG": "The text is too long: at most {max} characters.",
+      "LESSON_LOG_TOO_LONG": "{field, select, topic {The topic is} homework {The homework is} body {The note is} other {The text is}} too long: at most {max} characters.",
       "LESSON_LOG_TOPIC_ONE_LINE": "The topic must be a single line.",
       "MASS_EDIT_TIMED_OUT": "The change did not finish in {seconds} seconds, so nothing was written and no version was saved. Change fewer lessons at a time.",
       "MASS_EDIT_ANSWER_CHANGED": "The timetable has changed since you tried it: {going} go now and {clashing} clash. The answer no longer holds for: {names}. Nothing was changed. Try again.",
@@ -609,7 +611,7 @@
       },
       "NO_ROOM_TYPES": {
         "title": "No room types are entered",
-        "hint": "A subject can name a room type (Gym, Slöjd room) so that the engine places it only in a room of that type. Without room types the subjects go in any room. A school started by hand begins with none."
+        "hint": "A subject can name a room type (a gym, a woodwork room) so that the engine places it only in a room of that type. Without room types the subjects go in any room. A school started by hand begins with none."
       },
       "NO_BREAKS": {
         "title": "The school year has no holidays or study days",
@@ -2258,8 +2260,8 @@
         "RULES_MEASURED": "Relax the rule the rows under Detected conflicts point out, and run again.",
         "PROBE_CHANGED_WEEK": "Read the rows under Detected conflicts: they say what the probe changed in the week. It is not a rule to relax but a change to the basis.",
         "TIGHT_WEEK": "Free time in those years: a teacher of their own for each parallel group and block, or widen the frame times. Another run on the same basis gives the same answer.",
-        "SHORT_CLOCK": "Run again: this run was given less time than the engine usually has. If it repeats, contact whoever runs the service.",
-        "SLOW_SETUP": "Run again. If it repeats, contact whoever runs the service.",
+        "SHORT_CLOCK": "This run was given less time than the engine usually has, and another run on the same week usually gets about as little. Contact whoever runs the service.",
+        "SLOW_SETUP": "The preparation usually takes about as long on the next run of the same week. Contact whoever runs the service.",
         "NOTHING_FOUND": "Run again. Check the week says whether the week is already too full before you run."
       },
       "technicalTitle": "Technical details",
@@ -2293,7 +2295,7 @@
       "intro": {
         "SOLVED": "The engine has solved the week with exactly this change: in the analysis it laid a timetable that keeps every rule, with the change made. The timetable is not saved.",
         "SOLVED_TOGETHER": "The engine has solved the week with exactly {total, plural, one {this change, which covers several posts,} other {these # changes}} together: in the analysis it laid a timetable that keeps every rule, with the changes made. The timetable is not saved. None of them is shown to be enough on its own.",
-        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. They may help, but no more than that is shown."
+        "MAY_HELP": "The engine laid a week in which these rules gave way, but did not get to check that the changes are enough. They may help, but no more than that is shown. The timetable is not saved."
       },
       "proof": {
         "SOLVED": "Solves the week (checked)",
@@ -2326,9 +2328,9 @@
       "moreMayHelp": "The engine's list had {count, plural, one {# more change, which is} other {# more changes, which are}} not shown here. Nothing in the list has been checked.",
       "caveat": "Worked out {when}, on the week as it was then. It shows that the week can be laid, not how long the next Generera takes on it. The engine found these changes, and they are not necessarily the cheapest. Nothing changes until you save on the page that owns the data.",
       "verdict": {
-        "SOLVABLE_AS_IS": "The engine found a timetable that keeps every rule, with nothing changed. The week can be laid: the run that ended just did not get to find it. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free. Run Generera again.",
-        "SOLVABLE_AS_IS_CHANGED": "The engine found a timetable that keeps every rule, with nothing changed. The week as it looks now can be laid, and the run that was refused was made on a week that has been changed since. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free. Run Generera again.",
-        "UNCHECKED": "The engine found a timetable without any rule giving way, but did not get to check it against the rules. Run Generera again.",
+        "SOLVABLE_AS_IS": "The engine found a timetable that keeps every rule, with nothing changed. The timetable is not saved. The week can be laid: the run that ended just did not get to find it. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free, to the extent the week has any of them. Run Generera again.",
+        "SOLVABLE_AS_IS_CHANGED": "The engine found a timetable that keeps every rule, with nothing changed. The timetable is not saved. The week as it looks now can be laid, and the run that was refused was made on a week that has been changed since. This does not show that the next Generera finds the timetable in its time, because the analysis searched with the five rules free, to the extent the week has any of them. Run Generera again.",
+        "UNCHECKED": "The engine found a timetable without any rule giving way, but did not get to check it against the rules. The timetable is not saved. Run Generera again.",
         "NOT_FOUND": "The engine found no timetable within {seconds, number} s, not even with the five rules that may give way. That is no proof that the week is impossible.",
         "HARD_REFUSAL": "A rule that never gives way is in the way of the week, so no change to the five rules can help. The cause is under Detected conflicts."
       },
@@ -2549,7 +2551,7 @@
       "outsideYears": "not for the group's years",
       "lockedOut": "the subject is locked to other rooms",
       "lockLeavesNone": "the school's rule for the subject points to no room that suits",
-      "shared": "shared by several lessons: the judge counts the pupils when the lesson is placed"
+      "shared": "shared by several lessons: the check counts the pupils when the lesson is placed"
     },
     "dialog": {
       "title": "Possible times",
@@ -2728,12 +2730,12 @@
     "reasons": {
       "NO_FREE_START": "{count, plural, one {# has} other {# have}} no free time with what stands.",
       "NO_ROOM": "{count, plural, one {# has} other {# have}} no free room: there is time, but the rooms are taken or closed.",
-      "JUDGE": "{count, plural, one {# has} other {# have}} no time the judge lets through.",
+      "JUDGE": "{count, plural, one {# has} other {# have}} no time the check lets through.",
       "LOCK_NO_ROOM": "{count, plural, one {# was} other {# were}} not laid: the school's rule for {subjects}{more, plural, =0 {} one { and # more subject} other { and # more subjects}} points to no room that exists or suits the class. Mend the rule under Locked rooms (Availability), and it can be laid.",
       "TIME": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Propose again for the rest.",
       "TIME_TAKE_FIRST": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid and propose again for the rest.",
       "TIME_TAKE_FIRST_ROUND": "{count, plural, one {# was} other {# were}} not tried: the time ran out. Take in what was laid; the rest comes with what is left over, after the rounds.",
-      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the judge refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
+      "TIME_TRIED": "{count, plural, one {# was} other {# were}} tried on several times the check refused, and the time ran out before all were tried. Lay the bricks by hand to see what the check says of the time you choose.",
       "BLOCK": "{count, plural, one {# is} other {# are}} in a parallel block and laid with the block.",
       "NO_TEACHER": "{count, plural, one {# has} other {# have}} no teacher.",
       "OTHER": "{count, plural, one {# was} other {# were}} left for a reason this page has no words for yet. Reload the page."
@@ -2744,6 +2746,7 @@
     "answeredBy": "The fill answered, and it proves nothing. What is left over stays in Att lägga.",
     "take": "Take into the schedule",
     "taking": "Taking in…",
+    "takingFor": "Taking in… {seconds, number} s",
     "discard": "Discard",
     "taken": "{count, plural, one {Laid and locked # lesson.} other {Laid and locked # lessons.}} The next Generera does not move {count, plural, one {it} other {them}}. A version was saved before: see Versions.",
     "takenNote": "Undo puts the whole schedule back as it was before the fill.",
@@ -3174,7 +3177,7 @@
     "badgeOdd": "odd",
     "badgeEven": "even",
     "badgePeriod": "period",
-    "editRemoved": "{count, plural, =1 {1 calendar lesson was removed — publish again to restore any the window still covers, except a day the lesson already has a lesson on.} other {# calendar lessons were removed — publish again to restore any the window still covers, except a day the lesson already has a lesson on.}}",
+    "editRemoved": "{count, plural, =1 {1 calendar lesson was removed — publish again to restore any the window still covers, except a day the lesson is already in the calendar.} other {# calendar lessons were removed — publish again to restore any the window still covers, except a day the lesson is already in the calendar.}}",
     "editRemovedCarried": "{removed, plural, =1 {It carried a substitute, a note or something else put on that day, and that is gone.} other {{count, plural, =1 {1 of them carried a substitute, a note or something else put on that day, and that is gone.} other {# of them carried a substitute, a note or something else put on that day, and that is gone.}}}}",
     "sharePupils": "{attending} of {total} pupils in {group}",
     "pupilTime": "Pupils occupied {start}–{end}: {detail}",
@@ -3798,11 +3801,11 @@
     "calendarRemoved": "{count, plural, =1 {1 published lesson in the calendar was removed, with its substitute, lesson log and homework.} other {# published lessons in the calendar were removed, with their substitutes, lesson logs and homework.}}",
     "calendarRemovedCount": "{count, plural, =1 {1 published lesson in the calendar was removed.} other {# published lessons in the calendar were removed.}}",
     "calendarRemovedCarried": "{removed, plural, =1 {It carried a substitute, a note or something else put on that day, and that is gone.} other {{count, plural, =1 {1 of them carried a substitute, a note or something else put on that day, and that is gone.} other {# of them carried a substitute, a note or something else put on that day, and that is gone.}}}}",
-    "removesCalendar": "{count, plural, =1 {Removes 1 published lesson from the calendar} other {Removes # published lessons from the calendar}}: they would land before now, outside the lesson's weeks or on a day the lesson already has a lesson on. {count, plural, =1 {If it carries} other {If any of them carries}} a substitute, a note or something else put on that day, that goes with the row, and Undo does not put it back.",
+    "removesCalendar": "{count, plural, =1 {Removes 1 published lesson from the calendar} other {Removes # published lessons from the calendar}}: they would land before now, outside the lesson's weeks or on a day the lesson is already in the calendar. {count, plural, =1 {If it carries} other {If any of them carries}} a substitute, a note or something else put on that day, that goes with the row, and Undo does not put it back.",
     "undo": "Undo",
     "undone": "The swap is undone. The lessons stand at their old times in the master timetable.",
     "undoneCalendar": "{count, plural, =1 {1 published lesson in the calendar was moved back.} other {# published lessons in the calendar were moved back.}}",
-    "undoneNotRestored": "{count, plural, =1 {1 calendar lesson that was removed does not come back by itself. Publish again to create a new one, without what was put on the old row (a substitute, a note, a lesson log with homework), and none at all on a day the lesson already has one.} other {# calendar lessons that were removed do not come back by themselves. Publish again to create new ones, without what was put on the old rows (a substitute, a note, a lesson log with homework), and none at all on a day the lesson already has one.}}",
+    "undoneNotRestored": "{count, plural, =1 {1 calendar lesson that was removed does not come back by itself. Publish again to create a new one, without what was put on the old row (a substitute, a note, a lesson log with homework), and none at all on a day the lesson is already in the calendar.} other {# calendar lessons that were removed do not come back by themselves. Publish again to create new ones, without what was put on the old rows (a substitute, a note, a lesson log with homework), and none at all on a day the lesson is already in the calendar.}}",
     "stale": "The timetable has changed since the proposals were computed. The proposals are fetched again.",
     "splitsParallel": "The swap would part lessons that stand in parallel, so nothing changed. The proposals are fetched again.",
     "lockedPartner": "The swap would move a locked lesson, so nothing changed. The proposals are fetched again.",
@@ -7073,7 +7076,7 @@
     "EXAM_ROOMS_TAKEN": "Other exams in the plan hold the exam rooms at every time the exam could be held: {writers, plural, one {# pupil writes} other {# pupils write}} it, and at best {seats} seats are free.",
     "EXAM_INVIGILATORS_TAKEN": "Other exams in the plan hold the teachers at every time the exam could be held: {needed, plural, one {# invigilator is} other {# invigilators are}} needed, and at best {free} {free, plural, one {teacher is} other {teachers are}} free.",
     "EXAM_NOT_REACHED": "The search ended before it found a place for the exam, although there is a time nothing else in the plan stops. Plan again, with more time if you can.",
-    "EXAM_MODEL_TOO_LARGE": "There are too many possible combinations of exam, room and invigilator to weigh in one go: about {variables} model variables against a limit of {limit}. Fewer exams, fewer candidate times per exam or a smaller pool of teachers bring it down."
+    "EXAM_MODEL_TOO_LARGE": "There are too many possible combinations of exam, room and invigilator to weigh in one go: about {variables} model variables against a limit of {limit}. Choosing only the exams that belong to one exam week, or giving each exam fewer candidate times or a smaller pool of teachers, brings it down."
   },
   "timplanCoverage": {
     "title": "Coverage",
@@ -7515,9 +7518,9 @@
   },
   "directReach": {
     "title": "The change reaches families straight away",
-    "published": "The school publishes in Direkt mode, and the timetable is published {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
+    "published": "The school publishes in Direkt mode, and a publication covers {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
     "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
-    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. Teachers see the change in their calendar.",
+    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. When you remove a whole lesson from the timetable, no notice is sent. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
     "draftOffer": "If you want to work on the timetable without anything reaching families until you publish, switch to draft. Your changes are then kept as a draft until you publish them.",
     "onlyOnce": "The question is asked once. It is asked again if the school switches mode.",
@@ -12132,7 +12135,7 @@
     "verdict": {
       "OK": "Can be published",
       "OKRemoves": "Can be published, but removes lessons from the calendar",
-      "removes": "{lessons, plural, one {# upcoming lesson is removed} other {# upcoming lessons are removed}}: they would land at a time that has already begun, or after the template's end date.",
+      "removes": "{lessons, plural, one {# upcoming lesson is removed} other {# upcoming lessons are removed}}: {lessons, plural, one {it would} other {they would}} land at a time that has already begun, outside the template's weeks or on a day the lesson is already in the calendar.",
       "removesDayWork": "{withDayWork, plural, one {# of them has something that was put on its day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which goes with the lesson.} other {# of them have something that was put on their day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which goes with the lessons.}}",
       "REFUSED": "Cannot be published",
       "STALE": "The lesson has changed since the draft was written",
@@ -12264,7 +12267,7 @@
         "BUSY": "The server was busy, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again in a moment."
       },
       "PUBLISHED": "Published",
-      "removed": "{lessons, plural, one {# upcoming lesson was removed} other {# upcoming lessons were removed}}: they would have landed at a time that has already begun, or after the template's end date.",
+      "removed": "{lessons, plural, one {# upcoming lesson was removed} other {# upcoming lessons were removed}}: {lessons, plural, one {it would have landed} other {they would have landed}} at a time that has already begun, outside the template's weeks or on a day the lesson was already in the calendar.",
       "removedDayWork": "{withDayWork, plural, one {# of them carried something that was put on its day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which went with the lesson.} other {# of them carried something that was put on their day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which went with the lessons.}}",
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
@@ -13146,7 +13149,7 @@
     "skipped": "{count, plural, one {# column is not read, as you chose} other {# columns are not read, as you chose}}: {names}.",
     "dropped": "{count, plural, one {# column that looks like personal identity numbers was dropped} other {# columns that look like personal identity numbers were dropped}}. None of it leaves the browser.",
     "emptied": "{count, plural, one {# row has nothing in the columns that are read and is skipped} other {# rows have nothing in the columns that are read and are skipped}}.",
-    "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file (a protected identity in Rastra) and is not read} other {Rows {rows} have a confidentiality mark in the file (a protected identity in Rastra) and are not read}}, as in Skola24. The rest of the file is read.",
+    "held": "{count, plural, one {Row {rows} has a confidentiality mark in the file: that is a protected identity, so the row is not read and no person is added from it} other {Rows {rows} have a confidentiality mark in the file: those are protected identities, so the rows are not read and no person is added from them}}, as in Skola24. The rest of the file is read.",
     "suspectedMark": "The column {name} may be a confidential mark under another name: {rows, plural, one {one row has} other {# rows have}} a value that would mark. {rows, plural, one {The row is read} other {The rows are read}}. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
     "treatAsMark": "Treat as a confidential mark",
     "treatedMark": "The column {name} is treated as a confidential mark: the rows with a value in it are not read.",
