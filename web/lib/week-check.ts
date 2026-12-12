@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api";
+import { generalKey } from "@/lib/api-error-text";
 
 /*
  * Kontrollera veckan: what the engine's quick checks find out about a week
@@ -105,7 +106,8 @@ export function classifyWeekCheckError(error: unknown): WeekCheckOutcome {
   if (error instanceof ApiError) {
     // A refusal of the payload is the 400 Generera gives, with the engine's code
     // and values; the status alone is a malformed request and has no code.
-    if (error.status === 400 && error.code) {
+    // The body parser's own coded 400s (not JSON, an encoding it will not read) are not the engine's refusal of a week: generalKey knows them (g448 L-2).
+    if (error.status === 400 && error.code && generalKey(error) === null) {
       return { kind: "refused", code: error.code, message: error.message, params: error.params ?? null };
     }
     if (error.code === ENGINE_LACKS_WEEK_CHECK) {
