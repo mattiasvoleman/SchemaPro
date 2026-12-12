@@ -150,15 +150,18 @@ export function TrayPanel({
   const chosen = tray && groupId !== null && tray.groups.some((group) => group.studentGroupId === groupId && group.left > 0) ? groupId : null;
   const bricks = tray ? bricksOf(tray, chosen) : [];
   // E5b: the bricks marked for Lägg det som går, by their keys; a brick that is laid or changed since is marked no more. A block's brick and one with no teacher are laid by no proposal, and take no mark.
+  // A mark is of the brick as it stands in its part: the part's key changes when a lesson of the part is laid, and the gateway numbers the bricks left again from one, so a mark by `brickKey` alone would
+  // pass to the next brick of the part and the number marked would not fall (g683 F11).
+  const markKey = (brick: TrayBrick): string => `${brickKey(brick)}@${brick.partKey}`;
   const [marks, setMarks] = useState<ReadonlySet<string>>(new Set());
   const markable = writable ? bricks.filter((brick) => brick.cannotPlace === null) : [];
-  const marked = markable.filter((brick) => marks.has(brickKey(brick)));
-  const markAll = (on: boolean) => setMarks(new Set(on ? markable.map(brickKey) : []));
+  const marked = markable.filter((brick) => marks.has(markKey(brick)));
+  const markAll = (on: boolean) => setMarks(new Set(on ? markable.map(markKey) : []));
   // Said to the button in the toolbar, which asks about them; with the panel closed nothing is marked.
   useEffect(() => {
     markedBricks.set(yearId, marked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [yearId, marked.map(brickKey).join()]);
+  }, [yearId, marked.map(markKey).join()]);
   useEffect(() => () => markedBricks.set("", []), []);
 
   return (
@@ -250,11 +253,11 @@ export function TrayPanel({
                   brick={brick}
                   names={names}
                   writable={writable}
-                  marked={marks.has(key)}
+                  marked={marks.has(markKey(brick))}
                   onMark={(on) => setMarks((was) => {
                     const next = new Set(was);
-                    if (on) next.add(key);
-                    else next.delete(key);
+                    if (on) next.add(markKey(brick));
+                    else next.delete(markKey(brick));
                     return next;
                   })}
                   open={open}

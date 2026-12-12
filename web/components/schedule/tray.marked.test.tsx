@@ -212,6 +212,19 @@ describe("Lägg det som går about the marked bricks", () => {
     expect(proposed()[1]).toMatchObject({ scope: "CLASS" });
   });
 
+  it("does not carry a mark to the next brick of the part when the marked one is laid and the bricks left are numbered again from one (g683 F11)", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    page({}, client);
+    await loaded();
+    fireEvent.click(screen.getAllByRole("checkbox", { name: "Markera Matematik 7A, Anna Ek, 60 min" })[0]!);
+    expect(screen.getByText("1 bricka markerad")).toBeInTheDocument();
+    // The marked brick is laid by hand: the part has a new key, and its one brick left is the first again.
+    tray = { ...TRAY, bricks: [brick({ nth: 1, partKey: "fedcba9876543210" }), ...TRAY.bricks.slice(2)] };
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByText(/bricka markerad/)).toBeNull());
+    expect(screen.queryByRole("button", { name: /för de markerade/ })).toBeNull();
+  });
+
   it("asks about exactly as many marked bricks as a proposal holds (g683)", async () => {
     tray = { ...TRAY, bricks: Array.from({ length: 160 }, (_, i) => brick({ nth: i + 1 })), tally: { ...TRAY.tally, left: 160 }, groups: [{ studentGroupId: "g1", left: 160 }] };
     page();

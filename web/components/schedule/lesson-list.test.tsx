@@ -174,7 +174,8 @@ describe("marking in the list", () => {
     expect(screen.getByRole("checkbox", { name: "Markera alla i listan (4)" })).toBePartiallyChecked();
     fireEvent.click(box(BOXES[0]!));
     expect(onSelection).toHaveBeenLastCalledWith([]);
-    expect(screen.getByRole("status")).toHaveTextContent("");
+    // Unmarking the last one is said too, and not left silent (g683 F9 a).
+    expect(screen.getByRole("status")).toHaveTextContent("0 lektioner markerade");
   });
 
   it("marks all the filters show, and no other, and unmarks them with the same box", () => {
@@ -268,6 +269,15 @@ describe("the list with a keyboard", () => {
     expect(onSelection).toHaveBeenLastCalledWith(["mon-8-b", "mon-9"]);
     fireEvent.keyDown(box(BOXES[2]!), { key: "ArrowDown", shiftKey: true });
     expect(onSelection).toHaveBeenLastCalledWith(["mon-8-b", "mon-9", "wed"]);
+  });
+
+  it("marks every row between with Shift and Home or End, and not the two ends alone (g683 F10)", () => {
+    const onSelection = vi.fn();
+    view({ onSelection });
+    fireEvent.keyDown(box(BOXES[0]!), { key: "End", shiftKey: true });
+    expect(onSelection).toHaveBeenLastCalledWith(["mon-8-a", "mon-8-b", "mon-9", "wed"]);
+    fireEvent.keyDown(box(BOXES[3]!), { key: "Home", shiftKey: true });
+    expect(onSelection).toHaveBeenLastCalledWith(["mon-8-a", "mon-8-b", "mon-9", "wed"]);
   });
 
   it("marks every row the filters show with Ctrl+A or Cmd+A, in place of the browser's select-all, and leaves other chords alone", () => {

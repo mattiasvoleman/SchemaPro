@@ -119,6 +119,18 @@ describe("Slå ihop", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it("offers no half from an earlier opening while a dialog opened again for the same lesson waits for its answer (g684 F10 c)", async () => {
+    get.mockResolvedValueOnce([{ id: "l-2", startDate: "2026-09-14", endDate: null }]);
+    const { rerender } = render(<LessonEditDialog {...props({ lesson: half, draft: draftOf({ endDate: "2026-09-13" }) })} />);
+    await settle();
+    expect(screen.getByRole("button", { name: "Slå ihop med halvan från 14 sep." })).toBeInTheDocument();
+    rerender(<LessonEditDialog {...props({ lesson: half, draft: draftOf({ endDate: "2026-09-13" }), open: false })} />);
+    // Opened again, the answer is still on its way: the half of the last opening is not offered meanwhile.
+    get.mockReturnValueOnce(new Promise(() => undefined));
+    rerender(<LessonEditDialog {...props({ lesson: half, draft: draftOf({ endDate: "2026-09-13" }) })} />);
+    expect(screen.queryByRole("button", { name: /Slå ihop/ })).toBeNull();
+  });
+
   it("offers nothing when the reading fails", async () => {
     get.mockRejectedValue(new Error("no"));
     render(<LessonEditDialog {...props({ lesson: half })} />);
