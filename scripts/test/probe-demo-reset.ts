@@ -372,6 +372,29 @@ async function main(): Promise<void> {
       assert.equal(typeof outcome === 'number' ? outcome : 0, 0, 'the update touched no row: the booking was gone when it ran');
     });
 
+    await check('(3b) a kitchen address changed to a real one after the judgement waits for the reset, and is not deleted unseen', async () => {
+      const { spec, schoolId } = await demoSchool('oc8');
+      await kitchen(schoolId, `kok-${tag}@example.invalid`);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let changed: Promise<unknown> | undefined;
+      const reset = resetDemoSchool(owner, {
+        spec,
+        afterJudged: async () => {
+          // The same as for a booking: the kitchen's row is locked as it is read, so a change of its address waits for the reset and finds the row gone (found in the review of #718: no check fell when the lock was removed).
+          changed = owner.$executeRaw(Prisma.sql`UPDATE "KitchenSettings" SET "kitchenEmail" = ${`real-${tag}@gmail.com`} WHERE "schoolId" = ${schoolId}::uuid`).catch((error: unknown) => error);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          release();
+        },
+      });
+      await held;
+      const result = await reset;
+      assert.equal(result.kind, 'RESET');
+      if (result.kind === 'RESET') created.push(result.schoolId);
+      const outcome = await changed;
+      assert.equal(typeof outcome === 'number' ? outcome : 0, 0, 'the update touched no row: the kitchen settings were gone when it ran');
+    });
+
     // (4) a person added at the same time
     await check('(4) a person who commits first is seen: the reset waits for the lock, reads the person and refuses', async () => {
       const { spec, schoolId } = await demoSchool('c1');

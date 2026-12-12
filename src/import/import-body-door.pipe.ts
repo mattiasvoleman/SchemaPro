@@ -37,30 +37,46 @@ export class ImportBodyDoor implements PipeTransform {
   transform(value: unknown, metadata: ArgumentMetadata): unknown {
     if (metadata.type !== 'body' || value === null || typeof value !== 'object') return value;
     const body = value as { rows?: unknown; persons?: unknown; rowNumbers?: unknown };
-    const roster = !Array.isArray(body.rows) && Array.isArray(body.persons);
-    const list = Array.isArray(body.rows) ? body.rows : roster ? (body.persons as unknown[]) : null;
-    if (list === null) return value;
-    const numbers = !roster && Array.isArray(body.rowNumbers) ? (body.rowNumbers as unknown[]) : [];
-    const personal: number[] = [];
-    const nul: number[] = [];
-    list.forEach((row, position) => {
-      const found = { personal: false, nul: false };
-      look(row, DEPTH, found);
-      const number = typeof numbers[position] === 'number' ? (numbers[position] as number) : position + 1;
-      if (found.personal) personal.push(number);
-      if (found.nul) nul.push(number);
-    });
-    if (personal.length > 0) {
-      throw new BadRequestException(
-        `${rowsText(personal, roster)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. ${roster ? 'Ta bort uppgiften och skicka listan igen.' : 'Ta bort uppgiften ur filen och läs in den igen.'}`,
-      );
-    }
-    if (nul.length > 0) {
-      throw new BadRequestException(
-        `${rowsText(nul, roster)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. ${roster ? 'Ta bort tecknet och skicka listan igen.' : 'Ta bort tecknet ur filen och läs in den igen.'}`,
-      );
-    }
+    // Both lists are judged, whatever the body also holds: the roster route reads `persons` and ignores `rows`, so a body with an empty `rows` beside
+    // `persons` would otherwise be judged as the empty one and let the people through (found in the review of #718).
+    if (Array.isArray(body.rows)) refuseIfAny(body.rows, Array.isArray(body.rowNumbers) ? (body.rowNumbers as unknown[]) : [], false);
+    if (Array.isArray(body.persons)) refuseIfAny(body.persons.map(rosterFieldsOf), [], true);
     return value;
+  }
+}
+
+/**
+ * The fields of a roster person that reach a table (Ss12000Service.importPersons reads these five and nothing else). A person who carries more
+ * (an `id`, an `externalId`: the documented body has none, but a source system may add them) is judged on these only: a field nobody stores is no
+ * personnummer stored, and 0.13 % of random UUIDs read as one (measured, 400 000 UUID v4), so a school's list of 2 000 persons, each with an id,
+ * would be refused whole in nine cases out of ten.
+ */
+const ROSTER_FIELDS = ['givenName', 'familyName', 'email', 'groupDisplayName', 'responsibleEmails'] as const;
+function rosterFieldsOf(person: unknown): unknown {
+  if (person === null || typeof person !== 'object' || Array.isArray(person)) return person;
+  return Object.fromEntries(ROSTER_FIELDS.filter((field) => field in person).map((field) => [field, (person as Record<string, unknown>)[field]]));
+}
+
+/** One list judged: a personnummer first, then a NUL, as for a file; `roster` is a list of persons, told by their place and not by a line of a file. */
+function refuseIfAny(list: readonly unknown[], numbers: readonly unknown[], roster: boolean): void {
+  const personal: number[] = [];
+  const nul: number[] = [];
+  list.forEach((row, position) => {
+    const found = { personal: false, nul: false };
+    look(row, DEPTH, found);
+    const number = typeof numbers[position] === 'number' ? (numbers[position] as number) : position + 1;
+    if (found.personal) personal.push(number);
+    if (found.nul) nul.push(number);
+  });
+  if (personal.length > 0) {
+    throw new BadRequestException(
+      `${rowsText(personal, roster)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. ${roster ? 'Ta bort uppgiften och skicka listan igen.' : 'Ta bort uppgiften ur filen och läs in den igen.'}`,
+    );
+  }
+  if (nul.length > 0) {
+    throw new BadRequestException(
+      `${rowsText(nul, roster)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. ${roster ? 'Ta bort tecknet och skicka listan igen.' : 'Ta bort tecknet ur filen och läs in den igen.'}`,
+    );
   }
 }
 

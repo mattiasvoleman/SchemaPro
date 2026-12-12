@@ -82,7 +82,10 @@ const PRESENCE_COALESCE_MS = 100;
  * `admin:<school>` (the presence roster, the cover board, the draft mode of the grundschema) until the connection broke, which can be days. The login is
  * therefore resolved again, as at the connection, once a minute for every socket this instance holds, and the rooms follow the answer: a socket whose
  * login no longer resolves is disconnected, and one whose role or school changed leaves the rooms it no longer belongs in and joins those it now does.
- * The window in which a revoked role still hears the school is this long, and no longer.
+ * The window in which a revoked role still hears the school is a minute plus the length of one pass, and no longer than that while a pass is shorter than a minute.
+ * A pass looks the sockets up one after another, one transaction each on one connection, and a tick that comes while a pass runs is skipped. Measured against a real
+ * database and real sockets (g718): 303 sockets took 3.7 s, about 12 ms each, so about 5 000 sockets on one instance fill the minute, and beyond that the window is the
+ * length of a pass and grows with the number of sockets. Nothing logs how long a pass took; a warning when one takes more than half of this is the follow-up if it is needed.
  */
 export const RECHECK_MS = 60_000;
 

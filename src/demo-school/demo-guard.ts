@@ -151,7 +151,7 @@ export function refusalText(refusal: Refusal, spec: DemoSpec = DEMO): string {
     case 'PEOPLE_OUTSIDE_THE_DEMO':
       return `${refusal.count} ${refusal.count === 1 ? 'person' : 'personer'} i skolan har en adress som inte slutar på @${spec.domain}. Då är det ingen demoskola, och ingenting är raderat.`;
     case 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST':
-      return `${refusal.count} ${refusal.count === 1 ? 'kontaktuppgift' : 'kontaktuppgifter'} utanför personlistan (en extern bokning, köksadressen eller en kontaktperson i en ledighetsansökan) är ett telefonnummer, ett namn eller en adress som inte är på ett namn som är reserverat för exempel. Då kan det vara en riktig persons. Ingenting är raderat. Ta bort dem i produkten och kör igen.`;
+      return `${refusal.count} ${refusal.count === 1 ? 'kontaktuppgift' : 'kontaktuppgifter'} utanför personlistan (en extern bokning, köksadressen eller en kontaktperson i en ledighetsansökan) är ett telefonnummer, ett namn eller en adress som inte är på ett namn som är reserverat för exempel. Då kan det vara en riktig persons. Ingenting är raderat. En extern bokning tas bort i produkten och köksadressen sätts om, men en kontaktperson i en ledighetsansökan går inte att ändra eller ta bort när ansökan är lagd: den ansökan måste gallras, eller raden tas bort av den som driftar, innan du kör igen.`;
     case 'TIED_TO_A_HUVUDMAN':
       return `Skolan har ${refusal.count} ${refusal.count === 1 ? 'koppling' : 'kopplingar'} till en huvudman. Då är det ingen demoskola, och ingenting är raderat.`;
     case 'TIED_TO_ANOTHER_SCHOOL':

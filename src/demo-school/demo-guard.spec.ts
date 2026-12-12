@@ -100,6 +100,9 @@ describe('judgeDemoSchool', () => {
     const text = refusalText({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 2 });
     expect(text).toMatch(/^2 kontaktuppgifter utanför personlistan/);
     expect(text).toContain('Ingenting är raderat.');
+    // The way back is told as it is (g718-L-4): a leave request's contact cannot be changed or removed once the request is written, so the text does not promise that it can.
+    expect(text).toContain('går inte att ändra eller ta bort');
+    expect(text).not.toContain('Ta bort dem i produkten');
     expect(refusalText({ code: 'CONTACTS_OUTSIDE_THE_PEOPLE_LIST', count: 1 })).toMatch(/^1 kontaktuppgift utanför personlistan/);
   });
 
@@ -130,6 +133,8 @@ describe('isReservedAddress and isRealContact: what outside the people list may 
     ['a real provider', 'anna.andersson@gmail.com'],
     ['a look-alike', 'x@example.com.evil.org'],
     ['two ats', 'a@b@example.com'],
+    // What the second @ rule decides: with it dropped the domain read is `gmail.com@x.invalid`, whose last label is reserved (found open in the review of #718).
+    ['two ats with a reserved top-level name last', 'a@gmail.com@x.invalid'],
     ['the reserved name in the local part', 'example.com@gmail.com'],
     ['no at', 'example.com'],
     ['nothing before the at', '@example.com'],

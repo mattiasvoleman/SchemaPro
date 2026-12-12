@@ -151,10 +151,35 @@ describe('ImportBodyDoor on the SS12000 roster: a body with persons is looked at
     expect(messageOf(() => door.transform({ persons: [person(), bad, person(), bad] }, BODY))).toMatch(/^Posterna 2 och 4 har ett nolltecken/);
   });
 
-  it('keeps the file\'s own wording for a body with rows, and rows win when a body has both', () => {
+  it('keeps the file\'s own wording for a body with rows', () => {
     expect(messageOf(() => door.transform({ rows: [row({ note: '900101-1234' })] }, BODY))).toMatch(/^Rad 1 har .* Ta bort uppgiften ur filen och läs in den igen\.$/);
-    const both = { rows: [row()], persons: [person({ givenName: '900101-1234' })] };
-    expect(door.transform(both, BODY)).toBe(both);
+  });
+
+  it('judges both lists when a body has both: an empty `rows` beside `persons` hides nobody (the roster route reads `persons` and ignores `rows`)', () => {
+    const person = (over: Record<string, unknown> = {}) => ({ givenName: 'Anna', email: 'anna@skola.example', ...over });
+    for (const rows of [[], [row()], 'x', null]) {
+      expect(messageOf(() => door.transform({ rows, persons: [person({ givenName: '900101-1234' })] }, BODY))).toMatch(/^Post 1 har något som ser ut som ett personnummer/);
+      expect(messageOf(() => door.transform({ rows, persons: [person({ groupDisplayName: '7\u0000A' })] }, BODY))).toMatch(/^Post 1 har ett nolltecken/);
+    }
+    // And the file's rows are judged beside clean persons, by the file's own wording.
+    expect(messageOf(() => door.transform({ rows: [row({ note: '900101-1234' })], persons: [person()] }, BODY))).toMatch(/^Rad 1 har /);
+    const clean = { rows: [row()], persons: [person()] };
+    expect(door.transform(clean, BODY)).toBe(clean);
+  });
+
+  it('looks at the five fields the roster stores and at no other: a person\'s id that reads as a personnummer by chance is no refusal', () => {
+    const person = (over: Record<string, unknown> = {}) => ({ givenName: 'Anna', email: 'anna@skola.example', ...over });
+    // A UUID v4 that holds a date and four digits (198001011234 after the first group), as one in every 750 does.
+    const unlucky = '19800101-1234-4a5b-8c9d-0e1f2a3b4c5d';
+    const withIds = { persons: [person({ id: unlucky, externalId: unlucky, meta: { uuid: unlucky } })] };
+    expect(door.transform(withIds, BODY)).toBe(withIds);
+    // The five fields that are stored are still judged, an id beside them or not.
+    for (const field of ['givenName', 'familyName', 'email', 'groupDisplayName']) {
+      expect(messageOf(() => door.transform({ persons: [person({ id: unlucky, [field]: '900101-1234' })] }, BODY))).toMatch(/^Post 1 har /);
+    }
+    expect(messageOf(() => door.transform({ persons: [person({ id: unlucky, responsibleEmails: ['vh@skola.example', '9001011234'] })] }, BODY))).toMatch(/^Post 1 har /);
+    // A list item that is no object (a string with a personnummer) is judged as it is.
+    expect(messageOf(() => door.transform({ persons: ['900101-1234'] }, BODY))).toMatch(/^Post 1 har /);
   });
 
   it('is on the roster route as its own pipe, and on no other route of that controller', () => {
