@@ -7520,7 +7520,7 @@
     "title": "Ändringen når familjerna direkt",
     "published": "Skolan publicerar i läget Direkt, och schemat är publicerat {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
     "publishedNoPeriod": "Skolan publicerar i läget Direkt. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
-    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. Lärarna ser ändringen i sin kalender.",
+    "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. En lektion som du tar bort ur schemat ger ingen notis. Lärarna ser ändringen i sin kalender.",
     "audience": "I skolan finns {pupils, plural, one {# elev} other {# elever}} och {guardians, plural, one {# vårdnadshavare} other {# vårdnadshavare}} som kan få en notis. En ändring når bara dem som har lektionen.",
     "draftOffer": "Vill du arbeta med schemat utan att något når familjerna förrän du publicerar, byt till utkast. Då ligger ändringarna som ett utkast tills du publicerar dem.",
     "onlyOnce": "Frågan ställs en gång. Den ställs igen om skolan byter läge.",
@@ -12135,7 +12135,7 @@
     "verdict": {
       "OK": "Kan publiceras",
       "OKRemoves": "Kan publiceras, men tar bort lektioner ur kalendern",
-      "removes": "{lessons, plural, one {# kommande lektion tas bort} other {# kommande lektioner tas bort}}: de skulle hamna på en tid som redan har börjat eller efter mallens slutdatum.",
+      "removes": "{lessons, plural, one {# kommande lektion tas bort} other {# kommande lektioner tas bort}}: {lessons, plural, one {den skulle} other {de skulle}} hamna på en tid som redan har börjat, utanför mallens veckor eller på en dag där lektionen redan finns i kalendern.",
       "removesDayWork": "{withDayWork, plural, one {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionen.} other {# av dem har något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvinner med lektionerna.}}",
       "REFUSED": "Kan inte publiceras",
       "STALE": "Lektionen har ändrats sedan utkastet skrevs",
@@ -12267,7 +12267,7 @@
         "BUSY": "Servern var upptagen, så publiceringen stannade. {count} utkast är kvar: tryck på Publicera igen om en stund."
       },
       "PUBLISHED": "Publicerad",
-      "removed": "{lessons, plural, one {# kommande lektion togs bort} other {# kommande lektioner togs bort}}: de skulle ha hamnat på en tid som redan har börjat eller efter mallens slutdatum.",
+      "removed": "{lessons, plural, one {# kommande lektion togs bort} other {# kommande lektioner togs bort}}: {lessons, plural, one {den skulle ha hamnat} other {de skulle ha hamnat}} på en tid som redan har börjat, utanför mallens veckor eller på en dag där lektionen redan fanns i kalendern.",
       "removedDayWork": "{withDayWork, plural, one {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionen.} other {# av dem bar något som lagts på dagen (en vikarie, ett eget rum, en anteckning, lektionslogg eller läxa, en flyttad elev, ett beslut om frånvaro eller en fråga om vikarie), som försvann med lektionerna.}}",
       "REFUSED": "Publicerades inte",
       "STALE": "Publicerades inte: lektionen har ändrats",

@@ -612,7 +612,7 @@
       },
       "NO_ROOM_TYPES": {
         "title": "No room types are entered",
-        "hint": "A subject can name a room type (Gym, Slöjd room) so that the engine places it only in a room of that type. Without room types the subjects go in any room. A school started by hand begins with none."
+        "hint": "A subject can name a room type (a gym, a woodwork room) so that the engine places it only in a room of that type. Without room types the subjects go in any room. A school started by hand begins with none."
       },
       "NO_BREAKS": {
         "title": "The school year has no holidays or study days",
@@ -7520,7 +7520,7 @@
     "title": "The change reaches families straight away",
     "published": "The school publishes in Direkt mode, and the timetable is published {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
     "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
-    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. Teachers see the change in their calendar.",
+    "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. A lesson you remove from the timetable gives no notice. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
     "draftOffer": "If you want to work on the timetable without anything reaching families until you publish, switch to draft. Your changes are then kept as a draft until you publish them.",
     "onlyOnce": "The question is asked once. It is asked again if the school switches mode.",
@@ -12135,7 +12135,7 @@
     "verdict": {
       "OK": "Can be published",
       "OKRemoves": "Can be published, but removes lessons from the calendar",
-      "removes": "{lessons, plural, one {# upcoming lesson is removed} other {# upcoming lessons are removed}}: they would land at a time that has already begun, or after the template's end date.",
+      "removes": "{lessons, plural, one {# upcoming lesson is removed} other {# upcoming lessons are removed}}: {lessons, plural, one {it would} other {they would}} land at a time that has already begun, outside the template's weeks or on a day the lesson is already in the calendar.",
       "removesDayWork": "{withDayWork, plural, one {# of them has something that was put on its day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which goes with the lesson.} other {# of them have something that was put on their day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which goes with the lessons.}}",
       "REFUSED": "Cannot be published",
       "STALE": "The lesson has changed since the draft was written",
@@ -12267,7 +12267,7 @@
         "BUSY": "The server was busy, so the publication stopped. {count, plural, one {# draft is left} other {# drafts are left}}: press Publish again in a moment."
       },
       "PUBLISHED": "Published",
-      "removed": "{lessons, plural, one {# upcoming lesson was removed} other {# upcoming lessons were removed}}: they would have landed at a time that has already begun, or after the template's end date.",
+      "removed": "{lessons, plural, one {# upcoming lesson was removed} other {# upcoming lessons were removed}}: {lessons, plural, one {it would have landed} other {they would have landed}} at a time that has already begun, outside the template's weeks or on a day the lesson was already in the calendar.",
       "removedDayWork": "{withDayWork, plural, one {# of them carried something that was put on its day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which went with the lesson.} other {# of them carried something that was put on their day (a substitute, a room of its own, a note, a lesson log or homework, a pupil moved, a decision about an absence or a question about a substitute), which went with the lessons.}}",
       "REFUSED": "Not published",
       "STALE": "Not published: the lesson has changed",
