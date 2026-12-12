@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -392,7 +392,9 @@ export class RequirementPlacementsService {
           try {
             return await rostersOfYear(tx, user, academicYearId, { isActive: year.isActive, predecessorId: year.predecessorId });
           } catch (error) {
-            if (error instanceof HttpException) return null;
+            // The one refusal this is for: the year's predecessor is not activated (a 409, ROLLOVER_NOT_ACTIVATED). A 403 (the roster is for staff) or any other HttpException
+            // is not a year that cannot be counted yet, and passes (g667 I-6).
+            if (error instanceof ConflictException) return null;
             throw error;
           }
         },

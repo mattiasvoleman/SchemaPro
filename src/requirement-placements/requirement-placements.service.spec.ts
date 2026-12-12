@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -1191,6 +1191,12 @@ describe('RequirementPlacementsService.boardOfYear', () => {
           // The half's class is asked all the same (a relation, not a roster); the class of the pupils is not.
           expect(await world.classes()).toEqual(['g-7c']);
           expect(readHomeClassesOfMembers).not.toHaveBeenCalled();
+        });
+
+        it('lets a refusal that is not the not-activated 409 through: a 403 is not a year that cannot be counted (g667 I-6)', async () => {
+          (rostersOfYear as jest.Mock).mockRejectedValue(new ForbiddenException('Klasslistor räknas bara fram för personal.'));
+          const world = asked({ classes: ['g-7b'], posts: [boardPost({ studentGroupId: 'g-ma7' })] });
+          await expect(world.service.boardOfYear(YEAR, user)).rejects.toBeInstanceOf(ForbiddenException);
         });
 
         it('lets another failure of the basis through: it is not a year that cannot be counted', async () => {
