@@ -254,7 +254,7 @@
       </tr>
       <tr>
         <td class="k">Elev</td>
-        <td>Sitt eget schema och sin egen närvaro.</td>
+        <td>Sitt eget schema och sin egen närvaro. Från den dag eleven är myndig ansöker eleven också om sin egen ledighet (3.5).</td>
         <td>Endast sig själv</td>
       </tr>
     </tbody>
@@ -1581,6 +1581,20 @@
     för att se <span class="ui">Rollhistorik</span>: vad som ändrades, när och
     av vem. Samma dialog har reglaget <span class="ui">Undervisar</span> för en
     administratör som också undervisar (2.6).
+  </p>
+  <p id="myndig-elev">
+    <strong>Myndig elev.</strong> Från den dag en elev fyller 18 ansöker eleven själv om ledighet, och
+    vårdnadshavarna når inte längre elevens ledighet. Den som får ändra personer (rektor, en fullständig
+    administratör och expeditionen) anger dagen: öppna <span class="ui">Redigera</span> på eleven och fyll i
+    <span class="ui">Myndig från</span> med den dag eleven fyller 18. För en elev som är född den 29 februari räknas
+    den 1 mars. Rastra Schema sparar inget födelsedatum, men dagen avslöjar det. Därför ser bara skolans
+    administratörer den: lärare och vårdnadshavare ser den inte, och eleven får bara veta att den är myndig.
+    Dagen kan anges i förväg och verkar när den kommer (svensk tid). Anger du i dag eller en dag som passerat blir
+    eleven myndig direkt, och dialogen säger det innan du sparar.
+    Från den dagen ansöker eleven på <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om
+    samtycke. En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
+    en ansökan som redan väntar ändras inte. Vem som satte, ändrade eller tog bort datumet och när står i
+    <span class="ui">Rollhistorik</span>.
   </p>
   <p id="skyddad-identitet">
     <strong>Skyddad identitet.</strong> Fäll ut personens rad för att se om
@@ -8284,6 +8298,20 @@
     finns bara medan dialogen är öppen.
   </p>
   <p>
+    <strong>Parallella block</strong> läggs som kort: en lektion för varje post i
+    samma tid, var och en i sin sal, och domaren prövar hela kortet. Får ett av
+    blockets kort ingen tid läggs inget av blocket, och <em>Ta in</em> tar blocket
+    helt eller inte alls; lektionerna blir låsta, så att Generera låter dem stå.
+    Förslaget lägger ett block för <span class="ui">Hela skolan</span> och för
+    <span class="ui">En årskurs</span> när alla blockets grupper hör dit; en klass
+    lägger inga block. Ett block lämnas åt Generera när det följer eller följs av
+    ett annat blocks tider, har förläggningar, har en post som delas mellan lärare
+    eller en lektion utan lärare, när en post har en lektion Generera lagt och
+    ingen tagit över, eller när posterna inte saknar samma lektioner. När
+    förslaget har blockkort går det inte att fråga motorn om bara det som blev
+    över.
+  </p>
+  <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
     avslagen från början. Sätter du på den kan förslaget lägga en bricka som annars
     inte får plats genom att flytta lektionen som står i vägen till en ledig plats.
@@ -8358,7 +8386,7 @@
       <tr><td class="k"><em>N lades inte: skolans regel för Idrott pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.</em></td><td>En regel under <span class="ui">Låsta salar</span> på <span class="path">Planering › Tillgänglighet</span> (4.4) pekar på salar som inte finns, på en salstyp skolan inte har, eller på salar som är för små eller av en annan sort än klassen behöver. Raden säger vilket ämne regeln gäller. Ämnena står i bokstavsordning, med å, ä och ö sist, och högst fyra får plats. Är det fler står det <em>och 2 ämnen till</em> efter dem: talet är hur många som inte fick plats. Vet sidan inte ämnets namn står <em>ämnet</em>. Generera nekar hela körningen för en sådan lektion, så förslaget lägger den inte heller <em>utan sal</em>. Rätta regeln under <span class="ui">Låsta salar</span>, och föreslå igen.</td></tr>
       <tr><td class="k"><em>N hann inte prövas: tiden tog slut. Ta in det som lades och föreslå igen för resten.</em></td><td>Förslagets tid tog slut innan brickan kom i tur. Ett nytt förslag börjar om från första brickan på samma schema och tar slut på samma ställe, så ta in det som lades först och föreslå sedan igen. Lades inget står bara <em>Föreslå igen för resten</em>.</td></tr>
       <tr><td class="k"><em>N prövades på flera tider som domaren nekade, och tiden tog slut innan alla var prövade. Lägg brickorna för hand för att se vad kontrollen säger om tiden du väljer.</em></td><td>Förslaget hade prövat brickan på flera av sina tider, och domaren nekade dem, när tiden tog slut mitt i frågandet. Till skillnad från <em>hann inte prövas</em> är brickan alltså prövad, men inte på alla tider den hade. Lägg den själv och läs vad kontrollen säger om tiden du väljer.</td></tr>
-      <tr><td class="k"><em>N ligger i ett parallellt block och läggs med blocket.</em></td><td>Ett parallellt blocks lektioner läggs inte en och en. De läggs av Generera, eller som förläggningar under Förlägg i veckan (4.2).</td></tr>
+      <tr><td class="k"><em>N ligger i ett parallellt block och läggs med blocket.</em></td><td>Ett parallellt blocks lektioner läggs inte en och en. Förslaget lägger blocket som kort när det kan (<em>Parallella block</em> nedan); annars läggs de av Generera, eller som förläggningar under Förlägg i veckan (4.2).</td></tr>
       <tr><td class="k"><em>N saknar lärare.</em></td><td>En lektion som ingen lärare har läggs inte förrän posten har en (4.2).</td></tr>
     </tbody>
   </table>
@@ -10352,6 +10380,21 @@
     får ingen frånvaro, och inte heller lov och studiedagar som bara gäller
     elevens årskurs.
   </p>
+  <p>
+    En myndig elev (3.5) ansöker själv, under <span class="ui">Ansök om ledighet</span> på
+    <span class="path">Mitt schema</span> på webben. Appen har inte formuläret för elever. Eleven ser alla sina
+    ansökningar där, kan dra tillbaka en som hen själv skickat och som väntar, och spara beslutet. Ansökan beslutas
+    som andra, men ingen vårdnadshavare tillfrågas om samtycke (6.23).
+  </p>
+  <p>
+    <strong>Vårdnadshavarna når inte en myndig elevs ledighet.</strong> Från dagen i <span class="ui">Myndig från</span>
+    ser de ingen av elevens ansökningar eller beslut, inte heller äldre och inte heller dem de själva skickat in. De kan
+    inte ansöka, samtycka eller dra tillbaka, de ser inte frånvaron som en beviljad ledighet skrev, och notiser, mejl och
+    push om ledigheten visas och skickas inte till dem. En ansökan som en vårdnadshavare skickat in före dagen och som
+    ännu väntar beslutas som vanligt: det samtycke som saknas håller den inte längre, och beslutet går till eleven.
+    Vårdnadshavaren kan inte dra tillbaka den. Eleven kan dra tillbaka alla väntande ansökningar om sig själv, också
+    dem skolan lagt in, på <span class="path">Mitt schema</span>.
+  </p>
   <h4>Rektors delegering till mentorn</h4>
   <p>
     Rektor kan låta elevens mentor besluta om kortare ledighet (skollagen
@@ -12020,7 +12063,8 @@
       vårdnad har samtyckt. Den som ansöker räknas som att ha samtyckt; övriga vårdnadshavare får en notis och svarar
       <em>Samtycker</em> eller <em>Samtycker inte</em> i appen eller på webben. En vårdnadshavare vars vårdnad har
       upphört (kopplingen är borttagen, eller hen eller eleven är inaktiv) håller inte upp ansökan, på samma sätt som
-      i Kvittens (6.16). Ett <em>nej</em> avslutar ansökan: den får statusen
+      i Kvittens (6.16). För en myndig elev har ingen vårdnadshavare vårdnaden: en ansökan om eleven frågar
+      ingen (6.7). Ett <em>nej</em> avslutar ansökan: den får statusen
       <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem.
       Svaret kan inte ändras.</li>
     <li><strong>Minsta antal dagar i förväg</strong> (1–90 kalenderdagar, räknade från skolans dag till första dagen).

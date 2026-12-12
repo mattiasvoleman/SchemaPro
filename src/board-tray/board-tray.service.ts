@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readBlockCards } from '../board-fill/read-block-cards';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
@@ -25,8 +26,8 @@ import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, kept
  *
  * The count is demandLeftOf's (optimization/post-demand.ts), through the one function the week of förläggningar draws its posts with
  * (boardPostOf), so the figure on the board is the figure Generera sends, with one difference that is the point of a board: what is
- * already on the grundschema answers a lesson, the lessons Generera laid and nobody has locked as well as the ones it keeps. Generera deletes
- * the free ones before it counts; the board shows them standing, and a lesson that stands is not one to lay. A förläggning answers a lesson
+ * already on the grundschema answers a lesson, the lessons Generera laid and nobody has locked as well as the ones it keeps. Generera counts only the ones it keeps: the free
+ * ones it laid are not in its count and are replaced when its answer is written (g473 L-7). The board shows them standing, and a lesson that stands is not one to lay. A förläggning answers a lesson
  * as it does for Generera, and a lesson on the tray (parkeringen) answers none: it occupies nothing.
  *
  * NO PERSON IS NAMED. A brick says whose it is by id, as the post does; the page resolves names from the lists it already reads.
@@ -63,6 +64,8 @@ export interface TrayBrick {
   endDate: string | null;
   /** A post in a parallel block is laid with its block: the members share this id. */
   blockId: string | null;
+  /** The card the fill lays it in (E7c, board-fill/block-cards.ts): the bricks of one block with the same number are taken together, and a block is laid whole. Absent: the fill cannot lay it as a card. */
+  card?: number;
   /** Why the brick cannot be laid on its own, or null. */
   cannotPlace: 'BLOCK' | 'NO_TEACHER' | null;
   /**
@@ -377,6 +380,11 @@ export class BoardTrayService {
     }
     // The longest lessons first, then in a fixed order, so that a brick keeps its place from one read to the next.
     bricks.sort((a, b) => b.minutes - a.minutes || order(a.postId, b.postId) || order(a.teacherId ?? '', b.teacherId ?? '') || a.nth - b.nth);
+    // The year's blocks the fill can lay, marked on their bricks (E7c). A class's tray holds only that class's, which is never a whole block of several.
+    if (groupId === undefined) {
+      const cards = await readBlockCards(tx, academicYearId, bricks);
+      cards.forEach((card, at) => card.bricks.forEach((brick) => (brick.card = at)));
+    }
     return {
       academicYearId,
       bricks,

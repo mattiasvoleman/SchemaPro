@@ -189,7 +189,8 @@ describe('BoardTrayService: Att lägga', () => {
         id: BLOCK,
         name: 'Språkval',
         sameTimesAsBlockId: null,
-        requirements: posts.map((entry) => ({ ...entry })),
+        sameTimes: [],
+        requirements: posts.map((entry) => ({ ...entry, shares: [] })),
         placements: [{ id: 'bp-1', dayOfWeek: 2, startTime: time('10:00'), minutes: 60, recurrence: 'ALL_WEEKS', updatedAt: new Date('2026-11-13T08:00:00.000Z'), rooms: [] }],
       },
     ]);
@@ -197,5 +198,23 @@ describe('BoardTrayService: Att lägga', () => {
     expect(tray.bricks).toHaveLength(4);
     expect(tray.bricks.every((brick) => brick.blockId === BLOCK && brick.cannotPlace === 'BLOCK')).toBe(true);
     expect(tray.tally).toMatchObject({ lessons: 6, placedByRow: 2, left: 4 });
+    // A block with förläggningar is the generation's: no card of it is the fill's (E7c).
+    expect(tray.bricks.every((brick) => brick.card === undefined)).toBe(true);
+  });
+
+  it('marks the bricks of a block the fill can lay with the card each is in, and none on one class\'s tray (E7c)', async () => {
+    const member = (id: string, groupId: string) => post({ id, studentGroupId: groupId, subjectId: KEM, blockId: BLOCK, lessonsPerWeek: 2 });
+    posts = [member(POST_BLOCK, G7A), member(POST_KEM, G7B)];
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([{ id: BLOCK, name: 'Språkval', sameTimesAsBlockId: null, sameTimes: [], requirements: posts.map((entry) => ({ ...entry, shares: [] })), placements: [] }]);
+    const whole = await service.trayOfYear(YEAR, undefined, testUser());
+    const cards = new Map<number, string[]>();
+    for (const brick of whole.bricks) cards.set(brick.card!, [...(cards.get(brick.card!) ?? []), brick.studentGroupId]);
+    expect([...cards.keys()].sort()).toEqual([0, 1]);
+    expect([...cards.values()].map((groups) => groups.sort())).toEqual([
+      [G7A, G7B],
+      [G7A, G7B],
+    ]);
+    const ofClass = await service.trayOfYear(YEAR, G7A, testUser());
+    expect(ofClass.bricks.map((brick) => brick.card)).toEqual([undefined, undefined]);
   });
 });

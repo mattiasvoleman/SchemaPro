@@ -365,6 +365,8 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // never changed. Its history is written by a trigger.
   // update: the register's kind on the sync's mark, in an administrator's apply (20270111090000).
   PersonProtections: { insert: ['PERSONAL'], update: ['PERSONAL'], delete: ['DECIDES'] },
+  // The day a pupil is of age (20270402090000): read by every administrator, written by Personal as the person is.
+  PupilAdultDates: only('PERSONAL'),
   PersonProtectionEvents: readOnly,
   // Skyddad identitet i löneunderlaget (20270206091000): written by the mark's trigger alone.
   PayrollPseudonyms: readOnly,

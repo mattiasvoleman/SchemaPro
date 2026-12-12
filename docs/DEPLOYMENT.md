@@ -5211,8 +5211,9 @@ them under `/admin/leave` (Ledighetsansökningar; no row in `LeavePolicies` is a
 ### 18.2 What is decided (for a conversation with the school)
 
 - *Consent is every guardian with active custody when the request was filed*, apart from whoever filed it (to apply is to
-  consent). A guardian linked later is not asked. A pupil who files for themselves, and an administrator who files for a
-  family that rang, ask every guardian. **Active custody is Kvittens' rule** (`app.ack_receipt_open`: a link and both
+  consent). A guardian linked later is not asked. An administrator who files for a
+  family that rang asks every guardian. A pupil files for themselves only from the day they are of age, and a request about such a
+  pupil asks no guardian (§55). **Active custody is Kvittens' rule** (`app.ack_receipt_open`: a link and both
   persons active): a guardian whose custody ended holds nothing up and cannot answer (409), and a yes given before stands.
 - *"Has its consent" is never stored.* `app.leave_consent_met_raw` is the one definition (nobody who can still answer
   waits, and nobody said no), so a custody that ends clears a request in that moment and two answers at once have no
@@ -8245,7 +8246,7 @@ Generera's five sliders (`preferredFree`, `preferredBusy`, `disruption`, `spread
 
 ## 44. A family takes back a leave request ("Ledighet och anmälan", omgång 15, K6, part b)
 
-Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
+Until now a family that had applied for leave and thought better of it had to ask the school to reject the request (§18.2). The person who filed a request can now take it back **while it waits**. (From §55, also the pupil the request is about, from the day they are of age.) Two migrations, one gateway route, a button on the web (`LeaveRowExtras`, where a family's requests are listed), the status's label in the mobile app, and a tab for the administrator.
 
 ### 44.1 What the migrations are
 
@@ -8286,7 +8287,7 @@ The old list then says *Avslagen* for a request the family took back, which is n
 - **A request that is already granted is not taken back by the family** (it has written absence; the school decides, and the family asks).
 - **Nobody is told that a request was taken back.** The administrator sees it under the new tab *Tillbakadragna*; a mentor who had already opened the notice sees nothing change in the list but the request gone.
 - **The mobile app has no button yet**: it lists a taken-back request with its label (*Tillbakadragen*) and a family takes a request back on the web. The route is the same for both.
-- **The pupil's own page** has no form yet (part c), so a pupil who is allowed to file in the API reaches the button only where a page lists their requests.
+- **The pupil's own page** had no form when this was written. It has one since §55, for a pupil of age.
 
 ## 45. SS12000's versions do not depend on how many rows a school has had removed ("Genereras sparande i Utkast", omgång 15, E9)
 
@@ -8686,3 +8687,40 @@ Migration `20270401090000_kon_fragar_om_ansokan_vantar_och_vilken_skola` adds tw
 
 **The decision on paper.** *Spara beslutet* on a decided request (the guardian's list, and rektor's *Beviljade* and *Avslagna*) is the web alone: a sheet drawn from what the list already holds, and the browser's print, which is also how a PDF is made. No route, no read and no migration. The school does not print the decision about a pupil it has marked as having a protected identity (`web/lib/people-files.ts`); a family prints its own.
 
+## 55. A pupil of age applies for their own leave, and their guardians no longer reach it ("Ledighetens rest", omgång 16, K6b)
+
+Before this, `leave_requests_student_insert` (`20261015130000`) let **every** signed-in pupil file a leave request for themselves, in a school where nearly every pupil is a child; a school that asks every guardian to consent (§18) asked the guardians of a pupil of age too, who no longer hold custody; and the guardians read and wrote the pupil's leave as a child's.
+
+### 55.1 What the migration is
+
+`20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet`:
+
+- **`PupilAdultDates`** (`userId`, `schoolId`, `adultFrom DATE`), a row for a pupil who has a day. **A pupil is of age from that day, in Europe/Stockholm** (`app.pupil_is_of_age`), and every path asks that one rule. No date of birth is stored, **but the date is the day of birth moved 18 years: treat it as one**. A person who stops being a pupil loses the row, and only a pupil can have one.
+- **It is a table and not a column of `Users`, so that row security can hide it.** Teachers, pupils and guardians read rows of `Users` under the same database role as an administrator, and row security hides no column. The rows are read by the school's administrators (the huvudman's reader among them) and the sync, and by nothing else: not by PostgREST's role at all. Everything else asks yes or no. The signed-in pupil gets that answer as a computed field of their own row (`public."ofAge"`), which says no about anybody else's row and for anybody else.
+- **An administrator who writes the register (Personal) or the SS12000 sync writes it** (the table's arms; the gateway answers `403 AREA_NOT_YOURS`): not the pupil, a teacher, a profile without Personal or an integration key. The sync takes no day away: it deletes through no table. The sync's write is allowed here for the import that sets it from a birth date; nothing in this release writes it from the register.
+- **Who set, moved or removed it** is a row of `UserRoleChanges` (`fromAdultFrom`, `toAdultFrom`), read by administrators. Gallring's pseudonymisation takes the date away and out of the log. In a registerutdrag the day is in the extract of the pupil it is about and in no other person's, also not a guardian's with the pupil along.
+- **A pupil of age** files their own leave (`leave_requests_student_insert`, and `403 LEAVE_PUPIL_NOT_OF_AGE` from the gateway), and **a request about them asks no guardian**.
+- **A guardian of a pupil of age** reads none of the pupil's requests, also older ones and the ones they filed; files none (`403 LEAVE_PUPIL_IS_OF_AGE`), consents to none (`LV410`), takes none back; does not read the absence a granted leave wrote (`AbsenceReports.grantedLeave`), nor the notices about the leave in their inbox (a restrictive policy on `Notifications`, which web and app read straight from PostgREST); and no mail or push about it goes to them, also one already queued (`app.outbound_hidden_leave_notices`). The same door keeps a queued request for consent from a guardian whose link to the pupil has since been removed, whatever the pupil's age.
+- **A request a guardian filed before the pupil came of age** is decided as usual: the consent still missing no longer holds it (nobody has custody), and the decision goes to the pupil (`app.leave_decision_recipient`). While it waits, **the pupil may take it back** (`app.leave_request_withdraw`); the guardian no longer can.
+
+**What is not touched:** `consentRequired` on a request already written; the guardian's view of the pupil's timetable, attendance and absence reports, and Kvittens (`app.ack_receipt_open` is unchanged).
+
+The migration patches functions at named places in the text that stands in the database and adds one condition to four policies as they stand, so a parallel change of the same object is not written over: a line that is not where it is expected stops the file with nothing changed.
+
+### 55.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2), after `20270401090000` (§54). **This order is not optional:** the web reads the field `ofAge` in the signed-in person's profile, so a web deployed before the function exists shows nobody a profile.
+
+It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `AbsenceReports` and `Notifications`, and `SHARE ROW EXCLUSIVE` on `Schools`, all at once with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"were not free at once in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270402090000_en_myndig_elev_ansoker_om_sin_egen_ledighet` and then deploy again. The API before the release is not affected, except that a pupil who files through it is refused by the policy (a 500 there; neither the web nor the app had a form for it).
+
+**After the release no pupil can file until a date is set.** Tell every school: *Personer › Redigera › Myndig från* on each pupil who is or will be 18 (rektor, a full administrator or the expedition). A pupil born on 29 February is of age on 1 March.
+
+**Rolling back.** The gateway, the web and the app can be rolled back; the table, the log's columns, the triggers and the doors can stay, and the old code reads none of them. The arms that hide a pupil's leave from the guardians stay with the data: they act only where a date has been set. To switch them off, delete the rows of `PupilAdultDates` (as the owner) or restore the policies and functions from the migrations before; that is a decision about who may read what, not a technical one.
+
+### 55.3 What is not done
+
+- **Nothing sets the date by itself in this release.** The SS12000 import that sets it from a birth date is its own change.
+- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
+- **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
+- **A pupil's absence report** does not ask for the date.
+- **The mobile app has no form for pupils.** The web does, on *Mitt schema*.

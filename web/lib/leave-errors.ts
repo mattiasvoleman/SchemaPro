@@ -70,8 +70,14 @@ export function leaveRequestError(
     tooLate: (days: number) => string;
     contactRequired: string;
     contactIncomplete: string;
+    /** A pupil's form only: the day of age has been taken away or moved since the page was loaded (K6b). */
+    notOfAge?: string;
+    /** A guardian's form only: the child has come of age since the page was loaded and applies for their own leave. */
+    ofAge?: string;
   },
 ): string {
+  if (copy.notOfAge && error instanceof ApiError && error.status === 403 && error.code === "LEAVE_PUPIL_NOT_OF_AGE") return copy.notOfAge;
+  if (copy.ofAge && error instanceof ApiError && error.status === 403 && error.code === "LEAVE_PUPIL_IS_OF_AGE") return copy.ofAge;
   if (error instanceof ApiError && error.status === 400) {
     if (error.code === "LEAVE_REQUEST_TOO_LONG") {
       const days = Number(error.params?.days);

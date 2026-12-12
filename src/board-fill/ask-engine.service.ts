@@ -74,8 +74,8 @@ export interface AskEngineAnswer {
   academicYearId: string;
   answeredBy: 'ENGINE';
   outcome: AskOutcome;
-  /** What the engine said, as it said it. */
-  status: AiEngineScheduleResponse['status'];
+  /** What the engine said, as it said it; NOT_ASKED when nothing was put to it (nothing the fill cannot lay was asked, or every brick was a block's or had no teacher). */
+  status: AiEngineScheduleResponse['status'] | 'NOT_ASKED';
   /** The grundschema the question was asked of; Ta in gives it back, as for the fill's proposal. */
   basis: string;
   /** How many bricks were asked about. */
@@ -125,6 +125,11 @@ interface StandingRow {
   endDate: Date | null;
 }
 
+/** A question about more bricks than it holds: the same refusal whether the page named them or the scope held them (BOARD_FILL_ASK_TOO_MANY). */
+function tooMany(asked: number): HttpException {
+  return problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${asked} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked, max: FILL_ASK_MAX_BRICKS });
+}
+
 @Injectable()
 export class AskEngineService {
   private readonly logger = new Logger(AskEngineService.name);
@@ -140,6 +145,9 @@ export class AskEngineService {
 
   async ask(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
     const schoolId = requireSchoolId(user);
+    // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6). Only a scope that names bricks reads
+    // the list (`bricksAsked`; the DTO does not even validate it for another scope).
+    if (dto.scope === 'BRICKS' && (dto.bricks?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.bricks!.length);
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
     this.asking.set(schoolId, Date.now());
     try {
@@ -165,9 +173,7 @@ export class AskEngineService {
       const holdKeys = new Set((dto.hold ?? []).map((entry) => entry.key));
       if (holdKeys.size !== (dto.hold ?? []).length || [...holdKeys].some((key) => !bricks.some((brick) => keyOf(brick) === key))) throw stale();
       // The held bricks count too: Ta in takes in what the engine laid and what was held together (the same count as propose's).
-      if (bricks.length > FILL_ASK_MAX_BRICKS) {
-        throw problem(HttpStatus.BAD_REQUEST, BOARD_FILL_ASK_TOO_MANY, `Det är ${bricks.length} brickor, och en fråga till motorn rymmer högst ${FILL_ASK_MAX_BRICKS}. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.`, { asked: bricks.length, max: FILL_ASK_MAX_BRICKS });
-      }
+      if (bricks.length > FILL_ASK_MAX_BRICKS) throw tooMany(bricks.length);
       const basis = await this.fill.basisOf(tx, dto.academicYearId, trayOfYear);
       // The places a brick is held at are the places of the proposal that laid it, in the grundschema it was made on: another grundschema is another picture than the page read.
       if (dto.basis !== undefined && holdKeys.size > 0 && dto.basis !== basis) throw stale();
@@ -183,13 +189,13 @@ export class AskEngineService {
       this.refuseWhatLeavesNoLunch(data, held.kept);
       return { ready: true as const, basis, asked: asked.length, left, bricks, standing, holding, ...held };
     });
-    if (!read.ready) return this.answer(dto.academicYearId, read.basis, read.asked, 'LAID', 'OPTIMAL', [], read.left, [], [], [], [], 0, began, 0);
+    if (!read.ready) return this.answer(dto.academicYearId, read.basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], [], [], [], 0, began, 0);
     const { prepared, bricks, standing, basis, holding, heldAll, askedBricks, plan, kept } = read;
     const fixed = { count: kept.size, by: read.keptBy };
 
     const byKey = new Map(bricks.map((brick) => [keyOf(brick), brick]));
     const notAsked = plan.unplaceable.map((entry) => ({ brick: viewOf(byKey.get(entry.brick.key)!), reason: entry.reason }));
-    if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'OPTIMAL', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
+    if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
 
     // 3. The engine, with no transaction open.
     const payload = this.payloadOf(prepared, plan.requirements);
@@ -198,6 +204,9 @@ export class AskEngineService {
     const engineMs = Date.now() - engineBegan;
     this.logger.log(`Fråga motorn [requestId=${requestId}, asked=${plan.asked}, held=${plan.held}, status=${response.status}, engineMs=${engineMs}]`);
 
+    // "Could not decide" and "proved impossible" are about the week the question was asked of, as a laid answer is: the engine was given up to 45 s, and what it says of a week that has
+    // moved since says nothing of the week there is (g570 L-2). A laid answer is held to the same below, by the judge's transaction.
+    if (response.status === 'TIMEOUT' || response.status === 'INFEASIBLE') await this.assertUnchanged(user, dto.academicYearId, basis);
     if (response.status === 'TIMEOUT') return this.answer(dto.academicYearId, basis, read.asked, 'UNDECIDED', 'TIMEOUT', [], read.left, [], notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
     if (response.status === 'INFEASIBLE') {
       const lines = response.conflicts?.conflicts ?? [];
@@ -220,7 +229,10 @@ export class AskEngineService {
     const answerLessons: AnswerLesson[] = response.lessons.map((lesson) => ({ requirementId: lesson.requirementId, dayOfWeek: lesson.dayOfWeek, startTime: lesson.startTime, endTime: lesson.endTime, roomId: lesson.roomId ? (realRoom.get(lesson.roomId) ?? null) : null }));
     const read2 = readAnswer(plan, askedBricks, answerLessons);
     if (read2.faults.length > 0) {
-      this.logger.error(`Fråga motorn: the engine's answer does not hold [requestId=${requestId}, faults=${read2.faults.slice(0, 5).join(' ')}]`);
+      // The kinds and their numbers, not the bricks' keys: a key is a post's and a teacher's id (g570 L-10).
+      const kinds = new Map<string, number>();
+      for (const fault of read2.faults) kinds.set(fault.split(':')[0]!, (kinds.get(fault.split(':')[0]!) ?? 0) + 1);
+      this.logger.error(`Fråga motorn: the engine's answer does not hold [requestId=${requestId}, faults=${[...kinds].map(([kind, count]) => `${kind}x${count}`).join(' ')}]`);
       throw problem(HttpStatus.BAD_GATEWAY, BOARD_FILL_ASK_ENGINE_FAULT, 'Motorns svar höll inte mot frågan, och ingenting föreslås av det.', { faults: read2.faults.length });
     }
 
@@ -242,6 +254,14 @@ export class AskEngineService {
     );
     const refused = judged.refused.map((entry) => ({ brick: viewOf(entry.brick), refusals: entry.refusals }));
     return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
+  }
+
+  /** The grundschema is the one the question was asked of (409 BOARD_FILL_STALE when it is not): read in a transaction of its own, with no lock. */
+  private async assertUnchanged(user: AuthenticatedUser, academicYearId: string, basis: string): Promise<void> {
+    await this.prisma.withRls(user, async (tx) => {
+      const trayNow = await this.tray.trayIn(tx, academicYearId, undefined);
+      if ((await this.fill.basisOf(tx, academicYearId, trayNow)) !== basis) throw stale();
+    });
   }
 
   /**

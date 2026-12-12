@@ -11,6 +11,7 @@ interface ChildView {
   readonly isActive: boolean;
   readonly studentGroupId: string | null;
   readonly schoolToday?: string;
+  readonly ofAge?: boolean;
 }
 
 /**
@@ -28,13 +29,14 @@ interface ChildView {
 export async function fetchChildren(): Promise<ChildRow[]> {
   const rows = await apiRequest<ChildView[]>('/api/v1/family/children');
   return rows
-    .map(({ linkId, id, firstName, lastName, isActive, schoolToday }) => ({
+    .map(({ linkId, id, firstName, lastName, isActive, schoolToday, ofAge }) => ({
       linkId,
       id,
       firstName,
       lastName,
       isActive,
       ...(schoolToday ? { schoolToday } : {}),
+      ...(ofAge ? { ofAge } : {}),
     }))
     .sort((a, b) => compareSwedish(a.firstName, b.firstName) || compareSwedish(a.lastName, b.lastName));
 }

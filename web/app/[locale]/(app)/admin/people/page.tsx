@@ -145,6 +145,7 @@ import type {
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
 import { homeClassOptions } from "@/lib/year-scope";
@@ -244,6 +245,8 @@ interface PersonForm {
    */
   teaches: boolean;
   teachesTouched: boolean;
+  /** The day a pupil is of age (PupilAdultDates), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
+  adultFrom: string;
 }
 
 const EMPTY_FORM: PersonForm = {
@@ -261,6 +264,7 @@ const EMPTY_FORM: PersonForm = {
   profileTouched: false,
   teaches: false,
   teachesTouched: false,
+  adultFrom: "",
 };
 
 /**
@@ -594,6 +598,8 @@ export default function PeoplePage() {
     hrRead?: boolean;
     /** The mark as an administrator who teaches; its own call, after the post (see submit). */
     teaches?: boolean;
+    /** The day of age (K6b), or null to take it away: sent only when the dialog changed it. */
+    adultFrom?: string | null;
     /** Opt-in only; see the toggle in the create dialog. */
     sendInvitation?: boolean;
   }>(
@@ -726,6 +732,7 @@ export default function PeoplePage() {
       profileTouched: false,
       teaches: administrators?.get(person.id)?.teaches === true,
       teachesTouched: false,
+      adultFrom: person.adultFrom ?? "",
     });
     setDialogOpen(true);
   };
@@ -780,6 +787,11 @@ export default function PeoplePage() {
   const shownTeaches = form.teachesTouched ? form.teaches : storedTeaches;
   const mayTeach = form.role === "SCHOOL_ADMIN" && shownProfile.adminProfile !== "LASARE";
   const sendsTeaches = decides && mayTeach && !profileUnknown && form.teachesTouched && shownTeaches !== storedTeaches;
+  // The day of age is a pupil's already in the register, and is sent only when it differs from the stored one.
+  const sendsAdultFrom = editing !== null && form.role === "STUDENT" && form.adultFrom !== (editing.adultFrom ?? "");
+  // A day set today or in the past makes the pupil of age at once: said before it is saved (the rule is Stockholm's day).
+  const setsPastAdultDay =
+    sendsAdultFrom && form.adultFrom !== "" && form.adultFrom <= new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
   const submit = async () => {
     const body = {
@@ -794,6 +806,7 @@ export default function PeoplePage() {
       // The profile and HR-läs travel only from somebody who may change them,
       // and only when they are chosen (sendsProfile above).
       ...(sendsProfile ? { adminProfile: shownProfile.adminProfile, hrRead: shownProfile.hrRead } : {}),
+      ...(sendsAdultFrom ? { adultFrom: form.adultFrom || null } : {}),
     };
     // The one green message of a save. With a mark to send it waits for the mark's answer, so that a refused mark is
     // one message ("saved, but the mark was refused: why") and not a green "Uppdaterad" followed by a red error.
@@ -1480,6 +1493,24 @@ export default function PeoplePage() {
                   </Select>
                 )}
               </FormField>
+            ) : null}
+
+            {editing && form.role === "STUDENT" ? (
+              <div className="space-y-1">
+                <FormField id="person-adult-from" label={t("adultFrom")} optional hint={t("adultFromHelp")}>
+                  <DateField label={t("adultFrom")} id="person-adult-from" value={form.adultFrom} onChange={(adultFrom) => setForm({ ...form, adultFrom })} />
+                </FormField>
+                {setsPastAdultDay ? (
+                  <p role="status" className="text-sm text-warning-strong">
+                    {t("adultFromPast")}
+                  </p>
+                ) : null}
+                {form.adultFrom ? (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setForm({ ...form, adultFrom: "" })}>
+                    {t("adultFromClear")}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
 
             {showsPost ? (

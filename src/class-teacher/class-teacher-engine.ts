@@ -549,6 +549,8 @@ export class ClassTeacherEngine {
    * used to be, let a second publisher that read the draft after the first's claim and before its mark claim it again and carry it out a second time: a lesson split twice was
    * three lessons.) A draft edited, discarded or published by somebody else after it was read has another revision or status: also GONE, said at the start when it is seen there and at
    * the mark when it happens during the writing (the mark is held to the revision that was read, so the transaction rolls back and the lesson is as it was).
+   * A publisher whose transaction FAILS before its mark (a wait for the draft's lock that ran out of time, a connection that went) and then finds the draft published is the second one too:
+   * GONE, and it says nothing of what the other carried out (`afterFailure`, g597 L-3).
    *
    * The services take the first two locks again: a lock that the transaction holds already is given at once, whoever waits for it exclusively meanwhile (kl-l10).
    *
@@ -560,6 +562,8 @@ export class ClassTeacherEngine {
   async publishOne(actor: AuthenticatedUser, change: ChangeRow, options: Pick<EvaluateOptions, 'forTeacher'> = {}): Promise<PublishOutcome> {
     const schoolId = requireSchoolId(actor);
     const after: Array<() => void> = [];
+    // Set when this call's own transaction has made the mark: only then is a PUBLISHED row after a failure this call's (a COMMIT whose answer was lost), and not somebody else's (g597 L-3).
+    let reachedMark = false;
     // Only what the type says: a publication judges with what it reads here, behind the draft's lock, and never with a scope that a list read earlier (or `creating`), whatever object it was handed.
     const judging: EvaluateOptions = options.forTeacher === true ? { forTeacher: true, withoutRemoval: true } : { withoutRemoval: true };
     try {
@@ -588,6 +592,7 @@ export class ClassTeacherEngine {
         // The mark, with the lesson's change in the same transaction: the guard stamps who published and when, and counts the revision up once.
         const marked = await tx.classTeacherChange.updateMany({ where: { id: change.id, rev: change.rev, status: 'DRAFT' }, data: { status: 'PUBLISHED' } });
         if (marked.count !== 1) throw new DraftMovedUnderPublication();
+        reachedMark = true;
         return { id: change.id, outcome: 'PUBLISHED', ...(removed && removed.lessons > 0 ? { removed } : {}) };
       });
       for (const say of after) say();
@@ -612,21 +617,22 @@ export class ClassTeacherEngine {
         this.logger.warn(`A class teacher change was refused by the editor [change=${change.id}, status=${error.getStatus()}]`);
         return { id: change.id, outcome: 'FAILED' };
       }
-      return this.afterFailure(actor, change, error, after);
+      return this.afterFailure(actor, change, error, after, reachedMark);
     }
   }
 
   /**
    * What a failure that is no refusal came to. The draft is one transaction, so there are only two things it can have been: the transaction rolled back (a connection that went, a time that
    * ran out, a database error: nothing of the lesson or the draft is saved, and nothing was told), or it COMMITTED and the answer was lost on the way back. The draft's row says which: it is
-   * PUBLISHED when the commit happened (the answer is PUBLISHED, and what is left for after the commit is said now), a draft as it was when it did not (FAILED: the lesson is as it was and
-   * the draft is still there), and not there at all when somebody threw it away meanwhile (GONE). The row is read BEHIND the publishers' lock: a transaction whose answer was lost can still be on its way to its COMMIT, and it holds the lock until it has
+   * PUBLISHED when this call's own commit happened (the answer is PUBLISHED, and what is left for after the commit is said now; only a transaction that reached its mark can have
+   * made it, `reachedMark`), a draft as it was when it did not (FAILED: the lesson is as it was and the draft is still there), and not there at all when somebody threw it away meanwhile
+   * (GONE). A row that is PUBLISHED after a failure BEFORE the mark is another publisher's: GONE too, carrying `stoppedBy` as any failure does, and nothing is said. The row is read BEHIND the publishers' lock: a transaction whose answer was lost can still be on its way to its COMMIT, and it holds the lock until it has
    * ended, so a row read past it could say DRAFT of a draft that is published a moment later. If the row cannot be read either (the wait for the lock ran out of time among the reasons),
    * nothing can be said: MAYBE_PUBLISHED, and the person looks at the lesson before they publish again. A transaction that
    * never started (no connection to give) wrote nothing and says so as NOT_TRIED. A failure that is the server running out of time or connections carries `stoppedBy` on its outcome, and
    * `publishClass` stops after it.
    */
-  private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>): Promise<PublishOutcome> {
+  private async afterFailure(actor: AuthenticatedUser, change: ChangeRow, error: unknown, after: Array<() => void>, reachedMark: boolean): Promise<PublishOutcome> {
     const stoppedBy = stoppedByOf(error);
     if (stoppedBy === 'BUSY') return { id: change.id, outcome: 'NOT_TRIED', stoppedBy };
     let row: { status: string } | null | undefined;
@@ -646,6 +652,9 @@ export class ClassTeacherEngine {
     this.logger.warn(`A class teacher change failed [change=${change.id}, kind=${change.kind}, row=${row === undefined ? 'UNKNOWN' : (row?.status ?? 'GONE')}, error=${errorTagOf(error)}]`);
     if (row === undefined) return { id: change.id, outcome: 'MAYBE_PUBLISHED', ...mark };
     if (row?.status === 'PUBLISHED') {
+      // Published by this call only if its transaction reached the mark and the COMMIT's answer was lost. A transaction that failed before it (it waited for the draft's lock and ran out of time, a connection that went)
+      // and finds the draft published has lost it to another publisher, who says what it carried out itself: GONE, as for every draft another got to first, and nothing said twice (g597 L-3).
+      if (!reachedMark) return { id: change.id, outcome: 'GONE', ...mark };
       for (const say of after) say();
       return { id: change.id, outcome: 'PUBLISHED', ...mark };
     }

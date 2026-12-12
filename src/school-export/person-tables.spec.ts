@@ -286,6 +286,22 @@ describe('the cells of a table that are not the person asked for\'s', () => {
     expect(search[0]!.createdById).toBeNull();
   });
 
+  it('keeps a pupil\'s day of age only in the extract of that pupil, and empties it for the one who set it and for a person who comes along', () => {
+    const PUPIL = '11111111-1111-4111-8111-111111111111';
+    expect(tableFiles().filter((candidate) => candidate.dump.ofSubject).map((candidate) => candidate.table)).toEqual(['UserRoleChanges']);
+    const rows = () => [{ id: 'c1', userId: PUPIL, actorId: RECTOR, fromAdultFrom: null, toAdultFrom: '2027-05-01' }];
+    const asked = new Set([RECTOR, PUPIL]);
+    // The pupil's own: kept. The rektor who set it, and a guardian's with the pupil along (the pupil is asked for, not the subject): emptied.
+    const own = rows();
+    expect(emptyForeignCells(file('UserRoleChanges'), own, asked, PUPIL)).toBe(0);
+    expect(own[0]!.toAdultFrom).toBe('2027-05-01');
+    for (const subject of [RECTOR, undefined]) {
+      const others = rows();
+      expect(emptyForeignCells(file('UserRoleChanges'), others, asked, subject)).toBe(1);
+      expect(others[0]).toEqual({ id: 'c1', userId: PUPIL, actorId: RECTOR, fromAdultFrom: null, toAdultFrom: null });
+    }
+  });
+
   it('keeps who asked when it is one of the persons asked for: the rektor\'s own extract, and a teacher who asked for a run themself', () => {
     const rows = [{ id: 'r1', actorId: RECTOR }, { id: 'r2', actorId: TEACHER }];
     expect(emptyForeignCells(file('OptimizationJobs'), rows, new Set([RECTOR]))).toBe(1);

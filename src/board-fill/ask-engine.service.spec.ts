@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
@@ -149,6 +150,18 @@ describe('AskEngineService', () => {
     expect(fill.judgeLaid).not.toHaveBeenCalled();
   });
 
+  it.each(['TIMEOUT', 'INFEASIBLE'] as const)('is stale, and says neither "impossible" nor "could not decide", when the week moved while the engine worked and it answered %s (g570 L-2)', async (status) => {
+    proxy.callAiEngine.mockResolvedValue({ status, lessons: [], ...(status === 'INFEASIBLE' ? { conflicts: { summary: 's', summaryCode: 'S', summaryParams: {}, conflicts: [] } } : {}) });
+    fill.basisOf.mockResolvedValueOnce('basis-1').mockResolvedValueOnce('basis-2');
+    await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+  });
+
+  it('answers NOT_ASKED, and not OPTIMAL, when nothing was put to the engine (g570 L-6)', async () => {
+    fill.bricksAsked.mockReturnValue([]);
+    await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'LAID', status: 'NOT_ASKED', placed: [] });
+    expect(proxy.callAiEngine).not.toHaveBeenCalled();
+  });
+
   it('answers IMPOSSIBLE when the engine proved it, naming the lesson that stands in the way and the other lines of the proof as they are', async () => {
     const line = { code: 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM', params: { requirement: ANON_POST, day: 1, start: '08:00', end: '09:00' } };
     const other = { category: 'TEACHER', code: 'TEACHER_OVERBOOKED', params: { x: 1 }, requirementIds: [] };
@@ -190,6 +203,17 @@ describe('AskEngineService', () => {
     proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [laid(2, '08:00:00', '09:00:00'), laid(3, '10:00:00', '11:00:00')] });
     await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 502, response: { code: BOARD_FILL_ASK_ENGINE_FAULT } });
     expect(fill.judgeLaid).not.toHaveBeenCalled();
+  });
+
+  it('logs the faults of an answer that does not hold by kind and number, and never by the key of a brick, which is a post\'s and a teacher\'s id (g570 L-10)', async () => {
+    const logged: string[] = [];
+    jest.spyOn(Logger.prototype, 'error').mockImplementation((message: unknown) => void logged.push(String(message)));
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [laid(2, '08:00:00', '09:00:00'), laid(3, '10:00:00', '11:00:00')] });
+    await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 502 });
+    const line = logged.find((entry) => entry.includes('does not hold'))!;
+    expect(line).toMatch(/faults=\w+x\d+/);
+    for (const brick of bricks) expect(line).not.toContain(brick.postId);
+    jest.restoreAllMocks();
   });
 
   it('is stale, as Ta in is, when the grundschema changed while the engine worked: nothing is proposed of an answer to another week', async () => {
@@ -292,6 +316,27 @@ describe('AskEngineService', () => {
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
     });
 
+    it('refuses more bricks NAMED than a question holds before anything is read or held (g697 L-6), with the same two figures, and takes exactly as many', async () => {
+      const refs = (count: number) => Array.from({ length: count }, (_, index) => ({ postId: POST, teacherId: '44444444-4444-4444-8444-444444444444', minutes: 60, nth: index + 1 }));
+      const asked = { academicYearId: YEAR, scope: 'BRICKS' as const };
+      await expect(service.ask({ ...asked, bricks: refs(FILL_ASK_MAX_BRICKS + 1) }, asAdmin)).rejects.toMatchObject({
+        status: 400,
+        response: { code: BOARD_FILL_ASK_TOO_MANY, params: { asked: FILL_ASK_MAX_BRICKS + 1, max: FILL_ASK_MAX_BRICKS } },
+      });
+      expect(tx['optimizationJob']!['findFirst']).not.toHaveBeenCalled();
+      expect(fill.bricksAsked).not.toHaveBeenCalled();
+      // The most it holds goes on to be read, as before.
+      fill.bricksAsked.mockReturnValue([]);
+      await service.ask({ ...asked, bricks: refs(FILL_ASK_MAX_BRICKS) }, asAdmin).catch(() => undefined);
+      expect(fill.bricksAsked).toHaveBeenCalled();
+    });
+
+    it('reads no list of bricks for a scope that names none: a class asked with a long `bricks` beside it is asked as a class (the guard is the scope BRICKS\'s)', async () => {
+      const refs = Array.from({ length: FILL_ASK_MAX_BRICKS + 1 }, (_, index) => ({ postId: POST, teacherId: '44444444-4444-4444-8444-444444444444', minutes: 60, nth: index + 1 }));
+      proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
+      await expect(service.ask({ ...dto, bricks: refs }, asAdmin)).resolves.toMatchObject({ outcome: 'LAID', status: 'OPTIMAL' });
+    });
+
     it('refuses a question while Generera runs, and says so', async () => {
       tx['optimizationJob']!['findFirst']!.mockResolvedValue({ id: 'job' });
       await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_ASK_BUSY, params: { reason: 'GENERATE' } } });
@@ -340,6 +385,8 @@ describe('AskEngineService', () => {
       // The brick belongs to a post the week no longer asks of: it is said so, and the engine is not asked about it.
       expect(answer.notAsked).toHaveLength(1);
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
+      // Nothing was put to the engine, so it is not said to have answered OPTIMAL (g570 L-6, the second of its two returns).
+      expect(answer).toMatchObject({ outcome: 'LAID', status: 'NOT_ASKED', placed: [] });
     });
 
     it('says a week that does not settle, naming how many are left, when keeping lessons keeps leaving others over', async () => {

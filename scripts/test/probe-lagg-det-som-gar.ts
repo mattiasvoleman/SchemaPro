@@ -48,6 +48,10 @@
  *   (fp-aa) the two meet at the year's lock (g699), through the real start of Generera: a start under a Ta in that holds past 5 s is 409 SCHEDULE_BUSY and inserts no run, a
  *          start that waits for a short Ta in has its run read the grundschema as the Ta in left it, a Ta in beside the run that start inserted is refused, and a hand edit
  *          beside it goes in, a start beside a hand edit that holds the year does not wait for it, and a start and a start of schemaförslag take the two locks in one order.
+ *   (fp-z) parallel blocks as cards (E7c): a block with every lesson out is proposed as cards (a lesson for each post at one time, a room each), taken in whole and
+ *          locked, and nothing of it is left on the tray.
+ *   (fp-ab) the dearest Ta in with cards (g698): 160 bricks of which 135 are the lessons of eighteen parked blocks that name three pupils each, the statements a lesson
+ *          they cost and the seconds they take at 20 ms against the time Ta in is given.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -80,6 +84,10 @@ import { seedHogstadium } from '../fixtures/hogstadium-week';
 const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
+/** (fp-z)'s school, of its own. */
+const BLOCK_SLUG = `${SLUG}-block`;
+/** (fp-ab)'s school, of its own. */
+const BLOCK_NAMED_SLUG = `${SLUG}-block-named`;
 
 /**
  * (fp-o): the SQL statements the new roads send, counted at pg's Client.query (BEGIN, set_config and COMMIT included), in the school of the fixture with two
@@ -1278,6 +1286,105 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(fp-z) a parallel block with every lesson out is laid back as cards and taken in whole: a lesson for each post at each time, a room each, all locked (E7c)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: BLOCK_SLUG, letters: 'AB', pupils: 10 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const [block] = await q<{ id: string; name: string }>(`SELECT id, name FROM "TeachingBlocks" WHERE "academicYearId" = $1 ORDER BY name, id LIMIT 1`, [year_]);
+      const posts = await q<{ id: string; studentGroupId: string; subjectId: string; lessonsPerWeek: number }>(`SELECT id, "studentGroupId", "subjectId", "lessonsPerWeek" FROM "TeachingRequirements" WHERE "blockId" = $1 ORDER BY id`, [block!.id]);
+      assert.ok(posts.length >= 2, `the block has several posts: ${posts.length}`);
+      const lessonsOf = async () =>
+        q<{ id: string; studentGroupId: string; day: number; start: string; roomId: string | null; isLocked: boolean }>(
+          `SELECT l.id, l."studentGroupId", l."dayOfWeek" AS day, l."startTime"::text AS start, l."roomId", l."isLocked" FROM "MasterLessons" l
+            JOIN "TeachingRequirements" r ON r."academicYearId" = l."academicYearId" AND r."studentGroupId" = l."studentGroupId" AND r."subjectId" = l."subjectId"
+           WHERE r."blockId" = $1 AND l."isParked" = false ORDER BY l."dayOfWeek", l."startTime", l."studentGroupId"`,
+          [block!.id],
+        );
+      const sessions = posts[0]!.lessonsPerWeek;
+      assert.equal((await lessonsOf()).length, posts.length * sessions, 'the fixture lays every card of the block');
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [(await lessonsOf()).map((lesson) => lesson.id)]);
+
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'SCHOOL' }, admin_);
+      const ofBlock = proposal.placed.filter((entry) => entry.blockId === block!.id);
+      assert.equal(ofBlock.length, posts.length * sessions, `every lesson of the block is laid: ${ofBlock.length}, left ${JSON.stringify(proposal.left.map((entry) => entry.reason))}`);
+      const timesOf = new Map<string, number>();
+      for (const entry of ofBlock) timesOf.set(`${entry.dayOfWeek} ${entry.startMinutes}`, (timesOf.get(`${entry.dayOfWeek} ${entry.startMinutes}`) ?? 0) + 1);
+      assert.deepEqual([...timesOf.values()], Array.from({ length: sessions }, () => posts.length), 'a lesson for each post at each of the card\'s times');
+      const rooms = new Map<string, Set<string | null>>();
+      for (const entry of ofBlock) rooms.set(`${entry.dayOfWeek} ${entry.startMinutes}`, (rooms.get(`${entry.dayOfWeek} ${entry.startMinutes}`) ?? new Set()).add(entry.roomId));
+      assert.ok([...rooms.values()].every((set) => set.size === posts.length), 'a room each');
+
+      const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      assert.equal(applied.laid.length, proposal.placed.length);
+      const stands = await lessonsOf();
+      assert.equal(stands.length, posts.length * sessions);
+      assert.ok(stands.every((lesson) => lesson.isLocked), 'the block is locked whole, so that Generera is not refused with a partly locked block');
+      const tray_ = await tray.trayOfYear(year_, undefined, admin_);
+      assert.deepEqual(tray_.bricks.filter((brick) => brick.blockId === block!.id), [], 'nothing of the block is left to lay');
+    });
+
+    await check('(fp-ab) a Ta in of 160 bricks of which 135 are the lessons of eighteen parked blocks that name three pupils each costs some twenty-two statements a lesson and fits the time Ta in is given (g698)', async () => {
+      // The dearest Ta in with cards: the fixture's six blocks and twelve copies of them (so that the school has eighteen), every lesson of them parked and naming three pupils of its own group (the
+      // rewrite of a lesson's audience and its room's needs are read for each: the cards written from requirements cost eleven a lesson, these twenty-two), and 25 lessons of the classes among them.
+      const seeded_ = await seedHogstadium(owner, { slug: BLOCK_NAMED_SLUG, letters: 'ABCDEF', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const originals = seeded_.blockGroups.map((entry) => entry.groupId);
+      let copy = 0;
+      let subjects = 0;
+      for (const blockId of new Set(seeded_.blockGroups.map((entry) => entry.blockId))) {
+        for (let again = 0; again < 2; again += 1) {
+          copy += 1;
+          const [block] = await q<{ name: string }>(`SELECT name FROM "TeachingBlocks" WHERE id = $1`, [blockId]);
+          const [made] = await q<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [seeded_.school, year_, `${block!.name} kopia ${copy}`]);
+          for (const post of seeded_.blockGroups.filter((entry) => entry.blockId === blockId)) {
+            const [subject] = await q<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [seeded_.school, `${post.name} kopia ${copy}`, `K${copy}-${subjects += 1}`]);
+            const [group] = await q<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'TEACHING_GROUP', $4, now()) RETURNING id`, [seeded_.school, year_, `Kopia ${copy} ${post.name} ${post.year}`, post.year + 7]);
+            await owner.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") SELECT $1, $2, "studentId" FROM "StudentGroupMembers" WHERE "studentGroupId" = $3`, [seeded_.school, group!.id, post.groupId]);
+            await owner.query(
+              `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", "blockId", "updatedAt") VALUES ($1, $2, $3, $4, $5, $6, 60, $7, now())`,
+              [seeded_.school, year_, subject!.id, group!.id, post.teacherId, post.lessons, made!.id],
+            );
+            // The copy's lessons are the original's (the same days and times), parked: a brick that is a lesson is written by updateIn, which rewrites what the lesson names.
+            await owner.query(
+              `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "updatedAt", "isParked")
+               SELECT "schoolId", "academicYearId", $3, $4, "teacherId", "dayOfWeek", "startTime", "endTime", now(), true FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2`,
+              [year_, post.groupId, subject!.id, group!.id],
+            );
+          }
+        }
+      }
+      await owner.query(`UPDATE "MasterLessons" SET "isParked" = true WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[])`, [year_, originals]);
+      // Three pupils named on each of them, members of the lesson's own group: they are free whenever the lesson is, and so the Ta in is not refused for them, but the lesson names them.
+      await owner.query(
+        `INSERT INTO "MasterLessonStudents" ("schoolId", "masterLessonId", "studentId")
+         SELECT l."schoolId", l.id, u.id FROM "MasterLessons" l
+           CROSS JOIN LATERAL (SELECT m."studentId" AS id FROM "StudentGroupMembers" m WHERE m."studentGroupId" = l."studentGroupId" ORDER BY md5(l.id::text || m."studentId"::text) LIMIT 3) u
+          WHERE l."academicYearId" = $1 AND l."isParked"`,
+        [year_],
+      );
+      const cardBricks = (await tray.trayOfYear(year_, undefined, admin_)).bricks.filter((brick) => brick.card !== undefined).length;
+      assert.equal(cardBricks, 135, 'the eighteen blocks have 135 lessons');
+      await owner.query(
+        `DELETE FROM "MasterLessons" WHERE id IN (SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) ORDER BY md5(id::text) LIMIT $3)`,
+        [year_, seeded_.classes.map((entry) => entry.id), FILL_MAX_BRICKS - cardBricks],
+      );
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'SCHOOL' }, admin_);
+      assert.ok(proposal.placed.filter((entry) => entry.blockId !== undefined).length >= 100, `the blocks are laid as cards: ${proposal.placed.filter((entry) => entry.blockId !== undefined).length} of 135, left ${JSON.stringify(proposal.left.map((entry) => entry.reason))}`);
+      let laid = 0;
+      const statements = await statementsDuring(async () => {
+        laid = (await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_)).laid.length;
+      });
+      const slope = statements.length / laid;
+      // The gateway's own time a write (0.06 to 0.1 s a lesson, 0.16 s for the dearest) as in (fp-w); the statements at the 20 ms of the production database.
+      const seconds = statements.length * 0.02 + 0.16 * laid;
+      console.log(`        (fp-ab) ${laid} lessons of ${proposal.placed.length} placed (${proposal.placed.filter((entry) => entry.blockId !== undefined).length} of them cards) named three pupils each: ${statements.length} statements, ${slope.toFixed(1)} a lesson, ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(laid) / 1000} s; ${uptime()}`);
+      // 21.9 to 22.0 measured (cards written from requirements are 10.9, singles 6 to 8): a quarter above, and a floor below which the lessons no longer name anybody.
+      assert.ok(slope <= 28, `a lesson of a card that names three pupils was 22 statements: ${slope}`);
+      assert.ok(slope >= 15, `the probe no longer writes lessons that name pupils (a card laid from requirements is 11 a lesson): ${slope}`);
+      assert.ok(seconds * 1000 <= applyTimeoutMs(laid), `${laid} lessons take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(laid) / 1000} s: it would run out`);
+    });
+
     await check('(fp-w) what a write costs where it costs most is some twelve statements a lesson (VÄG A, write-batch.ts; fifty before it) and is held to the time Ta in is given: lessons put back from the tray in a school that publishes in Direkt, at the 20 ms of the production database', async () => {
       // The school of the dearest write a Ta in has: published (a year of three weeks and a half in 2096), lessons of the classes parked with their published rows standing, as a park leaves them, and the
       // teachers' hours closed where they stood, so that the proposal puts every one on another place and its rows move with it (its judge, the rows moved, the guard of the school's answer, the log and
@@ -1322,13 +1429,17 @@ async function main(): Promise<void> {
       const ownSeconds = 0.16;
       const seconds = (fixed + slope * FILL_MAX_WRITES) * 0.02 + ownSeconds * FILL_MAX_WRITES;
       console.log(`        (fp-w) a Ta in of 6 and of 12 lessons put back in Direkt: ${six} and ${twelve} statements, ${slope.toFixed(1)} a lesson and ${fixed.toFixed(0)} fixed; ${FILL_MAX_WRITES} such writes take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s; ${uptime()}`);
-      // The lessons are drawn at random, and a class, a subject or a room that is new to the Ta in costs its first reads: the limit is half of what a lesson cost before, well over what is measured.
-      assert.ok(slope <= 24, `a lesson put back in Direkt was 48 statements before Väg A, and is 14 to 19 here (from six to twelve lessons) and 12.6 from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA; one of them is the lesson's rows held in id order, #576): ${slope}`);
+      // The lessons are drawn at random, and a class, a subject or a room that is new to the Ta in costs its first reads. Measured at 12.0 to 18.3 a lesson in 100 runs (mean 15.1, sd 1.4; two runs at 18.3, which
+      // 18 failed; about twice a lesson laid in the grundschema, 7.4; 48 before Väg A). The ceiling is 21: above the most measured by a margin, below the 21.5 and 21.7 that two of the review's degradations cost (g584: the
+      // board's facts read for each lesson, the year's lessons read for each lesson), so that a Ta in that began to send a fifth more statements a lesson is seen. The floor tells a Ta in that puts parked lessons back
+      // from one that lays new ones (7 to 8); it does NOT tell a school with no published rows to move (10.7 to 13.5 in seven runs), which g584 L-3 asked it to (a floor does not separate them: the draw's spread is wider than the difference).
+      assert.ok(slope <= 21, `a lesson put back in Direkt was 48 statements before Väg A, and is 12 to 18.3 here, from six to twelve lessons and from twenty-four to forty-eight (scripts/bench/ta-in-satser.ts, TILLBAKA; one of them is the lesson's rows held in id order, #576): ${slope}`);
+      assert.ok(slope >= 10, `a lesson put back in Direkt costs more than one laid in the grundschema (7 to 8): the probe no longer measures the dearest write if it is ${slope}`);
       assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
-    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error) => console.error('sweep:', error));
+    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[SLUG, BLOCK_SLUG, BLOCK_NAMED_SLUG]]).catch((error) => console.error('sweep:', error));
     await api.$disconnect();
     await owner.end();
   }

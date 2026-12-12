@@ -157,6 +157,8 @@ export interface ChildRow {
   readonly lastName: string;
   /** False for a pupil who has left: still linked, but no week to show. */
   readonly isActive: boolean;
+  /** The child is of age and applies for their own leave: not offered in the leave form. Absent from an older gateway. */
+  readonly ofAge?: boolean;
   /**
    * The day the child's school is on, as the gateway said (YYYY-MM-DD): what
    * "today" is for a report or a leave about this child. Absent from a

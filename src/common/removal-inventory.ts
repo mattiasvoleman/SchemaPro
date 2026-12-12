@@ -180,6 +180,8 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('StudentEnrollments', ['studentId', 'schoolId'], 'CASCADE', { counted: 'enrolments' }),
   key('TimplanStatements', ['studentId', 'schoolId'], 'CASCADE', { counted: 'teachingTimeStatements' }),
   key('UserRoleChanges', ['userId', 'schoolId'], 'CASCADE', { counted: 'otherRows' }),
+  // The day of age (20270402090000): the pupil's own, goes with them.
+  key('PupilAdultDates', ['userId', 'schoolId'], 'CASCADE', others),
   key('UserDeactivations', ['userId', 'schoolId'], 'CASCADE', others),
   key('RoomBookings', ['bookedById', 'schoolId'], 'CASCADE', others),
   key('CalendarLessonTeachers', ['teacherId', 'schoolId'], 'CASCADE', others),
