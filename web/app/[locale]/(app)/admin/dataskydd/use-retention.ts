@@ -5,6 +5,7 @@ import { ApiError, api } from "@/lib/api";
 import type { MessageLookup } from "@/lib/engine-message";
 import { PURGED_BEFORE_KEY } from "@/lib/retention-queries";
 import type {
+  FixedCleaningsInput,
   RetentionDataType,
   RetentionDecisionInput,
   RetentionOverview,
@@ -51,6 +52,17 @@ export function useRecordDecision() {
     onSuccess: (overview) => {
       queryClient.setQueryData(RETENTION_KEYS.overview, overview);
       void queryClient.invalidateQueries({ queryKey: PURGED_BEFORE_KEY });
+    },
+  });
+}
+
+/** The school's one decision on the fixed cleanings (P3b): run or pause, with the plan's reference. Answers the page as it now stands. */
+export function useDecideFixedCleanings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: FixedCleaningsInput) => api.post<RetentionOverview>("/api/v1/retention/fixed-cleanings", input),
+    onSuccess: (overview) => {
+      queryClient.setQueryData(RETENTION_KEYS.overview, overview);
     },
   });
 }

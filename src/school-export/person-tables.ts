@@ -315,6 +315,7 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   ScheduleActivities: dump(['createdByUserId', 'removedByUserId']),
   Exams: dump(['createdByUserId']),
   RetentionDecisions: dump(['decidedById']),
+  FixedCleaningDecisions: dump(['decidedById']),
   LeaveDelegationDecisions: dump(['decidedById']),
   AttendanceSharingDecisions: dump(['decidedById']),
   LocalTimplans: dump(['decidedByUserId', 'gradeSpanSetByUserId']),
