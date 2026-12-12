@@ -34,6 +34,7 @@ import { planCards, type FillCard } from './fill-cards';
 import { fillByMoving, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
+import { planUnits } from './fill-units';
 import { cardsAmong } from './block-cards';
 
 /*
@@ -51,6 +52,11 @@ import { cardsAmong } from './block-cards';
  * updateIn), which judges it again with the lessons before it in the database, logs it and, for a lesson on the tray that is laid back, asks the school's
  * question in Direkt (P5's requireDirectReachAnswered, inside updateIn). A lesson the judge then refuses rolls the whole write back. Each lesson is locked,
  * as a brick laid by hand is.
+ *
+ * THE ORDER OF THE STEPS. The parallel blocks first, as cards (E7c, fill-cards.ts), then the groups a subject has in a year with pupils from several classes, as units (E14,
+ * fill-units.ts: a lesson for each group at one time, the most that can stand together when not all can), and last the bricks no card or unit took, one at a time (fill-plan.ts) with
+ * the starts that grow (a lesson laid is a start for the bricks after it). Each step lays around what the one before it laid, and the judge is asked about a card's or a unit's
+ * lessons together.
  *
  * NO EXEMPTION. Nothing here gives an exemption: a time that needs one is closed to the fill.
  *
@@ -347,15 +353,27 @@ export class BoardFillService {
                 judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads),
                 onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
               });
-        const around = blocks.standing.length === 0 ? world : { ...world, data: { ...data, lessons: [...data.lessons, ...blocks.standing] } };
-        const singles = fillBricks.filter((brick) => !inCards.has(brick.key));
+        const aroundBlocks = blocks.standing.length === 0 ? world : { ...world, data: { ...data, lessons: [...data.lessons, ...blocks.standing] } };
+        // The groups a subject has in a year (pupils from several classes) are laid as one unit, a lesson for each group at one time (E14, fill-units.ts); what no unit lays goes on one at a time.
+        const withoutBlocks = fillBricks.filter((brick) => !inCards.has(brick.key));
+        const units = await planUnits(aroundBlocks, withoutBlocks, window, {
+          stepMinutes: 5,
+          starts: 'POINTS',
+          growStarts: true,
+          budgetMs: this.budgetMs - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
+          judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads),
+          onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
+        });
+        const around = units.standing.length === 0 ? aroundBlocks : { ...aroundBlocks, data: { ...aroundBlocks.data, lessons: [...aroundBlocks.data.lessons, ...units.standing] } };
+        const singles = units.singles;
         const planned = await planFill(around, singles, window, {
           order: 'FEWEST',
           choice: 'KEEP_OPEN',
           stepMinutes: 5,
           starts: 'POINTS',
-          // What the blocks took is taken from the single bricks' time; with none left they are left TIME at once.
-          budgetMs: this.budgetMs - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
+          growStarts: true,
+          // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
+          budgetMs: this.budgetMs - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
           judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
@@ -368,7 +386,7 @@ export class BoardFillService {
             maxMoved: dto.mayMove.max,
             // Ta in writes every lesson of the proposal, the block cards' too, and refuses more than FILL_MAX_WRITES: the move round counts the bricks it laid and the lessons it moves, so the cards (which it
             // never sees) are taken off what it may write, or a proposal of cards, bricks and moves could be one that Ta in answers 400 BOARD_FILL_TOO_MANY.
-            maxWrites: FILL_MAX_WRITES - blocks.placed.length,
+            maxWrites: FILL_MAX_WRITES - blocks.placed.length - units.placed.length,
             deadline: proposalStart + this.budgetMs,
             stepMinutes: 5,
             starts: 'POINTS',
@@ -382,7 +400,7 @@ export class BoardFillService {
           moved = moving.moved;
         }
 
-        const placedEntries = [...blocks.placed, ...plan.placed];
+        const placedEntries = [...blocks.placed, ...units.placed, ...plan.placed];
         const leftEntries = [...blocks.left, ...plan.left];
         const placed: FillPlacedView[] = placedEntries.map((entry) => ({
           ...viewOf(byKey.get(entry.brick.key)!),

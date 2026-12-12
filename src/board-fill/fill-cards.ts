@@ -54,14 +54,15 @@ interface Window {
 const lengthOf = (brick: FillBrick): number => brick.lesson.endMinutes - brick.lesson.startMinutes;
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-function worldWith(world: FillWorld, standing: readonly SwapLesson[], unplaced: readonly SwapLesson[]): PossibleWorld {
+/** The helpers below are the unit step's too (fill-units.ts, E14): a card laid by some of its members. */
+export function worldWith(world: FillWorld, standing: readonly SwapLesson[], unplaced: readonly SwapLesson[]): PossibleWorld {
   const data: SwapData = standing.length === 0 ? world.data : { ...world.data, lessons: [...world.data.lessons, ...standing] };
   const context = new SwapContext(data, { unplaced: [...unplaced], closedWeeks: world.closedWeeks, sharedRooms: world.sharedRooms });
   return { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf, ...(world.lockedRoomsOf ? { lockedRoomsOf: world.lockedRoomsOf } : {}) };
 }
 
 /** A room for each member, none twice unless it is shared: the members with the fewest rooms first, and back when one is left without. */
-function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): Array<string | null> | null {
+export function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): Array<string | null> | null {
   const turn = options.map((_, index) => index).sort((a, b) => options[a]!.length - options[b]!.length || a - b);
   const chosen: Array<string | null> = options.map(() => null);
   const taken = new Set<string>();
@@ -81,7 +82,7 @@ function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<
   return place(0) ? chosen : null;
 }
 
-const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId: string | null): SwapLesson => ({
+export const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId: string | null): SwapLesson => ({
   ...brick.lesson,
   dayOfWeek,
   startMinutes,
@@ -92,7 +93,7 @@ const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId:
 });
 
 /** Whether the members can stand beside each other at all: with all of them standing, none is in another's way. */
-function beside(world: FillWorld, standing: readonly SwapLesson[], lessons: readonly SwapLesson[]): boolean {
+export function beside(world: FillWorld, standing: readonly SwapLesson[], lessons: readonly SwapLesson[]): boolean {
   const possible = worldWith(world, [...standing, ...lessons], []);
   const members = new Set(lessons.map((lesson) => lesson.id));
   return lessons.every((lesson) => {
@@ -111,10 +112,9 @@ interface CardTime {
   scores: number[];
 }
 
-export type CardOutcome = { placed: FillPlaced[]; lessons: SwapLesson[] } | { reason: FillLeftReason };
+type CardOutcome = { placed: FillPlaced[]; lessons: SwapLesson[] } | { reason: FillLeftReason };
 
-/** One card laid at the best time that holds, or why none does (the units of E14 lay their cards one at a time with it, fill-units.ts). */
-export async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions): Promise<CardOutcome> {
+async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions): Promise<CardOutcome> {
   const members = card.bricks;
   const possible = worldWith(world, standing, members.map((brick) => brick.lesson));
   const asked = members.map((brick) => {

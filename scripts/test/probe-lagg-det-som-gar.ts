@@ -59,6 +59,7 @@
  *          (E13 c): the lessons of the Ta in are locked units to the swap search before the hand-over and loose ones after it.
  *   (fp-ad) the same, what (fp-ac) does not hold (review g715): another school's lessons and year, another year of the school; three hand-overs at once (one version, one line a lesson,
  *          the year's lock); who the log names; the staff room told; the version restored puts the flags back on the same lessons.
+ *   (fp-ae) the groups of a subject in a year with pupils from two classes (E14): proposed at one time, a room each, no block, taken in whole and locked.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -98,6 +99,8 @@ const SLUG = 'probe-lagg-det-som-gar';
 const BLOCK_SLUG = `${SLUG}-block`;
 /** (fp-ab)'s school, of its own. */
 const BLOCK_NAMED_SLUG = `${SLUG}-block-named`;
+/** (fp-ae)'s school, of its own. */
+const UNIT_SLUG = `${SLUG}-unit`;
 
 /**
  * (fp-o): the SQL statements the new roads send, counted at pg's Client.query (BEGIN, set_config and COMMIT included), in the school of the fixture with two
@@ -1560,9 +1563,39 @@ async function main(): Promise<void> {
       assert.ok(slope >= 10, `a lesson put back in Direkt costs more than one laid in the grundschema (7 to 8): the probe no longer measures the dearest write if it is ${slope}`);
       assert.ok(seconds * 1000 <= applyTimeoutMs(FILL_MAX_WRITES), `${FILL_MAX_WRITES} lessons put back in Direkt take ${seconds.toFixed(0)} s at 20 ms and Ta in is given ${applyTimeoutMs(FILL_MAX_WRITES) / 1000} s: it would run out`);
     });
+
+    await check('(fp-ae) the groups a subject has in a year, with pupils from two classes, are proposed at one time, a room each, taken in whole and locked (E14), and the judge has let every lesson through', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: UNIT_SLUG, letters: 'AB', pupils: 10 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      // Two språkval groups of the first year become two groups of one subject (they were in a block, with a subject each): their pupils are disjoint and from both classes, their teachers are two.
+      const [first, second] = seeded_.blockGroups.filter((entry) => entry.year === 0 && entry.kind === 'LANG');
+      assert.notEqual(first!.teacherId, second!.teacherId, 'two teachers');
+      const groups = [first!.groupId, second!.groupId];
+      await owner.query(`UPDATE "TeachingRequirements" SET "blockId" = NULL, "subjectId" = $2 WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($3::uuid[])`, [year_, first!.subjectId, groups]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[])`, [year_, groups]);
+      const sessions = first!.lessons;
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'GRADE', gradeLevel: 7 }, admin_);
+      const ofUnit = proposal.placed.filter((entry) => groups.includes(entry.studentGroupId));
+      assert.equal(ofUnit.length, 2 * sessions, `both groups' lessons are laid: ${ofUnit.length}, left ${JSON.stringify(proposal.left.filter((entry) => groups.includes(entry.studentGroupId)).map((entry) => entry.reason))}`);
+      assert.ok(ofUnit.every((entry) => entry.blockId === undefined), 'a unit is no block');
+      const at = new Map<string, Array<{ group: string; room: string | null }>>();
+      for (const entry of ofUnit) at.set(`${entry.dayOfWeek} ${entry.startMinutes}`, [...(at.get(`${entry.dayOfWeek} ${entry.startMinutes}`) ?? []), { group: entry.studentGroupId, room: entry.roomId }]);
+      assert.equal(at.size, sessions, 'one time for each lesson of the two groups');
+      for (const [time, laid] of at) {
+        assert.deepEqual(laid.map((entry) => entry.group).sort(), [...groups].sort(), `both groups at ${time}`);
+        assert.equal(new Set(laid.map((entry) => entry.room)).size, 2, `a room each at ${time}`);
+      }
+      const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      assert.equal(applied.laid.length, proposal.placed.length);
+      const stands = await q<{ isLocked: boolean; start: string; day: number }>(`SELECT "isLocked", "startTime"::text AS start, "dayOfWeek" AS day FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[]) AND "isParked" = false`, [year_, groups]);
+      assert.equal(stands.length, 2 * sessions);
+      assert.ok(stands.every((lesson) => lesson.isLocked), 'what the fill laid is locked');
+      assert.equal(new Set(stands.map((lesson) => `${lesson.day} ${lesson.start}`)).size, sessions, 'the two groups stand at one time each');
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
-    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[SLUG, BLOCK_SLUG, BLOCK_NAMED_SLUG]]).catch((error) => console.error('sweep:', error));
+    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[SLUG, BLOCK_SLUG, BLOCK_NAMED_SLUG, UNIT_SLUG]]).catch((error) => console.error('sweep:', error));
     await api.$disconnect();
     await owner.end();
   }

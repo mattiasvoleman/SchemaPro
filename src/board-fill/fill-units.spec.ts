@@ -148,7 +148,7 @@ describe('a unit is a lesson for each group at one time', () => {
       [true, false],
     ]);
     expect(plan.singles).toEqual([]);
-    expect(plan.stats).toMatchObject({ families: 1, cards: 1, cardsLaid: 1, split: 0, bricksInCards: 3 });
+    expect(plan.stats).toMatchObject({ families: 1, cards: 1, cardsLaid: 1, partial: 0, bricksInCards: 3 });
   });
 
   it('lays a second lesson of the unit on another time than the first', async () => {
@@ -169,16 +169,27 @@ describe('a unit is a lesson for each group at one time', () => {
     ]);
   });
 
-  it('lays it in halves when no time holds all of it, and leaves the lone one to the single step', async () => {
-    // t1 is free from 09:00, t3 only until 09:00: no time for the three, the first two go together and the third is left.
+  it('lays the most groups that can stand at one time when no time holds all of them, and leaves the rest to the single step', async () => {
+    // t1 is free from 09:00, t3 only until 09:00: no time holds the three; b and c can stand at 08:00 and a and b at 09:00 and 10:00, and the earliest of the equal goes first.
     const world = worldWith({ constraints: [closed('t1', 480, 540), closed('t3', 540, 660)] });
     const plan = await planUnits(world, three(), WINDOW, options());
     expect(at(plan.placed)).toEqual([
-      ['a.1', 540],
-      ['b.1', 540],
+      ['b.1', 480],
+      ['c.1', 480],
     ]);
-    expect(plan.singles.map((brick) => brick.key)).toEqual(['c.1']);
-    expect(plan.stats).toMatchObject({ cards: 1, cardsLaid: 1, split: 1, bricksInCards: 2 });
+    expect(plan.singles.map((brick) => brick.key)).toEqual(['a.1']);
+    expect(plan.stats).toMatchObject({ cards: 1, cardsLaid: 1, partial: 1, bricksInCards: 2 });
+  });
+
+  it('prefers the time with the most groups to a cheaper time with fewer', async () => {
+    // t1 is free from 09:00 and t3 from 10:00: the three can stand at 10:00 only, and two could stand earlier.
+    const world = worldWith({ constraints: [closed('t3', 480, 600), closed('t1', 480, 540)] });
+    const plan = await planUnits(world, three(), WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['a.1', 600],
+      ['b.1', 600],
+      ['c.1', 600],
+    ]);
   });
 
   it('hands every brick back when no two of them can stand together', async () => {

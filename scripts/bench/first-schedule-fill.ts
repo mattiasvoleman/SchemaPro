@@ -140,6 +140,7 @@ async function main(): Promise<void> {
   const dump = flag('dump', '');
   const withMove = process.argv.includes('--move');
   const withUnits = process.argv.includes('--units');
+  const growStarts = process.argv.includes('--grow');
   if (process.argv.includes('--changeover')) throw new Error('--changeover is gone: since E12 the board keeps the ramtid\u2019s minutes between two lessons itself, so the flag would count them twice.');
   if (out) writeFileSync(out, '');
   if (dump) mkdirSync(dump, { recursive: true });
@@ -159,7 +160,7 @@ async function main(): Promise<void> {
       const laid: Array<{ entry: FillPlaced; round: number }> = [];
       let carried: FillBrick[] = [];
       let totalMs = 0;
-      const unitTotals: Array<{ families: number; cards: number; cardsLaid: number; split: number; bricksInCards: number; ms: number }> = [];
+      const unitTotals: Array<{ families: number; cards: number; cardsLaid: number; partial: number; bricksInCards: number; ms: number; refused: Record<string, number> }> = [];
       const planned = roundsOf(empty, all, kind, cap);
       const row = (label: string, asked: number, placed: FillPlaced[], left: FillLeft[], stats: { elapsedMs: number; worldMs: number; probeMs: number; costMs: number }, roundNo: number, load: string): void => {
         const reasons: Record<string, number> = {};
@@ -172,10 +173,10 @@ async function main(): Promise<void> {
         roundNo += 1;
         const load = uptime();
         // E14 (`--units`): the groups a subject has in a year are laid as one unit first, a lesson for each group at one time; the bricks no unit laid are the single step's.
-        const units = withUnits ? await planUnits(world, bricks, window, { stepMinutes: 5, starts: 'POINTS', budgetMs }) : null;
+        const units = withUnits ? await planUnits(world, bricks, window, { stepMinutes: 5, starts: 'POINTS', budgetMs, ...(growStarts ? { growStarts: true } : {}) }) : null;
         if (units) unitTotals.push(units.stats);
         const around: FillWorld = units && units.standing.length > 0 ? { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...units.standing] } } : world;
-        const plan = await planFill(around, units ? units.singles : bricks, window, { order: 'FEWEST', choice: 'KEEP_OPEN', stepMinutes: 5, starts: 'POINTS', budgetMs });
+        const plan = await planFill(around, units ? units.singles : bricks, window, { order: 'FEWEST', choice: 'KEEP_OPEN', stepMinutes: 5, starts: 'POINTS', budgetMs, ...(growStarts ? { growStarts: true } : {}) });
         const placedNow = [...(units ? units.placed : []), ...plan.placed];
         world = { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...placedNow.map(lessonOfPlaced)] } };
         for (const entry of placedNow) laid.push({ entry, round: roundNo });
@@ -197,8 +198,8 @@ async function main(): Promise<void> {
       }
       const finalLessons = world.data.lessons;
       const withoutBreak = classesWithoutBreakAmong(world.data, finalLessons);
-      const units = withUnits ? unitTotals.reduce((sum, one) => ({ families: sum.families + one.families, cards: sum.cards + one.cards, cardsLaid: sum.cardsLaid + one.cardsLaid, split: sum.split + one.split, bricksInCards: sum.bricksInCards + one.bricksInCards, ms: sum.ms + one.ms }), { families: 0, cards: 0, cardsLaid: 0, split: 0, bricksInCards: 0, ms: 0 }) : null;
-      const summary = { week: name, view: doc.view, rounds: kind, withUnits, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length, ...(units ? { units } : {}) };
+      const units = withUnits ? unitTotals.reduce((sum, one) => ({ families: sum.families + one.families, cards: sum.cards + one.cards, cardsLaid: sum.cardsLaid + one.cardsLaid, partial: sum.partial + one.partial, bricksInCards: sum.bricksInCards + one.bricksInCards, ms: sum.ms + one.ms, refused: Object.fromEntries([...new Set([...Object.keys(sum.refused), ...Object.keys(one.refused)])].map((reason) => [reason, (sum.refused[reason] ?? 0) + (one.refused[reason] ?? 0)])) }), { families: 0, cards: 0, cardsLaid: 0, partial: 0, bricksInCards: 0, ms: 0, refused: {} as Record<string, number> }) : null;
+      const summary = { week: name, view: doc.view, rounds: kind, withUnits, growStarts, rounds_asked: roundNo, bricks: all.length, laid: laid.length, left: carried.length, totalPlannerMs: totalMs, classesWithoutBreak: withoutBreak.length, ...(units ? { units } : {}) };
       console.log(`# ${JSON.stringify(summary)}`);
       if (out) appendFileSync(out, `${JSON.stringify({ summary })}\n`);
       if (withMove && carried.length > 0) {
@@ -218,7 +219,7 @@ async function main(): Promise<void> {
       }
       if (dump) {
         writeFileSync(
-          join(dump, `${name}.${kind}${withUnits ? '+u' : ''}.json`),
+          join(dump, `${name}.${kind}${withUnits ? '+u' : ''}${growStarts ? '+g' : ''}.json`),
           JSON.stringify({
             week: name,
             rounds: kind,

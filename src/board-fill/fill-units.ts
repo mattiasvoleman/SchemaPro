@@ -1,7 +1,9 @@
+import { costOf, prepare, probeAt, roomsByFit, type PossibleSubject, type RoomFact } from '../calendar/possible-times';
 import { gradeSpanOf } from '../optimization/room-eligibility';
-import type { SwapLesson } from '../swaps/swap-types';
-import { layCard, type CardOptions } from './fill-cards';
-import { pointsOf, type FillBrick, type FillPlaced, type FillWorld } from './fill-plan';
+import { SwapContext } from '../swaps/swap-context';
+import type { SoftCost, SwapLesson, SwapUnit } from '../swaps/swap-types';
+import { beside, laid, roomsFor, worldWith, type CardOptions } from './fill-cards';
+import { addLessonPoints, pointsOf, startTimesOf, type FillBrick, type FillLeftReason, type FillPlaced, type FillWorld } from './fill-plan';
 
 /*
  * LÄGG DET SOM GÅR, GRUPPÄMNEN ÅRSKURSVIS (E14): the groups a subject has in one year, whose pupils are drawn from several classes, are laid as ONE unit, a lesson for each group at the
@@ -28,7 +30,7 @@ export interface UnitPlan {
   standing: SwapLesson[];
   /** The bricks no unit laid, in the order they came: the single bricks' (planFill). */
   singles: FillBrick[];
-  stats: { families: number; cards: number; cardsLaid: number; split: number; bricksInCards: number; ms: number };
+  stats: { families: number; cards: number; cardsLaid: number; partial: number; bricksInCards: number; ms: number; /** Why a card (or half) was not laid whole, by reason, counted per attempt. */ refused: Record<string, number> };
 }
 
 interface Window {
@@ -105,43 +107,149 @@ export function unitFamiliesOf(world: FillWorld, bricks: readonly FillBrick[]): 
   return families;
 }
 
+interface UnitTime {
+  dayOfWeek: number;
+  startMinutes: number;
+  /** The members (indices into the asked members) that stand at this time, each with its room. */
+  at: number[];
+  rooms: Array<string | null>;
+  score: number;
+  scores: number[];
+  costs: SoftCost[][];
+}
+
 /**
- * Lays the units: for each family the cards, the biggest family first. A card that cannot be laid whole is laid in two halves (the members in the order they stand, cut in the middle),
- * each half the same way, until a half is one brick, which is the single step's. Nothing is left over by this: what it did not lay comes back in `singles`.
+ * The most members of a unit that can stand at one time, at the best such time: each passes the prune (probeAt) at it, each has a room of its own that holds, and they do not clash with each
+ * other. The times with the most members first, a tie to the lowest cost summed over them, then the earlier. When no time holds two, why: NO_ROOM when the prune lets two through and no rooms
+ * hold them, else NO_FREE_START. The judge is asked about the best times, a whole set of lessons at a time.
  */
-export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], window: Window, options: CardOptions): Promise<UnitPlan> {
+async function layUnit(
+  world: FillWorld,
+  members: readonly FillBrick[],
+  standing: readonly SwapLesson[],
+  window: Window,
+  points: readonly number[] | null,
+  options: CardOptions,
+): Promise<{ placed: FillPlaced[]; lessons: SwapLesson[]; laidMembers: FillBrick[] } | { reason: FillLeftReason }> {
+  const possible = worldWith(world, standing, members.map((brick) => brick.lesson));
+  const asked = members.map((brick) => {
+    const subject: PossibleSubject = { unit: possible.context.unitOf.get(brick.lesson.id) as SwapUnit, lesson: brick.lesson, unplaced: true };
+    const needs = possible.needsOf(brick.lesson);
+    const allowed: readonly RoomFact[] = needs === null ? [] : roomsByFit(possible.rooms, needs, undefined, possible.lockedRoomsOf?.(brick.lesson, needs) ?? null);
+    return { brick, subject, prepared: prepare(possible, subject), allowed };
+  });
+  const length = lengthOf(members[0]!);
+  const times: UnitTime[] = [];
+  let withoutRooms = 0;
+  for (const dayOfWeek of window.days) {
+    for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
+      const fit = asked.map((_, index) => index).filter((index) => probeAt(possible, asked[index]!.subject, asked[index]!.prepared, dayOfWeek, startMinutes).kind === 'CANDIDATE');
+      if (fit.length < 2) continue;
+      const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
+      const free = new Map<number, Array<string | null>>();
+      for (const index of fit) {
+        const member = asked[index]!;
+        free.set(
+          index,
+          member.allowed.length === 0
+            ? [null]
+            : member.allowed
+                .filter((room) => {
+                  if (possible.context.isSharedRoom(room.id)) return true;
+                  const landing = { lesson: { ...member.brick.lesson, roomId: room.id }, to };
+                  const way = possible.context.inTheWay(landing, new Set(), true);
+                  return way.lessons.length === 0 && way.closures.length === 0 && possible.context.boardRefusal(landing) === null;
+                })
+                .map((room) => room.id),
+        );
+      }
+      // Those with no room are left out; of the rest, the one with the fewest rooms is left out until the rest can have a room each.
+      let at = fit.filter((index) => free.get(index)!.length > 0);
+      let rooms: Array<string | null> | null = null;
+      while (at.length >= 2 && (rooms = roomsFor(possible, at.map((index) => free.get(index)!))) === null) {
+        const fewest = at.reduce((least, index) => (free.get(index)!.length < free.get(least)!.length ? index : least), at[0]!);
+        at = at.filter((index) => index !== fewest);
+      }
+      if (at.length < 2 || rooms === null) {
+        withoutRooms += 1;
+        continue;
+      }
+      const costed = at.map((index, place) => costOf(possible, asked[index]!.subject, { dayOfWeek, startMinutes, rooms: new Map([[asked[index]!.brick.lesson.id, rooms![place]!]]), roomChanged: false }));
+      times.push({ dayOfWeek, startMinutes, at, rooms, score: costed.reduce((sum, entry) => sum + entry.score, 0), scores: costed.map((entry) => entry.score), costs: costed.map((entry) => entry.costs) });
+    }
+  }
+  if (times.length === 0) return { reason: withoutRooms > 0 ? 'NO_ROOM' : 'NO_FREE_START' };
+  times.sort((a, b) => b.at.length - a.at.length || a.score - b.score || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
+  let tried = 0;
+  for (const time of times) {
+    if (tried >= (options.judgeTries ?? 6)) break;
+    const chosen = time.at.map((index) => asked[index]!.brick);
+    const lessons = chosen.map((brick, place) => laid(brick, time.dayOfWeek, time.startMinutes, time.rooms[place]!));
+    // Members that stand in one another's way at this time (a teacher or a pupil in two of them) are no unit: the next time.
+    if (!beside(world, standing, lessons)) continue;
+    tried += 1;
+    const placed: FillPlaced[] = chosen.map((brick, place) => ({
+      brick,
+      dayOfWeek: time.dayOfWeek,
+      startMinutes: time.startMinutes,
+      endMinutes: time.startMinutes + length,
+      roomId: time.rooms[place]!,
+      score: time.scores[place]!,
+      costs: time.costs[place]!,
+      freeStarts: times.length,
+      rank: tried,
+    }));
+    if (options.judge && !(await options.judge(placed.map(({ brick, dayOfWeek, startMinutes, endMinutes, roomId }) => ({ brick, dayOfWeek, startMinutes, endMinutes, roomId })), []))) continue;
+    return { placed, lessons, laidMembers: chosen };
+  }
+  return { reason: tried === 0 ? 'NO_FREE_START' : 'JUDGE' };
+}
+
+/**
+ * Lays the units: for each family the cards, the biggest family first. A card is laid by as many of its members as can stand at one time (the best such time), and what is left of it by as
+ * many of the rest as can stand at another, and so on until fewer than two are left. Nothing is left over by this: what it did not lay comes back in `singles`.
+ */
+export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], window: Window, options: CardOptions & { growStarts?: boolean }): Promise<UnitPlan> {
   const now = options.now ?? Date.now;
   const began = now();
-  const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  let points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  // With `growStarts` (as planFill's): a unit laid is a point for the units after it.
+  const pointSet = points !== null && options.growStarts ? new Set(points) : null;
+  const corridors = pointSet !== null ? new SwapContext(world.data) : null;
+  const corridorsBefore = corridors !== null ? [...new Set(bricks.map((brick) => corridors.corridorOfGroup(brick.lesson.studentGroupId)))] : [];
   const families = unitFamiliesOf(world, bricks).sort((a, b) => b.members.length - a.members.length || lengthOf(b.members[0]![0]!) - lengthOf(a.members[0]![0]!) || order(a.key, b.key));
-  const stats: UnitPlan['stats'] = { families: families.length, cards: 0, cardsLaid: 0, split: 0, bricksInCards: 0, ms: 0 };
+  const stats: UnitPlan['stats'] = { families: families.length, cards: 0, cardsLaid: 0, partial: 0, bricksInCards: 0, ms: 0, refused: {} };
   const placed: FillPlaced[] = [];
   const standing: SwapLesson[] = [];
   const timeIsOut = (): boolean => options.budgetMs !== undefined && now() - began > options.budgetMs;
 
-  /** One card of members: laid whole, or in halves. */
-  const lay = async (members: readonly FillBrick[]): Promise<void> => {
-    if (members.length < 2 || timeIsOut()) return;
-    const outcome = await layCard(world, { blockId: 'unit', bricks: members }, standing, [], window, points, options);
-    if (!('reason' in outcome)) {
-      placed.push(...outcome.placed);
-      standing.push(...outcome.lessons);
-      options.onPlaced?.(outcome.placed);
-      stats.cardsLaid += 1;
-      stats.bricksInCards += members.length;
-      return;
-    }
-    if (outcome.reason === 'TIME' || members.length === 2) return;
-    stats.split += 1;
-    const middle = Math.ceil(members.length / 2);
-    await lay(members.slice(0, middle));
-    await lay(members.slice(middle));
-  };
-
   for (const family of families) {
     const cards = family.members[0]!.length;
     stats.cards += cards;
-    for (let at = 0; at < cards; at += 1) await lay(family.members.map((list) => list[at]!));
+    for (let at = 0; at < cards; at += 1) {
+      let rest: readonly FillBrick[] = family.members.map((list) => list[at]!);
+      let first = true;
+      while (rest.length >= 2 && !timeIsOut()) {
+        const outcome = await layUnit(world, rest, standing, window, points, options);
+        if ('reason' in outcome) {
+          stats.refused[outcome.reason] = (stats.refused[outcome.reason] ?? 0) + 1;
+          break;
+        }
+        placed.push(...outcome.placed);
+        standing.push(...outcome.lessons);
+        if (pointSet !== null && corridors !== null) {
+          let grew = false;
+          for (const lesson of outcome.lessons) grew = addLessonPoints(pointSet, lesson, window, corridors.corridorOfGroup(lesson.studentGroupId), corridorsBefore) || grew;
+          if (grew) points = [...pointSet].sort((a, b) => a - b);
+        }
+        options.onPlaced?.(outcome.placed);
+        stats.cardsLaid += 1;
+        stats.bricksInCards += outcome.laidMembers.length;
+        if (!first || outcome.laidMembers.length < rest.length) stats.partial += 1;
+        first = false;
+        rest = rest.filter((brick) => !outcome.laidMembers.includes(brick));
+      }
+    }
   }
   const laidKeys = new Set(placed.map((entry) => entry.brick.key));
   stats.ms = now() - began;

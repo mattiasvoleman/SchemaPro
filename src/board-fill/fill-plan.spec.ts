@@ -793,6 +793,28 @@ describe('the starts asked about', () => {
     expect(onPoints.placed[0]!.startMinutes).toBe(525);
   });
 
+  it('are, with growStarts, the points of the lessons this call lays too: a class gets lessons back to back from a week with nothing in it (E14)', async () => {
+    // Nothing stands, so the points are the frame's two ends: 08:00 and 11:00. A brick of an hour asked at the points has 08:00 and 10:00, and the third has none.
+    const window = { days: [1], fromMinutes: 480, toMinutes: 660 };
+    const bricks = [brickOf('a', 'c1', 'T1'), brickOf('b', 'c1', 'T2'), brickOf('c', 'c1', 'T3')];
+    const asBefore = await planFill(worldWith({}), bricks, window, options({ starts: 'POINTS' }));
+    expect(asBefore.placed.map((entry) => entry.startMinutes)).toEqual([480, 600]);
+    expect(asBefore.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['c', 'NO_FREE_START']]);
+    const grown = await planFill(worldWith({}), bricks, window, options({ starts: 'POINTS', growStarts: true }));
+    expect(grown.left).toEqual([]);
+    expect(grown.placed.map((entry) => entry.startMinutes).sort()).toEqual([480, 540, 600]);
+  });
+
+  it('grows the points by the corridor too: a lesson laid is followed by the ramtid\'s minutes before the next start of its class (E14)', async () => {
+    const frames = [{ min: 7, max: 9, day: null, start: 480, end: 720, changeover: 5 }];
+    const window = { days: [1], fromMinutes: 480, toMinutes: 720 };
+    const plan = await planFill(worldWith({ frames }), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c1', 'T2')], window, options({ starts: 'POINTS', growStarts: true, stepMinutes: 5 }));
+    expect(plan.left).toEqual([]);
+    const starts = plan.placed.map((entry) => entry.startMinutes).sort((x, y) => x - y);
+    // The second lesson starts five minutes after the first ends, as the corridor says, and no earlier.
+    expect(starts[1]! - (starts[0]! + 60)).toBe(5);
+  });
+
   it('are the points of the school: the lessons\' starts and ends, the meals, the closed hours, the frame', () => {
     const data = { ...base.data, lessons: [lessonOf('x', 'c1', 1, 495)], sittings: [{ studentGroupId: 'c1', dayOfWeek: 1, startMinutes: 700, endMinutes: 730 }], constraints: [closed('TEACHER', 'T', 1, 600, 640)], frames: [{ min: 7, max: 9, day: null, start: 480, end: 900 }] };
     expect(pointsOf(data, { fromMinutes: 480, toMinutes: 900 })).toEqual([480, 495, 555, 600, 640, 700, 730, 900]);
