@@ -54,6 +54,8 @@ export interface IdRef {
 }
 
 export interface HistoryEntry {
+  /** When the write this step is of began, in the order of this history's presses: where it stands among the steps (set by the history, not by the one who pushes it). */
+  begunAt?: number;
   /** Short human label, e.g. "move", "create" — used in toasts. */
   label: string;
   /** What the step was about, for the list of the session's steps (E9). */
@@ -140,7 +142,7 @@ export function useScheduleHistory(): ScheduleHistory {
   // times the history has been cleared: a step undone is redone only while nothing has been done since the undo was PRESSED, and a write of the year that was left
   // does not stand in the next one's history.
   const writes = useRef<Write[]>([]);
-  const begun = useRef({ count: 0, at: new WeakMap<HistoryEntry, number>() });
+  const begun = useRef({ count: 0 });
   const cut = useRef({ newest: 0, clears: 0 });
   const [, bump] = useState(0);
   const refresh = () => bump((n) => n + 1);
@@ -150,9 +152,9 @@ export function useScheduleHistory(): ScheduleHistory {
   /** Puts a step where what it is of began. */
   const insert = useCallback((entry: HistoryEntry, at: number) => {
     const stack = undoStack.current;
-    begun.current.at.set(entry, at);
+    entry.begunAt = at;
     let place = stack.length;
-    while (place > 0 && (begun.current.at.get(stack[place - 1]!) ?? 0) > at) place--;
+    while (place > 0 && (stack[place - 1]!.begunAt ?? 0) > at) place--;
     stack.splice(place, 0, entry);
     if (stack.length > MAX_DEPTH) {
       stack.shift();
@@ -209,7 +211,7 @@ export function useScheduleHistory(): ScheduleHistory {
     const { clears } = cut.current;
     // What was begun last before the press is what is taken back: the write under way that began last, unless a step that is done was begun after it (a newer write that has been
     // answered, a step handed in with `push`). Not the step of a write begun after the press, which an answer may put on top meanwhile: `top` is read now.
-    const mine = last && (!top || last.at > (begun.current.at.get(top) ?? 0)) ? last : null;
+    const mine = last && (!top || last.at > (top.begunAt ?? 0)) ? last : null;
     let entry: HistoryEntry | null | undefined;
     try {
       // A write under way is waited for, with those begun before it, and it is its own step or none.
