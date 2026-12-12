@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
   MessageBody,
@@ -11,7 +11,7 @@ import {
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
 import type { UserRole } from '@prisma/client';
-import { PrismaService } from '../database/prisma.service';
+import { PrismaService, type SubjectSession } from '../database/prisma.service';
 import type { JwtPayload } from '../auth/interfaces/jwt-payload.interface';
 import { huvudmanReaderOf } from '../auth/huvudman-reader';
 import { SCHOOL_HEADER, closedSchoolsOf, schoolChoiceOf } from '../auth/school-choice';
@@ -76,6 +76,35 @@ const isAdmin = (profile: SocketProfile): boolean => profile.role === 'SCHOOL_AD
 const PRESENCE_COALESCE_MS = 100;
 
 /**
+ * How often a connected socket's login is looked up again, in milliseconds (g672-F5).
+ *
+ * The role was read once, when the socket connected, and the rooms followed from it: an administrator who was demoted, deactivated or removed kept
+ * `admin:<school>` (the presence roster, the cover board, the draft mode of the grundschema) until the connection broke, which can be days. The login is
+ * therefore resolved again, as at the connection, once a minute for every socket this instance holds, and the rooms follow the answer: a socket whose
+ * login no longer resolves is disconnected, and one whose role or school changed leaves the rooms it no longer belongs in and joins those it now does.
+ * The window in which a revoked role still hears the school is this long, and no longer.
+ */
+export const RECHECK_MS = 60_000;
+
+/** What a socket is looked up again by: the verified subject and the school choice the handshake made. */
+interface SocketIdentity {
+  sub: string;
+  session: SubjectSession;
+}
+
+/** The rooms a profile belongs in: its own, the staff's, the admins'. A reader (a huvudman's läsare) has no row, so no room of its own. */
+const roomsOf = (profile: SocketProfile): string[] => {
+  if (profile.reader) return [`staff:${profile.schoolId}`, `admin:${profile.schoolId}`];
+  const rooms = [`user:${profile.userId}`];
+  if (isStaff(profile)) rooms.push(`staff:${profile.schoolId}`);
+  // The admins alone: a DRAFT school's grundschema edits are a draft that
+  // teachers do not see (Publicering, 20261011100000), so they are announced
+  // here and not in the staff room.
+  if (profile.role === 'SCHOOL_ADMIN') rooms.push(`admin:${profile.schoolId}`);
+  return rooms;
+};
+
+/**
  * Socket.IO gateway for live schedule updates.
  *
  * ## Auth
@@ -122,10 +151,13 @@ const PRESENCE_COALESCE_MS = 100;
 @WebSocketGateway({
   transports: ['websocket'],
 })
-export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeGateway.name);
   /** One pending roster broadcast per school; see PRESENCE_COALESCE_MS. */
   private readonly pendingPresence = new Map<string, NodeJS.Timeout>();
+  /** The pass that looks the sockets' logins up again (RECHECK_MS), and whether one is running. */
+  private recheckTimer: NodeJS.Timeout | undefined;
+  private rechecking = false;
 
   @WebSocketServer()
   private server!: Server;
@@ -166,11 +198,31 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
     const closedSchools = closedSchoolsOf(payload.rastra_closed_schools);
     const session = { ...(school ? { school } : {}), ...(closedSchools ? { closedSchools } : {}) };
+    const resolved = await this.resolveProfile(payload.sub, session);
+    if (!resolved) {
+      client.disconnect(true);
+      return;
+    }
+    client.data['profile'] = resolved;
+    client.data['identity'] = { sub: payload.sub, session } satisfies SocketIdentity;
+    await client.join(roomsOf(resolved));
+    // Only opaque ids in logs — never emails or names.
+    this.logger.log(resolved.reader ? `Socket connected [huvudmanMember=${resolved.userId}]` : `Socket connected [user=${resolved.userId}]`);
+  }
+
+  /**
+   * Who a login is at the school its session names, as the database answers it: the login's own active row, or, with no active row there, the huvudman's
+   * reader (20261212090000), or nobody. Used when a socket connects and again by the recheck, so the two always agree.
+   *
+   * The reader is in that school's staff and admin rooms, as its läsare is, and in no other school's: a socket is no wider a way in than the database's
+   * answer for the same choice.
+   */
+  private async resolveProfile(sub: string, session: SubjectSession): Promise<SocketProfile | null> {
     const profile = await this.prisma.withVerifiedSubject(
-      payload.sub,
+      sub,
       (db) =>
         db.user.findFirst({
-          where: { authId: payload.sub },
+          where: { authId: sub },
           select: {
             id: true,
             schoolId: true,
@@ -183,16 +235,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       session,
     );
     if (!profile || !profile.isActive) {
-      // Huvudman (20261212090000): no row at the school named, which the
-      // login's huvudman may own. The reader is in that school's staff and
-      // admin rooms, as its läsare is, and in no other school's: a socket is
-      // no wider a way in than the database's answer for the same choice.
-      const reader = await huvudmanReaderOf(this.prisma, payload.sub, session);
-      if (!reader) {
-        client.disconnect(true);
-        return;
-      }
-      const readerProfile: SocketProfile = {
+      const reader = await huvudmanReaderOf(this.prisma, sub, session);
+      if (!reader) return null;
+      return {
         userId: reader.memberId,
         schoolId: reader.schoolId,
         role: 'SCHOOL_ADMIN',
@@ -200,30 +245,87 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         editingLessonId: null,
         reader: true,
       };
-      client.data['profile'] = readerProfile;
-      await client.join([`staff:${reader.schoolId}`, `admin:${reader.schoolId}`]);
-      this.logger.log(`Socket connected [huvudmanMember=${reader.memberId}]`);
-      return;
     }
-
-    const socketProfile: SocketProfile = {
+    return {
       userId: profile.id,
       schoolId: profile.schoolId,
       role: profile.role,
       label: `${profile.firstName} ${profile.lastName.charAt(0)}.`,
       editingLessonId: null,
     };
-    client.data['profile'] = socketProfile;
+  }
 
-    const rooms = [`user:${profile.id}`];
-    if (isStaff(socketProfile)) rooms.push(`staff:${profile.schoolId}`);
-    // The admins alone: a DRAFT school's grundschema edits are a draft that
-    // teachers do not see (Publicering, 20261011100000), so they are announced
-    // here and not in the staff room.
-    if (socketProfile.role === 'SCHOOL_ADMIN') rooms.push(`admin:${profile.schoolId}`);
-    await client.join(rooms);
-    // Only opaque ids in logs — never emails or names.
-    this.logger.log(`Socket connected [user=${profile.id}]`);
+  /** Starts the recheck (RECHECK_MS). Nothing is held open by it at shutdown. */
+  onModuleInit(): void {
+    this.recheckTimer = setInterval(() => {
+      this.recheckSockets().catch(() => {
+        // A pass that failed as a whole (the server's socket list) leaves every socket as it was; the next one tries again.
+        this.logger.warn('Socket recheck failed');
+      });
+    }, RECHECK_MS);
+    this.recheckTimer.unref?.();
+  }
+
+  onModuleDestroy(): void {
+    if (this.recheckTimer) clearInterval(this.recheckTimer);
+    this.recheckTimer = undefined;
+  }
+
+  /**
+   * One pass of the recheck: every socket of this instance, one after the other (a pass that is still running when the next is due is not started
+   * twice). The sockets of other instances are rechecked by those.
+   */
+  async recheckSockets(): Promise<void> {
+    if (this.rechecking) return;
+    this.rechecking = true;
+    try {
+      for (const socket of [...this.server.sockets.sockets.values()]) await this.recheckSocket(socket);
+    } finally {
+      this.rechecking = false;
+    }
+  }
+
+  /**
+   * One socket's login, resolved again. A login that no longer resolves (the row is gone, deactivated, or the huvudman's membership ended) is
+   * disconnected. A changed role or school moves the socket between rooms, and a demoted administrator leaves the roster. An answer the database could not
+   * give (an error) changes nothing: a hiccup is not a revocation, and the next pass asks again.
+   */
+  private async recheckSocket(socket: Socket): Promise<void> {
+    const profile = socket.data['profile'] as SocketProfile | undefined;
+    const identity = socket.data['identity'] as SocketIdentity | undefined;
+    // A socket that is still connecting has neither yet, and handleConnection decides it.
+    if (!profile || !identity) return;
+    let fresh: SocketProfile | null;
+    try {
+      fresh = await this.resolveProfile(identity.sub, identity.session);
+    } catch {
+      return;
+    }
+    if (!fresh) {
+      this.logger.log(`Socket disconnected, its login no longer resolves [user=${profile.userId}]`);
+      socket.disconnect(true);
+      return;
+    }
+    const was = roomsOf(profile);
+    const now = roomsOf(fresh);
+    const wasAdminAt = isAdmin(profile) ? profile.schoolId : undefined;
+    // The rooms first, so that a failure part-way leaves the older, wider set to be narrowed by the next pass and not a half-moved one.
+    for (const room of was) if (!now.includes(room)) await socket.leave(room);
+    const joining = now.filter((room) => !was.includes(room));
+    if (joining.length > 0) await socket.join(joining);
+    profile.userId = fresh.userId;
+    profile.schoolId = fresh.schoolId;
+    profile.role = fresh.role;
+    profile.label = fresh.label;
+    if (fresh.reader) profile.reader = true;
+    else delete profile.reader;
+    if (!isAdmin(profile)) profile.editingLessonId = null;
+    // The roster the admins see follows the rooms: a socket that left `admin:` is no longer in it, one that joined is.
+    const roster = new Set<string>();
+    if (wasAdminAt && (!isAdmin(profile) || wasAdminAt !== profile.schoolId)) roster.add(wasAdminAt);
+    if (isAdmin(profile) && was.join() !== now.join()) roster.add(profile.schoolId);
+    for (const schoolId of roster) this.schedulePresence(schoolId);
+    if (was.join() !== now.join()) this.logger.log(`Socket rooms followed the login [user=${profile.userId}]`);
   }
 
   handleDisconnect(client: Socket): void {
