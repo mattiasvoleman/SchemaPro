@@ -3926,7 +3926,7 @@ UUID, and as the owner:
 
 ```sql
 insert into "Huvudmen" (name, "organisationNumber", "municipalityCode")
-values ('Exempelkommun', '2120000001', '0884');
+values ('Exempelkommun', '2120000001', '9901');
 
 insert into "HuvudmanMembers" ("huvudmanId", "authId", email, "firstName", "lastName", role, "invitedAt")
 values (

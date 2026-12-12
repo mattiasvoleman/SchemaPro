@@ -32480,7 +32480,7 @@ BEGIN
     IF (SELECT coalesce(array_agg(school_id), '{}') FROM app.huvudman_key_schools()) IS DISTINCT FROM expected THEN
       wrong := wrong || format('267b the key %s reads the schools %s', t, (SELECT array_agg(school_id) FROM app.huvudman_key_schools()));
     END IF;
-    want_owner := CASE WHEN t = hkey::text THEN 'RLS Kommun/2121000001/0884'
+    want_owner := CASE WHEN t = hkey::text THEN 'RLS Kommun/2121000001/9901'
                        WHEN t = h2key::text THEN 'RLS Annan huvudman/2121000002/-' ELSE '' END;
     IF (SELECT coalesce(string_agg(name || '/' || coalesce(organisation_number, '-') || '/' || coalesce(municipality_code, '-'), ','), '')
           FROM app.huvudman_key_owner()) IS DISTINCT FROM want_owner THEN

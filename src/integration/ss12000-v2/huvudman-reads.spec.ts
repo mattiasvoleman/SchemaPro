@@ -17,8 +17,8 @@ const caller = (schools: string[] = [S1, S2, S3], scopes: Scope[] = [...HUVUDMAN
   huvudman: {
     id: H,
     name: 'Exempelby kommun',
-    organisationNumber: '2120000688',
-    municipalityCode: '0884',
+    organisationNumber: '2120000001',
+    municipalityCode: '9901',
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-02-01T00:00:00Z'),
   },
@@ -138,7 +138,7 @@ describe('Ss12000HuvudmanReads (Huvudman, 20261212090000)', () => {
   it('begins /organisations with the huvudman, and every school names it as its parent', async () => {
     const { reads } = provider({ [S1]: ['o1'], [S2]: ['o2'] });
     const first = await reads.list('listOrganisations', caller([S1, S2]), {});
-    expect(first.data[0]).toMatchObject({ id: H, organisationType: 'Huvudman', displayName: 'Exempelby kommun', organisationNumber: '2120000688', municipalityCode: '0884' });
+    expect(first.data[0]).toMatchObject({ id: H, organisationType: 'Huvudman', displayName: 'Exempelby kommun', organisationNumber: '2120000001', municipalityCode: '9901' });
     expect(first.data[1]).toMatchObject({ id: 'o1', parentOrganisation: { id: H, displayName: 'Exempelby kommun' } });
     const second = await reads.list('listOrganisations', caller([S1, S2]), { pageToken: first.pageToken! });
     expect(second.data).toEqual([{ id: 'o2', parentOrganisation: { id: H, displayName: 'Exempelby kommun' } }]);

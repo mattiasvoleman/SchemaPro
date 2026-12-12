@@ -32,8 +32,8 @@ vi.mock("next-intl/server", () => ({
 const view = () => ({
   id: H,
   name: "Exempelby kommun",
-  organisationNumber: "2120000688",
-  municipalityCode: "0884",
+  organisationNumber: "2120000001",
+  municipalityCode: "9901",
   role: state.role,
   memberId: "m1",
   schools: [

@@ -60,7 +60,7 @@ describe("HuvudmanCard", () => {
   it("names the owner, who of it reads the school, and its keys, and lets the decider leave it", async () => {
     get.mockResolvedValue(
       view({
-        owner: { id: H, name: "Exempelby kommun", organisationNumber: "2120000688", since: "2026-10-01T08:00:00.000Z", acceptedBy: "Rut Rektor" },
+        owner: { id: H, name: "Exempelby kommun", organisationNumber: "2120000001", since: "2026-10-01T08:00:00.000Z", acceptedBy: "Rut Rektor" },
         readers: [
           { id: "m1", firstName: "Pia", lastName: "Planerare", role: "PLANERARE", isActive: true, ownRow: "INACTIVE" },
           { id: "m2", firstName: "Kim", lastName: "Kommun", role: "KOMMUNADMINISTRATOR", isActive: false, ownRow: null },

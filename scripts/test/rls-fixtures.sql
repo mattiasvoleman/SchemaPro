@@ -2539,7 +2539,7 @@ BEGIN
   INSERT INTO "SchoolSignInMethods" ("schoolId", provider, domains, "entraTenantId", "ssoOnlyForStaff", "updatedAt")
   VALUES (c, 'azure', ARRAY['rls-huvudman-c.example'], '7b0c2a9e-3c1d-4e5f-8a6b-0c1d2e3f4a5d', true, now());
 
-  INSERT INTO "Huvudmen" (name, "organisationNumber", "municipalityCode") VALUES ('RLS Kommun', '2121000001', '0884')
+  INSERT INTO "Huvudmen" (name, "organisationNumber", "municipalityCode") VALUES ('RLS Kommun', '2121000001', '9901')
   RETURNING id INTO h;
   INSERT INTO "Huvudmen" (name, "organisationNumber") VALUES ('RLS Annan huvudman', '2121000002')
   RETURNING id INTO h2;
