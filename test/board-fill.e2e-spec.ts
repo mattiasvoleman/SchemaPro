@@ -51,6 +51,8 @@ describe('Lägg det som går (e2e)', () => {
   const propose = (body: unknown) => request(http()).post('/api/v1/board-fill/propose').send(body as object);
   const apply = (body: unknown) => request(http()).post('/api/v1/board-fill/apply').send(body as object);
   const askEngine = (body: unknown) => request(http()).post('/api/v1/board-fill/ask-engine').send(body as object);
+  const release = (body: unknown) => request(http()).post('/api/v1/board-fill/release').send(body as object);
+  const LESSON_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const item = { key: KEY, dayOfWeek: 2, startTime: '09:00' };
 
   beforeAll(async () => {
@@ -69,6 +71,7 @@ describe('Lägg det som går (e2e)', () => {
     await propose({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).expect(401);
     await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [item] }).expect(401);
     await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).expect(401);
+    await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID] }).expect(401);
   });
 
   it('is an administrator\'s and no teacher\'s, no pupil\'s, and not that of the one who only reads', async () => {
@@ -80,6 +83,26 @@ describe('Lägg det som går (e2e)', () => {
     // A läsare reads every administrator's pages and writes none of them: the proposal is a door of the schedule's writers (Schemaläggning, Drift).
     await propose(body).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
     await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [item] }).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
+  });
+
+  // Lås upp omgången (E13) is the schedule's writers' too: it changes who owns a lesson, so a teacher, a pupil and a läsare are refused.
+  it('hands lessons to the engine at the same door as Ta in: the schedule\'s writers, and nobody else', async () => {
+    const body = { academicYearId: YEAR_ID, lessonIds: [LESSON_ID] };
+    for (const role of [Role.TEACHER, Role.STUDENT, Role.GUARDIAN]) await release(body).set('x-test-user', asUser({ role })).expect(403);
+    await release(body).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
+  });
+
+  it('refuses a hand-over that names what it hands over badly, before anything is read: no lessons, too many, a lesson named twice, not a uuid, no year', async () => {
+    const as = { 'x-test-user': asUser({}) };
+    await release({}).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID }).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID, lessonIds: [] }).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID, lessonIds: ['x'] }).set(as).expect(400);
+    await release({ academicYearId: 'x', lessonIds: [LESSON_ID] }).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID, lessonIds: Array.from({ length: 501 }, (_, n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`) }).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID], versionName: 'x'.repeat(81) }).set(as).expect(400);
+    await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID, LESSON_ID] }).set(as).expect(400);
+    expect(harness.tx['masterLesson']!['findMany']).not.toHaveBeenCalled();
   });
 
   it('asks the engine at the same door: an administrator\'s who writes the schedule, and nobody else\'s (Fråga motorn, E7b)', async () => {
@@ -279,6 +302,19 @@ describe('Lägg det som går (e2e)', () => {
       try {
         const response = await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00' }] }).set(as('SCHEMALAGGARE')).expect(409);
         expect(response.body).toMatchObject({ status: 409, code: 'BOARD_FILL_GENERATE_RUNNING' });
+      } finally {
+        harness.tx['optimizationJob']!['findMany']!.mockResolvedValue([]);
+      }
+    });
+
+    it('answers a hand-over of a lesson that is gone with 409 BOARD_FILL_STALE, and one while a Generera goes with its own code (E13)', async () => {
+      harness.tx['masterLesson']!['findMany']!.mockResolvedValue([]);
+      const gone = await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID] }).set(as('SCHEMALAGGARE')).expect(409);
+      expect(gone.body).toMatchObject({ status: 409, code: 'BOARD_FILL_STALE' });
+      harness.tx['optimizationJob']!['findMany']!.mockResolvedValue([{ status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), createdAt: new Date() }]);
+      try {
+        const running = await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID] }).set(as('SCHEMALAGGARE')).expect(409);
+        expect(running.body).toMatchObject({ status: 409, code: 'BOARD_RELEASE_GENERATE_RUNNING' });
       } finally {
         harness.tx['optimizationJob']!['findMany']!.mockResolvedValue([]);
       }

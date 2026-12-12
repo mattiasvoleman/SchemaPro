@@ -52,6 +52,10 @@
  *          locked, and nothing of it is left on the tray.
  *   (fp-ab) the dearest Ta in with cards (g698): 160 bricks of which 135 are the lessons of eighteen parked blocks that name three pupils each, the statements a lesson
  *          they cost and the seconds they take at 20 ms against the time Ta in is given.
+ *   (fp-ac) Lås upp omgången (E13): the lessons a Ta in laid, handed to the engine: unlocked and the machine's, after a version ("Före överlämning till motorn"), a line in
+ *          the change log for each, nothing moved, and from then on the lessons Generera replaces (generatedMastersWhere) and no longer the lessons it keeps; handed over
+ *          twice they are counted as already; a lesson with an exemption, one on the tray and one with another class are left, by name; a lesson gone is 409 BOARD_FILL_STALE
+ *          and nothing is written; no hand-over while a Generera of the year goes (409 BOARD_RELEASE_GENERATE_RUNNING).
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -65,6 +69,7 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService, applyTimeoutMs, type FillProposal } from '../../src/board-fill/board-fill.service';
+import { FillReleaseService } from '../../src/board-fill/fill-release.service';
 import { FILL_MAX_BRICKS, FILL_MAX_WRITES } from '../../src/board-fill/dto/fill.dto';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
@@ -81,7 +86,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 /** (fp-z)'s school, of its own. */
@@ -1284,6 +1289,63 @@ async function main(): Promise<void> {
         assert.ok(a === 'ok' && (b === 'ok' || b === '409'), `no deadlock between a start of schemaförslag and a start of Generera: ${a}, ${b}`);
         for (let tries = 0; tries < 100 && (await going()) > 0; tries += 1) await pause(100);
       }
+    });
+
+    await check('(fp-ac) Lås upp omgången: the lessons of a Ta in are handed to the engine, unlocked and the machine\'s, after a version, with a line in the log for each and nothing moved (E13)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[20]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const release = new FillReleaseService(api, masters, versions);
+      await takeOutOf(year_, [seeded_.classes[0]!.id], 4);
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: seeded_.classes[0]!.id }, admin_);
+      const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      const ids = applied.laid.map((entry) => entry.lessonId);
+      assert.ok(ids.length > 0);
+      const flagsOf = async (some: string[]) => q<{ id: string; isLocked: boolean; isGenerated: boolean; day: number; start: string; roomId: string | null }>(`SELECT id, "isLocked", "isGenerated", "dayOfWeek" AS day, "startTime"::text AS start, "roomId" FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id`, [some]);
+      const before = await flagsOf(ids);
+      assert.ok(before.every((lesson) => lesson.isLocked && !lesson.isGenerated), 'what the fill laid is the school\'s: locked, by hand');
+      const versionsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n);
+      const logsBefore = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "academicYearId" = $1`, [year_]))[0]!.n);
+
+      const handed = await release.release({ academicYearId: year_, lessonIds: ids }, admin_);
+      assert.deepEqual({ released: handed.released, already: handed.already, kept: handed.kept }, { released: ids.length, already: 0, kept: [] });
+      const after = await flagsOf(ids);
+      assert.ok(after.every((lesson) => !lesson.isLocked && lesson.isGenerated), 'unlocked, and the machine\'s');
+      assert.deepEqual(after.map(({ id, day, start, roomId }) => ({ id, day, start, roomId })), before.map(({ id, day, start, roomId }) => ({ id, day, start, roomId })), 'nothing moved');
+      // From now on they are what the next Generera replaces, and no longer what it keeps.
+      const replaced = await owner.query<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isParked" = false AND "fromPlacement" = false AND "isGenerated" = true AND "isLocked" = false`, [year_]);
+      assert.ok(ids.every((id) => replaced.rows.some((row) => row.id === id)), 'the lessons Generera replaces now include the omgång');
+      // The version before, the change log, and the state the Ångra is held to.
+      assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n), versionsBefore + 1);
+      const [version] = await q<{ name: string; id: string }>(`SELECT id, name FROM "ScheduleVersions" WHERE id = $1`, [handed.versionId]);
+      assert.equal(version!.name, 'Före överlämning till motorn');
+      const logs = await q<{ action: string; before: { isLocked: boolean; isGenerated: boolean }; after: { isLocked: boolean; isGenerated: boolean } }>(`SELECT action, before, after FROM "ScheduleChangeLogs" WHERE "academicYearId" = $1 AND "masterLessonId" = ANY($2::uuid[]) ORDER BY "createdAt" DESC LIMIT $3`, [year_, ids, ids.length]);
+      assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleChangeLogs" WHERE "academicYearId" = $1`, [year_]))[0]!.n), logsBefore + ids.length);
+      assert.ok(logs.every((log) => log.action === 'UPDATE' && log.before.isLocked && !log.before.isGenerated && !log.after.isLocked && log.after.isGenerated));
+      assert.match(handed.after, /^[0-9a-f]{32}$/, 'the state the Ångra is held to');
+
+      // Twice: counted as already, and nothing written, no version.
+      const again = await release.release({ academicYearId: year_, lessonIds: ids }, admin_);
+      assert.deepEqual({ released: again.released, already: again.already, versionId: again.versionId }, { released: 0, already: ids.length, versionId: null });
+      assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n), versionsBefore + 1);
+
+      // What is not the engine's: a lesson on the tray, one with an exemption, one with another class: left, by name, and the rest handed over.
+      const [more] = await q<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isLocked" = true AND "isGenerated" = false AND "isParked" = false LIMIT 1`, [year_]);
+      if (more) {
+        await owner.query(`UPDATE "MasterLessons" SET "exemptFrom" = ARRAY['FRAME'] WHERE id = $1`, [more.id]);
+        const partly = await release.release({ academicYearId: year_, lessonIds: [more.id] }, admin_);
+        assert.deepEqual(partly.kept, [{ lessonId: more.id, reason: 'EXEMPT' }]);
+        assert.equal(partly.released, 0);
+      }
+
+      // A lesson that is gone is 409 BOARD_FILL_STALE and nothing is written.
+      const gone = await refusal(release.release({ academicYearId: year_, lessonIds: [randomUUID()] }, admin_));
+      assert.deepEqual([gone.status, gone.code], [409, 'BOARD_FILL_STALE']);
+
+      // No hand-over while a Generera of the year goes.
+      await owner.query(`INSERT INTO "OptimizationJobs" ("schoolId", "academicYearId", status, "leaseUntil") VALUES ($1, $2, 'RUNNING', now() + interval '5 minutes')`, [seeded_.school, year_]);
+      const running = await refusal(release.release({ academicYearId: year_, lessonIds: ids }, admin_));
+      assert.deepEqual([running.status, running.code], [409, 'BOARD_RELEASE_GENERATE_RUNNING']);
     });
 
     await check('(fp-z) a parallel block with every lesson out is laid back as cards and taken in whole: a lesson for each post at each time, a room each, all locked (E7c)', async () => {

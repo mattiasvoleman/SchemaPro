@@ -1,0 +1,124 @@
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { testUser } from '../../test/utils/prisma-mock';
+import { Role } from '../auth/enums/role.enum';
+import { BOARD_FILL_STALE } from './board-fill.service';
+import { BOARD_RELEASE_GENERATE_RUNNING, FillReleaseService } from './fill-release.service';
+
+jest.mock('../publication/publish-mode', () => ({ enterGrundschemaWrite: jest.fn(async () => 'DIRECT') }));
+jest.mock('../optimization/regeneration-lock', () => ({ lockYearForRegeneration: jest.fn(async () => undefined) }));
+jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => '0123456789abcdef0123456789abcdef') }));
+
+/*
+ * LÅS UPP OMGÅNGEN (E13, a): the lessons of a Ta in handed to the engine, unlocked and the machine's. What is held here is what the service decides: which lessons it hands over,
+ * which it leaves and why, that nothing is written (and no version made) when there is nothing to hand over, and the refusals. The write itself against Postgres is
+ * scripts/test/probe-aterlamning.ts (the same flags, the change log, the version, and that Generera then starts from them).
+ */
+
+const YEAR = '44444444-4444-4444-8444-444444444444';
+const SCHOOL = '33333333-3333-4333-8333-333333333333';
+const user = testUser({ schoolId: SCHOOL, role: Role.SCHOOL_ADMIN });
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+const row = (n: number, over: Record<string, unknown> = {}) => ({
+  id: id(n),
+  isLocked: true,
+  isGenerated: false,
+  isParked: false,
+  fromPlacement: false,
+  exemptFrom: [] as string[],
+  extraGroups: [] as unknown[],
+  participants: [] as unknown[],
+  ...over,
+});
+
+function service(rows: ReturnType<typeof row>[], opts: { year?: boolean; runs?: unknown[] } = {}) {
+  const tx = {
+    academicYear: { findUnique: jest.fn(async () => (opts.year === false ? null : { id: YEAR })) },
+    optimizationJob: { findMany: jest.fn(async () => opts.runs ?? []) },
+    masterLesson: { findMany: jest.fn(async () => rows), updateMany: jest.fn(async () => ({ count: 0 })) },
+  };
+  const prisma = { withRls: (_user: unknown, run: (tx: unknown) => unknown) => run(tx) };
+  const masters = { handedOverIn: jest.fn(async () => undefined) };
+  const versions = { snapshotInTransaction: jest.fn(async () => ({ id: 'v-1' })) };
+  return { release: new FillReleaseService(prisma as never, masters as never, versions as never), tx, masters, versions };
+}
+const ask = (ids: number[], over: Record<string, unknown> = {}) => ({ academicYearId: YEAR, lessonIds: ids.map(id), ...over });
+
+describe('FillReleaseService: what it hands over', () => {
+  it('unlocks and hands the machine the lessons the school laid, after a version, and logs and tells the staff room once', async () => {
+    const { release, tx, masters, versions } = service([row(1), row(2), row(3, { isLocked: false, isGenerated: false })]);
+    const answer = await release.release(ask([1, 2, 3]), user);
+
+    expect(answer).toMatchObject({ academicYearId: YEAR, versionId: 'v-1', released: 3, already: 0, kept: [], after: '0123456789abcdef0123456789abcdef' });
+    expect(versions.snapshotInTransaction).toHaveBeenCalledWith(tx, YEAR, 'Före överlämning till motorn', user);
+    // Set-based, and only the two flags: nothing moves.
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [id(1), id(2), id(3)] }, academicYearId: YEAR }, data: { isLocked: false, isGenerated: true } });
+    expect(masters.handedOverIn).toHaveBeenCalledTimes(1);
+    expect((masters.handedOverIn.mock.calls[0] as unknown[])[3]).toEqual([expect.objectContaining({ id: id(1) }), expect.objectContaining({ id: id(2) }), expect.objectContaining({ id: id(3) })]);
+  });
+
+  it('names a version as the caller asks', async () => {
+    const { release, versions } = service([row(1)]);
+    await release.release(ask([1], { versionName: '  Före årskurs 7  ' }), user);
+    expect((versions.snapshotInTransaction.mock.calls[0] as unknown[])[2]).toBe('Före årskurs 7');
+  });
+
+  it('leaves what is no business of the engine, and says why: the tray, a förläggning, an exemption, other classes and named pupils', async () => {
+    const { release, tx } = service([
+      row(1),
+      row(2, { isParked: true }),
+      row(3, { fromPlacement: true }),
+      row(4, { exemptFrom: ['FRAME'] }),
+      row(5, { extraGroups: [{ studentGroupId: 'g' }] }),
+      row(6, { participants: [{ studentId: 's' }] }),
+    ]);
+    const answer = await release.release(ask([1, 2, 3, 4, 5, 6]), user);
+    expect(answer.released).toBe(1);
+    expect(answer.kept).toEqual([
+      { lessonId: id(2), reason: 'PARKED' },
+      { lessonId: id(3), reason: 'FROM_PLACEMENT' },
+      { lessonId: id(4), reason: 'EXEMPT' },
+      { lessonId: id(5), reason: 'OTHERS' },
+      { lessonId: id(6), reason: 'OTHERS' },
+    ]);
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
+  });
+
+  it('counts a lesson that is the machine’s and unlocked already, and writes nothing and makes no version when that is all there is', async () => {
+    const { release, tx, masters, versions } = service([row(1, { isLocked: false, isGenerated: true }), row(2, { isLocked: false, isGenerated: true })]);
+    const answer = await release.release(ask([1, 2]), user);
+    expect(answer).toMatchObject({ versionId: null, released: 0, already: 2, kept: [] });
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+    expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    expect(masters.handedOverIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('FillReleaseService: what it refuses', () => {
+  it('is 409 BOARD_FILL_STALE, with nothing written, when a lesson of the omgång is gone', async () => {
+    const { release, tx, versions } = service([row(1)]);
+    const error = await release.release(ask([1, 2]), user).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConflictException);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: BOARD_FILL_STALE });
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+    expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('is 409 BOARD_RELEASE_GENERATE_RUNNING while a Generera of the year goes, and not for a run whose instance has died', async () => {
+    const now = new Date();
+    const running = { status: 'RUNNING', leaseUntil: new Date(now.getTime() + 60_000), createdAt: now };
+    const { release } = service([row(1)], { runs: [running] });
+    const error = await release.release(ask([1]), user).catch((caught: unknown) => caught);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: BOARD_RELEASE_GENERATE_RUNNING });
+
+    const abandoned = { status: 'RUNNING', leaseUntil: new Date(now.getTime() - 3_600_000), createdAt: new Date(now.getTime() - 7_200_000) };
+    const free = service([row(1)], { runs: [abandoned] });
+    await expect(free.release.release(ask([1]), user)).resolves.toMatchObject({ released: 1 });
+  });
+
+  it('is 404 for a year that is not the school’s and 400 for a lesson named twice', async () => {
+    await expect(service([row(1)], { year: false }).release.release(ask([1]), user)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service([row(1)]).release.release(ask([1, 1]), user)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
