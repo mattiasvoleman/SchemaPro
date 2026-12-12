@@ -251,6 +251,8 @@ export function classifyStartError(error: unknown, t?: ProblemLookup): StartProb
     if (error.code === STAFFING_SEARCH_NOT_READY) return { kind: "NOT_READY" };
     if (error.code === STAFFING_SEARCH_NO_POSTS) return { kind: "NO_POSTS" };
     if (error.status === 429) return { kind: "THROTTLED" };
+    // A busy DATABASE is no unavailable engine: it has its own sentence in the catalogue, said as for the proposal's read (g456 L-2).
+    if (error.code === "DATABASE_BUSY") return { kind: "OTHER", message: wordsOf(error, t), code: error.code, params: error.params ?? null };
     if (error.status === 502 || error.status === 503) return { kind: "UNAVAILABLE" };
     // The gateway's own words, when a thrower wrote them for the reader; "" for a log's English ("An unexpected error occurred") and for
     // a request that got no answer, and the notice says its general sentence then (lib/api-error-text.ts ownWords).
