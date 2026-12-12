@@ -103,6 +103,7 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     const result = await run({ maxMoved: 1 });
     expect(result.placed).toEqual([]);
     expect(result.left.map((entry) => entry.brick.key)).toEqual(['k1']);
+    expect(result.stats.thrown).toEqual({ size: 1, notAlone: 0, notOrderable: 0 });
     // The brick and one lesson to move: two units.
     expect((searchMakeRoom as jest.Mock).mock.calls[0]![0]).toMatchObject({ maxUnits: 2, depth: 1 });
     await run({ maxMoved: 2 });
@@ -120,6 +121,7 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     const result = await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }));
     expect(result.placed).toEqual([]);
     expect(result.moved).toEqual([]);
+    expect(result.stats.thrown).toEqual({ size: 1, notAlone: 0, notOrderable: 0 });
     // Three are laid: the line is at three and not under it.
     searchGives(answer(four.slice(0, 3)));
     expect((await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }))).placed.map((entry) => entry.moves)).toEqual([3]);
@@ -130,6 +132,7 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     const result = await run();
     expect(result.placed).toEqual([]);
     expect(result.moved).toEqual([]);
+    expect(result.stats.thrown).toEqual({ size: 0, notAlone: 1, notOrderable: 0 });
   });
 
   it('leaves a set where a lesson lands on the place another lesson that moves leaves: no order of one-lesson writes makes it safe', async () => {
@@ -138,6 +141,7 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     const result = await run();
     expect(result.placed).toEqual([]);
     expect(result.moved).toEqual([]);
+    expect(result.stats.thrown).toEqual({ size: 0, notAlone: 0, notOrderable: 1 });
   });
 
   it('takes of the sets it is given the one that moves fewest lessons, and of those the cheapest', async () => {

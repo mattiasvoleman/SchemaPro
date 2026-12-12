@@ -85,7 +85,14 @@ export interface FillMoveResult {
   left: FillLeft[];
   /** The time ran out before every brick that could be tried was. */
   cut: boolean;
-  stats: { bricksTried: number; targetsTried: number; judged: number; elapsedMs: number };
+  stats: {
+    bricksTried: number;
+    targetsTried: number;
+    judged: number;
+    elapsedMs: number;
+    /** The sets of moves the search gave and the round threw away, by the guard that threw them (g567 L-10): nothing else says why a brick that had sets to try was left. */
+    thrown: { size: number; notAlone: number; notOrderable: number };
+  };
 }
 
 const lengthOf = (lesson: SwapLesson): number => lesson.endMinutes - lesson.startMinutes;
@@ -137,7 +144,7 @@ export async function fillByMoving(
   const placed: FillPlaced[] = [];
   const moved: FillMoved[] = [];
   const remains: FillLeft[] = [];
-  const stats = { bricksTried: 0, targetsTried: 0, judged: 0, elapsedMs: 0 };
+  const stats = { bricksTried: 0, targetsTried: 0, judged: 0, elapsedMs: 0, thrown: { size: 0, notAlone: 0, notOrderable: 0 } };
   let cut = false;
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
   const targetsMax = options.targets ?? 6;
@@ -219,9 +226,18 @@ export async function fillByMoving(
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
-        if (count === 0 || count > room || count > FILL_MAX_MOVED_PER_BRICK) continue;
-        if (!proposal.units.every((moving) => moving.members.length === 1 && moving.links.length === 0)) continue;
-        if (!orderable(proposal, lesson.id, roomWorld.landingsClash)) continue;
+        if (count === 0 || count > room || count > FILL_MAX_MOVED_PER_BRICK) {
+          stats.thrown.size += 1;
+          continue;
+        }
+        if (!proposal.units.every((moving) => moving.members.length === 1 && moving.links.length === 0)) {
+          stats.thrown.notAlone += 1;
+          continue;
+        }
+        if (!orderable(proposal, lesson.id, roomWorld.landingsClash)) {
+          stats.thrown.notOrderable += 1;
+          continue;
+        }
         if (best === null || count < best.count || (count === best.count && proposal.score < best.proposal.score)) best = { proposal, count };
       }
     }
