@@ -16,9 +16,9 @@
  * vad domaren släpper igenom, och tiden är planerarens och inte domarens frågor till databasen eller Ta ins skrivningar.
  *
  * OMGÅNGARNA (`--rounds`):
- *   grade   en årskurs i taget, den lägsta först (`grade-desc`: den högsta först), som E7c ska göra det: årskursens brickor, högst `--cap` åt gången i grupp-ordning (taket 80 är `FILL_MAX_BRICKS`).
+ *   grade   en årskurs i taget, den lägsta först (`grade-desc`: den högsta först), som E7c ska göra det: årskursens brickor, högst `--cap` åt gången i grupp-ordning (`--cap` är 80, som mätningen kördes; `FILL_MAX_BRICKS` är 160 sedan E7c).
  *   group   en grupp eller klass i taget, som sidan gör det i dag: *En klass* tar en grupp eller klass med brickor (webben har inget sätt att välja 80 brickor fritt).
- *   school  allt i en enda omgång utan tak: tjänsten svarar 400 BOARD_FILL_TOO_MANY över 80, så det här är vad planeraren skulle ha gjort utan taket.
+ *   school  allt i en enda omgång utan tak: tjänsten svarar 400 BOARD_FILL_TOO_MANY över `FILL_MAX_BRICKS` (80 när mätningen gjordes, 160 sedan E7c), så det här är vad planeraren skulle ha gjort utan taket.
  * Efter de planerade omgångarna kommer ÖVERSKOTTET: det som blev över läggs en omgång till med samma tak (som *Lägg det som går* en gång till, nu med lektionerna lagda),
  * så länge någon bricka läggs.
  *
