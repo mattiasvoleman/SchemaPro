@@ -21,7 +21,7 @@ const say = (messages: unknown, locale: string, path: string[], values: Record<s
 describe("the card's words", () => {
   it("calls the total the solver's work and not the whole run", () => {
     expect(say(sv, "sv", ["total"], { seconds: 212 })).toBe("Lösarens arbete tog 212 s.");
-    expect(say(en, "en", ["total"], { seconds: 212 })).toBe("The solver's work took 212 s.");
+    expect(say(en, "en", ["total"], { seconds: 212 })).toBe("The engine's work took 212 s.");
     expect(say(sv, "sv", ["total"], { seconds: 212 })).not.toMatch(/hela körningen/i);
     expect(say(en, "en", ["total"], { seconds: 212 })).not.toMatch(/whole run/i);
   });
