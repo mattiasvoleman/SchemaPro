@@ -8,7 +8,7 @@ paths and storage keys keep the old name; see PRODUCT.md.
 
 AI-driven school scheduling & attendance platform. A school admin sets up the
 catalog (subjects, rooms, groups, teachers), defines the curriculum demand and
-availability constraints, and lets a CP-SAT solver generate a conflict-free
+availability constraints, and lets the engine (CP-SAT) generate a conflict-free
 master timetable — which is then published into a dated calendar that powers
 teacher/student schedule views and offline-first attendance tracking.
 
@@ -34,23 +34,29 @@ teacher/student schedule views and offline-first attendance tracking.
 
 - **Web** (`web/`): Next.js 16 App Router, TypeScript, Tailwind, Radix/CVA
   design system, next-intl (Swedish + English), TanStack Query, dark mode.
-  Role-based areas for admins, teachers and students.
+  Role-based areas for admins, teachers, students and guardians, and the login-free Schemavisaren.
 - **API** (`src/`): NestJS gateway. Verifies Supabase JWTs, resolves the app
   role from the `Users` table, and runs every query inside
   `PrismaService.withRls()` so PostgreSQL RLS is enforced end-to-end. Also the
-  PII-masking proxy in front of the AI engine.
-- **AI engine** (`optimization-engine/`): Python FastAPI + Google OR-Tools
-  CP-SAT solver. Receives **only anonymized UUIDs and numbers** — never names,
+  PII-masking proxy in front of the engine.
+- **Engine** (`optimization-engine/`): Python FastAPI + Google OR-Tools
+  CP-SAT. Receives **only anonymized UUIDs and numbers** — never names,
   emails or free text. Returns a weekly plan plus a conflict analysis.
 - **Mobile** (`mobile/`): Expo/React Native app for teachers, pupils and
   guardians. Supabase sign-in, tokens in `expo-secure-store`, offline
   attendance queue in local SQLite with exponential-backoff sync, read-only
-  schedule tab.
-- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 184
-  models on 2026-11-25); RLS enabled on every table (see “Security model”
+  schedule tab, notices, Krisläge (an alarm, and the roll call for a teacher),
+  cover requests, and for guardians absence, leave and Kvittens.
+- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 189
+  models on 2026-12-12); RLS enabled on every table (see “Security model”
   below).
 
 ## The core workflow
+
+This is the short path to a first published schedule. A school's year has four
+phases (Kom igång, Planering, Schemaläggning, Daglig drift), and Planering also
+holds the lokal timplan and the tjänstefördelning: see PRODUCT.md and the user
+manual (`docs/manual/anvandarmanual.html`, 2.1).
 
 1. **Setup** — admin walks through the setup wizard: academic year → subjects
    → rooms → groups → people (`/admin/setup`). Users are invited via the
@@ -60,15 +66,19 @@ teacher/student schedule views and offline-first attendance tracking.
    hard or soft) (`/admin/requirements`, `/admin/constraints`).
 3. **Generate** — `/admin/generate` starts an optimization job
    (`POST /api/v1/optimization/jobs`). The gateway anonymizes the data, calls
-   the solver, writes `MasterLessons` back, and the UI polls job status. If the
-   model is infeasible, the solver's conflict report explains why.
+   the engine, writes `MasterLessons` back, and the UI polls job status. If the
+   model is infeasible, the engine's conflict report explains why.
 4. **Review & publish** — `/admin/timetable` shows the master timetable per
    group/teacher. Clicking a lesson opens an adjust dialog (day, time, room,
    teacher) validated against the rest of the timetable
    (`PATCH /api/v1/master-lessons/:id`); future published lessons move along.
-   Publishing (`POST /api/v1/calendar/publish`) materializes dated
-   `CalendarLessons` for the term — idempotently, skipping full-day group
-   closures.
+   The timetable is also a board (arrow keys and drag, a judge that names the
+   rule a move breaks; user manual 5.3). Publishing (the *Publicera* dialog: a
+   dry run at `POST /api/v1/publications/preview`, then
+   `POST /api/v1/publications`) checks the school's gates and materializes dated
+   `CalendarLessons` for the validity range, in direct or draft mode —
+   idempotently, skipping full-day group closures. `POST /api/v1/calendar/publish`
+   is the older route, kept for other callers.
 5. **Daily use** — teachers and students see their week (`/teacher`,
    `/student`); teachers record attendance on web or mobile (offline-safe,
    idempotent `POST /api/v1/attendance/report`); students see their own
@@ -94,15 +104,15 @@ the demo school ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §37).
 
 ### Prerequisites
 
-- Node.js 22.12+, npm
+- Node.js 22.12+ and npm 11 (`engines` in `package.json`)
 - A [Supabase](https://supabase.com) project (Auth + Postgres)
-- Python 3.11+ (for the AI engine)
+- Python 3.11+ (for the engine)
 
 ### 1. Database + API
 
 ```bash
 npm install
-cp .env.example .env       # fill in Supabase connection strings + JWT secret
+cp .env.example .env       # fill in the Supabase connection strings, JWT_ISSUER and JWT_SECRET
 # Migrations read the owner connection from DIRECT_URL on the command itself:
 # the Prisma CLI does not load .env (docs/DEPLOYMENT.md §2).
 DIRECT_URL="postgresql://postgres:<DB_PASSWORD>@db.<ref>.supabase.co:5432/postgres?sslmode=require&uselibpqcompat=true" npm run migrate:deploy
@@ -113,15 +123,15 @@ npm run dev:api            # http://localhost:4000
 The API must connect as the least-privilege `app_authenticated` role (a member
 of `authenticated`, not the table owner) so RLS applies to every query.
 
-### 2. AI engine
+### 2. Engine
 
 ```bash
 cd optimization-engine
 pip install -r requirements.txt
-API_KEY=local-dev-shared-key uvicorn app.main:app --port 8000
+API_KEY=local-dev-shared-key-not-a-secret-0000 uvicorn app.main:app --port 8000
 ```
 
-Set the same key as `AI_ENGINE_API_KEY` in the root `.env`.
+Set the same key as `AI_ENGINE_API_KEY` in the root `.env`. It must be at least 32 characters: with a shorter `API_KEY` the engine starts on a placeholder key and the gateway's calls are answered 401. The key above is docker-compose.yml's default.
 
 ### 3. Web
 
@@ -153,7 +163,7 @@ lockfile is written by npm 11, which CI pins. Internal and store builds,
 credentials and push on a device: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 §15.
 
-### Docker (Postgres + API + solver)
+### Docker (Postgres + API + engine)
 
 ```bash
 JWT_SECRET=<your-supabase-jwt-secret> \
@@ -162,7 +172,7 @@ docker compose up --build
 ```
 
 Boots Postgres (with RLS roles bootstrapped), applies migrations, and starts
-the API on `:4000` and the solver on `:8000`.
+the API on `:4000` and the engine on `:8000`.
 
 ## Bootstrapping the first admin
 
@@ -177,7 +187,7 @@ mail), against the database the operator names and reading no `.env` file; see
 Follows the non-negotiable constraints in `.cursorrules`:
 
 - **Privacy by design.** All keys are anonymized UUIDv4. PII lives exclusively
-  on `Users` and is stripped at the gateway — the AI engine and any external
+  on `Users` and is stripped at the gateway — the engine and any external
   service only ever see fresh, per-request anonymous ids.
 - **RLS everywhere.** Every table in the schema has row-level security (section
   12 of the RLS suite, `scripts/test/rls-policies.sql`, fails the build for a
@@ -200,8 +210,12 @@ Follows the non-negotiable constraints in `.cursorrules`:
 | Suite | Command | Notes |
 | --- | --- | --- |
 | API e2e (Jest + supertest) | `npm run test:e2e` | Boots the real Nest app with a mocked database — no Postgres needed. Covers attendance ingestion, CRUD, RBAC and validation. |
-| Web smoke (Playwright) | `cd web && npx playwright test` | Starts the dev server; exercises locale routing, auth gating and the login form. Run `npx playwright install chromium` once first. |
-| Solver (pytest) | `npm run test:engine` | The full CP-SAT suite. |
+| Web (Playwright) | `cd web && npx playwright test` (one suite: `--project=smoke`, `a11y`, `visual`, `document-size`) | Runs against a stub of Supabase and the gateway that the run starts itself (`web/e2e/stub/`), so it needs no backend. smoke: locale routing, auth gating, the login form and the board's flows; a11y: axe on every signed-in page and the accessibility trees; visual: pixel baselines made on CI's runner. Run `npx playwright install chromium` once first. |
+| Engine (pytest) | `npm run test:engine` | The full CP-SAT suite. |
+| API unit (Jest) | `npm run test:unit` | The gateway's services against a Prisma mock; `npm run test:cov` runs it with the e2e project for the combined coverage. |
+| Web unit (Vitest) | `cd web && npm run test:unit` | Components, pages and libraries; `test:unit:cov` for coverage. |
+| Mobile (Jest) | `npm run test:mobile` | The app's unit suite; `test:mobile:cov` for coverage. |
+| RLS policies | `scripts/test/run-rls-tests.sh` | The policy suite `scripts/test/rls-policies.sql`, against the docker-compose database (`docker compose up -d --wait`, then `npm run db:seed`); the e2e suite mocks the database and cannot see it. |
 
 ## Repository layout
 
@@ -210,8 +224,10 @@ Follows the non-negotiable constraints in `.cursorrules`:
 ├── prisma/               # Schema + migrations (RLS policies live here)
 ├── web/                  # Next.js app (admin/teacher/student UIs, sv+en)
 ├── mobile/               # Expo app (offline attendance, schedule, notices)
-├── optimization-engine/  # FastAPI + OR-Tools CP-SAT solver
+├── optimization-engine/  # FastAPI + OR-Tools CP-SAT
 ├── test/                 # API e2e tests
-├── docker-compose.yml    # Postgres + API + solver
-└── scripts/db-init/      # Local-dev role bootstrap (app_authenticated)
+├── docker-compose.yml    # Postgres + API + engine
+├── deploy/               # docker-compose.prod.yml
+├── docs/                 # runbook, manuals, verification baseline
+└── scripts/              # db-init (local roles), test (RLS suite), bench, operator
 ```

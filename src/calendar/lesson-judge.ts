@@ -382,7 +382,7 @@ export function clashRefusalOf(
               ...(hit.corridorMinutes
                 ? { resource: hit.kind, minutes: hit.corridorMinutes }
                 : !overlaps(slot.startMinutes, slot.endMinutes, other.start, other.end)
-                  ? { pupilTime: 1, note: shortened(hit.message, 200) }
+                  ? { pupilTime: 1, note: shortened(hit.message, 200), ...(hit.pupilMinutes ? { minutes: hit.pupilMinutes, withMinutes: 1 } : {}) }
                   : {}),
             }
           : {};

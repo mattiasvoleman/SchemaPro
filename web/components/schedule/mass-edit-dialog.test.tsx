@@ -235,6 +235,16 @@ describe("Flytta: asking before writing", () => {
     expect(await screen.findByText(/Grundschemat skrivs om just nu/)).toBeTruthy();
     expect(bodies().every((body) => body.dryRun === true)).toBe(true);
   });
+
+  it("says what holds the year in the web's sentence when the gateway sends it (`by`), and nothing was written (g568b L-6)", async () => {
+    const user = userEvent.setup();
+    post.mockRejectedValue(new ApiError(409, "Grundschemat skrivs om just nu. Försök igen om en stund.", "SCHEDULE_BUSY", { by: "LESSON" }));
+    draw();
+    await shiftBy(user, "1");
+    await user.click(screen.getByRole("button", { name: "Pröva" }));
+    expect(await screen.findByText(/En annan ändring håller just den här lektionen eller lunchfönstret samma dag och måste bli klar först/)).toBeTruthy();
+    expect(bodies().every((body) => body.dryRun === true)).toBe(true);
+  });
 });
 
 describe("Flytta: writing, and Ångra", () => {

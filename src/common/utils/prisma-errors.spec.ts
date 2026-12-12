@@ -19,6 +19,7 @@ import {
   areaRefusal,
   blockPlacementsConflict,
   blockPlacementsRefusal,
+  classHalfConflict,
   driverAdapterCode,
   decidedTimplanConflict,
   decidedTimplanRefusal,
@@ -1257,5 +1258,12 @@ describe('blockPlacementsConflict', () => {
     } catch (error) {
       expect((error as ConflictException).getResponse()).toMatchObject({ code: 'REQUIREMENT_PLACEMENTS_DO_NOT_FIT' });
     }
+  });
+});
+
+describe('classHalfConflict', () => {
+  it('says that a half class must be in the same school year as its class, as the web says it (g452 L-6)', () => {
+    const conflict = classHalfConflict('HALF_IN_OTHER_YEAR');
+    expect(conflict.getResponse()).toMatchObject({ code: 'HALF_IN_OTHER_YEAR', message: 'En halvklass måste ligga i samma läsår som sin klass.' });
   });
 });

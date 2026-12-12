@@ -98,6 +98,11 @@ export interface MasterLessonConflict {
    * than the ramtid's `changeoverMinutes`. `kind` is then whose minutes it is: the teacher's, the room's or the class's (and its pupils'). The judge says it as a reason of its own (CHANGEOVER).
    */
   corridorMinutes?: number;
+  /**
+   * Set (to the minutes) when the pupils' ombyte and dusch alone made a GROUP hit: the two lessons share no minute, and the pupils need this many between them (what the earlier one's
+   * pupils need after it and the later one's before it, the sum the test widens each side by). The judge sends it flat as `minutes` (g462 L-7), so that the sentence can say it.
+   */
+  pupilMinutes?: number;
 }
 
 /**
@@ -3411,6 +3416,13 @@ export class MasterLessonsService {
           .join(', och ') +
         '.';
 
+      // What the pupils need between the two lessons, when their ombyte and dusch made the hit and no clock did: the earlier lesson's minutes after it and the later one's before it.
+      const pupilGap =
+        toMinutes(other.startTime) >= candidate.endMinutes
+          ? candidateBuffer.minutesAfter + otherBuffer.minutesBefore
+          : otherBuffer.minutesAfter + candidateBuffer.minutesBefore;
+      const pupilMinutes = shareTheClock || pupilGap <= 0 ? {} : { pupilMinutes: pupilGap };
+
       const otherTeachers = [other.teacherId, other.coTeacherId].filter(Boolean);
       if (shareTheClock && candidateTeachers.some((id) => otherTeachers.includes(id))) {
         conflicts.push({
@@ -3444,6 +3456,7 @@ export class MasterLessonsService {
                   ? `The group already has ${other.subject.name} in this slot.`
                   : changing('Klassen är upptagen med ombyte eller dusch i den här tiden'),
                 masterLessonId: other.id,
+                ...pupilMinutes,
               },
         );
       } else {
@@ -3470,6 +3483,7 @@ export class MasterLessonsService {
                         'Elever i gruppen är upptagna med ombyte eller dusch i den här tiden',
                       ),
                   masterLessonId: other.id,
+                  ...pupilMinutes,
                 },
           );
         }
@@ -3509,6 +3523,7 @@ export class MasterLessonsService {
                       'En deltagande elev är upptagen med ombyte eller dusch i den här tiden',
                     ),
                 masterLessonId: other.id,
+                ...pupilMinutes,
               },
         );
       }
@@ -3548,6 +3563,7 @@ export class MasterLessonsService {
                         'En elev i klassen är upptagen med ombyte eller dusch i den här tiden',
                       ),
                   masterLessonId: other.id,
+                  ...pupilMinutes,
                 },
           );
         }

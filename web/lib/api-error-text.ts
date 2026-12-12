@@ -168,6 +168,9 @@ export function generalKey(error: unknown): ProblemKey | null {
   if (typeof status !== "number") return null;
   if (code === NETWORK_FAILURE) return "problemNetwork";
   if (validationOf(error).length > 0) return null;
+  // The 401 that is not "sign in again" has a code of its own (g415 L-7 b), read before any English. The sentence below stays in GATEWAY_LOG for a gateway
+  // that has not been deployed with the code yet (the web and the API are deployed separately), and goes the release after.
+  if (code === "NO_ACTIVE_PROFILE") return "problemNoProfile";
   const sentence = error.message.trim();
   // The filter's own sentences are a log's whatever code they carry: the body parser's 413, 415 and unreadable JSON are given codes
   // (REQUEST_BODY_TOO_LARGE and the others) and keep their English `detail`, which a code-first rule would show to the reader as it is.

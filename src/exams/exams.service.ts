@@ -6,7 +6,7 @@ import { PrismaService } from '../database/prisma.service';
 import { markedIds } from '../users/person-protections';
 import { loadGroupFacts } from '../publication/activity-replacements';
 import { asDay, clock, day } from '../publication/cancellation-core';
-import { badExam, conflictingExam, EXAM_GROUPS, EXAM_IS_PLANNED, EXAM_REPLACEMENT_SUBJECT_COUNTS, EXAM_ROOM, EXAM_SUBJECT, EXAM_WINDOW, missingExam } from './exam-errors';
+import { badExam, badExamWindow, conflictingExam, EXAM_GROUPS, EXAM_IS_PLANNED, EXAM_REPLACEMENT_SUBJECT_COUNTS, EXAM_ROOM, EXAM_SUBJECT, missingExam } from './exam-errors';
 import { datesBetween, isCalendarDate } from './exam-plan';
 import type { CreateExamDto, ExamDescriptionDto, ExamSettingsDto } from './dto/exam.dto';
 import { teacherWhere } from '../staffing/teaching-staff';
@@ -381,10 +381,10 @@ const wall = (value: Date | null): string | null => clock(value);
 /** The checks a description needs before it is written, and the columns it becomes. */
 async function checkedExam(tx: PrismaClient, academicYearId: string, dto: ExamDescriptionDto) {
   for (const [field, value] of [['windowFrom', dto.windowFrom], ['windowTo', dto.windowTo]] as const) {
-    if (!isCalendarDate(value)) throw badExam(EXAM_WINDOW, `${field}: en dag som finns i kalendern, YYYY-MM-DD.`);
+    if (!isCalendarDate(value)) throw badExamWindow('DATE', `${field}: en dag som finns i kalendern, YYYY-MM-DD.`);
   }
   const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true, startDate: true, endDate: true } });
-  if (!year) throw badExam(EXAM_WINDOW, 'academicYearId: läsåret finns inte.');
+  if (!year) throw badExamWindow('YEAR', 'academicYearId: läsåret finns inte.');
   const subject = await tx.subject.findUnique({ where: { id: dto.subjectId }, select: { name: true, countsTowardTimplan: true } });
   if (!subject) throw badExam(EXAM_SUBJECT, 'subjectId: ämnet finns inte.');
   if (!subject.countsTowardTimplan) {
@@ -401,20 +401,20 @@ async function checkedExam(tx: PrismaClient, academicYearId: string, dto: ExamDe
     throw badExam(EXAM_GROUPS, 'groupIds: en klass eller grupp finns inte i läsåret.');
   }
   if (dto.windowTo < dto.windowFrom || datesBetween(dto.windowFrom, dto.windowTo).length > 31) {
-    throw badExam(EXAM_WINDOW, 'windowTo: fönstret börjar före sitt slut och rymmer högst 31 dagar.');
+    throw badExamWindow('LENGTH', 'windowTo: fönstret börjar före sitt slut och rymmer högst 31 dagar.');
   }
   if (dto.windowFrom < asDay(year.startDate) || dto.windowTo > asDay(year.endDate)) {
-    throw badExam(EXAM_WINDOW, 'windowFrom: fönstret ligger inom läsåret.');
+    throw badExamWindow('INSIDE_YEAR', 'windowFrom: fönstret ligger inom läsåret.');
   }
   if (dto.windowKind === 'FIXED') {
     if (dto.windowFrom !== dto.windowTo || !dto.fixedStart || dto.earliestStart || dto.latestEnd) {
-      throw badExam(EXAM_WINDOW, 'windowKind: ett fast prov har ett datum och en starttid, och inga dagliga gränser.');
+      throw badExamWindow('FIXED', 'windowKind: ett fast prov har ett datum och en starttid, och inga dagliga gränser.');
     }
   } else if (dto.fixedStart) {
-    throw badExam(EXAM_WINDOW, 'fixedStart: bara ett fast prov har en starttid.');
+    throw badExamWindow('START', 'fixedStart: bara ett fast prov har en starttid.');
   }
   if (dto.earliestStart && dto.latestEnd && dto.earliestStart >= dto.latestEnd) {
-    throw badExam(EXAM_WINDOW, 'latestEnd: de dagliga gränserna ligger i ordning.');
+    throw badExamWindow('LIMITS', 'latestEnd: de dagliga gränserna ligger i ordning.');
   }
   const time = (value: string | undefined) => (value ? new Date(`1970-01-01T${value}:00.000Z`) : null);
   return {

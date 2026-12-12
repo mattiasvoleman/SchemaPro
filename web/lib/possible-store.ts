@@ -67,6 +67,11 @@ export function possibleOf(lessonId: string): PossibleTimes | null {
   return state?.lessonId === lessonId && state.status === "done" ? state.times : null;
 }
 
+/** Whether the gateway has been asked for this lesson's possible times and has not answered yet: a digit pressed now is early, which is not the same as there being no such time (g489 L-1). */
+export function possibleLoading(lessonId: string): boolean {
+  return state?.lessonId === lessonId && state.status === "loading";
+}
+
 /** The answer of the lesson that was let go a moment ago (RELEASED_FOR_MS), for the dialog a refused drop opens; null for any other lesson, and later. */
 export function releasedOf(lessonId: string): PossibleTimes | null {
   return released !== null && released.lessonId === lessonId && Date.now() - released.at <= RELEASED_FOR_MS ? released.times : null;
