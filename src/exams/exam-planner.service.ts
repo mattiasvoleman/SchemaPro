@@ -350,7 +350,8 @@ export class ExamPlannerService {
    * The proposal in names, with the counter before and after; the reasons written on the exams. A fixed number of statements
    * however many exams the engine laid, since the transaction has 15 s and the engine's minute and a half is behind it. Run
    * once more if the connection is lost under it: it creates nothing, and what it writes it writes the same again (only on
-   * exams at the version read, which it does not move), whether the first try committed or not. And once more if the database
+   * exams at the version read, to the millisecond, and written back as that millisecond: what the database held below it is
+   * dropped, as `writeReasons` says), whether the first try committed or not. And once more if the database
    * aborts it for another writer (40P01, 40001), which wrote nothing: a delete of the person who made the exams (SET NULL) can
    * deadlock with it when the rows have been saved again, and was the victim nearly always but not always (g612 L-4).
    */
@@ -730,8 +731,9 @@ interface RunSays {
  * one that was saved while the engine worked keeps its new version and says nothing of this run (the reason was about the
  * exam as it was), so the proposal for it is refused as stale. The version is written back as the millisecond it was read as
  * (`versionIs`'s): what is below a millisecond is dropped, as before, and nothing reads it finer than that. The versions are
- * sent as instants (`toISOString()`), so this assumes a session in UTC, like the app's other `unnest` writes: in a session
- * of another time zone no row would match, and nothing would be written. The rows are locked first, with the lock
+ * sent as instants (`toISOString()`) and compared as `timestamptz` with `timestamptz` columns, which does not read the session's time zone: a session in
+ * another zone matches the same rows and writes the same values (g612 L-1; read in a session at +09 and in UTC). What would break is a column WITHOUT time zone
+ * compared with these. The rows are locked first, with the lock
  * an UPDATE of these columns takes anyway, in the order they were read: the order one write an exam took them in. Not in id
  * order: against the removal of a läsår, which holds every exam of it, that was a deadlock (probe-prov-svaret (pr-d)).
  */

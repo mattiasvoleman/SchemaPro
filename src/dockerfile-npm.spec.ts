@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -78,5 +78,12 @@ describe('the npm the API image installs with', () => {
     expect(job).toContain(`docker run --rm --entrypoint node ${build![1]} -e '`);
     // Under `on: pull_request` with nothing under it (no paths, branches or types), so that every pull request builds it.
     expect(ci).toMatch(/^on:\n  push:\n    branches: \[main\]\n  pull_request:\n(?! )/m);
+  });
+
+  it('is what Railway builds: no file at the root that configures the build of the service in another way (g654 L-7)', () => {
+    // A railway.json or railway.toml (config as code) can name another builder or its own commands for the service, a nixpacks.toml or railpack.json changes what those
+    // builders do: any of them would make the image Railway deploys another than the one `api-image` builds from the Dockerfile, and nothing in a pull request would see it.
+    const present = ['railway.json', 'railway.toml', 'nixpacks.toml', 'railpack.json'].filter((name) => existsSync(join(ROOT, name)));
+    expect(present).toEqual([]);
   });
 });

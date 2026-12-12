@@ -154,6 +154,9 @@ describe('PlacementWriteInService', () => {
     expect(tx['masterLesson']!['createManyAndReturn']).toHaveBeenCalledWith(
       expect.objectContaining({ data: [expect.objectContaining({ roomId: ROOM, isLocked: true, isGenerated: true, fromPlacement: true, dayOfWeek: 1 })] }),
     );
+    // What it replaces is read from the lessons a förläggning wrote (fromPlacement), never from every lesson of the year: a hand-made lesson is not its to read, and the
+    // delete's own guard would turn a read of all of them into a 409 for a school that has any, and not into a wrong delete (g508 L-4).
+    expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, fromPlacement: true } }));
     // The dated lessons swept are those of the replaced masters, and only theirs.
     expect(tx['calendarLesson']!['deleteMany']).toHaveBeenCalledWith({
       where: expect.objectContaining({ masterLessonId: { in: ['old-1'] }, status: 'SCHEDULED' }),
@@ -280,6 +283,8 @@ describe('PlacementWriteInService', () => {
     const result = await service.preview(YEAR, user);
     expect(result).toMatchObject({ preview: true, lessonsWritten: 1, lessonsReplaced: 1, calendarLessonsRemoved: 14, safetyVersionId: null });
     expect(order).toEqual(['judge', 'count']);
+    // The preview reads the same lessons the write replaces (g508 L-4).
+    expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, fromPlacement: true } }));
     expect(enterGrundschemaWrite).not.toHaveBeenCalled();
     expect(lockYearForRegeneration).not.toHaveBeenCalled();
     expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
