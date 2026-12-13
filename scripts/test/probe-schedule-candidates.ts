@@ -2297,7 +2297,9 @@ export async function scheduleCandidateChecks(
       // Two starts at once, and the run that goes through reads the school on connections of its own: a pool wider than the API's two in CI.
       const wide = open(wider(appUrl, 8));
       const wideJobs = new OptimizationJobsService(proxy, wide);
-      const wideCandidates = new ScheduleCandidatesService(wide, proxy, versions, realtime, configOf(2));
+      // The cap across schools (CANDIDATE_RUNS_MAX) is not what this check is about, and the places the earlier checks leave (a run that failed keeps its place until its engine call could have ended) are still taken here: when the schemaförslag
+      // start wins the race for the locks, it would be answered CANDIDATES_BUSY by the cap instead of GENERATE_RUNNING by the other start, and the check would fail for a reason that is not the order of the locks.
+      const wideCandidates = new ScheduleCandidatesService(wide, proxy, versions, realtime, configOf(50));
       for (let round = 0; round < 8; round++) {
         // The run that starts holds the year at its engine call, so that the other meets it and is refused, whichever of the two it is.
         const solvingGenerate = engine.park(isGenerateCall);
@@ -2334,6 +2336,85 @@ export async function scheduleCandidateChecks(
         solvingCandidates.forget();
       }
       console.log(`     sc-y: eight pairs of starts at once, each one run and one 409: ${[...new Set(outcomes)].join('; ')}`);
+    });
+
+    await check('(sc-z) a Generera start and a schemaförslag start queued behind a rewrite of the year and let go together, in both queue orders, are one run and one 409, never a deadlock: whichever of them gets the year first is not waiting for the start lock of the other (g699 L-6)', async () => {
+      // sc-y lets the two starts race, and the one that does the least before its locks (Generera's) nearly always wins, so the two never hold one lock each. Here the two are made to wait for the year
+      // behind a rewrite, in the order the check names, and are let go at once: the first in the queue holds the year when the second asks for it. Taken in different orders the pair deadlock (40P01) in one of the two orders.
+      const refusals = new Set(['GENERATE_RUNNING', 'CANDIDATES_RUNNING', 'GENERATE_ALREADY_RUNNING']);
+      const wide = open(wider(appUrl, 8));
+      const wideJobs = new OptimizationJobsService(proxy, wide);
+      const wideCandidates = new ScheduleCandidatesService(wide, proxy, versions, realtime, configOf(50));
+      const waiters = async () =>
+        (await one<{ n: number }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`)).n;
+      const seen = async (n: number, what: string) => {
+        for (let tries = 0; (await waiters()) < n; tries++) {
+          if (tries > 1500) throw new Error(`${what} never waited (${await waiters()} waiting, wanted ${n})`);
+          await sleep(10);
+        }
+      };
+      for (const order of ['generate first', 'candidates first'] as const) {
+        for (let round = 0; round < 3; round++) {
+          const solvingGenerate = engine.park(isGenerateCall);
+          const solvingCandidates = engine.park(isCandidateCall);
+          pendingReleases.push(solvingGenerate.release, solvingCandidates.release);
+          const reached = deferred<number>();
+          const gate = deferred<void>();
+          pendingReleases.push(() => gate.resolve());
+          const rewriting = settled(
+            second.withRls(
+              admin,
+              async (tx) => {
+                await lockYearForRegeneration(tx, year);
+                const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+                reached.resolve(pid);
+                await gate.promise;
+              },
+              { timeoutMs: 60_000 },
+            ),
+          );
+          await parked(reached.promise, rewriting, 'the rewrite');
+          const startGenerate = () => settled(wideJobs.start(year, admin));
+          const startCandidates = () => settled(wideCandidates.start({ academicYearId: year, count: 2 }, admin));
+          let generate: Awaited<ReturnType<typeof startGenerate>>;
+          let candidate: Awaited<ReturnType<typeof startCandidates>>;
+          if (order === 'generate first') {
+            const g = startGenerate();
+            await seen(1, 'the Generera start');
+            const c = startCandidates();
+            await seen(2, 'the schemaförslag start');
+            gate.resolve();
+            [generate, candidate] = await Promise.all([g, c]);
+          } else {
+            const c = startCandidates();
+            await seen(1, 'the schemaförslag start');
+            const g = startGenerate();
+            await seen(2, 'the Generera start');
+            gate.resolve();
+            [generate, candidate] = await Promise.all([g, c]);
+          }
+          assert.ok((await rewriting).ok, 'the rewrite failed');
+          const started = [generate, candidate].filter((outcome) => outcome.ok);
+          const refused = [generate, candidate].filter((outcome) => !outcome.ok).map((outcome) => bodyOf((outcome as { ok: false; error: unknown }).error));
+          assert.equal(started.length, 1, `${order}, round ${round}: ${started.length} starts went through: ${JSON.stringify([generate, candidate].map((outcome) => (outcome.ok ? 'started' : describe(outcome.error))))}`);
+          assert.ok(refused[0]!.status === 409 && refusals.has(refused[0]!.code ?? ''), `${order}, round ${round}: the other start was answered ${JSON.stringify(refused[0])}`);
+          solvingGenerate.release();
+          solvingCandidates.release();
+          if (generate.ok) {
+            let job = await wideJobs.get(generate.value.jobId, admin);
+            for (let tries = 0; job.status === 'PENDING' || job.status === 'RUNNING'; tries++) {
+              if (tries > 3000) throw new Error('the job never finished');
+              await sleep(20);
+              job = await wideJobs.get(generate.value.jobId, admin);
+            }
+          } else if (candidate.ok) {
+            await settle(candidate.value.runId, wideCandidates);
+          }
+          solvingGenerate.forget();
+          solvingCandidates.forget();
+        }
+      }
+      console.log('     sc-z: a Generera start and a schemaförslag start let go together from behind a rewrite, in both orders of the queue: one run and one 409 each time');
     });
   } finally {
     for (const release of pendingReleases) release();
