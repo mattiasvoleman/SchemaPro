@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { LoadBar } from "./load-bar";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

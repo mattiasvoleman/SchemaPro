@@ -15,7 +15,7 @@ import {
 } from "@/lib/employment-period-forms";
 import { postStretches } from "@/lib/employment-periods";
 import { PERCENT_DECIMALS, TARGET_MINUTES_MAX, parseDecimal } from "@/lib/staffing-forms";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { targetMinutesPerWeek, type LoadPolicy } from "@/lib/teacher-load";
 import type { TeacherEmployment, TeacherEmploymentPeriod } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -63,6 +63,7 @@ const later = (a: string, b: string): string => (a > b ? a : b);
 export function EmploymentPeriods({ teacher, academicYearId, year, employment, policy, decides }: EmploymentPeriodsProps) {
   const t = useTranslations("staffing");
   const tCommon = useTranslations("common");
+  const formatPercent = useFormatPercent();
   const actions = useTeacherEmploymentActions();
   const periods = [...(employment.periods ?? [])].sort((a, b) => a.validFrom.localeCompare(b.validFrom));
   /** null: reading; "new": the add form; an id: that period's form. */

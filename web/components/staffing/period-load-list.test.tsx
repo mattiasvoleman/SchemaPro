@@ -4,6 +4,7 @@ import type { PeriodLoad } from "@/lib/teacher-load";
 import { PeriodLoadList } from "./period-load-list";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

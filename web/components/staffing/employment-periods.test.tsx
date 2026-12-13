@@ -18,6 +18,7 @@ vi.mock("@/lib/staffing-queries", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     `${key}${values ? `(${Object.values(values).join("|")})` : ""}`,
 }));

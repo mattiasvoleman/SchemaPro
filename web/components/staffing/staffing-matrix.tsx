@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import {
   cellValue,
   dutyMinutesOf,
-  formatPercent,
+  useFormatPercent,
   groupsInSubject,
   matrixColumns,
   type UnitView,
@@ -90,6 +90,7 @@ export function StaffingMatrix({
 }: StaffingMatrixProps) {
   const t = useTranslations("staffing");
   const tAreas = useTranslations("adminAreas");
+  const formatPercent = useFormatPercent();
   const columns = useMemo(() => matrixColumns(report, subjects), [report, subjects]);
   const colorOf = (id: string) =>
     subjectColor(id, subjects.find((subject) => subject.id === id)?.color ?? null);

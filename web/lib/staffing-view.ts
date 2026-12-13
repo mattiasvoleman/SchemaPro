@@ -1,3 +1,4 @@
+import { useLocale } from "next-intl";
 import { sortByName } from "@/lib/sorting";
 import type { SubjectLoad, TeacherLoad, TeacherLoadReport } from "@/lib/teacher-load";
 
@@ -63,6 +64,12 @@ export function formatFigure(value: number, locale: string): string {
  */
 export function formatPercent(value: number): string {
   return formatFigure(value, "sv");
+}
+
+/** `formatPercent` in the reader's language (the decimal comma is Swedish's: a page in English writes "53.3"). One argument, as `formatPercent` takes it: callers pass it to `map` (g451 L-2). */
+export function useFormatPercent(): (value: number) => string {
+  const locale = useLocale();
+  return (value) => formatFigure(value, locale);
 }
 
 /**
