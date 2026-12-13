@@ -4,7 +4,7 @@ import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock 
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL } from '../database/pool-wait';
 import type { PrismaService } from '../database/prisma.service';
 import type { JobRunner } from '../jobs/job-runner';
 import type { RealtimeService } from '../realtime/realtime.service';
@@ -880,7 +880,7 @@ describe('ScheduleCandidatesService', () => {
       const deadlock = () => new Prisma.PrismaClientKnownRequestError('Invalid `tx.scheduleCandidateRun.deleteMany()` invocation in /app/dist/src/x.js:1\nTransaction failed due to a write conflict or a deadlock', { code: 'P2034', clientVersion: 'test' });
       tx.scheduleCandidateRun.update.mockRejectedValueOnce(deadlock()).mockRejectedValueOnce(deadlock());
       await startAndRun(dto({ count: 2 }));
-      expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_DETAIL });
+      expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_RUN_DETAIL });
       expect(stored).toHaveLength(2);
     });
 
@@ -1018,7 +1018,7 @@ describe('ScheduleCandidatesService', () => {
         await startAndRun(dto({ count: 2 }));
         expect(tx.scheduleCandidateRun.update).toHaveBeenCalledTimes(2);
         // Two lost connections end the run in the page's sentence for a database that could not be written to, and not in the driver's English with no code (g623 F6).
-        expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_DETAIL });
+        expect(run).toMatchObject({ status: 'FAILED', errorCode: DATABASE_BUSY, error: DATABASE_BUSY_RUN_DETAIL });
 
         tx.scheduleCandidate.create.mockClear();
         run = { status: 'PENDING', progress: 0, basis: null, basisParts: null };
@@ -3134,7 +3134,7 @@ describe('the pieces', () => {
     );
     const pgWait = new Error('timeout exceeded when trying to connect');
     for (const error of [prismaWait, pgWait]) {
-      expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null });
+      expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_RUN_DETAIL, code: DATABASE_BUSY, params: null });
     }
     // A write the database aborted for another writer, in each shape it has under withRls (P2034, a raw statement's P2010, the adapter's own error at COMMIT):
     // the same sentence, because the run has no code otherwise and the page shows Prisma's text, which names the source file (g622).
@@ -3148,7 +3148,7 @@ describe('the pieces', () => {
       Object.assign(new Error('TransactionWriteConflict'), { name: 'DriverAdapterError', cause: { originalCode: '40001', kind: 'TransactionWriteConflict' } }),
     ];
     for (const error of conflicts) {
-      expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null });
+      expect(engineFailureOf(error)).toEqual({ message: DATABASE_BUSY_RUN_DETAIL, code: DATABASE_BUSY, params: null });
     }
     // A P2028 that started and then expired is a transaction that ran too long, not a busy server: its message stays as it was.
     const expired = new Prisma.PrismaClientKnownRequestError('Transaction already closed: A query cannot be executed on an expired transaction.', {

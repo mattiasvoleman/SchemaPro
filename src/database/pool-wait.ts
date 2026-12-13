@@ -8,6 +8,12 @@ export const DATABASE_BUSY = 'DATABASE_BUSY';
 export const DATABASE_BUSY_DETAIL = 'The server is busy right now, and nothing was done. Try again in a moment.';
 
 /**
+ * What a RUN stores for the same refusal (a Generera job's or a schemaförslag run's own transaction found no connection, or lost it): the run took minutes in the engine, so "nothing was
+ * done" is not true of it (g705 anmärkning, g623 F6); what is true is that the timetable is unchanged, since no write of the run's got through. The page words it by the code.
+ */
+export const DATABASE_BUSY_RUN_DETAIL = 'The server was too busy to finish the run, so it ended without a result. The timetable is unchanged. Try again in a moment.';
+
+/**
  * The `code` of the answer to a transaction that started and then ran out of its time (Prisma's expiry, P2028; the database's
  * `statement_timeout`, 57014; or the ended-transaction guard's refusal of the next statement): a 500 like the one it was, with a
  * code and a sentence instead of "an unexpected database error". The status stays 500 on purpose: a client that retries on 503 or

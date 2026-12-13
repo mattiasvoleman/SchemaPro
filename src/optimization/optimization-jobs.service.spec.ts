@@ -592,7 +592,7 @@ describe('OptimizationJobsService', () => {
         where: { id: JOB_ID },
         data: {
           status: 'FAILED',
-          error: 'The server is busy right now, and nothing was done. Try again in a moment.',
+          error: 'The server was too busy to finish the run, so it ended without a result. The timetable is unchanged. Try again in a moment.',
           errorCode: 'DATABASE_BUSY',
           errorParams: DbNull,
           finishedAt: expect.any(Date),

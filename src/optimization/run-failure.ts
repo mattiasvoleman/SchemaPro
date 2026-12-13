@@ -2,7 +2,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict } from '../common/utils/prisma-errors';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
 import { isLockTimeout } from '../publication/publish-mode';
 import { lessonExclusionOf } from '../calendar/lesson-exclusion';
 
@@ -71,7 +71,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
   }
   // The pool had no connection for one of the run's own transactions, twice for the write after the engine (the retry in triggerScheduling): a busy server, which the
   // exception filter answers as 503 DATABASE_BUSY. A run has no response to answer in; it stores what the filter would have said.
-  if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
+  if (isPoolBusy(error)) return { message: DATABASE_BUSY_RUN_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
   if (isWriteConflict(error)) {
     return { message: 'The database ended the write for another one that ran at the same time. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
   }
