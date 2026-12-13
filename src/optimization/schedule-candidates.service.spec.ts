@@ -402,6 +402,16 @@ describe('ScheduleCandidatesService', () => {
       expect(tx.scheduleCandidateRun.create).not.toHaveBeenCalled();
     });
 
+    it('409 SCHEDULE_BUSY, not CANDIDATES_RUNNING, when the year\'s start lock is not free in 5 s: what is waited for is another start\'s statements, not a run (g699 L-6)', async () => {
+      const original = tx.$executeRaw.getMockImplementation()!;
+      tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
+        if (sqlOf(args).text.includes('grundschema-solve-start')) throw new Error('canceling statement due to lock timeout (55P03)');
+        return original(...args);
+      });
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'SCHEDULE_BUSY' }) });
+      expect(tx.scheduleCandidateRun.create).not.toHaveBeenCalled();
+    });
+
     it('409 CANDIDATES_RUNNING beside an active run of the year, and on the partial unique index', async () => {
       tx.scheduleCandidateRun.findFirst.mockResolvedValueOnce({ id: OLD_RUN });
       await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: CANDIDATES_RUNNING }) });
