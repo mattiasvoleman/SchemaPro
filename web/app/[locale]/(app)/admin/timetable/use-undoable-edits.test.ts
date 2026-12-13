@@ -383,6 +383,15 @@ describe("how a failed write is told", () => {
     it("leaves a 409 with no code as it was: a conflict with the server's words", () => {
       expect(toldWith(new ApiError(409, "Teacher already teaches Math in this slot."))).toEqual(["Schemakonflikt: Teacher already teaches Math in this slot."]);
     });
+
+    it("adds no stop to a sentence that has one, and none to a sentence that no note follows (g709 F5)", () => {
+      // Two rules: the note of the other one follows the sentence, which already ends where it ends.
+      const two = toldWith(new ApiError(409, "Salen är upptagen.", "MASTER_LESSON_REFUSED", { reasons: "ROOM,LUNCH" }));
+      expect(two).toEqual([`Salen är upptagen. ${timetable(sv)("moreReasons", { count: 1 })}`]);
+      toasts.error.mockClear();
+      // One rule: nothing follows, and the sentence is left as the gateway wrote it, stop or none.
+      expect(toldWith(new ApiError(409, "Något gick fel", "MASTER_LESSON_REFUSED", { reasons: "ROOM" }))).toEqual(["Något gick fel"]);
+    });
   });
 
   it("says another error by its message, and something that is no error by the common one", () => {
