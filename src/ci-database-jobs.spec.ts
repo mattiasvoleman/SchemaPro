@@ -14,8 +14,7 @@ import { join } from 'node:path';
  * The workflow, read from the checkout. A tree without `.github` (the sandbox a mutation run copies the sources to does not copy it) says so, instead of an ENOENT
  * from a line nobody wrote (g625 F8).
  */
-function readWorkflow(): string[] {
-  const path = join(__dirname, '..', '.github/workflows/ci.yml');
+function readWorkflowAt(path: string): string[] {
   try {
     return readFileSync(path, 'utf8').split(/\r?\n/);
   } catch (error) {
@@ -24,7 +23,7 @@ function readWorkflow(): string[] {
   }
 }
 
-const WORKFLOW = readWorkflow();
+const WORKFLOW = readWorkflowAt(join(__dirname, '..', '.github/workflows/ci.yml'));
 
 /** A job's key line (GitHub lets an id hold letters, digits, `-` and `_`; a comment may follow the colon). */
 const JOB_KEY = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/;
@@ -115,6 +114,16 @@ describe('the two database jobs set up their databases alike (g619 LÅG 5)', () 
     expect(tail(second)).toEqual(steps);
     expect(steps.join('\n')).toContain('if: failure() || cancelled()');
     expect(steps.filter((line) => line.startsWith('      - name:'))).toEqual(['      - name: Database logs', '      - name: Tear down']);
+  });
+});
+
+describe('a tree without the workflow says so (g625 F8)', () => {
+  it('names the file, and says the spec reads it from the checkout', () => {
+    expect(() => readWorkflowAt(join(__dirname, 'no-such-folder', '.github/workflows/ci.yml'))).toThrow(/no-such-folder.*ci\.yml: this spec reads the workflow from the checkout, and a copy of the sources without \.github cannot run it/);
+  });
+
+  it('lets any other failure through as it is (a folder where a file should be is no missing .github)', () => {
+    expect(() => readWorkflowAt(__dirname)).toThrow(/EISDIR/);
   });
 });
 

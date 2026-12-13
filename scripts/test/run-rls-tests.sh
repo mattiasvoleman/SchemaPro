@@ -46,8 +46,14 @@ done
 # unguarded, so a failure around 01:00 or 02:00 Swedish time that nothing explains may be the day moving under a section (g682 F4). The guard cannot reach those; the run can
 # say, when it fails, that the day it started on is not the day it ended on, so the reader does not look for a defect first. The two days it names are the ones the sections
 # count in: the database's UTC day (current_date) and the school's (school_today(), Stockholm).
+# A question to the database that gets 15 seconds where there is a `timeout` to give them (the CI runners have one; a Mac has none, and asks as before).
+quickly() {
+  if command -v timeout >/dev/null 2>&1; then timeout 15 "$@"; else "$@"; fi
+}
+# The trap runs when the run has failed, and a database that does not answer must not hold the job to its time limit: an answer that does not come is no answer, and the note is left
+# unsaid (g730 F9).
 days_now() {
-  compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" -tAc \
+  quickly docker compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" -tAc \
     "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ' UTC, ' || to_char(now() AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD') || ' Stockholm'" 2>/dev/null \
     | tr -d '\r' || true
 }

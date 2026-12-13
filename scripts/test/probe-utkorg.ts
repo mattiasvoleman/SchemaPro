@@ -58,7 +58,9 @@ const EARLY_TOLERANCE_MS = 50;
  * test server got round to a mail.
  */
 export function paceVerdict(slotsMs: readonly number[], mails: number, stepMs: number): string | null {
-  if (slotsMs.length !== mails) return `${slotsMs.length} places from the database for ${mails} mails: some process kept a pace of its own`;
+  // The places counted are every one the database hands out while the probe's trigger stands (g591 L-3): a delivery of another process on the same database (a running API, another probe)
+  // is counted too, and the sentence says so, so that a local run with one does not read as a defect of the delivery.
+  if (slotsMs.length !== mails) return `${slotsMs.length} places from the database for ${mails} mails: some process kept a pace of its own, or another process on this database took places while the probe counted`;
   for (let i = 1; i < slotsMs.length; i += 1) {
     const apart = slotsMs[i]! - slotsMs[i - 1]!;
     if (apart < stepMs - 1) return `places ${i} and ${i + 1} are ${Math.round(apart)} ms apart (a step is ${stepMs})`;
