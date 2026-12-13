@@ -65,6 +65,8 @@ export interface TeacherWorkTimeDialogProps {
   rule: TeacherWorkRule | undefined;
   /** Opens with the day's cap in focus: the link of a suggestion to raise it (Åtgärdsförslag vid vägran). */
   focusCap?: boolean;
+  /** Where focus goes when the dialog closes and it has no button that opened it (the link above): without it, the page. */
+  returnFocus?: () => void;
 }
 
 /**
@@ -104,6 +106,7 @@ export function TeacherWorkTimeDialog({
   teacher,
   rule,
   focusCap = false,
+  returnFocus,
 }: TeacherWorkTimeDialogProps) {
   const t = useTranslations("teacherWorkTime");
   const tCommon = useTranslations("common");
@@ -220,6 +223,14 @@ export function TeacherWorkTimeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-md"
+        onCloseAutoFocus={
+          returnFocus
+            ? (event) => {
+                event.preventDefault();
+                returnFocus();
+              }
+            : undefined
+        }
         onOpenAutoFocus={
           focusCap
             ? (event) => {

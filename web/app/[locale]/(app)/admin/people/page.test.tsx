@@ -1172,6 +1172,19 @@ describe("People page", () => {
           expect(within(dialog).getByLabelText("dayCapMinutes")).toHaveFocus();
         });
 
+        it("puts focus on the row's Arbetstid when the dialog it opened is closed, not on the page (g390 L-3)", async () => {
+          state.workRules = [workRule];
+          window.history.replaceState(null, "", "/sv/admin/people?workRule=w-1");
+          const user = userEvent.setup();
+          render(<PeoplePage />);
+          await screen.findByRole("dialog");
+
+          await user.keyboard("{Escape}");
+
+          await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+          await waitFor(() => expect(screen.getByRole("button", { name: "editFor(Karin Ek)" })).toHaveFocus());
+        });
+
         it("writes nothing by itself: the dialog shows the stored rule, and nothing is saved or removed until Spara is pressed", async () => {
           state.workRules = [workRule];
           window.history.replaceState(null, "", "/sv/admin/people?workRule=w-1");
