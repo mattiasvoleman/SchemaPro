@@ -85,8 +85,14 @@ const SAID_BY_THE_PAGE: ReadonlySet<string> = new Set([
   "ENGINE_MEALS_INCONSISTENT",
 ]);
 
-/** The sentence for a failed run's code and params, or null for a code that is not one of these endings. */
-export function runEnding(code: string | null, params: Params): RunEnding | null {
+/**
+ * The sentence for a failed run's code and params, or null for a code that is not one of these endings.
+ *
+ * `stored`: the code is the one a run was stored with, which the page reads back from the history. A code the gateway's own catalogue has is then said as a refused run. The page
+ * also asks for the ending of a request it made (the refusal of starting a run, page.tsx startRun), and there the same codes are a throttle's, a permission's, a login's: they are said
+ * by `apiErrorText`, which knows each, so without `stored` they are left to it.
+ */
+export function runEnding(code: string | null, params: Params, stored = false): RunEnding | null {
   switch (code) {
     case "ENGINE_TIMED_OUT": {
       const ceilingSeconds = seconds(params, "ceilingSeconds");
@@ -167,6 +173,6 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
         : { key: "START_NOTHING_USABLE", values: { offered } };
     }
     default:
-      return code !== null && Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
+      return stored && code !== null && Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
   }
 }

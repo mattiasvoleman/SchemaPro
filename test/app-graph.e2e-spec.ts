@@ -96,6 +96,12 @@ describe('The test harness is AppModule (e2e)', () => {
     expect(guardsOf(GLOBAL_PROVIDERS)).toEqual(['HeaderAuthGuard', ...app.slice(1, -1)]);
   });
 
+  it("boots the throttled harness with the global limit AppModule provides, so that a 429 asserted there is production's", () => {
+    const harness = withoutComments(readFileSync(join(__dirname, 'utils', 'test-app.ts'), 'utf8'));
+    const throttled = /providers:\s*\[\s*\.\.\.GLOBAL_PROVIDERS,\s*\{\s*provide:\s*APP_GUARD,\s*useClass:\s*(\w+)/.exec(harness);
+    expect(throttled?.[1]).toBe(appGuards[appGuards.length - 1]);
+  });
+
   it('registers the interceptor that names the other lesson of a double booking (D1) on every route, after the serializer: the harness runs routes without it, so this is where its registration is held', () => {
     expect(appInterceptors).toEqual(['ClassSerializerInterceptor', 'LessonExclusionInterceptor']);
   });

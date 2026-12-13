@@ -142,13 +142,22 @@ describe("a code the gateway's catalogue has and this file does not name (K2b, g
   // A run stores the code of the throw that ended it: a request the gateway found not valid, a class that was gone. Said as a refused run, in the reader's language.
   it.each(["REQUEST_NOT_VALID", "STUDENT_GROUP_NOT_FOUND", "SUBJECT_NOT_FOUND", "ROOM_NOT_FOUND"])("%s is said as a refused run", (code) => {
     expect(PROBLEM_CODES, code).toHaveProperty(code);
-    expect(runEnding(code, null)).toEqual({ key: "GENERATE_REFUSED" });
-    expect(runEnding(code, { reason: "TO_MUST_NOT_BE_BEFORE" })).toEqual({ key: "GENERATE_REFUSED" });
+    expect(runEnding(code, null, true)).toEqual({ key: "GENERATE_REFUSED" });
+    expect(runEnding(code, { reason: "TO_MUST_NOT_BE_BEFORE" }, true)).toEqual({ key: "GENERATE_REFUSED" });
   });
+
+  // The page asks for an ending of a request it made as well (the refusal of starting a run, page.tsx startRun): a throttle's wait, a permission and a login are said by apiErrorText there.
+  it.each(["TOO_MANY_REQUESTS", "ACTION_NOT_PERMITTED", "ACCESS_DENIED", "NO_SCHOOL_ON_ACCOUNT", "AUTH_TOKEN_INVALID", "REQUEST_NOT_VALID", "STUDENT_GROUP_NOT_FOUND"])(
+    "%s of a request is left to apiErrorText, which says it",
+    (code) => {
+      expect(PROBLEM_CODES, code).toHaveProperty(code);
+      expect(runEnding(code, { seconds: 60 })).toBeNull();
+    },
+  );
 
   it("leaves to the page every code the page says itself, whether or not the registry has it", () => {
     for (const code of ["GENERATE_STALE", "SCHEDULE_BUSY", "ENGINE_LACKS_PERIODS", "ENGINE_LACKS_PINNED_LESSONS", "ENGINE_MEALS_INCONSISTENT"]) {
-      expect(runEnding(code, null), code).toBeNull();
+      expect(runEnding(code, null, true), code).toBeNull();
     }
   });
 

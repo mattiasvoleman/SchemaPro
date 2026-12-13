@@ -1903,6 +1903,17 @@ describe("Schemaförslag beside Generera (design §6)", () => {
     expect(screen.queryByText("The draft changed during the run.")).toBeNull();
   });
 
+  it.each(["REQUEST_NOT_VALID", "STUDENT_GROUP_NOT_FOUND"])("says a run stored with a code of the gateway's catalogue as a refused run, in the reader's words (%s)", (code) => {
+    state.job = {
+      id: "job-8", status: "FAILED", solverStatus: null, error: "The English the gateway stored the run with.", errorCode: code,
+      errorParams: null, conflicts: [], createdAt: "2026-10-17T08:00:00.000Z",
+    };
+    render(<GeneratePage />);
+
+    expect(screen.getByText("scheduleCandidates.jobErrors.GENERATE_REFUSED")).toBeInTheDocument();
+    expect(screen.queryByText("The English the gateway stored the run with.")).toBeNull();
+  });
+
   /*
    * The runs that gave no answer say as much of their figures as the gateway has (run-ending.ts, omgång 13 M2): the
    * stub echoes a sentence's figures after its key, in the order the sentence says them.
@@ -2061,6 +2072,16 @@ describe("Schemaförslag beside Generera (design §6)", () => {
 
       expect(runButton()).toBeEnabled();
       expect(screen.queryByText("generate.blockedRunning")).toBeNull();
+    });
+
+    it("says a start that the throttle refused by its own code, not as a refused run (the start is three a minute)", async () => {
+      vi.mocked(toast.error).mockClear();
+      noMutation.mutateAsync.mockRejectedValueOnce(new ApiError(429, "Too many requests. Try again shortly.", "TOO_MANY_REQUESTS", { seconds: 60 }));
+      render(<GeneratePage />);
+      await userEvent.setup().click(runButton());
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+      expect(toast.error).not.toHaveBeenCalledWith("scheduleCandidates.jobErrors.GENERATE_REFUSED");
     });
 
     it("reads the history again when the start is refused, so the run shows and is polled", async () => {

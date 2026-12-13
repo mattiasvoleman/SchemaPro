@@ -9655,7 +9655,7 @@
       "ENGINE_RUN_ABANDONED": "Körningen avbröts innan den blev klar, till exempel när tjänsten startades om. Kör Generera igen.",
       "ENGINE_RUN_ABANDONED_AFTER": "Körningen avbröts innan den blev klar, efter ungefär {lastSeenSeconds, number} s, till exempel när tjänsten startades om. Kör Generera igen.",
       "ENGINE_ANSWER_KEPT": "Motorn svarade, men schemat hann inte skrivas in. Svaret är sparat i 24 timmar: skriv in det, eller kör Generera igen.",
-      "ENGINE_UNAVAILABLE": "Tjänsten nådde inte schemamotorn, eller fick ett fel av den, så inget schema sparades. Vänta en stund och kör Generera igen.",
+      "ENGINE_UNAVAILABLE": "Tjänsten fick inget användbart svar av schemamotorn: den nåddes inte, svarade med ett fel eller med något som inte stämde med begäran, så inget schema sparades. Vänta en stund och kör Generera igen.",
       "GENERATE_REFUSED": "Körningen nekades innan motorn fick något att räkna på, så inget schema sparades. Kontrollera skolans uppgifter och kör Generera igen.",
       "GENERATE_SERVICE_ERROR": "Tjänsten fick ett fel under körningen, så inget schema sparades. Kör Generera igen, och hör av dig om det upprepas.",
       "DATABASE_BUSY": "Servern var upptagen under körningen, så inget schema sparades. Kör Generera igen om en stund.",
