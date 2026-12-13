@@ -115,7 +115,7 @@ function night(
   );
   const finish = jest.spyOn(runner, 'finishNightly').mockResolvedValue();
   const settled = jest.spyOn(runner, 'settled');
-  const supabase = { deleteUser: jest.fn().mockResolvedValue(undefined) };
+  const supabase = { isConfigured: true, deleteUser: jest.fn().mockResolvedValue(undefined) };
   const job = new GallringJob(prisma as unknown as PrismaService, supabase as unknown as SupabaseAdminService, config(true), runner);
   return { job, runner, calls, claim, finish, settled, supabase, prisma };
 }
@@ -456,6 +456,15 @@ describe('GallringJob', () => {
     const finish = calls.find((c) => c.text.includes('app.gallring_finish('))!;
     expect(JSON.parse(finish.values[1] as string)).toEqual({ DEPARTED_PEOPLE_LOGIN: 1 });
     expect(settled).toHaveBeenCalledWith(GALLRING_JOB, expect.any(Date), expect.objectContaining({ counts: expect.objectContaining({ people: 2 }) }));
+  });
+
+  it('counts a login as not deleted when the provider is not configured, and does not pseudonymise the person whose login stands (g673 I2)', async () => {
+    const { job, calls, supabase } = night({ schools: ['s1'], due: [{ user_id: 'u-invited', auth_id: 'a-1', invited: true }] });
+    supabase.isConfigured = false;
+    await job.tick();
+    expect(supabase.deleteUser).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.text.includes('app.gallring_login_failed(')).map((c) => c.values)).toEqual([['run-s1', 'u-invited']]);
+    expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise('))).toEqual([]);
   });
 
   describe('a login that the provider will not delete (g582 L-3, g670-673 M1)', () => {
