@@ -1511,6 +1511,7 @@ describe('ImportService', () => {
       });
 
       it('says it is not known whether a pupil with no address was saved only when the ids cannot be read back and the write fails for another reason than a Conflict', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (message: string) => void } }).logger, 'warn').mockImplementation(() => undefined);
         const down = new Error('connection terminated');
         users.create.mockRejectedValue(down);
         const report = await pupilsAfterAFailedBatch([down, down, down]);
@@ -1521,6 +1522,10 @@ describe('ImportService', () => {
           // The driver's own words do not reach the school (g433-L-1): the plain sentence does.
           { row: 2, message: 'Raden kunde inte importeras.' },
         ]);
+        // The log says "unreadable" of the row that was not known (our own sentence, no error to name), and the class of the error of the other; no person in either (g677 L-1).
+        const logged = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('CSV import row failed'));
+        expect(logged).toEqual(['CSV import row failed [role=STUDENT, row=1, unreadable]', 'CSV import row failed [role=STUDENT, row=2, Error]']);
+        warn.mockRestore();
       });
 
       it('tells a row the database refused by a plain sentence, and logs its class and code: no message, no path, no person (g433-L-1, g601-L-1)', async () => {

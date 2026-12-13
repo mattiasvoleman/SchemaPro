@@ -55,10 +55,18 @@ describe('ImportBodyDoor: no personnummer and no NUL in any value of an import (
   });
 
   it('lists at most twenty rows and counts the rest, in the order of the file', () => {
-    const rows = Array.from({ length: DOOR_MAX_ROWS + 14 }, () => row({ note: '900101-1234' }));
+    const rows = Array.from({ length: 34 }, () => row({ note: '900101-1234' }));
     const message = messageOf(() => door.transform({ rows }, BODY));
-    expect(message).toMatch(new RegExp(`^Raderna 1, 2, [0-9, ]+, ${DOOR_MAX_ROWS} och 14 till har `));
+    // The number twenty is written out: a regex built from DOOR_MAX_ROWS follows the constant to twenty-one (g677 L-1).
+    expect(DOOR_MAX_ROWS).toBe(20);
+    expect(message).toMatch(/^Raderna 1, 2, [0-9, ]+, 20 och 14 till har /);
     expect(message.length).toBeLessThan(400);
+  });
+
+  it('looks four levels into a row, and no further: a number at the fourth is refused and one at the fifth is not (g677 L-1)', () => {
+    const nested = (levels: number, value: string): unknown => (levels === 0 ? value : { inner: nested(levels - 1, value) });
+    expect(messageOf(() => door.transform({ rows: [nested(4, '900101-1234')] }, BODY))).toMatch(/^Rad 1 har något som ser ut som ett personnummer/);
+    expect(() => door.transform({ rows: [nested(5, '900101-1234')] }, BODY)).not.toThrow();
   });
 
   it('names a row once, however many of its values are numbers', () => {
