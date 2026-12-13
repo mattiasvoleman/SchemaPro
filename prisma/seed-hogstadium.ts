@@ -153,6 +153,8 @@ async function main(): Promise<void> {
       return;
     }
     console.log('Deleted the högstadium school.');
+    // The seed's people have no login; one a tester linked went with the row (the Supabase user stays), and is invited again at /admin/people (g426 L-3).
+    if (deleted.kind === 'DELETED' && deleted.logins > 0) console.log(`Logins lost with it: ${deleted.logins}. No Supabase user was touched: invite the person again.`);
   } else {
     // As the demo seed, where its school is not there: a school of fictional people is made only in a database that holds no school with a person
     // at a real address. The production database holds one; this stops a seed run against it by mistake from adding 450 pupils to it.

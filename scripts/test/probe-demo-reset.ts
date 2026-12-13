@@ -749,12 +749,26 @@ async function main(): Promise<void> {
 
       // The seed's own school, as it is made: deleted, and only it.
       const deleted = await deleteSeedSchool(owner, spec);
-      assert.deepEqual(deleted, { kind: 'DELETED', schoolId });
+      assert.deepEqual(deleted, { kind: 'DELETED', schoolId, logins: 0 });
       assert.equal(await exists(schoolId), false, 'the school is gone');
       assert.deepEqual(await snapshot(other.schoolId), beforeOther, 'another school, row for row');
 
       // A school that is not there is not an error: the seed makes it.
       assert.deepEqual(await deleteSeedSchool(owner, spec), { kind: 'ABSENT' });
+    });
+
+    // (10a) the logins the seed school's people held go with their rows, and the result counts them (g426 L-3)
+    await check('(10a) the högstadium seed school\'s deletion counts the logins that went with it, and writes none back', async () => {
+      const { spec, schoolId } = await demoSchool('h10l');
+      const mine = await owner.user.findFirstOrThrow({ where: { schoolId, role: 'SCHOOL_ADMIN' } });
+      const login = randomUUID();
+      await owner.user.update({ where: { id: mine.id }, data: { authId: login, invitedAt: new Date('2026-11-01T08:00:00.000Z') } });
+      const dry = await deleteSeedSchool(owner, spec, { write: false });
+      assert.deepEqual(dry, { kind: 'MAY_BE_DELETED', schoolId }, 'a dry run deletes nothing and counts nothing');
+      const deleted = await deleteSeedSchool(owner, spec);
+      assert.deepEqual(deleted, { kind: 'DELETED', schoolId, logins: 1 });
+      assert.equal(await exists(schoolId), false, 'the school is gone');
+      assert.equal(await owner.user.count({ where: { authId: login } }), 0, 'no row holds the login: it is not written back');
     });
 
     // (10b) a person added at the same time, to the högstadium seed's school: the lock deleteSeedSchool takes is what this holds
