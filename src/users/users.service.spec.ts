@@ -2077,6 +2077,23 @@ describe('UsersService', () => {
       expect(tx.user.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a post and three behörigheter', UserRole.TEACHER, UserRole.STUDENT, [1, 3, 0, 0], { role: 'STUDENT', employments: 1, qualifications: 3, duties: 0, shifts: 0, where: 'PEOPLE' }],
+      ['rastvaktspass alone', UserRole.TEACHER, UserRole.STUDENT, [0, 0, 0, 2], { role: 'STUDENT', employments: 0, qualifications: 0, duties: 0, shifts: 2, where: 'WATCH' }],
+      ['an uppdrag and rastvaktspass', UserRole.TEACHER, UserRole.STUDENT, [0, 0, 1, 2], { role: 'STUDENT', employments: 0, qualifications: 0, duties: 1, shifts: 2, where: 'BOTH' }],
+      ['a behörighet, for a rektor who becomes a guardian', UserRole.SCHOOL_ADMIN, UserRole.GUARDIAN, [0, 1, 0, 0], { role: 'GUARDIAN', employments: 0, qualifications: 1, duties: 0, shifts: 0, where: 'PEOPLE' }],
+    ])('sends the rows it counts, the role and where to remove them, flat to the web: %s', async (_case, from, to, [employments, qualifications, duties, shifts], params) => {
+      storeUser({ role: from, studentGroupId: null });
+      tx.teacherEmployment.count.mockResolvedValue(employments!);
+      tx.teacherSubjectQualification.count.mockResolvedValue(qualifications!);
+      tx.teacherDuty.count.mockResolvedValue(duties!);
+      tx.supervisionShift.count.mockResolvedValue(shifts!);
+
+      const refused = (await service.update(USER_ID, { role: to }, testUser()).catch((error: unknown) => error)) as ConflictException;
+
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code: 'PERSON_HAS_STAFF_ROWS', params }));
+    });
+
     it('lets a teacher become a pupil once nothing is registered, and staff stay staff unasked', async () => {
       // The control: with no rows the demotion goes through; and a change
       // between the two staff roles never counts anything, since a teaching

@@ -561,6 +561,17 @@ describe('TeacherEmploymentsService', () => {
       await expect(refusal).rejects.toThrow(YEAR_ID);
     });
 
+    it.each([undefined, null, '  '])('does not name a signature the request did not carry (%p): the key that was hit is the post\'s own', async (signature) => {
+      tx.teacherEmployment.upsert.mockRejectedValue(p2002());
+
+      const refusal = await service
+        .upsert(COLLEAGUE, YEAR_ID, { employmentPercent: 80, signature }, testUser())
+        .catch((error: unknown) => error as ConflictException);
+      expect(refusal).toBeInstanceOf(ConflictException);
+      expect((refusal as ConflictException).message).not.toMatch(/Signaturen/);
+      expect((refusal as ConflictException).getResponse()).not.toEqual(expect.objectContaining({ code: 'SIGNATURE_TAKEN' }));
+    });
+
     it('maps a year the caller cannot name to 409 through the composite key', async () => {
       tx.teacherEmployment.upsert.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('FK', {

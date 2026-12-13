@@ -13,7 +13,7 @@ import type {
   CreateSchoolBreakDto,
   UpdateSchoolBreakDto,
 } from './dto/school-break.dto';
-import { DATE_OUTSIDE_ACADEMIC_YEAR, REQUEST_NOT_VALID } from '../common/problems';
+import { DATE_OUTSIDE_ACADEMIC_YEAR, DATE_RANGE_ORDER, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A break as the API states it: the two DATE columns as the plain YYYY-MM-DD
@@ -687,7 +687,7 @@ export class SchoolBreaksService {
     endDate: Date,
   ): void {
     if (endDate < startDate) {
-      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE' } });
+      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: DATE_RANGE_ORDER });
     }
     if (!year) return;
 

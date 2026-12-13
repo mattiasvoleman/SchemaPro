@@ -581,7 +581,8 @@ export class AttendanceService {
       throw new BadRequestException({ message: 'to must not be before from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_NOT_BE_BEFORE' } });
     }
     if ((to.getTime() - from.getTime()) / 86_400_000 > GROUP_ATTENDANCE_MAX_DAYS) {
-      throw new BadRequestException({ message: `A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`, code: RANGE_TOO_LONG, params: { max: GROUP_ATTENDANCE_MAX_DAYS } });
+      // The check counts the days between from and to, so one date more than that passes: the web's sentence counts dates, as the other two throws of this code do.
+      throw new BadRequestException({ message: `A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`, code: RANGE_TOO_LONG, params: { max: GROUP_ATTENDANCE_MAX_DAYS + 1 } });
     }
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.attendanceRecord.findMany({

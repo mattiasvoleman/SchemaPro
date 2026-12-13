@@ -1142,8 +1142,8 @@ describe('SchoolBreaksService', () => {
       });
       expect(await refused([{ name: 'Bakvänd', startDate: '2027-03-05', endDate: '2027-03-01' }])).toEqual({
         message: 'breaks[0]: endDate must not be before startDate.',
-        code: 'REQUEST_NOT_VALID',
-        params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE', breakName: 'Bakvänd' },
+        code: 'DATE_RANGE_ORDER',
+        params: { breakName: 'Bakvänd' },
       });
       expect(tx.schoolBreak.create).not.toHaveBeenCalled();
     });

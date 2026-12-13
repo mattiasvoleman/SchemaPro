@@ -469,6 +469,8 @@ export class TermHalvesService {
         }
         const theClass = source.studentGroup;
         const postName = requirementName(source.subject.name, theClass.name);
+        // The two names without the Swedish "för" between them, for the web's sentence: it says the post in the reader's language.
+        const postWords = `${source.subject.name} ${theClass.name}`;
         if (theClass.kind !== 'CLASS') {
           throw new BadRequestException({
             message: `${postName} är en undervisningsgrupps post. Bara en klass post kan delas terminsvis i halvklass.`,
@@ -503,7 +505,7 @@ export class TermHalvesService {
             // Only the carried co-teacher can get here: a request naming the
             // pair itself was answered before the transaction.
             throw new BadRequestException(
-              { message: `subjects: ${postName} har läraren som medlärare i ämne ${index + 1}. Välj en annan medlärare för ämnet, eller ingen.`, code: HALF_CO_TEACHER_IS_TEACHER, params: { post: postName, row: index + 1 } },
+              { message: `subjects: ${postName} har läraren som medlärare i ämne ${index + 1}. Välj en annan medlärare för ämnet, eller ingen.`, code: HALF_CO_TEACHER_IS_TEACHER, params: { post: postWords, row: index + 1 } },
             );
           }
         }

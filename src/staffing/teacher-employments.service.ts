@@ -654,21 +654,24 @@ export function rethrowPeriodError(error: unknown): never {
 }
 
 /**
- * A unique violation on this table, once the upsert's own key is accounted
- * for, can only be TeacherEmployments_one_signature_per_year — the partial
- * index Prisma cannot see and therefore cannot name in `meta.target`. So P2002
- * here is the signature, and the answer names it and the year rather than
+ * A unique violation on this table is, once the upsert's own key is accounted
+ * for, TeacherEmployments_one_signature_per_year — the partial index Prisma
+ * cannot see and therefore cannot name in `meta.target`. So P2002 here is the
+ * signature, and the answer names it and the year rather than
  * rethrowPrismaError's "a record with these values already exists", which an
- * admin cannot act on.
+ * admin cannot act on. A request with no signature stores none, which the
+ * index leaves out: what was hit then is the post's own key (two writes at
+ * once), and that is rethrowPrismaError's to say.
  */
 export function rethrowEmploymentError(
   error: unknown,
   dto: Pick<UpsertTeacherEmploymentDto, 'signature'>,
   academicYearId: string,
 ): never {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+  const signature = dto.signature?.trim();
+  if (signature && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     throw new ConflictException(
-      { message: `Signaturen "${dto.signature?.trim() ?? ''}" används redan av en annan lärare läsåret ${academicYearId}. Välj en annan signatur.`, code: SIGNATURE_TAKEN, params: { signature: dto.signature?.trim() ?? '' } },
+      { message: `Signaturen "${signature}" används redan av en annan lärare läsåret ${academicYearId}. Välj en annan signatur.`, code: SIGNATURE_TAKEN, params: { signature } },
     );
   }
   rethrowPrismaError(error);

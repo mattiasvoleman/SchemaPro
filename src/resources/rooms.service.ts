@@ -134,8 +134,8 @@ export class RoomsService {
           ];
           const named = [...posts, ...blocks];
           const shown = named.slice(0, 5).join(', ');
-          // The web's sentence lists the same, without the Swedish word "blocket" in front of a block's post.
-          const listed = [...posts, ...blocks.map((block) => block.replace(/^blocket /, ''))].slice(0, 5).join(', ');
+          // The web's sentence lists the same, with "block" (the same word in both languages) where the Swedish one says "blocket".
+          const listed = [...posts, ...blocks.map((block) => block.replace(/^blocket /, 'block '))].slice(0, 5).join(', ');
           throw new BadRequestException({
             message:
               `Salen är förlagd för ${shown}${named.length > 5 ? ` och ${named.length - 5} till` : ''}. ` +

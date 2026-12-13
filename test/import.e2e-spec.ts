@@ -1005,7 +1005,7 @@ describe('CSV import (e2e)', () => {
           const text = JSON.stringify(response.body);
           expect(response.body.detail).toMatch(/^Rad 3 har något som ser ut som ett personnummer eller ett TF-nummer\./);
           // Through the filter: the code and the flat params the page words the sentence from.
-          expect(response.body).toMatchObject({ code: 'IMPORT_PERSONAL_NUMBER', params: { rows: '3', count: 1, more: 0, source: 'FILE' } });
+          expect(response.body).toMatchObject({ code: 'IMPORT_PERSONAL_NUMBER', params: { rows: '3', last: '', count: 1, more: 0, source: 'FILE' } });
           expect(text).not.toContain(value);
           // The sentence has the row's number and no digit of the value (the trace id beside it is not the sentence).
           expect(response.body.detail).not.toMatch(/\d{2,}/);
@@ -1020,7 +1020,7 @@ describe('CSV import (e2e)', () => {
       it('400s a NUL in a field that has no sentence of its own for it, by row, instead of a 500 from the table', async () => {
         const response = await post(harness, 'teachers').send({ rows: [teacher({ lastName: 'E\u0000k' })] }).expect(400);
         expect(JSON.stringify(response.body)).toContain('Rad 1 har ett nolltecken (U+0000)');
-        expect(response.body).toMatchObject({ code: 'IMPORT_NUL_CHARACTER', params: { rows: '1', count: 1, more: 0, source: 'FILE' } });
+        expect(response.body).toMatchObject({ code: 'IMPORT_NUL_CHARACTER', params: { rows: '1', last: '', count: 1, more: 0, source: 'FILE' } });
       });
 
       it('lets the field that has a sentence of its own answer with it: the ValidationPipe is first', async () => {
