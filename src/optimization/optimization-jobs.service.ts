@@ -522,10 +522,11 @@ export function jobView(
  *
  * SCHEDULE_BUSY is another thing. It is the year's regeneration lock, held for
  * a moment by an apply, a restore or the write at the end of a run, and waited
- * for at most 5 s: a start that finds the start lock taken that long, or the
- * write of a run that finds the regeneration lock taken, answers it. A second
- * Generera start that finds a run going is not busy, it is refused: the index
- * holds even for a start that took no lock.
+ * for at most 5 s: a start that finds the year's lock taken that long (it takes
+ * that first, shared), or the start lock after it, or the write of a run that
+ * finds the regeneration lock taken, answers it. A second Generera start that
+ * finds a run going is not busy, it is refused: the index holds even for a
+ * start that took no lock.
  */
 @Injectable()
 export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
