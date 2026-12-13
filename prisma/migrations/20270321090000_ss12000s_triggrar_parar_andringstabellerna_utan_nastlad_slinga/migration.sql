@@ -16,7 +16,8 @@
 -- vilket inget i funktionerna beror på: de skickar id:na vidare som mängder.
 --
 -- Bara funktionskropparna byts (CREATE OR REPLACE bevarar ägare, SECURITY DEFINER, search_path och rättigheter). Ingen tabell, kolumn, trigger eller index rörs och inget lås tas på någon tabell: en
--- samtidig skrivare ser antingen den gamla eller den nya kroppen. Spärren i början kräver att varje funktions kropp är exakt den som stod före (md5 av pg_proc.prosrc), så att en annan
+-- samtidig skrivare ser, för varje sats, antingen den gamla eller den nya kroppen (inte en av dem genom hela sin transaktion: en funktion läses vid varje anrop, och ändringen syns från
+-- och med den första sats som börjar efter commit). Spärren i början kräver att varje funktions kropp är exakt den som stod före (md5 av pg_proc.prosrc), så att en annan
 -- migrering som ändrat en av dem inte skrivs över i tysthet; stämmer den inte får migreringen felet och inget ändras.
 --
 -- app.ss12000_v_attendance_years har kvar en LEFT JOIN av `o` mot en skolas egna läsår (några få rader): den är begränsad av antalet läsår en skola har, inte av skrivningens storlek.

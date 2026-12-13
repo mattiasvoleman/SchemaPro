@@ -1957,7 +1957,7 @@ BEGIN
   INSERT INTO "Schools" (name, slug, timezone, "updatedAt")
   VALUES ('RLS Rastvakt', 'rls-rastvakt-school', 'Europe/Stockholm', now()) RETURNING id INTO s1;
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
-  VALUES (s1, 'Rastvakt 2030/31', DATE '2030-08-15', DATE '2031-06-13', true, now()) RETURNING id INTO y;
+  VALUES (s1, 'Rastvakt 2058/59', DATE '2058-08-15', DATE '2059-06-13', true, now()) RETURNING id INTO y;
   INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt")
   VALUES (s1, y, 'RV1A', 1, now()) RETURNING id INTO klass;
   INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt") VALUES
@@ -1986,13 +1986,13 @@ BEGIN
   -- Bo in the hall.
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom", "validTo") VALUES
     (s1, y, garden, anna, 1, '10:00', '10:20', NULL, NULL),
-    (s1, y, garden, anna, 2, '10:00', '10:20', DATE '2030-09-03', DATE '2030-12-17'),
+    (s1, y, garden, anna, 2, '10:00', '10:20', DATE '2058-09-03', DATE '2058-12-17'),
     (s1, y, hall, bo, 1, '11:00', '11:30', NULL, NULL);
 
   INSERT INTO "Schools" (name, slug, timezone, "updatedAt")
   VALUES ('RLS Rastvakt annan', 'rls-rastvakt-annan', 'Europe/Stockholm', now()) RETURNING id INTO s2;
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
-  VALUES (s2, 'Annan 2030/31', DATE '2030-08-15', DATE '2031-06-13', true, now()) RETURNING id INTO y2;
+  VALUES (s2, 'Annan 2058/59', DATE '2058-08-15', DATE '2059-06-13', true, now()) RETURNING id INTO y2;
   INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
   VALUES (s2, 'rastvakt-annan-admin@example.invalid', 'Annan', 'Admin', 'SCHOOL_ADMIN', 'FULL', '00000000-0000-4000-8000-000000002025', true, now());
   INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
@@ -2025,12 +2025,19 @@ BEGIN
 END $$;
 
 -- Rastvakt i vardagen (20261210090000), sections 210–213: Anna is away
--- Monday 2 September 2030 and Bo takes her Monday pass on the yard; Bo is
+-- Monday 2 September 2058 and Bo takes her Monday pass on the yard; Bo is
 -- away Monday 9 September and his pass in the hall is left without a
 -- vikarie; the other school's teacher is away on the 2nd and their pass is
 -- left without one. And the matrix school's teacher is away on Monday the
--- 9th and their pass on Roller gården is left without one, so section 116
+-- 9th (2030) and their pass on Roller gården is left without one, so section 116
 -- has a row to probe. A block of its own: it plants into schools the blocks above made.
+--
+-- THE DATES OF THE TWO RASTVAKT SCHOOLS AND OF SECTIONS 200–213 ARE 2058/59, NOT 2030/31 (the review of the RLS suite from 2030, rm 2026-12-10 ~06:35). Section 213
+-- asks whether a pass decided "still ahead" falls outside an absence ended early, and a pass is ahead by the database's clock (now()): with the pass on Monday 2 September
+-- 2030 the section failed from that day, 12:00 UTC, in whatever the suite did after it. 28 years on is the same date on the same weekday (28 years are 1 461 whole weeks,
+-- 7 leap days among them), the same ISO weeks and the same side of the summer-time switch, so nothing else in the sections moved; it is the nearest year that is. The next
+-- time is 2058-09-02: src/rls-suite-dates.spec.ts says so three years before the earliest of the dates (the school year's start, 2058-08-15), in a unit test, and only for these
+-- two schools and sections 200–213 (the suite's other fixed dates are not bombs before 2058: the suite was run at moved clocks to see).
 DO $$
 DECLARE
   s1 uuid;
@@ -2063,15 +2070,15 @@ BEGIN
     SELECT id, "areaId" INTO hall_pass, hall FROM "SupervisionShifts" WHERE "userId" = bo;
     SELECT id, "areaId" INTO other_pass, away FROM "SupervisionShifts" WHERE "userId" = other;
     INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
-    VALUES (s1, anna, timestamptz '2030-09-01 22:00 UTC', timestamptz '2030-09-02 22:00 UTC') RETURNING id INTO a;
+    VALUES (s1, anna, timestamptz '2058-09-01 22:00 UTC', timestamptz '2058-09-02 22:00 UTC') RETURNING id INTO a;
     INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
-    VALUES (s1, bo, timestamptz '2030-09-08 22:00 UTC', timestamptz '2030-09-09 22:00 UTC') RETURNING id INTO b;
+    VALUES (s1, bo, timestamptz '2058-09-08 22:00 UTC', timestamptz '2058-09-09 22:00 UTC') RETURNING id INTO b;
     INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
-    VALUES (s2, other, timestamptz '2030-09-01 22:00 UTC', timestamptz '2030-09-02 22:00 UTC') RETURNING id INTO o;
+    VALUES (s2, other, timestamptz '2058-09-01 22:00 UTC', timestamptz '2058-09-02 22:00 UTC') RETURNING id INTO o;
     INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", date, "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", decision, "substituteId") VALUES
-      (s1, pass, DATE '2030-09-02', garden, timestamptz '2030-09-02 08:00 UTC', timestamptz '2030-09-02 08:20 UTC', a, anna, 'SUBSTITUTE', bo),
-      (s1, hall_pass, DATE '2030-09-09', hall, timestamptz '2030-09-09 09:00 UTC', timestamptz '2030-09-09 09:30 UTC', b, bo, 'NO_COVER', NULL),
-      (s2, other_pass, DATE '2030-09-02', away, timestamptz '2030-09-02 08:00 UTC', timestamptz '2030-09-02 08:20 UTC', o, other, 'NO_COVER', NULL);
+      (s1, pass, DATE '2058-09-02', garden, timestamptz '2058-09-02 08:00 UTC', timestamptz '2058-09-02 08:20 UTC', a, anna, 'SUBSTITUTE', bo),
+      (s1, hall_pass, DATE '2058-09-09', hall, timestamptz '2058-09-09 09:00 UTC', timestamptz '2058-09-09 09:30 UTC', b, bo, 'NO_COVER', NULL),
+      (s2, other_pass, DATE '2058-09-02', away, timestamptz '2058-09-02 08:00 UTC', timestamptz '2058-09-02 08:20 UTC', o, other, 'NO_COVER', NULL);
   END IF;
 
   SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';

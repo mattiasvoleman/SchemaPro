@@ -4,7 +4,7 @@ import type { Logger } from '@nestjs/common';
 import { createPrismaMock, createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { MemoryOutbound } from '../../test/utils/outbound-memory';
 import type { PrismaService } from '../database/prisma.service';
-import { EMAIL_TIMEOUT_MS, NOTICE_LEASE_MS, NotificationDeliveryService } from './notification-delivery.service';
+import { EMAIL_INTERVAL_MS, EMAIL_TIMEOUT_MS, NOTICE_LEASE_MS, NotificationDeliveryService } from './notification-delivery.service';
 import type { OutboxEntry, OutboxSettled } from './notification-outbox';
 
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -61,6 +61,12 @@ const resend = () => {
 };
 
 describe('NotificationDeliveryService (e-mail)', () => {
+  // The probe of the outgoing queue (scripts/test/probe-utkorg.ts) judges the pace of the mails by this number, as the delivery states it (g591 L-4), so that a step the code changes is
+  // the step the probe judges by. Then nothing else holds the number itself: here it is held to the provider's rate, Resend's two requests a second, one mail at most every 500 ms.
+  it('keeps the provider\'s rate: a mail at most every 500 ms (Resend\'s default of two requests a second)', () => {
+    expect(EMAIL_INTERVAL_MS).toBeGreaterThanOrEqual(500);
+  });
+
   let tx: TxMock;
   let prisma: ReturnType<typeof createPrismaMock>;
   let store: MemoryOutbound;

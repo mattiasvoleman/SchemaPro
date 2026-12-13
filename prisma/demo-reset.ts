@@ -204,7 +204,8 @@ export async function describeExistingDemoSchool(
 
 export type SeedSchoolDeletion =
   | { kind: 'ABSENT' }
-  | { kind: 'DELETED'; schoolId: string }
+  /** `logins`: how many of the school's people held a login, which went with their rows (g426 L-3). A count, never who. */
+  | { kind: 'DELETED'; schoolId: string; logins: number }
   /** A dry run (`write: false`): the school is there and would be deleted. */
   | { kind: 'MAY_BE_DELETED'; schoolId: string }
   | { kind: 'REFUSED'; schoolId: string; refusal: Refusal };
@@ -213,7 +214,8 @@ export type SeedSchoolDeletion =
  * Deletes the school a seed of fictional people made (prisma/seed-hogstadium.ts), and only if it is that school: the same lock, the same
  * judgement and the same single transaction as the demo school's reset, applied to the seed's own slug, name and domain. `School.slug` is
  * unique, so a real school that had been given the slug would have been found by `--reset` and deleted with all its data
- * (the review of #405, L-5). A refusal is a return with nothing written.
+ * (the review of #405, L-5). A refusal is a return with nothing written. The logins the school's people held go with their rows and are not written back (the seed makes
+ * the school again from nothing): the result counts them, so that the one who ran it can invite those people again.
  */
 export async function deleteSeedSchool(client: PrismaClient, spec: DemoSpec, options: { write?: boolean } = {}): Promise<SeedSchoolDeletion> {
   const write = options.write ?? true;
@@ -225,8 +227,11 @@ export async function deleteSeedSchool(client: PrismaClient, spec: DemoSpec, opt
       const refusal = judgeDemoSchool(await readFacts(tx, spec, school.id, school.name), spec);
       if (refusal !== null) return { kind: 'REFUSED' as const, schoolId: school.id, refusal };
       if (!write) return { kind: 'MAY_BE_DELETED' as const, schoolId: school.id };
+      // The demo school's reset writes a login back to the new row; this school is made again by the seed, which has no login to give. A person a tester linked to a
+      // Supabase user loses it here, and the report says how many (g426 L-3), as the demo's does.
+      const logins = await readLogins(tx, school.id);
       await tx.school.delete({ where: { id: school.id } });
-      return { kind: 'DELETED' as const, schoolId: school.id };
+      return { kind: 'DELETED' as const, schoolId: school.id, logins: logins.own.length + logins.shared };
     },
     { timeout: 120_000, maxWait: 30_000 },
   );
@@ -240,6 +245,17 @@ export async function deleteSeedSchool(client: PrismaClient, spec: DemoSpec, opt
  */
 export async function judgeSeedDatabase(client: PrismaClient): Promise<Refusal | null> {
   return client.$transaction(async (tx) => judgeDatabase(await readDatabase(tx)), { timeout: 30_000, maxWait: 30_000 });
+}
+
+/**
+ * What the högstadium seed says of a deletion that went through (g426 L-3). The count is what the school's people held: a login only they held is gone with the row, and
+ * one another school's person holds as well stays that person's. Either way the person here has none any more, so it is the person who is asked to be invited again.
+ * No Supabase user is touched, and nobody is named.
+ */
+export function describeSeedDeletion(deleted: SeedSchoolDeletion): string {
+  const sentence = 'Deleted the högstadium school.';
+  if (deleted.kind !== 'DELETED' || deleted.logins === 0) return sentence;
+  return `${sentence} Logins that went with their rows: ${deleted.logins}. No Supabase user was touched: invite the person again at /admin/people.`;
 }
 
 /** The sentences a person reads of a result. Counts, never an address and never a name. */

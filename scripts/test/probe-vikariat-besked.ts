@@ -198,9 +198,13 @@ async function main(): Promise<void> {
         (notifications as unknown as { notifyUsers: unknown }).notifyUsers = real;
       }
       assert.equal(await cancelled(school), 75);
-      const told = new Set((await noticesOf(school)).map((notice) => notice.startsAt));
-      const lessonsTold = school.lessons.filter((lesson) => !poisoned.has(lesson.lessonId)).length;
-      assert.ok(told.size > 0, `${lessonsTold} lessons of 75 were told`);
+      // Every lesson but the poisoned piece's is told, to each person of it, and the piece itself is told to nobody: the pieces before and after it are written whole (g579 L-8; it was
+      // "something was told", which a run that wrote one piece of three would pass).
+      const toldLessons = school.lessons.filter((lesson) => !poisoned.has(lesson.lessonId));
+      const expected = toldLessons.reduce((sum, lesson) => sum + lesson.recipients.length, 0);
+      const notices = await noticesOf(school);
+      assert.equal(notices.length, expected, `${toldLessons.length} lessons of 75 were told: ${notices.length} notices of ${expected}`);
+      assert.equal(new Set(notices.map((notice) => `${notice.userId}|${notice.startsAt}`)).size, notices.length, 'nobody twice for one lesson');
     });
 
     await check('(vb-e) a database error that a step of a piece swallows (RealtimeService.notifyLessonsChanged swallows its own) leaves the piece\'s transaction aborted, and its COMMIT is a silent ROLLBACK: the piece is not taken for written, it is tried again, and every notice is there and every mail is for a notice that exists', async () => {

@@ -196,8 +196,8 @@ async function main() {
       `INSERT INTO "MasterLessons" ("schoolId","academicYearId","subjectId","studentGroupId","teacherId","coTeacherId","roomId","dayOfWeek","startTime","endTime","recurrence","startDate","endDate","isParked","updatedAt") ` +
       `VALUES ('${a.school}','${a.year}','${mat}','${cls}',${teacher ? `'${teacher}'` : 'NULL'},${co ? `'${co}'` : 'NULL'},${room ? `'${room}'` : 'NULL'},${day},'${from}','${to}','${rec}',${start ? `'${start}'` : 'NULL'},${end ? `'${end}'` : 'NULL'},${parked},now())`;
     const jullov = `INSERT INTO "SchoolBreaks" ("schoolId","academicYearId",name,"startDate","endDate",kind,"updatedAt") VALUES ('${a.school}','${a.year}','jullov','2026-12-21','2027-01-08','HOLIDAY',now())`;
-    const shared = (room: string, mode: string, capacity: number | null) =>
-      `WITH r AS (UPDATE "Rooms" SET "canBeShared" = true, capacity = ${capacity ?? 'NULL'} WHERE id = '${room}' RETURNING 1) ` +
+    const shared = (room: string, mode: string, capacity: number | null, marked = true) =>
+      `WITH r AS (UPDATE "Rooms" SET "canBeShared" = ${marked}, capacity = ${capacity ?? 'NULL'} WHERE id = '${room}' RETURNING 1) ` +
       `INSERT INTO "LunchSettings" ("schoolId","lunchEnabled","lunchStartTime","lunchEndTime","lunchMinutes","placementSharedMode","updatedAt") SELECT '${a.school}', false, '11:00', '12:30', 30, '${mode}'::"PlacementRuleMode", now() FROM r ` +
       `ON CONFLICT ("schoolId") DO UPDATE SET "placementSharedMode" = '${mode}'::"PlacementRuleMode"`;
     const extra = (lessonSql: string, cls: string) => `WITH l AS (${lessonSql} RETURNING id) INSERT INTO "MasterLessonGroups" ("schoolId","masterLessonId","studentGroupId") SELECT '${a.school}', id, '${cls}' FROM l`;
@@ -211,6 +211,10 @@ async function main() {
       { label: 'the same room', expect: 'ROOM', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'different rooms', expect: 'ok', rows: [lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r1)] },
       { label: 'a room the school marked shareable, with a capacity, under a rule for shared rooms that is on (the application counts the seats)', expect: 'ok', rows: [shared(r3, 'SOFT', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      // Under HARD too the database does not count the seats (the application does, and refuses what overflows): the room is exempt under both modes that are on (g675b L-3, N06b).
+      { label: 'a room the school marked shareable, with a capacity, under HARD: the same, the seats are the application\'s to count', expect: 'ok', rows: [shared(r3, 'HARD', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
+      // The mark is what exempts a room, not the rule alone (N08): a room nobody marked is held as every room, whatever the school's rule says and whatever its capacity.
+      { label: 'a room that is NOT marked shareable, with a capacity, under a rule that is on: held as every room', expect: 'ROOM', rows: [shared(r3, 'SOFT', 60, false), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'a room marked shareable while the school\'s rule for shared rooms is off: held as every room', expect: 'ROOM', rows: [shared(r3, 'OFF', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'a room marked shareable that has no capacity, under a rule that is on: held as every room', expect: 'ROOM', rows: [shared(r3, 'SOFT', null), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7b, 2, '09:00', '10:00', t1, null, r3)] },
       { label: 'the same class in a shareable room is a GROUP double, not a ROOM one', expect: 'GROUP', rows: [shared(r3, 'SOFT', 60), lesson(c7a, 2, '09:00', '10:00', t3, null, r3), lesson(c7a, 2, '09:00', '10:00', t1, null, r3)] },

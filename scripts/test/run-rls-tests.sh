@@ -42,6 +42,35 @@ while [ "$(midnight_near)" = "t" ]; do
   sleep 15
 done
 
+# The guard above holds the start of the run, and only that: a run is minutes long, and what follows it in the same CI job (the probes, which take longer) crosses a midnight
+# unguarded, so a failure around 01:00 or 02:00 Swedish time that nothing explains may be the day moving under a section (g682 F4). The guard cannot reach those; the run can
+# say, when it fails, that the day it started on is not the day it ended on, so the reader does not look for a defect first. The two days it names are the ones the sections
+# count in: the database's UTC day (current_date) and the school's (school_today(), Stockholm).
+# A question to the database that gets 15 seconds where there is a `timeout` to give them (the CI runners have one; a Mac has none, and asks as before).
+quickly() {
+  if command -v timeout >/dev/null 2>&1; then timeout 15 "$@"; else "$@"; fi
+}
+# The trap runs when the run has failed, and a database that does not answer must not hold the job to its time limit: an answer that does not come is no answer, and the note is left
+# unsaid (g730 F9).
+days_now() {
+  quickly docker compose exec -T "$DB_SERVICE" psql -U "$DB_OWNER" -d "$DB_NAME" -tAc \
+    "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD') || ' UTC, ' || to_char(now() AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD') || ' Stockholm'" 2>/dev/null \
+    | tr -d '\r' || true
+}
+days_at_start="$(days_now)"
+say_if_the_day_moved() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [ -n "$days_at_start" ]; then
+    local days_now_text
+    days_now_text="$(days_now)"
+    if [ -n "$days_now_text" ] && [ "$days_now_text" != "$days_at_start" ]; then
+      echo "==> NOTE: the day moved during this run (started ${days_at_start}, failed ${days_now_text}). The fixtures are dated by the day they are applied, and a section that counts" >&2
+      echo "    dates can fail for that alone: run it again before looking for a defect." >&2
+    fi
+  fi
+}
+trap say_if_the_day_moved EXIT
+
 echo "==> Applying fixtures as ${DB_OWNER}"
 # The last line of the fixtures script is the id of the primary school; the
 # unprivileged role cannot discover it, so it is captured here and passed in.

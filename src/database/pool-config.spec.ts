@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaPgWithEndedTransactionGuard } from './ended-transaction-guard';
-import { createPgAdapter, pgAdapterSettings, poolErrorLogging } from './pool-config';
+import { createPgAdapter, pgAdapterSettings, poolErrorLogging, poolTimeoutWarning } from './pool-config';
+import { CONNECTION_WAIT_MS } from './prisma.service';
 
 /** docker-compose.yml's API connection, which the latency gate sizes at 25. */
 const COMPOSE_URL =
@@ -116,15 +117,47 @@ describe('pgAdapterSettings', () => {
   });
 });
 
+describe('poolTimeoutWarning (g424 L-3)', () => {
+  const warn = (url: string): string | null => poolTimeoutWarning(pgAdapterSettings(url));
+
+  it('is silent for a URL with no pool_timeout and for one of 1 to 10 seconds', () => {
+    expect(warn(BARE_URL)).toBeNull();
+    expect(warn(COMPOSE_URL)).toBeNull();
+    expect(warn(`${BARE_URL}?pool_timeout=1`)).toBeNull();
+    expect(warn(`${BARE_URL}?pool_timeout=10`)).toBeNull();
+  });
+
+  it('speaks for a wait longer than the API gives a call, which keeps a place the call has left', () => {
+    expect(warn(`${BARE_URL}?pool_timeout=11`)).toMatch(/above 10 seconds/);
+    expect(warn(`${BARE_URL}?pool_timeout=30`)).toMatch(/Leave pool_timeout out of the URL/);
+  });
+
+  it('speaks for no limit, which is the longest wait there is', () => {
+    expect(warn(`${BARE_URL}?pool_timeout=0`)).toMatch(/to 0, which is no limit/);
+  });
+
+  it('does not echo the value', () => {
+    expect(warn(`${BARE_URL}?pool_timeout=3600`)).not.toContain('3600');
+  });
+
+  it('is held to the wait the API itself states: the default is that wait', () => {
+    // The two numbers are one decision in two files (pool-config.ts cannot import prisma.service.ts, which imports it).
+    expect(pgAdapterSettings(BARE_URL).pool.connectionTimeoutMillis).toBe(CONNECTION_WAIT_MS);
+  });
+});
+
 describe('createPgAdapter', () => {
   let logError: jest.SpyInstance;
+  let logWarn: jest.SpyInstance;
 
   beforeEach(() => {
     logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    logWarn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     logError.mockRestore();
+    logWarn.mockRestore();
   });
 
   /** An error the way pg raises one: a code, and a message naming the server. */
@@ -161,6 +194,24 @@ describe('createPgAdapter', () => {
     expect(logError).toHaveBeenCalledWith(
       'An idle pooled database connection failed and left the pool (code: ECONNRESET).',
     );
+  });
+
+  it('warns once at start for a pool_timeout the API does not hold to, and says nothing for one it does (g424 L-3)', () => {
+    createPgAdapter(COMPOSE_URL);
+    createPgAdapter(`${COMPOSE_URL}&pool_timeout=10`);
+    expect(logWarn).not.toHaveBeenCalled();
+    createPgAdapter(`${COMPOSE_URL}&pool_timeout=30`);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    expect(logWarn.mock.calls[0]![0]).toMatch(/pool_timeout above 10 seconds/);
+  });
+
+  it('logs the warning and nothing of the URL beside it: not the password, the host or the value (g424 L-3)', () => {
+    createPgAdapter(`${COMPOSE_URL}&pool_timeout=3600`);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    // The line is the function's own text, as it stands; a message that carried the URL (or a part of it) along would differ from it.
+    expect(logWarn.mock.calls[0]).toEqual([poolTimeoutWarning(pgAdapterSettings(`${COMPOSE_URL}&pool_timeout=3600`))]);
+    const said = JSON.stringify(logWarn.mock.calls);
+    for (const secret of ['app_authenticated_local', '@db', 'schema=public', '3600']) expect(said).not.toContain(secret);
   });
 
   it('hands the adapter the transaction-connection logger too', () => {
