@@ -113,6 +113,7 @@ import type { NotificationsService } from '../../src/notifications/notifications
 import { BASIS_PARTS } from '../../src/optimization/candidate-basis';
 import { OptimizationJobsService } from '../../src/optimization/optimization-jobs.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
+import { lockYearForRegeneration, SCHEDULE_BUSY } from '../../src/optimization/regeneration-lock';
 import { ScheduleCandidatesService, yearHasActiveCandidateRun } from '../../src/optimization/schedule-candidates.service';
 import { deviationsFinding } from '../../src/publication/deviation-finding';
 import { LunchSettingsService } from '../../src/resources/lunch-settings.service';
@@ -1234,6 +1235,69 @@ export async function scheduleCandidateChecks(
       assert.deepEqual(sortedContent(applied3), third.rows[1]!.lessons.map(asMasterContent).sort(), 'the draft is not the apply’s');
       assert.notDeepEqual(sortedContent(await masters()), content);
       console.log(`     sc-g: the restore behind a held apply answered ${busy.code} after ${waited} ms; ${await masterCount()} masters`);
+    });
+
+    await check('(sc-w) a Generera, a second click and a schemaförslag run queued behind a rewrite of the year each answer 409 SCHEDULE_BUSY after their own 5 s, none CANDIDATES_RUNNING: no start holds the start lock while it waits for the year (g699 L-6)', async () => {
+      // A rewrite in progress: the year's regeneration lock, exclusive, as an apply, a restore or a Ta in holds it.
+      const reached = deferred<number>();
+      const gate = deferred<void>();
+      pendingReleases.push(() => gate.resolve());
+      const rewriting = settled(
+        second.withRls(
+          admin,
+          async (tx) => {
+            await lockYearForRegeneration(tx, year);
+            const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+            reached.resolve(pid);
+            await gate.promise;
+          },
+          { timeoutMs: 60_000 },
+        ),
+      );
+      await parked(reached.promise, rewriting, 'the rewrite');
+      const written = async () =>
+        (
+          await one<{ jobs: number; runs: number }>(
+            `SELECT (SELECT count(*) FROM "OptimizationJobs" WHERE "academicYearId" = $1)::int AS jobs,
+                    (SELECT count(*) FROM "ScheduleCandidateRuns" WHERE "academicYearId" = $1)::int AS runs`,
+            [year],
+          )
+        );
+      const before = await written();
+      /** How many backends wait for an advisory lock now: each start is seen waiting before the next one begins, in the order they would queue. */
+      const waiters = async () =>
+        (await one<{ n: number }>(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'`)).n;
+      const seen = async (n: number, what: string) => {
+        for (let tries = 0; (await waiters()) < n; tries++) {
+          if (tries > 1500) throw new Error(`${what} never waited (${await waiters()} waiting, wanted ${n})`);
+          await sleep(10);
+        }
+      };
+      const timed = <T>(work: Promise<T>) => {
+        const began = Date.now();
+        return settled(work).then((outcome) => ({ outcome, ms: Date.now() - began }));
+      };
+      const first = timed(jobs.start(year, admin));
+      await seen(1, 'the first Generera start');
+      const click = timed(jobs.start(year, admin));
+      await seen(2, 'the second click');
+      const run = timed(candidates.start({ academicYearId: year, count: 2 }, admin));
+      await seen(3, 'the schemaförslag start');
+      const answers = await Promise.all([first, click, run]);
+      const said = answers.map(({ outcome, ms }) => ({ ms, ...(outcome.ok ? { status: 200, code: 'STARTED' } : bodyOf(outcome.error)) }));
+      assert.deepEqual(
+        said.map((answer) => [answer.status, answer.code]),
+        [[409, SCHEDULE_BUSY], [409, SCHEDULE_BUSY], [409, SCHEDULE_BUSY]],
+        `the starts were answered ${JSON.stringify(said.map((answer) => [answer.status, answer.code, answer.ms]))}`,
+      );
+      // Each waited its own 5 s for the year at the same time. With the start lock held through that wait the second click would have waited the first's 5 s
+      // for it and its own 5 s after (about 10 s), and the schemaförslag start would have run out of its own 5 s behind them: CANDIDATES_RUNNING.
+      for (const answer of said) assert.ok(answer.ms >= 4_900 && answer.ms < 7_500, `a start was answered after ${answer.ms} ms: ${JSON.stringify(said)}`);
+      assert.deepEqual(await written(), before, 'a refused start wrote a row');
+      gate.resolve();
+      const done = await rewriting;
+      assert.ok(done.ok, `the rewrite failed: ${done.ok ? '' : describe(done.error)}`);
+      console.log(`     sc-w: three starts behind a rewrite answered ${said.map((answer) => `${answer.code} after ${answer.ms} ms`).join(', ')}`);
     });
 
     await check('(sc-h) a generate whose fetch predates an apply is GENERATE_STALE; a job’s solve refuses an apply and a start, and a hand delete during it ends the job GENERATE_STALE', async () => {

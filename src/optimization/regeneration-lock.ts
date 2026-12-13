@@ -77,8 +77,13 @@ export async function lockYearForRegeneration(
  * other is running and then inserts its own row; under this lock the second
  * of two simultaneous clicks reads the first one's row instead of passing the
  * same check beside it, so the engine never gets two solve streams for one
- * year. Taken before any other advisory lock of the start, and held only for
- * the check and the insert. A wait past 5 s is answered with `busyCode`.
+ * year. Taken AFTER the year's lock (shared by Generera's start, exclusive by
+ * a run's: lockYearForGrundschemaEdit, lockYearForRegeneration) and before
+ * any other advisory lock of the start, and held only for the check and the
+ * insert, never while the year's lock is waited for: a start queued behind
+ * another waits for its few statements, not for a rewrite (g699 L-6). No one
+ * takes the year's lock with this one in hand, so the order cannot cycle.
+ * A wait past 5 s is answered with `busyCode`.
  */
 export async function lockYearForSolveStart(
   tx: PrismaClient,
