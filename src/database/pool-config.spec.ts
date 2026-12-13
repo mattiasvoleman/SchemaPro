@@ -205,6 +205,15 @@ describe('createPgAdapter', () => {
     expect(logWarn.mock.calls[0]![0]).toMatch(/pool_timeout above 10 seconds/);
   });
 
+  it('logs the warning and nothing of the URL beside it: not the password, the host or the value (g424 L-3)', () => {
+    createPgAdapter(`${COMPOSE_URL}&pool_timeout=3600`);
+    expect(logWarn).toHaveBeenCalledTimes(1);
+    // The line is the function's own text, as it stands; a message that carried the URL (or a part of it) along would differ from it.
+    expect(logWarn.mock.calls[0]).toEqual([poolTimeoutWarning(pgAdapterSettings(`${COMPOSE_URL}&pool_timeout=3600`))]);
+    const said = JSON.stringify(logWarn.mock.calls);
+    for (const secret of ['app_authenticated_local', '@db', 'schema=public', '3600']) expect(said).not.toContain(secret);
+  });
+
   it('hands the adapter the transaction-connection logger too', () => {
     // The adapter attaches this to a connection only once a transaction holds
     // one, which takes a live server; what can be pinned without one is that
