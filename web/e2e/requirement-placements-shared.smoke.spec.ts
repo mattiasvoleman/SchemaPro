@@ -4,6 +4,11 @@ import { SHARED_PLACEMENTS_SCENARIO, SHARED_POST, SHARED_POST_SHAPE } from "./st
 import { STUB_ORIGIN } from "./stub/sessions";
 import { TEACHERS } from "./stub/fixtures/world";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Förlägg on a post that shares its lessons between teachers, where its fields
  * and its lines stand.

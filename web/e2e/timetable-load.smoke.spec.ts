@@ -3,6 +3,11 @@ import { settle, signIn, watchStubMisses } from "./signed-in";
 import { loadWorld, serveLoadWorld, type LoadLesson, type LoadWorld } from "./timetable-world";
 import { STUB_ORIGIN } from "./stub/sessions";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * /admin/timetable with 800 lessons (e2e/timetable-world.ts): what the board does under the load it is built for.
  *

@@ -3,6 +3,11 @@ import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 import { STUB_ORIGIN } from "./stub/sessions";
 import { SUBJECTS } from "./stub/fixtures/world";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Ämne on Timplansposter: the matrix narrowed to one subject, in a browser.
  *

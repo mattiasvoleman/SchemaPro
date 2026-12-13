@@ -6,6 +6,11 @@ import { PLACEMENT_WRITE_SCENARIO } from "./stub/fixtures/timplan-board";
 import { TEACHERS } from "./stub/fixtures/world";
 import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Förlägg i veckan, a PAIR and the week picked (D2), in a browser.
  *
