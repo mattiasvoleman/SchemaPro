@@ -1,6 +1,7 @@
 import { AREA_LABELS, PROFILE_LABELS } from '../auth/admin-areas';
 import { EnvironmentVariables } from '../config/env.validation';
 import { SCHOOL_HEADER } from '../auth/school-choice';
+import { PER_ADDRESS_INVITATIONS, PER_LOGIN_INVITATIONS } from '../users/invitation-throttler.guard';
 
 /**
  * The prose of the OpenAPI document (info.description and the pieces the
@@ -61,7 +62,7 @@ Varje läsning av personuppgifter skrivs till läsloggen (vem läste vems uppgif
 
 ## Hastighetsbegränsning
 
-Gatewayen begränsar anropen per klientadress. Standardvärdet är ${defaults.THROTTLE_LIMIT} anrop per ${defaults.THROTTLE_TTL_SECONDS} sekunder; driftmiljön kan sätta ett annat. Vissa routes har en egen, strängare gräns, som står i \`x-rate-limit\` på operationen. Överskrids den svarar gatewayen 429 med \`Retry-After\`; svaren bär \`X-RateLimit-Limit\`, \`X-RateLimit-Remaining\` och \`X-RateLimit-Reset\`.
+Gatewayen begränsar anropen per klientadress. Standardvärdet är ${defaults.THROTTLE_LIMIT} anrop per ${defaults.THROTTLE_TTL_SECONDS} sekunder; driftmiljön kan sätta ett annat. Vissa routes har en egen, strängare gräns, som står i \`x-rate-limit\` på operationen. Massinbjudan (\`POST /api/v1/users/invitations\`) är undantaget: \`x-rate-limit\` är där adressens tak (${PER_ADDRESS_INVITATIONS.limit} anrop per ${PER_ADDRESS_INVITATIONS.ttl / 1000} sekunder, högt för att en skola är en adress), och den gräns som gäller är ${PER_LOGIN_INVITATIONS.limit} anrop per ${PER_LOGIN_INVITATIONS.ttl / 1000} sekunder per inloggning. Överskrids en gräns svarar gatewayen 429 med \`Retry-After\`; svaren bär \`X-RateLimit-Limit\`, \`X-RateLimit-Remaining\` och \`X-RateLimit-Reset\`.
 
 ## Fel
 
