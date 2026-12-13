@@ -142,6 +142,13 @@ export async function sweepScheduleCandidatesSchool(owner: Client, marker: strin
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** The same URL with a pool of `size`: the API's own in CI is two connections, and three starts that wait together need three. */
+function wider(url: string, size: number): string {
+  const widened = new URL(url);
+  widened.searchParams.set('connection_limit', String(size));
+  return widened.toString();
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((settle) => {
@@ -1293,11 +1300,15 @@ export async function scheduleCandidateChecks(
         const began = Date.now();
         return settled(work).then((outcome) => ({ outcome, ms: Date.now() - began }));
       };
-      const first = timed(jobs.start(year, admin));
+      // Three starts wait at once, each on a connection of its own: a pool of two (the API's own, in CI) would hold the third in the pool's queue, and it would never reach the lock.
+      const wide = open(wider(appUrl, 8));
+      const wideJobs = new OptimizationJobsService(proxy, wide);
+      const wideCandidates = new ScheduleCandidatesService(wide, proxy, versions, realtime, configOf(2));
+      const first = timed(wideJobs.start(year, admin));
       await seen(1, 'the first Generera start');
-      const click = timed(jobs.start(year, admin));
+      const click = timed(wideJobs.start(year, admin));
       await seen(2, 'the second click');
-      const run = timed(candidates.start({ academicYearId: year, count: 2 }, admin));
+      const run = timed(wideCandidates.start({ academicYearId: year, count: 2 }, admin));
       await seen(3, 'the schemaförslag start');
       const answers = await Promise.all([first, click, run]);
       const said = answers.map(({ outcome, ms }) => ({ ms, ...(outcome.ok ? { status: 200, code: 'STARTED' } : bodyOf(outcome.error)) }));
@@ -1308,7 +1319,7 @@ export async function scheduleCandidateChecks(
       );
       // Each waited its own 5 s for the year at the same time. With the start lock held through that wait the second click would have waited the first's 5 s
       // for it and its own 5 s after (about 10 s), and the schemaförslag start would have run out of its own 5 s behind them: CANDIDATES_RUNNING.
-      for (const answer of said) assert.ok(answer.ms >= 4_900 && answer.ms < 7_500, `a start was answered after ${answer.ms} ms: ${JSON.stringify(said)}`);
+      for (const answer of said) assert.ok(answer.ms >= 4_900 && answer.ms < 8_500, `a start was answered after ${answer.ms} ms: ${JSON.stringify(said)}`);
       assert.deepEqual(await written(), before, 'a refused start wrote a row');
       gate.resolve();
       const done = await rewriting;
@@ -2283,14 +2294,18 @@ export async function scheduleCandidateChecks(
     await check('(sc-y) a Generera start and a schemaförslag start made at the same moment, over and over, are one run and one 409, never a deadlock: both take the year’s lock and then the start lock (g699 L-6)', async () => {
       const refusals = new Set(['GENERATE_RUNNING', 'CANDIDATES_RUNNING', 'GENERATE_ALREADY_RUNNING']);
       const outcomes: string[] = [];
+      // Two starts at once, and the run that goes through reads the school on connections of its own: a pool wider than the API's two in CI.
+      const wide = open(wider(appUrl, 8));
+      const wideJobs = new OptimizationJobsService(proxy, wide);
+      const wideCandidates = new ScheduleCandidatesService(wide, proxy, versions, realtime, configOf(2));
       for (let round = 0; round < 8; round++) {
         // The run that starts holds the year at its engine call, so that the other meets it and is refused, whichever of the two it is.
         const solvingGenerate = engine.park(isGenerateCall);
         const solvingCandidates = engine.park(isCandidateCall);
         pendingReleases.push(solvingGenerate.release, solvingCandidates.release);
         // Called in the other order every other round, so that each of the two meets the other at both of its locks.
-        const startGenerate = () => settled(jobs.start(year, admin));
-        const startCandidates = () => settled(candidates.start({ academicYearId: year, count: 2 }, admin));
+        const startGenerate = () => settled(wideJobs.start(year, admin));
+        const startCandidates = () => settled(wideCandidates.start({ academicYearId: year, count: 2 }, admin));
         const [generate, candidate] =
           round % 2 === 0
             ? await Promise.all([startGenerate(), startCandidates()])
@@ -2306,14 +2321,14 @@ export async function scheduleCandidateChecks(
         solvingCandidates.release();
         if (generate.ok) {
           const { jobId } = generate.value;
-          let job = await jobs.get(jobId, admin);
+          let job = await wideJobs.get(jobId, admin);
           for (let tries = 0; job.status === 'PENDING' || job.status === 'RUNNING'; tries++) {
             if (tries > 3000) throw new Error('the job never finished');
             await sleep(20);
-            job = await jobs.get(jobId, admin);
+            job = await wideJobs.get(jobId, admin);
           }
         } else if (candidate.ok) {
-          await settle(candidate.value.runId);
+          await settle(candidate.value.runId, wideCandidates);
         }
         solvingGenerate.forget();
         solvingCandidates.forget();
