@@ -511,7 +511,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       }
       const before = await dbNow();
       await pause();
-      const job = new GallringJob(api, { deleteUser: async () => undefined } as unknown as SupabaseAdminService, undefined, new JobRunner(api));
+      const job = new GallringJob(api, { isConfigured: true, deleteUser: async () => undefined } as unknown as SupabaseAdminService, undefined, new JobRunner(api));
       await job.runSchool(s);
       const left = await one<{ att: string; abs: string }>(
         `SELECT (SELECT count(*) FROM "AttendanceRecords" WHERE id = $1)::text AS att, (SELECT count(*) FROM "AbsenceReports" WHERE id = $2)::text AS abs`,
