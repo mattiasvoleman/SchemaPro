@@ -470,6 +470,14 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
       assert.ok(waited && !settled, `the claim answered before the reactivation committed (waited ${waited}, settled ${settled})`);
       assert.deepEqual(await claimed, [], 'the claim answered for a person reactivated while it waited');
 
+      // A login the provider would not delete is counted against a person who has LEFT, and no one else (g670b SQ9, 673-04): the reactivated person is active now, and the
+      // night's report of a failed login for them is answered with nothing and remembers nothing. Without the condition on `isActive` the memory would start for the
+      // person who is back, and a run that is told of them would park a login that should stay.
+      const failed = (userId: string) =>
+        api.withDeliveryService((tx) => tx.$queryRaw<Array<{ n: number }>>`SELECT app.gallring_login_failed(${run}::uuid, ${userId}::uuid) AS n`);
+      assert.deepEqual(await failed(back.id), [{ n: 0 }], 'a failed login was counted against a person who is active');
+      assert.equal(await count(`SELECT count(*) AS n FROM "GallringLoginFailures" WHERE "userId" = $1`, [back.id]), 0, 'a person who is active has a memory of a failed login');
+
       // Through the night: while the first person's login is being deleted,
       // the second is reactivated, and the night no longer touches them.
       const first = await person('STUDENT', 'first', true, true);
