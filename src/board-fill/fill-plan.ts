@@ -77,6 +77,12 @@ export interface FillOptions {
    * five past, and no start is asked that no one can tell from its neighbour. Absent: STEP.
    */
   starts?: 'STEP' | 'POINTS';
+  /**
+   * With POINTS: a lesson this call lays is a point like the lessons that stood before it (its start, its end and the end's corridor), so a brick begun after it is asked about a start
+   * right after it or right before it. Without it the starts are the ones the school had when the call began: on a week with nothing laid that is the frame's two ends and what the
+   * constraints and meals name, and a class gets a lesson at the start of its day and one that ends at its end, and no lesson beside them. Absent: no (the call as it was).
+   */
+  growStarts?: boolean;
   /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   budgetMs?: number;
   /**
@@ -272,6 +278,21 @@ export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinute
   return [...points].filter((point) => point >= window.fromMinutes && point <= window.toMinutes).sort((a, b) => a - b);
 }
 
+/**
+ * A lesson laid is a point like those that stood: its start, its end and the end's corridor, and the starts a corridor before it for the classes still to be laid (`pointsOf` reads the same).
+ * True when the set grew.
+ */
+export function addLessonPoints(points: Set<number>, lesson: { startMinutes: number; endMinutes: number }, window: { fromMinutes: number; toMinutes: number }, ownCorridor: number, corridorsBefore: readonly number[]): boolean {
+  let grew = false;
+  for (const point of [lesson.startMinutes, lesson.endMinutes, lesson.endMinutes + ownCorridor, ...corridorsBefore.map((corridor) => lesson.startMinutes - corridor)]) {
+    if (point >= window.fromMinutes && point <= window.toMinutes && !points.has(point)) {
+      points.add(point);
+      grew = true;
+    }
+  }
+  return grew;
+}
+
 /** The start times of a brick of this length: the grid, or the points where it begins at one or ends at one. */
 export function startTimesOf(points: readonly number[] | null, window: { fromMinutes: number; toMinutes: number }, stepMinutes: number, length: number): number[] {
   const out = new Set<number>();
@@ -376,7 +397,10 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   let remaining = bricks.filter((brick) => !lockedOutOfEveryRoom.has(brick)).sort(byLongest);
   const judgeTries = options.judgeTries ?? 6;
   const judgeTriesMax = Math.max(judgeTries, options.judgeTriesMax ?? 24);
-  const points = options.starts === 'POINTS' ? pointsOf(world.data, window, [...new Set(remaining.map((brick) => brick.lesson.studentGroupId))]) : null;
+  let points = options.starts === 'POINTS' ? pointsOf(world.data, window, [...new Set(remaining.map((brick) => brick.lesson.studentGroupId))]) : null;
+  const pointSet = points !== null && options.growStarts ? new Set(points) : null;
+  /** The minutes a brick's class needs before the lesson laid (changeover.ts): as `pointsOf` reads them, for the classes of the bricks to be laid. */
+  let corridorsBefore: number[] | null = null;
   /** The bricks the first round left as JUDGE with starts it did not ask about, in the order they were tried, and the starts it asked about: the second round's. */
   const refused: Array<{ entry: FillLeft; asked: Set<string> }> = [];
 
@@ -410,6 +434,11 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
       isGenerated: false,
     };
     standing.push(lesson);
+    if (pointSet !== null) {
+      const context = possible.context;
+      corridorsBefore ??= [...new Set(bricks.map((other) => context.corridorOfGroup(other.lesson.studentGroupId)))];
+      if (addLessonPoints(pointSet, lesson, window, context.corridorOfGroup(lesson.studentGroupId), corridorsBefore)) points = [...pointSet].sort((a, b) => a - b);
+    }
     const result: FillPlaced = {
       brick,
       dayOfWeek: lesson.dayOfWeek,
