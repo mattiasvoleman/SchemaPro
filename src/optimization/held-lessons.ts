@@ -57,12 +57,47 @@ export interface HoldChoice {
   held: string[];
   /** The ones that are let go, and why. */
   released: Map<string, HoldRelease>;
+  /**
+   * The held lessons as the board counts them (g669b L-3): a lesson cut from a week is two rows in the table and one lesson on the board, so its halves' ids are one entry here.
+   * `held` is these, flat. What a run says of itself counts these, not the rows.
+   */
+  heldLessons: string[][];
+  /** How many lessons, each once however many rows it was cut into, were let go for each reason: `released` counted by lesson. */
+  releasedLessons: Partial<Record<HoldRelease, number>>;
 }
 
 const keyOf = (studentGroupId: string, subjectId: string): string => `${studentGroupId}:${subjectId}`;
 
 const inOrder = (a: HoldLesson, b: HoldLesson): number =>
   a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+const DAY = 86_400_000;
+
+/**
+ * The rows of lessons that have no post to count them by, gathered into the lessons the board shows: the halves of a lesson cut from a week are the same in everything but their weeks,
+ * and each begins the day after the one before it ends (restore-halves.ts chainsOfHalves). A row that is nobody's half is a lesson of its own.
+ */
+function lessonsOfRows(rows: readonly HoldLesson[]): HoldLesson[][] {
+  const same = (lesson: HoldLesson): string =>
+    [lesson.studentGroupId, lesson.subjectId, lesson.teacherId ?? '', lesson.dayOfWeek, lesson.startMinutes, lesson.minutes, lesson.recurrence ?? ''].join('|');
+  const byKind = new Map<string, HoldLesson[]>();
+  for (const row of rows) byKind.set(same(row), [...(byKind.get(same(row)) ?? []), row]);
+  const lessons: HoldLesson[][] = [];
+  for (const kind of byKind.values()) {
+    const left = [...kind].sort((a, b) => (a.startDate?.getTime() ?? -Infinity) - (b.startDate?.getTime() ?? -Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    while (left.length > 0) {
+      const chain = [left.shift()!];
+      for (;;) {
+        const end = chain[chain.length - 1]!.endDate;
+        const next = end ? left.findIndex((other) => other.startDate?.getTime() === end.getTime() + DAY) : -1;
+        if (next < 0) break;
+        chain.push(left.splice(next, 1)[0]!);
+      }
+      lessons.push(chain);
+    }
+  }
+  return lessons;
+}
 
 /** Whether lessons run inside the post's period: where the post has a first or a last day, they have one that is no wider. */
 const liesInside = (first: HoldLesson, last: HoldLesson, post: HoldPost): boolean =>
@@ -125,5 +160,15 @@ export function chooseHeldLessons(candidates: readonly HoldLesson[], byHand: rea
       }
     }
   }
-  return { held, released };
+  // Counted as the board counts: by lesson, not by row (g669b L-3). The lessons are the machine's own, whatever post judged them, so that the halves of one lesson are one whichever way each half
+  // was judged (a half that alone encloses the post's weeks is a lesson of its own to the fetch, and its other half is outside them).
+  const boardOf = new Map<string, number>();
+  lessonsOfRows(candidates).forEach((lesson, at) => lesson.forEach((half) => boardOf.set(half.id, at)));
+  const heldByLesson = new Map<number, string[]>();
+  for (const id of held) heldByLesson.set(boardOf.get(id)!, [...(heldByLesson.get(boardOf.get(id)!) ?? []), id]);
+  const releasedBy = new Map<HoldRelease, Set<number>>();
+  for (const [id, reason] of released) releasedBy.set(reason, (releasedBy.get(reason) ?? new Set<number>()).add(boardOf.get(id)!));
+  const releasedLessons: Partial<Record<HoldRelease, number>> = {};
+  for (const [reason, lessons] of releasedBy) releasedLessons[reason] = lessons.size;
+  return { held, released, heldLessons: [...heldByLesson.values()], releasedLessons };
 }

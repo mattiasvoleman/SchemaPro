@@ -432,8 +432,8 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
   afterEach(() => jest.restoreAllMocks());
 
   /** A week with one post left to lay (Swedish, 2 a week) after the machine's maths lessons were held. */
-  const held = (heldIds: string[], over: { draftIds?: string[] } = {}): PreparedSchedule =>
-    ({ ...prepared({ requirements: [{ id: 'a-swe', lessonsPerWeek: 2 }], draft: [] }), heldIds, draftIds: over.draftIds ?? [] }) as unknown as PreparedSchedule;
+  const held = (heldIds: string[], over: { draftIds?: string[]; heldLessons?: number } = {}): PreparedSchedule =>
+    ({ ...prepared({ requirements: [{ id: 'a-swe', lessonsPerWeek: 2 }], draft: [] }), heldIds, heldLessons: over.heldLessons ?? heldIds.length, draftIds: over.draftIds ?? [] }) as unknown as PreparedSchedule;
 
   it('asks the fetch to hold the machine\'s lessons, sends no start, writes only what the engine laid and says how many it held and laid', async () => {
     const { service, post, persist } = await build(WITH_START, held(['m-1', 'm-2', 'm-3']));
@@ -456,6 +456,19 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
     // The write is told which lessons were held (the last argument of persistMasterLessons), so that it leaves them and counts them as part of the draft it checks.
     expect(persist.mock.calls[0]!.at(-1)).toEqual(['m-1', 'm-2', 'm-3']);
     expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 3, used: 3, held: 3, moved: 0, laid: 2, dropped: {} });
+  });
+
+  it('says how many lessons it held as the board counts them: the halves of a lesson cut from a week are one, though all three rows are given to the engine (g669b L-3)', async () => {
+    const { service, post, persist } = await build(WITH_START, held(['m-1', 'm-2', 'm-3'], { heldLessons: 2 }));
+    post.mockReturnValue(
+      of({ data: { requestId: 'r-1', status: 'OPTIMAL', lessons: [lessonAt('a-swe', 2, '09:00:00', '09:50:00')], lunches: [] } }),
+    );
+
+    const result = await service.triggerScheduling('y-1', USER, null, null, { source: 'HOLD_REST' });
+
+    // The write still leaves the three rows where they stand; the run says two lessons.
+    expect(persist.mock.calls[0]!.at(-1)).toEqual(['m-1', 'm-2', 'm-3']);
+    expect(result.startedFrom).toEqual({ source: 'HOLD_REST', versionName: null, engine: 'USED', offered: 2, used: 2, held: 2, moved: 0, laid: 1, dropped: {} });
   });
 
   it('says which lessons it let go and why (the review of #669, M1 and M3), and counts them as offered: held, and let go, are the machine\'s lessons the grundschema had', async () => {
