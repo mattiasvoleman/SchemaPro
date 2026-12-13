@@ -467,6 +467,15 @@ describe('GallringJob', () => {
     expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise('))).toEqual([]);
   });
 
+  it('pseudonymises a person who was never invited whether or not the provider is configured: there is no login to delete, and the key is not asked about (g673 I2)', async () => {
+    const { job, calls, supabase } = night({ schools: ['s1'], due: [{ user_id: 'u-never', auth_id: 'a-0', invited: false }] });
+    supabase.isConfigured = false;
+    await job.tick();
+    expect(supabase.deleteUser).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.text.includes('app.gallring_login_failed('))).toEqual([]);
+    expect(calls.filter((c) => c.text.includes('app.gallring_pseudonymise(')).length).toBeGreaterThan(0);
+  });
+
   describe('a login that the provider will not delete (g582 L-3, g670-673 M1)', () => {
     const stuck = [{ user_id: 'u-stuck', auth_id: 'a-3', invited: true }];
     const failing = (options: Parameters<typeof night>[0] = {}) => {
