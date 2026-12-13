@@ -54147,22 +54147,24 @@ BEGIN
     said text;
   BEGIN
     BEGIN
-      FOR said IN SELECT unnest(ARRAY['11 minutes', '9 minutes', '-1 hour']) LOOP
+      FOR said IN SELECT unnest(ARRAY['10 minutes 30 seconds', '9 minutes 30 seconds', '-1 hour']) LOOP
         aged := gen_random_uuid();
         INSERT INTO "AckRequests" (id, "schoolId", title, body, rule, "createdAt")
-          VALUES (aged, school, 'Samtycke: ' || said, 'Text', 'ALL', now() - said::interval);
+          VALUES (aged, school, 'Samtycke: ' || said, 'Text', 'ALL', clock_timestamp() - said::interval);
         INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (aged, school, pg_temp.clf('p2'), pg_temp.clf('g1'));
-        IF said = '11 minutes' THEN
+        IF said = '10 minutes 30 seconds' THEN
           BEGIN
             INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
-            RAISE EXCEPTION 'checklistor 432: a question eleven minutes old was linked to a list';
+            RAISE EXCEPTION 'checklistor 432: a question ten and a half minutes old was linked to a list';
           EXCEPTION WHEN SQLSTATE 'CL422' THEN
             IF SQLERRM IS DISTINCT FROM 'CONSENT_ASK_NOT_NEW' THEN
-              RAISE EXCEPTION 'checklistor 432: a question eleven minutes old was refused for another reason: %', SQLERRM;
+              RAISE EXCEPTION 'checklistor 432: a question ten and a half minutes old was refused for another reason: %', SQLERRM;
             END IF;
           END;
         ELSE
-          -- Nine minutes old, and one made an hour ahead by an API whose clock runs fast: both are new, and the link is written.
+          -- Nine and a half minutes old, and one made an hour ahead by an API whose clock runs fast: both are new, and the link is written. The
+          -- ages sit half a minute either side of the margin, so a margin of nine or of eleven minutes is told from ten (granskning #676, L-1), and
+          -- they are read from the clock the guard reads, not from the transaction's start (`now()`), which a long section leaves behind.
           INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
           IF (SELECT count(*) FROM "ConsentAsks" WHERE "ackRequestId" = aged) <> 1 THEN
             RAISE EXCEPTION 'checklistor 432: a question made % ago was not linked', said;
