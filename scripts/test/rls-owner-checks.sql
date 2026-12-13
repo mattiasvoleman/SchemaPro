@@ -9343,7 +9343,7 @@ BEGIN;
 DO $$
 DECLARE
   school uuid; guardian uuid; guardian_auth uuid; child uuid; teacher uuid; other_guardian uuid;
-  r1 uuid; r2 uuid;
+  r1 uuid; r2 uuid; r3 uuid;
 BEGIN
   SELECT u."schoolId", u.id, u."authId" INTO school, guardian, guardian_auth FROM "Users" u WHERE u."authId" = '00000000-0000-4000-8000-000000000004';
   SELECT gs."studentId" INTO child FROM "GuardianStudents" gs WHERE gs."guardianId" = guardian ORDER BY gs."studentId" LIMIT 1;
@@ -9411,6 +9411,32 @@ BEGIN
   PERFORM pg_temp.ut_expect('602o ... and with the gate out of the way it is converted, with no decider and its moment kept',
     (SELECT concat_ws('|', status, "decidedById" IS NULL, "decidedAs" IS NULL, "decidedAt" IS NOT NULL) FROM "LeaveRequests" WHERE id = r1), 'REJECTED|t|t|t');
   PERFORM pg_temp.ut_expect('602o ... and the gate is on again', (SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = '"LeaveRequests"'::regclass AND tgname = 'LeaveRequests_gate'), 'O');
+
+  -- A guardian whose custody has ended takes back nothing, also what they filed while it lasted (g500 L-3, 20270404090000): the rule of custody is the link and both persons
+  -- active (app.ack_receipt_open), and the pupil not of age (app.leave_custody_open). Each case is a block of its own that is rolled back, so the guardian is the one they were
+  -- in the next. The gateway answers 404 to the same guardian (the select arm does not show the row); this is the database's own door shut.
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+  VALUES (school, child, guardian, DATE '2096-07-20', DATE '2096-07-21', 'ut602o 3') RETURNING id INTO r3;
+  BEGIN
+    DELETE FROM "GuardianStudents" WHERE "guardianId" = guardian AND "studentId" = child;
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', guardian_auth)::text, true);
+    PERFORM pg_temp.ut_expect('602o a guardian whose link to the pupil is gone takes nothing back, also what they filed (g500 L-3)', app.leave_request_withdraw(r3)::text, 'false');
+    PERFORM set_config('request.jwt.claims', '', true);
+    PERFORM pg_temp.ut_expect('602o ... and the request waits still', (SELECT status::text FROM "LeaveRequests" WHERE id = r3), 'PENDING');
+    RAISE EXCEPTION 'rolled back' USING ERRCODE = 'RB602';
+  EXCEPTION WHEN SQLSTATE 'RB602' THEN NULL;
+  END;
+  BEGIN
+    UPDATE "Users" SET "isActive" = false WHERE id = child;
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', guardian_auth)::text, true);
+    PERFORM pg_temp.ut_expect('602o ... nor does one whose pupil is no longer active (g500 L-3)', app.leave_request_withdraw(r3)::text, 'false');
+    PERFORM set_config('request.jwt.claims', '', true);
+    RAISE EXCEPTION 'rolled back' USING ERRCODE = 'RB602';
+  EXCEPTION WHEN SQLSTATE 'RB602' THEN NULL;
+  END;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', guardian_auth)::text, true);
+  PERFORM pg_temp.ut_expect('602o ... and the same guardian, the link back, takes it back (the rollback restored what the cases took)', app.leave_request_withdraw(r3)::text, 'true');
+  PERFORM set_config('request.jwt.claims', '', true);
 
   -- Rights: the API's role alone.
   PERFORM pg_temp.ut_expect('602o the function is the API role''s alone',
