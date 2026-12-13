@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrast, type Rgb } from "@/lib/__fixtures__/contrast";
 
 /**
  * jsdom applies no media queries and runs no animations, so the reduced-motion
@@ -43,7 +44,6 @@ describe("globals.css under prefers-reduced-motion", () => {
  * 8-bit the way a browser paints them, so moving a token under its floor
  * fails here instead of in a reader's eyes.
  */
-type Rgb = [number, number, number];
 
 function tokens(selector: ":root" | ".dark"): Record<string, Rgb> {
   // The first block of each is the theme in @layer base; the print block
@@ -67,19 +67,6 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
     return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255);
   };
   return [f(0), f(8), f(4)];
-}
-
-function luminance(rgb: Rgb): number {
-  const [r, g, b] = rgb.map((c) => {
-    const v = c / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  }) as Rgb;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrast(a: Rgb, b: Rgb): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
 }
 
 const light = tokens(":root");

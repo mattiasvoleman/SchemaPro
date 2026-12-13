@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { contrast } from "@/lib/__fixtures__/contrast";
 import { CARD_PALETTE, cardColour, NEUTRAL_COLOUR, paletteColour } from "./card-palette";
 
 /*
@@ -23,14 +24,6 @@ const rgbOfHsl = ([h, s, l]: [number, number, number]): [number, number, number]
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 };
 const rgbOfHex = (hex: string): [number, number, number] => [1, 3, 5].map((index) => Number.parseInt(hex.slice(index, index + 2), 16)) as [number, number, number];
-const luminance = ([r, g, b]: [number, number, number]) => {
-  const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-};
-const contrast = (a: [number, number, number], b: [number, number, number]) => {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
-};
 /** The distance of two colours in OKLab, times a hundred (a difference of two or three is the least that can be seen, and ten is plainly another colour). */
 const oklab = (rgb: [number, number, number]): [number, number, number] => {
   const lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
