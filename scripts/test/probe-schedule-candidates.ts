@@ -88,7 +88,9 @@
  *         own and the third is not answered CANDIDATES_RUNNING for a wait that was not a run (g699 L-6);
  *   sc-x  a restore whose COMMIT waits past the 5 s for the year's lock for the lessons (ML409), held by a confirmation in progress, answers 409
  *         SCHEDULE_BUSY with nothing written, and the same wait at the COMMIT of a write in the shape of Generera's persist is what a run stores as
- *         GENERATE_LOCK_TIMEOUT, not a 500 (g675 I-3).
+ *         GENERATE_LOCK_TIMEOUT, not a 500 (g675 I-3);
+ *   sc-y  a Generera start and a schemaförslag start made at the same moment, eight times over, are one run and one 409 each time, never a deadlock: both take the
+ *         year's lock and then the start lock (g699 L-6).
  *
  * Interleavings are made the way the rest of the probe makes them: a holder
  * parked on a promise inside its transaction, the other side started, its wait
@@ -285,24 +287,29 @@ class EngineStub {
   readonly calls: Array<{ body: EngineBody; timeoutMs: number | undefined }> = [];
   private readonly script: Array<{ match: (body: EngineBody) => boolean; answer: (body: EngineBody) => Promise<EngineAnswer> }> = [];
 
-  /** The next call `match` accepts is answered by `answer`, once. */
-  once(match: (body: EngineBody) => boolean, answer: (body: EngineBody) => Promise<EngineAnswer>): void {
-    this.script.push({ match, answer });
+  /** The next call `match` accepts is answered by `answer`, once. Returns a way to take the entry back if no call came for it. */
+  once(match: (body: EngineBody) => boolean, answer: (body: EngineBody) => Promise<EngineAnswer>): () => void {
+    const entry = { match, answer };
+    this.script.push(entry);
+    return () => {
+      const at = this.script.indexOf(entry);
+      if (at >= 0) this.script.splice(at, 1);
+    };
   }
 
-  /** The next matching call waits for `release`, then answers `answer`; `arrived` is its body. */
+  /** The next matching call waits for `release`, then answers `answer`; `arrived` is its body. `forget` takes the park back if no call came for it. */
   park(
     match: (body: EngineBody) => boolean,
     answer: (body: EngineBody) => EngineAnswer = placed,
-  ): { arrived: Promise<EngineBody>; release: () => void } {
+  ): { arrived: Promise<EngineBody>; release: () => void; forget: () => void } {
     const arrived = deferred<EngineBody>();
     const gate = deferred<void>();
-    this.once(match, async (body) => {
+    const forget = this.once(match, async (body) => {
       arrived.resolve(body);
       await gate.promise;
       return answer(body);
     });
-    return { arrived: arrived.promise, release: () => gate.resolve() };
+    return { arrived: arrived.promise, release: () => gate.resolve(), forget };
   }
 
   readonly http = {
@@ -2271,6 +2278,47 @@ export async function scheduleCandidateChecks(
       } finally {
         log.warn = warn;
       }
+    });
+
+    await check('(sc-y) a Generera start and a schemaförslag start made at the same moment, over and over, are one run and one 409, never a deadlock: both take the year’s lock and then the start lock (g699 L-6)', async () => {
+      const refusals = new Set(['GENERATE_RUNNING', 'CANDIDATES_RUNNING', 'GENERATE_ALREADY_RUNNING']);
+      const outcomes: string[] = [];
+      for (let round = 0; round < 8; round++) {
+        // The run that starts holds the year at its engine call, so that the other meets it and is refused, whichever of the two it is.
+        const solvingGenerate = engine.park(isGenerateCall);
+        const solvingCandidates = engine.park(isCandidateCall);
+        pendingReleases.push(solvingGenerate.release, solvingCandidates.release);
+        // Called in the other order every other round, so that each of the two meets the other at both of its locks.
+        const startGenerate = () => settled(jobs.start(year, admin));
+        const startCandidates = () => settled(candidates.start({ academicYearId: year, count: 2 }, admin));
+        const [generate, candidate] =
+          round % 2 === 0
+            ? await Promise.all([startGenerate(), startCandidates()])
+            : await Promise.all([startCandidates(), startGenerate()]).then(([second, first]) => [first, second] as const);
+        const started = [generate, candidate].filter((outcome) => outcome.ok);
+        const refused = [generate, candidate].filter((outcome) => !outcome.ok).map((outcome) => bodyOf((outcome as { ok: false; error: unknown }).error));
+        assert.equal(started.length, 1, `round ${round}: ${started.length} starts went through: ${JSON.stringify([generate, candidate].map((outcome) => (outcome.ok ? 'started' : describe(outcome.error))))}`);
+        assert.equal(refused.length, 1);
+        assert.ok(refused[0]!.status === 409 && refusals.has(refused[0]!.code ?? ''), `round ${round}: the other start was answered ${JSON.stringify(refused[0])}`);
+        outcomes.push(`${generate.ok ? 'generate' : 'candidates'} started, ${refused[0]!.code}`);
+        // Let the run that started end, and take back the park nobody called.
+        solvingGenerate.release();
+        solvingCandidates.release();
+        if (generate.ok) {
+          const { jobId } = generate.value;
+          let job = await jobs.get(jobId, admin);
+          for (let tries = 0; job.status === 'PENDING' || job.status === 'RUNNING'; tries++) {
+            if (tries > 3000) throw new Error('the job never finished');
+            await sleep(20);
+            job = await jobs.get(jobId, admin);
+          }
+        } else if (candidate.ok) {
+          await settle(candidate.value.runId);
+        }
+        solvingGenerate.forget();
+        solvingCandidates.forget();
+      }
+      console.log(`     sc-y: eight pairs of starts at once, each one run and one 409: ${[...new Set(outcomes)].join('; ')}`);
     });
   } finally {
     for (const release of pendingReleases) release();
