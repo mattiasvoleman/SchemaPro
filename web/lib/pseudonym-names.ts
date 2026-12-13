@@ -22,6 +22,8 @@ import { MARKER_PATTERN, normaliseText, type MarkerKind } from "@/lib/pseudonym-
 const WORD = /[\p{L}\p{M}\p{Default_Ignorable_Code_Point}]+(?:['’][\p{L}\p{M}\p{Default_Ignorable_Code_Point}]+)?/gu;
 /** Those characters at the edges of a match: not part of the word, and left where they stand. */
 const EDGES = /^\p{Default_Ignorable_Code_Point}+|\p{Default_Ignorable_Code_Point}+$/gu;
+/** Whether a word has one of them inside it. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
 
 /** The least letters of a name taken from a column that is looked for in running text. */
 const MIN_DERIVED = 3;
@@ -112,7 +114,17 @@ export class KnownNames {
       // The words a marker is made of are not names.
       if (at < markers.length && markers[at]![0] < end) continue;
       const found = this.lookUp(word, running);
-      if (found !== null) hits.push({ start, end, kind: found.kind, key: found.key });
+      if (found !== null) {
+        hits.push({ start, end, kind: found.kind, key: found.key });
+        continue;
+      }
+      // A character that shows nothing can also be all that stands between two words ("Anna\u200bLind"): when the whole is no name, each part of it is looked up too.
+      if (INVISIBLE.test(word)) {
+        for (const part of word.matchAll(/[^\p{Default_Ignorable_Code_Point}]+/gu)) {
+          const one = this.lookUp(part[0], running);
+          if (one !== null) hits.push({ start: start + part.index, end: start + part.index + part[0].length, kind: one.kind, key: one.key });
+        }
+      }
     }
     return hits;
   }

@@ -116,6 +116,12 @@ describe("a name written with characters that look like other ones", () => {
     expect(found(names("Anna Lind"), "\uff2c\uff49\uff4e\uff44 ringde")).toEqual(["\uff2c\uff49\uff4e\uff44"]);
   });
 
+  it("finds two names that only a character that shows nothing separates", () => {
+    for (const between of ["\u200b", "\u2060", "\u00ad"]) {
+      expect(found(names("Anna Lind"), `Anna${between}Lind ringde`)).toEqual(["Anna", "Lind"]);
+    }
+  });
+
   it("leaves a character that shows nothing at the edge of the word where it stood", () => {
     const text = "\u200bLind\u200b ringde";
     expect(found(names("Anna Lind"), text)).toEqual(["Lind"]);

@@ -2430,7 +2430,7 @@
         "TIGHT_WEEK": "The week is tight. The year's lessons, the margins between them and the lunch breaks need at least this much of the frame times:",
         "SHORT_CLOCK": "The search was given {budget, number} s of the {configured, number} s the engine is set to give it, because the preparation took time.",
         "SHORT_CLOCK_WAIT": "The search was given {budget, number} s of the {configured, number} s the engine is set to give it. The service waited {wait, number} s for the answer.",
-        "SLOW_SETUP": "The checks and the preparation took {setup, number} s of the run's {total, number} s.",
+        "SLOW_SETUP": "The checks, the reading of the start schedule and the preparation took {setup, number} s of the run's {total, number} s.",
         "NOTHING_FOUND": "No cause could be measured."
       },
       "tightYear": "{grades, select, any {Classes with unknown years} other {Year {grades}}}: at least {percent, number} %",
@@ -3021,7 +3021,7 @@
     "leftTitle": "{count, plural, one {# placement is not written in} other {# placements are not written in}}",
     "leftTitleWritten": "{count, plural, one {# placement was not written in} other {# placements were not written in}}",
     "leftSummary": {
-      "REFUSED": "{count} the week does not hold",
+      "REFUSED": "{count} that the week does not hold",
       "NO_ROOM": "{count} with no room",
       "BLOCK": "{count} in parallel blocks"
     },
