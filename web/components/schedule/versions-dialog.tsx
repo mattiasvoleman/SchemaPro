@@ -28,7 +28,7 @@ import { useScheduleVersionActions, useScheduleVersionDetail, useScheduleVersion
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { handWorkWords } from "@/lib/hand-work-words";
-import { problemSentence } from "@/lib/problem-codes";
+import { problemSentence } from "@/lib/problem-sentences";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";

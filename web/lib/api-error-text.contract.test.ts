@@ -161,7 +161,7 @@ describe("a failure is told through apiErrorText", () => {
   // api.ts is in every page's first load. Naming the constant from api-error-text.ts took that module, lib/problem-codes.ts and lib/validation-problems.ts (about 3,5 KB gzipped) into every route
   // that had no use of the sentences, and kept them in the one that fetches them later (lib/use-api-error-text.ts).
   it("does not take the sentences into the pages that only throw: api.ts names the constant from a module of its own", () => {
-    expect(text(join(web, "lib/api.ts"))).not.toMatch(/from "@\/lib\/(?:api-error-text|problem-codes|validation-problems)"/);
+    expect(text(join(web, "lib/api.ts"))).not.toMatch(/from "@\/lib\/(?:api-error-text|problem-codes|problem-sentences|validation-problems)"/);
     expect(text(join(web, "lib/network-failure.ts"))).not.toMatch(/^\s*import /m);
   });
 

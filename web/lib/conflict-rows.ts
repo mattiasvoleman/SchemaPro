@@ -2,7 +2,7 @@ import { closingConstraints, toPlacement, type ConflictHit } from "@/lib/conflic
 import type { ExemptRule } from "@/lib/exemptions";
 import type { GradeSpan } from "@/lib/grade-span";
 import type { ProblemLookup } from "@/lib/api-error-text";
-import { problemSentence } from "@/lib/problem-codes";
+import { problemSentence } from "@/lib/problem-sentences";
 import type { AvailabilityConstraint, MasterLesson } from "@/lib/types";
 
 /*

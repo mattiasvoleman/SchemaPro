@@ -4,6 +4,7 @@ import type { ConflictHit } from "@/lib/conflicts";
 import type { GradeSpan } from "@/lib/grade-span";
 import type { AvailabilityConstraint, MasterLesson, StudentGroup, Subject } from "@/lib/types";
 import { useLazyModule } from "@/lib/use-lazy-module";
+import { problemCodesReady } from "@/lib/problem-code-loader";
 
 /**
  * What each clashing card says, in words (the card's note): the reasons of a lesson that stands against a rule, in the sentences a
@@ -27,7 +28,8 @@ export function useConflictNotes(inputs: {
   const { conflictMap, lessonById, groupById, subjectById, constraints, gradeSpanOf, roomLock, tCommon } = inputs;
   // A chunk that does not come leaves the cards saying "Krock" and no more, as they did before the words: there is nothing else to do, and
   // a rejection that nobody handles is a report to whoever watches the page for them.
-  const rows = useLazyModule(() => import("@/lib/conflict-rows"), () => undefined, conflictMap.size > 0);
+  // The rows' words are the refusal's sentence, so the code table comes with them.
+  const rows = useLazyModule(() => Promise.all([import("@/lib/conflict-rows"), problemCodesReady()]).then(([module]) => module), () => undefined, conflictMap.size > 0);
   return useMemo(() => {
     if (!rows || conflictMap.size === 0) return undefined;
     const notes = new Map<string, string>();

@@ -5,6 +5,7 @@ import { api, ApiError } from "@/lib/api";
 import { pageSchool, schoolHeaders } from "@/lib/school-choice";
 import { createClient } from "@/utils/supabase/client";
 import type { MealCountsView, MealSettings, MealSettingsChange } from "@/lib/meal-counts";
+import { problemCodesReady } from "@/lib/problem-code-loader";
 
 // ---------------------------------------------------------------------------
 // Måltidskollen: the portions of each lunch sitting, the school's cut-off and
@@ -94,6 +95,7 @@ export async function downloadMealCsv(from: string | null, days: number, filenam
     } catch {
       // A body that is not JSON: keep the status.
     }
+    if (code) await problemCodesReady();
     throw new ApiError(response.status, detail, code);
   }
   const url = URL.createObjectURL(await response.blob());

@@ -36,7 +36,7 @@ import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EXEMPT_RULES, exemptableReasons, type ExemptRule } from "@/lib/exemptions";
 import { type MoveRefusal, moveOf, useLessonJudgement } from "@/lib/lesson-judgement";
-import { problemSentence } from "@/lib/problem-codes";
+import { problemSentence } from "@/lib/problem-sentences";
 import { LessonPossibleTimes } from "@/components/schedule/lesson-possible-times";
 import { LessonRoomChoices } from "@/components/schedule/lesson-room-choices";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
