@@ -33,7 +33,7 @@ import {
 import { requirementResponse, type TeachingRequirementResponse } from './teaching-requirements.service';
 import { SHARE_SELECT, lockPostForShares, sharesRefusal } from './requirement-shares';
 import type { AdjustedPostDto, SplitByTermDto } from './dto/term-halves.dto';
-import { SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { HALF_CO_TEACHER_IS_TEACHER, SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW, TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
 /** The problem codes "Dela terminsvis i halvklass" answers with besides the shared ones. */
@@ -503,7 +503,7 @@ export class TermHalvesService {
             // Only the carried co-teacher can get here: a request naming the
             // pair itself was answered before the transaction.
             throw new BadRequestException(
-              `subjects: ${postName} har läraren som medlärare i ämne ${index + 1}. Välj en annan medlärare för ämnet, eller ingen.`,
+              { message: `subjects: ${postName} har läraren som medlärare i ämne ${index + 1}. Välj en annan medlärare för ämnet, eller ingen.`, code: HALF_CO_TEACHER_IS_TEACHER, params: { post: postName, row: index + 1 } },
             );
           }
         }

@@ -32,7 +32,7 @@ import type {
 } from './local-types';
 import { isQuantityExhausted } from './resource-bookings.service';
 import { minutesOfClock, wholeSchoolHolidays } from './school-time';
-import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID, RESOURCE_QUANTITY_SHORT } from '../common/problems';
 import { EXTERNAL_BOOKING_CONTACT_MISSING, EXTERNAL_BOOKING_RULE_NO_DAYS } from '../common/kept-sentences';
 
 /** The title of every day of a series, in the room's calendar: the hirer is not named there. */
@@ -168,7 +168,7 @@ export class ExternalBookingsService {
     }
     const wanted = dto.target === 'RESOURCE' ? (dto.resourceQuantity ?? 1) : 1;
     if (dto.target === 'RESOURCE' && wanted > target.quantity) {
-      throw new BadRequestException(`Det finns bara ${target.quantity} av resursen.`);
+      throw new BadRequestException({ message: `Det finns bara ${target.quantity} av resursen.`, code: RESOURCE_QUANTITY_SHORT, params: { quantity: target.quantity } });
     }
     const days = expandRule(rule, timeZone);
     if (days.length === 0) throw new BadRequestException({ message: 'Regeln ger inga dagar.', code: EXTERNAL_BOOKING_RULE_NO_DAYS });

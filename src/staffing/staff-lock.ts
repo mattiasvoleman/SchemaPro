@@ -1,6 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Prisma, UserRole } from '@prisma/client';
-import { TEACHER_NOT_FOUND } from '../common/problems';
+import { STAFF_RECORD_NEEDS_TEACHER, TEACHER_NOT_FOUND } from '../common/problems';
 
 /**
  * Whose post, behörighet or uppdrag may exist at all: a TEACHER's or a
@@ -40,6 +40,15 @@ const WHAT: Record<'tjänst' | 'behörighet' | 'uppdrag' | 'rastvaktspass' | 'be
   rastvaktspass: 'Ett rastvaktspass',
 };
 
+/** The same subjects as tokens, for the web's sentence, which says each in the reader's language. */
+const WHAT_TOKEN: Record<keyof typeof WHAT, string> = {
+  tjänst: 'EMPLOYMENT',
+  bedömning: 'ASSESSMENT',
+  behörighet: 'QUALIFICATION',
+  uppdrag: 'DUTY',
+  rastvaktspass: 'SHIFT',
+};
+
 export async function lockStaffRow(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -56,7 +65,7 @@ export async function lockStaffRow(
   }
   if (row.role !== 'TEACHER' && row.role !== 'SCHOOL_ADMIN') {
     throw new BadRequestException(
-      `${WHAT[what]} hör till en lärare. Elever och vårdnadshavare undervisar inte.`,
+      { message: `${WHAT[what]} hör till en lärare. Elever och vårdnadshavare undervisar inte.`, code: STAFF_RECORD_NEEDS_TEACHER, params: { what: WHAT_TOKEN[what] } },
     );
   }
 }

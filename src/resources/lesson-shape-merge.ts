@@ -7,6 +7,7 @@ import {
   type CanonicalShape,
   type LessonShape,
 } from '../common/lesson-lengths';
+import { LESSON_LENGTH_OFF_GRID } from '../common/problems';
 
 /*
  * One timplanspost write's lesson shape: a PATCH (or a create, or an imported
@@ -175,8 +176,11 @@ export function assertLessonLengthFitsTheGrid(minutes: number | undefined): void
   if (minutes === undefined || fitsTheGrid(minutes)) return;
   const below = Math.floor(minutes / SLOT_MINUTES) * SLOT_MINUTES;
   const above = below + SLOT_MINUTES;
-  throw new BadRequestException(
-    `${minutes} minuter går inte att lägga på schemat, som räknar i hela ` +
+  throw new BadRequestException({
+    message:
+      `${minutes} minuter går inte att lägga på schemat, som räknar i hela ` +
       `${SLOT_MINUTES}-minutersintervall. Närmast är ${below} eller ${above} minuter.`,
-  );
+    code: LESSON_LENGTH_OFF_GRID,
+    params: { minutes, slot: SLOT_MINUTES, below, above },
+  });
 }

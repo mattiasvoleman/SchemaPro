@@ -9,6 +9,7 @@ import {
   isMixed,
   weeklyMinutesOf,
 } from '../common/lesson-lengths';
+import { LANGUAGE_GRADE_OTHER_PLAN, LANGUAGE_GROUP_TAKEN, LANGUAGE_NOT_M2, LANGUAGE_WITHOUT_TIME, OVERRIDE_LANGUAGE_BLOCK, OVERRIDE_TWICE, OVERRIDE_WITHOUT_POST } from '../common/problems';
 
 /*
  * "Skapa timplansposter": a plan's minutes per week turned into the
@@ -304,7 +305,7 @@ export function proposeRequirements(input: GenerateInput): Proposal {
     const key = pairKey(override.studentGroupId, override.subjectId);
     if (overrides.has(key)) {
       throw new BadRequestException(
-        `overrides: rad ${index + 1} gäller samma klass och ämne som en tidigare rad.`,
+        { message: `overrides: rad ${index + 1} gäller samma klass och ämne som en tidigare rad.`, code: OVERRIDE_TWICE, params: { row: index + 1 } },
       );
     }
     overrides.set(key, override);
@@ -424,18 +425,23 @@ export function proposeRequirements(input: GenerateInput): Proposal {
   skipped.push(...language.skipped);
   const inBlock = [...overrides.keys()].filter((key) => language.keys.has(key));
   if (inBlock.length > 0) {
-    throw new BadRequestException(
-      'overrides: språkvalets rader läggs i ett block och har samma lektioner. ' +
+    throw new BadRequestException({
+      message:
+        'overrides: språkvalets rader läggs i ett block och har samma lektioner. ' +
         'Ändra lektionslängden eller resten för hela förslaget i stället.',
-    );
+      code: OVERRIDE_LANGUAGE_BLOCK,
+    });
   }
 
   const strangers = [...overrides.keys()].filter((key) => !known.has(key));
   if (strangers.length > 0) {
-    throw new BadRequestException(
-      `overrides: ${strangers.length === 1 ? 'en rad gäller' : `${strangers.length} rader gäller`} ` +
+    throw new BadRequestException({
+      message:
+        `overrides: ${strangers.length === 1 ? 'en rad gäller' : `${strangers.length} rader gäller`} ` +
         'en klass och ett ämne som timplanen inte ger någon post i det här läsåret.',
-    );
+      code: OVERRIDE_WITHOUT_POST,
+      params: { count: strangers.length },
+    });
   }
   return input.languageGroups && input.languageGroups.length > 0
     ? { rows, skipped, blocks: language.blocks }
@@ -463,10 +469,10 @@ function proposeLanguageBlocks(
   for (const [index, choice] of choices.entries()) {
     const at = `languageGroups: rad ${index + 1}`;
     if (alternativeOf(choice.subjectId) !== 'M2') {
-      throw new BadRequestException(`${at}: ${subjectName(choice.subjectId)} är inget språkval (M2) i timplanen.`);
+      throw new BadRequestException({ message: `${at}: ${subjectName(choice.subjectId)} är inget språkval (M2) i timplanen.`, code: LANGUAGE_NOT_M2, params: { row: index + 1, subject: subjectName(choice.subjectId) } });
     }
     if (!grades.has(choice.gradeLevel)) {
-      throw new BadRequestException(`${at}: läsåret följer inte den här timplanen i åk ${choice.gradeLevel}.`);
+      throw new BadRequestException({ message: `${at}: läsåret följer inte den här timplanen i åk ${choice.gradeLevel}.`, code: LANGUAGE_GRADE_OTHER_PLAN, params: { row: index + 1, grade: choice.gradeLevel } });
     }
     const entry = input.entries.find(
       (candidate) =>
@@ -476,7 +482,7 @@ function proposeLanguageBlocks(
     );
     if (!entry) {
       throw new BadRequestException(
-        `${at}: timplanen ger ${subjectName(choice.subjectId)} ingen tid i åk ${choice.gradeLevel}.`,
+        { message: `${at}: timplanen ger ${subjectName(choice.subjectId)} ingen tid i åk ${choice.gradeLevel}.`, code: LANGUAGE_WITHOUT_TIME, params: { row: index + 1, subject: subjectName(choice.subjectId), grade: choice.gradeLevel } },
       );
     }
     // Named for the same language, another årskurs or another language alike:
@@ -484,7 +490,7 @@ function proposeLanguageBlocks(
     const named = groups.get(choice.studentGroupId);
     if (named) {
       throw new BadRequestException(
-        `${at}: ${choice.groupName} är redan vald för ${subjectName(named.subjectId)} i åk ${named.gradeLevel}.`,
+        { message: `${at}: ${choice.groupName} är redan vald för ${subjectName(named.subjectId)} i åk ${named.gradeLevel}.`, code: LANGUAGE_GROUP_TAKEN, params: { row: index + 1, group: choice.groupName, subject: subjectName(named.subjectId), grade: named.gradeLevel } },
       );
     }
     groups.set(choice.studentGroupId, choice);

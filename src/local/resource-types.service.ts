@@ -5,6 +5,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { CreateResourceTypeDto, UpdateResourceTypeDto } from './dto/resource.dto';
 import type { ResourceTypeResponse } from './local-types';
+import { RESOURCE_TYPE_IN_USE } from '../common/problems';
 
 /**
  * The kinds of resource a school has named for itself (Surfplattor, Minibuss,
@@ -61,7 +62,7 @@ export class ResourceTypesService {
         if (!type) return;
         if (type._count.resources > 0) {
           throw new BadRequestException(
-            `Slaget används av ${type._count.resources} resurs(er) och kan inte tas bort. Byt slag på dem först.`,
+            { message: `Slaget används av ${type._count.resources} resurs(er) och kan inte tas bort. Byt slag på dem först.`, code: RESOURCE_TYPE_IN_USE, params: { count: type._count.resources } },
           );
         }
         await tx.resourceType.delete({ where: { id } });

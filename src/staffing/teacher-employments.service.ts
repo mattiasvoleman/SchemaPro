@@ -23,7 +23,7 @@ import type {
 import { diffLogEntry, type LogChange } from './employment-log-diff';
 import { postStretches } from './employment-periods';
 import { hideHr, hideHrChanges, mayReadHrOf } from './hr-visibility';
-import { ACADEMIC_YEAR_NOT_FOUND, EMPLOYMENT_NOT_FOUND, EMPLOYMENT_PERIOD_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, CAREER_SHARES_ABOVE_WHOLE, EMPLOYMENT_FROM_OUTSIDE_YEAR, EMPLOYMENT_NOT_FOUND, EMPLOYMENT_PERIOD_NOT_FOUND, EMPLOYMENT_PERIOD_NO_MONDAY, EMPLOYMENT_TO_OUTSIDE_YEAR, PERIOD_ENDS_BEFORE_START, REDUCTION_ABOVE_EMPLOYMENT, SIGNATURE_TAKEN } from '../common/problems';
 import { CONSECUTIVE_RULE_HALF, EMPLOYMENT_HISTORY_OWN_ONLY } from '../common/kept-sentences';
 
 /** One version of a tjänst, as the Historik card and a protokoll cite it. */
@@ -442,7 +442,7 @@ export function employmentData(dto: UpsertTeacherEmploymentDto): {
   const reductionPercent = dto.reductionPercent ?? 0;
   if (reductionPercent > dto.employmentPercent) {
     throw new BadRequestException(
-      `Nedsättningen (${reductionPercent} %) kan inte vara större än tjänstgöringsgraden (${dto.employmentPercent} %).`,
+      { message: `Nedsättningen (${reductionPercent} %) kan inte vara större än tjänstgöringsgraden (${dto.employmentPercent} %).`, code: REDUCTION_ABOVE_EMPLOYMENT, params: { reduction: reductionPercent, employment: dto.employmentPercent } },
     );
   }
   // The table's CHECK, said in Swedish before the write when both are sent:
@@ -452,7 +452,7 @@ export function employmentData(dto: UpsertTeacherEmploymentDto): {
   const lecturerPercent = dto.lecturerPercent ?? null;
   if ((firstTeacherPercent ?? 0) + (lecturerPercent ?? 0) > 100) {
     throw new BadRequestException(
-      `Förstelärar- och lektorsuppdraget (${firstTeacherPercent} % och ${lecturerPercent} %) kan tillsammans vara högst hela tjänsten.`,
+      { message: `Förstelärar- och lektorsuppdraget (${firstTeacherPercent} % och ${lecturerPercent} %) kan tillsammans vara högst hela tjänsten.`, code: CAREER_SHARES_ABOVE_WHOLE, params: { first: firstTeacherPercent ?? 0, lecturer: lecturerPercent ?? 0 } },
     );
   }
   assertStretchIsWhole(dto);
@@ -520,12 +520,12 @@ export function periodData(dto: UpsertTeacherEmploymentPeriodDto): {
   const reductionPercent = dto.reductionPercent ?? 0;
   if (reductionPercent > dto.employmentPercent) {
     throw new BadRequestException(
-      `Nedsättningen (${reductionPercent} %) kan inte vara större än tjänstgöringsgraden (${dto.employmentPercent} %).`,
+      { message: `Nedsättningen (${reductionPercent} %) kan inte vara större än tjänstgöringsgraden (${dto.employmentPercent} %).`, code: REDUCTION_ABOVE_EMPLOYMENT, params: { reduction: reductionPercent, employment: dto.employmentPercent } },
     );
   }
   if (dto.validTo != null && dto.validTo < dto.validFrom) {
     throw new BadRequestException(
-      `validTo: perioden kan inte sluta (${dto.validTo}) innan den börjar (${dto.validFrom}).`,
+      { message: `validTo: perioden kan inte sluta (${dto.validTo}) innan den börjar (${dto.validFrom}).`, code: PERIOD_ENDS_BEFORE_START, params: { to: dto.validTo, from: dto.validFrom } },
     );
   }
   return {
@@ -585,12 +585,12 @@ async function assertPeriodFits(
   const to = data.validTo === null ? null : asDay(data.validTo);
   if (from < year.startDate || from > year.endDate) {
     throw new BadRequestException(
-      `validFrom: ${from} ligger utanför läsåret (${year.startDate} till ${year.endDate}).`,
+      { message: `validFrom: ${from} ligger utanför läsåret (${year.startDate} till ${year.endDate}).`, code: EMPLOYMENT_FROM_OUTSIDE_YEAR, params: { value: from, start: year.startDate, end: year.endDate } },
     );
   }
   if (to !== null && to > year.endDate) {
     throw new BadRequestException(
-      `validTo: ${to} ligger utanför läsåret (${year.startDate} till ${year.endDate}). Lämna Till tomt för läsårets sista dag.`,
+      { message: `validTo: ${to} ligger utanför läsåret (${year.startDate} till ${year.endDate}). Lämna Till tomt för läsårets sista dag.`, code: EMPLOYMENT_TO_OUTSIDE_YEAR, params: { value: to, start: year.startDate, end: year.endDate } },
     );
   }
   const [alone] = postStretches(
@@ -603,11 +603,14 @@ async function assertPeriodFits(
     year,
   ).filter((stretch) => stretch.kind === 'PERIOD');
   if (!alone?.window) {
-    throw new BadRequestException(
-      `validFrom: perioden ${from}–${to ?? year.endDate} innehåller ingen måndag i läsåret. ` +
+    throw new BadRequestException({
+      message:
+        `validFrom: perioden ${from}–${to ?? year.endDate} innehåller ingen måndag i läsåret. ` +
         'Tjänsten räknas vecka för vecka, och en vecka hör till den tjänst som gäller på måndagen — ' +
         'en period behöver minst en hel vecka.',
-    );
+      code: EMPLOYMENT_PERIOD_NO_MONDAY,
+      params: { from, to: to ?? year.endDate },
+    });
   }
   const others = await tx.teacherEmploymentPeriod.findMany({
     where: { employmentId, ...(self ? { id: { not: self } } : {}) },
@@ -665,7 +668,7 @@ export function rethrowEmploymentError(
 ): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     throw new ConflictException(
-      `Signaturen "${dto.signature?.trim() ?? ''}" används redan av en annan lärare läsåret ${academicYearId}. Välj en annan signatur.`,
+      { message: `Signaturen "${dto.signature?.trim() ?? ''}" används redan av en annan lärare läsåret ${academicYearId}. Välj en annan signatur.`, code: SIGNATURE_TAKEN, params: { signature: dto.signature?.trim() ?? '' } },
     );
   }
   rethrowPrismaError(error);

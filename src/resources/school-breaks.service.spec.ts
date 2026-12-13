@@ -1131,6 +1131,23 @@ describe('SchoolBreaksService', () => {
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     });
 
+    it('keeps the code and the params of what one row was refused for, and names the lov for the page', async () => {
+      const refused = async (rows: ApplySchoolCalendarDto['breaks']) =>
+        (await service.applyCalendar(calendar(rows), testUser()).catch((error: unknown) => error) as BadRequestException).getResponse();
+
+      expect(await refused([sportlov, { name: 'Sommarlov', startDate: '2027-06-07', endDate: '2027-06-18' }])).toEqual({
+        message: 'breaks[1]: endDate must fall inside the academic year (2026-08-17 to 2027-06-11).',
+        code: 'DATE_OUTSIDE_ACADEMIC_YEAR',
+        params: { field: 'endDate', start: '2026-08-17', end: '2027-06-11', breakName: 'Sommarlov' },
+      });
+      expect(await refused([{ name: 'Bakvänd', startDate: '2027-03-05', endDate: '2027-03-01' }])).toEqual({
+        message: 'breaks[0]: endDate must not be before startDate.',
+        code: 'REQUEST_NOT_VALID',
+        params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE', breakName: 'Bakvänd' },
+      });
+      expect(tx.schoolBreak.create).not.toHaveBeenCalled();
+    });
+
     it('refuses a half-stated span before it reads anything', async () => {
       await expect(
         service.applyCalendar(calendar([{ ...sportlov, minGradeLevel: 7 }]), testUser()),

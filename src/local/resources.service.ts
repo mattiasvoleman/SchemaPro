@@ -7,7 +7,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { CreateResourceDto, UpdateResourceDto } from './dto/resource.dto';
 import { mostHeld } from './external-conflicts';
 import type { ResourceAvailabilityResponse, ResourceResponse } from './local-types';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { REQUEST_NOT_VALID, RESOURCE_QUANTITY_HELD } from '../common/problems';
 
 const SELECT = {
   id: true,
@@ -172,7 +172,7 @@ export class ResourcesService {
       Math.max(0, ...bookings.map((booking) => booking.endsAt.getTime())) + 1,
     );
     if (held > quantity) {
-      throw new BadRequestException(`Det finns bokningar som håller upp till ${held} av resursen. Antalet kan inte vara lägre än så.`);
+      throw new BadRequestException({ message: `Det finns bokningar som håller upp till ${held} av resursen. Antalet kan inte vara lägre än så.`, code: RESOURCE_QUANTITY_HELD, params: { held } });
     }
   }
 

@@ -39,7 +39,7 @@ import type {
   CreateTeachingRequirementDto,
   UpdateTeachingRequirementDto,
 } from './dto/teaching-requirement.dto';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { DATE_OUTSIDE_ACADEMIC_YEAR, OWN_DISTRIBUTION_REQUIRED, REQUEST_NOT_VALID } from '../common/problems';
 import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
 /**
@@ -546,10 +546,12 @@ export class TeachingRequirementsService {
   ): Record<string, unknown> {
     const own = dto.ownDistribution ?? storedOwn;
     if (own === false && (dto.maxLessonsPerDay != null || dto.minDaysBetween != null)) {
-      throw new BadRequestException(
-        'maxLessonsPerDay och minDaysBetween hör till en timplanspost med egen fördelning: ' +
+      throw new BadRequestException({
+        message:
+          'maxLessonsPerDay och minDaysBetween hör till en timplanspost med egen fördelning: ' +
           'skicka ownDistribution: true med dem, eller ändra ämnets regel.',
-      );
+        code: OWN_DISTRIBUTION_REQUIRED,
+      });
     }
     if (own === false) {
       // A create states the whole row, as it does every other figure; a
@@ -632,10 +634,13 @@ export class TeachingRequirementsService {
       ['endDate', endDate],
     ] as const) {
       if (value && (value < year.startDate || value > year.endDate)) {
-        throw new BadRequestException(
-          `${field} must fall inside the academic year ` +
+        throw new BadRequestException({
+          message:
+            `${field} must fall inside the academic year ` +
             `(${asDate(year.startDate)} to ${asDate(year.endDate)}).`,
-        );
+          code: DATE_OUTSIDE_ACADEMIC_YEAR,
+          params: { field, start: asDate(year.startDate), end: asDate(year.endDate) },
+        });
       }
     }
   }

@@ -23,6 +23,82 @@ const sentencesOf = (messages: typeof sv): Record<string, string> => messages.co
  * sentence does not take must change nothing.
  */
 const SENT: Record<string, Record<string, string | number>> = {
+  ACADEMIC_YEAR_ENDS_TOO_LATE: { name: "2027/28", date: "2027-08-16" },
+  ACADEMIC_YEAR_STARTS_TOO_EARLY: { name: "2025/26", date: "2026-06-12" },
+  ACADEMIC_YEAR_STRANDS_ROWS: { requirements: 3, breaks: 1, duties: 0, periods: 0, shifts: 2, start: "2026-08-17", end: "2027-06-11" },
+  BLOCK_NAME_INVALID: { max: 80 },
+  BLOCK_PLACEMENT_TWO_ROOMS: { row: 2 },
+  BLOCK_POSTS_OTHER_YEAR: { names: "Kemi 8B" },
+  BLOCK_POSTS_UNKNOWN: { count: 2 },
+  CAREER_SHARES_ABOVE_WHOLE: { first: 60, lecturer: 50 },
+  CLOCK_OFF_GRID: { which: "LUNCH_START", slot: 5, example: "11:00", next: "11:05" },
+  CLOCK_OUT_OF_DAY: { field: "startTime" },
+  CLOCK_WHOLE_MINUTES: { which: "LUNCH_END", slot: 5 },
+  CONSTRAINT_RESOURCE_MISMATCH: { resourceType: "ROOM" },
+  DATE_INVALID: { value: "2026-13-01" },
+  DATE_OUTSIDE_ACADEMIC_YEAR: { field: "startDate", start: "2026-08-17", end: "2027-06-11" },
+  DUTY_DATE_OUTSIDE_YEAR: { field: "validFrom", value: "2025-08-01", start: "2026-08-17", end: "2027-06-11" },
+  DUTY_SLOTS_OVERLAP: { row: 2, day: 1, start: "13:00", end: "14:00", otherStart: "12:30", otherEnd: "13:30" },
+  DUTY_TIMES_REVERSED: { field: "slots[0]", start: "14:00", end: "13:00" },
+  DUTY_TIME_OFF_GRID: { field: "slots[0].startTime", value: "13:02", slot: 5, below: "13:00", above: "13:05" },
+  EMPLOYMENT_FROM_OUTSIDE_YEAR: { value: "2025-08-01", start: "2026-08-17", end: "2027-06-11" },
+  EMPLOYMENT_PERIOD_NO_MONDAY: { from: "2026-12-05", to: "2026-12-06" },
+  EMPLOYMENT_TO_OUTSIDE_YEAR: { value: "2027-07-01", start: "2026-08-17", end: "2027-06-11" },
+  FIELD_WHOLE_MINUTES: { field: "startTime" },
+  GRADES_REVERSED: { min: 9, max: 7 },
+  HALF_CO_TEACHER_IS_TEACHER: { post: "Slöjd för 7A", row: 1 },
+  IMPORT_NUL_CHARACTER: { rows: "3", count: 1, more: 0, source: "FILE" },
+  IMPORT_PERSONAL_NUMBER: { rows: "3, 5", count: 2, more: 0, source: "FILE" },
+  IMPORT_TIMPLAN_TOO_LARGE: { name: "Grundskolan 2026", after: 510, max: 500 },
+  LANGUAGE_GRADE_OTHER_PLAN: { row: 2, grade: 8 },
+  LANGUAGE_GROUP_NOT_TEACHING: { row: 3 },
+  LANGUAGE_GROUP_TAKEN: { row: 2, group: "Spanska 7", subject: "Tyska", grade: 7 },
+  LANGUAGE_NOT_M2: { row: 1, subject: "Matematik" },
+  LANGUAGE_WITHOUT_TIME: { row: 1, subject: "Spanska", grade: 6 },
+  LESSON_LENGTH_OFF_GRID: { minutes: 52, slot: 5, below: 50, above: 55 },
+  LOAD_HORIZON_UNKNOWN: { value: "yearly" },
+  LOAD_PERIOD_OUTSIDE_YEAR: { start: "2026-08-17", end: "2027-06-11" },
+  LOCAL_TIMPLAN_NAME_TAKEN: { known: "YES", name: "Grundskolan 2026" },
+  LUNCH_CLOCK_OUT_OF_DAY: { which: "LUNCH_START" },
+  LUNCH_LENGTH_OFF_GRID: { slot: 5 },
+  LUNCH_WINDOW_TOO_SHORT: { width: 30, lunch: 45 },
+  MASS_LOCK_TOO_LARGE: { lessons: 600, units: 900, max: 800 },
+  NATIONAL_CODE_UNKNOWN: { value: "XX" },
+  OVERRIDE_TWICE: { row: 4 },
+  OVERRIDE_WITHOUT_POST: { count: 2 },
+  PERIOD_ENDS_BEFORE_START: { to: "2026-09-01", from: "2026-10-01" },
+  PERSON_HAS_STAFF_ROWS: { role: "STUDENT", employments: 1, qualifications: 2, duties: 0, shifts: 0, where: "PEOPLE" },
+  PERSON_RECORDED_TIMPLAN_DECISION: { what: "DECISION", plans: "ONE", names: '"Grundskolan 2024"' },
+  QUALIFICATION_ENDS_BEFORE_START: { row: 2, to: "2026-01-01", from: "2026-08-01" },
+  QUALIFICATION_GRADES_REVERSED: { row: 1, min: 9, max: 7 },
+  QUALIFICATION_SUBJECT_TWICE: { row: 2, first: 1 },
+  RANGE_TOO_LONG: { max: 7 },
+  REDUCTION_ABOVE_EMPLOYMENT: { reduction: 60, employment: 50 },
+  REGULATED_HOURS_ABOVE_ANNUAL: { regulated: 1800, annual: 1767 },
+  RESOURCE_QUANTITY_HELD: { held: 3 },
+  RESOURCE_QUANTITY_SHORT: { quantity: 2 },
+  RESOURCE_TYPE_IN_USE: { count: 2 },
+  ROOM_HAS_PLACEMENTS: { shown: "Kemi 8B", more: 0, count: 1 },
+  ROOM_LOCK_GRADES: { names: "Kemisal", from: 4, to: 6 },
+  ROOM_MOVE_LESSON_HELD: { state: "LOCKED" },
+  ROOM_SOLE_LOCK: { subjects: "Kemi", known: "YES" },
+  ROOM_TYPE_IN_USE: { rooms: 2, subjects: 1 },
+  SCOPE_ABOVE_EDGE: { edge: 504 },
+  SCOPE_DAY_IN_FUTURE: { today: "2026-12-13" },
+  SCOPE_DAY_OUTSIDE_YEAR: { from: "2025-08-17", to: "2027-06-11" },
+  SHARE_MINUTES_REQUIRED: { row: 1 },
+  SHIFT_DATE_OUTSIDE_YEAR: { field: "validTo", value: "2027-07-01", start: "2026-08-17", end: "2027-06-11" },
+  SHIFT_ENDS_BEFORE_START: { end: "10:00", start: "10:15" },
+  SHIFT_NO_SUCH_WEEKDAY: { day: 3, from: "2026-08-18", to: "2026-08-18" },
+  SIGNATURE_TAKEN: { signature: "ABC" },
+  SPAN_OUTSIDE_VERSION: { from: 10, to: 11, version: "GR-2022", first: 1, last: 9 },
+  STAFF_RECORD_NEEDS_TEACHER: { what: "EMPLOYMENT" },
+  STUDENTS_NOT_ACTIVE: { count: 1 },
+  TIME_INVALID: { value: "25:99" },
+  TIMPLAN_ENTRY_TWICE: { row: 3, grade: 7, first: 1 },
+  TIMPLAN_GRADE_TWICE: { row: 2, grade: 7, first: 1 },
+  TIMPLAN_VERSION_OTHER_SCHOOL_FORM: { version: "SP-2022", ofForm: "SPECIALSKOLA", planForm: "GRUNDSKOLA" },
+  VALID_TO_BEFORE_FROM: { to: "2026-09-01", from: "2026-10-01" },
   ACTIVITY_OWNS_BATCH: { activityId: "0d4c0e1e-6a53-4d37-9d06-0a6a1c9d7e11" },
   BLOCK_SPLIT_TIMED_OUT: { seconds: 15 },
   BLOCK_SPLIT_TOO_BIG: { count: 10, cap: 5 },
@@ -90,7 +166,12 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW", "TOO_MANY_REQUESTS"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW", "TOO_MANY_REQUESTS",
+  // K2c: said branch by branch in "K2c, the sentences that choose" below.
+  "ACADEMIC_YEAR_STRANDS_ROWS", "BLOCK_POSTS_UNKNOWN", "CLOCK_OFF_GRID", "CLOCK_WHOLE_MINUTES", "CONSTRAINT_RESOURCE_MISMATCH", "DATE_OUTSIDE_ACADEMIC_YEAR",
+  "DUTY_DATE_OUTSIDE_YEAR", "DUTY_SLOTS_OVERLAP", "IMPORT_NUL_CHARACTER", "IMPORT_PERSONAL_NUMBER", "LOCAL_TIMPLAN_NAME_TAKEN", "LUNCH_CLOCK_OUT_OF_DAY",
+  "OVERRIDE_WITHOUT_POST", "PERSON_HAS_STAFF_ROWS", "PERSON_RECORDED_TIMPLAN_DECISION", "RESOURCE_TYPE_IN_USE", "ROOM_HAS_PLACEMENTS", "ROOM_MOVE_LESSON_HELD",
+  "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -492,5 +573,96 @@ describe("TOO_MANY_REQUESTS, said by the wait", () => {
 
   it("is said from the code and not as the log's sentence of Nest's own 429, which the web says in general words", () => {
     expect(apiErrorText(apiError(429, "ThrottlerException: Too Many Requests"), swedish)).toBe("För många förfrågningar på kort tid. Vänta en stund och försök igen.");
+  });
+});
+
+/**
+ * K2c: the sentences that choose (a `select` or a plural on what the gateway sends), each branch said in both languages through the real translator. The strings are written here by hand:
+ * a branch swapped in the catalogue, or a select that lost a token, says something else than this.
+ */
+describe("K2c, the sentences that choose", () => {
+  const CASES: ReadonlyArray<readonly [string, Record<string, string | number>, string, string]> = [
+    ["CLOCK_WHOLE_MINUTES", { which: "LUNCH_START", slot: 5 }, "Starttiden anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The start time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
+    ["CLOCK_WHOLE_MINUTES", { which: "WINDOW_END", slot: 5 }, "Fönstrets sluttid anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The window's end time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
+    ["LUNCH_CLOCK_OUT_OF_DAY", { which: "LUNCH_END" }, "Sluttiden måste ligga mellan 08:00 och 18:00.", "The end time must be between 08:00 and 18:00."],
+    ["CLOCK_OFF_GRID", { which: "LUNCH_END", slot: 5, example: "11:00", next: "11:05" }, "Sluttiden måste ligga på ett helt 5-minutersintervall, till exempel 11:00 eller 11:05.", "The end time must be on a 5-minute step, for example 11:00 or 11:05."],
+    ["CLOCK_OFF_GRID", { which: "WINDOW_START", slot: 5, example: "10:30", next: "10:35" }, "Fönstrets starttid måste ligga på ett helt 5-minutersintervall, till exempel 10:30 eller 10:35.", "The window's start time must be on a 5-minute step, for example 10:30 or 10:35."],
+    ["IMPORT_PERSONAL_NUMBER", { rows: "3", count: 1, more: 0, source: "FILE" }, "Rad 3 har något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. Ta bort uppgiften ur filen och läs in den igen.", "Row 3: something there looks like a personal identity number or a TF number. Rastra stores no personal identity numbers, so nothing has been read in. Remove it from the file and read it in again."],
+    ["IMPORT_PERSONAL_NUMBER", { rows: "2, 4", count: 23, more: 3, source: "ROSTER" }, "Posterna 2, 4 och 3 till har något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. Ta bort uppgiften och skicka listan igen.", "Entries 2, 4 and 3 more: something there looks like a personal identity number or a TF number. Rastra stores no personal identity numbers, so nothing has been read in. Remove it and send the list again."],
+    ["IMPORT_NUL_CHARACTER", { rows: "2, 5", count: 2, more: 0, source: "FILE" }, "Raderna 2, 5 har ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet ur filen och läs in den igen.", "Rows 2, 5: there is a null character (U+0000), which the database cannot store. Nothing has been read in. Remove the character from the file and read it in again."],
+    ["IMPORT_NUL_CHARACTER", { rows: "1", count: 1, more: 0, source: "ROSTER" }, "Post 1 har ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. Ta bort tecknet och skicka listan igen.", "Entry 1: there is a null character (U+0000), which the database cannot store. Nothing has been read in. Remove the character and send the list again."],
+    ["RESOURCE_TYPE_IN_USE", { count: 1 }, "Slaget används av 1 resurs och kan inte tas bort. Byt slag på dem först.", "1 resource is of this type, so it cannot be removed. Change their type first."],
+    ["RESOURCE_TYPE_IN_USE", { count: 3 }, "Slaget används av 3 resurser och kan inte tas bort. Byt slag på dem först.", "3 resources are of this type, so it cannot be removed. Change their type first."],
+    ["ROOM_MOVE_LESSON_HELD", { state: "LOCKED" }, "Ett av passen är låst och behåller sin sal.", "One of the lessons is locked and keeps its room."],
+    ["ROOM_MOVE_LESSON_HELD", { state: "PARKED" }, "Ett av passen är parkerat och behåller sin sal.", "One of the lessons is parked and keeps its room."],
+    ["CONSTRAINT_RESOURCE_MISMATCH", { resourceType: "TEACHER" }, "Begränsningen måste peka på en lärare.", "The constraint must point at a teacher."],
+    ["CONSTRAINT_RESOURCE_MISMATCH", { resourceType: "STUDENT_GROUP" }, "Begränsningen måste peka på en grupp.", "The constraint must point at a group."],
+    ["CONSTRAINT_RESOURCE_MISMATCH", { resourceType: "SOMETHING" }, "Begränsningen måste peka på rätt sorts resurs.", "The constraint must point at the matching resource."],
+    ["DATE_OUTSIDE_ACADEMIC_YEAR", { field: "startDate", start: "2026-08-17", end: "2027-06-11" }, "Startdatumet måste ligga inom läsåret (2026-08-17 – 2027-06-11).", "The start date must fall inside the school year (2026-08-17 – 2027-06-11)."],
+    ["DATE_OUTSIDE_ACADEMIC_YEAR", { field: "endDate", start: "2026-08-17", end: "2027-06-11" }, "Slutdatumet måste ligga inom läsåret (2026-08-17 – 2027-06-11).", "The end date must fall inside the school year (2026-08-17 – 2027-06-11)."],
+    ["STUDENTS_NOT_ACTIVE", { count: 1 }, "En person i listan är inte en aktiv elev i skolan.", "One person in the list is not an active student at this school."],
+    ["STUDENTS_NOT_ACTIVE", { count: 4 }, "4 personer i listan är inte aktiva elever i skolan.", "4 people in the list are not active students at this school."],
+    ["ACADEMIC_YEAR_STRANDS_ROWS", { requirements: 3, breaks: 0, duties: 1, periods: 0, shifts: 0, start: "2026-08-17", end: "2027-06-11" }, "Det skulle bli kvar rader utanför det nya läsåret (2026-08-17 – 2027-06-11). Timplansposter: 3. Uppdrag: 1. Flytta eller ta bort dem först.", "Rows would be left outside the new school year (2026-08-17 – 2027-06-11). Timplan posts: 3. Duties: 1. Move or clear them first."],
+    ["ACADEMIC_YEAR_STRANDS_ROWS", { requirements: 0, breaks: 2, duties: 0, periods: 4, shifts: 5, start: "2026-08-17", end: "2027-06-11" }, "Det skulle bli kvar rader utanför det nya läsåret (2026-08-17 – 2027-06-11). Lov: 2. Tjänsteperioder: 4. Rastvaktspass: 5. Flytta eller ta bort dem först.", "Rows would be left outside the new school year (2026-08-17 – 2027-06-11). Breaks: 2. Employment periods: 4. Break supervision shifts: 5. Move or clear them first."],
+    ["ROOM_HAS_PLACEMENTS", { shown: "Kemi 8B", more: 0, count: 1 }, "Salen är förlagd för Kemi 8B. Ta bort förläggningen först.", "The room has placements for Kemi 8B. Remove the placement first."],
+    ["ROOM_HAS_PLACEMENTS", { shown: "Kemi 8B, Fysik 8B", more: 3, count: 8 }, "Salen är förlagd för Kemi 8B, Fysik 8B och 3 till. Ta bort förläggningarna först.", "The room has placements for Kemi 8B, Fysik 8B and 3 more. Remove the placements first."],
+    ["ROOM_SOLE_LOCK", { subjects: "Kemi, Fysik", known: "YES" }, "Salen är den enda som är låst för Kemi, Fysik. Ta bort eller ändra låsningen först.", "The room is the only one locked for Kemi, Fysik. Remove or change the lock first."],
+    ["ROOM_SOLE_LOCK", { subjects: "", known: "NO" }, "Salen är den enda som är låst för ett ämne. Ta bort eller ändra låsningen först.", "The room is the only one locked for a subject. Remove or change the lock first."],
+    ["BLOCK_POSTS_UNKNOWN", { count: 1 }, "En post finns inte i skolan.", "One post does not exist at this school."],
+    ["BLOCK_POSTS_UNKNOWN", { count: 3 }, "3 poster finns inte i skolan.", "3 posts do not exist at this school."],
+    ["STAFF_RECORD_NEEDS_TEACHER", { what: "EMPLOYMENT" }, "En tjänst hör till en lärare. Elever och vårdnadshavare undervisar inte.", "An employment belongs to a teacher. Students and guardians do not teach."],
+    ["STAFF_RECORD_NEEDS_TEACHER", { what: "ASSESSMENT" }, "En bedömning av omfattningen hör till en lärare. Elever och vårdnadshavare undervisar inte.", "A scope assessment belongs to a teacher. Students and guardians do not teach."],
+    ["STAFF_RECORD_NEEDS_TEACHER", { what: "QUALIFICATION" }, "En behörighet hör till en lärare. Elever och vårdnadshavare undervisar inte.", "A qualification belongs to a teacher. Students and guardians do not teach."],
+    ["STAFF_RECORD_NEEDS_TEACHER", { what: "DUTY" }, "Ett uppdrag hör till en lärare. Elever och vårdnadshavare undervisar inte.", "A duty belongs to a teacher. Students and guardians do not teach."],
+    ["STAFF_RECORD_NEEDS_TEACHER", { what: "SHIFT" }, "Ett rastvaktspass hör till en lärare. Elever och vårdnadshavare undervisar inte.", "A break supervision shift belongs to a teacher. Students and guardians do not teach."],
+    ["DUTY_SLOTS_OVERLAP", { row: 2, day: 1, start: "13:00", end: "14:00", otherStart: "12:30", otherEnd: "13:30" }, "Tid 2: måndag 13:00–14:00 överlappar 12:30–13:30 samma dag. Ett uppdrag håller en tid en gång.", "Time 2: Monday 13:00–14:00 overlaps 12:30–13:30 on the same day. A duty holds a time once."],
+    ["DUTY_SLOTS_OVERLAP", { row: 3, day: 7, start: "09:00", end: "10:00", otherStart: "09:30", otherEnd: "10:30" }, "Tid 3: söndag 09:00–10:00 överlappar 09:30–10:30 samma dag. Ett uppdrag håller en tid en gång.", "Time 3: Sunday 09:00–10:00 overlaps 09:30–10:30 on the same day. A duty holds a time once."],
+    ["DUTY_DATE_OUTSIDE_YEAR", { field: "validFrom", value: "2025-08-01", start: "2026-08-17", end: "2027-06-11" }, "Från (2025-08-01) ligger utanför läsåret (2026-08-17 – 2027-06-11). Ett uppdrag gäller inom sitt läsår; lämna fältet tomt för läsårets egen gräns.", "The start date (2025-08-01) is outside the school year (2026-08-17 – 2027-06-11). A duty applies within its school year; leave the field empty for the year's own limit."],
+    ["SHIFT_DATE_OUTSIDE_YEAR", { field: "validTo", value: "2027-07-01", start: "2026-08-17", end: "2027-06-11" }, "Till (2027-07-01) ligger utanför läsåret (2026-08-17 – 2027-06-11). Ett pass gäller inom sitt läsår; lämna fältet tomt för läsårets egen gräns.", "The end date (2027-07-01) is outside the school year (2026-08-17 – 2027-06-11). A shift applies within its school year; leave the field empty for the year's own limit."],
+    ["SHIFT_NO_SUCH_WEEKDAY", { day: 3, from: "2026-08-18", to: "2026-08-18" }, "Ingen onsdag ligger mellan 2026-08-18 och 2026-08-18, så passet skulle aldrig gå.", "No Wednesday falls between 2026-08-18 and 2026-08-18, so the shift would never run."],
+    ["SHIFT_NO_SUCH_WEEKDAY", { day: 6, from: "2026-08-18", to: "2026-08-18" }, "Ingen lördag ligger mellan 2026-08-18 och 2026-08-18, så passet skulle aldrig gå.", "No Saturday falls between 2026-08-18 and 2026-08-18, so the shift would never run."],
+    ["TIMPLAN_VERSION_OTHER_SCHOOL_FORM", { version: "SP-2022", ofForm: "SPECIALSKOLA", planForm: "GRUNDSKOLA" }, "SP-2022 är timplanen för specialskolan, och planen gäller grundskolan.", "SP-2022 is the timplan for special school, and the plan is for compulsory school."],
+    ["TIMPLAN_VERSION_OTHER_SCHOOL_FORM", { version: "AG-2022", ofForm: "ANPASSAD_GRUNDSKOLA_AMNEN", planForm: "SAMESKOLA" }, "AG-2022 är timplanen för anpassade grundskolan (ämnen), och planen gäller sameskolan.", "AG-2022 is the timplan for adapted compulsory school (subjects), and the plan is for Sami school."],
+    ["OVERRIDE_WITHOUT_POST", { count: 1 }, "En rad gäller en klass och ett ämne som timplanen inte ger någon post i det här läsåret.", "One row is for a class and a subject that the timplan gives no post in this school year."],
+    ["OVERRIDE_WITHOUT_POST", { count: 2 }, "2 rader gäller en klass och ett ämne som timplanen inte ger någon post i det här läsåret.", "2 rows are for a class and a subject that the timplan gives no post in this school year."],
+    ["LOCAL_TIMPLAN_NAME_TAKEN", { known: "YES", name: "Grundskolan 2026" }, "Det finns redan en lokal timplan som heter ”Grundskolan 2026”. Välj ett annat namn.", "There is already a local timplan called “Grundskolan 2026”. Choose another name."],
+    ["LOCAL_TIMPLAN_NAME_TAKEN", { known: "NO", name: "" }, "Det finns redan en lokal timplan med det namnet. Välj ett annat namn.", "There is already a local timplan with that name. Choose another name."],
+    ["PERSON_HAS_STAFF_ROWS", { role: "STUDENT", employments: 1, qualifications: 3, duties: 0, shifts: 0, where: "PEOPLE" }, "Personen kan inte bli elev medan det här finns registrerat: 1 tjänst. 3 behörigheter. Ta bort dem under Personer först.", "The person cannot become a student while this is registered: 1 employment. 3 qualifications. Remove them under People first."],
+    ["PERSON_HAS_STAFF_ROWS", { role: "GUARDIAN", employments: 0, qualifications: 0, duties: 2, shifts: 1, where: "BOTH" }, "Personen kan inte bli vårdnadshavare medan det här finns registrerat: 2 uppdrag. 1 rastvaktspass. Ta bort dem under Personer och Rastvaktsschema först.", "The person cannot become a guardian while this is registered: 2 duties. 1 break supervision shift. Remove them under People and Break supervision first."],
+    ["PERSON_HAS_STAFF_ROWS", { role: "STUDENT", employments: 0, qualifications: 0, duties: 0, shifts: 2, where: "WATCH" }, "Personen kan inte bli elev medan det här finns registrerat: 2 rastvaktspass. Ta bort dem under Rastvaktsschema först.", "The person cannot become a student while this is registered: 2 break supervision shifts. Remove them under Break supervision first."],
+    ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "DECISION", plans: "ONE", names: '"A"' }, 'Personen står som den som registrerade beslutet om den beslutade lokala timplanen "A" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision on the decided local timplan "A" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
+    ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "SPAN", plans: "NONE", names: "" }, "Personen står som den som registrerade årskurspannet för en beslutad lokal timplan och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.", "This person is recorded as the one who registered the span of grades for a decided local timplan and cannot be removed. Deactivate the account instead; the decision keeps their name."],
+    ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "BOTH", plans: "MANY", names: '"A", "B"' }, 'Personen står som den som registrerade beslutet eller årskurspannet för de beslutade lokala timplanerna "A", "B" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision or the span of grades for the decided local timplans "A", "B" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
+  ];
+
+  it.each(CASES)("%s %j", (code, params, sv, en) => {
+    const error = apiError(400, "Gatewayens egen mening.", code, params);
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("says every branch of a select in the two languages: a token the gateway could send and the web has no word for is not in the table above", () => {
+    expect([...new Set(CASES.map(([code]) => code))].sort()).toEqual(
+      CODES.filter((code) => SELECTING.has(code) && !["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW", "TOO_MANY_REQUESTS"].includes(code)).sort(),
+    );
+  });
+});
+
+/** A calendar of lov refuses one row of its list, and says which by its name (school-breaks.service.ts). */
+describe("a refusal of one lov in a list", () => {
+  it("puts the lov's name in front of the catalogue's sentence", () => {
+    const error = apiError(400, "breaks[2]: startDate must fall inside the academic year.", "DATE_OUTSIDE_ACADEMIC_YEAR", { field: "startDate", start: "2026-08-17", end: "2027-06-11", breakName: "Höstlov" });
+    expect(apiErrorText(error, swedish)).toBe("Höstlov: Startdatumet måste ligga inom läsåret (2026-08-17 – 2027-06-11).");
+    expect(apiErrorText(error, english)).toBe("Höstlov: The start date must fall inside the school year (2026-08-17 – 2027-06-11).");
+  });
+
+  it("puts it in front of the sentence of a refusal the gateway keeps in its own words, too: the gateway's detail already says the row", () => {
+    const uncoded = apiError(400, "breaks[2]: någonting.", "NOTHING_LIKE_IT", { breakName: "Höstlov" });
+    expect(apiErrorText(uncoded, swedish)).toBe("breaks[2]: någonting.");
+  });
+
+  it("is not fooled by a breakName that is not a string", () => {
+    const error = apiError(400, "x", "DATE_OUTSIDE_ACADEMIC_YEAR", { field: "endDate", start: "a", end: "b", breakName: 7 });
+    expect(apiErrorText(error, swedish)).toBe("Slutdatumet måste ligga inom läsåret (a – b).");
   });
 });

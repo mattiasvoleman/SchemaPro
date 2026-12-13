@@ -16,7 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { calendarLessonRosters, movedOffOf, type CalendarRosterLesson } from '../calendar/lesson-roster';
 import { isLockTimeout } from '../publication/publish-mode';
 import type { ReportAttendanceDto } from './dto/report-attendance.dto';
-import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, REQUEST_NOT_VALID } from '../common/problems';
+import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A register save that waited its 5 s for a row another transaction holds:
@@ -581,7 +581,7 @@ export class AttendanceService {
       throw new BadRequestException({ message: 'to must not be before from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_NOT_BE_BEFORE' } });
     }
     if ((to.getTime() - from.getTime()) / 86_400_000 > GROUP_ATTENDANCE_MAX_DAYS) {
-      throw new BadRequestException(`A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`);
+      throw new BadRequestException({ message: `A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`, code: RANGE_TOO_LONG, params: { max: GROUP_ATTENDANCE_MAX_DAYS } });
     }
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.attendanceRecord.findMany({

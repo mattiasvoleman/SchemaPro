@@ -54,6 +54,7 @@ import {
   touchesPlacesRule,
   type StoredPlacesRule,
 } from './placement-rules';
+import { CLOCK_OFF_GRID, CLOCK_WHOLE_MINUTES, LUNCH_CLOCK_OUT_OF_DAY, LUNCH_LENGTH_OFF_GRID, LUNCH_WINDOW_TOO_SHORT } from '../common/problems';
 
 /**
  * The solver's time grid, restated.
@@ -187,16 +188,16 @@ export class LunchSettingsService {
    * they are not the same claim, and the spec rows say which is which.
    */
   private assertFitsTheSolverGrid(dto: UpsertLunchSettingsDto): void {
-    for (const [label, value] of [
-      ['Starttiden', dto.lunchStartTime],
-      ['Sluttiden', dto.lunchEndTime],
+    for (const [label, which, value] of [
+      ['Starttiden', 'LUNCH_START', dto.lunchStartTime],
+      ['Sluttiden', 'LUNCH_END', dto.lunchEndTime],
     ] as const) {
       // Swedish, and its own sentence rather than the shared English one, for
       // the reason the rest of this function's messages are Swedish: an admin
       // reads them in the lunch form. `carriesSeconds` carries the argument.
       if (carriesSeconds(value)) {
         throw new BadRequestException(
-          `${label} anges i hela minuter — schemaläggaren räknar i ${SLOT_MINUTES}-minuterssteg, och sekunder går inte att lägga på det rutnätet.`,
+          { message: `${label} anges i hela minuter — schemaläggaren räknar i ${SLOT_MINUTES}-minuterssteg, och sekunder går inte att lägga på det rutnätet.`, code: CLOCK_WHOLE_MINUTES, params: { which, slot: SLOT_MINUTES } },
         );
       }
     }
@@ -204,30 +205,30 @@ export class LunchSettingsService {
     const start = minutesOf(dto.lunchStartTime);
     const end = minutesOf(dto.lunchEndTime);
 
-    for (const [label, value] of [
-      ['Starttiden', start],
-      ['Sluttiden', end],
+    for (const [label, which, value] of [
+      ['Starttiden', 'LUNCH_START', start],
+      ['Sluttiden', 'LUNCH_END', end],
     ] as const) {
       if (value < DAY_START_MINUTES || value > DAY_END_MINUTES) {
         throw new BadRequestException(
-          `${label} måste ligga mellan 08:00 och 18:00.`,
+          { message: `${label} måste ligga mellan 08:00 och 18:00.`, code: LUNCH_CLOCK_OUT_OF_DAY, params: { which } },
         );
       }
       if ((value - DAY_START_MINUTES) % SLOT_MINUTES !== 0) {
         throw new BadRequestException(
-          `${label} måste vara ett jämnt intervall om ${SLOT_MINUTES} minuter, till exempel 11:00 eller 11:${String(SLOT_MINUTES).padStart(2, '0')}.`,
+          { message: `${label} måste vara ett jämnt intervall om ${SLOT_MINUTES} minuter, till exempel 11:00 eller 11:${String(SLOT_MINUTES).padStart(2, '0')}.`, code: CLOCK_OFF_GRID, params: { which, slot: SLOT_MINUTES, example: '11:00', next: `11:${String(SLOT_MINUTES).padStart(2, '0')}` } },
         );
       }
     }
 
     if (dto.lunchMinutes % SLOT_MINUTES !== 0) {
       throw new BadRequestException(
-        `Lunchens längd måste vara ett helt antal ${SLOT_MINUTES}-minutersintervall.`,
+        { message: `Lunchens längd måste vara ett helt antal ${SLOT_MINUTES}-minutersintervall.`, code: LUNCH_LENGTH_OFF_GRID, params: { slot: SLOT_MINUTES } },
       );
     }
     if (end - start < dto.lunchMinutes) {
       throw new BadRequestException(
-        `Lunchfönstret är ${end - start} minuter långt och rymmer inte en lunch på ${dto.lunchMinutes} minuter.`,
+        { message: `Lunchfönstret är ${end - start} minuter långt och rymmer inte en lunch på ${dto.lunchMinutes} minuter.`, code: LUNCH_WINDOW_TOO_SHORT, params: { width: end - start, lunch: dto.lunchMinutes } },
       );
     }
   }

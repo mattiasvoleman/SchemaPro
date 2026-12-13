@@ -27,7 +27,7 @@ import { orderOf, writeUntilStill, type Attempt, type PlannedItem } from './mass
 import { requireVersionName } from './schedule-version-name';
 import { ScheduleVersionsService } from './schedule-versions.service';
 import { LessonSplitService, SPLIT_BLOCK, SPLIT_PARKED } from './lesson-split.service';
-import { MASS_EDIT_TOO_MANY, REQUEST_NOT_VALID } from '../common/problems';
+import { MASS_EDIT_TOO_MANY, MASS_LOCK_TOO_LARGE, REQUEST_NOT_VALID } from '../common/problems';
 
 /*
  * E5b, FLERA PÅ EN GÅNG: A CHANGE OF MANY LESSONS IN ONE TRANSACTION.
@@ -652,7 +652,7 @@ export class MassEditService {
       const units = dto.items.reduce((sum, item) => sum + ((item.patch.exempt?.length ?? 0) > 0 || (item.patch.isLocked === false && withExemption.has(item.lessonId)) ? 2 : 1), 0);
       if (units > MASS_EDIT_MAX_LOCK_UNITS) {
         throw new BadRequestException(
-          `items: ändringen av låset är för stor: ${dto.items.length} lektioner räknas som ${units} (en lektion med undantag med flit räknas som två, eftersom Ångra säger undantaget igen), och högst ${MASS_EDIT_MAX_LOCK_UNITS} går att ändra i en transaktion.`,
+          { message: `items: ändringen av låset är för stor: ${dto.items.length} lektioner räknas som ${units} (en lektion med undantag med flit räknas som två, eftersom Ångra säger undantaget igen), och högst ${MASS_EDIT_MAX_LOCK_UNITS} går att ändra i en transaktion.`, code: MASS_LOCK_TOO_LARGE, params: { lessons: dto.items.length, units, max: MASS_EDIT_MAX_LOCK_UNITS } },
         );
       }
     }
