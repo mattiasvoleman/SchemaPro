@@ -44,7 +44,7 @@ BEGIN
      AND NOT (app.current_user_role() = 'GUARDIAN' AND NOT app.leave_custody_open(me, r."studentId", school));$n$;
   hits := (length(def) - length(replace(def, old_text, ''))) / length(old_text);
   IF hits <> 1 THEN
-    RAISE EXCEPTION 'app.leave_request_withdraw har ändrats sedan migreringen skrevs: den text som ska bytas står % gånger, inte en', hits;
+    RAISE EXCEPTION 'app.leave_request_withdraw har ändrats sedan migreringen skrevs: den text som ska bytas står % gånger, inte en. Inget har ändrats. Läs funktionens nuvarande kropp (pg_get_functiondef) och anpassa migreringen; prisma migrate deploy svarar P3009 tills prisma migrate resolve --rolled-back 20270404090000_en_som_tappat_vardnaden_drar_inget_tillbaka_och_en_fraga_fran_framtiden_lankas_inte har körts', hits;
   END IF;
   EXECUTE replace(def, old_text, new_text);
 
@@ -57,7 +57,7 @@ BEGIN
           AND q."createdAt" <= clock_timestamp() + interval '10 minutes'$n$;
   hits := (length(def) - length(replace(def, old_text, ''))) / length(old_text);
   IF hits <> 1 THEN
-    RAISE EXCEPTION 'app.consent_asks_guard har ändrats sedan migreringen skrevs: den text som ska bytas står % gånger, inte en', hits;
+    RAISE EXCEPTION 'app.consent_asks_guard har ändrats sedan migreringen skrevs: den text som ska bytas står % gånger, inte en. Inget har ändrats. Läs funktionens nuvarande kropp (pg_get_functiondef) och anpassa migreringen; prisma migrate deploy svarar P3009 tills prisma migrate resolve --rolled-back 20270404090000_en_som_tappat_vardnaden_drar_inget_tillbaka_och_en_fraga_fran_framtiden_lankas_inte har körts', hits;
   END IF;
   EXECUTE replace(def, old_text, new_text);
 END
