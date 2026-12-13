@@ -5454,7 +5454,8 @@ export class OptimizationProxyService {
               // nothing in; and engineMayStillBeSolving said nothing was running.
               if (error instanceof TimeoutError || (error instanceof AxiosError && isAxiosTimeout(error))) {
                 // How long this call waited, and how long the engine says a plain request can take when it has
-                // said: both go with the run's error (pathClosed: elapsedSeconds, pathLimitSeconds and engineCeilingSeconds).
+                // said: both go with the run's error. ENGINE_PATH_CLOSED (pathClosed) carries elapsedSeconds, pathLimitSeconds and
+                // engineCeilingSeconds; ENGINE_WAIT_EXPIRED, below, carries waitSeconds and engineCeilingSeconds (g705, g434 L-3).
                 const engineSays = route === 'optimize' ? this.engineCeilingSeconds : undefined;
                 // A wait the road's limit had shortened is the road's doing, whatever the engine was still doing:
                 // the run says what the road holds and not that "the wait is a setting of the service".
