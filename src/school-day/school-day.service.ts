@@ -34,7 +34,7 @@ import type {
   SchoolDayView,
   TeacherView,
 } from './school-day.types';
-import { DATE_RANGE_ORDER } from '../common/problems';
+import { DATE_RANGE_ORDER, RANGE_TOO_LONG } from '../common/problems';
 
 /** The longest range one answer covers: a week with its weekend. */
 export const MAX_DAYS = 7;
@@ -526,7 +526,7 @@ export class SchoolDayService {
 export function datesOf(from: string, to: string): string[] {
   const dates = [...iterateDates(from, to)];
   if (dates.length === 0) throw new BadRequestException({ message: 'to: samma dag som from eller senare.', code: DATE_RANGE_ORDER });
-  if (dates.length > MAX_DAYS) throw new BadRequestException(`to: högst ${MAX_DAYS} dagar från from.`);
+  if (dates.length > MAX_DAYS) throw new BadRequestException({ message: `to: högst ${MAX_DAYS} dagar från from.`, code: RANGE_TOO_LONG, params: { max: MAX_DAYS } });
   return dates;
 }
 

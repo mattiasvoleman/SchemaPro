@@ -13,7 +13,7 @@ import type {
   CreateSchoolBreakDto,
   UpdateSchoolBreakDto,
 } from './dto/school-break.dto';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { DATE_OUTSIDE_ACADEMIC_YEAR, DATE_RANGE_ORDER, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A break as the API states it: the two DATE columns as the plain YYYY-MM-DD
@@ -218,7 +218,9 @@ export class SchoolBreaksService {
             // Which row, because a list of sixty with one outside the year is
             // otherwise a refusal to find by eye.
             if (error instanceof BadRequestException) {
-              throw new BadRequestException(`breaks[${index}]: ${error.message}`);
+              // The inner refusal's code and params go with it, so the page words it in the reader's language, and says which row by its name (K2c: the wrapper used to drop the code).
+              const inner = error.getResponse() as { code?: string; params?: Record<string, string | number> };
+              throw new BadRequestException({ message: `breaks[${index}]: ${error.message}`, code: inner.code, params: { ...inner.params, breakName: row.name } });
             }
             throw error;
           }
@@ -685,7 +687,7 @@ export class SchoolBreaksService {
     endDate: Date,
   ): void {
     if (endDate < startDate) {
-      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE' } });
+      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: DATE_RANGE_ORDER });
     }
     if (!year) return;
 
@@ -695,10 +697,13 @@ export class SchoolBreaksService {
       ['endDate', endDate],
     ] as const) {
       if (value < year.startDate || value > year.endDate) {
-        throw new BadRequestException(
-          `${field} must fall inside the academic year ` +
+        throw new BadRequestException({
+          message:
+            `${field} must fall inside the academic year ` +
             `(${asDate(year.startDate)} to ${asDate(year.endDate)}).`,
-        );
+          code: DATE_OUTSIDE_ACADEMIC_YEAR,
+          params: { field, start: asDate(year.startDate), end: asDate(year.endDate) },
+        });
       }
     }
   }

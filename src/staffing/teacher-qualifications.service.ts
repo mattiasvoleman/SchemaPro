@@ -11,6 +11,7 @@ import type {
   ReplaceTeacherQualificationsDto,
   TeacherQualificationItemDto,
 } from './dto/teacher-qualification.dto';
+import { QUALIFICATION_ENDS_BEFORE_START, QUALIFICATION_GRADES_REVERSED, QUALIFICATION_SUBJECT_TWICE, SUBJECT_NOT_FOUND } from '../common/problems';
 
 /**
  * A behörighet as the API states it: the two DATE columns as plain yyyy-mm-dd,
@@ -123,7 +124,7 @@ export class TeacherQualificationsService {
           const unknown = subjectIds.filter((id) => !known.has(id));
           if (unknown.length > 0) {
             throw new BadRequestException(
-              `Ämnet finns inte i skolan: ${unknown.join(', ')}.`,
+              { message: `Ämnet finns inte i skolan: ${unknown.join(', ')}.`, code: SUBJECT_NOT_FOUND },
             );
           }
         }
@@ -166,14 +167,14 @@ function parseItem(item: TeacherQualificationItemDto, index: number): ParsedItem
   const row = index + 1;
   if (item.maxGradeLevel < item.minGradeLevel) {
     throw new BadRequestException(
-      `Rad ${row}: högsta årskurs (${item.maxGradeLevel}) kan inte vara lägre än lägsta (${item.minGradeLevel}). Ett spann skrivs som 7–9, inte 9–7.`,
+      { message: `Rad ${row}: högsta årskurs (${item.maxGradeLevel}) kan inte vara lägre än lägsta (${item.minGradeLevel}). Ett spann skrivs som 7–9, inte 9–7.`, code: QUALIFICATION_GRADES_REVERSED, params: { row, min: item.minGradeLevel, max: item.maxGradeLevel } },
     );
   }
   const validFrom = item.validFrom ? parseDateString(item.validFrom) : null;
   const validTo = item.validTo ? parseDateString(item.validTo) : null;
   if (validFrom && validTo && validTo < validFrom) {
     throw new BadRequestException(
-      `Rad ${row}: behörigheten slutar (${item.validTo}) innan den börjar (${item.validFrom}).`,
+      { message: `Rad ${row}: behörigheten slutar (${item.validTo}) innan den börjar (${item.validFrom}).`, code: QUALIFICATION_ENDS_BEFORE_START, params: { row, to: item.validTo, from: item.validFrom } },
     );
   }
   return {
@@ -198,7 +199,7 @@ function assertOneRowPerSubject(items: ParsedItem[]): void {
     const first = seen.get(item.subjectId);
     if (first !== undefined) {
       throw new BadRequestException(
-        `Rad ${index + 1}: ämnet ${item.subjectId} står redan på rad ${first + 1}. En lärare har ett årskursspann per ämne — skriv 1–9 i stället för två rader.`,
+        { message: `Rad ${index + 1}: ämnet ${item.subjectId} står redan på rad ${first + 1}. En lärare har ett årskursspann per ämne — skriv 1–9 i stället för två rader.`, code: QUALIFICATION_SUBJECT_TWICE, params: { row: index + 1, first: first + 1 } },
       );
     }
     seen.set(item.subjectId, index);

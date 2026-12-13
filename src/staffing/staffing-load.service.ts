@@ -30,7 +30,7 @@ import { hideHr, mayReadHrOf, readsHr } from './hr-visibility';
 import { hasTravel, readSiteMap } from '../common/site-travel';
 import { travelLoad, type TeacherTravel } from './travel-load';
 import type { TeacherSupervision } from '../supervision/supervision-load';
-import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER, LOAD_HORIZON_UNKNOWN, LOAD_PERIOD_OUTSIDE_YEAR } from '../common/problems';
 import { SHARE_MINUTES_NO_SUCH_SHARE } from '../common/kept-sentences';
 
 /**
@@ -137,7 +137,7 @@ export class StaffingLoadService {
     const chosen = horizon ?? 'planned';
     if (!(LOAD_HORIZONS as readonly string[]).includes(chosen)) {
       throw new BadRequestException(
-        `Horisonten "${chosen}" finns inte — välj "planned" (timplansposterna) eller "scheduled" (grundschemat). Genomförd tid över en period läses från /staffing/delivered.`,
+        { message: `Horisonten "${chosen}" finns inte — välj "planned" (timplansposterna) eller "scheduled" (grundschemat). Genomförd tid över en period läses från /staffing/delivered.`, code: LOAD_HORIZON_UNKNOWN, params: { value: chosen } },
       );
     }
 
@@ -312,7 +312,7 @@ export class StaffingLoadService {
       const askedTo = query.to ?? (lastClosed < year.endDate ? lastClosed : year.endDate);
       if (askedTo < year.startDate || askedFrom > year.endDate) {
         throw new BadRequestException(
-          `from/to: perioden ligger helt utanför läsåret (${year.startDate} – ${year.endDate}).`,
+          { message: `from/to: perioden ligger helt utanför läsåret (${year.startDate} – ${year.endDate}).`, code: LOAD_PERIOD_OUTSIDE_YEAR, params: { start: year.startDate, end: year.endDate } },
         );
       }
       const from = askedFrom < year.startDate ? year.startDate : askedFrom;

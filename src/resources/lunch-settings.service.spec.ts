@@ -404,6 +404,20 @@ describe('LunchSettingsService', () => {
       });
     });
 
+    it.each([
+      [{ lunchStartTime: '11:00:30' }, 'CLOCK_WHOLE_MINUTES', { which: 'LUNCH_START', slot: 5 }],
+      [{ lunchEndTime: '13:00:30' }, 'CLOCK_WHOLE_MINUTES', { which: 'LUNCH_END', slot: 5 }],
+      [{ lunchStartTime: '07:45' }, 'LUNCH_CLOCK_OUT_OF_DAY', { which: 'LUNCH_START' }],
+      [{ lunchEndTime: '18:15' }, 'LUNCH_CLOCK_OUT_OF_DAY', { which: 'LUNCH_END' }],
+      [{ lunchStartTime: '11:07' }, 'CLOCK_OFF_GRID', { which: 'LUNCH_START', slot: 5, example: '11:00', next: '11:05' }],
+      [{ lunchEndTime: '13:07' }, 'CLOCK_OFF_GRID', { which: 'LUNCH_END', slot: 5, example: '11:00', next: '11:05' }],
+      [{ lunchMinutes: 37 }, 'LUNCH_LENGTH_OFF_GRID', { slot: 5 }],
+      [{ lunchEndTime: '11:20', lunchMinutes: 30 }, 'LUNCH_WINDOW_TOO_SHORT', { width: 20, lunch: 30 }],
+    ])('says which time it is, as a token and not as a Swedish word, to the web: %j', async (overrides, code, params) => {
+      const refused = (await service.upsert(dto(overrides as Partial<UpsertLunchSettingsDto>), testUser()).catch((error: unknown) => error)) as BadRequestException;
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code, params }));
+    });
+
     it('answers a refusal from the database with its HTTP meaning, not a raw Prisma error', async () => {
       tx.lunchSetting.upsert.mockRejectedValue(
         new Prisma.PrismaClientKnownRequestError('Simulated P2003', {

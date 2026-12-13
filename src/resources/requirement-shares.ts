@@ -28,6 +28,7 @@ import {
 } from '../common/lesson-shares';
 import { REQUIREMENT_SHARES_DO_NOT_FIT, requirementSharesConflict } from '../common/utils/prisma-errors';
 import { SHARES_LENGTH_INVALID } from '../common/kept-sentences';
+import { SHARE_MINUTES_REQUIRED } from '../common/problems';
 
 /** One share as a request states it: the length may be left out on a uniform row. */
 export interface ShareInput {
@@ -60,7 +61,7 @@ export function sharesOfRequest(row: LessonShape, input: readonly ShareInput[]):
   return input.map((share, index) => {
     if (share.minutes === undefined && isMixed(row)) {
       throw new BadRequestException(
-        `shares[${index}].minutes: posten har lektioner av olika längd, så andelen anger vilken längd den tar.`,
+        { message: `shares[${index}].minutes: posten har lektioner av olika längd, så andelen anger vilken längd den tar.`, code: SHARE_MINUTES_REQUIRED, params: { row: index + 1 } },
       );
     }
     return {

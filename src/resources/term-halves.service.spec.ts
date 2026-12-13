@@ -462,6 +462,10 @@ describe('TermHalvesService', () => {
 
       expect(error).toBeInstanceOf(BadRequestException);
       expect((error as BadRequestException).message).toMatch(/^subjects: Slöjd för 7A har läraren som medlärare i ämne 1\./);
+      // The web's sentence says the post in its own language, so the post goes as the two names and not as the Swedish "Slöjd för 7A".
+      expect((error as BadRequestException).getResponse()).toEqual(
+        expect.objectContaining({ code: 'HALF_CO_TEACHER_IS_TEACHER', params: { post: 'Slöjd 7A', row: 1 } }),
+      );
       nothingWritten();
     });
 

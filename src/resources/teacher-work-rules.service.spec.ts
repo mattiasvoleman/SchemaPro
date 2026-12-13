@@ -205,6 +205,17 @@ describe('TeacherWorkRulesService', () => {
       });
     });
 
+    it.each([
+      [{ lunchStartTime: '10:30:30' }, 'CLOCK_WHOLE_MINUTES', { which: 'WINDOW_START', slot: 5 }],
+      [{ lunchEndTime: '13:30:30' }, 'CLOCK_WHOLE_MINUTES', { which: 'WINDOW_END', slot: 5 }],
+      [{ lunchStartTime: '10:32' }, 'CLOCK_OFF_GRID', { which: 'WINDOW_START', slot: 5, example: '10:30', next: '10:35' }],
+      [{ lunchEndTime: '13:32' }, 'CLOCK_OFF_GRID', { which: 'WINDOW_END', slot: 5, example: '10:30', next: '10:35' }],
+      [{ lunchStartTime: '10:30', lunchEndTime: '11:00', lunchMinutes: 45 }, 'LUNCH_WINDOW_TOO_SHORT', { width: 30, lunch: 45 }],
+    ])('says which edge of the window it is, as a token, to the web: %j', async (overrides, code, params) => {
+      const refused = (await service.upsert(ME, dto(overrides), testUser()).catch((error: unknown) => error)) as BadRequestException;
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code, params }));
+    });
+
     it('accepts a window exactly as long as the break', async () => {
       tx.teacherWorkRule.upsert.mockResolvedValue(storedRow());
 

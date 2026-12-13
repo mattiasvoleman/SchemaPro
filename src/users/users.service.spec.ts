@@ -2077,6 +2077,23 @@ describe('UsersService', () => {
       expect(tx.user.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['a post and three behörigheter', UserRole.TEACHER, UserRole.STUDENT, [1, 3, 0, 0], { role: 'STUDENT', employments: 1, qualifications: 3, duties: 0, shifts: 0, where: 'PEOPLE' }],
+      ['rastvaktspass alone', UserRole.TEACHER, UserRole.STUDENT, [0, 0, 0, 2], { role: 'STUDENT', employments: 0, qualifications: 0, duties: 0, shifts: 2, where: 'WATCH' }],
+      ['an uppdrag and rastvaktspass', UserRole.TEACHER, UserRole.STUDENT, [0, 0, 1, 2], { role: 'STUDENT', employments: 0, qualifications: 0, duties: 1, shifts: 2, where: 'BOTH' }],
+      ['a behörighet, for a rektor who becomes a guardian', UserRole.SCHOOL_ADMIN, UserRole.GUARDIAN, [0, 1, 0, 0], { role: 'GUARDIAN', employments: 0, qualifications: 1, duties: 0, shifts: 0, where: 'PEOPLE' }],
+    ])('sends the rows it counts, the role and where to remove them, flat to the web: %s', async (_case, from, to, [employments, qualifications, duties, shifts], params) => {
+      storeUser({ role: from, studentGroupId: null });
+      tx.teacherEmployment.count.mockResolvedValue(employments!);
+      tx.teacherSubjectQualification.count.mockResolvedValue(qualifications!);
+      tx.teacherDuty.count.mockResolvedValue(duties!);
+      tx.supervisionShift.count.mockResolvedValue(shifts!);
+
+      const refused = (await service.update(USER_ID, { role: to }, testUser()).catch((error: unknown) => error)) as ConflictException;
+
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code: 'PERSON_HAS_STAFF_ROWS', params }));
+    });
+
     it('lets a teacher become a pupil once nothing is registered, and staff stay staff unasked', async () => {
       // The control: with no rows the demotion goes through; and a change
       // between the two staff roles never counts anything, since a teaching
@@ -3016,6 +3033,10 @@ describe('UsersService', () => {
       const timplanSentence = (which: string, what: string) =>
         `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
         'Inaktivera kontot i stället; beslutet behåller sitt namn.';
+      const timplanRefusal = (what: 'DECISION' | 'SPAN' | 'BOTH', plans: 'NONE' | 'ONE' | 'MANY', names: string) => ({
+        code: 'PERSON_RECORDED_TIMPLAN_DECISION',
+        params: { what, plans, names },
+      });
 
       beforeEach(() => {
         givenReadsUnder('FOR UPDATE');
@@ -3094,12 +3115,12 @@ describe('UsersService', () => {
         expect(result.refused).toEqual([
           {
             id: P1,
-            code: null,
+            ...timplanRefusal('DECISION', 'ONE', '"Grundskolan 2024"'),
             message: timplanSentence('den beslutade lokala timplanen "Grundskolan 2024"', 'beslutet om'),
           },
           {
             id: P2,
-            code: null,
+            ...timplanRefusal('SPAN', 'ONE', '"Grundskolan 2025"'),
             message: timplanSentence('den beslutade lokala timplanen "Grundskolan 2025"', 'årskurspannet för'),
           },
         ]);
@@ -3126,7 +3147,7 @@ describe('UsersService', () => {
         expect(result.refused).toEqual([
           {
             id: P1,
-            code: null,
+            ...timplanRefusal('BOTH', 'MANY', '"A", "B"'),
             message: timplanSentence('de beslutade lokala timplanerna "A" och "B"', 'beslutet eller årskurspannet för'),
           },
         ]);
@@ -3160,7 +3181,7 @@ describe('UsersService', () => {
         const result = await service.bulkRemoveStudents({ ids: [P1], dryRun: false }, user);
 
         expect(result.refused).toHaveLength(1);
-        expect(result.refused[0]!.code).toBeNull();
+        expect(result.refused[0]!.code).toBe('PERSON_RECORDED_TIMPLAN_DECISION');
         expect(result.refused[0]!.message).toContain('beslutet om den beslutade lokala timplanen "A"');
       });
 
@@ -3184,7 +3205,7 @@ describe('UsersService', () => {
           applied: false,
           dryRun: false,
           done: [P1, P3],
-          refused: [{ id: P2, code: null, message: timplanSentence('en beslutad lokal timplan', what) }],
+          refused: [{ id: P2, ...timplanRefusal(what === 'beslutet om' ? 'DECISION' : 'SPAN', 'NONE', ''), message: timplanSentence('en beslutad lokal timplan', what) }],
         });
         expect(tx.user.delete.mock.calls.map(([args]) => (args as { where: { id: string } }).where.id)).toEqual([P1, P2, P3]);
         await afterCommit();
@@ -3313,7 +3334,7 @@ describe('UsersService', () => {
 
           expect(result.done).toEqual([P2]);
           expect(result.refused).toEqual([
-            { id: P1, code: null, message: timplanSentence('den beslutade lokala timplanen "Grundskolan 2024"', 'beslutet om') },
+            { id: P1, ...timplanRefusal('DECISION', 'ONE', '"Grundskolan 2024"'), message: timplanSentence('den beslutade lokala timplanen "Grundskolan 2024"', 'beslutet om') },
           ]);
         });
 

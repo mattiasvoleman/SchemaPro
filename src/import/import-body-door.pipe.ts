@@ -1,5 +1,6 @@
 import { ArgumentMetadata, BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
 import { hasPersonalNumber } from '../schedule-exchange/file-safety';
+import { IMPORT_NUL_CHARACTER, IMPORT_PERSONAL_NUMBER } from '../common/problems';
 
 /** The most row numbers a refusal names; the rest are counted ("och 14 till"). */
 export const DOOR_MAX_ROWS = 20;
@@ -57,6 +58,18 @@ function rosterFieldsOf(person: unknown): unknown {
   return Object.fromEntries(ROSTER_FIELDS.filter((field) => field in person).map((field) => [field, (person as Record<string, unknown>)[field]]));
 }
 
+/**
+ * The row numbers of rowsText as the web's sentence takes them (common.codes.IMPORT_PERSONAL_NUMBER): the first DOOR_MAX_ROWS, how many there are, and how many are not
+ * listed. The last of a whole list of two or more is apart ("3, 5" and "7"), so that each language puts its own "and" before it; a list cut off ends in "and N more".
+ */
+function rowParams(rows: readonly number[]): { rows: string; last: string; count: number; more: number } {
+  const shown = [...new Set(rows)].sort((a, b) => a - b);
+  const listed = shown.slice(0, DOOR_MAX_ROWS);
+  const more = Math.max(0, shown.length - DOOR_MAX_ROWS);
+  const apart = more === 0 && listed.length > 1;
+  return { rows: (apart ? listed.slice(0, -1) : listed).join(', '), last: apart ? String(listed[listed.length - 1]) : '', count: shown.length, more };
+}
+
 /** One list judged: a personnummer first, then a NUL, as for a file; `roster` is a list of persons, told by their place and not by a line of a file. */
 function refuseIfAny(list: readonly unknown[], numbers: readonly unknown[], roster: boolean): void {
   const personal: number[] = [];
@@ -69,14 +82,20 @@ function refuseIfAny(list: readonly unknown[], numbers: readonly unknown[], rost
     if (found.nul) nul.push(number);
   });
   if (personal.length > 0) {
-    throw new BadRequestException(
-      `${rowsText(personal, roster)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. ${roster ? 'Ta bort uppgiften och skicka listan igen.' : 'Ta bort uppgiften ur filen och läs in den igen.'}`,
-    );
+    const listed = rowParams(personal);
+    throw new BadRequestException({
+      message: `${rowsText(personal, roster)} något som ser ut som ett personnummer eller ett TF-nummer. Rastra sparar inga personnummer, så ingenting har lästs in. ${roster ? 'Ta bort uppgiften och skicka listan igen.' : 'Ta bort uppgiften ur filen och läs in den igen.'}`,
+      code: IMPORT_PERSONAL_NUMBER,
+      params: { rows: listed.rows, last: listed.last, count: listed.count, more: listed.more, source: roster ? 'ROSTER' : 'FILE' },
+    });
   }
   if (nul.length > 0) {
-    throw new BadRequestException(
-      `${rowsText(nul, roster)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. ${roster ? 'Ta bort tecknet och skicka listan igen.' : 'Ta bort tecknet ur filen och läs in den igen.'}`,
-    );
+    const listed = rowParams(nul);
+    throw new BadRequestException({
+      message: `${rowsText(nul, roster)} ett nolltecken (U+0000), som databasen inte kan spara. Ingenting har lästs in. ${roster ? 'Ta bort tecknet och skicka listan igen.' : 'Ta bort tecknet ur filen och läs in den igen.'}`,
+      code: IMPORT_NUL_CHARACTER,
+      params: { rows: listed.rows, last: listed.last, count: listed.count, more: listed.more, source: roster ? 'ROSTER' : 'FILE' },
+    });
   }
 }
 

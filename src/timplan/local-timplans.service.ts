@@ -37,7 +37,7 @@ import type {
   ReplaceLocalTimplanEntriesDto,
   UpdateLocalTimplanDto,
 } from './dto/local-timplan.dto';
-import { LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
+import { GRADES_REVERSED, LOCAL_TIMPLAN_NAME_TAKEN, LOCAL_TIMPLAN_NOT_FOUND, NATIONAL_TIMPLAN_NOT_FOUND, SPAN_OUTSIDE_VERSION, SUBJECT_NOT_FOUND, TIMPLAN_ENTRY_TWICE, TIMPLAN_VERSION_NUMBERING_CHANGED, TIMPLAN_VERSION_OTHER_SCHOOL_FORM } from '../common/problems';
 import { LOCAL_TIMPLAN_GRADE_SPAN_HALF } from '../common/kept-sentences';
 
 /**
@@ -236,10 +236,12 @@ export class LocalTimplansService {
           if (span === undefined && gradeSpanOf(plan) !== null) {
             const was = await readVersion(tx, plan.nationalTimplanVersionId);
             if (lydelseIsTioarig(was.appliesFromCohortTerm) !== lydelseIsTioarig(version.appliesFromCohortTerm)) {
-              throw new BadRequestException(
-                'nationalTimplanVersionId: den nya lydelsen numrerar årskurserna på ett annat sätt än planens nuvarande. ' +
+              throw new BadRequestException({
+                message:
+                  'nationalTimplanVersionId: den nya lydelsen numrerar årskurserna på ett annat sätt än planens nuvarande. ' +
                   'Ange planens årskurspann för den nya lydelsen i samma anrop (gradeFrom och gradeTo), eller null för hela skolformen.',
-              );
+                code: TIMPLAN_VERSION_NUMBERING_CHANGED,
+              });
             }
           }
         }
@@ -341,7 +343,7 @@ export class LocalTimplansService {
           const unknown = subjectIds.filter((subjectId) => !seen.has(subjectId));
           if (unknown.length > 0) {
             throw new BadRequestException(
-              `entries: ämnet finns inte i skolan: ${unknown.join(', ')}.`,
+              { message: `entries: ämnet finns inte i skolan: ${unknown.join(', ')}.`, code: SUBJECT_NOT_FOUND },
             );
           }
         }
@@ -531,14 +533,17 @@ async function assertVersionFits(
   });
   if (!version) {
     throw new BadRequestException(
-      `nationalTimplanVersionId: det finns ingen nationell timplan med id ${versionId}.`,
+      { message: `nationalTimplanVersionId: det finns ingen nationell timplan med id ${versionId}.`, code: NATIONAL_TIMPLAN_NOT_FOUND },
     );
   }
   if (version.schoolForm !== schoolForm) {
-    throw new BadRequestException(
-      `nationalTimplanVersionId: ${version.code} är timplanen för ${SCHOOL_FORM_NAME[version.schoolForm]}, ` +
+    throw new BadRequestException({
+      message:
+        `nationalTimplanVersionId: ${version.code} är timplanen för ${SCHOOL_FORM_NAME[version.schoolForm]}, ` +
         `och planen gäller ${SCHOOL_FORM_NAME[schoolForm]}.`,
-    );
+      code: TIMPLAN_VERSION_OTHER_SCHOOL_FORM,
+      params: { version: version.code, ofForm: version.schoolForm, planForm: schoolForm },
+    });
   }
   return version;
 }
@@ -576,7 +581,7 @@ function readGradeSpan(dto: {
   }
   if (from > to) {
     throw new BadRequestException(
-      `gradeFrom och gradeTo: första årskursen (${from}) kan inte komma efter den sista (${to}).`,
+      { message: `gradeFrom och gradeTo: första årskursen (${from}) kan inte komma efter den sista (${to}).`, code: GRADES_REVERSED, params: { min: from, max: to } },
     );
   }
   return { gradeFrom: from, gradeTo: to };
@@ -591,10 +596,13 @@ function assertSpanFits(span: GradeSpan, version: VersionFacts): void {
   const stages = stageGradesFor(version);
   const grades = [...stages.LAG, ...stages.MELLAN, ...stages.HOG];
   if (grades.some((grade) => grade >= span.gradeFrom && grade <= span.gradeTo)) return;
-  throw new BadRequestException(
-    `gradeFrom och gradeTo: årskurs ${span.gradeFrom}–${span.gradeTo} innehåller ingen årskurs i ${version.code}, ` +
+  throw new BadRequestException({
+    message:
+      `gradeFrom och gradeTo: årskurs ${span.gradeFrom}–${span.gradeTo} innehåller ingen årskurs i ${version.code}, ` +
       `som gäller årskurs ${Math.min(...grades)}–${Math.max(...grades)}.`,
-  );
+    code: SPAN_OUTSIDE_VERSION,
+    params: { from: span.gradeFrom, to: span.gradeTo, version: version.code, first: Math.min(...grades), last: Math.max(...grades) },
+  });
 }
 
 /**
@@ -607,10 +615,13 @@ function assertOneEntryPerCell(dto: ReplaceLocalTimplanEntriesDto): void {
     const key = `${entry.subjectId}:${entry.gradeLevel}`;
     const first = seen.get(key);
     if (first !== undefined) {
-      throw new BadRequestException(
-        `entries: rad ${index + 1} har samma ämne och årskurs ${entry.gradeLevel} som rad ${first + 1}. ` +
+      throw new BadRequestException({
+        message:
+          `entries: rad ${index + 1} har samma ämne och årskurs ${entry.gradeLevel} som rad ${first + 1}. ` +
           'En timplan har en rad per ämne och årskurs.',
-      );
+        code: TIMPLAN_ENTRY_TWICE,
+        params: { row: index + 1, grade: entry.gradeLevel, first: first + 1 },
+      });
     }
     seen.set(key, index);
   }
@@ -709,11 +720,13 @@ async function computeCheck(
  */
 function rethrowPlanError(error: unknown, name?: string): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-    throw new ConflictException(
-      name
+    throw new ConflictException({
+      message: name
         ? `Det finns redan en lokal timplan som heter "${name}". Välj ett annat namn.`
         : 'Det finns redan en lokal timplan med det namnet. Välj ett annat namn.',
-    );
+      code: LOCAL_TIMPLAN_NAME_TAKEN,
+      params: { known: name ? 'YES' : 'NO', name: name ?? '' },
+    });
   }
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
     throw notFound();

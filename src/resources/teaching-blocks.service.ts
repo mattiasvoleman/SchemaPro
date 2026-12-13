@@ -27,7 +27,7 @@ import {
   touchesLessonShape,
 } from './lesson-shape-merge';
 import type { CreateTeachingBlockDto, UpdateTeachingBlockDto } from './dto/teaching-block.dto';
-import { BLOCK_NOT_FOUND } from '../common/problems';
+import { BLOCK_NAME_INVALID, BLOCK_NOT_FOUND, BLOCK_POSTS_OTHER_YEAR, BLOCK_POSTS_UNKNOWN } from '../common/problems';
 import { BLOCK_HAS_NO_POSTS } from '../common/kept-sentences';
 
 /** A block as the API answers it: its name and the rows it holds. */
@@ -189,7 +189,7 @@ export class TeachingBlocksService {
 export function blockName(raw: string): string {
   const name = raw.trim();
   if (name.length < 1 || name.length > NAME_MAX) {
-    throw new BadRequestException(`name: blocket behöver ett namn på högst ${NAME_MAX} tecken.`);
+    throw new BadRequestException({ message: `name: blocket behöver ett namn på högst ${NAME_MAX} tecken.`, code: BLOCK_NAME_INVALID, params: { max: NAME_MAX } });
   }
   return name;
 }
@@ -253,13 +253,13 @@ async function setMembers(
   const unknown = wanted.filter((id) => !found.has(id));
   if (unknown.length > 0) {
     throw new BadRequestException(
-      `requirementIds: ${unknown.length === 1 ? 'en post finns' : `${unknown.length} poster finns`} inte i skolan.`,
+      { message: `requirementIds: ${unknown.length === 1 ? 'en post finns' : `${unknown.length} poster finns`} inte i skolan.`, code: BLOCK_POSTS_UNKNOWN, params: { count: unknown.length } },
     );
   }
   const otherYear = rows.filter((row) => row.academicYearId !== block.academicYearId);
   if (otherYear.length > 0) {
     throw new BadRequestException(
-      `requirementIds: ${named(otherYear)} hör till ett annat läsår än blocket.`,
+      { message: `requirementIds: ${named(otherYear)} hör till ett annat läsår än blocket.`, code: BLOCK_POSTS_OTHER_YEAR, params: { names: otherYear.map((row) => `${row.subject.name} ${row.studentGroup.name}`).join(', ') } },
     );
   }
   const elsewhere = rows.filter((row) => row.blockId !== null && row.blockId !== block.id);

@@ -76,7 +76,7 @@ import type {
 import { dutyIdentity } from '../staffing/duty-identity';
 import { readsHr } from '../staffing/hr-visibility';
 import { teacherWhere, teacherWhereAnd } from '../staffing/teaching-staff';
-import { LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
+import { IMPORT_TIMPLAN_TOO_LARGE, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 import { IMPORT_ROW_NUMBERS_MISMATCH } from '../common/kept-sentences';
 
 /**
@@ -2590,10 +2590,13 @@ export class ImportService {
         // the same 400) then refused for good. The cap is the plan's.
         const after = existing.length + writes.filter((write) => write.kind === 'create').length;
         if (after > LOCAL_TIMPLAN_MAX_ENTRIES) {
-          throw new BadRequestException(
-            `Filen skulle ge timplanen "${plan.name}" ${after} poster, och en timplan rymmer högst ` +
+          throw new BadRequestException({
+            message:
+              `Filen skulle ge timplanen "${plan.name}" ${after} poster, och en timplan rymmer högst ` +
               `${LOCAL_TIMPLAN_MAX_ENTRIES}. Inget lästes in. Töm celler i planen eller ta bort rader ur filen.`,
-          );
+            code: IMPORT_TIMPLAN_TOO_LARGE,
+            params: { name: plan.name, after, max: LOCAL_TIMPLAN_MAX_ENTRIES },
+          });
         }
 
         for (const write of writes) {

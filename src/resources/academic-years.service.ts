@@ -17,7 +17,7 @@ import type {
 } from './dto/academic-year.dto';
 import { pendingMoves, planActivation, readActivationSource } from '../year-rollover/activation-plan';
 import { activationRefusal, todayInStockholm } from '../year-rollover/year-rollover.service';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { ACADEMIC_YEAR_ENDS_TOO_LATE, ACADEMIC_YEAR_STARTS_TOO_EARLY, ACADEMIC_YEAR_STRANDS_ROWS, REQUEST_NOT_VALID } from '../common/problems';
 import { TIOARIG_YEAR_TOO_EARLY } from '../common/kept-sentences';
 
 /** PATCH {isActive: true} on a year whose pupils have not moved in yet. */
@@ -302,16 +302,22 @@ export class AcademicYearsService {
     });
     const asDate = (value: Date): string => value.toISOString().slice(0, 10);
     if (linked?.predecessor && startDate <= linked.predecessor.endDate) {
-      throw new BadRequestException(
-        `startDate: läsåret fortsätter ${linked.predecessor.name} och måste börja efter att det slutar ` +
+      throw new BadRequestException({
+        message:
+          `startDate: läsåret fortsätter ${linked.predecessor.name} och måste börja efter att det slutar ` +
           `(${asDate(linked.predecessor.endDate)}).`,
-      );
+        code: ACADEMIC_YEAR_STARTS_TOO_EARLY,
+        params: { name: linked.predecessor.name, date: asDate(linked.predecessor.endDate) },
+      });
     }
     if (linked?.successor && endDate >= linked.successor.startDate) {
-      throw new BadRequestException(
-        `endDate: läsåret fortsätter i ${linked.successor.name} och måste sluta innan det börjar ` +
+      throw new BadRequestException({
+        message:
+          `endDate: läsåret fortsätter i ${linked.successor.name} och måste sluta innan det börjar ` +
           `(${asDate(linked.successor.startDate)}).`,
-      );
+        code: ACADEMIC_YEAR_ENDS_TOO_LATE,
+        params: { name: linked.successor.name, date: asDate(linked.successor.startDate) },
+      });
     }
   }
 
@@ -533,10 +539,21 @@ export class AcademicYearsService {
     if (strandedShifts > 0) {
       parts.push(`${strandedShifts} rastvaktspass`);
     }
-    throw new BadRequestException(
-      `${parts.join(parts.length > 2 ? ', ' : ' and ')} would fall outside the new academic year ` +
+    throw new BadRequestException({
+      message:
+        `${parts.join(parts.length > 2 ? ', ' : ' and ')} would fall outside the new academic year ` +
         `(${asDate(startDate)} to ${asDate(endDate)}). ` +
         'Move or clear them first.',
-    );
+      code: ACADEMIC_YEAR_STRANDS_ROWS,
+      params: {
+        requirements: stranded,
+        breaks: strandedBreaks,
+        duties: strandedDuties,
+        periods: strandedPeriods,
+        shifts: strandedShifts,
+        start: asDate(startDate),
+        end: asDate(endDate),
+      },
+    });
   }
 }
