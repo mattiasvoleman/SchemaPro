@@ -1,4 +1,6 @@
+import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { TEACHING_POST_NOT_FOUND } from '../common/problems';
 
 /**
  * The writes of a requirements import, as set statements: one INSERT for the
@@ -19,6 +21,13 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  * committed meanwhile, for the readers that take the year's last change as
  * their basis (board-fill). Two clocks in one column can do the same, and
  * every other writer of the table uses the API's.
+ *
+ * The rows an UPDATE changes are held first, ALL of them (the rows of every set of columns) in one statement in ascending id order (g586 L-4): the order an
+ * UPDATE ... FROM unnest takes its row locks in is the plan's, and two imports of the same school that took the rows in different orders could end each other in
+ * a deadlock (40P01, 409 WRITE_CONFLICT). Held in id order they queue instead. A hold for each set would not do it: the sets come in the order of the file's first
+ * row of each, so two files with the same rows in another order take the sets (and so their rows) in another order. The same statement says which of the rows are still there (g586 L-2): a post another administrator
+ * deleted between the read and the write used to be a 404 when each row was its own update, and as a set statement it matched no row and the report said
+ * "updated". It is the 404 again, and nothing of the file is saved.
  */
 
 /** A created row: its id is made here, so the staffing judge can count it for the rows after it before it is written. */
@@ -91,6 +100,9 @@ export async function updateRequirements(tx: PrismaClient, rows: readonly Update
     const key = (Object.keys(row.values) as UpdatableColumn[]).sort().join(',');
     bySet.set(key, [...(bySet.get(key) ?? []), row]);
   }
+  // The rows of every set that writes something, held together before the first UPDATE.
+  const written = [...bySet].filter(([key]) => key.split(',').some((name) => name in UPDATABLE)).flatMap(([, group]) => group.map((row) => row.id));
+  if (written.length > 0) await holdRequirements(tx, written);
   for (const [key, group] of bySet) {
     const names = key.split(',').filter((name): name is UpdatableColumn => name in UPDATABLE);
     if (names.length === 0) continue;
@@ -106,5 +118,18 @@ export async function updateRequirements(tx: PrismaClient, rows: readonly Update
          SET ${sets}, "updatedAt" = ${new Date()}::timestamptz
         FROM unnest(${arrays}) AS v(${names_})
        WHERE t."id" = v."id"`);
+  }
+}
+
+/**
+ * The rows a set statement is to change, held in ascending id order; a row that is gone is the 404 it was when each row was updated on its own. The statement is sent as
+ * a command, like the hold of a lesson's rows (calendar/hold-lesson-rows.ts), and the database answers it with the number of rows it held.
+ */
+async function holdRequirements(tx: PrismaClient, ids: readonly string[]): Promise<void> {
+  const asked = [...new Set(ids)];
+  const held = await tx.$executeRaw(Prisma.sql`
+    SELECT "id" FROM "TeachingRequirements" WHERE "id" = ANY(${asked}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`);
+  if (held < asked.length) {
+    throw new NotFoundException({ message: 'En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.', code: TEACHING_POST_NOT_FOUND });
   }
 }

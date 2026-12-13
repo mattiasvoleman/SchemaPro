@@ -368,6 +368,9 @@ export class GallringJob implements OnModuleInit, OnModuleDestroy {
       // A login that failed tonight already, or a parked one tried within the last fourteen nights, is not tried: the person waits (a parked login says a human has something to do).
       if (!claimed.attempt) return { people: 0, login: claimed.parked ? 'parked' : 'failed' };
       try {
+        // A service without the provider's admin key answers a delete with nothing (the setting for a developer's own machine), and the login would count as gone while it
+        // stands: unconfigured is a login that was not deleted, counted and parked as any other (g673 I2).
+        if (!this.supabaseAdmin.isConfigured) throw new Error('Supabase admin client is not configured.');
         await this.supabaseAdmin.deleteUser(claimed.auth_id);
       } catch (error) {
         const [counted] = await this.prisma.withDeliveryService((tx) =>

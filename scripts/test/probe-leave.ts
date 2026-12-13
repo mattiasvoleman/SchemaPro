@@ -937,7 +937,7 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
     } finally {
       await owner.query(`ALTER TABLE "RetentionDecisions" ENABLE TRIGGER "RetentionDecisions_stamped"`);
     }
-    const night = new GallringJob(api, { deleteUser: async () => undefined } as unknown as SupabaseAdminService, undefined, new JobRunner(api));
+    const night = new GallringJob(api, { isConfigured: true, deleteUser: async () => undefined } as unknown as SupabaseAdminService, undefined, new JobRunner(api));
     assert.ok((await night.runSchool(s)).rows >= 2, 'the night took fewer notices than the two it was given');
     assert.deepEqual(await toldOf(pending.id), [], 'gallring left the old notice');
     delivered.length = 0;

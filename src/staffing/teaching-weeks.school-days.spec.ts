@@ -57,8 +57,11 @@ describe('school days are Monday to Friday', () => {
     expect(teachingWeeks({}, weekend)).toBe(1);
   });
 
-  it('counts a lesson the same minutes whatever day it falls on: the figure is a requirement\'s week, which carries no weekday', () => {
-    // Weeks are the only thing a weekday could change, and a window of whole Monday-to-Friday weeks gives the same count for any set of days.
+  it('counts a school day the same whatever weekday it is: a closure of one day takes a fifth of a week on each of Monday to Friday, in either week (g499 L-3)', () => {
+    // A requirement carries no weekday, so a weekday can only change the count through a closure; a window of whole Monday-to-Friday weeks is two weeks for any set of days.
     expect(teachingWeeksByDays({}, full)).toBe(2);
+    for (const day of ['2026-08-17', '2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25', '2026-08-26', '2026-08-27', '2026-08-28']) {
+      expect(teachingWeeksByDays({}, full, [{ startDate: day, endDate: day }])).toBe(1.8);
+    }
   });
 });
