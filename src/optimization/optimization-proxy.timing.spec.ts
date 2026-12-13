@@ -748,7 +748,7 @@ describe('OptimizationProxyService: the road to the engine closes a request that
       expect(said[0]).toContain('the API waits 290 s at most');
       // The search is cut short of its 540 s, to what the deadline leaves it; 235 is the budget that would fit whole
       // and is the remedy's number, not the search's length (the review of #416, L-4).
-      expect(said[0]).toContain('its search is cut short of its 540 s');
+      expect(said[0]).toContain('its search is cut short of its 540 s where the deadline leaves it less');
       expect(said[0]).toContain('set SOLVER_MAX_TIME_SECONDS on the engine to 235 or less');
       expect(said[0]).not.toContain('about 235 s');
     });
