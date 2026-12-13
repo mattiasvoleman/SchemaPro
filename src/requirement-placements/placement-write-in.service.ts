@@ -16,6 +16,7 @@ import { roomRefusalsOf } from './placement-room-refusal';
 import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-write-in';
 import { tooCloseVerdict } from './placement-judge';
 import { RequirementPlacementsService } from './requirement-placements.service';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /** What Skriv in förläggningarna says: what it wrote (or would), what it replaced, and what it left and why. */
 export interface PlacementWriteInResult {
@@ -134,7 +135,7 @@ export class PlacementWriteInService {
       result = await this.prisma.withRls(user, async (tx) => {
         const schoolId = requireSchoolId(user);
         const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-        if (!year) throw new NotFoundException('Läsåret finns inte.');
+        if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         mode = await enterGrundschemaWrite(tx, schoolId);
         await lockYearForRegeneration(tx, academicYearId);
         const { plan, existing } = await this.planOf(tx, user, academicYearId);

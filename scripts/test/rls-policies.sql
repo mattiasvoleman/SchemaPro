@@ -28993,13 +28993,13 @@ BEGIN
   -- Thursdays both, so the order alone refuses it.
   BEGIN
     INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom", "validTo")
-    VALUES (app.current_school_id(), yr, garden, bo, 4, '10:00', '10:20', DATE '2031-01-16', DATE '2031-01-09');
+    VALUES (app.current_school_id(), yr, garden, bo, 4, '10:00', '10:20', DATE '2059-01-16', DATE '2059-01-09');
     RAISE EXCEPTION 'supervision: a pass ending before it begins was stored';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
   -- Från and Till on the pass's weekday: a Thursday pass from a Wednesday,
   -- or until a Friday, is not a row; from and until Thursdays it is.
-  FOREACH st IN ARRAY ARRAY['2031-01-08|', '|2031-01-10', '2031-01-08|2031-01-16'] LOOP
+  FOREACH st IN ARRAY ARRAY['2059-01-08|', '|2059-01-10', '2059-01-08|2059-01-16'] LOOP
     BEGIN
       INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom", "validTo")
       VALUES (app.current_school_id(), yr, garden, bo, 4, '10:00', '10:20',
@@ -29009,7 +29009,7 @@ BEGIN
     END;
   END LOOP;
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom", "validTo")
-  VALUES (app.current_school_id(), yr, garden, bo, 4, '10:00', '10:20', DATE '2031-01-09', DATE '2031-01-16') RETURNING id INTO pass;
+  VALUES (app.current_school_id(), yr, garden, bo, 4, '10:00', '10:20', DATE '2059-01-09', DATE '2059-01-16') RETURNING id INTO pass;
   DELETE FROM "SupervisionShifts" WHERE id = pass;
   FOREACH st IN ARRAY ARRAY['', ' Norra', 'Norra ', repeat('x', 201)] LOOP
     BEGIN
@@ -29054,10 +29054,10 @@ BEGIN
   VALUES (app.current_school_id(), yr, hall, anna, 3, '10:00', '10:20');
   -- Her autumn Tuesdays on the yard: the hall from January is free, December is not.
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom")
-  VALUES (app.current_school_id(), yr, hall, anna, 2, '10:00', '10:20', DATE '2031-01-07');
+  VALUES (app.current_school_id(), yr, hall, anna, 2, '10:00', '10:20', DATE '2059-01-07');
   BEGIN
     INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom", "validTo")
-    VALUES (app.current_school_id(), yr, hall, anna, 2, '10:00', '10:20', DATE '2030-12-03', DATE '2030-12-31');
+    VALUES (app.current_school_id(), yr, hall, anna, 2, '10:00', '10:20', DATE '2058-12-03', DATE '2058-12-31');
     RAISE EXCEPTION 'supervision: Anna was put in the hall on December Tuesdays she watches the yard';
   EXCEPTION WHEN exclusion_violation THEN NULL;
   END;
@@ -29071,12 +29071,12 @@ BEGIN
   -- Friday 3 January, the hall from Friday the 10th. With the dates on the
   -- weekday their ranges do not meet; from the 3rd they would.
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validTo")
-  VALUES (app.current_school_id(), yr, garden, bo, 5, '10:00', '10:20', DATE '2031-01-03');
+  VALUES (app.current_school_id(), yr, garden, bo, 5, '10:00', '10:20', DATE '2059-01-03');
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom")
-  VALUES (app.current_school_id(), yr, hall, bo, 5, '10:00', '10:20', DATE '2031-01-10');
+  VALUES (app.current_school_id(), yr, hall, bo, 5, '10:00', '10:20', DATE '2059-01-10');
   BEGIN
     INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime", "validFrom")
-    VALUES (app.current_school_id(), yr, hall, bo, 5, '10:10', '10:30', DATE '2031-01-03');
+    VALUES (app.current_school_id(), yr, hall, bo, 5, '10:10', '10:30', DATE '2059-01-03');
     RAISE EXCEPTION 'supervision: Bo was put in the hall on a Friday he watches the yard';
   EXCEPTION WHEN exclusion_violation THEN NULL;
   END;
@@ -29085,7 +29085,7 @@ BEGIN
   VALUES (app.current_school_id(), yr, garden, bo, 1, '10:00', '10:20');
   -- Another läsår is another schedule.
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
-  VALUES (app.current_school_id(), 'Rastvakt 2031/32', DATE '2031-08-14', DATE '2032-06-11', false, now()) RETURNING id INTO later;
+  VALUES (app.current_school_id(), 'Rastvakt 2059/60', DATE '2059-08-14', DATE '2060-06-11', false, now()) RETURNING id INTO later;
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime")
   VALUES (app.current_school_id(), later, hall, anna, 1, '10:00', '10:20');
 END $$;
@@ -29124,7 +29124,7 @@ BEGIN
 
   -- A year removed takes its passes.
   INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
-  VALUES (app.current_school_id(), 'Rastvakt 2031/32', DATE '2031-08-14', DATE '2032-06-11', false, now()) RETURNING id INTO later;
+  VALUES (app.current_school_id(), 'Rastvakt 2059/60', DATE '2059-08-14', DATE '2060-06-11', false, now()) RETURNING id INTO later;
   INSERT INTO "SupervisionShifts" ("schoolId", "academicYearId", "areaId", "userId", "dayOfWeek", "startTime", "endTime")
   SELECT app.current_school_id(), later, "areaId", bo, 2, '11:00', '11:30' FROM "SupervisionShifts" WHERE "userId" = bo;
   DELETE FROM "AcademicYears" WHERE id = later;
@@ -29336,7 +29336,7 @@ BEGIN
 
   -- Drift writes: a decision on the next Monday, changed, removed.
   INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", date, "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", decision)
-  VALUES (app.current_school_id(), pass, DATE '2030-09-16', garden, timestamptz '2030-09-16 08:00 UTC', timestamptz '2030-09-16 08:20 UTC',
+  VALUES (app.current_school_id(), pass, DATE '2058-09-16', garden, timestamptz '2058-09-16 08:00 UTC', timestamptz '2058-09-16 08:20 UTC',
           absence, anna, 'NO_COVER')
   RETURNING id INTO ny;
   UPDATE "SupervisionCovers" SET decision = 'SUBSTITUTE', "substituteId" = bo WHERE id = ny;
@@ -29387,7 +29387,7 @@ BEGIN
     IF n <> 0 THEN RAISE EXCEPTION 'pass covers: teacher % removed % decisions', who, n; END IF;
     BEGIN
       INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", date, "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", decision)
-      VALUES (app.current_school_id(), pass, DATE '2030-09-23', garden, timestamptz '2030-09-23 08:00 UTC', timestamptz '2030-09-23 08:20 UTC',
+      VALUES (app.current_school_id(), pass, DATE '2058-09-23', garden, timestamptz '2058-09-23 08:00 UTC', timestamptz '2058-09-23 08:20 UTC',
               absence, anna, 'NO_COVER');
       RAISE EXCEPTION 'pass covers: teacher % wrote a decision', who;
     EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -29407,7 +29407,7 @@ BEGIN
     IF n <> 0 THEN RAISE EXCEPTION 'pass covers: % (%) reads % decisions', who, app.current_user_role(), n; END IF;
     BEGIN
       INSERT INTO "SupervisionCovers" ("schoolId", "shiftId", date, "areaId", "startsAt", "endsAt", "absenceId", "absentTeacherId", decision)
-      VALUES (app.current_school_id(), pass, DATE '2030-09-23', garden, timestamptz '2030-09-23 08:00 UTC', timestamptz '2030-09-23 08:20 UTC',
+      VALUES (app.current_school_id(), pass, DATE '2058-09-23', garden, timestamptz '2058-09-23 08:00 UTC', timestamptz '2058-09-23 08:20 UTC',
               absence, anna, 'NO_COVER');
       RAISE EXCEPTION 'pass covers: % wrote a decision', who;
     EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -29450,7 +29450,7 @@ BEGIN;
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000002025')::text, true);
 SELECT set_config('app.test_pc_other_pass', (SELECT min(id::text) FROM "SupervisionShifts"), true);
 SELECT set_config('app.test_pc_other_area', (SELECT min(id::text) FROM "SupervisionAreas"), true);
-SELECT set_config('app.test_pc_other_absence', (SELECT min(id::text) FROM "TeacherAbsences" WHERE "startsAt" = timestamptz '2030-09-01 22:00 UTC'), true);
+SELECT set_config('app.test_pc_other_absence', (SELECT min(id::text) FROM "TeacherAbsences" WHERE "startsAt" = timestamptz '2058-09-01 22:00 UTC'), true);
 SELECT set_config('app.test_pc_other_teacher', (SELECT id::text FROM "Users" WHERE "authId" = '00000000-0000-4000-8000-000000002027'), true);
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000002020')::text, true);
 CREATE OR REPLACE FUNCTION pg_temp.pc_refused(label text, stmt text, expected text) RETURNS void
@@ -29491,35 +29491,35 @@ BEGIN
                       'VALUES (%L, %%s, DATE %%L, %%s, %%L, %%L, %%s, %%s, %%L, %%s)', app.current_school_id());
 
   PERFORM pg_temp.pc_refused('a vikarie for NO_COVER',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(absence), quote_literal(anna), 'NO_COVER', quote_literal(bo)), 'check');
   PERFORM pg_temp.pc_refused('SUBSTITUTE without a vikarie',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(absence), quote_literal(anna), 'SUBSTITUTE', 'NULL'), 'check');
   PERFORM pg_temp.pc_refused('the absent teacher as her own vikarie',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(absence), quote_literal(anna), 'SUBSTITUTE', quote_literal(anna)), 'check');
   PERFORM pg_temp.pc_refused('an end not after the start',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:20Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:20Z', '2058-09-16 08:20Z',
            quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'check');
   PERFORM pg_temp.pc_refused('a second decision on the pass that day',
-    format(values_of, quote_literal(pass), '2030-09-02', quote_literal(garden), '2030-09-02 08:00Z', '2030-09-02 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-02', quote_literal(garden), '2058-09-02 08:00Z', '2058-09-02 08:20Z',
            quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'unique');
   PERFORM pg_temp.pc_refused('an absence of another person than the one named',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(bos_absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'foreign');
   PERFORM pg_temp.pc_refused('another school''s pass',
-    format(values_of, quote_literal(current_setting('app.test_pc_other_pass')), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z',
-           '2030-09-16 08:20Z', quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'foreign');
+    format(values_of, quote_literal(current_setting('app.test_pc_other_pass')), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z',
+           '2058-09-16 08:20Z', quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'foreign');
   PERFORM pg_temp.pc_refused('another school''s area',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(current_setting('app.test_pc_other_area')), '2030-09-16 08:00Z',
-           '2030-09-16 08:20Z', quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'foreign');
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(current_setting('app.test_pc_other_area')), '2058-09-16 08:00Z',
+           '2058-09-16 08:20Z', quote_literal(absence), quote_literal(anna), 'NO_COVER', 'NULL'), 'foreign');
   PERFORM pg_temp.pc_refused('another school''s absence',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(current_setting('app.test_pc_other_absence')), quote_literal(current_setting('app.test_pc_other_teacher')),
            'NO_COVER', 'NULL'), 'foreign');
   PERFORM pg_temp.pc_refused('another school''s vikarie',
-    format(values_of, quote_literal(pass), '2030-09-16', quote_literal(garden), '2030-09-16 08:00Z', '2030-09-16 08:20Z',
+    format(values_of, quote_literal(pass), '2058-09-16', quote_literal(garden), '2058-09-16 08:00Z', '2058-09-16 08:20Z',
            quote_literal(absence), quote_literal(anna), 'SUBSTITUTE', quote_literal(current_setting('app.test_pc_other_teacher'))), 'foreign');
 
   -- The pass removed takes its decision; so do the absence and the area.
@@ -29560,11 +29560,11 @@ BEGIN
   END;
   -- The decided pass runs 08:00–08:20 UTC on the 2nd: ending at 07:00 leaves it outside.
   BEGIN
-    UPDATE "TeacherAbsences" SET "endsAt" = timestamptz '2030-09-02 07:00 UTC' WHERE id = own;
+    UPDATE "TeacherAbsences" SET "endsAt" = timestamptz '2058-09-02 07:00 UTC' WHERE id = own;
     RAISE EXCEPTION 'pass covers: a teacher ended an absence before a decided pass still ahead';
   EXCEPTION WHEN SQLSTATE 'TA403' THEN NULL;
   END;
-  UPDATE "TeacherAbsences" SET "endsAt" = timestamptz '2030-09-02 12:00 UTC' WHERE id = own;
+  UPDATE "TeacherAbsences" SET "endsAt" = timestamptz '2058-09-02 12:00 UTC' WHERE id = own;
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN RAISE EXCEPTION 'pass covers: a teacher could not end early with the decided pass still inside'; END IF;
 END $$;

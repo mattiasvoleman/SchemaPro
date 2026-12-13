@@ -10,7 +10,7 @@ import { CalendarFeedThrottlerGuard, PER_CLIENT, PER_FEED, SWEEP_ABOVE } from '.
  */
 
 function call(target: CalendarFeedThrottlerGuard, file: string, ip: string, headers: Record<string, string> = {}) {
-  const response = { headers: {} as Record<string, string>, setHeader(name: string, value: string) { this.headers[name] = value; } };
+  const response = { headers: {} as Record<string, string>, refusal: undefined as unknown, setHeader(name: string, value: string) { this.headers[name] = value; } };
   const context = {
     switchToHttp: () => ({
       getRequest: () => ({ ip, headers, params: { file } }),
@@ -21,12 +21,24 @@ function call(target: CalendarFeedThrottlerGuard, file: string, ip: string, head
     response,
     outcome: target.canActivate(context).then(
       () => 200,
-      (error: unknown) => (error instanceof ThrottlerException ? 429 : Promise.reject(error)),
+      (error: unknown) => {
+        response.refusal = error;
+        return error instanceof ThrottlerException ? 429 : Promise.reject(error);
+      },
     ),
   };
 }
 
 describe('CalendarFeedThrottlerGuard', () => {
+  it('says the wait in the body as well, the figure of Retry-After (K2b)', async () => {
+    const feeds = new CalendarFeedThrottlerGuard();
+    const token = newToken();
+    for (let i = 0; i < PER_FEED.limit; i++) await call(feeds, `${token}.ics`, '203.0.113.7').outcome;
+    const refused = call(feeds, `${token}.ics`, '203.0.113.7');
+    expect(await refused.outcome).toBe(429);
+    expect((refused.response.refusal as ThrottlerException).getResponse()).toEqual({ message: 'Too many requests. Try again shortly.', code: 'TOO_MANY_REQUESTS', params: { seconds: Number(refused.response.headers['Retry-After']) } });
+  });
+
   it('stops a feed asked too often, from one address or many, and leaves the address its other feeds', async () => {
     const feeds = new CalendarFeedThrottlerGuard();
     const token = newToken();

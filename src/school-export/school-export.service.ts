@@ -6,6 +6,7 @@ import { profileDecides } from '../auth/admin-areas';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import type { FileSummary, HeldOutSummary, ReadAbout } from './school-export';
+import { SCHOOL_EXPORT_NOT_FOUND } from '../common/problems';
 
 /** Orders a school may place a day: a file is a copy of everything, and each one is stored for three days. */
 export const MAX_ORDERS_PER_DAY = 3;
@@ -142,7 +143,7 @@ export class SchoolExportService {
   async withdraw(id: string, user: AuthenticatedUser): Promise<void> {
     this.assertMayExport(user);
     const gone = await this.prisma.withRls(user, (tx) => tx.schoolExport.deleteMany({ where: { id } }));
-    if (gone.count === 0) throw new NotFoundException('Beställningen finns inte.');
+    if (gone.count === 0) throw new NotFoundException({ message: 'Beställningen finns inte.', code: SCHOOL_EXPORT_NOT_FOUND });
   }
 
   /**
@@ -157,7 +158,7 @@ export class SchoolExportService {
         where: { id },
         select: { id: true, status: true, expiresAt: true, byteSize: true, sha256: true, chunkCount: true, readAbout: true, finishedAt: true, school: { select: { slug: true } } },
       });
-      if (!found) throw new NotFoundException('Beställningen finns inte.');
+      if (!found) throw new NotFoundException({ message: 'Beställningen finns inte.', code: SCHOOL_EXPORT_NOT_FOUND });
       if (found.status === 'EXPIRED' || (found.status === 'READY' && found.expiresAt !== null && found.expiresAt.getTime() <= Date.now())) {
         throw new GoneException({ message: 'Filen har gått ut och är raderad. Beställ en ny.', code: SCHOOL_EXPORT_CODES.expired });
       }

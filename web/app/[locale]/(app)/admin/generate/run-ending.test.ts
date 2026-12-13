@@ -2,6 +2,7 @@ import { IntlMessageFormat } from "intl-messageformat";
 import { describe, expect, it } from "vitest";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
+import { PROBLEM_CODES } from "@/lib/problem-codes";
 import { runEnding } from "./run-ending";
 
 /*
@@ -119,8 +120,51 @@ describe("an engine that was not reached, and a run that was abandoned", () => {
 });
 
 describe("a code that is not one of these endings", () => {
-  it.each([null, "GENERATE_STALE", "SCHEDULE_BUSY", "ENGINE_ERROR", ""])("is left to the page (%s)", (code) => {
+  it.each([
+    null,
+    "GENERATE_STALE",
+    "SCHEDULE_BUSY",
+    "ENGINE_LACKS_PERIODS",
+    "ENGINE_LACKS_PINNED_LESSONS",
+    "ENGINE_MEALS_INCONSISTENT",
+    "ENGINE_ERROR",
+    "",
+    // Not in the registry, and not a property of an object either.
+    "NO_SUCH_CODE_ANYWHERE",
+    "constructor",
+    "toString",
+  ])("is left to the page (%s)", (code) => {
     expect(runEnding(code, { ceilingSeconds: 230 })).toBeNull();
+  });
+});
+
+describe("a code the gateway's catalogue has and this file does not name (K2b, g726 LÅG-6)", () => {
+  // A run stores the code of the throw that ended it: a request the gateway found not valid, a class that was gone. Said as a refused run, in the reader's language.
+  it.each(["REQUEST_NOT_VALID", "STUDENT_GROUP_NOT_FOUND", "SUBJECT_NOT_FOUND", "ROOM_NOT_FOUND"])("%s is said as a refused run", (code) => {
+    expect(PROBLEM_CODES, code).toHaveProperty(code);
+    expect(runEnding(code, null, true)).toEqual({ key: "GENERATE_REFUSED" });
+    expect(runEnding(code, { reason: "TO_MUST_NOT_BE_BEFORE" }, true)).toEqual({ key: "GENERATE_REFUSED" });
+  });
+
+  // The page asks for an ending of a request it made as well (the refusal of starting a run, page.tsx startRun): a throttle's wait, a permission and a login are said by apiErrorText there.
+  it.each(["TOO_MANY_REQUESTS", "ACTION_NOT_PERMITTED", "ACCESS_DENIED", "NO_SCHOOL_ON_ACCOUNT", "AUTH_TOKEN_INVALID", "REQUEST_NOT_VALID", "STUDENT_GROUP_NOT_FOUND"])(
+    "%s of a request is left to apiErrorText, which says it",
+    (code) => {
+      expect(PROBLEM_CODES, code).toHaveProperty(code);
+      expect(runEnding(code, { seconds: 60 })).toBeNull();
+    },
+  );
+
+  it("leaves to the page every code the page says itself, whether or not the registry has it", () => {
+    for (const code of ["GENERATE_STALE", "SCHEDULE_BUSY", "ENGINE_LACKS_PERIODS", "ENGINE_LACKS_PINNED_LESSONS", "ENGINE_MEALS_INCONSISTENT"]) {
+      expect(runEnding(code, null, true), code).toBeNull();
+    }
+  });
+
+  it("never shadows a sentence of the engine's own catalogue, which the page says after this", () => {
+    const engine = (sv as { engineMessages: Record<string, string> }).engineMessages;
+    expect(Object.keys(engine).length).toBeGreaterThan(100);
+    for (const code of Object.keys(engine)) expect(Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code), code).toBe(false);
   });
 });
 

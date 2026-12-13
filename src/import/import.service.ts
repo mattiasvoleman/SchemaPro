@@ -76,6 +76,8 @@ import type {
 import { dutyIdentity } from '../staffing/duty-identity';
 import { readsHr } from '../staffing/hr-visibility';
 import { teacherWhere, teacherWhereAnd } from '../staffing/teaching-staff';
+import { LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
+import { IMPORT_ROW_NUMBERS_MISMATCH } from '../common/kept-sentences';
 
 /**
  * Everything a timplan row states about a requirement — that is, every column
@@ -249,7 +251,7 @@ function fileRows(dto: { rows: readonly unknown[]; rowNumbers?: number[] }): Fil
   const lines = dto.rowNumbers;
   if (lines === undefined || lines === null) return (position) => position;
   if (lines.length !== dto.rows.length) {
-    throw new BadRequestException('rowNumbers: ett radnummer per rad i rows.');
+    throw new BadRequestException({ message: 'rowNumbers: ett radnummer per rad i rows.', code: IMPORT_ROW_NUMBERS_MISMATCH });
   }
   return (position) => lines[position - 1] ?? position;
 }
@@ -2516,7 +2518,7 @@ export class ImportService {
           where: { id: dto.localTimplanId },
           select: { id: true, name: true, status: true },
         });
-        if (!plan) throw new NotFoundException('Den lokala timplanen finns inte.');
+        if (!plan) throw new NotFoundException({ message: 'Den lokala timplanen finns inte.', code: LOCAL_TIMPLAN_NOT_FOUND });
         if (plan.status === 'DECIDED') throw decidedTimplanConflict([plan.name]);
         await tx.localTimplan.update({ where: { id: plan.id }, data: { updatedAt: new Date() } });
 

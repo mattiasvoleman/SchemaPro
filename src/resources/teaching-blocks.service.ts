@@ -27,6 +27,8 @@ import {
   touchesLessonShape,
 } from './lesson-shape-merge';
 import type { CreateTeachingBlockDto, UpdateTeachingBlockDto } from './dto/teaching-block.dto';
+import { BLOCK_NOT_FOUND } from '../common/problems';
+import { BLOCK_HAS_NO_POSTS } from '../common/kept-sentences';
 
 /** A block as the API answers it: its name and the rows it holds. */
 export interface TeachingBlockResponse {
@@ -144,7 +146,7 @@ export class TeachingBlocksService {
         const [locked] = await tx.$queryRaw<{ id: string; academicYearId: string; name: string }[]>`
           SELECT "id", "academicYearId", "name" FROM "TeachingBlocks" WHERE "id" = ${id}::uuid FOR UPDATE`;
         if (!locked) {
-          throw new NotFoundException(`Blocket ${id} finns inte.`);
+          throw new NotFoundException({ message: `Blocket ${id} finns inte.`, code: BLOCK_NOT_FOUND });
         }
         const block =
           name === undefined || name === locked.name
@@ -324,7 +326,7 @@ async function setLessons(
   // there are no lessons of its to change, whatever the other block holds.
   const own = members.find((member) => member.blockId === blockIds[0]);
   if (!own) {
-    throw new BadRequestException('lessonsPerWeek: blocket har inga poster att ändra lektionerna på.');
+    throw new BadRequestException({ message: 'lessonsPerWeek: blocket har inga poster att ändra lektionerna på.', code: BLOCK_HAS_NO_POSTS });
   }
   const resolved = mergeLessonShape(own, dto);
   // Delade lektioner: a member whose shares the block's new lessons do not

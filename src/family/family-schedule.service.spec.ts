@@ -4,12 +4,12 @@ import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import {
   FamilyScheduleService,
-  STUDENT_NOT_FOUND,
   WEEK_OUT_OF_RANGE,
   isRealDay,
   isoWeekLabel,
   schoolClock,
 } from './family-schedule.service';
+import { STUDENT_NOT_FOUND } from '../common/problems';
 
 const CHILD = '55555555-5555-4555-8555-555555555555';
 const HOME = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

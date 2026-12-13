@@ -31,6 +31,7 @@ import { readRolloverSource, type RolloverSource } from './rollover-source';
 import { rostersOfYear } from './projected-rosters';
 import { staffNamedBy } from './rollover-staffing';
 import type { ExecuteActivationDto, ExecuteRolloverDto, RolloverOptionsDto } from './dto/year-rollover.dto';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /** The problem codes the rollover and the activation answer with, beside RolloverProblemCode. */
 export const YEAR_HAS_SUCCESSOR = 'YEAR_HAS_SUCCESSOR';
@@ -456,7 +457,7 @@ export function todayInStockholm(): string {
 }
 
 function yearNotFound(): NotFoundException {
-  return new NotFoundException('Läsåret finns inte.');
+  return new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
 }
 
 export function yearHasSuccessorConflict(

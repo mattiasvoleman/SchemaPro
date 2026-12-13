@@ -20,6 +20,7 @@ import { countOf } from './week-check-choice';
 import { realisedAnswerOf } from './week-check-choice.service';
 import { WEEK_CHECK_PATH, WEEK_CHECK_TIMEOUT_MS } from './week-check.service';
 import type { PeriodStretch } from './year-periods';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /**
  * The whole question's wait, from the request: the week as it stands and the week with the proposal, each a /check-week
@@ -187,7 +188,7 @@ export class StaffingWeekService {
         where: { id: dto.academicYearId },
         select: { id: true, gradeNumbering: true },
       });
-      if (!year) throw new NotFoundException('Academic year not found.');
+      if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const numbering: GradeNumbering = year.gradeNumbering === 'TIOARIG' ? 'TIOARIG' : 'NIOARIG';
 
       const staffingBasis = await this.staffing.currentBasis(tx, user, dto.academicYearId);

@@ -53,6 +53,7 @@ import { boardBlockOf, type PlacementBoardWithBlocks } from './block-placement-b
 import { besideRowsOfBlocks, judgedRowsOfBlock, loadBlocksOfYear, memberSlotsOfBlock } from './block-placement-judge';
 import { rowsKeyOf } from './placement-rows-key';
 import { sentIndexOf, unchangedOf } from './placement-unchanged';
+import { ACADEMIC_YEAR_NOT_FOUND, ROOM_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 
 /** One förlagd lektion as the API states it (the dialog's row and the timplan's märke). */
 export interface RequirementPlacementView {
@@ -311,7 +312,7 @@ export class RequirementPlacementsService {
   async latestOfYear(academicYearId: string, user: AuthenticatedUser): Promise<LatestScheduleResponse> {
     return this.prisma.withRls(user, async (tx) => {
       const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-      if (!year) throw new NotFoundException('Läsåret finns inte.');
+      if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
       // No extraGroups: generatedMastersWhere leaves out every lesson that has one (it is a PRESERVED_FROM_REGENERATION arm), so the read would
       // be a second statement, with a bind for every lesson of the year, to find nothing (review of #347).
       const { extraGroups: _kept, ...columns } = BOARD_KEPT_SELECT;
@@ -461,7 +462,7 @@ export class RequirementPlacementsService {
       where: { id: academicYearId },
       select: { isActive: true, predecessorId: true, gradeNumbering: true, startDate: true, endDate: true },
     });
-    if (!year) throw new NotFoundException('Läsåret finns inte.');
+    if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const [posts, rows, keptRows, mealRows, blocks, written, held] = await Promise.all([
       tx.teachingRequirement.findMany({ where: { academicYearId }, select: BOARD_POST_SELECT, orderBy: { id: 'asc' } }),
       tx.teachingRequirementPlacement.findMany({
@@ -655,7 +656,7 @@ export class RequirementPlacementsService {
 
   private async postOf(tx: PrismaClient, id: string): Promise<PostRow> {
     const post = await tx.teachingRequirement.findUnique({ where: { id }, select: POST_SELECT });
-    if (!post) throw new NotFoundException('Timplansposten finns inte.');
+    if (!post) throw new NotFoundException({ message: 'Timplansposten finns inte.', code: TEACHING_POST_NOT_FOUND });
     return post;
   }
 
@@ -670,7 +671,7 @@ export class RequirementPlacementsService {
     if (ids.length === 0) return;
     const found = new Set((await tx.room.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((room) => room.id));
     if (ids.some((roomId) => !found.has(roomId))) {
-      throw new BadRequestException('placements: en sal finns inte i skolan.');
+      throw new BadRequestException({ message: 'placements: en sal finns inte i skolan.', code: ROOM_NOT_FOUND });
     }
   }
 

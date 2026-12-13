@@ -36,6 +36,8 @@ import { publishBreaksOf, readPublishClosures } from './publish-context';
 import { describePlannedVerdict } from './timplan-planned-messages';
 import { describeScheduledVerdict } from './timplan-scheduled-messages';
 import { readHomePupils, rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
+import { ACADEMIC_YEAR_NOT_FOUND, COVERAGE_PLANNED_ADMIN_ONLY, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
+import { COVERAGE_LAYER_NO_GROUP_VIEW } from '../common/kept-sentences';
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const asDayOrNull = (value: Date | null): string | null => (value === null ? null : asDay(value));
@@ -143,7 +145,7 @@ export class TimplanCoverageService {
     if (query.studentGroupId !== undefined) {
       // P2's answer has one shape, and it has no drill-down to give.
       throw new BadRequestException(
-        "studentGroupId: gäller lagren 'scheduled' och 'delivered'; planerat mot timplan har ingen elevvy per grupp.",
+        { message: "studentGroupId: gäller lagren 'scheduled' och 'delivered'; planerat mot timplan har ingen elevvy per grupp.", code: COVERAGE_LAYER_NO_GROUP_VIEW },
       );
     }
     const includePupils = user.role === Role.SCHOOL_ADMIN;
@@ -154,7 +156,7 @@ export class TimplanCoverageService {
       if (options.record !== false) await recordRead(tx, 'TEACHING_TIME', pupilsNamedBy(computed), user.channel);
       return computed;
     });
-    if (!coverage) throw new NotFoundException('Läsåret finns inte.');
+    if (!coverage) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     return {
       academicYearId: query.academicYearId,
       layer: 'planned',
@@ -188,7 +190,7 @@ export class TimplanCoverageService {
   async plannedPupils(query: TimplanPlannedPupilsQueryDto, user: AuthenticatedUser): Promise<PlannedClassPupilsResponse> {
     requireSchoolId(user);
     if (user.role !== Role.SCHOOL_ADMIN) {
-      throw new ForbiddenException('Elevernas planerade tid läses av administratören.');
+      throw new ForbiddenException({ message: 'Elevernas planerade tid läses av administratören.', code: COVERAGE_PLANNED_ADMIN_ONLY });
     }
     const read = await this.prisma.withRls(user, async (tx) => {
       const input = await readPlannedInput(tx, user, query.academicYearId, true);
@@ -209,8 +211,8 @@ export class TimplanCoverageService {
       await recordRead(tx, 'TEACHING_TIME', pupilsNamedBy({ pupils, verdicts: [] }), user.channel);
       return { gradeLevel: group.gradeLevel, pupils };
     });
-    if (read === 'NO_YEAR') throw new NotFoundException('Läsåret finns inte.');
-    if (read === 'NO_CLASS') throw new NotFoundException('Klassen finns inte i läsåret.');
+    if (read === 'NO_YEAR') throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
+    if (read === 'NO_CLASS') throw new NotFoundException({ message: 'Klassen finns inte i läsåret.', code: STUDENT_GROUP_NOT_FOUND });
     return {
       academicYearId: query.academicYearId,
       layer: 'planned',
@@ -348,7 +350,7 @@ export class TimplanCoverageService {
       await recordRead(tx, 'TEACHING_TIME', pupilsNamedBy(computed), user.channel);
       return computed;
     });
-    if (!coverage) throw new NotFoundException('Läsåret finns inte.');
+    if (!coverage) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     return {
       academicYearId: query.academicYearId,
       ...coverage,
@@ -388,7 +390,7 @@ export class TimplanCoverageService {
       if (options.record !== false) await recordRead(tx, 'TEACHING_TIME', pupilsNamedBy(computed), user.channel);
       return computed;
     });
-    if (!coverage) throw new NotFoundException('Läsåret finns inte.');
+    if (!coverage) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     return {
       academicYearId: query.academicYearId,
       layer: 'scheduled',

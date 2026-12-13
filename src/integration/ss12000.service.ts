@@ -14,6 +14,7 @@ import { dayOf } from '../staffing/duty-dates';
 import { teachesLike } from '../staffing/teaching-staff';
 import { dutyEmploymentSelect, dutySegments, toSs12000Duties, type DutyPeriod, type Ss12000Duty } from './ss12000-duties';
 import { hasBands, shownHalves, type BandedLesson } from './ss12000-halves';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * SS12000:2020-inspired read API + roster import.
@@ -551,7 +552,7 @@ export class Ss12000Service {
     keyId?: string,
   ) {
     if (!from || !to) {
-      throw new BadRequestException('from and to (YYYY-MM-DD) are required.');
+      throw new BadRequestException({ message: 'from and to (YYYY-MM-DD) are required.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_AND_TO_YYYY_MM' } });
     }
     const { take, skip } = this.page(limit, offset);
     return this.asKey(schoolId, keyId, async (tx) => {
@@ -684,7 +685,7 @@ export class Ss12000Service {
     }>,
   ) {
     if (!Array.isArray(persons) || persons.length === 0 || persons.length > 2000) {
-      throw new BadRequestException('persons must be a non-empty array (max 2000).');
+      throw new BadRequestException({ message: 'persons must be a non-empty array (max 2000).', code: REQUEST_NOT_VALID, params: { reason: 'PERSONS_MUST_BE_A_NON' } });
     }
     let told: LeaveNoticeRow[] = [];
     const result = await this.prisma.withServicePrincipal(schoolId, async (tx) => {

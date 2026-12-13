@@ -16,6 +16,7 @@ import {
   ACCEPTED_ALGORITHMS,
   createSigningKeyProvider,
 } from './signing-key.provider';
+import { AUTH_TOKEN_INVALID } from '../common/problems';
 
 /** The code of the one 401 that is not "sign in again": the token is good and no person in a school is linked to it. web/lib/api-error-text.ts says it in the reader's language. */
 export const NO_ACTIVE_PROFILE = 'NO_ACTIVE_PROFILE';
@@ -86,7 +87,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     payload: JwtPayload,
   ): Promise<AuthenticatedUser> {
     if (!payload.sub) {
-      throw new UnauthorizedException('Invalid authentication token.');
+      throw new UnauthorizedException({ message: 'Invalid authentication token.', code: AUTH_TOKEN_INVALID });
     }
     const school = schoolChoiceOf(request.headers);
     const closedSchools = closedSchoolsOf(payload.rastra_closed_schools);

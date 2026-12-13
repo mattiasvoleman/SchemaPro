@@ -8,6 +8,7 @@ import type {
   CreateTimplanCreditDto,
   UpdateTimplanCreditDto,
 } from './dto/timplan-credit.dto';
+import { ACADEMIC_YEAR_NOT_FOUND, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
 
 /** One credit as the API answers it: dates as YYYY-MM-DD, never an instant. */
 export interface TimplanCreditResponse {
@@ -87,7 +88,7 @@ export class TimplanCreditsService {
     requireSchoolId(user);
     const rows = await this.prisma.withRls(user, async (tx) => {
       const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-      if (!year) throw new NotFoundException('Läsåret finns inte.');
+      if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
       return tx.timplanCredit.findMany({
         where: { academicYearId },
         select: SELECT,
@@ -216,7 +217,7 @@ export async function createCreditInTransaction(
     where: { id: dto.academicYearId },
     select: { id: true, name: true, startDate: true, endDate: true },
   });
-  if (!year) throw new BadRequestException('academicYearId: läsåret finns inte.');
+  if (!year) throw new BadRequestException({ message: 'academicYearId: läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
   await checkRow(tx, year, dto.date, scope.studentGroupId, dto.subjectId ?? null);
   return tx.timplanCredit.create({
     data: {
@@ -280,7 +281,7 @@ async function checkRow(
       where: { id: studentGroupId },
       select: { academicYearId: true, name: true },
     });
-    if (!group) throw new BadRequestException('studentGroupId: gruppen finns inte.');
+    if (!group) throw new BadRequestException({ message: 'studentGroupId: gruppen finns inte.', code: STUDENT_GROUP_NOT_FOUND });
     if (group.academicYearId !== year.id) {
       throw new BadRequestException({
         message: `studentGroupId: ${group.name} hör till ett annat läsår än ${year.name}.`,
@@ -291,7 +292,7 @@ async function checkRow(
   }
   if (subjectId !== null) {
     const subject = await tx.subject.findUnique({ where: { id: subjectId }, select: { id: true } });
-    if (!subject) throw new BadRequestException('subjectId: ämnet finns inte.');
+    if (!subject) throw new BadRequestException({ message: 'subjectId: ämnet finns inte.', code: SUBJECT_NOT_FOUND });
   }
 }
 

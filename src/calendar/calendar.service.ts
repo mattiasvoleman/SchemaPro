@@ -32,7 +32,7 @@ import { asModelError } from './materialise-refusals';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
-import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER, NO_MASTER_TIMETABLE } from '../common/problems';
 
 /**
  * The notes publish writes on a lesson it cancels for a closed teacher or
@@ -261,7 +261,7 @@ export class CalendarService {
     });
     if (masterLessons.length === 0) {
       throw new BadRequestException(
-        'No master timetable exists for this academic year. Generate a schedule first.',
+        { message: 'No master timetable exists for this academic year. Generate a schedule first.', code: NO_MASTER_TIMETABLE },
       );
     }
 

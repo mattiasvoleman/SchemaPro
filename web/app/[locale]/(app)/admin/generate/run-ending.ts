@@ -21,8 +21,14 @@
  * then the one each ending always had. A figure that is not a finite number of seconds is not said, and the figures
  * of a step are said together or not at all (a step with no seconds is not a sentence).
  *
+ * A run stores the code of the throw that ended it (src/optimization/run-failure.ts), so a code the gateway's own catalogue has (src/common/problems.ts, web/lib/problem-codes.ts: a
+ * request that is not valid, a class that is gone) can be a run's too. Those are said as a refused run, in the reader's language, and not as the English the gateway stored it with
+ * (K2b, g726 LÅG-6). The codes the page says itself, and the engine's own (`engineMessages`, which the registry does not hold), are left to the page.
+ *
  * Its own file, beside the page, so that a test can read it without rendering the page.
  */
+
+import { PROBLEM_CODES } from "@/lib/problem-codes";
 
 type Params = Record<string, string | number> | null | undefined;
 
@@ -70,8 +76,23 @@ const seconds = (params: Params, key: string): number | null => {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 };
 
-/** The sentence for a failed run's code and params, or null for a code that is not one of these endings. */
-export function runEnding(code: string | null, params: Params): RunEnding | null {
+/** The codes the page itself says after this file (generate/page.tsx jobErrorText), some of them in the registry too: the fallback below leaves them to it. */
+const SAID_BY_THE_PAGE: ReadonlySet<string> = new Set([
+  "GENERATE_STALE",
+  "SCHEDULE_BUSY",
+  "ENGINE_LACKS_PERIODS",
+  "ENGINE_LACKS_PINNED_LESSONS",
+  "ENGINE_MEALS_INCONSISTENT",
+]);
+
+/**
+ * The sentence for a failed run's code and params, or null for a code that is not one of these endings.
+ *
+ * `stored`: the code is the one a run was stored with, which the page reads back from the history. A code the gateway's own catalogue has is then said as a refused run. The page
+ * also asks for the ending of a request it made (the refusal of starting a run, page.tsx startRun), and there the same codes are a throttle's, a permission's, a login's: they are said
+ * by `apiErrorText`, which knows each, so without `stored` they are left to it.
+ */
+export function runEnding(code: string | null, params: Params, stored = false): RunEnding | null {
   switch (code) {
     case "ENGINE_TIMED_OUT": {
       const ceilingSeconds = seconds(params, "ceilingSeconds");
@@ -152,6 +173,6 @@ export function runEnding(code: string | null, params: Params): RunEnding | null
         : { key: "START_NOTHING_USABLE", values: { offered } };
     }
     default:
-      return null;
+      return stored && code !== null && Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
   }
 }

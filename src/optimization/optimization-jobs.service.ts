@@ -69,6 +69,7 @@ import {
   viewOf,
   type SuggestionsView,
 } from './suggestions';
+import { OPTIMIZATION_JOB_NOT_FOUND, SCHOOL_CONTEXT_MISSING } from '../common/problems';
 
 
 /**
@@ -650,7 +651,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
     startFrom?: StartRequest,
   ): Promise<{ jobId: string }> {
     if (!user.schoolId) {
-      throw new NotFoundException('School context missing from token.');
+      throw new NotFoundException({ message: 'School context missing from token.', code: SCHOOL_CONTEXT_MISSING });
     }
 
     await this.sweepBeforeStart();
@@ -718,7 +719,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       db.optimizationJob.findUnique({ where: { id: jobId }, select: JOB_SELECT }),
     );
     if (!job) {
-      throw new NotFoundException('Optimization job not found.');
+      throw new NotFoundException({ message: 'Optimization job not found.', code: OPTIMIZATION_JOB_NOT_FOUND });
     }
     const [view] = await this.forReader([job], user);
     if (view!.status !== 'SUCCEEDED' || view!.notes.length === 0) return view!;

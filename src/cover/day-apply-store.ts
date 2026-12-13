@@ -10,6 +10,7 @@ import { asDay, readPersonDays, type DayRead } from './cover-context';
 import { decisionsOn, mergeRemoved, type DecisionRow, type writeDecision } from './cover-decisions';
 import { holdsTime, type PersonDay, type PersonLesson } from './cover-rules';
 import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 /**
  * THE STORE OF A DAY'S APPLY ("Fördela dagen: skriv"): everything the assignments of the proposal read, read once for all of
@@ -182,7 +183,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
 
   const lessonOf = (id: string): LessonState => {
     const lesson = lessons.get(id);
-    if (!lesson) throw new NotFoundException('Lesson not found.');
+    if (!lesson) throw new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
     return lesson;
   };
   const overlapping = (userIds: readonly string[], span: { startsAt: Date; endsAt: Date }): AbsenceRow[] => {

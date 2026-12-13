@@ -35,6 +35,8 @@ import type {
   TeacherDutySlotDto,
   UpdateTeacherDutyDto,
 } from './dto/teacher-duty.dto';
+import { DUTIES_OWN_ONLY } from '../common/problems';
+import { DUTY_SLOTS_OR_BLOCKED_SLOT } from '../common/kept-sentences';
 
 /** The weekly time an uppdrag blocks, as the client wrote it and reads it back. */
 export type TeacherDutySlot = DutySlot;
@@ -137,7 +139,7 @@ export function assertDutySlots(
 function requestedSlots(dto: CreateTeacherDutyDto | UpdateTeacherDutyDto): DutySlot[] | undefined {
   if (dto.slots !== undefined && dto.blockedSlot !== undefined) {
     throw new BadRequestException(
-      'slots och blockedSlot: ange uppdragets tider i slots — blockedSlot är den äldre formen för en enda tid.',
+      { message: 'slots och blockedSlot: ange uppdragets tider i slots — blockedSlot är den äldre formen för en enda tid.', code: DUTY_SLOTS_OR_BLOCKED_SLOT },
     );
   }
   if (dto.slots !== undefined) return dto.slots ?? [];
@@ -246,7 +248,7 @@ export class TeacherDutiesService {
     } else {
       const own = requireUserId(user);
       if (userId && userId !== own) {
-        throw new ForbiddenException('Du kan bara läsa dina egna uppdrag.');
+        throw new ForbiddenException({ message: 'Du kan bara läsa dina egna uppdrag.', code: DUTIES_OWN_ONLY });
       }
       // Duplicates the RLS arm on purpose, as the employments list does.
       where = { academicYearId, userId: own };

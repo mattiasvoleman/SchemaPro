@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { PrismaService } from '../database/prisma.service';
+import { API_KEY_INVALID, API_KEY_MISSING } from '../common/problems';
 
 export interface IntegrationRequest extends Request {
   integrationSchoolId?: string;
@@ -29,7 +30,7 @@ export class IntegrationKeyGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<IntegrationRequest>();
     const key = request.headers['x-api-key'];
     if (typeof key !== 'string' || !key.startsWith('sp_')) {
-      throw new UnauthorizedException('Missing or malformed X-API-Key.');
+      throw new UnauthorizedException({ message: 'Missing or malformed X-API-Key.', code: API_KEY_MISSING });
     }
 
     const keyHash = createHash('sha256').update(key).digest('hex');
@@ -46,7 +47,7 @@ export class IntegrationKeyGuard implements CanActivate {
       }),
     );
     if (!row) {
-      throw new UnauthorizedException('Invalid API key.');
+      throw new UnauthorizedException({ message: 'Invalid API key.', code: API_KEY_INVALID });
     }
 
     request.integrationSchoolId = row.schoolId;

@@ -23,6 +23,7 @@ import {
   type StaffingProblem,
 } from './rollover-staffing';
 import { lockSourceStaffing } from './year-rollover.service';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 export const STAFFING_ROLLOVER_NO_PREDECESSOR = 'STAFFING_ROLLOVER_NO_PREDECESSOR';
 export const STAFFING_ROLLOVER_PREVIEW_STALE = 'STAFFING_ROLLOVER_PREVIEW_STALE';
@@ -294,7 +295,7 @@ async function lessonsOf(tx: PrismaClient, targetYearId: string, plan: StaffingC
 }
 
 function yearNotFound(): NotFoundException {
-  return new NotFoundException('Läsåret finns inte.');
+  return new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
 }
 
 function noPredecessor(yearName: string): ConflictException {

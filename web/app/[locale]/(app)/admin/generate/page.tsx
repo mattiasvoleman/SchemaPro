@@ -668,8 +668,8 @@ export default function GeneratePage() {
    * pinned without a room (ENGINE_LACKS_PINNED_LESSONS), or it answered meals
    * that do not fit them (ENGINE_MEALS_INCONSISTENT).
    */
-  const endingText = (code: string | null, params: Record<string, string | number> | null): string | null => {
-    const ending = runEnding(code, params);
+  const endingText = (code: string | null, params: Record<string, string | number> | null, stored = false): string | null => {
+    const ending = runEnding(code, params, stored);
     return ending === null ? null : tCandidates(`jobErrors.${ending.key}` as never, ending.values as never);
   };
   const jobErrorText = (code: string | null, params: Record<string, string | number> | null): string | null =>
@@ -677,7 +677,7 @@ export default function GeneratePage() {
     // back, not even a TIMEOUT's explanation), the API's wait ran out, the engine was not reached, or the process that
     // ran it went away (the service was restarted, or lost: its lease ran out and the sweep, or the page's own read of
     // the lease, ended it). Nothing was written, and each says as many of its figures as the gateway has.
-    endingText(code, params) ??
+    endingText(code, params, true) ??
     (code === "GENERATE_STALE"
       ? staleParts(params).length > 0
         ? tCandidates("jobErrors.GENERATE_STALE_PARTS", {

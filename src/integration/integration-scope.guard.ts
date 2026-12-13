@@ -11,6 +11,7 @@ import { PrismaService } from '../database/prisma.service';
 import type { IntegrationRequest } from './integration-key.guard';
 import { resolveIntegrationKey } from './integration-key';
 import type { Scope } from './ss12000-v2/scopes';
+import { API_KEY_INVALID, API_KEY_LACKS_SCOPE, API_KEY_MISSING } from '../common/problems';
 
 export const REQUIRED_SCOPE_KEY = 'integration:requiredScope';
 
@@ -47,14 +48,14 @@ export class IntegrationScopeGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<IntegrationRequest>();
     const key = request.headers['x-api-key'];
     if (typeof key !== 'string' || !key.startsWith('sp_')) {
-      throw new UnauthorizedException('Missing or malformed X-API-Key.');
+      throw new UnauthorizedException({ message: 'Missing or malformed X-API-Key.', code: API_KEY_MISSING });
     }
     const resolved = await resolveIntegrationKey(this.prisma, key, { touch: false });
     if (!resolved || resolved.schoolId !== request.integrationSchoolId) {
-      throw new UnauthorizedException('Invalid API key.');
+      throw new UnauthorizedException({ message: 'Invalid API key.', code: API_KEY_INVALID });
     }
     if (!resolved.scopes.includes(scope)) {
-      throw new ForbiddenException(`This API key lacks the scope ${scope}.`);
+      throw new ForbiddenException({ message: `This API key lacks the scope ${scope}.`, code: API_KEY_LACKS_SCOPE });
     }
     return true;
   }

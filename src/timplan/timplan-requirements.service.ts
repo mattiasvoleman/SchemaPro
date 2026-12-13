@@ -14,6 +14,7 @@ import {
   type ProposedRow,
   type SkippedRow,
 } from './generate-requirements';
+import { ACADEMIC_YEAR_NOT_FOUND, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 
 /** The problem `code` of a språkval block whose name another årskurs' posts hold. */
 export const LANGUAGE_BLOCK_IN_OTHER_GRADE = 'LANGUAGE_BLOCK_IN_OTHER_GRADE';
@@ -117,12 +118,12 @@ export class TimplanRequirementsService {
             nationalVersion: { select: { appliesFromCohortTerm: true } },
           },
         });
-        if (!plan) throw new NotFoundException('Den lokala timplanen finns inte.');
+        if (!plan) throw new NotFoundException({ message: 'Den lokala timplanen finns inte.', code: LOCAL_TIMPLAN_NOT_FOUND });
         const year = await tx.academicYear.findUnique({
           where: { id: dto.academicYearId },
           select: { id: true, gradeNumbering: true },
         });
-        if (!year) throw new NotFoundException('Läsåret finns inte.');
+        if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
 
         const attachments = await tx.academicYearTimplan.findMany({
           where: { academicYearId: dto.academicYearId, localTimplanId: planId },
