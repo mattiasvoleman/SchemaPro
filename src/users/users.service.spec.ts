@@ -18,6 +18,7 @@ import {
 import { lockingRead, rawSql, transactionsOf, type LockedTable } from '../../test/utils/locking-read';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import { BULK_TIMEOUT_MS } from '../common/bulk';
+import { STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { CreateUserDto, UpdateUserDto } from './dto/user.dto';
@@ -357,7 +358,7 @@ describe('UsersService', () => {
       await expect(
         service.create(createDto({ studentGroupId: GROUP_ID }), testUser()),
       ).rejects.toThrow(
-        new BadRequestException('Only students can be assigned to a student group.'),
+        new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS }),
       );
 
       expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
@@ -1904,7 +1905,7 @@ describe('UsersService', () => {
           testUser(),
         ),
       ).rejects.toThrow(
-        new BadRequestException('Only students can be assigned to a student group.'),
+        new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS }),
       );
 
       expect(tx.user.update).not.toHaveBeenCalled();
