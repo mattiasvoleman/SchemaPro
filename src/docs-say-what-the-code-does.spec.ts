@@ -480,3 +480,34 @@ describe('docs/schedule-editing.md says the caps of the mass edit that the gatew
     expect(text).not.toContain('16 a flytt, 18 a room, 8 a teacher, 16 a parking');
   });
 });
+
+describe("the sakbeskrivning's 3.5 lists every table of the registerutdrag, and no other (P3, g717 M2)", () => {
+  // Read as text, not imported: this spec imports nothing from src/ (see its header).
+  const code = read('src/school-export/person-tables.ts');
+  const from = code.indexOf('export const SUBJECT_ACCESS');
+  const body = code.slice(from, code.indexOf('\n};\n', from));
+  const tables = [...body.matchAll(/^ {2}([A-Z][A-Za-z0-9]*): /gm)].map((found) => found[1]!).sort();
+
+  const doc = read('docs/dataskydd-sakbeskrivning.md');
+  const section = doc.slice(doc.indexOf('### 3.5 '), doc.indexOf('\n## 4. '));
+  const listed = [...section.matchAll(/^\| `([A-Za-z0-9]+)` \|/gm)].map((found) => found[1]!).sort();
+
+  it('reads the table of the code and of the document', () => {
+    expect(tables.length).toBeGreaterThan(90);
+    expect(section).toContain('| Tabell | Hur registerutdraget tar den | Beskriven i |');
+  });
+
+  it('has a row for every table of SUBJECT_ACCESS and none that is not there', () => {
+    expect(listed.filter((name) => !tables.includes(name))).toEqual([]);
+    expect(tables.filter((name) => !listed.includes(name))).toEqual([]);
+    expect(new Set(listed).size).toBe(listed.length);
+  });
+
+  it('says how many there are, and how many of each kind, as the code has them', () => {
+    expect(section).toContain(`**${tables.length} poster**`);
+    const count = (key: string): number => [...body.matchAll(new RegExp(`^ {2}[A-Z][A-Za-z0-9]*: \\{\\s*${key}:`, 'gm'))].length;
+    expect(section).toContain(`varav ${count('covered')} har en egen fil i utdraget`);
+    expect(section).toContain(`${count('excluded')} är avgjorda som utan person`);
+    expect(section).toContain(`${count('account')} är personens eget konto`);
+  });
+});
