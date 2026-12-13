@@ -47,6 +47,22 @@ export interface PgAdapterSettings {
 /** Prisma 5's `pool_timeout` default, in seconds. */
 const DEFAULT_POOL_TIMEOUT_SECONDS = 10;
 
+/**
+ * What a URL's `pool_timeout` says that the API's own wait for a connection (CONNECTION_WAIT_MS, prisma.service.ts, 10 s) does not hold to, or null when it holds: the key
+ * absent, or 1 to 10 seconds. A longer wait, or none (0), leaves a call that gave up (Prisma's P2028 after 10 s) in pg's queue, where it takes a connection when one comes free
+ * and keeps the errors going after the transaction that filled the pool has ended (the review of #419, L-3; docs/DEPLOYMENT.md says to leave `pool_timeout` out or keep it at 10
+ * or less). A warning and not a refusal: an API that will not start because of it is an outage, and the value is the operator's. The value is not echoed.
+ */
+export function poolTimeoutWarning(settings: PgAdapterSettings): string | null {
+  const wait = settings.pool.connectionTimeoutMillis;
+  if (wait !== undefined && wait > 0 && wait <= DEFAULT_POOL_TIMEOUT_SECONDS * 1000) return null;
+  return (
+    `DATABASE_URL sets pool_timeout ${wait === 0 ? 'to 0, which is no limit' : `above ${DEFAULT_POOL_TIMEOUT_SECONDS} seconds`}. ` +
+    `The API gives up on a connection after ${DEFAULT_POOL_TIMEOUT_SECONDS} seconds, and a call that has given up keeps its place in the pool's queue for the longer wait. ` +
+    'Leave pool_timeout out of the URL, or keep it at 10 or less (docs/DEPLOYMENT.md).'
+  );
+}
+
 /** Prisma 5's `max_idle_connection_lifetime`. */
 const IDLE_TIMEOUT_MILLIS = 300_000;
 
@@ -144,6 +160,9 @@ function errorCode(error: Error): string {
  * on a connection the pool has lent to the next request.
  */
 export function createPgAdapter(databaseUrl: string | undefined): PrismaPg {
-  const { pool, schema } = pgAdapterSettings(databaseUrl);
+  const settings = pgAdapterSettings(databaseUrl);
+  const { pool, schema } = settings;
+  const warning = poolTimeoutWarning(settings);
+  if (warning !== null) logger.warn(warning);
   return new PrismaPgWithEndedTransactionGuard(pool, { schema, ...poolErrorLogging });
 }
