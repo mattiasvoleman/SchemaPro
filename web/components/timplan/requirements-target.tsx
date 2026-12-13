@@ -47,7 +47,7 @@
 // the cell's accessible name — the colour never carries it alone.
 
 import { useEffect, useMemo } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import {
   buildTargetView,
@@ -82,8 +82,11 @@ export type TargetState =
       input: PlannedCoverageInput;
     };
 
-/** Hours as the matrix prints them: decimal comma, "h". */
-const h = (hours: number): string => formatHours(hours * 60);
+/** Hours as the matrix prints them: the reader's decimal mark, "h". */
+function useHours(): (hours: number) => string {
+  const locale = useLocale();
+  return (hours) => formatHours(hours * 60, locale);
+}
 /** A signed difference with a real minus sign, as the timplan page writes one. */
 const signed = (value: number): string => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0");
 
@@ -113,6 +116,7 @@ export interface TargetHostProps {
  */
 export function TargetHost({ academicYearId, sources, onState, subject = null }: TargetHostProps) {
   const t = useTranslations("requirements");
+  const h = useHours();
   const attachments = useYearTimplans(academicYearId);
   const planIds = useMemo(
     () => [...new Set((attachments.data ?? []).map((row) => row.localTimplanId))].sort(),
@@ -179,7 +183,7 @@ export function TargetHost({ academicYearId, sources, onState, subject = null }:
       ))}
       <p role="status" aria-live="polite" aria-atomic="true" className="font-medium">
         {subject && figures
-          ? subjectSentence(t, subject.name, figures, nameOf)
+          ? subjectSentence(t, h, subject.name, figures, nameOf)
           : view.total.target === null
             ? t("target.totalNoTarget", {
                 planned: view.total.planned,
@@ -206,7 +210,7 @@ type Translate = (key: string, values?: Record<string, string | number>) => stri
  * (Biologi with Fysik on NO, where Biologi alone has no target), or the
  * subject's own. "Ingen årskurs följer en timplan" is never the reason here.
  */
-function subjectSentence(t: Translate, subject: string, figures: SubjectFigures, nameOf: (id: string) => string): string {
+function subjectSentence(t: Translate, h: (hours: number) => string, subject: string, figures: SubjectFigures, nameOf: (id: string) => string): string {
   const { total } = figures;
   if (total.notCounted) return t("target.totalSubjectNotCounted", { subject });
   if (total.countedWith) return t("target.totalSubjectCountedWith", { subject, first: nameOf(total.countedWith) });
@@ -397,6 +401,7 @@ export function GroupTotalCell({
   total?: TargetTotal;
 }) {
   const t = useTranslations("requirements");
+  const h = useHours();
   if (total?.countedWith) return <SubjectTotalCell total={total} />;
   if (total?.notCounted) {
     return (
@@ -446,6 +451,7 @@ export function TotalHeader({ figures }: { figures: SubjectFigures | null }) {
 /** One column's total over the classes, as the totals row prints it. */
 export function SubjectTotalCell({ total }: { total: TargetTotal | undefined }) {
   const t = useTranslations("requirements");
+  const h = useHours();
   if (!total) return null;
   if (total.countedWith) {
     // SvA beside Svenska, the other språkval: the line is totalled once, in

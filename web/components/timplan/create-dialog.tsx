@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import type { SchoolUnit } from "@/lib/school-units";
 import type { GradeSpan, SchoolForm } from "@/lib/timplan-coverage";
 import type { CreatePlanBody } from "@/lib/timplan-queries";
@@ -80,12 +80,14 @@ export interface CreateDialogProps {
  * whatever the fields say.
  */
 export function CreateDialog({ open, onOpenChange, versions, units, pending, onConfirm }: CreateDialogProps) {
+  const locale = useLocale();
+  const suggestedWeeks = locale === "sv" ? String(SUGGESTED_WEEKS).replace(".", ",") : String(SUGGESTED_WEEKS);
   const t = useTranslations("timplan");
   const tCommon = useTranslations("common");
   const [name, setName] = useState("");
   const [schoolForm, setSchoolForm] = useState<SchoolForm>("GRUNDSKOLA");
   const [versionId, setVersionId] = useState<string | null>(null);
-  const [weeks, setWeeks] = useState(String(SUGGESTED_WEEKS).replace(".", ","));
+  const [weeks, setWeeks] = useState(suggestedWeeks);
   const [touched, setTouched] = useState(false);
   // undefined: not touched, so the skolenheternas span; null is the whole form.
   const [spanChoice, setSpanChoice] = useState<GradeSpan | null | undefined>(undefined);
@@ -104,7 +106,7 @@ export function CreateDialog({ open, onOpenChange, versions, units, pending, onC
     setSchoolForm("GRUNDSKOLA");
     setVersionId(null);
     setSpanChoice(undefined);
-    setWeeks(String(SUGGESTED_WEEKS).replace(".", ","));
+    setWeeks(suggestedWeeks);
     setTouched(false);
   };
 

@@ -16,6 +16,7 @@ import { B1, LAW_2028, NATIONAL } from "@/lib/__fixtures__/timplan-statute";
 import { TimplanGrid } from "./timplan-grid";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

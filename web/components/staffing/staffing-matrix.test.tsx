@@ -366,6 +366,8 @@ describe("StaffingMatrix", () => {
     expect(within(anna).getByText("100 → 80")).toBeInTheDocument();
     expect(within(anna).getByText("periodPercentSteps(100 % → 80 %)")).toBeInTheDocument();
     expect(within(bo).getByText("80")).toBeInTheDocument();
+    // The mark is a Badge, which is a div: no paragraph may hold it (g447 L-2). jsdom keeps what React made, so it is seen here; React's own warning is not an error.
+    expect(document.querySelector("p div")).toBeNull();
   });
 
   it("gives a stretch with no taught week no status, and a period over the whole year its own grad", () => {

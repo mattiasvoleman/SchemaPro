@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { heldStageGrades, type BaseStage, type TimplanCheck, type TimplanVerdict } from "@/lib/timplan-coverage";
 import {
   cellFor,
@@ -81,6 +81,7 @@ export function TimplanGrid({
   highlight,
   onCellChange,
 }: TimplanGridProps) {
+  const locale = useLocale();
   const t = useTranslations("timplan");
   const counted = subjects.filter((subject) => subject.countsTowardTimplan);
   const notCounted = subjects.filter((subject) => !subject.countsTowardTimplan);
@@ -200,10 +201,10 @@ export function TimplanGrid({
                 highlighted && "outline outline-2 -outline-offset-2 outline-primary",
               )}
             >
-              <span className="block font-medium">{hours === 0 && tone === "none" ? "—" : formatH(hours)}</span>
+              <span className="block font-medium">{hours === 0 && tone === "none" ? "—" : formatH(hours, locale)}</span>
               {child ? (
                 <span className="block text-[11px] text-foreground/80">
-                  {t(cell?.share ? "stageCellChildShare" : "stageCellChild", { minimum: formatH(child.minimumHours) })}
+                  {t(cell?.share ? "stageCellChildShare" : "stageCellChild", { minimum: formatH(child.minimumHours, locale) })}
                 </span>
               ) : cell && cell.nationalHours > 0 ? (
                 <span className="block text-[11px] text-foreground/80">
@@ -215,7 +216,7 @@ export function TimplanGrid({
                       : cell.stage === "LAG_MELLAN"
                         ? "stageCellMerged"
                         : "stageCellNational",
-                    { planned: formatH(cell.plannedHours), national: formatH(cell.nationalHours) },
+                    { planned: formatH(cell.plannedHours, locale), national: formatH(cell.nationalHours, locale) },
                   )}
                 </span>
               ) : null}
@@ -341,7 +342,7 @@ export function TimplanGrid({
                 </td>
               ) : (
                 <td key={`s${column.stage}`} className="px-2 py-1.5 text-right font-medium tabular-nums">
-                  {formatH(stageSum(column.stage))}
+                  {formatH(stageSum(column.stage), locale)}
                 </td>
               ),
             )}
@@ -356,8 +357,8 @@ export function TimplanGrid({
               className={cn("px-3 py-1.5 tabular-nums", TONE_CLASS[totalTone])}
             >
               {t(!totalJudged ? "footerTotalNotJudged" : estimated ? "footerTotalValueEstimated" : "footerTotalValue", {
-                planned: formatH(check.total.plannedHours),
-                guaranteed: formatH(check.total.guaranteedHours),
+                planned: formatH(check.total.plannedHours, locale),
+                guaranteed: formatH(check.total.guaranteedHours, locale),
               })}
               <span className="sr-only"> {t(`tones.${totalTone}`)}</span>
             </td>
@@ -377,11 +378,11 @@ export function TimplanGrid({
                   ? // No cells to place in or take from: hours here would read as zero.
                     t("footerSkolansValUnpublished")
                   : check.skolansVal.availableHours === null
-                    ? t("footerSkolansValNone", { placed: formatH(check.skolansVal.placedHours) })
+                    ? t("footerSkolansValNone", { placed: formatH(check.skolansVal.placedHours, locale) })
                     : t(estimated ? "footerSkolansValEstimated" : "footerSkolansValValue", {
-                        taken: formatH(check.skolansVal.takenHours),
-                        available: formatH(check.skolansVal.availableHours),
-                        placed: formatH(check.skolansVal.placedHours),
+                        taken: formatH(check.skolansVal.takenHours, locale),
+                        available: formatH(check.skolansVal.availableHours, locale),
+                        placed: formatH(check.skolansVal.placedHours, locale),
                       })}
             </td>
           </tr>

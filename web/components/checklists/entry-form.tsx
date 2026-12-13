@@ -14,7 +14,6 @@ import {
   type EntryForm,
   type EntryProblem,
 } from "@/lib/checklists";
-import { toDateString } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { FormField } from "@/components/ui/form-field";
@@ -43,13 +42,13 @@ const FIELD_OF: Record<EntryProblem, string> = {
  * A consent taken back is written as one more answer: the earlier ones stay in
  * the list's history, and the list shows the withdrawal at once.
  */
-/** The school's own day (yyyy-mm-dd): the gateway dates a consent by it, and a browser in another zone can be on another day, which the gateway refuses (g447 L-4). A zone Intl does not know is the browser's. */
+/** The school's own day (yyyy-mm-dd): the gateway dates a consent by it, and a browser in another zone can be on another day, which the gateway refuses (g447 L-4). No zone, or one Intl does not know, is Stockholm's, as the gateway's own fallback is (consent.service.ts). */
 function schoolDay(timeZone: string | undefined, now: Date = new Date()): string {
-  if (timeZone === undefined) return toDateString(now);
+  const on = (zone: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   try {
-    return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+    return on(timeZone ?? "Europe/Stockholm");
   } catch {
-    return toDateString(now);
+    return on("Europe/Stockholm");
   }
 }
 

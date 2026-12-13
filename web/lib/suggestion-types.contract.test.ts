@@ -90,18 +90,13 @@ describe("what this test reads (a parse that finds nothing would pass everything
 });
 
 describe("the closed sets the card has a sentence for", () => {
-  it("the rules are the gateway's, mildest first", () => {
-    const [web, gateway] = [webUnion("SuggestionRule"), gatewayList(GATEWAY_INTERFACE, "SUGGESTION_RULES")];
-    expect(web, missingAndExtra("the rules", web, gateway)).toEqual(gateway);
-  });
-
-  // Only the rules' order means anything (the mildest first): the rest are sets, which the gateway may list in any order (g443 L-3).
   it.each([
+    ["the rules, mildest first", webUnion("SuggestionRule"), gatewayList(GATEWAY_INTERFACE, "SUGGESTION_RULES")],
     ["the proofs", webUnion("SuggestionProof"), gatewayList(GATEWAY_INTERFACE, "SUGGESTION_PROOFS")],
     ["the verdicts", webUnion("SuggestionVerdict"), gatewayList(GATEWAY_INTERFACE, "SUGGEST_VERDICTS")],
     ["the failures", webUnion("SuggestionsFailure"), gatewayList(GATEWAY, "SUGGESTION_FAILURES")],
-  ])("%s are the gateway's", (name, web, gateway) => {
-    expect([...web].sort(), missingAndExtra(name, web, gateway)).toEqual([...gateway].sort());
+  ])("%s are the gateway's, in its order", (name, web, gateway) => {
+    expect(web, missingAndExtra(name, web, gateway)).toEqual(gateway);
   });
 
   it("the states are the gateway's", () => {
@@ -185,15 +180,15 @@ describe("the report of a NOT_FOUND (where the analysis' time went)", () => {
     expect(stagesOf(QUERIES, "TimeoutReport").length).toBeGreaterThan(4);
   });
 
-  it("has the fields of the gateway's report", () => {
-    expect([...names(WEB, "SuggestionReport")].sort()).toEqual([...names(GATEWAY_REPORT, "TimeoutReportView")].sort());
+  it("has the fields of the gateway's report, in its order", () => {
+    expect(names(WEB, "SuggestionReport")).toEqual(names(GATEWAY_REPORT, "TimeoutReportView"));
   });
 
-  it("names the steps the gateway has a sentence for, and is the run's report to the page", () => {
+  it("names the steps the gateway has a sentence for, in its order, and is the run's report to the page", () => {
     const gateway = gatewayList(GATEWAY_REPORT, "TIMEOUT_STAGES");
-    expect([...stagesOf(WEB, "SuggestionReport")].sort(), missingAndExtra("steps of a report", stagesOf(WEB, "SuggestionReport"), gateway)).toEqual([...gateway].sort());
-    expect([...stagesOf(QUERIES, "TimeoutReport")].sort()).toEqual([...stagesOf(WEB, "SuggestionReport")].sort());
-    expect([...names(QUERIES, "TimeoutReport")].sort()).toEqual([...names(WEB, "SuggestionReport")].sort());
+    expect(stagesOf(WEB, "SuggestionReport"), missingAndExtra("steps of a report", stagesOf(WEB, "SuggestionReport"), gateway)).toEqual(gateway);
+    expect(stagesOf(QUERIES, "TimeoutReport")).toEqual(stagesOf(WEB, "SuggestionReport"));
+    expect(names(QUERIES, "TimeoutReport")).toEqual(names(WEB, "SuggestionReport"));
   });
 
   it("is a nullable `report` of the analysis the gateway keeps as the same view", () => {

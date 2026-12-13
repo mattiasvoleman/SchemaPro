@@ -29,4 +29,15 @@ describe("the day a consent is dated by default", () => {
     renderForm();
     expect(dayField().value).toBe(day);
   });
+
+  // 23:30 UTC on the 12th is 00:30 on the 13th in Stockholm, and still the 12th in this runner's browser.
+  it.each([
+    ["no school", null],
+    ["a zone Intl does not know", { timezone: "Norra/Skolan" }],
+  ])("is Stockholm's where there is %s, as the gateway's is", (_why, ofSchool) => {
+    vi.useFakeTimers({ now: new Date("2026-12-12T23:30:00Z"), toFake: ["Date"] });
+    school.current = ofSchool;
+    renderForm();
+    expect(dayField().value).toBe("2026-12-13");
+  });
 });
