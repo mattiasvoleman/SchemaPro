@@ -1,5 +1,8 @@
 import type { AbsenceWatchBasis, AbsenceWatchCadence, AbsenceWatchGroup, AbsenceWatchKind } from '@prisma/client';
 
+/** The code of a limit whose figures do not follow its kind, from the service's check and from the database's (prisma-errors.ts NAMED_CHECKS). */
+export const ABSENCE_WATCH_FIGURES = 'ABSENCE_WATCH_FIGURES';
+
 /*
  * Frånvarobevakning (20261231090100): the vocabulary the migration, the
  * gateway and the web share. The figures are the migration's CHECKs
