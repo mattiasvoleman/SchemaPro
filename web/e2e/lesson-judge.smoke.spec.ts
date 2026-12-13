@@ -4,6 +4,11 @@ import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 import { MASTER_LESSONS, SUBJECTS } from "./stub/fixtures/world";
 import { KIND, uid } from "./stub/sessions";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Grundschemat says why, in a browser (E1, Klart (c)): the judge's refusal with the other lesson's class, subject, day and time, in
  * Justera lektion while its fields are filled in, in the toast of a save that is refused, and in the krocklista, at 1280, 390 and 320 px

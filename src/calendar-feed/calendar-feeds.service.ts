@@ -5,6 +5,7 @@ import { PrismaService } from '../database/prisma.service';
 import { newToken, tokenHashOf } from '../publication/public-token';
 import type { CreateCalendarFeedDto } from './dto/calendar-feed.dto';
 import type { FeedAudience, FeedDocument } from './ics';
+import { ACCESS_DENIED, STUDENT_NOT_FOUND } from '../common/problems';
 
 export const CALENDAR_FEEDS_OFF = 'CALENDAR_FEEDS_OFF';
 export const CALENDAR_FEED_NOT_FOUND = 'CALENDAR_FEED_NOT_FOUND';
@@ -147,7 +148,7 @@ function refusal(reason: string): Error {
   }
   if (reason === 'NOT_YOURS') {
     // A child who is not the guardian's, or a week the role has none of: one answer, as for a stranger.
-    return new NotFoundException({ message: 'Eleven finns inte.', code: 'STUDENT_NOT_FOUND' });
+    return new NotFoundException({ message: 'Eleven finns inte.', code: STUDENT_NOT_FOUND });
   }
-  return new ForbiddenException();
+  return new ForbiddenException({ message: 'Access denied.', code: ACCESS_DENIED });
 }

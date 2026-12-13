@@ -27,6 +27,7 @@ import {
   type SharesProblem,
 } from '../common/lesson-shares';
 import { REQUIREMENT_SHARES_DO_NOT_FIT, requirementSharesConflict } from '../common/utils/prisma-errors';
+import { SHARES_LENGTH_INVALID } from '../common/kept-sentences';
 
 /** One share as a request states it: the length may be left out on a uniform row. */
 export interface ShareInput {
@@ -76,7 +77,7 @@ export function sharesRefusal(problem: SharesProblem): BadRequestException | Con
     case 'NOT_INTEGER':
     case 'OUT_OF_RANGE':
       // The DTO's own bounds; a request reaching here past them is malformed.
-      return new BadRequestException('shares: en lärarandel är 1–39 hela lektioner av en hel längd.');
+      return new BadRequestException({ message: 'shares: en lärarandel är 1–39 hela lektioner av en hel längd.', code: SHARES_LENGTH_INVALID });
     case 'TEACHER_TWICE':
       return new ConflictException({
         message: 'Samma lärare står två gånger med samma lektionslängd. Slå ihop lärarens rader till en.',

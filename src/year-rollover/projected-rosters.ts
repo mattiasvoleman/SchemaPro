@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { Role } from '../auth/enums/role.enum';
 import { chainOf, homeClassOverlay, planActivation, readActivationSource } from './activation-plan';
+import { ROSTERS_STAFF_ONLY } from '../common/problems';
 
 /**
  * Förberäknade klasslistor: the rosters of a läsår that the rollover created
@@ -128,7 +129,7 @@ export async function rostersOfYear(
   known?: YearFlags | SettledCount,
 ): Promise<RosterBasis> {
   if (!STAFF.has(viewer.role)) {
-    throw new ForbiddenException('Klasslistor räknas bara fram för personal.');
+    throw new ForbiddenException({ message: 'Klasslistor räknas bara fram för personal.', code: ROSTERS_STAFF_ONLY });
   }
   if (known && 'settledCurrent' in known) {
     if (known.settledCurrent) return CURRENT; // R1 or R2

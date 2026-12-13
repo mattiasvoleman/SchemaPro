@@ -37,6 +37,8 @@ import type {
   ReplaceLocalTimplanEntriesDto,
   UpdateLocalTimplanDto,
 } from './dto/local-timplan.dto';
+import { LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
+import { LOCAL_TIMPLAN_GRADE_SPAN_HALF } from '../common/kept-sentences';
 
 /**
  * A plan as the client sees it: planningWeeks as a NUMBER.
@@ -100,7 +102,7 @@ const ENTRY_SELECT = {
 /** One decimal, as text, so 35.6 reaches NUMERIC(4,1) without a binary detour. */
 const weeksDecimal = (weeks: number): string => (Math.round(weeks * 10) / 10).toFixed(1);
 
-const notFound = () => new NotFoundException('Den lokala timplanen finns inte.');
+const notFound = () => new NotFoundException({ message: 'Den lokala timplanen finns inte.', code: LOCAL_TIMPLAN_NOT_FOUND });
 
 /**
  * Lokala timplaner: a school's own fördelning mellan årskurserna, in minutes
@@ -569,7 +571,7 @@ function readGradeSpan(dto: {
   if (from === null && to === null) return null;
   if (from === null || to === null) {
     throw new BadRequestException(
-      'gradeFrom och gradeTo: årskurspannet anges med båda, eller med inget av dem för hela skolformen.',
+      { message: 'gradeFrom och gradeTo: årskurspannet anges med båda, eller med inget av dem för hela skolformen.', code: LOCAL_TIMPLAN_GRADE_SPAN_HALF },
     );
   }
   if (from > to) {

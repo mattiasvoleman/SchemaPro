@@ -61,4 +61,11 @@ describe('K2: koderna genom filtret', () => {
     const response = await request(http()).post('/api/v1/master-lessons/bulk').set('x-test-user', admin()).send({ items }).expect(400);
     expect(response.body).toMatchObject({ status: 400, code: 'MASS_EDIT_TOO_MANY', params: { max: 12 } });
   });
+
+  // K2b: de kodlösa felen i resten av src. Raden visar ett 404 utan params genom det riktiga filtret; 429 med väntan platt i params.seconds ligger i calendar-feed.e2e-spec.ts, där den riktiga vakten stoppar flödet.
+  it('ACTION_NOT_FOUND: en åtgärd som inte är paus eller återupptag är 404 med koden', async () => {
+    const unknown = await request(http()).post(`/api/v1/integration-keys/${A}/subscriptions/${B}/restart`).set('x-test-user', admin()).expect(404);
+    expect(unknown.body).toMatchObject({ status: 404, code: 'ACTION_NOT_FOUND' });
+    expect(unknown.body).not.toHaveProperty('params');
+  });
 });

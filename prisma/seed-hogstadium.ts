@@ -39,7 +39,7 @@ import { DEFAULT_ROOM_TYPES } from '../src/resources/default-room-types';
 import { createPgAdapter } from '../src/database/pool-config';
 import { refusalText, type DemoSpec } from '../src/demo-school/demo-guard';
 import { PrismaClient } from '@prisma/client';
-import { deleteSeedSchool, judgeSeedDatabase } from './demo-reset';
+import { deleteSeedSchool, describeSeedDeletion, judgeSeedDatabase } from './demo-reset';
 
 const databaseUrl = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -152,7 +152,8 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    console.log('Deleted the högstadium school.');
+    // The seed's people have no login; one a tester linked went with the row (the Supabase user stays), and the person is invited again at /admin/people (g426 L-3).
+    console.log(describeSeedDeletion(deleted));
   } else {
     // As the demo seed, where its school is not there: a school of fictional people is made only in a database that holds no school with a person
     // at a real address. The production database holds one; this stops a seed run against it by mistake from adding 450 pupils to it.

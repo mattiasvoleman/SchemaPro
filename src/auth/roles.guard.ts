@@ -18,6 +18,7 @@ import { HUVUDMAN_ROUTE_KEY, READS_ONLY_KEY, huvudmanReadsOnly } from './huvudma
 import { ROLES_KEY } from './decorators/roles.decorator';
 import { Role } from './enums/role.enum';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
+import { ACCESS_DENIED, ACTION_NOT_PERMITTED } from '../common/problems';
 
 /** The problem `code` of an administrator's write outside their profile's areas. */
 export const AREA_NOT_YOURS = 'AREA_NOT_YOURS';
@@ -81,7 +82,7 @@ export class RolesGuard implements CanActivate {
     const user = request.user as AuthenticatedUser | undefined;
 
     if (!user) {
-      throw new ForbiddenException('Access denied.');
+      throw new ForbiddenException({ message: 'Access denied.', code: ACCESS_DENIED });
     }
 
     if (!requiredRoles.includes(user.role)) {
@@ -92,7 +93,7 @@ export class RolesGuard implements CanActivate {
         return true;
       }
       throw new ForbiddenException(
-        'You do not have permission to perform this action.',
+        { message: 'You do not have permission to perform this action.', code: ACTION_NOT_PERMITTED },
       );
     }
 

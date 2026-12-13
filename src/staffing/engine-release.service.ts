@@ -6,6 +6,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
 import type { SetEngineReleaseDto } from './dto/engine-release.dto';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /** A post named in a release is not one of the year's. */
 export const ENGINE_RELEASE_POST_NOT_IN_YEAR = 'ENGINE_RELEASE_POST_NOT_IN_YEAR';
@@ -131,6 +132,6 @@ export class EngineReleaseService {
 
   private async requireYear(tx: PrismaClient, academicYearId: string): Promise<void> {
     const year = await tx.academicYear.findFirst({ where: { id: academicYearId }, select: { id: true } });
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
   }
 }

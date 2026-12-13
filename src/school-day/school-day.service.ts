@@ -34,6 +34,7 @@ import type {
   SchoolDayView,
   TeacherView,
 } from './school-day.types';
+import { DATE_RANGE_ORDER } from '../common/problems';
 
 /** The longest range one answer covers: a week with its weekend. */
 export const MAX_DAYS = 7;
@@ -247,7 +248,7 @@ export class SchoolDayService {
   async free(query: FreeQueryDto, user: AuthenticatedUser): Promise<FreeView> {
     const schoolId = requireSchoolId(user);
     const { date } = query;
-    if (query.from >= query.to) throw new BadRequestException('from: före to.');
+    if (query.from >= query.to) throw new BadRequestException({ message: 'from: före to.', code: DATE_RANGE_ORDER });
     return this.prisma.withRls(user, async (tx) => {
       const access = this.accessOf(user, (await this.readSettings(tx, schoolId)).teacherView);
       const timezone = await schoolTimezone(tx, schoolId);
@@ -524,7 +525,7 @@ export class SchoolDayService {
 /** The dates of [from, to], inclusive; refused when the range is backwards or longer than MAX_DAYS. */
 export function datesOf(from: string, to: string): string[] {
   const dates = [...iterateDates(from, to)];
-  if (dates.length === 0) throw new BadRequestException('to: samma dag som from eller senare.');
+  if (dates.length === 0) throw new BadRequestException({ message: 'to: samma dag som from eller senare.', code: DATE_RANGE_ORDER });
   if (dates.length > MAX_DAYS) throw new BadRequestException(`to: högst ${MAX_DAYS} dagar från from.`);
   return dates;
 }

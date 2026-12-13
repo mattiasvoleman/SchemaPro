@@ -7,6 +7,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { CreateResourceDto, UpdateResourceDto } from './dto/resource.dto';
 import { mostHeld } from './external-conflicts';
 import type { ResourceAvailabilityResponse, ResourceResponse } from './local-types';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 const SELECT = {
   id: true,
@@ -55,10 +56,10 @@ export class ResourcesService {
     const start = new Date(from);
     const end = new Date(to);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-      throw new BadRequestException('to must be after from.');
+      throw new BadRequestException({ message: 'to must be after from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_BE_AFTER_FROM' } });
     }
     if (end.getTime() - start.getTime() > MAX_WINDOW_MS) {
-      throw new BadRequestException('The window is at most 400 days.');
+      throw new BadRequestException({ message: 'The window is at most 400 days.', code: REQUEST_NOT_VALID, params: { reason: 'THE_WINDOW_IS_AT_MOST' } });
     }
     return this.prisma.withRls(user, async (tx) => {
       const resources = await this.read(tx);

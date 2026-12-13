@@ -343,9 +343,10 @@ describe('ExternalBookingsService', () => {
 
       it('refuses a rule that gives no day', async () => {
         // Only Tuesday the 2nd is in the range, and the rule asks for Mondays.
-        await expect(service.preview(roomRule({ startDate: '2027-02-02', endDate: '2027-02-02', weekdays: [1] }) as never, testUser())).rejects.toThrow(
-          new BadRequestException('Regeln ger inga dagar.'),
-        );
+        const refused = await service.preview(roomRule({ startDate: '2027-02-02', endDate: '2027-02-02', weekdays: [1] }) as never, testUser()).catch((error: unknown) => error);
+        // The code is one the web has no sentence for (kept-sentences.ts), so that the page shows this one.
+        expect(refused).toBeInstanceOf(BadRequestException);
+        expect((refused as BadRequestException).getResponse()).toEqual({ message: 'Regeln ger inga dagar.', code: 'EXTERNAL_BOOKING_RULE_NO_DAYS' });
       });
 
       it('refuses a principal with no school', async () => {
@@ -978,7 +979,10 @@ describe('ExternalBookingsService', () => {
     it('refuses a series that is already cancelled, and changes nothing', async () => {
       tx.externalBooking.findUnique.mockResolvedValue({ cancelledAt: new Date('2027-01-19T00:00:00.000Z') });
 
-      await expect(service.cancel(SERIES_ID, testUser())).rejects.toThrow(new BadRequestException('Serien är redan avbokad.'));
+      const refused = await service.cancel(SERIES_ID, testUser()).catch((error: unknown) => error);
+      // The series and the day have a code each: the sentence of the one says "the series", and a day must not be told so.
+      expect(refused).toBeInstanceOf(BadRequestException);
+      expect((refused as BadRequestException).getResponse()).toEqual({ message: 'Serien är redan avbokad.', code: 'EXTERNAL_BOOKING_ALREADY_CANCELLED' });
       expect(tx.externalBooking.update).not.toHaveBeenCalled();
       expect(tx.roomBooking.updateMany).not.toHaveBeenCalled();
     });
@@ -1101,7 +1105,9 @@ describe('ExternalBookingsService', () => {
     it('refuses a day that is already cancelled', async () => {
       tx.roomBooking.findFirst.mockResolvedValue(day({ status: 'CANCELLED' }));
 
-      await expect(service.cancelDay(SERIES_ID, DAY_ID, testUser())).rejects.toThrow(new BadRequestException('Dagen är redan avbokad.'));
+      const refused = await service.cancelDay(SERIES_ID, DAY_ID, testUser()).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(BadRequestException);
+      expect((refused as BadRequestException).getResponse()).toEqual({ message: 'Dagen är redan avbokad.', code: 'EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED' });
       expect(tx.roomBooking.update).not.toHaveBeenCalled();
     });
 

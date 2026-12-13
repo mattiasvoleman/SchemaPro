@@ -7,6 +7,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseTimeString, toWallClock } from '../common/utils/time';
 import type { CreateFrameTimeDto, UpdateFrameTimeDto } from './dto/frame-time.dto';
+import { FRAME_TIME_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A frame as the client sees it: clock strings, not 1970 timestamps.
@@ -101,7 +102,7 @@ export class FrameTimesService {
       const row = await this.prisma.withRls(user, async (tx) => {
         const current = await lockBounds(tx, id);
         if (!current) {
-          throw new NotFoundException(`Frame time ${id} not found.`);
+          throw new NotFoundException({ message: `Frame time ${id} not found.`, code: FRAME_TIME_NOT_FOUND });
         }
 
         assertWindow(dto.startTime ?? toWallClock(current.startTime), dto.endTime ?? toWallClock(current.endTime));
@@ -163,7 +164,7 @@ function assertWindow(startTime: string, endTime: string): void {
   assertWholeMinutes('endTime', endTime);
 
   if (minutesOf(startTime) >= minutesOf(endTime)) {
-    throw new BadRequestException('startTime must be before endTime.');
+    throw new BadRequestException({ message: 'startTime must be before endTime.', code: REQUEST_NOT_VALID, params: { reason: 'STARTTIME_MUST_BE_BEFORE_ENDTIME' } });
   }
 }
 
@@ -177,7 +178,7 @@ function minutesOf(time: string): number {
 
 function assertSpan(minGradeLevel: number, maxGradeLevel: number): void {
   if (minGradeLevel > maxGradeLevel) {
-    throw new BadRequestException('minGradeLevel must not be above maxGradeLevel.');
+    throw new BadRequestException({ message: 'minGradeLevel must not be above maxGradeLevel.', code: REQUEST_NOT_VALID, params: { reason: 'MINGRADELEVEL_MUST_NOT_BE_ABOVE' } });
   }
 }
 

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerException } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { WindowedThrottlerStorage } from '../common/windowed-throttler-storage';
+import { TOO_MANY_REQUESTS } from '../common/problems';
+import { RateLimitedException } from '../common/rate-limited.exception';
 
 /** Per login: a person loading pages, many tabs open, stays far below it. */
 export const PER_LOGIN = { limit: 120, ttl: 60_000 };
@@ -48,8 +49,9 @@ export class PerLoginThrottlerGuard implements CanActivate {
     const seen = await this.logins.increment(key, this.limits.ttl, this.limits.limit, this.limits.ttl, 'login');
     if (seen.isBlocked) {
       const response = context.switchToHttp().getResponse<Response>();
-      response.setHeader('Retry-After', String(Math.max(seen.timeToBlockExpire, 1)));
-      throw new ThrottlerException();
+      const retryAfter = Math.max(seen.timeToBlockExpire, 1);
+      response.setHeader('Retry-After', String(retryAfter));
+      throw new RateLimitedException({ message: 'Too many requests. Try again shortly.', code: TOO_MANY_REQUESTS, params: { seconds: retryAfter } });
     }
     return true;
   }

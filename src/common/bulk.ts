@@ -11,6 +11,7 @@ import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsObject, IsOptional, I
 import { REFUSED_STATEMENT_MESSAGE } from '../database/ended-transaction-guard';
 import { NEVER_STARTED } from '../database/pool-wait';
 import { WRITE_CONFLICT, rethrowPrismaError } from './utils/prisma-errors';
+import { CHANGES_EMPTY } from './kept-sentences';
 
 /*
  * Massåtgärder: one write over many rows of the administrator's lists
@@ -195,7 +196,7 @@ export function notFound(id: string): BulkRefusal {
 /** Throws for a body whose `changes` name nothing. */
 export function assertSomeChange(changes: object | undefined): void {
   if (!changes || Object.values(changes).every((value) => value === undefined)) {
-    throw new BadRequestException('changes: ange minst ett fält att ändra.');
+    throw new BadRequestException({ message: 'changes: ange minst ett fält att ändra.', code: CHANGES_EMPTY });
   }
 }
 

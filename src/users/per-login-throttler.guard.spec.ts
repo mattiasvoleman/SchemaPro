@@ -23,8 +23,11 @@ describe('PerLoginThrottlerGuard', () => {
       await expect(guard.canActivate(contextFor(anna))).resolves.toBe(true);
     }
     const headers: Record<string, string> = {};
-    await expect(guard.canActivate(contextFor(anna, headers))).rejects.toBeInstanceOf(ThrottlerException);
+    const refusal = await guard.canActivate(contextFor(anna, headers)).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ThrottlerException);
     expect(Number(headers['Retry-After'])).toBeGreaterThanOrEqual(1);
+    // K2b: the wait is said in the body as well, flat, and is the figure of the header.
+    expect((refusal as ThrottlerException).getResponse()).toEqual({ message: 'Too many requests. Try again shortly.', code: 'TOO_MANY_REQUESTS', params: { seconds: Number(headers['Retry-After']) } });
   });
 
   it('counts each login on its own, from the one address the web server sends them all from', async () => {

@@ -4,7 +4,7 @@ import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
-import { planFill, pointsOf, windowOfFrames, type FillBrick, type FillCandidate, type FillOptions, type FillOrder, type FillWorld } from './fill-plan';
+import { addLessonPoints, planFill, pointsOf, windowOfFrames, type FillBrick, type FillCandidate, type FillOptions, type FillOrder, type FillWorld } from './fill-plan';
 
 /*
  * LÄGG DET SOM GÅR, the pure planner (E7a): held against what a brute force knows (nothing but "does anything overlap"), on the swap tests' hourly school
@@ -783,6 +783,36 @@ describe('the room under the school\'s LOCK rules (g524 M-1)', () => {
 });
 
 describe('the starts asked about', () => {
+  describe('addLessonPoints (E14, growStarts)', () => {
+    const frame = { fromMinutes: 480, toMinutes: 960 };
+    const sorted = (points: Set<number>): number[] => [...points].sort((a, b) => a - b);
+
+    it('adds the lesson\'s start, its end, the end and its own corridor, and the start less each corridor of the classes still to be laid, and says the set grew', () => {
+      const points = new Set<number>();
+      expect(addLessonPoints(points, { startMinutes: 600, endMinutes: 660 }, frame, 5, [5, 10])).toBe(true);
+      expect(sorted(points)).toEqual([590, 595, 600, 660, 665]);
+    });
+
+    it('says the set did not grow when every point stood, and adds nothing', () => {
+      const points = new Set([590, 595, 600, 660, 665]);
+      expect(addLessonPoints(points, { startMinutes: 600, endMinutes: 660 }, frame, 5, [5, 10])).toBe(false);
+      expect(sorted(points)).toEqual([590, 595, 600, 660, 665]);
+      // One point missing is a growth, and only that point is added.
+      points.delete(590);
+      expect(addLessonPoints(points, { startMinutes: 600, endMinutes: 660 }, frame, 5, [5, 10])).toBe(true);
+      expect(sorted(points)).toEqual([590, 595, 600, 660, 665]);
+    });
+
+    it('keeps to the window, its two edges included', () => {
+      const early = new Set<number>();
+      addLessonPoints(early, { startMinutes: 480, endMinutes: 540 }, frame, 0, [5]);
+      expect(sorted(early)).toEqual([480, 540]);
+      const late = new Set<number>();
+      addLessonPoints(late, { startMinutes: 900, endMinutes: 960 }, frame, 5, [0]);
+      expect(sorted(late)).toEqual([900, 960]);
+    });
+  });
+
   it('are the grid with STEP, and the points where something begins or ends with POINTS, so a lesson that packs against another is laid there', async () => {
     const standing = lessonOf('stands', 'c1', 1, 480, { endMinutes: 525, teacherId: 'Other' });
     const world = worldWith({ lessons: [standing] });
@@ -791,6 +821,28 @@ describe('the starts asked about', () => {
     const onPoints = await planFill(world, [brickOf('a', 'c1', 'T', 45)], window, options({ stepMinutes: 60, starts: 'POINTS' }));
     expect(onGrid.placed[0]!.startMinutes).toBe(540);
     expect(onPoints.placed[0]!.startMinutes).toBe(525);
+  });
+
+  it('are, with growStarts, the points of the lessons this call lays too: a class gets lessons back to back from a week with nothing in it (E14)', async () => {
+    // Nothing stands, so the points are the frame's two ends: 08:00 and 11:00. A brick of an hour asked at the points has 08:00 and 10:00, and the third has none.
+    const window = { days: [1], fromMinutes: 480, toMinutes: 660 };
+    const bricks = [brickOf('a', 'c1', 'T1'), brickOf('b', 'c1', 'T2'), brickOf('c', 'c1', 'T3')];
+    const asBefore = await planFill(worldWith({}), bricks, window, options({ starts: 'POINTS' }));
+    expect(asBefore.placed.map((entry) => entry.startMinutes)).toEqual([480, 600]);
+    expect(asBefore.left.map((entry) => [entry.brick.key, entry.reason])).toEqual([['c', 'NO_FREE_START']]);
+    const grown = await planFill(worldWith({}), bricks, window, options({ starts: 'POINTS', growStarts: true }));
+    expect(grown.left).toEqual([]);
+    expect(grown.placed.map((entry) => entry.startMinutes).sort()).toEqual([480, 540, 600]);
+  });
+
+  it('grows the points by the corridor too: a lesson laid is followed by the ramtid\'s minutes before the next start of its class (E14)', async () => {
+    const frames = [{ min: 7, max: 9, day: null, start: 480, end: 720, changeover: 5 }];
+    const window = { days: [1], fromMinutes: 480, toMinutes: 720 };
+    const plan = await planFill(worldWith({ frames }), [brickOf('a', 'c1', 'T1'), brickOf('b', 'c1', 'T2')], window, options({ starts: 'POINTS', growStarts: true, stepMinutes: 5 }));
+    expect(plan.left).toEqual([]);
+    const starts = plan.placed.map((entry) => entry.startMinutes).sort((x, y) => x - y);
+    // The second lesson starts five minutes after the first ends, as the corridor says, and no earlier.
+    expect(starts[1]! - (starts[0]! + 60)).toBe(5);
   });
 
   it('are the points of the school: the lessons\' starts and ends, the meals, the closed hours, the frame', () => {

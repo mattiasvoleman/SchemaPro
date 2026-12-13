@@ -13,6 +13,7 @@ import {
   rostersOfYear,
   type RosterBasis,
 } from '../year-rollover/projected-rosters';
+import { LUNCH_SITTING_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /** A sitting as the admin grid sees it: clock strings, and who placed it. */
 export interface LunchSittingResponse {
@@ -108,7 +109,7 @@ export class LunchSittingsService {
       const row = await this.prisma.withRls(user, async (tx) => {
         const current = await tx.lunchSitting.findUnique({ where: { id } });
         if (!current) {
-          throw new NotFoundException(`Lunch sitting ${id} not found.`);
+          throw new NotFoundException({ message: `Lunch sitting ${id} not found.`, code: LUNCH_SITTING_NOT_FOUND });
         }
         const minutes = await lunchMinutesOf(tx, schoolId);
         const dayOfWeek = dto.dayOfWeek ?? current.dayOfWeek;
@@ -147,11 +148,11 @@ export class LunchSittingsService {
       await this.prisma.withRls(user, async (tx) => {
         const current = await tx.lunchSitting.findUnique({ where: { id } });
         if (!current) {
-          throw new NotFoundException(`Lunch sitting ${id} not found.`);
+          throw new NotFoundException({ message: `Lunch sitting ${id} not found.`, code: LUNCH_SITTING_NOT_FOUND });
         }
         if (current.isGenerated) {
           throw new BadRequestException(
-            'Only a meal placed by hand can be removed; the solver replaces its own on the next run.',
+            { message: 'Only a meal placed by hand can be removed; the solver replaces its own on the next run.', code: REQUEST_NOT_VALID, params: { reason: 'ONLY_A_MEAL_PLACED_BY' } },
           );
         }
         await tx.lunchSitting.delete({ where: { id } });
@@ -225,7 +226,7 @@ async function putWholeYearMeal(
 async function lunchMinutesOf(tx: Tx, schoolId: string): Promise<number> {
   const settings = await tx.lunchSetting.findUnique({ where: { schoolId } });
   if (!settings || !settings.lunchEnabled) {
-    throw new BadRequestException('Lunch is not switched on for this school, so there is no meal to place.');
+    throw new BadRequestException({ message: 'Lunch is not switched on for this school, so there is no meal to place.', code: REQUEST_NOT_VALID, params: { reason: 'LUNCH_IS_NOT_SWITCHED_ON' } });
   }
   return settings.lunchMinutes;
 }
@@ -251,7 +252,7 @@ async function assertIsAClassOf(
     select: { isActive: true, predecessorId: true },
   });
   if (!year) {
-    throw new BadRequestException('A meal can only be placed for a class of this academic year.');
+    throw new BadRequestException({ message: 'A meal can only be placed for a class of this academic year.', code: REQUEST_NOT_VALID, params: { reason: 'A_MEAL_CAN_ONLY_BE' } });
   }
   return year;
 }
@@ -285,7 +286,7 @@ function endOf(startTime: string, minutes: number): string {
   const [hours, mins] = startTime.split(':').map(Number);
   const total = hours * 60 + mins + minutes;
   if (total >= 24 * 60) {
-    throw new BadRequestException('The meal would run past midnight.');
+    throw new BadRequestException({ message: 'The meal would run past midnight.', code: REQUEST_NOT_VALID, params: { reason: 'THE_MEAL_WOULD_RUN_PAST' } });
   }
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }

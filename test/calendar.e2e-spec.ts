@@ -332,24 +332,41 @@ describe('Publish and regenerate (e2e)', () => {
         )
         .map((row) => ({ masterLessonId: row.masterLessonId, date: row.date }));
     });
-    // Utläggningen skriver raderna med ett `INSERT … SELECT … FROM unnest(...)` (E9, materialise-writes.ts) och inte med en `create` för varje rad: butiken tar de
-    // arrayer uttalandet skickades med, i den ordning de står i det (skolan först, sedan id:n, mallarna, ämnena, klasserna, salarna, datumen, start, slut, status,
-    // anteckning och orsak). Vad som hänger på raderna (lärare, klasser, elever) och måltider och raster har den här butiken ingen mening om.
+    // Utläggningen skriver raderna med ett `INSERT … SELECT … FROM unnest(...)` (E9, materialise-writes.ts) och inte med en `create` för varje rad. Butiken läser
+    // arrayerna efter kolumnens namn, så som uttalandet själv namnger dem i `AS v("id", "masterLessonId", …)`, och inte efter deras plats: en ändrad ordning i SQL:en
+    // flyttar namnen med arrayerna, och en kolumn som butiken behöver men uttalandet inte har stoppar provet med ett fel som säger vilken (g560 L-4). Vad som hänger på
+    // raderna (lärare, klasser, elever) och måltider och raster har den här butiken ingen mening om.
     tx.$executeRaw.mockImplementation(async (query: { strings?: readonly string[]; values: unknown[] }) => {
-      if (!/INSERT INTO "CalendarLessons"/.test((query.strings ?? []).join('?'))) return 0;
-      const [ids, masterIds, , , , dates, starts, , statuses, notes] = query.values.filter(Array.isArray) as unknown[][];
-      (ids as string[]).forEach((id, index) => {
+      const text = (query.strings ?? []).join('?');
+      if (!/INSERT INTO "CalendarLessons"/.test(text)) return 0;
+      const names = [...(/AS v\(([^)]*)\)/.exec(text)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
+      const arrays = query.values.filter(Array.isArray) as unknown[][];
+      if (names.length === 0 || names.length !== arrays.length) {
+        throw new Error(`the CalendarLessons INSERT names ${names.length} columns for ${arrays.length} arrays: ${text}`);
+      }
+      const column = <T>(name: string): T[] => {
+        const at = names.indexOf(name);
+        if (at < 0) throw new Error(`the CalendarLessons INSERT has no column "${name}" (it has ${names.join(', ')})`);
+        return arrays[at] as T[];
+      };
+      const ids = column<string>('id');
+      const masterIds = column<string>('masterLessonId');
+      const dates = column<string>('date');
+      const starts = column<string>('startsAt');
+      const statuses = column<string>('status');
+      const notes = column<string | null>('note');
+      ids.forEach((id, index) => {
         calendar.push({
           id,
-          masterLessonId: (masterIds as string[])[index]!,
-          date: day((dates as string[])[index]!),
-          startsAt: new Date((starts as string[])[index]!),
-          status: (statuses as string[])[index]!,
-          note: (notes as Array<string | null>)[index] ?? null,
+          masterLessonId: masterIds[index]!,
+          date: day(dates[index]!),
+          startsAt: new Date(starts[index]!),
+          status: statuses[index]!,
+          note: notes[index] ?? null,
           attendance: 0,
         });
       });
-      return (ids as string[]).length;
+      return ids.length;
     });
 
     // Modelled rather than stubbed, so the predicate the service sends is the

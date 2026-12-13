@@ -7,6 +7,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseTimeString, toWallClock } from '../common/utils/time';
 import type { CreateRastDto, UpdateRastDto } from './dto/rast.dto';
+import { RAST_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /** A rast as the client sees it: clock strings, not 1970 timestamps. */
 export interface RastResponse {
@@ -92,7 +93,7 @@ export class RastsService {
       const row = await this.prisma.withRls(user, async (tx) => {
         const current = await lockBounds(tx, id);
         if (!current) {
-          throw new NotFoundException(`Rast ${id} not found.`);
+          throw new NotFoundException({ message: `Rast ${id} not found.`, code: RAST_NOT_FOUND });
         }
 
         assertWindow(
@@ -162,7 +163,7 @@ function assertWindow(startTime: string, endTime: string): void {
   assertWholeMinutes('endTime', endTime);
 
   if (minutesOf(startTime) >= minutesOf(endTime)) {
-    throw new BadRequestException('startTime must be before endTime.');
+    throw new BadRequestException({ message: 'startTime must be before endTime.', code: REQUEST_NOT_VALID, params: { reason: 'STARTTIME_MUST_BE_BEFORE_ENDTIME' } });
   }
 }
 
@@ -173,7 +174,7 @@ function minutesOf(time: string): number {
 
 function assertSpan(minGradeLevel: number, maxGradeLevel: number): void {
   if (minGradeLevel > maxGradeLevel) {
-    throw new BadRequestException('minGradeLevel must not be above maxGradeLevel.');
+    throw new BadRequestException({ message: 'minGradeLevel must not be above maxGradeLevel.', code: REQUEST_NOT_VALID, params: { reason: 'MINGRADELEVEL_MUST_NOT_BE_ABOVE' } });
   }
 }
 

@@ -30,6 +30,8 @@ import { hideHr, mayReadHrOf, readsHr } from './hr-visibility';
 import { hasTravel, readSiteMap } from '../common/site-travel';
 import { travelLoad, type TeacherTravel } from './travel-load';
 import type { TeacherSupervision } from '../supervision/supervision-load';
+import { ACADEMIC_YEAR_NOT_FOUND, DATE_RANGE_ORDER } from '../common/problems';
+import { SHARE_MINUTES_NO_SUCH_SHARE } from '../common/kept-sentences';
 
 /**
  * The horizons the weekly report can be asked for: the timplansposter
@@ -277,7 +279,7 @@ export class StaffingLoadService {
     const own = user.role === Role.SCHOOL_ADMIN ? null : requireUserId(user);
     const now = new Date();
     if (query.from !== undefined && query.to !== undefined && query.from > query.to) {
-      throw new BadRequestException('from: periodens början ligger efter dess slut.');
+      throw new BadRequestException({ message: 'from: periodens början ligger efter dess slut.', code: DATE_RANGE_ORDER });
     }
     return this.prisma.withRls(user, async (tx) => {
       // A teacher in a DRAFT school reads the published grundschema, and the
@@ -289,7 +291,7 @@ export class StaffingLoadService {
       const read = await readLoadInput(tx, user, query.academicYearId, schoolId, {
         alsoGroupIds: masterGroupIds(masters),
       });
-      if (!read) throw new NotFoundException('Academic year not found.');
+      if (!read) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const school = await tx.academicYear.findUnique({
         where: { id: query.academicYearId },
         select: { school: { select: { timezone: true } } },
@@ -317,7 +319,7 @@ export class StaffingLoadService {
       const to = askedTo > year.endDate ? year.endDate : askedTo;
       if (from > to) {
         // The defaults themselves cross: a year that has not begun yet.
-        throw new BadRequestException('from: periodens början ligger efter dess slut.');
+        throw new BadRequestException({ message: 'from: periodens början ligger efter dess slut.', code: DATE_RANGE_ORDER });
       }
       const clamped = (query.from !== undefined && from !== query.from) || (query.to !== undefined && to !== query.to);
 
@@ -389,7 +391,7 @@ export class StaffingLoadService {
         ? { rows: [] as MasterRow[] }
         : await readGrundschema(tx, { role: user.role, schoolId }, academicYearId, () => readMasters(tx, academicYearId));
     const read = await readLoadInput(tx, user, academicYearId, schoolId, { alsoGroupIds: masterGroupIds(masters) });
-    if (!read) throw new NotFoundException('Academic year not found.');
+    if (!read) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     const planned = buildTeacherLoadReport(read.input);
     const laid = masters.filter((master) => !master.isParked);
     const scheduled =
@@ -476,7 +478,7 @@ export class StaffingLoadService {
           .find((row) => row.id === requirementId)
           ?.shares?.some((share) => share.teacherId === null && share.minutes === shareMinutes)
       ) {
-        throw new BadRequestException('shareMinutes: posten har ingen andel utan lärare med den längden.');
+        throw new BadRequestException({ message: 'shareMinutes: posten har ingen andel utan lärare med den längden.', code: SHARE_MINUTES_NO_SUCH_SHARE });
       }
       // Without HR-läs a changing post's room is the year's, as the report
       // states it (suggest-teachers.ts showsPeriods).
@@ -572,7 +574,7 @@ export class StaffingLoadService {
   ): Promise<{ year: YearBounds; input: LoadInput; supervision: LoadRead['supervision'] }> {
     const read = await readLoadInput(tx, user, academicYearId, requireSchoolId(user));
     if (!read) {
-      throw new NotFoundException('Academic year not found.');
+      throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     }
     return { year: read.year, input: read.input, supervision: read.supervision };
   }
@@ -598,7 +600,7 @@ export class StaffingLoadService {
       alsoGroupIds: masterGroupIds(masters),
     });
     if (!read) {
-      throw new NotFoundException('Academic year not found.');
+      throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     }
     return {
       year: read.year,

@@ -10,7 +10,20 @@ import { join } from 'node:path';
  * This holds the copies to each other as text: a change to one fails here until the other has it too.
  */
 
-const WORKFLOW = readFileSync(join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8').split(/\r?\n/);
+/**
+ * The workflow, read from the checkout. A tree without `.github` (the sandbox a mutation run copies the sources to does not copy it) says so, instead of an ENOENT
+ * from a line nobody wrote (g625 F8).
+ */
+function readWorkflowAt(path: string): string[] {
+  try {
+    return readFileSync(path, 'utf8').split(/\r?\n/);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`no ${path}: this spec reads the workflow from the checkout, and a copy of the sources without .github cannot run it`);
+    throw error;
+  }
+}
+
+const WORKFLOW = readWorkflowAt(join(__dirname, '..', '.github/workflows/ci.yml'));
 
 /** A job's key line (GitHub lets an id hold letters, digits, `-` and `_`; a comment may follow the colon). */
 const JOB_KEY = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/;
@@ -26,12 +39,15 @@ function job(key: string): string[] {
   return lines;
 }
 
+/** The job a slice of lines is of, as a failure names it: its key line (`rls:`), which `job` leaves first. */
+const of = (lines: string[]): string => `job ${lines[0]?.trim() ?? '(none)'}`;
+
 /** The lines from the first that is `from` (exactly) up to, not with, the first after it that is `to`. */
 function between(lines: string[], from: string, to: string): string[] {
   const start = lines.indexOf(from);
-  if (start < 0) throw new Error(`no line "${from.trim()}"`);
+  if (start < 0) throw new Error(`no line "${from.trim()}" in ${of(lines)}`);
   const end = lines.indexOf(to, start + 1);
-  if (end < 0) throw new Error(`no line "${to.trim()}" after "${from.trim()}"`);
+  if (end < 0) throw new Error(`no line "${to.trim()}" after "${from.trim()}" in ${of(lines)}`);
   return lines.slice(start, end);
 }
 
@@ -39,7 +55,7 @@ function between(lines: string[], from: string, to: string): string[] {
 function setup(lines: string[]): string[] {
   const steps = lines.indexOf('    steps:');
   const assertions = lines.indexOf('      - name: RLS policy assertions');
-  if (steps < 0 || assertions < steps) throw new Error('no steps up to the RLS assertions');
+  if (steps < 0 || assertions < steps) throw new Error(`no steps up to the RLS assertions in ${of(lines)}`);
   // The step ends at the next line that is not blank and is indented no further than a step's dash: the next step, or a comment before it.
   const next = lines.findIndex((line, index) => index > assertions && /^ {0,6}\S/.test(line));
   const slice = lines.slice(steps, next < 0 ? undefined : next);
@@ -50,7 +66,7 @@ function setup(lines: string[]): string[] {
 /** The steps from the database's log to the end of the job. */
 function tail(lines: string[]): string[] {
   const logs = lines.indexOf('      - name: Database logs');
-  if (logs < 0) throw new Error('no step "Database logs"');
+  if (logs < 0) throw new Error(`no step "Database logs" in ${of(lines)}`);
   return lines.slice(logs);
 }
 
@@ -98,6 +114,35 @@ describe('the two database jobs set up their databases alike (g619 LÅG 5)', () 
     expect(tail(second)).toEqual(steps);
     expect(steps.join('\n')).toContain('if: failure() || cancelled()');
     expect(steps.filter((line) => line.startsWith('      - name:'))).toEqual(['      - name: Database logs', '      - name: Tear down']);
+  });
+});
+
+describe('a tree without the workflow says so (g625 F8)', () => {
+  it('names the file, and says the spec reads it from the checkout', () => {
+    expect(() => readWorkflowAt(join(__dirname, 'no-such-folder', '.github/workflows/ci.yml'))).toThrow(/no-such-folder.*ci\.yml: this spec reads the workflow from the checkout, and a copy of the sources without \.github cannot run it/);
+  });
+
+  it('lets any other failure through as it is (a folder where a file should be is no missing .github)', () => {
+    expect(() => readWorkflowAt(__dirname)).toThrow(/EISDIR/);
+  });
+});
+
+describe('a failure names the job it is about (g625 F6)', () => {
+  // The two halves are copies of one another, and a message that only says what is missing leaves the reader to guess which half it is.
+  const bare = ['  rls-probes:', '    steps:', '      - name: Something else'];
+
+  it('when a line is missing', () => {
+    expect(() => between(bare, '    env:', '    steps:')).toThrow(/in job rls-probes:/);
+    expect(() => between(bare, '    steps:', '    nowhere:')).toThrow(/in job rls-probes:/);
+  });
+
+  it('when the setup has no assertions, and when the end has no log', () => {
+    expect(() => setup(bare)).toThrow(/in job rls-probes:/);
+    expect(() => tail(bare)).toThrow(/in job rls-probes:/);
+  });
+
+  it('and does not name a job where there are no lines', () => {
+    expect(of([])).toBe('job (none)');
   });
 });
 

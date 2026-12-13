@@ -16,6 +16,8 @@ import {
 } from './interfaces/week-check.interface';
 import { OptimizationProxyService } from './optimization-proxy.service';
 import { conflictView, storedOf } from './stored-conflicts';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /** The engine's quick checks on a week (optimization-engine/app/api/v1/week_check.py). */
 export const WEEK_CHECK_PATH = '/api/v1/check-week';
@@ -91,7 +93,7 @@ export class WeekCheckService {
       // this school: another school's, whose row RLS hides, answers as a
       // year that never existed.
       const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
-      if (!year) throw new NotFoundException('Academic year not found.');
+      if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       return this.proxy.prepareSchedule(tx, academicYearId, user, { requestId });
     });
 
@@ -154,7 +156,7 @@ export class WeekCheckService {
     // engine's failure rather than passed on to a screen with no sentence for it.
     if (!WEEK_CHECK_VERDICTS.includes(response.verdict)) {
       this.logger.error(`Week check: the engine answered a verdict this gateway does not know (${String(response.verdict)}).`);
-      throw new HttpException({ message: 'The AI engine returned an error.' }, HttpStatus.BAD_GATEWAY);
+      throw new HttpException({ message: 'The AI engine returned an error.', code: ENGINE_UNAVAILABLE_CODE }, HttpStatus.BAD_GATEWAY);
     }
 
     const view: WeekCheckView = {

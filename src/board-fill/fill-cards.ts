@@ -54,14 +54,40 @@ interface Window {
 const lengthOf = (brick: FillBrick): number => brick.lesson.endMinutes - brick.lesson.startMinutes;
 const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-function worldWith(world: FillWorld, standing: readonly SwapLesson[], unplaced: readonly SwapLesson[]): PossibleWorld {
+/** The helpers below are the unit step's too (fill-units.ts, E14): a card laid by some of its members. */
+export function worldWith(world: FillWorld, standing: readonly SwapLesson[], unplaced: readonly SwapLesson[]): PossibleWorld {
   const data: SwapData = standing.length === 0 ? world.data : { ...world.data, lessons: [...world.data.lessons, ...standing] };
   const context = new SwapContext(data, { unplaced: [...unplaced], closedWeeks: world.closedWeeks, sharedRooms: world.sharedRooms });
   return { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf, ...(world.lockedRoomsOf ? { lockedRoomsOf: world.lockedRoomsOf } : {}) };
 }
 
+/**
+ * Whether every member can have a room of its own at once, by augmenting paths (Kuhn's matching). A member that has no room (null) or a shared one among its options needs none of its own.
+ * The search below walks the members in turn and takes back one room at a time, and when there are more members than the rooms hold it tries every order of the rooms before it says so:
+ * eleven members for ten rooms took 1.7 s, twelve for eleven some twenty, and each member more ten times as long (g727). This says the same, null or not, in a few steps.
+ */
+function canHaveARoomEach(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): boolean {
+  const wanting = options.filter((list) => !list.some((room) => room === null || possible.context.isSharedRoom(room)));
+  const holder = new Map<string, number>();
+  const find = (member: number, seen: Set<string>): boolean => {
+    for (const room of wanting[member]!) {
+      if (room === null || seen.has(room)) continue;
+      seen.add(room);
+      const other = holder.get(room);
+      if (other === undefined || find(other, seen)) {
+        holder.set(room, member);
+        return true;
+      }
+    }
+    return false;
+  };
+  return wanting.every((_, member) => find(member, new Set()));
+}
+
 /** A room for each member, none twice unless it is shared: the members with the fewest rooms first, and back when one is left without. */
-function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): Array<string | null> | null {
+export function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<string | null>>): Array<string | null> | null {
+  // No assignment exists if the members cannot have a room each at all: said at once, before the search tries every order of the rooms (it finds the same assignment as before when one exists).
+  if (!canHaveARoomEach(possible, options)) return null;
   const turn = options.map((_, index) => index).sort((a, b) => options[a]!.length - options[b]!.length || a - b);
   const chosen: Array<string | null> = options.map(() => null);
   const taken = new Set<string>();
@@ -81,7 +107,7 @@ function roomsFor(possible: PossibleWorld, options: ReadonlyArray<ReadonlyArray<
   return place(0) ? chosen : null;
 }
 
-const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId: string | null): SwapLesson => ({
+export const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId: string | null): SwapLesson => ({
   ...brick.lesson,
   dayOfWeek,
   startMinutes,
@@ -92,7 +118,7 @@ const laid = (brick: FillBrick, dayOfWeek: number, startMinutes: number, roomId:
 });
 
 /** Whether the members can stand beside each other at all: with all of them standing, none is in another's way. */
-function beside(world: FillWorld, standing: readonly SwapLesson[], lessons: readonly SwapLesson[]): boolean {
+export function beside(world: FillWorld, standing: readonly SwapLesson[], lessons: readonly SwapLesson[]): boolean {
   const possible = worldWith(world, [...standing, ...lessons], []);
   const members = new Set(lessons.map((lesson) => lesson.id));
   return lessons.every((lesson) => {

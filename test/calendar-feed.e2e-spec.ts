@@ -263,6 +263,8 @@ describe('Kalenderprenumeration (e2e)', () => {
       const refused = await request(http()).get(`/public/v1/calendar-feeds/${TOKEN}.ics`).expect(429);
       expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
       expect(refused.headers['cache-control']).toBe('no-store');
+      // The wait is said in the body as well, flat, under a code the web has a sentence for (K2b): the same figure as the header.
+      expect(refused.body).toMatchObject({ status: 429, code: 'TOO_MANY_REQUESTS', params: { seconds: Number(refused.headers['retry-after']) } });
       await request(http()).get(`/public/v1/calendar-feeds/${OTHER}.ics`).expect(404);
       // A malformed address is the controller's 404 and asks the database
       // nothing (the guard counts it for no feed: its spec).

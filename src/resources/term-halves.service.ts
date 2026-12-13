@@ -33,6 +33,8 @@ import {
 import { requirementResponse, type TeachingRequirementResponse } from './teaching-requirements.service';
 import { SHARE_SELECT, lockPostForShares, sharesRefusal } from './requirement-shares';
 import type { AdjustedPostDto, SplitByTermDto } from './dto/term-halves.dto';
+import { SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW, TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
 /** The problem codes "Dela terminsvis i halvklass" answers with besides the shared ones. */
 export const TERM_SUBJECTS_SAME = 'TERM_SUBJECTS_SAME';
@@ -401,7 +403,7 @@ export class TermHalvesService {
   ): Promise<TermHalvesResponse> {
     const schoolId = requireSchoolId(user);
     const [first, second] = dto.subjects;
-    if (!first) throw new BadRequestException('subjects: ett eller två ämnen.');
+    if (!first) throw new BadRequestException({ message: 'subjects: ett eller två ämnen.', code: HALF_SUBJECTS_COUNT });
     if (second && first.subjectId === second.subjectId) {
       throw new BadRequestException({
         message:
@@ -414,11 +416,11 @@ export class TermHalvesService {
     const pair = second ? [first, second] : [first];
     for (const subject of dto.subjects) {
       if (sameTeacherTwice(subject.teacherId, subject.coTeacherId)) {
-        throw new BadRequestException(SAME_TEACHER_TWICE);
+        throw new BadRequestException({ message: SAME_TEACHER_TWICE, code: TEACHER_TWICE_ON_POST });
       }
     }
     if (dto.halfIds && dto.halfNames) {
-      throw new BadRequestException('halfIds och halfNames: klassen har halvor eller får nya, inte båda.');
+      throw new BadRequestException({ message: 'halfIds och halfNames: klassen har halvor eller får nya, inte båda.', code: HALVES_EXISTING_OR_NEW });
     }
     // An explicit null is no value either (@IsOptional lets it through).
     if ((dto.springStartDate == null) === (dto.periods == null)) {
@@ -434,12 +436,12 @@ export class TermHalvesService {
           where: { id: requirementId },
           select: { studentGroupId: true, academicYearId: true },
         });
-        if (!located) throw new NotFoundException('Timplansposten finns inte.');
+        if (!located) throw new NotFoundException({ message: 'Timplansposten finns inte.', code: TEACHING_POST_NOT_FOUND });
         // The year before the class: see LOCK ORDER above. A post never
         // changes year, so the one read here is the post's.
         const year = await readYearBoundsForShare(tx, located.academicYearId);
         // A year RLS hides is a post RLS hides; the guard is for the type.
-        if (!year) throw new NotFoundException('Timplansposten finns inte.');
+        if (!year) throw new NotFoundException({ message: 'Timplansposten finns inte.', code: TEACHING_POST_NOT_FOUND });
         await lockClassForSplit(tx, located.studentGroupId);
 
         const source = await tx.teachingRequirement.findUnique({
@@ -463,7 +465,7 @@ export class TermHalvesService {
         // Moved to another group while this waited on the class: not the
         // post the request was about any more.
         if (!source || source.studentGroupId !== located.studentGroupId) {
-          throw new NotFoundException('Timplansposten finns inte.');
+          throw new NotFoundException({ message: 'Timplansposten finns inte.', code: TEACHING_POST_NOT_FOUND });
         }
         const theClass = source.studentGroup;
         const postName = requirementName(source.subject.name, theClass.name);
@@ -535,7 +537,7 @@ export class TermHalvesService {
             lineNationalCode: lineCode,
           }));
         if (pair.some((subject) => !subjectName.has(subject.subjectId))) {
-          throw new BadRequestException('subjects: ett av ämnena finns inte i skolan.');
+          throw new BadRequestException({ message: 'subjects: ett av ämnena finns inte i skolan.', code: SUBJECT_NOT_FOUND });
         }
         const adjusted = dto.adjustedPost
           ? await readAdjustedPost(tx, dto.adjustedPost, {
@@ -606,7 +608,7 @@ export class TermHalvesService {
             blockName(`${source.subject.name} ${theClass.name} ${suffix}`),
           );
         if (names[0]!.toLowerCase() === names[1]!.toLowerCase()) {
-          throw new BadRequestException('blockNames: två olika namn, ett för varje period.');
+          throw new BadRequestException({ message: 'blockNames: två olika namn, ett för varje period.', code: BLOCK_NAMES_NOT_TWO });
         }
         const takenBlocks = await tx.teachingBlock.findMany({
           where: { academicYearId: source.academicYearId, name: { in: names } },

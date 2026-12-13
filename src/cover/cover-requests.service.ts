@@ -29,6 +29,7 @@ import {
   DEFAULT_EXPIRY_MINUTES,
   type CreateCoverRequestDto,
 } from './dto/cover-requests.dto';
+import { NO_USER_ON_ACCOUNT } from '../common/problems';
 
 export const COVER_REQUEST_LESSON_CANCELLED = 'COVER_REQUEST_LESSON_CANCELLED';
 export const COVER_REQUEST_LESSON_COVERED = 'COVER_REQUEST_LESSON_COVERED';
@@ -203,7 +204,7 @@ export class CoverRequestsService {
   async create(dto: CreateCoverRequestDto, user: AuthenticatedUser): Promise<BoardRequest> {
     const schoolId = requireSchoolId(user);
     const senderId = user.userId;
-    if (!senderId) throw new BadRequestException('Avsändaren saknar användar-id.');
+    if (!senderId) throw new BadRequestException({ message: 'Avsändaren saknar användar-id.', code: NO_USER_ON_ACCOUNT });
     const now = this.cover.now();
     const created = await this.cover.write(user, async (tx) => {
       const timezone = await schoolTimezone(tx, schoolId);
@@ -416,7 +417,7 @@ export class CoverRequestsService {
   async mine(user: AuthenticatedUser): Promise<MyCoverResponse> {
     requireSchoolId(user);
     const me = user.userId;
-    if (!me) throw new BadRequestException('Användar-id saknas.');
+    if (!me) throw new BadRequestException({ message: 'Användar-id saknas.', code: NO_USER_ON_ACCOUNT });
     const now = this.cover.now();
     return this.prisma.withRls(user, async (tx) => {
       const since = new Date(now.getTime() - MINE_LOOKBACK_DAYS * 86_400_000);
@@ -467,7 +468,7 @@ export class CoverRequestsService {
   async decline(requestId: string, user: AuthenticatedUser): Promise<{ requestId: string }> {
     const schoolId = requireSchoolId(user);
     const me = user.userId;
-    if (!me) throw new BadRequestException('Användar-id saknas.');
+    if (!me) throw new BadRequestException({ message: 'Användar-id saknas.', code: NO_USER_ON_ACCOUNT });
     const lessonIds = await this.cover.write(user, async (tx) => {
       const done = await tx.coverRequestRecipient.updateMany({
         where: { requestId, userId: me, answer: 'PENDING' },
@@ -519,7 +520,7 @@ export class CoverRequestsService {
   async accept(requestId: string, user: AuthenticatedUser): Promise<{ requestId: string; lessons: number }> {
     const schoolId = requireSchoolId(user);
     const me = user.userId;
-    if (!me) throw new BadRequestException('Användar-id saknas.');
+    if (!me) throw new BadRequestException({ message: 'Användar-id saknas.', code: NO_USER_ON_ACCOUNT });
 
     // Who places the vikarie: answered by the database to this colleague alone.
     const sender = await this.prisma

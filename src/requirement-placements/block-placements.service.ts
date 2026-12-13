@@ -33,6 +33,7 @@ import type { ReplaceBlockPlacementsDto } from './dto/block-placements.dto';
 import { clockText, judgePlacements, tooCloseVerdict, type JudgedPlacement, type TooClose } from './placement-judge';
 import { blockPlacementRefusedConflict, blockPlacementsStaleConflict } from './placement-refusal';
 import { RequirementPlacementsService } from './requirement-placements.service';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, ROOM_NOT_FOUND } from '../common/problems';
 
 /** A parallel block's förläggningar as the API states them: the lessons, a verdict for each lesson and member, and the read's key. */
 export interface BlockPlacementsResponse {
@@ -190,7 +191,7 @@ export class BlockPlacementsService {
 
   private async blockOf(tx: PrismaClient, id: string): Promise<NonNullable<Awaited<ReturnType<typeof loadBlock>>>> {
     const block = await loadBlock(tx, id);
-    if (!block) throw new NotFoundException('Blocket finns inte.');
+    if (!block) throw new NotFoundException({ message: 'Blocket finns inte.', code: BLOCK_NOT_FOUND });
     return block;
   }
 
@@ -203,7 +204,7 @@ export class BlockPlacementsService {
     if (ids.length === 0) return;
     const found = new Set((await tx.room.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((room) => room.id));
     if (ids.some((roomId) => !found.has(roomId))) {
-      throw new BadRequestException('placements: en sal finns inte i skolan.');
+      throw new BadRequestException({ message: 'placements: en sal finns inte i skolan.', code: ROOM_NOT_FOUND });
     }
   }
 
@@ -239,7 +240,7 @@ export class BlockPlacementsService {
       where: { id: block.academicYearId },
       select: { isActive: true, predecessorId: true, gradeNumbering: true },
     });
-    if (!year) throw new NotFoundException('Läsåret finns inte.');
+    if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const basis = await rostersOfYear(tx, user, block.academicYearId, { isActive: year.isActive, predecessorId: year.predecessorId });
     const beside: JudgedPlacement[] = await this.posts.besideOf(tx, { id: block.id, academicYearId: block.academicYearId }, block.id);
     const locks = new Map(

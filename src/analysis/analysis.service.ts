@@ -49,6 +49,7 @@ import {
 } from './payroll-files';
 import { partOfGrade, byGrade } from './school-part-rules';
 import type { CostBasisQueryDto, PayrollExportDto, PayrollQueryDto } from './dto/analysis.dto';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 
 /**
  * Analys och planering: nyckeltal per lärare och skola, kostnadsunderlag per
@@ -125,7 +126,7 @@ export class AnalysisService {
     return this.prisma.withRls(user, async (tx) => {
       const { read, planned, scheduled } = await this.staffing.readReports(tx, user, academicYearId, { scheduled: options.schedule === true });
       const pupils = await readPlannedInput(tx, user, academicYearId, true);
-      if (!pupils) throw new NotFoundException('Academic year not found.');
+      if (!pupils) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const audiences = audiencesOf(pupils.groups, pupils.pupils);
       const hr = readsHr(user) && !aggregateOnly;
       const fullTime = read.input.policy?.fullTimeTeachingMinutesPerWeek ?? null;
@@ -196,7 +197,7 @@ export class AnalysisService {
     return this.prisma.withRls(user, async (tx) => {
       const { read, planned } = await this.staffing.readReports(tx, user, query.academicYearId, { scheduled: false });
       const pupils = await readPlannedInput(tx, user, query.academicYearId, true);
-      if (!pupils) throw new NotFoundException('Academic year not found.');
+      if (!pupils) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const audiences = audiencesOf(pupils.groups, pupils.pupils);
       const parts = await this.partsIn(tx, user);
       const rates = await this.ratesIn(tx);
@@ -312,7 +313,7 @@ export class AnalysisService {
         select: { startDate: true, endDate: true, gradeNumbering: true },
       }),
     );
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     const yearStart = asDay(year.startDate);
     const yearEnd = asDay(year.endDate);
     const from = query.from < yearStart ? yearStart : query.from;
@@ -327,9 +328,9 @@ export class AnalysisService {
     return this.prisma.withRls(user, async (tx) => {
       // The rows the report is made of, not the report: the payroll needs the posts, the uppdrag and the lov.
       const read = await readLoadInput(tx, user, query.academicYearId, schoolId);
-      if (!read) throw new NotFoundException('Academic year not found.');
+      if (!read) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const pupils = await readPlannedInput(tx, user, query.academicYearId, true);
-      if (!pupils) throw new NotFoundException('Academic year not found.');
+      if (!pupils) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const audiences = audiencesOf(pupils.groups, pupils.pupils);
       const parts = await this.partsIn(tx, user);
       const numbering: GradeNumbering = pupils.gradeNumbering ?? 'NIOARIG';
