@@ -401,9 +401,15 @@ export default function GapsPage() {
     () => new Map(students.map((student) => [student.id, student.studentGroupId])),
     [students],
   );
+  /*
+   * The memberships of the pupils who are there. The gateway answers every row of the school's groups, a pupil who has left included (and her rows stay in the groups she was in),
+   * while the judge and the generator read active pupils only: two groups that share only a pupil who has left share no pupil (as use-schedule-engine.ts has it, g512 L-3).
+   * Undefined stays undefined, which findIdleGaps reads as "no roster known".
+   */
+  const activeMemberships = useMemo(() => memberships?.filter((row) => studentGroupOf.has(row.studentId)), [memberships, studentGroupOf]);
   const groupConflicts = useMemo(
-    () => buildGroupConflictMap(studentGroupOf, memberships ?? [], groups),
-    [studentGroupOf, memberships, groups],
+    () => buildGroupConflictMap(studentGroupOf, activeMemberships ?? [], groups),
+    [studentGroupOf, activeMemberships, groups],
   );
   /**
    * groupId -> the years it holds, so a GRADE_LEVEL rule can reach it.
@@ -425,7 +431,7 @@ export default function GapsPage() {
         // of another year (the active one, while the projection loads) would
         // lend a teaching group a grade in another numbering.
         groups: (groups ?? []).filter((group) => group.academicYearId === year?.id),
-        membersByGroup: (memberships ?? []).reduce((map, row) => {
+        membersByGroup: (activeMemberships ?? []).reduce((map, row) => {
           const list = map.get(row.studentGroupId);
           if (list) list.push(row.studentId);
           else map.set(row.studentGroupId, [row.studentId]);
@@ -434,7 +440,7 @@ export default function GapsPage() {
         homeClassOf: studentGroupOf,
         numbering: year?.gradeNumbering,
       }),
-    [groups, memberships, studentGroupOf, year?.id, year?.gradeNumbering],
+    [groups, activeMemberships, studentGroupOf, year?.id, year?.gradeNumbering],
   );
   /**
    * (class, subject) → the minutes the class is occupied outside the lesson.
@@ -478,7 +484,7 @@ export default function GapsPage() {
       // every class reports no håltimmar at all. Absent instead means "no
       // roster known", which falls back to the whole-group reading — the old
       // answer, coarser but never wrong in that direction.
-      memberships,
+      memberships: activeMemberships,
     }),
     // gradeSpanOf and frameTimes belong here for the same reason the rest do:
     // both arrive from queries that resolve after the first render, and a memo
@@ -492,7 +498,7 @@ export default function GapsPage() {
       studentGroupOf,
       gradeSpanOf,
       frameTimes,
-      memberships,
+      activeMemberships,
     ],
   );
 

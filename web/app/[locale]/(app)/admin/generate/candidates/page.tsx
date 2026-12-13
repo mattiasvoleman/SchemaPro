@@ -186,13 +186,13 @@ export default function CandidatesPage() {
     if (!year || !peopleQuery.data || !constraints || !groups || !memberships || !frameTimes || !requirements) return null;
     if (lunch === undefined || rostersPending) return null;
     const current = people.filter((person) => person.isActive);
+    const studentGroupOf = new Map(current.filter((person) => person.role === "STUDENT").map((person) => [person.id, person.studentGroupId] as const));
     return {
       constraints,
       requirements,
-      studentGroupOf: new Map(
-        current.filter((person) => person.role === "STUDENT").map((person) => [person.id, person.studentGroupId] as const),
-      ),
-      memberships,
+      studentGroupOf,
+      // The pupils who are there: a pupil who has left keeps her rows in the groups she was in, and two groups that share only her share no pupil (g512 L-3).
+      memberships: memberships.filter((row) => studentGroupOf.has(row.studentId)),
       groups,
       frameTimes,
       lunch,

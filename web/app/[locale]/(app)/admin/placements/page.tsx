@@ -370,7 +370,8 @@ export default function PlacementsPage() {
             keys,
             groups: groupsQuery.data ?? [],
             studentGroupOf: students,
-            memberships: membershipsQuery.data ?? [],
+            // The pupils who are there only: a pupil who has left keeps her rows, and two groups that share only her share no pupil (g512 L-3).
+            memberships: (membershipsQuery.data ?? []).filter((row) => students.has(row.studentId)),
             constraints: constraintsQuery.data,
             frames: framesQuery.data,
             numbering: year?.gradeNumbering,
