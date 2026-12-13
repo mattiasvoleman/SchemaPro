@@ -2931,6 +2931,11 @@
     "writing": "Skriver in…",
     "leftTitle": "{count, plural, one {# förläggning skrivs inte in} other {# förläggningar skrivs inte in}}",
     "leftTitleWritten": "{count, plural, one {# förläggning skrevs inte in} other {# förläggningar skrevs inte in}}",
+    "leftSummary": {
+      "REFUSED": "{count} som veckan inte håller",
+      "NO_ROOM": "{count} utan sal",
+      "BLOCK": "{count} i parallella block"
+    },
     "left": {
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
@@ -2945,6 +2950,9 @@
     },
     "written": "{lessons, plural, one {# lektion skrevs} other {# lektioner skrevs}} in, för {posts, plural, one {# post} other {# poster}}.",
     "nothingChanged": "Inget ändrades: lektionerna fanns redan precis som förläggningarna ger dem.",
+    "willRemove": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar tas bort.",
+    "removed": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar togs bort.",
+    "nothingWritten": "Inget ändrades.",
     "replaced": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersattes.",
     "calendarRemoved": "{count, plural, one {# daterad lektion} other {# daterade lektioner}} togs bort ur kalendern från idag. De nya lektionerna läggs dit vid nästa publicering.",
     "unknown": "Inget svar kom från tjänsten, så det är inte säkert om förläggningarna skrevs in. Förhandsvisningen läses på nytt och visar vad som återstår att skriva.",

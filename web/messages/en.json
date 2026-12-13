@@ -2931,6 +2931,11 @@
     "writing": "Writing in…",
     "leftTitle": "{count, plural, one {# placement is not written in} other {# placements are not written in}}",
     "leftTitleWritten": "{count, plural, one {# placement was not written in} other {# placements were not written in}}",
+    "leftSummary": {
+      "REFUSED": "{count} the week does not hold",
+      "NO_ROOM": "{count} with no room",
+      "BLOCK": "{count} in parallel blocks"
+    },
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
@@ -2945,6 +2950,9 @@
     },
     "written": "{lessons, plural, one {# lesson was} other {# lessons were}} written in, for {posts, plural, one {# post} other {# posts}}.",
     "nothingChanged": "Nothing changed: the lessons were already exactly what the placements give.",
+    "willRemove": "{count, plural, one {# lesson that an earlier run wrote from placements is} other {# lessons that an earlier run wrote from placements are}} removed.",
+    "removed": "{count, plural, one {# lesson that an earlier run wrote from placements was} other {# lessons that an earlier run wrote from placements were}} removed.",
+    "nothingWritten": "Nothing changed.",
     "replaced": "{count, plural, one {# lesson that an earlier run wrote from placements was} other {# lessons that an earlier run wrote from placements were}} replaced.",
     "calendarRemoved": "{count, plural, one {# dated lesson was} other {# dated lessons were}} taken off the calendar from today. The new lessons are put there at the next publish.",
     "unknown": "No answer came from the service, so it is not certain whether the placements were written in. The preview is read again and shows what is left to write.",
