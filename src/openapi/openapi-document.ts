@@ -90,6 +90,14 @@ const COMMON_RESPONSES: Readonly<Record<string, ResponseObject>> = {
       'Retry-After': { description: 'Sekunder tills anropet kan göras igen.', schema: { type: 'integer' } },
     },
   },
+  ServiceUnavailable: {
+    ...problem(
+      'Gatewayen kan inte svara just nu: ingen databasanslutning blev ledig i tid (`DATABASE_BUSY`, den enda som följs av `Retry-After`: försök igen då), eller en tjänst som anropet beror på svarar inte (schemamotorn, till exempel `ENGINE_NOT_REACHED`). `code` säger vilket.',
+    ),
+    headers: {
+      'Retry-After': { description: 'Sekunder tills anropet kan göras igen. Finns bara på `DATABASE_BUSY`.', schema: { type: 'integer' } },
+    },
+  },
 };
 
 /** The status each common response answers, in the order the operations list them. */
@@ -100,6 +108,7 @@ const COMMON_STATUSES: ReadonlyArray<readonly [string, string]> = [
   ['404', 'NotFound'],
   ['409', 'Conflict'],
   ['429', 'TooManyRequests'],
+  ['503', 'ServiceUnavailable'],
 ];
 
 /**
