@@ -11,7 +11,7 @@ import { Checklists } from "./checklists";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
-vi.mock("@/components/profile-context", () => ({ useReadOnly: () => false }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: null }), useReadOnly: () => false }));
 vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({}) }));
 
 let state: Scenario;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useProfile } from "@/components/profile-context";
 import { useChecklistActions } from "@/lib/checklists-queries";
 import {
   ENTRY_NOTE_MAX,
@@ -42,6 +43,16 @@ const FIELD_OF: Record<EntryProblem, string> = {
  * A consent taken back is written as one more answer: the earlier ones stay in
  * the list's history, and the list shows the withdrawal at once.
  */
+/** The school's own day (yyyy-mm-dd): the gateway dates a consent by it, and a browser in another zone can be on another day, which the gateway refuses (g447 L-4). A zone Intl does not know is the browser's. */
+function schoolDay(timeZone: string | undefined, now: Date = new Date()): string {
+  if (timeZone === undefined) return toDateString(now);
+  try {
+    return new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  } catch {
+    return toDateString(now);
+  }
+}
+
 export function EntryForm({
   listId,
   kind,
@@ -57,7 +68,8 @@ export function EntryForm({
 }) {
   const { t, tCommon, refusal } = useChecklistsText();
   const { record } = useChecklistActions();
-  const [today] = useState(() => toDateString(new Date()));
+  const { school } = useProfile();
+  const [today] = useState(() => schoolDay(school?.timezone));
   const [form, setForm] = useState<EntryForm>(() => emptyEntryForm(kind, today));
   const [tried, setTried] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
