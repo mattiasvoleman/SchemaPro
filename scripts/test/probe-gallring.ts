@@ -208,7 +208,9 @@ export async function gallringChecks(owner: Client, api: PrismaService, marker: 
   const deleted: string[] = [];
   // (gf) acts in here, as if somebody did something while a login was being deleted.
   let whileDeleting: ((authId: string) => Promise<void>) | null = null;
+  // A provider with its admin key: without one the job counts a login as not deleted (g673 I2; the job's unit spec holds that case).
   const supabase = {
+    isConfigured: true,
     deleteUser: async (authId: string) => {
       if (authId === stuck.authId && !deleted.includes('retry')) throw new Error('Supabase delete failed: 500');
       await whileDeleting?.(authId);

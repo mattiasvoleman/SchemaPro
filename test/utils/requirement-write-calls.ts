@@ -7,7 +7,7 @@ import type { TxMock } from './prisma-mock';
  * list, the id the import made left out of a create). That the statements say the same to the database is the writer's own spec and the
  * adapter probe's (probe-krav-skrivning.ts).
  *
- * `tx.$executeRaw` answers 0 for anything else: a tagged template is not the writer's.
+ * `tx.$executeRaw` answers the hold of the rows (g586) with their number, and 0 for anything else: a tagged template is not the writer's.
  */
 export function writeRowsOneByOne(tx: TxMock): void {
   tx.teachingRequirement.createMany.mockImplementation(async ({ data }: { data: Array<Record<string, unknown>> }) => {
@@ -17,6 +17,8 @@ export function writeRowsOneByOne(tx: TxMock): void {
   tx.$executeRaw.mockImplementation(async (statement: unknown) => {
     if (Array.isArray(statement)) return 0;
     const { sql, values: sent } = statement as { sql: string; values: unknown[] };
+    // The hold of the rows before each UPDATE: a database answers with the rows it held, all of those it was asked for.
+    if (/FROM "TeachingRequirements" WHERE .* FOR NO KEY UPDATE/s.test(sql)) return (sent[0] as unknown[]).length;
     if (!sql.includes('UPDATE "TeachingRequirements"')) return 0;
     // The columns are the arrays; updatedAt's stamp is a date of its own, wherever the statement names it.
     const values = sent.filter((value): value is unknown[] => Array.isArray(value));

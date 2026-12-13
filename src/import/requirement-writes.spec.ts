@@ -1,4 +1,6 @@
+import { NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { CREATE_CHUNK, createRequirements, updateRequirements, type CreatedRequirement } from './requirement-writes';
 
@@ -9,17 +11,23 @@ const created = (n: number): CreatedRequirement => ({
 
 /** A statement as it was sent: its text, its columns as arrays (the ids first, then the columns in the order of v's names), and the rest of its values. */
 type Sent = { sql: string; values: unknown[][]; stamps: unknown[] };
+const isHold = (statement: unknown) => /FOR NO KEY UPDATE/.test((statement as { sql: string }).sql);
+/** The UPDATEs, as they were sent (the hold of the rows before each is `holdsOf`). */
 const sentOf = (tx: TxMock): Sent[] =>
-  tx.$executeRaw.mock.calls.map(([statement]) => {
-    const { sql, values } = statement as { sql: string; values: unknown[] };
-    return { sql, values: values.filter((value): value is unknown[] => Array.isArray(value)), stamps: values.filter((value) => !Array.isArray(value)) };
-  });
+  tx.$executeRaw.mock.calls
+    .map(([statement]) => statement as { sql: string; values: unknown[] })
+    .filter((statement) => !isHold(statement))
+    .map(({ sql, values }) => ({ sql, values: values.filter((value): value is unknown[] => Array.isArray(value)), stamps: values.filter((value) => !Array.isArray(value)) }));
+const holdsOf = (tx: TxMock) =>
+  tx.$executeRaw.mock.calls.map(([statement]) => statement as { sql: string; values: unknown[] }).filter(isHold);
 
 describe('the writes of a requirements import', () => {
   let tx: TxMock;
   const client = () => tx as unknown as PrismaClient;
   beforeEach(() => {
     tx = createTxMock();
+    // The database answers a hold of rows with the number it held: all of those it was asked for, unless a test says one is gone.
+    tx.$executeRaw.mockImplementation(async (statement?: unknown) => (isHold(statement) ? (statement as { values: unknown[][] }).values[0]!.length : 0));
   });
 
   describe('the rows the file creates', () => {
@@ -120,6 +128,59 @@ describe('the writes of a requirements import', () => {
     it('leaves out a row that names no column the writer knows', async () => {
       await updateRequirements(client(), [{ id: 'a', values: {} }]);
       expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    describe('the rows are held before they are changed (g586 L-2, L-4)', () => {
+      it('holds the rows of a set in ascending id order, in one statement, before the UPDATE writes them', async () => {
+        await updateRequirements(client(), [
+          { id: 'b', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } },
+          { id: 'a', values: { lessonsPerWeek: 3, minutesPerLesson: 60 } },
+        ]);
+        const [hold, ...more] = holdsOf(tx);
+        expect(more).toEqual([]);
+        expect(hold!.sql.replace(/\s+/g, ' ').trim()).toBe(
+          'SELECT "id" FROM "TeachingRequirements" WHERE "id" = ANY(?::uuid[]) ORDER BY "id" FOR NO KEY UPDATE'.replace('?', hold!.sql.match(/ANY\((\S+?)::uuid/)![1]!),
+        );
+        expect(hold!.values).toEqual([['b', 'a']]);
+        expect(tx.$executeRaw.mock.calls.map(([statement]) => (isHold(statement) ? 'hold' : 'update'))).toEqual(['hold', 'update']);
+      });
+
+      it('holds the rows of ALL the sets in one statement before the first UPDATE: two files with the same rows in another order take the sets in another order (g586 L-4)', async () => {
+        await updateRequirements(client(), [
+          { id: 'b', values: { teacherId: 't1' } },
+          { id: 'a', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } },
+          { id: 'c', values: { teacherId: 't2' } },
+        ]);
+        expect(holdsOf(tx).map((hold) => hold.values[0])).toEqual([['b', 'c', 'a']]);
+        expect(tx.$executeRaw.mock.calls.map(([statement]) => (isHold(statement) ? 'hold' : 'update'))).toEqual(['hold', 'update', 'update']);
+      });
+
+      it('holds nothing for a set that writes no column, and a row that is only in such a set is not asked for', async () => {
+        await updateRequirements(client(), [
+          { id: 'a', values: {} },
+          { id: 'b', values: { teacherId: 't1' } },
+        ]);
+        expect(holdsOf(tx).map((hold) => hold.values[0])).toEqual([['b']]);
+      });
+
+      it('asks for a row once however many rows of the file name it', async () => {
+        await updateRequirements(client(), [
+          { id: 'a', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } },
+          { id: 'a', values: { lessonsPerWeek: 3, minutesPerLesson: 60 } },
+        ]);
+        expect(holdsOf(tx)[0]!.values).toEqual([['a']]);
+      });
+
+      it('is the 404 it was when a post another administrator deleted meanwhile is not held, and nothing is written', async () => {
+        tx.$executeRaw.mockResolvedValueOnce(1);
+        const refused = await updateRequirements(client(), [
+          { id: 'a', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } },
+          { id: 'b', values: { lessonsPerWeek: 3, minutesPerLesson: 60 } },
+        ]).catch((error: unknown) => error);
+        expect(refused).toBeInstanceOf(NotFoundException);
+        expect((refused as NotFoundException).getResponse()).toMatchObject({ code: TEACHING_POST_NOT_FOUND });
+        expect(sentOf(tx)).toEqual([]);
+      });
     });
   });
 });

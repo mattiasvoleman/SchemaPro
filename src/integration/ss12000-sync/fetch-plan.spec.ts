@@ -13,13 +13,20 @@ const OUTSIDER = 'dddddddd-0000-4000-8000-000000000009';
 const CLASS = 'eeeeeeee-0000-4000-8000-000000000001';
 const DUTY = 'ffffffff-0000-4000-8000-000000000001';
 
+/**
+ * The day the reads are made, and the day the school year the memberships belong to began. An incremental read counts a member only on a membership open on TODAY, so the
+ * dates of a membership in a test are written against these two and never against the mock's default (the real day minus 60), which moves past TODAY as the real day does.
+ */
+const TODAY = '2026-10-10';
+const YEAR_BEGAN = '2026-08-01';
+
 describe('fetchRoster: the fetch plan against a local TLS mock provider', () => {
   const tls = makeTestTls();
   let provider: MockSs12000Provider;
   let client: Ss12000Client;
   const input = (patch: Partial<FetchPlanInput> = {}): FetchPlanInput => ({
     organisationIds: [ORG],
-    today: '2026-10-10',
+    today: TODAY,
     mode: 'FULL',
     modifiedCursor: null,
     deletedCursor: null,
@@ -157,7 +164,7 @@ describe('fetchRoster: the fetch plan against a local TLS mock provider', () => 
   });
 
   it('counts a record it cannot parse as INVALID_RECORD by id, and keeps the rest', async () => {
-    provider.world.persons.push({ id: 'bbbbbbbb-0000-4000-8000-0000000000ee', givenName: 'Utan', enrolments: [{ enroledAt: { id: ORG }, schoolType: 'GR', startDate: '2026-08-01' }] });
+    provider.world.persons.push({ id: 'bbbbbbbb-0000-4000-8000-0000000000ee', givenName: 'Utan', enrolments: [{ enroledAt: { id: ORG }, schoolType: 'GR', startDate: YEAR_BEGAN }] });
     const roster = await fetchRoster(client, input());
     expect(roster.invalid).toEqual([{ entity: 'PERSON', externalId: 'bbbbbbbb-0000-4000-8000-0000000000ee' }]);
     expect(roster.persons.has(PUPIL)).toBe(true);
@@ -167,9 +174,8 @@ describe('fetchRoster: the fetch plan against a local TLS mock provider', () => 
     // k7: the move from 7B to 7A modifies the groups, not the Person.
     const MOVED = 'bbbbbbbb-0000-4000-8000-000000000003';
     provider.world.persons.push(s1Pupil(MOVED, 'Flytt', 'Ad', 'flytt@skola.se', ORG, { modified: '2026-01-01T10:00:00Z' }));
-    // The membership is dated like `today` above (2026-10-10), not like the mock's default (the real day minus 60): an incremental read counts a
-    // member only on a membership open on `today`, and the default moved past 2026-10-10 on 2026-12-10.
-    provider.world.groups = [s1Group(CLASS, '7A', 'Klass', ORG, [MOVED], { startDate: '2026-08-01', modified: '2026-10-09T10:00:00Z' })];
+    // The membership is dated against TODAY, not the mock's default (the real day minus 60): see the constants above.
+    provider.world.groups = [s1Group(CLASS, '7A', 'Klass', ORG, [MOVED], { startDate: YEAR_BEGAN, modified: '2026-10-09T10:00:00Z' })];
     const roster = await fetchRoster(
       client,
       input({
@@ -183,6 +189,38 @@ describe('fetchRoster: the fetch plan against a local TLS mock provider', () => 
     expect(roster.persons.has(MOVED)).toBe(true);
     // A linked guardian named only through responsibles is still never looked up.
     expect(provider.lookups).toEqual([[MOVED]]);
+  });
+
+  it('INCREMENTAL: looks up nobody whose membership ended the day before TODAY or begins the day after it (g680 F1), and the one that ends on TODAY is a member', async () => {
+    const ENDED = 'bbbbbbbb-0000-4000-8000-000000000004';
+    const COMING = 'bbbbbbbb-0000-4000-8000-000000000005';
+    const LAST_DAY = 'bbbbbbbb-0000-4000-8000-000000000006';
+    for (const [id, name] of [[ENDED, 'Slutat'], [COMING, 'Kommer'], [LAST_DAY, 'Sista']] as const) {
+      provider.world.persons.push(s1Pupil(id, name, 'Ad', `${name.toLowerCase()}@skola.se`, ORG, { modified: '2026-01-01T10:00:00Z' }));
+    }
+    const group = s1Group(CLASS, '7A', 'Klass', ORG, [], { startDate: YEAR_BEGAN, modified: '2026-10-09T10:00:00Z' });
+    // s1Group gives every member the group's own dates: these three are written out, one membership each, ended, not begun and ending today.
+    group['groupMemberships'] = [
+      { person: { id: ENDED }, startDate: YEAR_BEGAN, endDate: '2026-10-09' },
+      { person: { id: COMING }, startDate: '2026-10-11' },
+      { person: { id: LAST_DAY }, startDate: YEAR_BEGAN, endDate: TODAY },
+    ];
+    provider.world.groups = [group];
+    const roster = await fetchRoster(
+      client,
+      input({
+        mode: 'INCREMENTAL',
+        modifiedCursor: new Date('2026-10-01T00:00:00Z'),
+        deletedCursor: new Date('2026-10-01T00:00:00Z'),
+        // The guardian is linked too: only the three are in question.
+        linkedPersonIds: new Set([ENDED, COMING, LAST_DAY, GUARDIAN]),
+      }),
+    );
+    expect(roster.mode).toBe('INCREMENTAL');
+    expect(provider.lookups).toEqual([[LAST_DAY]]);
+    expect(roster.persons.has(LAST_DAY)).toBe(true);
+    expect(roster.persons.has(ENDED)).toBe(false);
+    expect(roster.persons.has(COMING)).toBe(false);
   });
 
   it('FULL: goes on when the lookup is refused, and says how many ids stayed unresolved', async () => {

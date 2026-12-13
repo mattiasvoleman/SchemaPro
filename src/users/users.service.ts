@@ -380,7 +380,7 @@ export class UsersService {
     const schoolId = requireSchoolId(user);
 
     if (dto.studentGroupId && dto.role !== 'STUDENT') {
-      throw new BadRequestException({ message: 'Only students can be assigned to a student group.', code: REQUEST_NOT_VALID, params: { reason: 'ONLY_STUDENTS_CAN_BE_ASSIGNED' } });
+      throw new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS });
     }
     // Making somebody an administrator is a decision (Roller i skolan); the
     // database's Users_administrators_are_decided says the same.
@@ -875,9 +875,7 @@ export class UsersService {
         const studentGroupId =
           dto.studentGroupId !== undefined ? dto.studentGroupId : current.studentGroupId;
         if (studentGroupId && role !== 'STUDENT') {
-          throw new BadRequestException(
-            { message: 'Only students can be assigned to a student group.', code: REQUEST_NOT_VALID, params: { reason: 'ONLY_STUDENTS_CAN_BE_ASSIGNED' } },
-          );
+          throw new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS });
         }
         if (dto.studentGroupId && dto.studentGroupId !== current.studentGroupId) {
           await assertHomeIsAClass(tx, dto.studentGroupId);

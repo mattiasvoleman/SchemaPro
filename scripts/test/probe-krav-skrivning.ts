@@ -10,15 +10,21 @@
  *         two lesson scalars, and a split list of lengths when the file has the column), a teacher or none, loads, ombyte, the weeks, a
  *         period. The tables are equal, column by column, and a plan the database refuses (a period turned the wrong way, a stated
  *         figure out of its bounds) is refused by both. A write stamps `updatedAt`, which both do.
- *   kw-b  a plan of 300 new rows and 300 changed rows is two statements however many rows: one INSERT and one UPDATE.
+ *   kw-b  a plan of 300 new rows and 300 changed rows is two writing statements however many rows: one INSERT and one UPDATE (and the hold of the rows).
  *   kw-c  a row the writer changes late in a transaction is stamped with the API's clock at the write, as Prisma's update stamps it, and
  *         not with the start of the transaction (board-fill's basis is the last change of the year's rows). Only this process's clock is
  *         compared, so a database whose clock is off does not decide it.
+ *   kw-d  a post another administrator deleted between the read and the write is the 404 it was when each row was its own update, and
+ *         nothing of the file is written (g586 L-2); the rows a statement changes are held first, in id order, by a statement the database
+ *         answers with the number of rows it held (g586 L-4). That the count is the number is what kw-a leans on in every plan it writes.
+ *   kw-e  two imports of the same rows whose files take the sets of columns in another order do not end each other in a deadlock (g586 L-4): the
+ *         rows of every set are held together, in id order, before the first UPDATE.
  *
  * The seed is fixed (PROBE_SEED overrides it); a plan that differs is named by its number and seed.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { NotFoundException } from '@nestjs/common';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
@@ -278,7 +284,7 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
       }
     });
 
-    await check('(kw-b) 300 new rows and 300 changed rows are two statements: one INSERT and one UPDATE', async () => {
+    await check('(kw-b) 300 new rows and 300 changed rows are two writing statements: one INSERT and one UPDATE (and the hold of the 300 rows)', async () => {
       await owner.query(`DELETE FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [w.yearId]);
       // 300 pairs need more groups and subjects than the plans' pool: make them.
       const groups: string[] = [];
@@ -317,6 +323,8 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
           await updateRequirements(tx, updates);
           // The statements the writer sent, counted before the transaction's own: the claims, then these.
           assert.equal(sent.filter((text) => /^(INSERT|UPDATE)/i.test(text.trim())).length, 2, JSON.stringify(sent));
+          // And the hold of the rows is one statement, however many rows (a hold for each row is 300 round trips to the production database).
+          assert.equal(sent.filter((text) => /^SELECT "id" FROM "TeachingRequirements"/i.test(text.trim())).length, 1, JSON.stringify(sent));
           throw Object.assign(new Error('rolled back'), { [ROLLED_BACK]: [] });
         });
       } catch (error) {
@@ -346,6 +354,83 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
         });
       } catch (error) {
         if (!(error as { [ROLLED_BACK]?: unknown })[ROLLED_BACK]) throw error;
+      }
+    });
+
+    await check('(kw-d) a post deleted meanwhile is the 404 it was, and nothing of the file is written', async () => {
+      await owner.query(`DELETE FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [w.yearId]);
+      const id = randomUUID();
+      await owner.query(
+        `INSERT INTO "TeachingRequirements" (id, "schoolId", "academicYearId", "studentGroupId", "subjectId", "lessonsPerWeek", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, now())`,
+        [id, w.schoolId, w.yearId, w.groups[0]!, w.subjects[0]!],
+      );
+      try {
+        await api.withRls(w.admin, async (tx) => {
+          const refused = await updateRequirements(tx, [
+            { id, values: { lessonsPerWeek: 4, minutesPerLesson: 60 } },
+            { id: randomUUID(), values: { lessonsPerWeek: 4, minutesPerLesson: 60 } },
+          ]).then(() => null, (error: unknown) => error);
+          assert.ok(refused instanceof NotFoundException, `a post that is gone was not refused as a 404: ${String(refused)}`);
+          const [row] = await tx.$queryRaw<Array<{ lessonsPerWeek: number }>>`SELECT "lessonsPerWeek" FROM "TeachingRequirements" WHERE id = ${id}::uuid`;
+          assert.equal(row!.lessonsPerWeek, 1, 'the post that is there was changed although the file was refused');
+          // The same file without the vanished post is written, and the database answered the hold with the one row it held.
+          await updateRequirements(tx, [{ id, values: { lessonsPerWeek: 4, minutesPerLesson: 60 } }]);
+          const [after] = await tx.$queryRaw<Array<{ lessonsPerWeek: number }>>`SELECT "lessonsPerWeek" FROM "TeachingRequirements" WHERE id = ${id}::uuid`;
+          assert.equal(after!.lessonsPerWeek, 4);
+          throw Object.assign(new Error('rolled back'), { [ROLLED_BACK]: [] });
+        });
+      } catch (error) {
+        if (!(error as { [ROLLED_BACK]?: unknown })[ROLLED_BACK]) throw error;
+      }
+    });
+
+    await check('(kw-e) two imports of the same rows, the file of one taking the sets of columns in another order than the other, do not deadlock', async () => {
+      await owner.query(`DELETE FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [w.yearId]);
+      const [x, y] = [randomUUID(), randomUUID()];
+      for (const [id, subjectId] of [[x, w.subjects[0]!], [y, w.subjects[1]!]] as const) {
+        await owner.query(
+          `INSERT INTO "TeachingRequirements" (id, "schoolId", "academicYearId", "studentGroupId", "subjectId", "lessonsPerWeek", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, now())`,
+          [id, w.schoolId, w.yearId, w.groups[0]!, subjectId],
+        );
+      }
+      // x changes the lesson figures and y the teacher: two sets of columns. File A names x first, file B names y first.
+      const fileA: UpdatedRequirement[] = [{ id: x, values: { lessonsPerWeek: 2, minutesPerLesson: 60 } }, { id: y, values: { teacherId: w.teachers[0]! } }];
+      const fileB: UpdatedRequirement[] = [{ id: y, values: { teacherId: w.teachers[1]! } }, { id: x, values: { lessonsPerWeek: 3, minutesPerLesson: 60 } }];
+      // Each import waits, after its first UPDATE, for the other to have made its own (a second and a half at most: where the rows are held together the other
+      // is queued behind the first and never gets there), so that where each took its first set, both are holding something when they ask for the second.
+      let arrived = 0;
+      let release: () => void = () => undefined;
+      const together = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const wrapped = (tx: PrismaClient): PrismaClient => {
+        let first = true;
+        return new Proxy(tx, {
+          get(target, property) {
+            if (property !== '$executeRaw') return Reflect.get(target, property, target) as unknown;
+            return async (...args: unknown[]) => {
+              const result = await (target.$executeRaw as (...a: unknown[]) => Promise<number>)(...args);
+              if (first && /^\s*UPDATE/.test(String((args[0] as { sql?: string } | undefined)?.sql ?? ''))) {
+                first = false;
+                arrived += 1;
+                if (arrived === 2) release();
+                await Promise.race([together, new Promise((resolve) => setTimeout(resolve, 1500))]);
+              }
+              return result;
+            };
+          },
+        });
+      };
+      const importOf = (file: UpdatedRequirement[]) =>
+        api.withRls(w.admin, async (tx) => {
+          await updateRequirements(wrapped(tx), file);
+          throw Object.assign(new Error('rolled back'), { [ROLLED_BACK]: [] });
+        });
+      const settled = await Promise.allSettled([importOf(fileA), importOf(fileB)]);
+      for (const outcome of settled) {
+        assert.equal(outcome.status, 'rejected', 'an import is rolled back by the check itself');
+        const reason = (outcome as PromiseRejectedResult).reason as { [ROLLED_BACK]?: unknown };
+        assert.ok(reason[ROLLED_BACK], `an import ended otherwise than in its own rollback: ${String((reason as Error).message).slice(0, 200)}`);
       }
     });
   } finally {

@@ -29,12 +29,13 @@
  *   DeletedEntities  data.persons, data.groups, data.duties
  *
  * READ AND NOT KEPT: a pupil's birthDate (a person with an enrolment) becomes
- * the day they are of age (`adultFrom`, 18th birthday; PupilAdultDates) and is
- * dropped; of anybody else it is not read. A birth date no pupil can have gives
- * no day, only the fact that it could not be used (`birthDateUnusable`).
+ * the day they are of age (`adultFrom`, 18th birthday; PupilAdultDates); the
+ * birth date itself is dropped as the fields listed below are, and of anybody
+ * else it is not read. A birth date no pupil can have gives no day, only the
+ * fact that it could not be used (`birthDateUnusable`).
  *
  * DROPPED AT PARSE, never kept in memory past this module, never in a diff,
- * a log or the database: civicNo, birthDate, sex, addresses, phoneNumbers,
+ * a log or the database: civicNo, sex, addresses, phoneNumbers,
  * photo, externalIdentifiers, and Duty's dutyPercent, hoursPerYear,
  * signature, description and assignmentRole (HR data, Fas 3's opt-in owns
  * it). A record missing a required field, or carrying an id that is not a
