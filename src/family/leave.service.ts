@@ -555,6 +555,9 @@ export class LeaveService {
         // two calls in a row is; when it was a decision, the request is decided.
         const now = await tx.leaveRequest.findUnique({ where: { id }, select: { status: true } });
         if (now?.status === 'WITHDRAWN') return { id, status: 'WITHDRAWN' as const };
+        // Still waiting, and the door said no to the person who filed it: their custody has ended (20270404090000). A guardian whose pupil is
+        // inactive keeps the link and so still reads the row, which the select arm would hide at once for a link that is gone; it is the same 404.
+        if (now?.status === 'PENDING') throw new NotFoundException({ message: 'Leave request not found.', code: LEAVE_REQUEST_NOT_FOUND });
         throw alreadyDecided();
       }
       this.logger.log(`Leave request taken back [request=${id}]`);

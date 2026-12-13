@@ -369,10 +369,16 @@ describe('Portal and platform surfaces (e2e)', () => {
       });
 
       it('answers a taking back that lost the race to a decision as 409, and one that is already taken back as no news', async () => {
-        found({ requestedById: GUARDIAN_ID, status: 'PENDING' });
+        // The first read finds the request waiting; by the second a decision has been committed.
+        harness.tx['leaveRequest']!['findUnique']!.mockResolvedValueOnce({ requestedById: GUARDIAN_ID, status: 'PENDING' }).mockResolvedValueOnce({ status: 'APPROVED' });
         Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([{ withdrawn: false }]) });
         const lost = await take(guardian()).expect(409);
         expect(lost.body).toMatchObject({ code: 'LEAVE_REQUEST_DECIDED' });
+        // Refused by the door while the request still waits (the custody has ended and the row is still read): the guardian is told what the select arm tells a gone link.
+        found({ requestedById: GUARDIAN_ID, status: 'PENDING' });
+        Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([{ withdrawn: false }]) });
+        const refused = await take(guardian()).expect(404);
+        expect(refused.body).toMatchObject({ code: 'LEAVE_REQUEST_NOT_FOUND' });
         found({ requestedById: GUARDIAN_ID, status: 'WITHDRAWN' });
         const again = jest.fn().mockResolvedValue([{ withdrawn: false }]);
         Object.assign(harness.tx, { $queryRaw: again });
