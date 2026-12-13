@@ -11,6 +11,7 @@ import { requireUserId } from '../common/utils/request-context';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
 import { absenceReportRemoval, assertMayActForStudent, schoolIdOf, schoolToday } from './family-access';
+import { ABSENCE_ONLY_REPORTER, ABSENCE_REPORT_NOT_FOUND, GUARDIAN_LINK_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * Guardian↔student links and guardian/adult-student absence reporting.
@@ -43,13 +44,13 @@ export class FamilyService {
         }),
       ]);
       if (!guardian || guardian.role !== 'GUARDIAN') {
-        throw new BadRequestException('guardianId must reference a GUARDIAN user.');
+        throw new BadRequestException({ message: 'guardianId must reference a GUARDIAN user.', code: REQUEST_NOT_VALID, params: { reason: 'GUARDIANID_MUST_REFERENCE_A_GUARDIAN' } });
       }
       if (!student || student.role !== 'STUDENT') {
-        throw new BadRequestException('studentId must reference a STUDENT user.');
+        throw new BadRequestException({ message: 'studentId must reference a STUDENT user.', code: REQUEST_NOT_VALID, params: { reason: 'STUDENTID_MUST_REFERENCE_A_STUDENT' } });
       }
       if (guardian.schoolId !== student.schoolId) {
-        throw new BadRequestException('Guardian and student belong to different schools.');
+        throw new BadRequestException({ message: 'Guardian and student belong to different schools.', code: REQUEST_NOT_VALID, params: { reason: 'GUARDIAN_AND_STUDENT_BELONG_TO' } });
       }
 
       const link = await tx.guardianStudent.upsert({
@@ -78,7 +79,7 @@ export class FamilyService {
         where: { id },
         select: { id: true },
       });
-      if (!link) throw new NotFoundException('Guardian link not found.');
+      if (!link) throw new NotFoundException({ message: 'Guardian link not found.', code: GUARDIAN_LINK_NOT_FOUND });
       await tx.guardianStudent.delete({ where: { id } });
       return { id };
     });
@@ -92,13 +93,13 @@ export class FamilyService {
     const reportedById = requireUserId(user);
     if ((dto.startTime === undefined) !== (dto.endTime === undefined)) {
       throw new BadRequestException(
-        'startTime and endTime must be provided together (omit both for full day).',
+        { message: 'startTime and endTime must be provided together (omit both for full day).', code: REQUEST_NOT_VALID, params: { reason: 'STARTTIME_AND_ENDTIME_MUST_BE' } },
       );
     }
     // HH:MM compares as text. A span that ends before it starts covers no lesson
     // in the register, and SS12000 would hand it out as nonsense (AbsenceReports_ends_after_it_starts).
     if (dto.startTime !== undefined && dto.endTime !== undefined && dto.endTime <= dto.startTime) {
-      throw new BadRequestException('endTime must be after startTime.');
+      throw new BadRequestException({ message: 'endTime must be after startTime.', code: REQUEST_NOT_VALID, params: { reason: 'ENDTIME_MUST_BE_AFTER_STARTTIME' } });
     }
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
@@ -128,16 +129,16 @@ export class FamilyService {
         where: { id },
         select: { id: true, schoolId: true, reportedById: true, date: true },
       });
-      if (!report) throw new NotFoundException('Absence report not found.');
+      if (!report) throw new NotFoundException({ message: 'Absence report not found.', code: ABSENCE_REPORT_NOT_FOUND });
       // The school's today, not UTC's: the report's date is a school-local
       // day, and for the hour or two after midnight in Stockholm UTC is still
       // on yesterday, which made yesterday's report removable in that window.
       const removal = absenceReportRemoval(report, user, await schoolToday(tx, report.schoolId));
       if (removal === 'NOT_REPORTER') {
-        throw new ForbiddenException('Only the reporter may remove this report.');
+        throw new ForbiddenException({ message: 'Only the reporter may remove this report.', code: ABSENCE_ONLY_REPORTER });
       }
       if (removal === 'PAST') {
-        throw new BadRequestException('Past absence reports cannot be removed.');
+        throw new BadRequestException({ message: 'Past absence reports cannot be removed.', code: REQUEST_NOT_VALID, params: { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' } });
       }
       await tx.absenceReport.delete({ where: { id } });
       return { id };

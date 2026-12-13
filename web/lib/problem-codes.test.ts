@@ -25,8 +25,8 @@ const sentencesOf = (messages: typeof sv): Record<string, string> => messages.co
 const SENT: Record<string, Record<string, string | number>> = {
   ACTIVITY_OWNS_BATCH: { activityId: "0d4c0e1e-6a53-4d37-9d06-0a6a1c9d7e11" },
   BLOCK_SPLIT_TIMED_OUT: { seconds: 15 },
-  BOARD_FILL_TOO_MANY_MOVED: { max: 30 },
   BLOCK_SPLIT_TOO_BIG: { count: 10, cap: 5 },
+  BOARD_FILL_TOO_MANY_MOVED: { max: 30 },
   CLASS_BOOK_RANGE: { max: 92 },
   DIRECT_REACH_UNANSWERED: { validFrom: "2026-08-01", validTo: "2027-06-11" },
   EXAM_ROOM: { capacity: 30 },
@@ -52,6 +52,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   TEMPLATE_UNKNOWN_FIELD: { field: "shoeSize", kind: "STUDENTS" },
   TIMPLAN_CREDIT_GROUP_OF_ANOTHER_YEAR: { groupName: "7A", yearName: "2026/27" },
   TIMPLAN_CREDIT_SCOPE: { fields: "minGradeLevel, maxGradeLevel" },
+  TOO_MANY_REQUESTS: { seconds: 30 },
   USER_LEFT_ON_BEFORE_RETURN: { returned: "2026-08-17" },
   USER_LEFT_ON_BEFORE_START: { added: "2026-01-12" },
 };
@@ -89,7 +90,7 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * The codes whose sentence chooses on one of its params (a `select` on the reason): filled by hand it would be the formatter's job done
  * twice, so each is said in a describe of its own below, branch by branch.
  */
-const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW"]);
+const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW", "TOO_MANY_REQUESTS"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -474,5 +475,22 @@ describe("the list and the catalogues", () => {
     // Written in its own language: the English one has no Swedish letters, and is not the Swedish one.
     expect(englishSentence).not.toMatch(/[åäöÅÄÖ]/);
     expect(englishSentence).not.toBe(swedishSentence);
+  });
+});
+
+/** TOO_MANY_REQUESTS says how long to wait, and says one second in the singular: the guards never answer less than 1. */
+describe("TOO_MANY_REQUESTS, said by the wait", () => {
+  it.each([
+    [1, "För många förfrågningar på kort tid. Försök igen om 1 sekund.", "Too many requests in a short time. Try again in 1 second."],
+    [30, "För många förfrågningar på kort tid. Försök igen om 30 sekunder.", "Too many requests in a short time. Try again in 30 seconds."],
+    [600, "För många förfrågningar på kort tid. Försök igen om 600 sekunder.", "Too many requests in a short time. Try again in 600 seconds."],
+  ])("%s s", (seconds, sv, en) => {
+    const error = apiError(429, "Too many requests. Try again shortly.", "TOO_MANY_REQUESTS", { seconds });
+    expect(apiErrorText(error, swedish)).toBe(sv);
+    expect(apiErrorText(error, english)).toBe(en);
+  });
+
+  it("is said from the code and not as the log's sentence of Nest's own 429, which the web says in general words", () => {
+    expect(apiErrorText(apiError(429, "ThrottlerException: Too Many Requests"), swedish)).toBe("För många förfrågningar på kort tid. Vänta en stund och försök igen.");
   });
 });

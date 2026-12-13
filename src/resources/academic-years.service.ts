@@ -17,6 +17,8 @@ import type {
 } from './dto/academic-year.dto';
 import { pendingMoves, planActivation, readActivationSource } from '../year-rollover/activation-plan';
 import { activationRefusal, todayInStockholm } from '../year-rollover/year-rollover.service';
+import { REQUEST_NOT_VALID } from '../common/problems';
+import { TIOARIG_YEAR_TOO_EARLY } from '../common/kept-sentences';
 
 /** PATCH {isActive: true} on a year whose pupils have not moved in yet. */
 export const YEAR_ACTIVATION_HAS_MOVES = 'YEAR_ACTIVATION_HAS_MOVES';
@@ -61,10 +63,10 @@ export class AcademicYearsService {
   ): Promise<CreatedAcademicYear> {
     const schoolId = requireSchoolId(user);
     if (dto.startDate >= dto.endDate) {
-      throw new BadRequestException('startDate must be before endDate.');
+      throw new BadRequestException({ message: 'startDate must be before endDate.', code: REQUEST_NOT_VALID, params: { reason: 'STARTDATE_MUST_BE_BEFORE_ENDDATE' } });
     }
     if (dto.gradeNumbering === 'TIOARIG' && dto.startDate < TIOARIG_FROM) {
-      throw new BadRequestException(TIOARIG_TOO_EARLY);
+      throw new BadRequestException({ message: TIOARIG_TOO_EARLY, code: TIOARIG_YEAR_TOO_EARLY });
     }
     try {
       return await this.prisma.withRls(user, async (tx) => {
@@ -404,7 +406,7 @@ export class AcademicYearsService {
     // inverted year would otherwise be reported below as "every period is
     // outside", which is true and says nothing about the actual mistake.
     if (startDate >= endDate) {
-      throw new BadRequestException('startDate must be before endDate.');
+      throw new BadRequestException({ message: 'startDate must be before endDate.', code: REQUEST_NOT_VALID, params: { reason: 'STARTDATE_MUST_BE_BEFORE_ENDDATE' } });
     }
     await this.assertLinkedYearsStayInOrder(tx, id, startDate, endDate);
 

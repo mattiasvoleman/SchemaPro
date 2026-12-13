@@ -63,6 +63,7 @@ import {
   UpdateReasonDto,
   WithdrawAbsenceDto,
 } from './dto/cover.dto';
+import { REQUEST_NOT_VALID } from '../common/problems';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
 
@@ -70,7 +71,7 @@ const uuid = () => new ParseUUIDPipe({ version: '4' });
 function isoDate(value: string): string {
   const day = new Date(`${value}T00:00:00.000Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== value) {
-    throw new BadRequestException('date: YYYY-MM-DD.');
+    throw new BadRequestException({ message: 'date: YYYY-MM-DD.', code: REQUEST_NOT_VALID, params: { reason: 'DATE_YYYY_MM_DD' } });
   }
   return value;
 }

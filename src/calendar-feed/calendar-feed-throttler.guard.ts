@@ -1,9 +1,10 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerException } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { WindowedThrottlerStorage } from '../common/windowed-throttler-storage';
 import { tokenHashOf } from '../publication/public-token';
 import { feedTokenOf } from './feed-token';
+import { TOO_MANY_REQUESTS } from '../common/problems';
+import { RateLimitedException } from '../common/rate-limited.exception';
 
 /**
  * Per feed: a calendar asks every few minutes at most, and twenty in ten
@@ -66,8 +67,9 @@ export class CalendarFeedThrottlerGuard implements CanActivate {
 
   private refuse(response: Response, seconds: number): never {
     response.setHeader('Cache-Control', 'no-store');
-    response.setHeader('Retry-After', String(Math.max(seconds, 1)));
-    throw new ThrottlerException();
+    const retryAfter = Math.max(seconds, 1);
+    response.setHeader('Retry-After', String(retryAfter));
+    throw new RateLimitedException({ message: 'Too many requests. Try again shortly.', code: TOO_MANY_REQUESTS, params: { seconds: retryAfter } });
   }
 
   /** Keys held, for the tests that bound them. */

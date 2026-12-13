@@ -39,6 +39,8 @@ import type {
   CreateTeachingRequirementDto,
   UpdateTeachingRequirementDto,
 } from './dto/teaching-requirement.dto';
+import { REQUEST_NOT_VALID } from '../common/problems';
+import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
 /**
  * A requirement as the API states it: the two DATE columns as the plain
@@ -177,7 +179,7 @@ export class TeachingRequirementsService {
           recurrence: dto.recurrence ?? 'ALL_WEEKS',
         } as const;
         if (sameTeacherTwice(charged.teacherId, charged.coTeacherId)) {
-          throw new BadRequestException(SAME_TEACHER_TWICE);
+          throw new BadRequestException({ message: SAME_TEACHER_TWICE, code: TEACHER_TWICE_ON_POST });
         }
         // Delade lektioner: judged against the row as it is about to be
         // written, before anything is (requirement-shares.ts).
@@ -391,7 +393,7 @@ export class TeachingRequirementsService {
                 dto.coTeacherId !== undefined ? dto.coTeacherId : stored.coTeacherId,
               )
             ) {
-              throw new BadRequestException(SAME_TEACHER_TWICE);
+              throw new BadRequestException({ message: SAME_TEACHER_TWICE, code: TEACHER_TWICE_ON_POST });
             }
             warnings = await enforceRequirementWrite(tx, {
               viewer: user,
@@ -620,7 +622,7 @@ export class TeachingRequirementsService {
     endDate: Date | null,
   ): void {
     if (startDate && endDate && endDate < startDate) {
-      throw new BadRequestException('endDate must not be before startDate.');
+      throw new BadRequestException({ message: 'endDate must not be before startDate.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE' } });
     }
     if (!year) return;
 

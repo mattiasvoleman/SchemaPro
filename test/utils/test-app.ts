@@ -21,13 +21,14 @@ import { DiscoveryModule } from '@nestjs/core';
 import { HttpService } from '@nestjs/axios';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureHttpEdge } from '../../src/common/http-defaults';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { of } from 'rxjs';
 import type { Request } from 'express';
 import { AppConfigModule } from '../../src/config/config.module';
 import { DatabaseModule } from '../../src/database/database.module';
 import { HttpExceptionFilter } from '../../src/common/filters/http-exception.filter';
+import { AddressThrottlerGuard } from '../../src/common/address-throttler.guard';
 import { WindowedThrottlerStorage } from '../../src/common/windowed-throttler-storage';
 import { RolesGuard } from '../../src/auth/roles.guard';
 import { HuvudmanGuard } from '../../src/auth/huvudman.guard';
@@ -255,7 +256,7 @@ export const GLOBAL_PROVIDERS = [
 class TestAppModule {}
 
 /**
- * Same graph plus the real ThrottlerGuard, configured from the environment
+ * Same graph plus the global limit per address, the class AppModule provides (AddressThrottlerGuard), configured from the environment
  * exactly as AppModule does. Only a spec that asserts a rate limit boots this.
  */
 @Module({
@@ -274,7 +275,7 @@ class TestAppModule {}
   ],
   providers: [
     ...GLOBAL_PROVIDERS,
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AddressThrottlerGuard },
   ],
 })
 class ThrottledTestAppModule {}

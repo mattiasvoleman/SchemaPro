@@ -35,6 +35,8 @@ import {
 } from './week-check-choice';
 import { WEEK_CHECK_PATH, WEEK_CHECK_TIMEOUT_MS, engineLacksWeekCheck } from './week-check.service';
 import type { PeriodStretch } from './year-periods';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /**
  * The whole analysis's wait, from the request: the baseline, the floor and up
@@ -152,7 +154,7 @@ export class WeekCheckChoiceService {
 
     // 1. The week as it stands, counted again so that every figure below compares with one made in this call.
     const baseline = understood(await ask(payload, true));
-    if (!baseline) throw new HttpException({ message: 'The AI engine returned an error.' }, HttpStatus.BAD_GATEWAY);
+    if (!baseline) throw new HttpException({ message: 'The AI engine returned an error.', code: ENGINE_UNAVAILABLE_CODE }, HttpStatus.BAD_GATEWAY);
     const tight = baseline.years
       .filter((year): year is typeof year & { year: number } => year.year !== null)
       .slice(0, MAX_YEARS);
@@ -238,7 +240,7 @@ export class WeekCheckChoiceService {
         where: { id: academicYearId },
         select: { id: true, startDate: true, endDate: true, gradeNumbering: true },
       });
-      if (!year) throw new NotFoundException('Academic year not found.');
+      if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const numbering: GradeNumbering = year.gradeNumbering === 'TIOARIG' ? 'TIOARIG' : 'NIOARIG';
       const empty: Read = {
         ready: false,

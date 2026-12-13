@@ -17,7 +17,7 @@ function guard(misses: ViewerMissLimiter = limiter()): PublicViewerThrottlerGuar
 
 function call(target: PublicViewerThrottlerGuard, token: string, ip: string, forwarded?: string) {
   const headers: Record<string, string> = forwarded ? { 'x-viewer-client-ip': forwarded, 'x-viewer-proxy-key': KEY } : {};
-  const response = { headers: {} as Record<string, string>, setHeader(name: string, value: string) { this.headers[name] = value; } };
+  const response = { headers: {} as Record<string, string>, refusal: undefined as unknown, setHeader(name: string, value: string) { this.headers[name] = value; } };
   const context = {
     switchToHttp: () => ({
       getRequest: () => ({ ip, headers, params: { token } }),
@@ -28,12 +28,24 @@ function call(target: PublicViewerThrottlerGuard, token: string, ip: string, for
     response,
     outcome: target.canActivate(context).then(
       () => 200,
-      (error: unknown) => (error instanceof ThrottlerException ? 429 : Promise.reject(error)),
+      (error: unknown) => {
+        response.refusal = error;
+        return error instanceof ThrottlerException ? 429 : Promise.reject(error);
+      },
     ),
   };
 }
 
 describe('PublicViewerThrottlerGuard', () => {
+  it('says the wait in the body as well, the figure of Retry-After (K2b)', async () => {
+    const viewer = guard();
+    const token = newToken();
+    for (let i = 0; i < PER_CLIENT.limit; i++) await call(viewer, token, '203.0.113.7').outcome;
+    const refused = call(viewer, token, '203.0.113.7');
+    expect(await refused.outcome).toBe(429);
+    expect((refused.response.refusal as ThrottlerException).getResponse()).toEqual({ message: 'Too many requests. Try again shortly.', code: 'TOO_MANY_REQUESTS', params: { seconds: Number(refused.response.headers['Retry-After']) } });
+  });
+
   it('a client refused at its own limit costs the link nothing: one address cannot lock a link for everyone', async () => {
     const viewer = guard();
     const token = newToken();

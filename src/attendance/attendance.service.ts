@@ -16,6 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { calendarLessonRosters, movedOffOf, type CalendarRosterLesson } from '../calendar/lesson-roster';
 import { isLockTimeout } from '../publication/publish-mode';
 import type { ReportAttendanceDto } from './dto/report-attendance.dto';
+import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * A register save that waited its 5 s for a row another transaction holds:
@@ -199,7 +200,7 @@ export class AttendanceService {
 
       if (!lesson) {
         throw new NotFoundException(
-          `Calendar lesson not found: ${dto.calendarLessonId}`,
+          { message: `Calendar lesson not found: ${dto.calendarLessonId}`, code: LESSON_NOT_FOUND },
         );
       }
 
@@ -441,7 +442,7 @@ export class AttendanceService {
 
       if (!lesson) {
         throw new NotFoundException(
-          `Calendar lesson not found: ${calendarLessonId}`,
+          { message: `Calendar lesson not found: ${calendarLessonId}`, code: LESSON_NOT_FOUND },
         );
       }
 
@@ -489,7 +490,7 @@ export class AttendanceService {
 
       if (!lesson) {
         throw new NotFoundException(
-          `Calendar lesson not found: ${calendarLessonId}`,
+          { message: `Calendar lesson not found: ${calendarLessonId}`, code: LESSON_NOT_FOUND },
         );
       }
 
@@ -530,7 +531,7 @@ export class AttendanceService {
       });
       if (!lesson) {
         throw new NotFoundException(
-          `Calendar lesson not found: ${calendarLessonId}`,
+          { message: `Calendar lesson not found: ${calendarLessonId}`, code: LESSON_NOT_FOUND },
         );
       }
       if (user.role === Role.TEACHER) {
@@ -577,7 +578,7 @@ export class AttendanceService {
     const from = parseDateString(fromDay);
     const to = parseDateString(toDay);
     if (to < from) {
-      throw new BadRequestException('to must not be before from.');
+      throw new BadRequestException({ message: 'to must not be before from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_NOT_BE_BEFORE' } });
     }
     if ((to.getTime() - from.getTime()) / 86_400_000 > GROUP_ATTENDANCE_MAX_DAYS) {
       throw new BadRequestException(`A report reads at most ${GROUP_ATTENDANCE_MAX_DAYS} days at once.`);
@@ -645,7 +646,7 @@ export class AttendanceService {
   ): Promise<void> {
     if (!user.userId) {
       throw new ForbiddenException(
-        'Teacher userId is missing from the authentication token.',
+        { message: 'Teacher userId is missing from the authentication token.', code: NO_USER_ON_ACCOUNT },
       );
     }
 
@@ -661,7 +662,7 @@ export class AttendanceService {
 
     if (!assignment) {
       throw new ForbiddenException(
-        'You are not assigned to this lesson and cannot record attendance for it.',
+        { message: 'You are not assigned to this lesson and cannot record attendance for it.', code: ATTENDANCE_NOT_YOUR_LESSON },
       );
     }
   }
@@ -697,13 +698,15 @@ export class AttendanceService {
     if (strangers.length > 0) {
       // The ids are what an admin needs: they are what the mobile client sent
       // and what the group membership must be corrected against.
-      throw new ForbiddenException(
-        `These students are not on the roster for lesson ${lesson.id}: ` +
+      throw new ForbiddenException({
+        message:
+          `These students are not on the roster for lesson ${lesson.id}: ` +
           `${strangers.join(', ')}. Attendance can only be recorded for ` +
           'students in the lesson group, in a group joined to the lesson, or ' +
           'named as individual participants — correct the group membership ' +
           'before reporting.',
-      );
+        code: ATTENDANCE_NOT_ON_ROSTER,
+      });
     }
   }
 

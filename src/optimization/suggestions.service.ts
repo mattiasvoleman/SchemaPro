@@ -26,6 +26,7 @@ import {
   type SuggestionsStored,
   type SuggestionsView,
 } from './suggestions';
+import { SUGGESTION_RUN_NOT_FOUND } from '../common/problems';
 
 /** The engine's route (optimization-engine/app/api/v1/suggest_changes.py). */
 export const SUGGEST_CHANGES_PATH = '/api/v1/suggest-changes';
@@ -132,7 +133,7 @@ export class SuggestionsService implements OnModuleDestroy {
           suggestions: true,
         },
       });
-      if (!job) throw new NotFoundException('Run not found.');
+      if (!job) throw new NotFoundException({ message: 'Run not found.', code: SUGGESTION_RUN_NOT_FOUND });
       if (!suggestionsMayBeAskedFor(job)) {
         throw new ConflictException({
           message: 'Förslag kan inte tas fram för den här körningen.',

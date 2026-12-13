@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import {
-  ThrottlerGuard,
   ThrottlerModule,
   ThrottlerModuleOptions,
 } from '@nestjs/throttler';
@@ -26,6 +25,7 @@ import { IntegrationModule } from './integration/integration.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { HuvudmanGuard } from './auth/huvudman.guard';
+import { AddressThrottlerGuard } from './common/address-throttler.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { LessonExclusionInterceptor } from './calendar/lesson-exclusion';
 import { WindowedThrottlerStorage } from './common/windowed-throttler-storage';
@@ -87,7 +87,7 @@ import type { ThrottleConfig } from './config/configuration';
  * | Authentication guard     | `JwtAuthGuard` via APP_GUARD                  | Global |
  * | Huvudman's member guard  | `HuvudmanGuard` via APP_GUARD                 | Global |
  * | RBAC guard               | `RolesGuard` via APP_GUARD                    | Global |
- * | Rate limiting            | `ThrottlerModule` + `ThrottlerGuard`          | Global |
+ * | Rate limiting            | `ThrottlerModule` + `AddressThrottlerGuard`   | Global |
  * | Input validation         | `ValidationPipe` via APP_PIPE                 | Global |
  * | Error responses          | `HttpExceptionFilter` via APP_FILTER          | Global |
  * | Response serialization   | `ClassSerializerInterceptor` via APP_INTERCEPTOR | Global |
@@ -213,7 +213,7 @@ import type { ThrottleConfig } from './config/configuration';
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: AddressThrottlerGuard,
     },
     // Strict validation for all incoming payloads.
     {

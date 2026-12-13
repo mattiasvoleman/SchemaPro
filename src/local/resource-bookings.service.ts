@@ -16,6 +16,7 @@ import { markedIds } from '../users/person-protections';
 import { decisionNotice, initialStatus } from '../room-bookings/booking-decision';
 import type { CreateResourceBookingDto, DecideResourceBookingDto } from './dto/resource-booking.dto';
 import type { ResourceBookingResponse, ResourceBookingResult } from './local-types';
+import { BOOKING_ALREADY_DECIDED, BOOKING_ONLY_BOOKER, REQUEST_NOT_VALID, RESOURCE_BOOKING_NOT_FOUND } from '../common/problems';
 
 /**
  * The trigger that keeps two active bookings of one resource to its quantity
@@ -56,8 +57,8 @@ export class ResourceBookingsService {
     const bookedById = requireUserId(user);
     const startsAt = new Date(dto.startsAt);
     const endsAt = new Date(dto.endsAt);
-    if (endsAt <= startsAt) throw new BadRequestException('endsAt must be after startsAt.');
-    if (endsAt <= new Date()) throw new BadRequestException('Bookings must be in the future.');
+    if (endsAt <= startsAt) throw new BadRequestException({ message: 'endsAt must be after startsAt.', code: REQUEST_NOT_VALID, params: { reason: 'ENDSAT_MUST_BE_AFTER_STARTSAT' } });
+    if (endsAt <= new Date()) throw new BadRequestException({ message: 'Bookings must be in the future.', code: REQUEST_NOT_VALID, params: { reason: 'BOOKINGS_MUST_BE_IN_THE' } });
     const quantity = dto.quantity ?? 1;
 
     return this.prisma.withRls(user, async (tx) => {
@@ -65,7 +66,7 @@ export class ResourceBookingsService {
         where: { id: dto.resourceId },
         select: { id: true, requiresApproval: true, quantity: true },
       });
-      if (!resource) throw new BadRequestException('Resource not found.');
+      if (!resource) throw new BadRequestException({ message: 'Resource not found.', code: REQUEST_NOT_VALID, params: { reason: 'RESOURCE_NOT_FOUND' } });
       if (quantity > resource.quantity) {
         throw new BadRequestException(`Det finns bara ${resource.quantity} av resursen.`);
       }
@@ -96,12 +97,12 @@ export class ResourceBookingsService {
         where: { id },
         select: { id: true, bookedById: true, status: true, externalBookingId: true },
       });
-      if (!booking) throw new NotFoundException('Booking not found.');
+      if (!booking) throw new NotFoundException({ message: 'Booking not found.', code: RESOURCE_BOOKING_NOT_FOUND });
       if (user.role !== Role.SCHOOL_ADMIN && booking.bookedById !== user.userId) {
-        throw new ForbiddenException('Only the booker may cancel this booking.');
+        throw new ForbiddenException({ message: 'Only the booker may cancel this booking.', code: BOOKING_ONLY_BOOKER });
       }
       if (booking.status === 'CANCELLED' || booking.status === 'REJECTED') {
-        throw new BadRequestException('Booking is already closed.');
+        throw new BadRequestException({ message: 'Booking is already closed.', code: BOOKING_ALREADY_DECIDED });
       }
       const updated = await tx.resourceBooking.update({
         where: { id },
@@ -128,8 +129,8 @@ export class ResourceBookingsService {
           resource: { select: { name: true } },
         },
       });
-      if (!booking) throw new NotFoundException('Booking not found.');
-      if (booking.status !== 'PENDING') throw new BadRequestException('Booking is already decided.');
+      if (!booking) throw new NotFoundException({ message: 'Booking not found.', code: RESOURCE_BOOKING_NOT_FOUND });
+      if (booking.status !== 'PENDING') throw new BadRequestException({ message: 'Booking is already decided.', code: BOOKING_ALREADY_DECIDED });
 
       // The trigger counts a PENDING booking as holding, so approving takes nothing more.
       const updated = await tx.resourceBooking.update({

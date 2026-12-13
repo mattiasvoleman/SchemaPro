@@ -20,6 +20,7 @@ import {
   type ScbFile,
   type ScbTeacher,
 } from './scb-pedpers';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../../common/problems';
 
 /**
  * GET /staffing/scb-file: SCB:s Pedagogisk personal for one läsår, built by
@@ -84,14 +85,14 @@ export class ScbFileService {
     }
     return this.prisma.withRls(user, async (tx) => {
       const read = await readLoadInput(tx, user, academicYearId, schoolId);
-      if (!read) throw new NotFoundException('Academic year not found.');
+      if (!read) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
       const report = buildTeacherLoadReport(read.input);
 
       const yearRow = await tx.academicYear.findUnique({
         where: { id: academicYearId },
         select: { name: true, school: { select: { name: true, timezone: true } } },
       });
-      if (!yearRow) throw new NotFoundException('Academic year not found.');
+      if (!yearRow) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
 
       const duties = await tx.teacherDuty.findMany({
         where: { academicYearId, kind: 'FORSTELARARE' },

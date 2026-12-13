@@ -7,6 +7,8 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { asDay, dayDate, isoWeekOf, localDateOf, schoolTimezone, shiftDay } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
 import type { FamilyScheduleQueryDto } from './dto/family-schedule.dto';
+import { STUDENT_NOT_FOUND } from '../common/problems';
+import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
 
 /**
  * A child's PUBLISHED week, as the school shows it to the family.
@@ -112,7 +114,6 @@ interface StaffRow {
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-export const STUDENT_NOT_FOUND = 'STUDENT_NOT_FOUND';
 export const WEEK_OUT_OF_RANGE = 'WEEK_OUT_OF_RANGE';
 
 /** One answer for every pupil the caller may not see: unknown, another family's, another school's, inactive, not a pupil. */
@@ -147,7 +148,7 @@ export class FamilyScheduleService {
   async week(query: FamilyScheduleQueryDto, user: AuthenticatedUser): Promise<FamilySchedule> {
     const schoolId = requireSchoolId(user);
     if (query.week !== undefined && !isRealDay(query.week)) {
-      throw new BadRequestException('week: ett datum som finns, ÅÅÅÅ-MM-DD.');
+      throw new BadRequestException({ message: 'week: ett datum som finns, ÅÅÅÅ-MM-DD.', code: FAMILY_WEEK_INVALID });
     }
     return this.prisma.withRls(user, async (tx) => {
       // For a guardian, users_guardian_children_select answers linked children

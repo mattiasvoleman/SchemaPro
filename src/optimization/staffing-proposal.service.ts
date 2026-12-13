@@ -72,6 +72,9 @@ import { weekBasisOf, withWeekBasis } from './staffing-week';
 import { lockApplyYearKey } from './regeneration-lock';
 import { canonicalShares } from '../common/lesson-shares';
 import { carryPlacementTeachers } from '../requirement-placements/placement-teachers';
+import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
+import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
 /** The engine's route; see optimization-engine/app/api/v1/staffing.py. */
 export const STAFF_PATH = '/api/v1/staff';
@@ -671,7 +674,7 @@ export class StaffingProposalService {
           }
         }
         if (change.toTeacherId !== null && change.toTeacherId === row.coTeacherId) {
-          throw new BadRequestException(SAME_TEACHER_TWICE);
+          throw new BadRequestException({ message: SAME_TEACHER_TWICE, code: TEACHER_TWICE_ON_POST });
         }
         // Delade lektioner: a teacher who takes some of the row's lessons
         // cannot also be its lead (the trigger's rule (d)); the plan never
@@ -691,7 +694,7 @@ export class StaffingProposalService {
           select: { id: true },
         });
         if (found.length !== wanted.length) {
-          throw new BadRequestException('An undo may only put back a teacher of this school.');
+          throw new BadRequestException({ message: 'An undo may only put back a teacher of this school.', code: REQUEST_NOT_VALID, params: { reason: 'AN_UNDO_MAY_ONLY_PUT' } });
         }
       }
 
@@ -946,7 +949,7 @@ export class StaffingProposalService {
   private async readState(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string): Promise<StaffingState> {
     const schoolId = requireSchoolId(user);
     const plainRead = await readLoadInput(tx, user, academicYearId, schoolId);
-    if (!plainRead) throw new NotFoundException('Academic year not found.');
+    if (!plainRead) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     const policy = await readCheckPolicy(tx, schoolId, readsHr(user));
     // The ordinance's lydelser: only when the school asks the question (OFF reads nothing), so a school that has turned it off sends
     // the statements it always did. With them the rektor's levels and exceptions of the year, for a year the ordinance reaches.
@@ -1107,7 +1110,7 @@ export class StaffingProposalService {
     const bad = (what: string): HttpException => {
       this.logger.error(`Rejected a staffing proposal: ${what}`);
       return new HttpException(
-        'The AI engine returned a staffing proposal that does not match the request.',
+        { message: 'The AI engine returned a staffing proposal that does not match the request.', code: ENGINE_UNAVAILABLE_CODE },
         HttpStatus.BAD_GATEWAY,
       );
     };

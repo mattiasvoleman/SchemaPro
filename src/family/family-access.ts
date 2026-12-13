@@ -4,6 +4,7 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
+import { FAMILY_NOT_GUARDIAN, FAMILY_ROLE_CANNOT_REPORT, FAMILY_STUDENT_ONLY_SELF, STUDENT_NOT_FOUND } from '../common/problems';
 
 /*
  * Who may act for a pupil: report an absence (FamilyService) or file a leave
@@ -20,7 +21,7 @@ export async function assertMayActForStudent(
   if (user.role === Role.SCHOOL_ADMIN) return;
   if (user.role === Role.STUDENT) {
     if (user.userId !== studentId) {
-      throw new ForbiddenException('Students may only report for themselves.');
+      throw new ForbiddenException({ message: 'Students may only report for themselves.', code: FAMILY_STUDENT_ONLY_SELF });
     }
     return;
   }
@@ -30,11 +31,11 @@ export async function assertMayActForStudent(
       select: { id: true },
     });
     if (!link) {
-      throw new ForbiddenException('Not a guardian of this student.');
+      throw new ForbiddenException({ message: 'Not a guardian of this student.', code: FAMILY_NOT_GUARDIAN });
     }
     return;
   }
-  throw new ForbiddenException('This role cannot report absences.');
+  throw new ForbiddenException({ message: 'This role cannot report absences.', code: FAMILY_ROLE_CANNOT_REPORT });
 }
 
 /** The pupil's school, as the caller reads the pupil; 404 when they cannot. */
@@ -43,7 +44,7 @@ export async function schoolIdOf(tx: PrismaClient, studentId: string): Promise<s
     where: { id: studentId },
     select: { schoolId: true },
   });
-  if (!student) throw new NotFoundException('Student not found.');
+  if (!student) throw new NotFoundException({ message: 'Student not found.', code: STUDENT_NOT_FOUND });
   return student.schoolId;
 }
 

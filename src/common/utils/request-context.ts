@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface';
+import { NO_SCHOOL_ON_ACCOUNT, NO_USER_ON_ACCOUNT } from '../problems';
 
 /**
  * Returns the caller's tenant id or fails with 403. Every school-scoped write
@@ -7,7 +8,7 @@ import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user
  */
 export function requireSchoolId(user: AuthenticatedUser): string {
   if (!user.schoolId) {
-    throw new ForbiddenException('No school is associated with this account.');
+    throw new ForbiddenException({ message: 'No school is associated with this account.', code: NO_SCHOOL_ON_ACCOUNT });
   }
   return user.schoolId;
 }
@@ -27,7 +28,7 @@ export function requireSchoolId(user: AuthenticatedUser): string {
  */
 export function requireUserId(user: AuthenticatedUser): string {
   if (!user.userId) {
-    throw new ForbiddenException('No user identity is associated with this account.');
+    throw new ForbiddenException({ message: 'No user identity is associated with this account.', code: NO_USER_ON_ACCOUNT });
   }
   return user.userId;
 }

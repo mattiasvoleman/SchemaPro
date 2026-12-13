@@ -9,6 +9,7 @@ import { termsOf } from './free-text';
 import { tableFiles } from './person-tables';
 import { SCHOOL_EXPORT_CODES } from './school-export.service';
 import { StreamingZip, type ByteSink } from './zip-stream';
+import { SUBJECT_ACCESS_PERSON_NOT_FOUND, SUBJECT_EXPORT_TOO_LARGE } from '../common/problems';
 
 /** An extract is for one person's rows and is built in the request; past this it is a mistake, not a person. */
 export const MAX_EXTRACT_BYTES = 64 * 1024 * 1024;
@@ -29,7 +30,7 @@ class MemorySink implements ByteSink {
 
   async write(chunk: Buffer): Promise<void> {
     this.size += chunk.length;
-    if (this.size > MAX_EXTRACT_BYTES) throw new PayloadTooLargeException('Utdraget blev större än 64 MB. Be om det i delar.');
+    if (this.size > MAX_EXTRACT_BYTES) throw new PayloadTooLargeException({ message: 'Utdraget blev större än 64 MB. Be om det i delar.', code: SUBJECT_EXPORT_TOO_LARGE });
     this.parts.push(chunk);
   }
 
@@ -85,7 +86,7 @@ export class SubjectAccessService {
     const schoolId = user.schoolId!;
     const head = await this.prisma.withRls(user, async (tx) => {
       const person = await tx.user.findUnique({ where: { id: personId }, select: { id: true } });
-      if (!person) throw new NotFoundException('Personen finns inte.');
+      if (!person) throw new NotFoundException({ message: 'Personen finns inte.', code: SUBJECT_ACCESS_PERSON_NOT_FOUND });
       const school = await tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { name: true } });
       const marks = await tx.$queryRaw<Array<{ id: string; first: string; last: string; email: string | null }>>`
         SELECT DISTINCT u."id"::text AS id, u."firstName" AS first, u."lastName" AS last, u."email" AS email

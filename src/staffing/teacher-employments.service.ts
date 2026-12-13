@@ -23,6 +23,8 @@ import type {
 import { diffLogEntry, type LogChange } from './employment-log-diff';
 import { postStretches } from './employment-periods';
 import { hideHr, hideHrChanges, mayReadHrOf } from './hr-visibility';
+import { ACADEMIC_YEAR_NOT_FOUND, EMPLOYMENT_NOT_FOUND, EMPLOYMENT_PERIOD_NOT_FOUND } from '../common/problems';
+import { CONSECUTIVE_RULE_HALF, EMPLOYMENT_HISTORY_OWN_ONLY } from '../common/kept-sentences';
 
 /** One version of a tjänst, as the Historik card and a protokoll cite it. */
 export interface TeacherHistoryEntry {
@@ -185,7 +187,7 @@ export class TeacherEmploymentsService {
   ): Promise<TeacherHistoryResponse> {
     requireSchoolId(user);
     if (user.role !== Role.SCHOOL_ADMIN && userId !== requireUserId(user)) {
-      throw new ForbiddenException(HISTORY_OWN_ONLY);
+      throw new ForbiddenException({ message: HISTORY_OWN_ONLY, code: EMPLOYMENT_HISTORY_OWN_ONLY });
     }
     const rows = await this.prisma.withRls(user, async (tx) => {
       const found = await tx.teacherEmploymentLog.findMany({
@@ -353,7 +355,7 @@ export class TeacherEmploymentsService {
         });
         if (!post || !(await lockPost(tx, post.id))) {
           throw new NotFoundException(
-            'Läraren har ingen tjänst det läsåret. Lägg in tjänsten först; en period ändrar en tjänst från ett datum.',
+            { message: 'Läraren har ingen tjänst det läsåret. Lägg in tjänsten först; en period ändrar en tjänst från ett datum.', code: EMPLOYMENT_NOT_FOUND },
           );
         }
         await assertPeriodFits(tx, post.id, academicYearId, data, null);
@@ -502,7 +504,7 @@ function assertStretchIsWhole(
   if (limit === undefined && pause === undefined) return;
   if (limit === undefined || pause === undefined || (limit === null) !== (pause === null)) {
     throw new BadRequestException(
-      'Ange både gränsen för undervisning i följd och pausen som avslutar en följd, eller ingen av dem — en halv regel går inte att tolka.',
+      { message: 'Ange både gränsen för undervisning i följd och pausen som avslutar en följd, eller ingen av dem — en halv regel går inte att tolka.', code: CONSECUTIVE_RULE_HALF },
     );
   }
 }
@@ -547,7 +549,7 @@ async function lockPeriodPost(
     where: { id: periodId },
     select: { employmentId: true, academicYearId: true },
   });
-  if (!period || !(await lockPost(tx, period.employmentId))) throw new NotFoundException('Perioden finns inte.');
+  if (!period || !(await lockPost(tx, period.employmentId))) throw new NotFoundException({ message: 'Perioden finns inte.', code: EMPLOYMENT_PERIOD_NOT_FOUND });
   return period;
 }
 
@@ -577,7 +579,7 @@ async function assertPeriodFits(
   self: string | null,
 ): Promise<void> {
   const bounds = await readYearBoundsForShare(tx, academicYearId);
-  if (!bounds) throw new NotFoundException('Läsåret finns inte.');
+  if (!bounds) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
   const year = { startDate: asDay(bounds.startDate), endDate: asDay(bounds.endDate) };
   const from = asDay(data.validFrom);
   const to = data.validTo === null ? null : asDay(data.validTo);

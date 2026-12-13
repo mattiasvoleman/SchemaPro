@@ -9,6 +9,8 @@ import type {
   CreateRoomPreferenceDto,
   UpdateRoomPreferenceDto,
 } from './dto/room-preference.dto';
+import { ROOM_RULE_NOT_FOUND } from '../common/problems';
+import { ROOM_PREFERENCE_GRADES_HALF, ROOM_PREFERENCE_GRADES_ORDER, ROOM_PREFERENCE_TARGET_AMBIGUOUS } from '../common/kept-sentences';
 
 /**
  * Room rules: "NO helst i labbet eller A14", and "åk 4:s matte BARA i
@@ -127,7 +129,7 @@ export class RoomPreferencesService {
           FOR NO KEY UPDATE
         `;
         if (!current) {
-          throw new NotFoundException(`Room rule ${id} not found.`);
+          throw new NotFoundException({ message: `Room rule ${id} not found.`, code: ROOM_RULE_NOT_FOUND });
         }
         await assertRoomTypeIsTheSchools(tx, dto.roomTypeId);
 
@@ -270,7 +272,7 @@ function assertGradeSpan(
 ): void {
   if ((minGradeLevel === null) !== (maxGradeLevel === null)) {
     throw new BadRequestException(
-      'Ange båda årskurserna eller ingen av dem — ett halvt spann går inte att tolka.',
+      { message: 'Ange båda årskurserna eller ingen av dem — ett halvt spann går inte att tolka.', code: ROOM_PREFERENCE_GRADES_HALF },
     );
   }
   if (
@@ -279,7 +281,7 @@ function assertGradeSpan(
     minGradeLevel > maxGradeLevel
   ) {
     throw new BadRequestException(
-      'Den lägsta årskursen får inte vara högre än den högsta.',
+      { message: 'Den lägsta årskursen får inte vara högre än den högsta.', code: ROOM_PREFERENCE_GRADES_ORDER },
     );
   }
 }
@@ -294,7 +296,7 @@ function assertExactlyOneTarget(
 
   if (hasType === hasRooms) {
     throw new BadRequestException(
-      'Ange antingen en salstyp eller en eller flera salar — inte båda och inte ingetdera.',
+      { message: 'Ange antingen en salstyp eller en eller flera salar — inte båda och inte ingetdera.', code: ROOM_PREFERENCE_TARGET_AMBIGUOUS },
     );
   }
   return hasRooms ? [...new Set(rooms)] : [];

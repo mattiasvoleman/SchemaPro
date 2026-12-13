@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { TIOARIG_TOO_EARLY } from '../grade-numbering';
+import { STUDENT_GROUP_NOT_FOUND } from '../problems';
 
 /**
  * Maps well-known Prisma errors to HTTP exceptions. Under RLS a write against
@@ -153,7 +154,7 @@ export function rethrowPrismaError(error: unknown): never {
     throw studentGroupHasEnrolmentHistory(null);
   }
   if (enrolmentKey === 'NOT_THE_SCHOOLS') {
-    throw new BadRequestException('studentGroupId: klassen finns inte i skolan.');
+    throw new BadRequestException({ message: 'studentGroupId: klassen finns inte i skolan.', code: STUDENT_GROUP_NOT_FOUND });
   }
   if (isWriteConflict(error)) {
     throw writeConflict();

@@ -42,6 +42,8 @@ import { lockApplyYearKey, lockYearForGrundschemaEdit } from './regeneration-loc
 import { loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { readOtherSchoolHolds } from './other-school-holds';
 import { rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /** The code a stale apply answers with, so the page recomputes rather than guesses. */
 export const ROOM_PROPOSAL_STALE = 'ROOM_PROPOSAL_STALE';
@@ -421,7 +423,7 @@ export class RoomOptimizationService {
     });
     // Without this, an unknown year reads as an empty timetable and the page
     // is told its rooms are already as good as they get.
-    if (!year) throw new NotFoundException('Academic year not found.');
+    if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
     // Whose classes these are, from the flags just read: the active year
     // costs nothing more, and a rolled year not yet activated reads the
     // pupils its activation would place — in propose and in apply alike, so a
@@ -680,7 +682,7 @@ export class RoomOptimizationService {
           `Rejected a room proposal: it moves lesson ${change.lessonId} to room ${change.roomId}, which the request did not allow.`,
         );
         throw new HttpException(
-          'The AI engine returned a room proposal that does not match the request.',
+          { message: 'The AI engine returned a room proposal that does not match the request.', code: ENGINE_UNAVAILABLE_CODE },
           HttpStatus.BAD_GATEWAY,
         );
       }

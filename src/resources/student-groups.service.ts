@@ -37,6 +37,8 @@ import type {
   SplitClassDto,
   UpdateStudentGroupDto,
 } from './dto/student-group.dto';
+import { STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
+import { HALF_NAMES_NOT_TWO } from '../common/kept-sentences';
 
 /** The problem codes of "Dela klassen" and of placing pupils in halves. */
 export const NOT_A_CLASS = 'NOT_A_CLASS';
@@ -79,7 +81,7 @@ function replaceRefusal(group: { kind: string; halfOfId: string | null }): BadRe
 
 async function assertSubjectIsTheSchools(tx: Prisma.TransactionClient, subjectId: string): Promise<void> {
   const subject = await tx.subject.findUnique({ where: { id: subjectId }, select: { id: true } });
-  if (!subject) throw new BadRequestException('replacesSubjectId: ämnet finns inte i skolan.');
+  if (!subject) throw new BadRequestException({ message: 'replacesSubjectId: ämnet finns inte i skolan.', code: SUBJECT_NOT_FOUND });
 }
 
 /**
@@ -194,7 +196,7 @@ export async function splitLockedClass(
       _count: { select: { halves: true } },
     },
   });
-  if (!theClass) throw new NotFoundException('Student group not found.');
+  if (!theClass) throw new NotFoundException({ message: 'Student group not found.', code: STUDENT_GROUP_NOT_FOUND });
   if (theClass.kind !== 'CLASS') {
     throw new BadRequestException({ message: 'Bara en klass kan delas i halvor.', code: NOT_A_CLASS });
   }
@@ -203,7 +205,7 @@ export async function splitLockedClass(
   }
   const names = (requestedNames ?? [`${theClass.name}:1`, `${theClass.name}:2`]).map((name) => name.trim());
   if (names.some((name) => name.length === 0) || new Set(names.map((name) => name.toLowerCase())).size !== names.length) {
-    throw new BadRequestException('names: två olika namn, ett för varje halva.');
+    throw new BadRequestException({ message: 'names: två olika namn, ett för varje halva.', code: HALF_NAMES_NOT_TWO });
   }
   const taken = await tx.studentGroup.findMany({
     where: {
@@ -701,7 +703,7 @@ export class StudentGroupsService {
           where: { id: classId },
           select: { id: true, name: true, predecessorId: true, halves: { select: { id: true } } },
         });
-        if (!theClass) throw new NotFoundException('Student group not found.');
+        if (!theClass) throw new NotFoundException({ message: 'Student group not found.', code: STUDENT_GROUP_NOT_FOUND });
         const halves = new Set(theClass.halves.map((half) => half.id));
         const named = dto.halves.map((half) => half.groupId);
         if (
@@ -771,7 +773,7 @@ export class StudentGroupsService {
           select: { id: true, halfOf: { select: { id: true, name: true, predecessorId: true } } },
         });
         if (!group) {
-          throw new NotFoundException('Student group not found.');
+          throw new NotFoundException({ message: 'Student group not found.', code: STUDENT_GROUP_NOT_FOUND });
         }
         // A half takes pupils of its class only (Halvklasser); a pupil
         // already in the class's other half meets the one-half index (409).

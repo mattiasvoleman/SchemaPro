@@ -41,6 +41,8 @@ import {
   type StageYearRead,
 } from './timplan-stage-input';
 import { describeStageVerdict } from './timplan-stage-messages';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { STAGE_STUDENT_MISSING } from '../common/kept-sentences';
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const asDayOrNull = (value: Date | null): string | null => (value === null ? null : asDay(value));
@@ -337,7 +339,7 @@ export class TimplanStageService {
     requireSchoolId(user);
     const studentId = user.role === Role.STUDENT ? user.userId : query.studentId;
     if (!studentId) {
-      throw new BadRequestException('studentId: ange vilken elev.');
+      throw new BadRequestException({ message: 'studentId: ange vilken elev.', code: STAGE_STUDENT_MISSING });
     }
     try {
       return await this.prisma.withRls(user, async (tx) => {
@@ -487,7 +489,7 @@ export async function computeStages(
     where: { id: academicYearId },
     select: { id: true, startDate: true, endDate: true, isActive: true, school: { select: { timezone: true } } },
   });
-  if (!year) throw new NotFoundException('Läsåret finns inte.');
+  if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
   const timezone = year.school?.timezone ?? 'Europe/Stockholm';
   const asOfDate = asDay(todayInZone(timezone, now));
   const empty: StageCoverage = { asOfDate, pupils: [] };

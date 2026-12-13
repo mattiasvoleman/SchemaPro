@@ -29,6 +29,7 @@ import { readPassCalendar } from '../cover/supervision-cover-reads';
 import { schoolTimezone } from '../cover/cover-context';
 import { lockTeachers } from '../cover/cover-decisions';
 import { passDates, passRunsOn, passSpan } from './pass-days';
+import { SUPERVISION_AREA_NAME_MISSING, SUPERVISION_GRADES_HALF } from '../common/kept-sentences';
 
 /**
  * Rastvaktsschema (migration 20261207090000): the school's rastvaktsområden,
@@ -242,7 +243,7 @@ function shiftView(
 
 function normaliseName(name: string): string {
   const trimmed = name.trim();
-  if (trimmed === '') throw new BadRequestException('name: området behöver ett namn.');
+  if (trimmed === '') throw new BadRequestException({ message: 'name: området behöver ett namn.', code: SUPERVISION_AREA_NAME_MISSING });
   return trimmed;
 }
 
@@ -250,7 +251,7 @@ function normaliseName(name: string): string {
 function assertSpan(min: number | null, max: number | null): void {
   if ((min === null) !== (max === null)) {
     throw new BadRequestException(
-      'minGradeLevel och maxGradeLevel: ange båda årskurserna, eller ingen för alla stadier.',
+      { message: 'minGradeLevel och maxGradeLevel: ange båda årskurserna, eller ingen för alla stadier.', code: SUPERVISION_GRADES_HALF },
     );
   }
   if (min !== null && max !== null && min > max) {

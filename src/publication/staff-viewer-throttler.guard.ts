@@ -1,9 +1,10 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
-import { ThrottlerException } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { tokenHashOf, viewerTokenOf } from './public-token';
 import { MISSES, PER_PERSON, PER_STAFF_LINK, ViewerMissLimiter } from './viewer-miss-limiter';
+import { TOO_MANY_REQUESTS } from '../common/problems';
+import { RateLimitedException } from '../common/rate-limited.exception';
 
 /**
  * The staff route's limits (GET /api/v1/schemavisaren/:token), in place of the
@@ -50,7 +51,8 @@ export class StaffViewerThrottlerGuard implements CanActivate {
   }
 
   private refuse(response: Response, seconds: number): never {
-    response.setHeader('Retry-After', String(Math.max(Math.ceil(seconds), 1)));
-    throw new ThrottlerException();
+    const retryAfter = Math.max(Math.ceil(seconds), 1);
+    response.setHeader('Retry-After', String(retryAfter));
+    throw new RateLimitedException({ message: 'Too many requests. Try again shortly.', code: TOO_MANY_REQUESTS, params: { seconds: retryAfter } });
   }
 }

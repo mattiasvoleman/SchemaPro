@@ -6,8 +6,10 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { ReplaceYearTimplansDto } from './dto/year-timplans.dto';
 import { readYearTimplans, type YearTimplanRow } from './year-timplans';
+import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR } from '../common/kept-sentences';
 
-const yearNotFound = () => new NotFoundException('Läsåret finns inte.');
+const yearNotFound = () => new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
 
 /**
  * Timplan per årskurs: which lokal timplan each årskurs of a läsår follows.
@@ -79,7 +81,7 @@ export class AcademicYearTimplansService {
         // follows no plan. A row sent as null is no plan, and passes.
         if (year.gradeNumbering === 'TIOARIG' && wanted.has(0)) {
           throw new BadRequestException(
-            'timplans: läsåret är tioårigt och har ingen förskoleklass (SFS 2025:729), så årskurs 0 kan inte följa en timplan.',
+            { message: 'timplans: läsåret är tioårigt och har ingen förskoleklass (SFS 2025:729), så årskurs 0 kan inte följa en timplan.', code: TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR },
           );
         }
 

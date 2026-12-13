@@ -8,7 +8,7 @@ import { MISSES, PER_PERSON, PER_STAFF_LINK, ViewerMissLimiter } from './viewer-
 const limiter = () => new ViewerMissLimiter({ get: () => ({ proxyKey: 'k'.repeat(32) }) } as unknown as ConfigService);
 
 function call(guard: StaffViewerThrottlerGuard, user: { userId?: string; authId: string } | undefined, token: string) {
-  const response = { headers: {} as Record<string, string>, setHeader(name: string, value: string) { this.headers[name] = value; } };
+  const response = { headers: {} as Record<string, string>, refusal: undefined as unknown, setHeader(name: string, value: string) { this.headers[name] = value; } };
   const context = {
     switchToHttp: () => ({ getRequest: () => ({ user, params: { token } }), getResponse: () => response }),
   } as unknown as ExecutionContext;
@@ -16,12 +16,23 @@ function call(guard: StaffViewerThrottlerGuard, user: { userId?: string; authId:
     response,
     outcome: guard.canActivate(context).then(
       () => 200,
-      (error: unknown) => (error instanceof ThrottlerException ? 429 : Promise.reject(error)),
+      (error: unknown) => {
+        response.refusal = error;
+        return error instanceof ThrottlerException ? 429 : Promise.reject(error);
+      },
     ),
   };
 }
 
 describe('StaffViewerThrottlerGuard', () => {
+  it('says the wait in the body as well, the figure of Retry-After (K2b)', async () => {
+    const guard = new StaffViewerThrottlerGuard(limiter());
+    for (let i = 0; i < PER_PERSON.limit; i++) await call(guard, { userId: 'a', authId: 'a' }, newCode()).outcome;
+    const refused = call(guard, { userId: 'a', authId: 'a' }, newCode());
+    expect(await refused.outcome).toBe(429);
+    expect((refused.response.refusal as ThrottlerException).getResponse()).toEqual({ message: 'Too many requests. Try again shortly.', code: 'TOO_MANY_REQUESTS', params: { seconds: Number(refused.response.headers['Retry-After']) } });
+  });
+
   it('marks every answer, a refusal included, private, no-store, noindex and no-referrer', async () => {
     const guard = new StaffViewerThrottlerGuard(limiter());
     const first = call(guard, { userId: 'a', authId: 'a' }, newCode());

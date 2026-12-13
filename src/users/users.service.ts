@@ -46,6 +46,8 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
+import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
+import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 
 /** A pseudonymised person (gallring, 20261021110000) cannot be made active again. */
 export const USER_IS_PSEUDONYMISED = 'USER_IS_PSEUDONYMISED';
@@ -139,10 +141,10 @@ function profileOf(
 ): { adminProfile: AdminProfile | null; hrRead: boolean } {
   if (role !== 'SCHOOL_ADMIN') {
     if (requested.adminProfile !== undefined) {
-      throw new BadRequestException('Bara en administratör har en administratörsprofil.');
+      throw new BadRequestException({ message: 'Bara en administratör har en administratörsprofil.', code: ADMIN_PROFILE_ADMIN_ONLY });
     }
     if (requested.hrRead === true) {
-      throw new BadRequestException('HR-läs ges en administratör som är schemaläggare, expedition eller läsare.');
+      throw new BadRequestException({ message: 'HR-läs ges en administratör som är schemaläggare, expedition eller läsare.', code: HR_READ_ADMIN_ROLES });
     }
     return { adminProfile: null, hrRead: false };
   }
@@ -150,7 +152,7 @@ function profileOf(
   const narrow = HR_READ_PROFILES.includes(adminProfile);
   if (requested.hrRead === true && !narrow) {
     throw new BadRequestException(
-      'HR-läs ges en schemaläggare, en expedition eller en läsare. Rektor och en fullständig administratör läser tjänst % ändå.',
+      { message: 'HR-läs ges en schemaläggare, en expedition eller en läsare. Rektor och en fullständig administratör läser tjänst % ändå.', code: HR_READ_ROLES },
     );
   }
   const hrRead = narrow ? (requested.hrRead ?? (current?.adminProfile === adminProfile ? current.hrRead : false)) : false;
@@ -390,7 +392,7 @@ export class UsersService {
     const schoolId = requireSchoolId(user);
 
     if (dto.studentGroupId && dto.role !== 'STUDENT') {
-      throw new BadRequestException('Only students can be assigned to a student group.');
+      throw new BadRequestException({ message: 'Only students can be assigned to a student group.', code: REQUEST_NOT_VALID, params: { reason: 'ONLY_STUDENTS_CAN_BE_ASSIGNED' } });
     }
     // Making somebody an administrator is a decision (Roller i skolan); the
     // database's Users_administrators_are_decided says the same.
@@ -409,7 +411,7 @@ export class UsersService {
     // must not answer "created and invited" having done only the first half.
     if (dto.sendInvitation && !this.supabaseAdmin.isConfigured) {
       throw new ServiceUnavailableException(
-        'Invitations are not configured for this deployment.',
+        { message: 'Invitations are not configured for this deployment.', code: INVITATIONS_NOT_CONFIGURED },
       );
     }
 
@@ -505,7 +507,7 @@ export class UsersService {
       for (const [index, person] of people.entries()) {
         if (person.studentGroupId && person.role !== 'STUDENT') {
           // This sentence goes out in the school's report of an import (rowRefusalText), so it is in Swedish, as the other refusals of this loop are (g676-677 L-3).
-          refused.set(index, new BadRequestException('Bara en elev kan läggas i en klass eller grupp.'));
+          refused.set(index, new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS }));
           continue;
         }
         if (person.email === null && !mayHaveNoAddress(person.role)) {
@@ -608,7 +610,7 @@ export class UsersService {
   async invite(id: string, user: AuthenticatedUser): Promise<InvitationResult> {
     if (!this.supabaseAdmin.isConfigured) {
       throw new ServiceUnavailableException(
-        'Invitations are not configured for this deployment.',
+        { message: 'Invitations are not configured for this deployment.', code: INVITATIONS_NOT_CONFIGURED },
       );
     }
 
@@ -633,7 +635,7 @@ export class UsersService {
     }
     if (!target.isActive) {
       throw new BadRequestException(
-        'Inactive people cannot be invited. Reactivate them first.',
+        { message: 'Inactive people cannot be invited. Reactivate them first.', code: REQUEST_NOT_VALID, params: { reason: 'INACTIVE_PEOPLE_CANNOT_BE_INVITED' } },
       );
     }
 
@@ -886,7 +888,7 @@ export class UsersService {
           dto.studentGroupId !== undefined ? dto.studentGroupId : current.studentGroupId;
         if (studentGroupId && role !== 'STUDENT') {
           throw new BadRequestException(
-            'Only students can be assigned to a student group.',
+            { message: 'Only students can be assigned to a student group.', code: REQUEST_NOT_VALID, params: { reason: 'ONLY_STUDENTS_CAN_BE_ASSIGNED' } },
           );
         }
         if (dto.studentGroupId && dto.studentGroupId !== current.studentGroupId) {
@@ -1196,7 +1198,7 @@ export class UsersService {
             // single route's (the class history's key answers it there), not
             // a refusal of every pupil in turn.
             const home = await tx.studentGroup.findUnique({ where: { id: studentGroupId }, select: { kind: true } });
-            if (!home) throw new BadRequestException('studentGroupId: klassen finns inte i skolan.');
+            if (!home) throw new BadRequestException({ message: 'studentGroupId: klassen finns inte i skolan.', code: STUDENT_GROUP_NOT_FOUND });
             if (home.kind !== 'CLASS') throw homeIsNotAClass();
           }
           refused.push(
@@ -1367,7 +1369,7 @@ export class UsersService {
       }
       this.logger.error('Supabase invite failed.'); // no PII in logs
       throw new ServiceUnavailableException(
-        'Could not send the invitation email. Please try again.',
+        { message: 'Could not send the invitation email. Please try again.', code: INVITATION_EMAIL_FAILED },
       );
     }
   }
@@ -1388,7 +1390,7 @@ export class UsersService {
     } catch {
       this.logger.error('Supabase e-mail change failed.'); // no PII in logs
       throw new ServiceUnavailableException(
-        'Could not send the invitation email. Please try again.',
+        { message: 'Could not send the invitation email. Please try again.', code: INVITATION_EMAIL_FAILED },
       );
     }
   }
@@ -1404,7 +1406,7 @@ export class UsersService {
       }
       this.logger.error('Supabase invite failed.'); // no PII in logs
       throw new ServiceUnavailableException(
-        'Could not send the invitation email. Please try again.',
+        { message: 'Could not send the invitation email. Please try again.', code: INVITATION_EMAIL_FAILED },
       );
     }
   }
