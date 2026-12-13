@@ -6,6 +6,10 @@ import { join } from 'node:path';
  * a probe that takes "the first lesson of the class" that way is green until the day a vacuum or an earlier statement moves a row, and then it is red on a CI run nobody can reproduce
  * (g639 F4/F6). This holds the probes to naming the order in the statement. A row of a statement that does not care which row it gets (any session that blocks another) is allowed by name, with
  * the reason beside it.
+ *
+ * WHAT IT READS: `scripts/test/*.ts`, and nothing else. The `.sql` files of that folder are not read: the suite and its owner checks hold some seventy `LIMIT 1` with no order of their own
+ * (the review of g702 counted 67 in rls-policies.sql and 6 in rls-owner-checks.sql), most of them a row of a table the statement before it has just emptied or made, and a rule that read them
+ * would be red on all of them at once. They are a follow-up, a file at a time, and not something this spec says is fine (g702 F1).
  */
 
 const PROBES = join(__dirname, '..', 'scripts', 'test');
@@ -35,6 +39,8 @@ export function unorderedLimitsIn(text: string, file = ''): string[] {
         depth--;
       } else if (depth === 0) {
         if (char === '`' || char === ';') break;
+        // A list of statements in single quotes (`['… ORDER BY id', '… LIMIT 1']`): the comma between two string literals ends the one before it, as a `;` would.
+        if (char === ',' && before[at - 1] === "'" && own.trimStart().startsWith("'")) break;
         own = char + own;
       }
     }
@@ -79,6 +85,18 @@ describe('the probes name the order of a LIMIT 1 (g639 F4/F6)', () => {
     expect(unorderedLimitsIn('`select id from "T" order by id limit 1`')).toEqual([]);
     // A `;` ends the statement before it: the order of the first is not the second's.
     expect(unorderedLimitsIn('`SELECT id FROM "T" ORDER BY id; SELECT id FROM "U" LIMIT 1`')).toHaveLength(1);
+  });
+
+  it('ends a statement at the comma between two single-quoted ones, and only there (g702 F1)', () => {
+    // A list of statements: the first one's order is not the second's.
+    expect(unorderedLimitsIn(`['SELECT id FROM "T" ORDER BY id LIMIT 1', 'SELECT id FROM "U" LIMIT 1']`)).toHaveLength(1);
+    expect(unorderedLimitsIn(`[\n  'SELECT id FROM "T" ORDER BY id LIMIT 1',\n  'SELECT id FROM "U" LIMIT 1',\n]`)).toHaveLength(1);
+    expect(unorderedLimitsIn(`['SELECT id FROM "T" LIMIT 1', 'SELECT id FROM "U" ORDER BY id LIMIT 1']`)).toHaveLength(1);
+    expect(unorderedLimitsIn(`['SELECT id FROM "T" ORDER BY id LIMIT 1', 'SELECT id FROM "U" ORDER BY id LIMIT 1']`)).toEqual([]);
+    // A comma inside one statement, after a literal or not, is not the end of it.
+    expect(unorderedLimitsIn(`'SELECT id FROM "T" ORDER BY status = 'A', id LIMIT 1'`)).toEqual([]);
+    expect(unorderedLimitsIn(`'SELECT id FROM "T" ORDER BY a, id LIMIT 1'`)).toEqual([]);
+    expect(unorderedLimitsIn(`'SELECT id FROM "T" WHERE s IN ('A', 'B') ORDER BY id LIMIT 1'`)).toEqual([]);
   });
 
   it('lets through the statements it names, in the file it names, and nothing else of that file', () => {
