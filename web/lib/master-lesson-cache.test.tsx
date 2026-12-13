@@ -299,6 +299,21 @@ describe("what a collaborator's change is read as", () => {
     ).toEqual({ ...lesson("a"), extraGroupIds: ["7b", "7c"], studentIds: ["p1"] });
   });
 
+  it("puts an added lesson, and one a refused removal gives back, where a read of the list would have it: by day, start and id (g463 L-4)", () => {
+    const { queryClient, held } = harness([lesson("b"), lesson("d", { dayOfWeek: 3 })]);
+    const order = () => held().map((entry) => entry.id);
+    addLesson(queryClient, lesson("c", { dayOfWeek: 3 }));
+    expect(order()).toEqual(["b", "c", "d"]);
+    addLesson(queryClient, lesson("a"));
+    expect(order()).toEqual(["a", "b", "c", "d"]);
+    addLesson(queryClient, lesson("z", { dayOfWeek: 3, startTime: "07:00:00" }));
+    expect(order()).toEqual(["a", "b", "z", "c", "d"]);
+    const gone = removeLesson(queryClient, "b");
+    expect(order()).toEqual(["a", "z", "c", "d"]);
+    putBack(queryClient, gone);
+    expect(order()).toEqual(["a", "b", "z", "c", "d"]);
+  });
+
   it("puts a lesson in the place it had, or at the end, in its own year's list only", () => {
     const { queryClient, held } = harness();
     queryClient.setQueryData(["masterLessons", "year-2"], [lesson("a", { academicYearId: "year-2" })]);
