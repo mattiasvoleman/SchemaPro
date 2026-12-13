@@ -272,7 +272,7 @@ describe("api client", () => {
     expect(await api.delete("/api/v1/rooms/1").catch((caught: unknown) => caught)).toMatchObject({ method: "DELETE" });
   });
 
-  it("keeps at most a hundred sentences, so that the count the reader is told is the count there is, and only strings, and leaves them out when there are none", async () => {
+  it("keeps every sentence, so that the count the reader is told is the count there is (g427 L-6), only strings and no empty one, and leaves them out when there are none", async () => {
     const many = Array.from({ length: 120 }, (_, index) => `fel ${index}`);
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 400, detail: "x", errors: { body: [...many, 7, ""] } }), { status: 400 }));
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 400, detail: "x", errors: { body: [] } }), { status: 400 }));
@@ -281,7 +281,7 @@ describe("api client", () => {
     const first = (await api.get("/a").catch((caught: unknown) => caught)) as { problems?: string[] };
     const second = (await api.get("/b").catch((caught: unknown) => caught)) as { problems?: string[] };
     const third = (await api.get("/c").catch((caught: unknown) => caught)) as { problems?: string[] };
-    expect(first.problems).toEqual(many.slice(0, 100));
+    expect(first.problems).toEqual(many);
     expect(second.problems).toBeUndefined();
     expect(third.problems).toBeUndefined();
   });
