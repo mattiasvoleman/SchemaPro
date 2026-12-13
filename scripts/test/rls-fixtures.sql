@@ -2036,7 +2036,8 @@ END $$;
 -- asks whether a pass decided "still ahead" falls outside an absence ended early, and a pass is ahead by the database's clock (now()): with the pass on Monday 2 September
 -- 2030 the section failed from that day, 12:00 UTC, in whatever the suite did after it. 28 years on is the same date on the same weekday (28 years are 1 461 whole weeks,
 -- 7 leap days among them), the same ISO weeks and the same side of the summer-time switch, so nothing else in the sections moved; it is the nearest year that is. The next
--- time is 2058-09-02: src/rls-suite-dates.spec.ts says so three years before, in a unit test.
+-- time is 2058-09-02: src/rls-suite-dates.spec.ts says so three years before the earliest of the dates (the school year's start, 2058-08-15), in a unit test, and only for these
+-- two schools and sections 200–213 (the suite's other fixed dates are not bombs before 2058: the suite was run at moved clocks to see).
 DO $$
 DECLARE
   s1 uuid;
