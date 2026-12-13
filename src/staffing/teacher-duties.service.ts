@@ -35,7 +35,7 @@ import type {
   TeacherDutySlotDto,
   UpdateTeacherDutyDto,
 } from './dto/teacher-duty.dto';
-import { DUTIES_OWN_ONLY } from '../common/problems';
+import { DUTIES_OWN_ONLY, DUTY_DATE_OUTSIDE_YEAR, DUTY_SLOTS_OVERLAP, DUTY_TIMES_REVERSED, DUTY_TIME_OFF_GRID, FIELD_WHOLE_MINUTES, VALID_TO_BEFORE_FROM } from '../common/problems';
 import { DUTY_SLOTS_OR_BLOCKED_SLOT } from '../common/kept-sentences';
 
 /** The weekly time an uppdrag blocks, as the client wrote it and reads it back. */
@@ -89,20 +89,22 @@ const clock = (minutes: number) =>
 export function assertDutySlot(slot: TeacherDutySlotDto, field = 'blockedSlot'): void {
   const fault = slotGridFault(slot);
   if (!fault) return;
+  // The place in the body the refusal is about, for the sentence: `slots[1].startTime`, or `blockedSlot.startTime`.
+  const at = 'field' in fault ? `${field}.${fault.field}` : field;
   if (fault.kind === 'SECONDS') {
     throw new BadRequestException(
-      `${field}.${fault.field}: anges i hela minuter — schemat räknar inte sekunder.`,
+      { message: `${field}.${fault.field}: anges i hela minuter — schemat räknar inte sekunder.`, code: FIELD_WHOLE_MINUTES, params: { field: at } },
     );
   }
   if (fault.kind === 'OFF_GRID') {
     const value = slot[fault.field];
     const below = Math.floor(minutesOf(value) / SLOT_MINUTES) * SLOT_MINUTES;
     throw new BadRequestException(
-      `${field}.${fault.field}: ${value.slice(0, 5)} ligger inte på schemats ${SLOT_MINUTES}-minutersrutnät. Närmast är ${clock(below)} eller ${clock(below + SLOT_MINUTES)}.`,
+      { message: `${field}.${fault.field}: ${value.slice(0, 5)} ligger inte på schemats ${SLOT_MINUTES}-minutersrutnät. Närmast är ${clock(below)} eller ${clock(below + SLOT_MINUTES)}.`, code: DUTY_TIME_OFF_GRID, params: { field: at, value: value.slice(0, 5), slot: SLOT_MINUTES, below: clock(below), above: clock(below + SLOT_MINUTES) } },
     );
   }
   throw new BadRequestException(
-    `${field}: starttiden (${slot.startTime.slice(0, 5)}) måste ligga före sluttiden (${slot.endTime.slice(0, 5)}).`,
+    { message: `${field}: starttiden (${slot.startTime.slice(0, 5)}) måste ligga före sluttiden (${slot.endTime.slice(0, 5)}).`, code: DUTY_TIMES_REVERSED, params: { field, start: slot.startTime.slice(0, 5), end: slot.endTime.slice(0, 5) } },
   );
 }
 
@@ -122,10 +124,20 @@ export function assertDutySlots(
       if (slotsOverlap(slots[i], slots[j])) {
         const a = slots[i];
         const b = slots[j];
-        throw new BadRequestException(
-          `slots[${j}]: ${WEEKDAY[b.dayOfWeek]} ${b.startTime.slice(0, 5)}–${b.endTime.slice(0, 5)} överlappar ` +
+        throw new BadRequestException({
+          message:
+            `slots[${j}]: ${WEEKDAY[b.dayOfWeek]} ${b.startTime.slice(0, 5)}–${b.endTime.slice(0, 5)} överlappar ` +
             `${a.startTime.slice(0, 5)}–${a.endTime.slice(0, 5)} samma dag. Ett uppdrag håller en tid en gång.`,
-        );
+          code: DUTY_SLOTS_OVERLAP,
+          params: {
+            row: j + 1,
+            day: b.dayOfWeek,
+            start: b.startTime.slice(0, 5),
+            end: b.endTime.slice(0, 5),
+            otherStart: a.startTime.slice(0, 5),
+            otherEnd: a.endTime.slice(0, 5),
+          },
+        });
       }
     }
   }
@@ -156,7 +168,7 @@ function assertDutyDates(year: YearBounds | null, validFrom: Date | null, validT
   const day = (value: Date) => value.toISOString().slice(0, 10);
   if (validFrom && validTo && validTo < validFrom) {
     throw new BadRequestException(
-      `validTo: Till (${day(validTo)}) ligger före Från (${day(validFrom)}).`,
+      { message: `validTo: Till (${day(validTo)}) ligger före Från (${day(validFrom)}).`, code: VALID_TO_BEFORE_FROM, params: { to: day(validTo), from: day(validFrom) } },
     );
   }
   if (!year) return;
@@ -165,10 +177,13 @@ function assertDutyDates(year: YearBounds | null, validFrom: Date | null, validT
     ['validTo', validTo],
   ] as const) {
     if (value && (value < year.startDate || value > year.endDate)) {
-      throw new BadRequestException(
-        `${field}: ${day(value)} ligger utanför läsåret (${day(year.startDate)} – ${day(year.endDate)}). ` +
+      throw new BadRequestException({
+        message:
+          `${field}: ${day(value)} ligger utanför läsåret (${day(year.startDate)} – ${day(year.endDate)}). ` +
           'Ett uppdrag gäller inom sitt läsår; lämna fältet tomt för läsårets egen gräns.',
-      );
+        code: DUTY_DATE_OUTSIDE_YEAR,
+        params: { field, value: day(value), start: day(year.startDate), end: day(year.endDate) },
+      });
     }
   }
 }

@@ -303,6 +303,8 @@ async function checkRow(
  */
 function rethrowCreditError(error: unknown): never {
   const field = timplanCreditKeyField(error);
-  if (field) throw new BadRequestException(`${field}: finns inte i skolan.`);
+  if (field === 'academicYearId') throw new BadRequestException({ message: `${field}: finns inte i skolan.`, code: ACADEMIC_YEAR_NOT_FOUND });
+  if (field === 'subjectId') throw new BadRequestException({ message: `${field}: finns inte i skolan.`, code: SUBJECT_NOT_FOUND });
+  if (field) throw new BadRequestException({ message: `${field}: finns inte i skolan.`, code: STUDENT_GROUP_NOT_FOUND });
   rethrowPrismaError(error);
 }

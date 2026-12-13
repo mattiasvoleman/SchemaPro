@@ -444,6 +444,39 @@ describe('TeacherDutiesService', () => {
       expect(prisma.withRls).not.toHaveBeenCalled();
     });
 
+    it('sends the place of the time, as the sentence says it: `blockedSlot.startTime`, `slots[1].endTime`, and the row of an overlap from 1', async () => {
+      const response = (call: () => unknown) => {
+        try {
+          call();
+        } catch (error) {
+          return (error as BadRequestException).getResponse();
+        }
+        throw new Error('not refused');
+      };
+      expect(response(() => assertDutySlot({ dayOfWeek: 2, startTime: '10:00:30', endTime: '10:20' }))).toEqual(
+        expect.objectContaining({ code: 'FIELD_WHOLE_MINUTES', params: { field: 'blockedSlot.startTime' } }),
+      );
+      expect(response(() => assertDutySlot({ dayOfWeek: 2, startTime: '10:00', endTime: '10:22' }))).toEqual(
+        expect.objectContaining({ code: 'DUTY_TIME_OFF_GRID', params: { field: 'blockedSlot.endTime', value: '10:22', slot: 5, below: '10:20', above: '10:25' } }),
+      );
+      expect(response(() => assertDutySlot({ dayOfWeek: 2, startTime: '11:00', endTime: '10:00' }))).toEqual(
+        expect.objectContaining({ code: 'DUTY_TIMES_REVERSED', params: { field: 'blockedSlot', start: '11:00', end: '10:00' } }),
+      );
+      expect(response(() => assertDutySlot({ dayOfWeek: 3, startTime: '10:00', endTime: '10:22' }, 'slots[1]'))).toEqual(
+        expect.objectContaining({ code: 'DUTY_TIME_OFF_GRID', params: expect.objectContaining({ field: 'slots[1].endTime' }) }),
+      );
+      expect(
+        response(() =>
+          assertDutySlots([
+            { dayOfWeek: 3, startTime: '10:00', endTime: '10:30' },
+            { dayOfWeek: 3, startTime: '10:25', endTime: '10:45' },
+          ]),
+        ),
+      ).toEqual(
+        expect.objectContaining({ code: 'DUTY_SLOTS_OVERLAP', params: { row: 2, day: 3, start: '10:25', end: '10:45', otherStart: '10:00', otherEnd: '10:30' } }),
+      );
+    });
+
     it('refuses two times of one uppdrag sharing a minute, naming both; touching ends and other days are two times', () => {
       expect(() =>
         assertDutySlots([

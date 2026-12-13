@@ -865,8 +865,19 @@ describe('LeaveService', () => {
       expect((lost as ConflictException).getResponse()).toMatchObject({ code: LEAVE_REQUEST_DECIDED });
     });
 
-    it('409s a taking back that a decision beat, and answers one that is taken back already as no news, asking nothing', async () => {
+    it('404s a taking back the door refused while the request still waits: the guardian whose custody has ended (a person inactive keeps the link and reads the row)', async () => {
       tx.leaveRequest.findUnique.mockResolvedValue({ requestedById: GUARDIAN_ID, status: 'PENDING' });
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ withdrawn: false }]);
+      const refused = await service.withdrawLeaveRequest(REQUEST_ID, guardianUser()).catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(NotFoundException);
+      expect((refused as NotFoundException).getResponse()).toMatchObject({ code: 'LEAVE_REQUEST_NOT_FOUND' });
+    });
+
+    it('409s a taking back that a decision beat, and answers one that is taken back already as no news, asking nothing', async () => {
+      tx.leaveRequest.findUnique.mockReset();
+      tx.leaveRequest.findUnique
+        .mockResolvedValueOnce({ requestedById: GUARDIAN_ID, status: 'PENDING' })
+        .mockResolvedValueOnce({ status: 'REJECTED' });
       tx.$queryRaw = jest.fn().mockResolvedValue([{ withdrawn: false }]);
       await expect(service.withdrawLeaveRequest(REQUEST_ID, guardianUser())).rejects.toThrow(ConflictException);
 

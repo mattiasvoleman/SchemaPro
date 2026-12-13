@@ -46,7 +46,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
-import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
+import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
 import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 
 /** A pseudonymised person (gallring, 20261021110000) cannot be made active again. */
@@ -903,9 +903,12 @@ export class UsersService {
             tx.supervisionShift.count({ where: { userId: id } }),
           ]);
           if (employments > 0 || qualifications > 0 || duties > 0 || shifts > 0) {
-            throw new ConflictException(
-              `Personen kan inte bli ${role === 'STUDENT' ? 'elev' : 'vårdnadshavare'}: ${describeStaffingRows(employments, qualifications, duties, shifts)} finns registrerade. Ta bort dem under ${[employments > 0 || qualifications > 0 || duties > 0 ? 'Personer' : null, shifts > 0 ? 'Rastvaktsschema' : null].filter(Boolean).join(' och ')} först.`,
-            );
+            const underPeople = employments > 0 || qualifications > 0 || duties > 0;
+            throw new ConflictException({
+              message: `Personen kan inte bli ${role === 'STUDENT' ? 'elev' : 'vårdnadshavare'}: ${describeStaffingRows(employments, qualifications, duties, shifts)} finns registrerade. Ta bort dem under ${[underPeople ? 'Personer' : null, shifts > 0 ? 'Rastvaktsschema' : null].filter(Boolean).join(' och ')} först.`,
+              code: PERSON_HAS_STAFF_ROWS,
+              params: { role, employments, qualifications, duties, shifts, where: underPeople ? (shifts > 0 ? 'BOTH' : 'PEOPLE') : 'WATCH' },
+            });
           }
         }
 
@@ -1579,10 +1582,17 @@ function recordedATimplanDecision(
       ? 'beslutet eller årskurspannet för'
       : 'årskurspannet för'
     : 'beslutet om';
-  return new ConflictException(
-    `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
+  return new ConflictException({
+    message:
+      `Personen står som den som registrerade ${what} ${which} och kan inte tas bort. ` +
       'Inaktivera kontot i stället; beslutet behåller sitt namn.',
-  );
+    code: PERSON_RECORDED_TIMPLAN_DECISION,
+    params: {
+      what: setASpan ? (decided ? 'BOTH' : 'SPAN') : 'DECISION',
+      plans: planNames.length === 0 ? 'NONE' : planNames.length === 1 ? 'ONE' : 'MANY',
+      names: planNames.map((name) => `"${name}"`).join(', '),
+    },
+  });
 }
 
 /**

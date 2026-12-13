@@ -161,6 +161,36 @@ describe('ImportBodyDoor on the SS12000 roster: a body with persons is looked at
     expect(messageOf(() => door.transform({ persons: [person(), bad, person(), bad] }, BODY))).toMatch(/^Posterna 2 och 4 har ett nolltecken/);
   });
 
+  it('sends the place of the refusal as the web\'s sentence takes it: the first twenty, how many in all, how many are not listed, and where the list came from', () => {
+    const bad = (n: number) => Array.from({ length: n }, () => person({ givenName: 'An\u0000na' }));
+    const response = (run: () => unknown) => {
+      try {
+        run();
+      } catch (error) {
+        return (error as BadRequestException).getResponse();
+      }
+      throw new Error('the door let it through');
+    };
+    expect(response(() => door.transform({ persons: bad(23) }, BODY))).toEqual(
+      expect.objectContaining({
+        code: 'IMPORT_NUL_CHARACTER',
+        params: { rows: Array.from({ length: DOOR_MAX_ROWS }, (_, i) => i + 1).join(', '), last: '', count: 23, more: 3, source: 'ROSTER' },
+      }),
+    );
+    expect(response(() => door.transform({ rows: [row(), row({ note: '900101-1234' })] }, BODY))).toEqual(
+      expect.objectContaining({ code: 'IMPORT_PERSONAL_NUMBER', params: { rows: '2', last: '', count: 1, more: 0, source: 'FILE' } }),
+    );
+    // Two or more rows, all listed: the last is apart, for the "and" of each language. A list cut off at the twenty-first ends in "and N more" instead.
+    expect(response(() => door.transform({ persons: bad(3) }, BODY))).toEqual(
+      expect.objectContaining({ params: { rows: '1, 2', last: '3', count: 3, more: 0, source: 'ROSTER' } }),
+    );
+    expect(response(() => door.transform({ persons: bad(DOOR_MAX_ROWS) }, BODY))).toEqual(
+      expect.objectContaining({
+        params: { rows: Array.from({ length: DOOR_MAX_ROWS - 1 }, (_, i) => i + 1).join(', '), last: String(DOOR_MAX_ROWS), count: DOOR_MAX_ROWS, more: 0, source: 'ROSTER' },
+      }),
+    );
+  });
+
   it('keeps the file\'s own wording for a body with rows', () => {
     expect(messageOf(() => door.transform({ rows: [row({ note: '900101-1234' })] }, BODY))).toMatch(/^Rad 1 har .* Ta bort uppgiften ur filen och läs in den igen\.$/);
   });

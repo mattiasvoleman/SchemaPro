@@ -7,6 +7,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { assertRoomTypeIsTheSchools } from './room-type-ref';
 import type { CreateRoomDto, UpdateRoomDto } from './dto/room.dto';
 import { ROOM_GRADES_ORDER } from '../common/kept-sentences';
+import { ROOM_HAS_PLACEMENTS, ROOM_SOLE_LOCK } from '../common/problems';
 
 @Injectable()
 export class RoomsService {
@@ -133,10 +134,15 @@ export class RoomsService {
           ];
           const named = [...posts, ...blocks];
           const shown = named.slice(0, 5).join(', ');
-          throw new BadRequestException(
-            `Salen är förlagd för ${shown}${named.length > 5 ? ` och ${named.length - 5} till` : ''}. ` +
+          // The web's sentence lists the same, with "block" (the same word in both languages) where the Swedish one says "blocket".
+          const listed = [...posts, ...blocks.map((block) => block.replace(/^blocket /, 'block '))].slice(0, 5).join(', ');
+          throw new BadRequestException({
+            message:
+              `Salen är förlagd för ${shown}${named.length > 5 ? ` och ${named.length - 5} till` : ''}. ` +
               `Ta bort ${named.length === 1 ? 'förläggningen' : 'förläggningarna'} först.`,
-          );
+            code: ROOM_HAS_PLACEMENTS,
+            params: { shown: listed, more: Math.max(0, named.length - 5), count: named.length },
+          });
         }
         const orphaned = await tx.roomPreference.findMany({
           where: { kind: 'LOCK', rooms: { some: { roomId: id } } },
@@ -147,10 +153,13 @@ export class RoomsService {
           const subjects = [
             ...new Set(emptied.map((rule) => rule.subject?.name).filter(Boolean)),
           ].join(', ');
-          throw new BadRequestException(
-            `Salen är den enda som är låst för ${subjects || 'ett ämne'}. ` +
+          throw new BadRequestException({
+            message:
+              `Salen är den enda som är låst för ${subjects || 'ett ämne'}. ` +
               `Ta bort eller ändra låsningen först.`,
-          );
+            code: ROOM_SOLE_LOCK,
+            params: { subjects, known: subjects ? 'YES' : 'NO' },
+          });
         }
         return tx.room.delete({ where: { id } });
       });

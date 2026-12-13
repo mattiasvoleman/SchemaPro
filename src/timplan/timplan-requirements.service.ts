@@ -14,7 +14,7 @@ import {
   type ProposedRow,
   type SkippedRow,
 } from './generate-requirements';
-import { ACADEMIC_YEAR_NOT_FOUND, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, LANGUAGE_GROUP_NOT_TEACHING, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 
 /** The problem `code` of a språkval block whose name another årskurs' posts hold. */
 export const LANGUAGE_BLOCK_IN_OTHER_GRADE = 'LANGUAGE_BLOCK_IN_OTHER_GRADE';
@@ -151,7 +151,7 @@ export class TimplanRequirementsService {
         for (const [index, choice] of (dto.languageGroups ?? []).entries()) {
           if (!languageName.has(choice.studentGroupId)) {
             throw new BadRequestException(
-              `languageGroups: rad ${index + 1}: gruppen är ingen undervisningsgrupp i läsåret.`,
+              { message: `languageGroups: rad ${index + 1}: gruppen är ingen undervisningsgrupp i läsåret.`, code: LANGUAGE_GROUP_NOT_TEACHING, params: { row: index + 1 } },
             );
           }
         }

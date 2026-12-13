@@ -6,7 +6,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { ReplaceYearTimplansDto } from './dto/year-timplans.dto';
 import { readYearTimplans, type YearTimplanRow } from './year-timplans';
-import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, LOCAL_TIMPLAN_NOT_FOUND, TIMPLAN_GRADE_TWICE } from '../common/problems';
 import { TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR } from '../common/kept-sentences';
 
 const yearNotFound = () => new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
@@ -95,7 +95,7 @@ export class AcademicYearTimplansService {
           const unknown = planIds.filter((id) => !seen.has(id));
           if (unknown.length > 0) {
             throw new BadRequestException(
-              `timplans: den lokala timplanen finns inte i skolan: ${unknown.join(', ')}.`,
+              { message: `timplans: den lokala timplanen finns inte i skolan: ${unknown.join(', ')}.`, code: LOCAL_TIMPLAN_NOT_FOUND },
             );
           }
         }
@@ -155,10 +155,13 @@ function assertOneRowPerGrade(dto: ReplaceYearTimplansDto): void {
   for (const [index, row] of dto.timplans.entries()) {
     const first = seen.get(row.gradeLevel);
     if (first !== undefined) {
-      throw new BadRequestException(
-        `timplans: rad ${index + 1} gäller samma årskurs ${row.gradeLevel} som rad ${first + 1}. ` +
+      throw new BadRequestException({
+        message:
+          `timplans: rad ${index + 1} gäller samma årskurs ${row.gradeLevel} som rad ${first + 1}. ` +
           'Varje årskurs följer en timplan.',
-      );
+        code: TIMPLAN_GRADE_TWICE,
+        params: { row: index + 1, grade: row.gradeLevel, first: first + 1 },
+      });
     }
     seen.set(row.gradeLevel, index);
   }

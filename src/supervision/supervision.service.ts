@@ -30,6 +30,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { lockTeachers } from '../cover/cover-decisions';
 import { passDates, passRunsOn, passSpan } from './pass-days';
 import { SUPERVISION_AREA_NAME_MISSING, SUPERVISION_GRADES_HALF } from '../common/kept-sentences';
+import { CLOCK_OUT_OF_DAY, FIELD_WHOLE_MINUTES, GRADES_REVERSED, SHIFT_DATE_OUTSIDE_YEAR, SHIFT_ENDS_BEFORE_START, SHIFT_NO_SUCH_WEEKDAY, VALID_TO_BEFORE_FROM } from '../common/problems';
 
 /**
  * Rastvaktsschema (migration 20261207090000): the school's rastvaktsområden,
@@ -255,7 +256,7 @@ function assertSpan(min: number | null, max: number | null): void {
     );
   }
   if (min !== null && max !== null && min > max) {
-    throw new BadRequestException(`minGradeLevel: årskurs ${min} ligger efter maxGradeLevel, årskurs ${max}.`);
+    throw new BadRequestException({ message: `minGradeLevel: årskurs ${min} ligger efter maxGradeLevel, årskurs ${max}.`, code: GRADES_REVERSED, params: { min, max } });
   }
 }
 
@@ -268,13 +269,13 @@ function assertWindow(startTime: string, endTime: string): void {
     // The DTO's pattern admits 24:00 and 99:99, which parseTimeString would
     // carry past midnight; a pass is inside one day, 00:00 to 23:59.
     if (!/^([01]\d|2[0-3]):[0-5]\d(:\d{2})?$/.test(value)) {
-      throw new BadRequestException(`${field}: anges som ett klockslag mellan 00:00 och 23:59.`);
+      throw new BadRequestException({ message: `${field}: anges som ett klockslag mellan 00:00 och 23:59.`, code: CLOCK_OUT_OF_DAY, params: { field } });
     }
-    if (carriesSeconds(value)) throw new BadRequestException(`${field}: anges i hela minuter.`);
+    if (carriesSeconds(value)) throw new BadRequestException({ message: `${field}: anges i hela minuter.`, code: FIELD_WHOLE_MINUTES, params: { field } });
   }
   if (minutesOf(endTime) <= minutesOf(startTime)) {
     throw new BadRequestException(
-      `endTime: passet slutar (${endTime.slice(0, 5)}) innan eller när det börjar (${startTime.slice(0, 5)}).`,
+      { message: `endTime: passet slutar (${endTime.slice(0, 5)}) innan eller när det börjar (${startTime.slice(0, 5)}).`, code: SHIFT_ENDS_BEFORE_START, params: { end: endTime.slice(0, 5), start: startTime.slice(0, 5) } },
     );
   }
 }
@@ -282,7 +283,7 @@ function assertWindow(startTime: string, endTime: string): void {
 /** Från not after Till, and both inside the läsår (null bounds are the year's). */
 function assertDates(year: YearBounds | null, validFrom: Date | null, validTo: Date | null): void {
   if (validFrom && validTo && validTo < validFrom) {
-    throw new BadRequestException(`validTo: Till (${asDay(validTo)}) ligger före Från (${asDay(validFrom)}).`);
+    throw new BadRequestException({ message: `validTo: Till (${asDay(validTo)}) ligger före Från (${asDay(validFrom)}).`, code: VALID_TO_BEFORE_FROM, params: { to: asDay(validTo), from: asDay(validFrom) } });
   }
   if (!year) return;
   for (const [field, value] of [
@@ -290,10 +291,13 @@ function assertDates(year: YearBounds | null, validFrom: Date | null, validTo: D
     ['validTo', validTo],
   ] as const) {
     if (value && (value < year.startDate || value > year.endDate)) {
-      throw new BadRequestException(
-        `${field}: ${asDay(value)} ligger utanför läsåret (${asDay(year.startDate)} – ${asDay(year.endDate)}). ` +
+      throw new BadRequestException({
+        message:
+          `${field}: ${asDay(value)} ligger utanför läsåret (${asDay(year.startDate)} – ${asDay(year.endDate)}). ` +
           'Ett pass gäller inom sitt läsår; lämna fältet tomt för läsårets egen gräns.',
-      );
+        code: SHIFT_DATE_OUTSIDE_YEAR,
+        params: { field, value: asDay(value), start: asDay(year.startDate), end: asDay(year.endDate) },
+      });
     }
   }
 }
@@ -323,7 +327,7 @@ function datesOnTheWeekday(
     // Said at the date the admin wrote: Från when Till is the year's own.
     const field = validFrom && !validTo ? 'validFrom' : 'validTo';
     throw new BadRequestException(
-      `${field}: ingen ${WEEKDAY[dayOfWeek]} ligger mellan ${asDay(from)} och ${asDay(to)}, så passet skulle aldrig gå.`,
+      { message: `${field}: ingen ${WEEKDAY[dayOfWeek]} ligger mellan ${asDay(from)} och ${asDay(to)}, så passet skulle aldrig gå.`, code: SHIFT_NO_SUCH_WEEKDAY, params: { day: dayOfWeek, from: asDay(from), to: asDay(to) } },
     );
   }
   return { validFrom: validFrom ? first : null, validTo: validTo ? last : null };

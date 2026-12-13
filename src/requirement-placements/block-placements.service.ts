@@ -33,7 +33,7 @@ import type { ReplaceBlockPlacementsDto } from './dto/block-placements.dto';
 import { clockText, judgePlacements, tooCloseVerdict, type JudgedPlacement, type TooClose } from './placement-judge';
 import { blockPlacementRefusedConflict, blockPlacementsStaleConflict } from './placement-refusal';
 import { RequirementPlacementsService } from './requirement-placements.service';
-import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, ROOM_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, BLOCK_PLACEMENT_TWO_ROOMS, ROOM_NOT_FOUND } from '../common/problems';
 
 /** A parallel block's förläggningar as the API states them: the lessons, a verdict for each lesson and member, and the read's key. */
 export interface BlockPlacementsResponse {
@@ -111,7 +111,7 @@ export class BlockPlacementsService {
         }));
 
         const twice = firstRowWithTwoRoomsForOneMember(wanted);
-        if (twice >= 0) throw new BadRequestException(`placements: förläggning ${twice + 1} anger två salar för en post.`);
+        if (twice >= 0) throw new BadRequestException({ message: `placements: förläggning ${twice + 1} anger två salar för en post.`, code: BLOCK_PLACEMENT_TWO_ROOMS, params: { row: twice + 1 } });
         await this.assertRoomsExist(tx, wanted);
 
         const fit = blockFitOf(block, wanted);
