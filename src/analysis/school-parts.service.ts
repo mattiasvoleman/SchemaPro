@@ -14,6 +14,9 @@ import {
   SCHOOL_PART_NAME_MAX,
   spanLabel,
 } from './school-part-rules';
+import { SCHOOL_PART_OVERLAPS } from '../common/problems';
+
+export { SCHOOL_PART_OVERLAPS };
 
 /**
  * The school's skoldelar (migration 20270130090000): the kostnadsställen a
@@ -28,7 +31,6 @@ import {
  * A skoldel is no personal data, so no read is written to the läslogg.
  */
 
-export const SCHOOL_PART_OVERLAPS = 'SCHOOL_PART_OVERLAPS';
 export const SCHOOL_PART_NAME_TAKEN = 'SCHOOL_PART_NAME_TAKEN';
 export const SCHOOL_PART_TEXT_INVALID = 'SCHOOL_PART_TEXT_INVALID';
 export const SCHOOL_PART_SPAN_INVALID = 'SCHOOL_PART_SPAN_INVALID';
@@ -49,6 +51,7 @@ const overlaps = (other: SchoolPartView | null) =>
       (other === null ? 'Årskurserna ligger redan i en annan skoldel. ' : `Årskurserna ligger redan i skoldelen "${other.name}" (${spanLabel(other)}). `) +
       'Två skoldelar i samma skola kan inte ha samma årskurs, så att en klass hör till högst en.',
     code: SCHOOL_PART_OVERLAPS,
+    params: { named: other === null ? 'NO' : 'YES', name: other?.name ?? '', span: other === null ? '' : spanLabel(other) },
   });
 
 const nameTaken = () =>

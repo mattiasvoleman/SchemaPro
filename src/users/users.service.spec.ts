@@ -187,7 +187,7 @@ describe('UsersService', () => {
       it.each([UserRole.TEACHER, UserRole.SCHOOL_ADMIN])('refuses a %s with no address, with a code, before anything is written', async (role) => {
         const refusal = await service.create(createDto({ role, email: undefined }), testUser()).catch((error: unknown) => error);
         expect(refusal).toBeInstanceOf(BadRequestException);
-        expect((refusal as BadRequestException).getResponse()).toMatchObject({ code: 'ADDRESS_REQUIRED' });
+        expect((refusal as BadRequestException).getResponse()).toMatchObject({ code: 'ADDRESS_REQUIRED', params: { role } });
         expect(tx.user.create).not.toHaveBeenCalled();
       });
 

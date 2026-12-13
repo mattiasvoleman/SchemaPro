@@ -7,7 +7,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { ReplaceYearTimplansDto } from './dto/year-timplans.dto';
 import { readYearTimplans, type YearTimplanRow } from './year-timplans';
 import { ACADEMIC_YEAR_NOT_FOUND, LOCAL_TIMPLAN_NOT_FOUND, TIMPLAN_GRADE_TWICE } from '../common/problems';
-import { TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR } from '../common/kept-sentences';
+import { TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR } from '../common/problems';
 
 const yearNotFound = () => new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
 

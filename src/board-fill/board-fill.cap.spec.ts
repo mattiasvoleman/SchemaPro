@@ -70,7 +70,7 @@ describe('BoardFillService.propose: no more than Ta in takes in', () => {
     bricks = bricksOf(FILL_MAX_BRICKS + 1, 0);
     await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser())).rejects.toMatchObject({
       status: 400,
-      response: { code: BOARD_FILL_TOO_MANY, params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } },
+      response: { code: BOARD_FILL_TOO_MANY, params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS, kind: 'BRICKS' } },
     });
     expect(possible.worldOf).not.toHaveBeenCalled();
   });
@@ -80,7 +80,7 @@ describe('BoardFillService.propose: no more than Ta in takes in', () => {
     bricks = bricksOf(FILL_MAX_BRICKS + 1, 50);
     await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser())).rejects.toMatchObject({
       status: 400,
-      response: { code: BOARD_FILL_TOO_MANY, params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS } },
+      response: { code: BOARD_FILL_TOO_MANY, params: { asked: FILL_MAX_BRICKS + 1, max: FILL_MAX_BRICKS, kind: 'BRICKS' } },
     });
   });
 

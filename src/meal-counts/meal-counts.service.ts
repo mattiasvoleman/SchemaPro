@@ -10,12 +10,12 @@ import {
   MEAL_COUNTS_MAX_DAYS,
   MEAL_COUNTS_PAST,
   MEAL_COUNTS_RANGE,
-  MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR,
   mealCsv,
   mealCsvName,
   parseMealRows,
   type MealCountsView,
 } from './meal-counts';
+import { MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR } from '../common/problems';
 
 export interface MealSettingsView {
   /** HH:MM in the school's time; null is none, and then no absence is taken off. */

@@ -16,7 +16,6 @@ import {
   CREDIT_GRADE_SPAN_HALF,
   CREDIT_GRADE_SPAN_INVALID,
   CREDIT_MINUTES_OUT_OF_RANGE,
-  CREDIT_NAME_INVALID,
   CREDIT_NOTE_INVALID,
   CREDIT_SCOPE_BOTH,
   DAY_CEILING_OUT_OF_RANGE,
@@ -58,7 +57,7 @@ import {
   TIOARIG_YEAR_TOO_EARLY,
   YEAR_TIMPLAN_GRADE_OUT_OF_RANGE,
 } from '../kept-sentences';
-import { STUDENT_GROUP_NOT_FOUND } from '../problems';
+import { CREDIT_NAME_INVALID, STUDENT_GROUP_NOT_FOUND } from '../problems';
 
 /**
  * Maps well-known Prisma errors to HTTP exceptions. Under RLS a write against

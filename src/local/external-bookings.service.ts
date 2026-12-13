@@ -33,7 +33,8 @@ import type {
 import { isQuantityExhausted } from './resource-bookings.service';
 import { minutesOfClock, wholeSchoolHolidays } from './school-time';
 import { EXTERNAL_BOOKING_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_ALREADY_CANCELLED, EXTERNAL_BOOKING_DAY_NOT_FOUND, EXTERNAL_BOOKING_NOT_FOUND, REQUEST_NOT_VALID, RESOURCE_QUANTITY_SHORT } from '../common/problems';
-import { EXTERNAL_BOOKING_CONTACT_MISSING, EXTERNAL_BOOKING_RULE_NO_DAYS } from '../common/kept-sentences';
+import { EXTERNAL_BOOKING_CONTACT_MISSING } from '../common/kept-sentences';
+import { EXTERNAL_BOOKING_RULE_NO_DAYS } from '../common/problems';
 
 /** The title of every day of a series, in the room's calendar: the hirer is not named there. */
 export const EXTERNAL_DAY_TITLE = 'Extern bokning';

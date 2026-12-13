@@ -40,7 +40,7 @@ import type {
   UpdateTeachingRequirementDto,
 } from './dto/teaching-requirement.dto';
 import { DATE_OUTSIDE_ACADEMIC_YEAR, OWN_DISTRIBUTION_REQUIRED, REQUEST_NOT_VALID } from '../common/problems';
-import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
+import { TEACHER_TWICE_ON_POST } from '../common/problems';
 
 /**
  * A requirement as the API states it: the two DATE columns as the plain

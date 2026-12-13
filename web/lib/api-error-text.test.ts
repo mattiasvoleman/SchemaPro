@@ -181,8 +181,8 @@ describe("apiErrorText", () => {
       // 404 and 429 too: a code means a sentence written for the reader, or one a page words itself from the code.
       expect(apiErrorText(apiError(404, "Läsåret finns inte.", "CODE_WITHOUT_A_SENTENCE"), swedish)).toBe("Läsåret finns inte.");
       expect(apiErrorText(apiError(429, "För många försök.", "LOGIN_THROTTLED"), swedish)).toBe("För många försök.");
-      expect(apiErrorText(apiError(403, "Schemaläggare fattar inte det här beslutet.", "DECISION_NOT_YOURS"), swedish)).toBe(
-        "Schemaläggare fattar inte det här beslutet.",
+      expect(apiErrorText(apiError(403, "HR-läs ges en schemaläggare, en expedition eller en läsare.", "HR_READ_ROLES"), swedish)).toBe(
+        "HR-läs ges en schemaläggare, en expedition eller en läsare.",
       );
     });
 

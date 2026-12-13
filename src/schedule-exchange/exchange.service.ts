@@ -53,7 +53,7 @@ import {
   type RequirementRow,
   type ResolvedLesson,
 } from './exchange-plan';
-import { ACADEMIC_YEAR_NOT_FOUND, UNKNOWN_FORMAT } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -389,7 +389,8 @@ export class ScheduleExchangeService {
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException({
         message: `Filen går inte att läsa som ${dto.format}: ${error instanceof Error ? redactPersonalNumbers(error.message) : 'okänt fel'}`,
-        code: 'IMPORT_UNREADABLE',
+        code: IMPORT_UNREADABLE,
+        params: { format: dto.format },
       });
     }
   }
