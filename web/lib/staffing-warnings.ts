@@ -82,10 +82,14 @@ export function savedToast(
   warnings: StaffingWarning[] | undefined,
   /** Låset vid en flytt (E4): the sentence that says the move locked the lesson, and the button that takes the lock off again. */
   lock?: LockedNote,
+  /** Dated lessons the save took out of the calendar: they may carry a vikarie, a log or homework, and the advice to publish again stands as long as a warning does (g565 L-3). */
+  removedFromCalendar?: number,
 ): void {
   const action = lock ? { label: lock.unlock, onClick: lock.onUnlock } : undefined;
+  const held = removedFromCalendar ? { duration: 12_000 } : undefined;
   if (!warnings || warnings.length === 0) {
-    if (lock) toast.success(title, { description: lock.text, action, duration: 8_000 });
+    if (lock) toast.success(title, { description: lock.text, action, duration: held?.duration ?? 8_000 });
+    else if (held) toast.success(title, held);
     else toast.success(title);
     return;
   }

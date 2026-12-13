@@ -187,7 +187,14 @@ export default function TimetablePage() {
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
                   .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings), showError),
             }),
+      result.removedCalendarLessons,
     );
+  };
+  /** A delete that took dated lessons out of the calendar is held as long as a warning: they may carry a vikarie, a log or homework (g565 L-3). */
+  const sayDeleted = (removed: number): void => {
+    const said = t("deleted", { count: removed });
+    if (removed) toast.success(said, { duration: 12_000 });
+    else toast.success(said);
   };
   const updateLesson = useUpdateMasterLesson();
   const createLesson = useCreateMasterLesson();
@@ -723,7 +730,7 @@ export default function TimetablePage() {
       if (command === "park") return park(lesson);
       if (command === "lock") return void undoableUpdate(lesson, { isLocked: !lesson.isLocked }).catch(showError);
       void undoableDelete(lesson)
-        .then((result) => toast.success(t("deleted", { count: result.removedCalendarLessons })))
+        .then((result) => sayDeleted(result.removedCalendarLessons))
         .catch(showError);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1072,7 +1079,7 @@ export default function TimetablePage() {
     if (!editing) return;
     try {
       const result = await undoableDelete(editing);
-      toast.success(t("deleted", { count: result.removedCalendarLessons }));
+      sayDeleted(result.removedCalendarLessons);
       setEditing(null);
       setRemoteEditing(null);
     } catch (error) {
