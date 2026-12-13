@@ -18,8 +18,10 @@
 
 import { MARKER_PATTERN, normaliseText, type MarkerKind } from "@/lib/pseudonym-markers";
 
-/** A word: letters, with an apostrophe between letters (D'Angelo). A hyphen ends a word, so "Anna-Lena" is two. */
-const WORD = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)?/gu;
+/** A word: letters, with an apostrophe between letters (D'Angelo). A hyphen ends a word, so "Anna-Lena" is two. A character that shows nothing (a soft hyphen, a zero-width space) does not end one: a reader sees one name. */
+const WORD = /[\p{L}\p{M}\p{Default_Ignorable_Code_Point}]+(?:['’][\p{L}\p{M}\p{Default_Ignorable_Code_Point}]+)?/gu;
+/** Those characters at the edges of a match: not part of the word, and left where they stand. */
+const EDGES = /^\p{Default_Ignorable_Code_Point}+|\p{Default_Ignorable_Code_Point}+$/gu;
 
 /** The least letters of a name taken from a column that is looked for in running text. */
 const MIN_DERIVED = 3;
@@ -37,16 +39,20 @@ export interface NameHit {
 /** The words of a text with where they stand. */
 function wordsOf(text: string): { word: string; start: number; end: number }[] {
   const found: { word: string; start: number; end: number }[] = [];
-  for (const match of text.matchAll(WORD)) found.push({ word: match[0], start: match.index, end: match.index + match[0].length });
+  for (const match of text.matchAll(WORD)) {
+    const leading = match[0].length - match[0].replace(/^\p{Default_Ignorable_Code_Point}+/u, "").length;
+    const word = match[0].replace(EDGES, "");
+    if (word !== "") found.push({ word, start: match.index + leading, end: match.index + leading + word.length });
+  }
   return found;
 }
 
-const lettersIn = (word: string): number => word.replace(/['’]/g, "").length;
+const lettersIn = (word: string): number => normaliseText(word).replace(/'/g, "").length;
 
 /** How many words of two letters or more a text has: the test of "running text" against "a code or a name on its own". */
 export function runningWords(text: string): number {
   let n = 0;
-  for (const match of text.matchAll(WORD)) if (lettersIn(match[0]) >= 2) n += 1;
+  for (const { word } of wordsOf(text)) if (lettersIn(word) >= 2) n += 1;
   return n;
 }
 
