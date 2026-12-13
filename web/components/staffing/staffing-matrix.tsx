@@ -239,14 +239,15 @@ export function StaffingMatrix({
                       many periods there are and, for a screen reader and on
                       hover, each stretch's dates and status. */}
                   {(teacher.periods?.length ?? 0) > 0 ? (
-                    <p className="mt-1" title={stretchSummary(teacher)}>
+                    // A div, not a p: the Badge is a div, which a paragraph cannot hold (g447 L-2).
+                    <div className="mt-1" title={stretchSummary(teacher)}>
                       <Badge variant="outline">
                         {t("periodsBadge", {
                           count: teacher.periods!.filter((period) => period.kind === "PERIOD").length,
                         })}
                       </Badge>
                       <span className="sr-only">{` ${stretchSummary(teacher)}`}</span>
-                    </p>
+                    </div>
                   ) : null}
                 </th>
                 {columns.map((subject) => {
