@@ -145,13 +145,22 @@ describe('the writes of a requirements import', () => {
         expect(tx.$executeRaw.mock.calls.map(([statement]) => (isHold(statement) ? 'hold' : 'update'))).toEqual(['hold', 'update']);
       });
 
-      it('holds the rows of each set in its own statement, each before its own UPDATE', async () => {
+      it('holds the rows of ALL the sets in one statement before the first UPDATE: two files with the same rows in another order take the sets in another order (g586 L-4)', async () => {
         await updateRequirements(client(), [
+          { id: 'b', values: { teacherId: 't1' } },
           { id: 'a', values: { lessonsPerWeek: 2, minutesPerLesson: 60 } },
+          { id: 'c', values: { teacherId: 't2' } },
+        ]);
+        expect(holdsOf(tx).map((hold) => hold.values[0])).toEqual([['b', 'c', 'a']]);
+        expect(tx.$executeRaw.mock.calls.map(([statement]) => (isHold(statement) ? 'hold' : 'update'))).toEqual(['hold', 'update', 'update']);
+      });
+
+      it('holds nothing for a set that writes no column, and a row that is only in such a set is not asked for', async () => {
+        await updateRequirements(client(), [
+          { id: 'a', values: {} },
           { id: 'b', values: { teacherId: 't1' } },
         ]);
-        expect(holdsOf(tx).map((hold) => hold.values[0])).toEqual([['a'], ['b']]);
-        expect(tx.$executeRaw.mock.calls.map(([statement]) => (isHold(statement) ? 'hold' : 'update'))).toEqual(['hold', 'update', 'hold', 'update']);
+        expect(holdsOf(tx).map((hold) => hold.values[0])).toEqual([['b']]);
       });
 
       it('asks for a row once however many rows of the file name it', async () => {

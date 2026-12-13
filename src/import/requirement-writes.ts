@@ -22,9 +22,10 @@ import { TEACHING_POST_NOT_FOUND } from '../common/problems';
  * their basis (board-fill). Two clocks in one column can do the same, and
  * every other writer of the table uses the API's.
  *
- * The rows an UPDATE changes are held first, in one statement in ascending id order (g586 L-4): the order an UPDATE ... FROM unnest takes its row locks in is
- * the plan's, and two imports of the same school that took the rows of two sets in different orders could end each other in a deadlock (40P01, 409
- * WRITE_CONFLICT). Held in id order they queue instead. The same statement says which of the rows are still there (g586 L-2): a post another administrator
+ * The rows an UPDATE changes are held first, ALL of them (the rows of every set of columns) in one statement in ascending id order (g586 L-4): the order an
+ * UPDATE ... FROM unnest takes its row locks in is the plan's, and two imports of the same school that took the rows in different orders could end each other in
+ * a deadlock (40P01, 409 WRITE_CONFLICT). Held in id order they queue instead. A hold for each set would not do it: the sets come in the order of the file's first
+ * row of each, so two files with the same rows in another order take the sets (and so their rows) in another order. The same statement says which of the rows are still there (g586 L-2): a post another administrator
  * deleted between the read and the write used to be a 404 when each row was its own update, and as a set statement it matched no row and the report said
  * "updated". It is the 404 again, and nothing of the file is saved.
  */
@@ -99,6 +100,9 @@ export async function updateRequirements(tx: PrismaClient, rows: readonly Update
     const key = (Object.keys(row.values) as UpdatableColumn[]).sort().join(',');
     bySet.set(key, [...(bySet.get(key) ?? []), row]);
   }
+  // The rows of every set that writes something, held together before the first UPDATE.
+  const written = [...bySet].filter(([key]) => key.split(',').some((name) => name in UPDATABLE)).flatMap(([, group]) => group.map((row) => row.id));
+  if (written.length > 0) await holdRequirements(tx, written);
   for (const [key, group] of bySet) {
     const names = key.split(',').filter((name): name is UpdatableColumn => name in UPDATABLE);
     if (names.length === 0) continue;
@@ -109,7 +113,6 @@ export async function updateRequirements(tx: PrismaClient, rows: readonly Update
       ...columns.map((c) => Prisma.sql`${c.values}::${c.cast}`),
     ]);
     const names_ = Prisma.join([Prisma.raw('"id"'), ...columns.map((c) => Prisma.raw(`"${c.name}"`))]);
-    await holdRequirements(tx, group.map((row) => row.id));
     await tx.$executeRaw(Prisma.sql`
       UPDATE "TeachingRequirements" AS t
          SET ${sets}, "updatedAt" = ${new Date()}::timestamptz
