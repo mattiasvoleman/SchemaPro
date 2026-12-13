@@ -247,6 +247,17 @@ export async function judgeSeedDatabase(client: PrismaClient): Promise<Refusal |
   return client.$transaction(async (tx) => judgeDatabase(await readDatabase(tx)), { timeout: 30_000, maxWait: 30_000 });
 }
 
+/**
+ * What the högstadium seed says of a deletion that went through (g426 L-3). The count is what the school's people held: a login only they held is gone with the row, and
+ * one another school's person holds as well stays that person's. Either way the person here has none any more, so it is the person who is asked to be invited again.
+ * No Supabase user is touched, and nobody is named.
+ */
+export function describeSeedDeletion(deleted: SeedSchoolDeletion): string {
+  const sentence = 'Deleted the högstadium school.';
+  if (deleted.kind !== 'DELETED' || deleted.logins === 0) return sentence;
+  return `${sentence} Logins that went with their rows: ${deleted.logins}. No Supabase user was touched: invite the person again at /admin/people.`;
+}
+
 /** The sentences a person reads of a result. Counts, never an address and never a name. */
 export function describeResult(result: ResetResult, spec: DemoSpec = DEMO): string {
   switch (result.kind) {

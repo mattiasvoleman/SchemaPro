@@ -52,7 +52,7 @@ import { join } from 'node:path';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { type DemoSpec } from '../../src/demo-school/demo-guard';
-import { resetDemoSchool, describeResult, describeExistingDemoSchool, deleteSeedSchool, judgeSeedDatabase } from '../../prisma/demo-reset';
+import { resetDemoSchool, describeResult, describeExistingDemoSchool, deleteSeedSchool, describeSeedDeletion, judgeSeedDatabase } from '../../prisma/demo-reset';
 import { createDemoSchool } from '../../prisma/demo-school';
 import { spawnSync as spawnTheSeed } from 'node:child_process';
 import { join as joinPath } from 'node:path';
@@ -760,15 +760,37 @@ async function main(): Promise<void> {
     // (10a) the logins the seed school's people held go with their rows, and the result counts them (g426 L-3)
     await check('(10a) the högstadium seed school\'s deletion counts the logins that went with it, and writes none back', async () => {
       const { spec, schoolId } = await demoSchool('h10l');
-      const mine = await owner.user.findFirstOrThrow({ where: { schoolId, role: 'SCHOOL_ADMIN' } });
-      const login = randomUUID();
-      await owner.user.update({ where: { id: mine.id }, data: { authId: login, invitedAt: new Date('2026-11-01T08:00:00.000Z') } });
+      const stranger = await demoSchool('h10ls');
+      const invited = new Date('2026-11-01T08:00:00.000Z');
+      const admin = await owner.user.findFirstOrThrow({ where: { schoolId, role: 'SCHOOL_ADMIN' } });
+      const teacher = await owner.user.findFirstOrThrow({ where: { schoolId, role: 'TEACHER' }, orderBy: { email: 'asc' } });
+      const strangerRow = await owner.user.findFirstOrThrow({ where: { schoolId: stranger.schoolId, role: 'TEACHER' }, orderBy: { email: 'asc' } });
+      const ownLogin = randomUUID();
+      const sharedLogin = randomUUID();
+      await owner.user.update({ where: { id: admin.id }, data: { authId: ownLogin, invitedAt: invited } });
+      // A login another school's person holds as well: a row takes a login another row holds only by the gateway's invitation, which says so (probe (6)).
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw(Prisma.sql`SELECT set_config('app.login_join', ${teacher.id}, true)`);
+        await tx.user.update({ where: { id: strangerRow.id }, data: { authId: sharedLogin, invitedAt: invited } });
+      });
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRaw(Prisma.sql`SELECT set_config('app.login_join', ${teacher.id}, true)`);
+        await tx.user.update({ where: { id: teacher.id }, data: { authId: sharedLogin, invitedAt: invited } });
+      });
       const dry = await deleteSeedSchool(owner, spec, { write: false });
       assert.deepEqual(dry, { kind: 'MAY_BE_DELETED', schoolId }, 'a dry run deletes nothing and counts nothing');
       const deleted = await deleteSeedSchool(owner, spec);
-      assert.deepEqual(deleted, { kind: 'DELETED', schoolId, logins: 1 });
+      // Two: the one only the school held, and the one another school's person holds as well (the count is of the school's people; the other school keeps its row).
+      assert.deepEqual(deleted, { kind: 'DELETED', schoolId, logins: 2 });
       assert.equal(await exists(schoolId), false, 'the school is gone');
-      assert.equal(await owner.user.count({ where: { authId: login } }), 0, 'no row holds the login: it is not written back');
+      assert.equal(await owner.user.count({ where: { authId: ownLogin } }), 0, 'no row holds the login only the school held: it is not written back');
+      assert.equal(await owner.user.count({ where: { authId: sharedLogin } }), 1, 'the other school\'s person keeps the login they held as well');
+      // What the seed says of it: the count, that no Supabase user was touched, and nobody named.
+      assert.equal(
+        describeSeedDeletion(deleted),
+        'Deleted the högstadium school. Logins that went with their rows: 2. No Supabase user was touched: invite the person again at /admin/people.',
+      );
+      assert.equal(describeSeedDeletion({ kind: 'DELETED', schoolId, logins: 0 }), 'Deleted the högstadium school.');
     });
 
     // (10b) a person added at the same time, to the högstadium seed's school: the lock deleteSeedSchool takes is what this holds
