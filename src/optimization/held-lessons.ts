@@ -166,8 +166,16 @@ export function chooseHeldLessons(candidates: readonly HoldLesson[], byHand: rea
   lessonsOfRows(candidates).forEach((lesson, at) => lesson.forEach((half) => boardOf.set(half.id, at)));
   const heldByLesson = new Map<number, string[]>();
   for (const id of held) heldByLesson.set(boardOf.get(id)!, [...(heldByLesson.get(boardOf.get(id)!) ?? []), id]);
+  // A lesson is counted once: where one of its halves is held the lesson is held (the other half alone was let go for the weeks it does not run), and where each is let go for another reason it is
+  // counted under the first of them. Else `offered` (held plus let go) would be two for one lesson on the board.
   const releasedBy = new Map<HoldRelease, Set<number>>();
-  for (const [id, reason] of released) releasedBy.set(reason, (releasedBy.get(reason) ?? new Set<number>()).add(boardOf.get(id)!));
+  const counted = new Set<number>(heldByLesson.keys());
+  for (const [id, reason] of released) {
+    const at = boardOf.get(id)!;
+    if (counted.has(at)) continue;
+    counted.add(at);
+    releasedBy.set(reason, (releasedBy.get(reason) ?? new Set<number>()).add(at));
+  }
   const releasedLessons: Partial<Record<HoldRelease, number>> = {};
   for (const [reason, lessons] of releasedBy) releasedLessons[reason] = lessons.size;
   return { held, released, heldLessons: [...heldByLesson.values()], releasedLessons };

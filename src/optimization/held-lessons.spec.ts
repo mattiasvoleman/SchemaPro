@@ -328,6 +328,15 @@ describe('chooseHeldLessons: counted by the lesson as the board shows it (g669b 
     expect(choice.releasedLessons).toEqual({ NO_POST: 2 });
   });
 
+  it('counts a lesson once when one of its halves is held and the other let go (the post begins on the day the lesson was cut)', () => {
+    const { first, second } = cut(1);
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1, startDate: new Date('2026-12-19') })]);
+    expect(choice.held).toEqual([second.id]);
+    expect(releasedOf(choice)).toEqual({ [first.id]: 'OTHER_WEEKS' });
+    expect(choice.heldLessons).toHaveLength(1);
+    expect(choice.releasedLessons).toEqual({});
+  });
+
   it('counts a chain with a half the school took over once, by the machine\'s half that is held', () => {
     const { first, second } = cut(1);
     const choice = chooseHeldLessons([second], [first], [post({ lessonsPerWeek: 1 })]);
