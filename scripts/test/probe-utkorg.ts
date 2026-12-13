@@ -42,13 +42,13 @@ import type { AddressInfo } from 'node:net';
 import { Client } from 'pg';
 import { PrismaService } from '../../src/database/prisma.service';
 import { ExpoPushClient } from '../../src/notifications/expo-push.client';
-import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { EMAIL_INTERVAL_MS, NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 
 const MARKER = 'h3-utkorg';
 const USERS = 150;
-/** The delivery's step between two mails (EMAIL_INTERVAL_MS). */
-const MAIL_STEP_MS = 500;
+/** The delivery's step between two mails: the delivery's own number, so that a step the code changes is the step the probe judges by (g591 L-4). */
+const MAIL_STEP_MS = EMAIL_INTERVAL_MS;
 /** How much before its place a mail may be stamped: the rounding of a timer, and nothing a stalled host does (that only delays). */
 const EARLY_TOLERANCE_MS = 50;
 
@@ -475,7 +475,7 @@ async function main(): Promise<void> {
       // moves no average. Without a shared pace two processes would be twice as close (about 250 ms).
       const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
       console.log(`       (b) ${gaps.length + 1} mails from ${claimed.join(' + ')} claims: ${Math.round(mean)} ms apart on average, the closest ${Math.min(...gaps)} ms; the database's places ${mails.length}, the closest ${Math.round(Math.min(...mails.slice(1).map((at, i) => at - mails[i]!)))} ms apart (a step is ${MAIL_STEP_MS})`);
-      assert.ok(mean >= 400, `the mails came ${Math.round(mean)} ms apart on average (a step is ${MAIL_STEP_MS})`);
+      assert.ok(mean >= 0.8 * MAIL_STEP_MS, `the mails came ${Math.round(mean)} ms apart on average (a step is ${MAIL_STEP_MS})`);
     });
 
     await check('(b2) the same judgement falls for two processes that do not share the pace, and for places closer than a step', async () => {
@@ -485,17 +485,17 @@ async function main(): Promise<void> {
       assert.equal(mails.length, 0, 'but none of them took a place in the database\'s pace');
       assert.match(paceVerdict(mails, 18, MAIL_STEP_MS) ?? '', /kept a pace of its own/);
       // Places that are one each but closer than a step (what a pace that was not shared would give), and one that is a step apart.
-      assert.match(paceVerdict(Array.from({ length: 18 }, (_, i) => i * 250), 18, MAIL_STEP_MS) ?? '', /ms apart \(a step is 500\)/);
-      assert.match(paceVerdict([0, 500, 936, 1500], 4, MAIL_STEP_MS) ?? '', /places 2 and 3 are 436 ms apart/);
-      assert.equal(paceVerdict([0, 500, 1000, 1500], 4, MAIL_STEP_MS), null);
+      assert.match(paceVerdict(Array.from({ length: 18 }, (_, i) => (i * MAIL_STEP_MS) / 2), 18, MAIL_STEP_MS) ?? '', new RegExp(`ms apart \\(a step is ${MAIL_STEP_MS}\\)`));
+      assert.match(paceVerdict([0, MAIL_STEP_MS, 2 * MAIL_STEP_MS - 64, 3 * MAIL_STEP_MS], 4, MAIL_STEP_MS) ?? '', new RegExp(`places 2 and 3 are ${MAIL_STEP_MS - 64} ms apart`));
+      assert.equal(paceVerdict([0, MAIL_STEP_MS, 2 * MAIL_STEP_MS, 3 * MAIL_STEP_MS], 4, MAIL_STEP_MS), null);
       // The arrivals against the places (nextAt is a place plus a step): on their places, late, and early by half a step, and one in six that did not wait.
-      const next = Array.from({ length: 18 }, (_, i) => 10_000 + 500 * (i + 1));
+      const next = Array.from({ length: 18 }, (_, i) => 10_000 + MAIL_STEP_MS * (i + 1));
       const places = next.map((at) => at - MAIL_STEP_MS);
       assert.equal(earlyVerdict(next, places, MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'on their places');
       assert.equal(earlyVerdict(next, places.map((at) => at + 400), MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'a stalled host: late, all of them');
       assert.equal(earlyVerdict(next, places.map((at, i) => (i === 7 ? at + 3000 : at)), MAIL_STEP_MS, EARLY_TOLERANCE_MS), null, 'one very late mail');
-      assert.match(earlyVerdict(next, places.map((at) => at - 250), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'all of them half a step early');
-      assert.match(earlyVerdict(next, places.map((at, i) => (i % 6 === 5 ? at - 480 : at)), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'every sixth did not wait');
+      assert.match(earlyVerdict(next, places.map((at) => at - MAIL_STEP_MS / 2), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'all of them half a step early');
+      assert.match(earlyVerdict(next, places.map((at, i) => (i % 6 === 5 ? at - (MAIL_STEP_MS - 20) : at)), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /before its place/, 'every sixth did not wait');
       assert.match(earlyVerdict(next, places.slice(1), MAIL_STEP_MS, EARLY_TOLERANCE_MS) ?? '', /arrivals stamped/, 'a mail that was not stamped');
     });
 
