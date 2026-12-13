@@ -82,14 +82,21 @@
  *         CANCELLED, nothing removed, when it went through (g622);
  *   sc-r  a heartbeat, a stop and a failure of the task whose connection the database ended (before the statement, or at the COMMIT), or whose
  *         COMMIT went through and whose answer was lost, are made once more (g623): the run goes on, ends CANCELLED when a DELETE came between the
- *         tries, and keeps the engine's own code and the deadline of a call that timed out; a second try after a commit writes nothing.
+ *         tries, and keeps the engine's own code and the deadline of a call that timed out; a second try after a commit writes nothing;
+ *   sc-w  three starts (a Generera, a second click, a schemaförslag run) queued behind a rewrite of the year each answer 409 SCHEDULE_BUSY after their own 5 s
+ *         and write nothing: no start holds the start lock while it waits for the year's lock, so the second does not wait the first's 5 s on top of its
+ *         own and the third is not answered CANDIDATES_RUNNING for a wait that was not a run (g699 L-6);
+ *   sc-x  a restore whose COMMIT waits past the 5 s for the year's lock for the lessons (ML409), held by a confirmation in progress, answers 409
+ *         SCHEDULE_BUSY with nothing written, and the same wait at the COMMIT of a write in the shape of Generera's persist is what a run stores as
+ *         GENERATE_LOCK_TIMEOUT, not a 500 (g675 I-3).
  *
  * Interleavings are made the way the rest of the probe makes them: a holder
  * parked on a promise inside its transaction, the other side started, its wait
  * read from pg_stat_activity, then the holder released. The task of a run is
  * the service's own fire-and-forget; it is awaited by the service's registry
- * of runs in flight, not by a clock. Two checks wait a clock on purpose: the
- * 5 s lock_timeouts of sc-f (a hand edit) and sc-g (a restore).
+ * of runs in flight, not by a clock. Four checks wait a clock on purpose: the
+ * 5 s lock_timeouts of sc-f (a hand edit), sc-g (a restore), sc-w (three starts)
+ * and sc-x (a COMMIT).
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`, its pool
  * opener and the API's URL (a second pool, so a held transaction and the call
@@ -114,8 +121,10 @@ import { BASIS_PARTS } from '../../src/optimization/candidate-basis';
 import { OptimizationJobsService } from '../../src/optimization/optimization-jobs.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../../src/optimization/regeneration-lock';
+import { runFailureOf } from '../../src/optimization/run-failure';
 import { ScheduleCandidatesService, yearHasActiveCandidateRun } from '../../src/optimization/schedule-candidates.service';
 import { deviationsFinding } from '../../src/publication/deviation-finding';
+import { enterGrundschemaWrite } from '../../src/publication/publish-mode';
 import { LunchSettingsService } from '../../src/resources/lunch-settings.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
 
@@ -1298,6 +1307,53 @@ export async function scheduleCandidateChecks(
       const done = await rewriting;
       assert.ok(done.ok, `the rewrite failed: ${done.ok ? '' : describe(done.error)}`);
       console.log(`     sc-w: three starts behind a rewrite answered ${said.map((answer) => `${answer.code} after ${answer.ms} ms`).join(', ')}`);
+    });
+
+    await check('(sc-x) a write whose COMMIT waits past the 5 s for the year’s lessons lock answers 409 SCHEDULE_BUSY for a restore and is stored as GENERATE_LOCK_TIMEOUT for Generera, not a 500 (g675 I-3)', async () => {
+      const target = (await versionRows()).at(-1)!;
+      const lessonsBefore = sortedContent(await masters());
+      const versionsBefore = (await versionRows()).length;
+      // Another write that is being confirmed holds the lock the constraint takes at COMMIT (ML409, 20270331090000), and holds it past the 5 s.
+      const confirming = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await confirming.connect();
+      try {
+        await confirming.query('BEGIN');
+        await confirming.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [year]);
+        const [{ pid }] = (await confirming.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows as [{ pid: number }];
+
+        // 1. A restore: its body is done, its 5 s lock_timeout still holds, and the COMMIT is where it waits.
+        const began = Date.now();
+        const restoring = settled(new ScheduleVersionsService(second, silent as never).restore(target.id, admin));
+        const wait = await waitingOn(owner, pid, /COMMIT/i, restoring, 'the restore');
+        const busy = bodyOf((await restoring as { ok: false; error: unknown }).error);
+        const waited = Date.now() - began;
+        assert.deepEqual([busy.status, busy.code], [409, SCHEDULE_BUSY], JSON.stringify(busy));
+        assert.ok(waited >= 4_900, `the restore gave up after ${waited} ms`);
+        assert.deepEqual(sortedContent(await masters()), lessonsBefore, 'the refused restore changed the lessons');
+        assert.equal((await versionRows()).length, versionsBefore, 'the refused restore left its safety version');
+
+        // 2. Generera's own write: a hand-made write in the shape of its persist (the year's lock, a lesson moved) meets the same wait, and the error that
+        // comes out of the COMMIT is the one a run stores as GENERATE_LOCK_TIMEOUT.
+        const moved = await generatedMaster(sv, g7a);
+        const day = await freeDayFor(moved.id);
+        const persisting = settled(
+          second.withRls(admin, async (tx) => {
+            await enterGrundschemaWrite(tx, s);
+            await lockYearForRegeneration(tx, year, SCHEDULE_BUSY);
+            await tx.masterLesson.update({ where: { id: moved.id }, data: { dayOfWeek: day } });
+          }),
+        );
+        const persistWait = await waitingOn(owner, pid, /COMMIT/i, persisting, 'the write');
+        const out = await persisting;
+        assert.ok(!out.ok, 'the write that waited at its COMMIT past 5 s went through');
+        const stored = runFailureOf(out.error);
+        assert.equal(stored.code, 'GENERATE_LOCK_TIMEOUT', `a run stores ${stored.code} for ${describe(out.error)}`);
+        assert.equal((await one<{ dayOfWeek: number }>(`SELECT "dayOfWeek" FROM "MasterLessons" WHERE id = $1`, [moved.id])).dayOfWeek, moved.dayOfWeek, 'the refused write moved the lesson');
+        console.log(`     sc-x: the restore waited ${wait.waitEvent} in ${wait.query} and answered ${busy.code} after ${waited} ms; Generera's write waited in ${persistWait.query} and is stored as ${stored.code}`);
+      } finally {
+        await confirming.query('ROLLBACK').catch(() => undefined);
+        await confirming.end();
+      }
     });
 
     await check('(sc-h) a generate whose fetch predates an apply is GENERATE_STALE; a job’s solve refuses an apply and a start, and a hand delete during it ends the job GENERATE_STALE', async () => {
