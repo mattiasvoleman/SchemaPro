@@ -59,6 +59,7 @@ vi.mock("@/components/placements/write-in-dialog", () => {
         <p data-testid="name-row">{nameOf({ rowId: "row-1", requirementId: "post-ma" })}</p>
         <p data-testid="name-gone">{nameOf({ rowId: "no-such-row", requirementId: "post-ma" })}</p>
         <p data-testid="name-block">{nameOf({ rowId: "block-row", blockId: "b-1" })}</p>
+        <p data-testid="name-block-gone">{nameOf({ rowId: "block-row", blockId: "no-such-block" })}</p>
         <button onClick={onClose}>stub-close</button>
       </div>
     ),
@@ -134,7 +135,17 @@ const ready = async () => {
 };
 const openButton = () => screen.getByRole("button", { name: "openButton" });
 const renderBlocks = (): PlacementBoard["blocks"] => [
-  { id: "b-1", name: "Språkval åk 7", memberIds: [], lengths: [], recurrence: null, followsBlockId: null, cannotPlace: null, rows: [], rowsKey: "e3b0c44298fc1c14" },
+  {
+    id: "b-1",
+    name: "Språkval åk 7",
+    memberIds: ["post-ma"],
+    lengths: [60],
+    recurrence: "ALL_WEEKS",
+    followsBlockId: null,
+    cannotPlace: null,
+    rows: [{ id: "block-row", dayOfWeek: 3, startTime: "09:00", endTime: "10:00", minutes: 60, recurrence: "ALL_WEEKS", rooms: [], changedAt: "2026-11-16T09:00:00.000Z", verdicts: [] }],
+    rowsKey: "e3b0c44298fc1c14",
+  },
 ];
 
 beforeEach(() => {
@@ -200,7 +211,7 @@ describe("the button Skriv in förläggningarna", () => {
     expect(open).toHaveAttribute("data-active", "false");
   });
 
-  it("names a förläggning left by its post and the day and clock of its row, and a block's by the block, and a row the week no longer has by its post alone", async () => {
+  it("names a förläggning left by its post and the day and clock of its row, a block's by the block and the day and clock of its lesson, and a row the week no longer has by its post alone", async () => {
     renderPage();
     await ready();
 
@@ -209,6 +220,8 @@ describe("the button Skriv in förläggningarna", () => {
     // The translators of this file echo their keys, so the day is its number: "2 10:00–11:00" is Tuesday at ten.
     expect((await screen.findByTestId("name-row")).textContent).toBe("Matematik 7A 2 10:00–11:00");
     expect(screen.getByTestId("name-gone").textContent).toBe("Matematik 7A");
-    expect(screen.getByTestId("name-block").textContent).toBe("Språkval åk 7");
+    expect(screen.getByTestId("name-block").textContent).toBe("Språkval åk 7 3 09:00–10:00");
+    // A block the board does not have is named as one, never as nothing (an empty name leaves a line that begins with a colon).
+    expect(screen.getByTestId("name-block-gone").textContent).toBe("gone");
   });
 });

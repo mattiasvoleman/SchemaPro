@@ -3665,6 +3665,7 @@
     "otherRowRefused": "Ändringen sparades inte: lektionen {when} på samma post skulle inte hålla. {reason}",
     "stillFailing": "{count, plural, one {En lektion på posten håller fortfarande inte} other {# lektioner på posten håller fortfarande inte}}, och Generera körs inte förrän de håller igen: {rows}",
     "block": {
+      "gone": "ett block som inte längre finns",
       "brickText": "{minutes} min, {count, plural, one {# post} other {# poster}}",
       "brickLabel": "{block}, {minutes} min, {count, plural, one {# post} other {# poster}}",
       "cardRooms": "{chosen, plural, =0 {Motorn väljer sal} other {Sal på # av {total} poster}}",

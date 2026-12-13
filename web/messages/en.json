@@ -3665,6 +3665,7 @@
     "otherRowRefused": "The change was not saved: the lesson {when} on the same post would not hold. {reason}",
     "stillFailing": "{count, plural, one {One lesson on the post still does not hold} other {# lessons on the post still do not hold}}, and Generate does not run until they do: {rows}",
     "block": {
+      "gone": "a block that no longer exists",
       "brickText": "{minutes} min, {count, plural, one {# entry} other {# entries}}",
       "brickLabel": "{block}, {minutes} min, {count, plural, one {# entry} other {# entries}}",
       "cardRooms": "{chosen, plural, =0 {The engine chooses the room} other {Room for # of {total} entries}}",
