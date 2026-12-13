@@ -387,7 +387,8 @@ describe("how a failed write is told", () => {
     it("adds no stop to a sentence that has one, and none to a sentence that no note follows (g709 F5)", () => {
       // Two rules: the note of the other one follows the sentence, which already ends where it ends.
       const two = toldWith(new ApiError(409, "Salen är upptagen.", "MASTER_LESSON_REFUSED", { reasons: "ROOM,LUNCH" }));
-      expect(two).toEqual([`Salen är upptagen. ${timetable(sv)("moreReasons", { count: 1 })}`]);
+      const note = (timetable(sv) as unknown as (key: string, values: Record<string, number>) => string)("moreReasons", { count: 1 });
+      expect(two).toEqual([`Salen är upptagen. ${note}`]);
       toasts.error.mockClear();
       // One rule: nothing follows, and the sentence is left as the gateway wrote it, stop or none.
       expect(toldWith(new ApiError(409, "Något gick fel", "MASTER_LESSON_REFUSED", { reasons: "ROOM" }))).toEqual(["Något gick fel"]);
