@@ -355,11 +355,10 @@ describe('UsersService', () => {
     });
 
     it('rejects a group assignment for a non-student before touching anything', async () => {
-      await expect(
-        service.create(createDto({ studentGroupId: GROUP_ID }), testUser()),
-      ).rejects.toThrow(
-        new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS }),
-      );
+      // toThrow(<an exception>) compares the message only: the code is pinned by what the response says (g732 fynd 6).
+      await expect(service.create(createDto({ studentGroupId: GROUP_ID }), testUser())).rejects.toMatchObject({
+        response: { message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS },
+      });
 
       expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
       expect(prisma.withRls).not.toHaveBeenCalled();
@@ -1904,9 +1903,9 @@ describe('UsersService', () => {
           { role: UserRole.TEACHER, studentGroupId: GROUP_ID },
           testUser(),
         ),
-      ).rejects.toThrow(
-        new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS }),
-      );
+      ).rejects.toMatchObject({
+        response: { message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS },
+      });
 
       expect(tx.user.update).not.toHaveBeenCalled();
     });
