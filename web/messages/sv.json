@@ -7650,7 +7650,6 @@
   "directReach": {
     "title": "Ändringen når familjerna direkt",
     "published": "Skolan publicerar i läget Direkt, och en publicering gäller {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
-    "publishedNoPeriod": "Skolan publicerar i läget Direkt. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
     "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. När du tar bort en hel lektion ur schemat skickas ingen notis. Lärarna ser ändringen i sin kalender.",
     "audience": "I skolan finns {pupils, plural, one {# elev} other {# elever}} och {guardians, plural, one {# vårdnadshavare} other {# vårdnadshavare}} som kan få en notis. En ändring når bara dem som har lektionen.",
     "draftOffer": "Vill du arbeta med schemat utan att något når familjerna förrän du publicerar, byt till utkast. Då ligger ändringarna som ett utkast tills du publicerar dem.",

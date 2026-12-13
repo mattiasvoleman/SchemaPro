@@ -7650,7 +7650,6 @@
   "directReach": {
     "title": "The change reaches families straight away",
     "published": "The school publishes in Direkt mode, and a publication covers {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
-    "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
     "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. When you remove a whole lesson from the timetable, no notice is sent. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
     "draftOffer": "If you want to work on the timetable without anything reaching families until you publish, switch to draft. Your changes are then kept as a draft until you publish them.",
