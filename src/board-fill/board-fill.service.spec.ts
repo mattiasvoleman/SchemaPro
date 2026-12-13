@@ -22,7 +22,9 @@ import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
+import * as fillPlanModule from './fill-plan';
 import { FillReads } from './fill-reads';
+import * as fillUnitsModule from './fill-units';
 
 /*
  * LÄGG DET SOM GÅR, the service (E7a): what it reads and what it writes, with the tray, the judge and the world faked. The planner has its own spec
@@ -601,6 +603,108 @@ describe('BoardFillService', () => {
         const basis = (await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).basis;
         await expect(service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin)).rejects.toThrow(ConflictException);
         expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('the groups a subject has in a year, laid as a unit (E14)', () => {
+      const TEACHER_B = '55555555-5555-4555-8555-555555555555';
+      const TEACHER_C = '66666666-6666-4666-8666-666666666666';
+      /** Two groups (ga, gb) that each take a pupil from each of the three classes, in year 7 (the year of the world's classes). */
+      const withGroups = (): void => {
+        const data = { ...world.data, lessons: [], posts: [], groups: [...world.data.groups], rosters: { ...world.data.rosters, membersByGroup: new Map(world.data.rosters.membersByGroup), groupsByStudent: new Map([...world.data.rosters.groupsByStudent].map(([id, set]) => [id, new Set(set)])), gradeOfGroup: new Map(world.data.rosters.gradeOfGroup) } };
+        ['ga', 'gb'].forEach((name, index) => {
+          data.groups.push({ id: name, name, kind: 'TEACHING_GROUP', halfOfId: null, replacesSubjectId: null, gradeLevel: 7 });
+          const pupils = world.classIds.map((classId) => `p-${classId}-${index + 1}`);
+          data.rosters.membersByGroup.set(name, new Set(pupils));
+          for (const pupil of pupils) data.rosters.groupsByStudent.get(pupil)!.add(name);
+          data.rosters.gradeOfGroup.set(name, 7);
+        });
+        (readSwapData as jest.Mock).mockResolvedValue(data);
+      };
+      const pair = () => [brick({ studentGroupId: 'ga' }), brick({ postId: POST_B, studentGroupId: 'gb', teacherId: TEACHER_B })];
+      beforeEach(() => {
+        withGroups();
+        bricks = pair();
+        (judgeLessons as jest.Mock).mockImplementation(async (_tx, _masters, _world, items: unknown[]) => items.map(() => ({ ok: true, refusals: [], exempted: [], exemptable: false })));
+      });
+
+      it('lays the two groups at one time, asks the judge about both lessons beside each other, and says no block for them', async () => {
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        expect(proposal.placed.map((entry) => entry.key).sort()).toEqual(pair().map(keyOf).sort());
+        expect(new Set(proposal.placed.map((entry) => `${entry.dayOfWeek} ${entry.startMinutes}`)).size).toBe(1);
+        expect(proposal.placed.every((entry) => entry.blockId === undefined)).toBe(true);
+        const asked = (judgeLessons as jest.Mock).mock.calls.map((call) => call[3] as Array<{ alongside: unknown[] }>).find((items) => items.length === 2)!;
+        expect(asked.map((item) => item.alongside.length)).toEqual([1, 1]);
+      });
+
+      it('asks the judge about the next time when it refuses one, and lays the groups where it lets them through', async () => {
+        let first: string | null = null;
+        (judgeLessons as jest.Mock).mockImplementation(async (_tx, _masters, _world, items: Array<{ candidate: { dayOfWeek: number; startMinutes: number } }>) => {
+          first ??= `${items[0]!.candidate.dayOfWeek} ${items[0]!.candidate.startMinutes}`;
+          return items.map((item) => ({ ok: `${item.candidate.dayOfWeek} ${item.candidate.startMinutes}` !== first, refusals: [], exempted: [], exemptable: false }));
+        });
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        expect(proposal.placed).toHaveLength(2);
+        expect(new Set(proposal.placed.map((entry) => `${entry.dayOfWeek} ${entry.startMinutes}`)).size).toBe(1);
+      });
+
+      it('lays a group that no unit takes one at a time: a lone group, or a group whose teacher the other has too', async () => {
+        bricks = [brick({ studentGroupId: 'ga' }), brick({ postId: POST_B, studentGroupId: 'gb', teacherId: TEACHER })];
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.placed).toHaveLength(2);
+        expect(new Set(proposal.placed.map((entry) => `${entry.dayOfWeek} ${entry.startMinutes}`)).size).toBe(2);
+        bricks = [brick({ studentGroupId: 'ga' }), brick({ postId: POST_B, studentGroupId: 'c2', teacherId: TEACHER_C })];
+        expect((await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).placed).toHaveLength(2);
+      });
+
+      const timeOf = (entry: { dayOfWeek: number; startMinutes: number }): string => `${entry.dayOfWeek} ${entry.startMinutes}`;
+
+      it('lays the single bricks around the unit: a lesson of a class whose pupils sit in the two groups is not laid at the unit\'s time (g727)', async () => {
+        const single = brick({ postId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', studentGroupId: 'c1', teacherId: TEACHER_C });
+        bricks = [...pair(), single];
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        const unitAt = new Set(proposal.placed.filter((entry) => entry.key !== keyOf(single)).map(timeOf));
+        expect(unitAt.size).toBe(1);
+        expect(unitAt.has(timeOf(proposal.placed.find((entry) => entry.key === keyOf(single))!))).toBe(false);
+      });
+
+      it('asks the units about the starts that grow, as the single bricks are: twelve cards of two groups stand at twelve times, where the frame\'s two ends a day would hold ten (g727)', async () => {
+        bricks = Array.from({ length: 12 }, (_, index) => [brick({ studentGroupId: 'ga', nth: index + 1 }), brick({ postId: POST_B, studentGroupId: 'gb', teacherId: TEACHER_B, nth: index + 1 })]).flat();
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        const perTime = new Map<string, number>();
+        for (const entry of proposal.placed) perTime.set(timeOf(entry), (perTime.get(timeOf(entry)) ?? 0) + 1);
+        expect(perTime.size).toBe(12);
+        expect([...perTime.values()].every((count) => count === 2)).toBe(true);
+      });
+
+      it('asks the single bricks about the starts that grow: twelve lessons of one class are laid on a week with nothing in it, where the frame\'s two ends a day would hold ten (g727)', async () => {
+        bricks = Array.from({ length: 12 }, (_, index) => brick({ studentGroupId: 'c1', nth: index + 1 }));
+        const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(proposal.left).toEqual([]);
+        expect(proposal.placed).toHaveLength(12);
+      });
+
+      it('asks the unit step and the single step the same way: the points, in steps of five minutes, and the starts that grow (g727)', async () => {
+        const unitsSpy = jest.spyOn(fillUnitsModule, 'planUnits');
+        const planSpy = jest.spyOn(fillPlanModule, 'planFill');
+        try {
+          await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+          expect(unitsSpy.mock.calls[0]![3]).toMatchObject({ starts: 'POINTS', stepMinutes: 5, growStarts: true });
+          expect(planSpy.mock.calls[0]![3]).toMatchObject({ starts: 'POINTS', stepMinutes: 5, growStarts: true });
+        } finally {
+          unitsSpy.mockRestore();
+          planSpy.mockRestore();
+        }
+      });
+
+      it('takes what the unit\'s lessons will write off what the move round may write', async () => {
+        await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, asAdmin);
+        const [, , , , given] = (fillByMoving as jest.Mock).mock.calls[0] as [unknown, unknown, unknown[], unknown, FillMoveOptions];
+        expect(given.maxWrites).toBe(FILL_MAX_WRITES - 2);
       });
     });
 
