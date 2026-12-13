@@ -5,6 +5,11 @@ import { PLACEMENT_WRITE_SCENARIO } from "./stub/fixtures/timplan-board";
 import { TEACHERS } from "./stub/fixtures/world";
 import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Förlägg i veckan, the moment before the drag tools are here (lib/placement-drag-tools.ts is fetched when the page is up, not with it), and
  * a fetch that never succeeds. The jsdom tests (page.test.tsx) hold the module back with a promise; here it is the real chunk, held and

@@ -2,6 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { scanBothSchemes, setScheme } from "./axe";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Grundschemat, E7a "Lägg det som går": the button in the board's toolbar, the dialog, and the proposal drawn on the board.
  *
