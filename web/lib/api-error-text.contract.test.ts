@@ -42,7 +42,9 @@ const FAILURE = String.raw`(?:error|err|e|ex|cause|caught|failure|reason|excepti
  *   - `errorText(t, x, "")` and the like (a helper that takes the fallback for a failure with no code of its own): an empty fallback
  *     is the failure's own `message`, so pass `tCommon`, which says a 404, a 429, a 5xx and a lost connection in the reader's language;
  *   - a toast whose text reads `x.message` or `x?.message` anywhere in the call, for any of the names above and however long the call is;
- *   - an optional chain on the failure's message wherever it is: `error?.message ?? t("failed")` is the same read as the ternary above.
+ *   - an optional chain on the failure's message wherever it is: `error?.message ?? t("failed")` is the same read as the ternary above;
+ *   - the message alone in braces, as JSX text, a prop or a piece of a template (`<p>{error.message}</p>`, `title={e.message}`,
+ *     `${error.message}`), and handed to a state setter (`setMessage(error.message)`) (g439 L-1).
  */
 const RAW_SINKS: ReadonlyArray<readonly [string, RegExp]> = [
   ["instanceof ? x.message :", /(\b\w+) instanceof (?:Api)?Error(?: && \1\??\.message)?\s*\?\s*\1\??\.message\s*:\s*[^\n;]+/g],
@@ -52,6 +54,8 @@ const RAW_SINKS: ReadonlyArray<readonly [string, RegExp]> = [
   ["errorText(…, \"\")", /\b(?:errorText|failureText|publicationErrorText)\(\s*(?:\w+,\s*)?[\w.]+,\s*""\s*\)/g],
   ["toast reads x.message", new RegExp(String.raw`toast\.(?:error|warning|info|message)\([^;]{0,2000}?\b${FAILURE}\??\.message\b`, "g")],
   ["x?.message", new RegExp(String.raw`\b${FAILURE}\?\.message\b`, "g")],
+  ["{x.message}", new RegExp(String.raw`[^\n]{0,60}\{\s*${FAILURE}\.message\s*\}`, "g")],
+  ["setX(x.message)", new RegExp(String.raw`\bset[A-Z]\w*\(\s*${FAILURE}\.message\b`, "g")],
 ];
 
 /**
@@ -79,6 +83,21 @@ const NOT_A_SENTENCE: ReadonlyArray<{ file: string; hit: string; why: string }> 
     file: "lib/queries.ts",
     hit: "error instanceof Error ? error.message : \"Importen avbröts.",
     why: "the row a later import batch stopped at keeps the failure's `message` and carries the failure itself (`failure`), which the dialog says through apiErrorText",
+  },
+  {
+    file: "app/[locale]/(app)/admin/staffing/staffing-proposal-dialog.tsx",
+    hit: "${who}: ${error.message}",
+    why: "the last resort for a refused row of a proposal that this page has no sentence for: the gateway's Swedish row",
+  },
+  {
+    file: "components/import/csv-import-dialog.tsx",
+    hit: "`}>{error.message}",
+    why: "a row of the import's own list of row errors (`{ row, message }`), not a caught failure",
+  },
+  {
+    file: "components/timplan/timplan-import-dialog.tsx",
+    hit: "`}>{error.message}",
+    why: "a row of the import's own list of row errors (`{ row, message }`), not a caught failure",
   },
 ];
 
@@ -109,6 +128,10 @@ const FORMS: ReadonlyArray<readonly [string, string]> = [
   ["a toast on an optional chain", 'toast.error(error?.message ?? t("x"))'],
   ["a toast whose text is long", `toast.error("${"x".repeat(1500)}" + error.message)`],
   ["an optional chain outside a toast", 'setMessage(failure?.message ?? "")'],
+  ["JSX text", "<p>{error.message}</p>"],
+  ["a prop", "<Alert title={e.message} />"],
+  ["a state setter", "setMessage(error.message)"],
+  ["a template outside a toast", "const line = `${who}: ${error.message}`"],
 ];
 
 const SINKS_FOUND = (line: string): string[] => RAW_SINKS.filter(([, pattern]) => new RegExp(pattern.source, pattern.flags).test(line)).map(([name]) => name);

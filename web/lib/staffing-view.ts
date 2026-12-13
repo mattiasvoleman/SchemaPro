@@ -81,12 +81,13 @@ export function cellValue(
   teacher: Pick<TeacherLoad, "subjects">,
   subjectId: string,
   unit: UnitView,
+  percent: (value: number) => string = formatPercent,
 ): { subject: SubjectLoad; text: string } | null {
   const subject = teacher.subjects.find((entry) => entry.subjectId === subjectId);
   if (!subject) return null;
   if (unit === "minutes") return { subject, text: String(subject.minutesPerWeek) };
   if (subject.percentOfEmployment === null) return null;
-  return { subject, text: `${formatPercent(subject.percentOfEmployment)} %` };
+  return { subject, text: `${percent(subject.percentOfEmployment)} %` };
 }
 
 /** The groups a teacher carries in one subject, for the cell's tooltip. */

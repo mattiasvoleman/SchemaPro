@@ -252,7 +252,7 @@ export function StaffingMatrix({
                   ) : null}
                 </th>
                 {columns.map((subject) => {
-                  const cell = cellValue(teacher, subject.id, unit);
+                  const cell = cellValue(teacher, subject.id, unit, formatPercent);
                   const groups = cell
                     ? groupsInSubject(requirements, teacher.userId, subject.id, groupName)
                     : [];

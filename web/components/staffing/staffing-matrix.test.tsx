@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { TeacherLoad, TeacherLoadReport } from "@/lib/teacher-load";
 import { StaffingMatrix } from "./staffing-matrix";
 
+const reader = vi.hoisted(() => ({ locale: "sv" }));
 vi.mock("next-intl", () => ({
-  useLocale: () => "sv",
+  useLocale: () => reader.locale,
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));
@@ -232,6 +233,17 @@ describe("StaffingMatrix", () => {
       "title",
       "cellLabel(Anna Ek|Naturorientering|300) · cellGroups(7A)",
     );
+  });
+
+  it("writes the percent view with the reader's decimal mark: a point on an English page", () => {
+    reader.locale = "en";
+    try {
+      renderMatrix({ unit: "percent" });
+      const anna = screen.getByRole("row", { name: /Anna Ek/ });
+      expect(within(anna).getAllByRole("cell")[0]?.textContent).toBe("53.3 %");
+    } finally {
+      reader.locale = "sv";
+    }
   });
 
   it("switches the cells to percent of employment, and leaves a teacher without a post empty", () => {
