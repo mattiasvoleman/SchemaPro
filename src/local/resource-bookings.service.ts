@@ -16,7 +16,7 @@ import { markedIds } from '../users/person-protections';
 import { decisionNotice, initialStatus } from '../room-bookings/booking-decision';
 import type { CreateResourceBookingDto, DecideResourceBookingDto } from './dto/resource-booking.dto';
 import type { ResourceBookingResponse, ResourceBookingResult } from './local-types';
-import { BOOKING_ALREADY_DECIDED, BOOKING_ONLY_BOOKER, REQUEST_NOT_VALID, RESOURCE_BOOKING_NOT_FOUND } from '../common/problems';
+import { BOOKING_ALREADY_DECIDED, BOOKING_ONLY_BOOKER, REQUEST_NOT_VALID, RESOURCE_BOOKING_NOT_FOUND, RESOURCE_QUANTITY_SHORT } from '../common/problems';
 
 /**
  * The trigger that keeps two active bookings of one resource to its quantity
@@ -68,7 +68,7 @@ export class ResourceBookingsService {
       });
       if (!resource) throw new BadRequestException({ message: 'Resource not found.', code: REQUEST_NOT_VALID, params: { reason: 'RESOURCE_NOT_FOUND' } });
       if (quantity > resource.quantity) {
-        throw new BadRequestException(`Det finns bara ${resource.quantity} av resursen.`);
+        throw new BadRequestException({ message: `Det finns bara ${resource.quantity} av resursen.`, code: RESOURCE_QUANTITY_SHORT, params: { quantity: resource.quantity } });
       }
       const status = initialStatus(resource.requiresApproval, user.role);
       const booking = await tx.resourceBooking

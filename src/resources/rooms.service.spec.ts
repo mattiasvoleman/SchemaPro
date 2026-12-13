@@ -377,6 +377,34 @@ describe('RoomsService', () => {
         );
       });
 
+      it('sends the same names, flat, to the web: a block marked "block" (both languages) and not "blocket", the first five, how many more and how many in all', async () => {
+        placed(
+          ['Idrott och hälsa', '7A'],
+          ['Idrott och hälsa', '7B'],
+          ['Idrott och hälsa', '8A'],
+          ['Idrott och hälsa', '8B'],
+          ['Idrott och hälsa', '9A'],
+          ['Idrott och hälsa', '9B'],
+        );
+        tx.teachingBlockPlacementRoom.findMany.mockResolvedValue([
+          { placement: { block: { name: 'Språkval 7' } }, requirement: { subject: { name: 'Tyska' }, studentGroup: { name: 'Ty7' } } },
+        ]);
+        const refused = (await service.remove(ROOM_ID, testUser()).catch((error: unknown) => error)) as BadRequestException;
+        expect(refused.getResponse()).toEqual(
+          expect.objectContaining({
+            code: 'ROOM_HAS_PLACEMENTS',
+            params: { shown: 'Idrott och hälsa 7A, Idrott och hälsa 7B, Idrott och hälsa 8A, Idrott och hälsa 8B, Idrott och hälsa 9A', more: 2, count: 7 },
+          }),
+        );
+
+        // Fewer than five: the block is listed, marked with the word both languages use.
+        placed(['Idrott och hälsa', '7A']);
+        const few = (await service.remove(ROOM_ID, testUser()).catch((error: unknown) => error)) as BadRequestException;
+        expect(few.getResponse()).toEqual(
+          expect.objectContaining({ code: 'ROOM_HAS_PLACEMENTS', params: { shown: 'Idrott och hälsa 7A, block Språkval 7 (Tyska Ty7)', more: 0, count: 2 } }),
+        );
+      });
+
       it('deletes a room no förläggning names', async () => {
         tx.teachingRequirementPlacement.findMany.mockResolvedValue([]);
         tx.room.delete.mockResolvedValue({ id: ROOM_ID });
@@ -442,6 +470,20 @@ describe('RoomsService', () => {
           'Salen är den enda som är låst för Matematik, Fysik. Ta bort eller ändra låsningen först.',
         ),
       );
+    });
+
+    it('sends the subjects it names, and says whether it names any, flat to the web', async () => {
+      givenRules([
+        { kind: 'LOCK', subject: 'Matematik', roomIds: [ROOM_ID] },
+        { kind: 'LOCK', subject: 'Fysik', roomIds: [ROOM_ID] },
+      ]);
+      const refused = (await service.remove(ROOM_ID, testUser()).catch((error: unknown) => error)) as BadRequestException;
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code: 'ROOM_SOLE_LOCK', params: { subjects: 'Matematik, Fysik', known: 'YES' } }));
+
+      // A lock with no subject to name: the web says "ett ämne", and `known` is what makes it.
+      givenRules([{ kind: 'LOCK', subject: undefined as unknown as string, roomIds: [ROOM_ID] }]);
+      const unnamed = (await service.remove(ROOM_ID, testUser()).catch((error: unknown) => error)) as BadRequestException;
+      expect(unnamed.getResponse()).toEqual(expect.objectContaining({ code: 'ROOM_SOLE_LOCK', params: { subjects: '', known: 'NO' } }));
     });
 
     it('deletes a room no lock names, whatever else in the school is locked', async () => {

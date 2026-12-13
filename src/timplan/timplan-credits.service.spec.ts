@@ -171,16 +171,20 @@ describe('TimplanCreditsService', () => {
       expect(prisma.withRls).not.toHaveBeenCalled();
     });
 
-    it('answers a key the read could not see coming with a 400 naming the field', async () => {
+    it.each([
+      ['TimplanCredits_academicYearId_schoolId_fkey', 'academicYearId', 'ACADEMIC_YEAR_NOT_FOUND'],
+      ['TimplanCredits_subjectId_schoolId_fkey', 'subjectId', 'SUBJECT_NOT_FOUND'],
+      ['TimplanCredits_studentGroupId_schoolId_fkey', 'studentGroupId', 'STUDENT_GROUP_NOT_FOUND'],
+    ])('answers %s, a key the read could not see coming, with a 400 naming the field and its own code', async (constraint, field, code) => {
       tx.timplanCredit.create.mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('Foreign key constraint violated on the constraint: `TimplanCredits_subjectId_schoolId_fkey`', {
+        new Prisma.PrismaClientKnownRequestError(`Foreign key constraint violated on the constraint: \`${constraint}\``, {
           code: 'P2003',
           clientVersion: Prisma.prismaVersion.client,
         }),
       );
-      await expect(service.create(body(), testUser())).rejects.toThrow(
-        new BadRequestException('subjectId: finns inte i skolan.'),
-      );
+      const error = await service.create(body(), testUser()).catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect((error as BadRequestException).getResponse()).toEqual({ message: `${field}: finns inte i skolan.`, code });
     });
 
     it('answers a CHECK reached past the DTO with a 400 naming the field', async () => {

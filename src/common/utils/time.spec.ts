@@ -72,6 +72,19 @@ describe('parseDateString', () => {
       'Invalid date: 2026-13-45.',
     );
   });
+
+  it('tells the web which of the two it was, so that a date of the right shape is not told to take that shape', () => {
+    const sent = (input: string) => {
+      try {
+        parseDateString(input);
+      } catch (error) {
+        return (error as BadRequestException).getResponse();
+      }
+      throw new Error('not refused');
+    };
+    expect(sent('5 maj')).toEqual(expect.objectContaining({ code: 'DATE_INVALID', params: { value: '5 maj', kind: 'FORMAT' } }));
+    expect(sent('2026-13-45')).toEqual(expect.objectContaining({ code: 'DATE_INVALID', params: { value: '2026-13-45', kind: 'NO_SUCH_DATE' } }));
+  });
 });
 
 describe('zonedTimeToUtc', () => {

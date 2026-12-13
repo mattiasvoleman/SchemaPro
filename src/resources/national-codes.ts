@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { NATIONAL_CODE_UNKNOWN } from '../common/problems';
 
 /**
  * The national ämneskod a school subject is mapped to, as the client wrote it,
@@ -56,6 +57,6 @@ export async function assertNationalCodeIsKnown(
     select: { code: true },
   });
   if (!known) {
-    throw new BadRequestException(unknownNationalCodeMessage(code));
+    throw new BadRequestException({ message: unknownNationalCodeMessage(code), code: NATIONAL_CODE_UNKNOWN, params: { value: code } });
   }
 }

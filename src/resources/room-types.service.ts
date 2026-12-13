@@ -4,6 +4,7 @@ import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { CreateRoomTypeDto, UpdateRoomTypeDto } from './dto/room-type.dto';
+import { ROOM_TYPE_IN_USE } from '../common/problems';
 
 /**
  * Room types a school owns and edits itself.
@@ -71,10 +72,13 @@ export class RoomTypesService {
           rooms > 0 ? `${rooms} sal(ar)` : null,
           subjects > 0 ? `${subjects} ämne(n)` : null,
         ].filter(Boolean);
-        throw new BadRequestException(
-          `Salstypen används av ${parts.join(' och ')} och kan inte tas bort. ` +
+        throw new BadRequestException({
+          message:
+            `Salstypen används av ${parts.join(' och ')} och kan inte tas bort. ` +
             'Byt typ på dem först.',
-        );
+          code: ROOM_TYPE_IN_USE,
+          params: { rooms, subjects },
+        });
       }
       await tx.roomType.delete({ where: { id } });
       return { id };

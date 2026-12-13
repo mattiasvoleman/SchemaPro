@@ -14,7 +14,7 @@ import type {
   CreateAvailabilityConstraintDto,
   UpdateAvailabilityConstraintDto,
 } from './dto/availability-constraint.dto';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { CONSTRAINT_RESOURCE_MISMATCH, REQUEST_NOT_VALID } from '../common/problems';
 
 @Injectable()
 export class AvailabilityConstraintsService {
@@ -190,7 +190,7 @@ export class AvailabilityConstraintsService {
     };
     if (!expectations[dto.resourceType]) {
       throw new BadRequestException(
-        `A ${dto.resourceType} constraint must reference the matching resource id.`,
+        { message: `A ${dto.resourceType} constraint must reference the matching resource id.`, code: CONSTRAINT_RESOURCE_MISMATCH, params: { resourceType: dto.resourceType } },
       );
     }
   }

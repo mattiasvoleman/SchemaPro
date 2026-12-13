@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   createPrismaMock,
@@ -1370,6 +1370,9 @@ describe('AttendanceService', () => {
     it('refuses a period that ends before it begins, or runs past 400 days, before reading anything', async () => {
       await expect(service.groupRecords(PRIMARY_GROUP, '2026-09-30', '2026-09-01', testUser())).rejects.toThrow('to must not be before from.');
       await expect(service.groupRecords(PRIMARY_GROUP, '2025-01-01', '2026-09-01', testUser())).rejects.toThrow(/at most 400 days/);
+      // 400 days between from and to is 401 dates, and passes: the web's sentence counts dates, so the number it is sent is one more.
+      const refused = (await service.groupRecords(PRIMARY_GROUP, '2025-01-01', '2026-02-06', testUser()).catch((error: unknown) => error)) as BadRequestException;
+      expect(refused.getResponse()).toEqual(expect.objectContaining({ code: 'RANGE_TOO_LONG', params: { max: 401 } }));
       expect(prisma.withRls).not.toHaveBeenCalled();
     });
   });

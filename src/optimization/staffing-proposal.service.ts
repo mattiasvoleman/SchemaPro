@@ -72,7 +72,7 @@ import { weekBasisOf, withWeekBasis } from './staffing-week';
 import { lockApplyYearKey } from './regeneration-lock';
 import { canonicalShares } from '../common/lesson-shares';
 import { carryPlacementTeachers } from '../requirement-placements/placement-teachers';
-import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID, STAFFING_REQUIREMENT_OUTSIDE_YEAR, STAFFING_REQUIREMENT_TWICE, STAFFING_TEACHER_NOT_STAFF, STAFFING_TEACHER_NULL_OUTSIDE_UNDO, STAFFING_TEACHER_UNCHANGED } from '../common/problems';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
 
@@ -603,18 +603,18 @@ export class StaffingProposalService {
     const seen = new Set<string>();
     for (const change of dto.changes) {
       if (seen.has(change.requirementId)) {
-        throw new BadRequestException(`Requirement ${change.requirementId} is changed more than once.`);
+        throw new BadRequestException({ message: `Requirement ${change.requirementId} is changed more than once.`, code: STAFFING_REQUIREMENT_TWICE });
       }
       seen.add(change.requirementId);
       // A proposal never leaves a staffed row with nobody; only reversing one
       // puts back the "nobody" an open row had.
       if (change.toTeacherId === null && dto.undo !== true) {
         throw new BadRequestException(
-          `Requirement ${change.requirementId}: toTeacherId may be null only when undoing an apply.`,
+          { message: `Requirement ${change.requirementId}: toTeacherId may be null only when undoing an apply.`, code: STAFFING_TEACHER_NULL_OUTSIDE_UNDO },
         );
       }
       if (change.toTeacherId === change.fromTeacherId) {
-        throw new BadRequestException(`Requirement ${change.requirementId} is changed to the teacher it has.`);
+        throw new BadRequestException({ message: `Requirement ${change.requirementId} is changed to the teacher it has.`, code: STAFFING_TEACHER_UNCHANGED });
       }
     }
 
@@ -654,7 +654,7 @@ export class StaffingProposalService {
         row.teacherId !== null && staff.has(row.teacherId) && !state.released.has(row.id);
       for (const change of dto.changes) {
         const row = rows.get(change.requirementId);
-        if (!row) throw new BadRequestException(`Requirement ${change.requirementId} is not in this academic year.`);
+        if (!row) throw new BadRequestException({ message: `Requirement ${change.requirementId} is not in this academic year.`, code: STAFFING_REQUIREMENT_OUTSIDE_YEAR });
         if (change.toTeacherId !== null && !candidates.has(change.toTeacherId)) {
           // An undo may put back a lead who has left since, or one who no
           // longer teaches (an administrator whose mark was taken off): that
@@ -670,7 +670,7 @@ export class StaffingProposalService {
             // (review of #340, LÅG-3; it was a 400 with an English sentence and a uuid that the dialog showed as it stood).
             throw stale();
           } else {
-            throw new BadRequestException(`Teacher ${change.toTeacherId} is not active staff of this school.`);
+            throw new BadRequestException({ message: `Teacher ${change.toTeacherId} is not active staff of this school.`, code: STAFFING_TEACHER_NOT_STAFF });
           }
         }
         if (change.toTeacherId !== null && change.toTeacherId === row.coTeacherId) {

@@ -11,7 +11,7 @@ import { readScopeVersions } from './assignment-scope-reader';
 import type { UpsertScopeAssessmentDto } from './dto/scope-assessment.dto';
 import { mayReadHrOf } from './hr-visibility';
 import { lockStaffRow } from './staff-lock';
-import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, SCOPE_ABOVE_EDGE, SCOPE_DAY_IN_FUTURE, SCOPE_DAY_OUTSIDE_YEAR } from '../common/problems';
 import { SCOPE_ASSESSMENT_EMPTY, SCOPE_DAY_WITHOUT_INITIATIVE, SCOPE_INITIATIVE_WITHOUT_DAY, SCOPE_NOT_IN_FORCE_YEAR, SCOPE_NUMBERING_UNCOVERED } from '../common/kept-sentences';
 
 /**
@@ -171,16 +171,16 @@ export class ScopeAssessmentsService {
           .map((band) => band.teachingHoursHigh);
         if (edges.length === 0) throw new BadRequestException({ message: SCOPE_NUMBERING_NOT_COVERED, code: SCOPE_NUMBERING_UNCOVERED });
         const edge = Math.max(...edges);
-        if (level !== null && level > edge) throw new BadRequestException(scopeAboveEdge(edge));
+        if (level !== null && level > edge) throw new BadRequestException({ message: scopeAboveEdge(edge), code: SCOPE_ABOVE_EDGE, params: { edge } });
         if (ownInitiativeOn !== null) {
           const from = yearBefore(year.startDate);
           const to = day(year.endDate);
-          if (ownInitiativeOn < from || ownInitiativeOn > to) throw new BadRequestException(scopeDayOutsideYear(from, to));
+          if (ownInitiativeOn < from || ownInitiativeOn > to) throw new BadRequestException({ message: scopeDayOutsideYear(from, to), code: SCOPE_DAY_OUTSIDE_YEAR, params: { from, to } });
           // The school's own day, from its own zone (a rektor who registers at half past midnight on the 2nd is on the 2nd in Sweden and on the
           // 1st in UTC). Asked only when there is a day to ask of, so a level alone costs no read.
           const school = await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } });
           const today = day(todayInZone(school?.timezone ?? 'Europe/Stockholm'));
-          if (ownInitiativeOn > today) throw new BadRequestException(scopeDayInFuture(today));
+          if (ownInitiativeOn > today) throw new BadRequestException({ message: scopeDayInFuture(today), code: SCOPE_DAY_IN_FUTURE, params: { today } });
         }
         const saved = await tx.assignmentScopeAssessment.upsert({
           where: { schoolId_userId_academicYearId: { schoolId, userId, academicYearId } },

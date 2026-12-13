@@ -54139,32 +54139,35 @@ BEGIN
   -- A request that has been answered cannot be linked afterwards: the confirmation was for something else.
   PERFORM pg_temp.cl_refuses(format($q$INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (%L, %L, %L)$q$, req2, school, lst), 'CL422', 'linking a request a guardian has confirmed');
 
-  -- A question that is not new cannot be linked (granskning #574, L-5; 20270329090000): an old question that not every guardian has answered would
-  -- otherwise grant the list's consent when its last guardian confirms, after a withdrawal written between the two. New is within ten minutes of
-  -- the link by the database's clock, and the question's own time is the API's, so a clock that runs ahead makes it newer and not older.
+  -- A question that is not new cannot be linked (granskning #574, L-5; 20270329090000, and from 20270404090000 on both sides): an old question that not every
+  -- guardian has answered would otherwise grant the list's consent when its last guardian confirms, after a withdrawal written between the two. New is within ten
+  -- minutes of the link by the database's clock, before it and after it: the question's own time is the API's, and a clock a little ahead makes it look newer, a clock
+  -- far ahead (a year, an hour) is no question of this moment (g676 L-2). The ages sit half a minute either side of the margin, so that a margin of nine or of eleven minutes
+  -- is told from ten, and they are read from the clock the guard reads and not from the transaction's start (`now()`), which a long section leaves behind (g676 L-1).
   DECLARE
     aged uuid;
     said text;
+    new_one boolean;
   BEGIN
     BEGIN
-      FOR said IN SELECT unnest(ARRAY['10 minutes 30 seconds', '9 minutes 30 seconds', '-1 hour']) LOOP
+      FOR said, new_one IN SELECT * FROM (VALUES
+        ('10 minutes 30 seconds', false), ('9 minutes 30 seconds', true),
+        ('-9 minutes -30 seconds', true), ('-10 minutes -30 seconds', false), ('-1 hour', false), ('-1 year', false)) AS v(age, new_one) LOOP
         aged := gen_random_uuid();
         INSERT INTO "AckRequests" (id, "schoolId", title, body, rule, "createdAt")
           VALUES (aged, school, 'Samtycke: ' || said, 'Text', 'ALL', clock_timestamp() - said::interval);
         INSERT INTO "AckReceipts" ("requestId", "schoolId", "studentId", "guardianId") VALUES (aged, school, pg_temp.clf('p2'), pg_temp.clf('g1'));
-        IF said = '10 minutes 30 seconds' THEN
+        IF NOT new_one THEN
           BEGIN
             INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
-            RAISE EXCEPTION 'checklistor 432: a question ten and a half minutes old was linked to a list';
+            RAISE EXCEPTION 'checklistor 432: a question made % ago was linked to a list', said;
           EXCEPTION WHEN SQLSTATE 'CL422' THEN
             IF SQLERRM IS DISTINCT FROM 'CONSENT_ASK_NOT_NEW' THEN
-              RAISE EXCEPTION 'checklistor 432: a question ten and a half minutes old was refused for another reason: %', SQLERRM;
+              RAISE EXCEPTION 'checklistor 432: a question made % ago was refused for another reason: %', said, SQLERRM;
             END IF;
           END;
         ELSE
-          -- Nine and a half minutes old, and one made an hour ahead by an API whose clock runs fast: both are new, and the link is written. The
-          -- ages sit half a minute either side of the margin, so a margin of nine or of eleven minutes is told from ten (granskning #676, L-1), and
-          -- they are read from the clock the guard reads, not from the transaction's start (`now()`), which a long section leaves behind.
+          -- Nine and a half minutes old, and one made nine and a half minutes ahead by an API whose clock runs a little fast: both are new, and the link is written.
           INSERT INTO "ConsentAsks" ("ackRequestId", "schoolId", "listId") VALUES (aged, school, lst);
           IF (SELECT count(*) FROM "ConsentAsks" WHERE "ackRequestId" = aged) <> 1 THEN
             RAISE EXCEPTION 'checklistor 432: a question made % ago was not linked', said;

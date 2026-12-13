@@ -14,7 +14,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseTimeString, toWallClock } from '../common/utils/time';
 import { SLOT_MINUTES, minutesOf } from '../common/solver-grid';
 import type { UpsertTeacherWorkRuleDto } from './dto/teacher-work-rule.dto';
-import { TEACHER_NOT_FOUND, TEACHER_WORK_RULES_OWN_ONLY } from '../common/problems';
+import { CLOCK_OFF_GRID, CLOCK_WHOLE_MINUTES, LUNCH_WINDOW_TOO_SHORT, TEACHER_NOT_FOUND, TEACHER_WORK_RULES_OWN_ONLY } from '../common/problems';
 import { LUNCH_RULE_HALF, LUNCH_WINDOW_ORDER, WORK_RULES_TEACHERS_ONLY } from '../common/kept-sentences';
 
 /**
@@ -353,14 +353,14 @@ function assertLunchFits(dto: UpsertTeacherWorkRuleDto): void {
     return;
   }
 
-  for (const [label, value] of [
-    ['Fönstrets starttid', lunchStartTime],
-    ['Fönstrets sluttid', lunchEndTime],
+  for (const [label, which, value] of [
+    ['Fönstrets starttid', 'WINDOW_START', lunchStartTime],
+    ['Fönstrets sluttid', 'WINDOW_END', lunchEndTime],
   ] as const) {
     const [, , seconds = '0'] = value.split(':');
     if (Number(seconds) !== 0) {
       throw new BadRequestException(
-        `${label} anges i hela minuter — schemaläggaren räknar i ${SLOT_MINUTES}-minuterssteg, och sekunder går inte att lägga på det rutnätet.`,
+        { message: `${label} anges i hela minuter — schemaläggaren räknar i ${SLOT_MINUTES}-minuterssteg, och sekunder går inte att lägga på det rutnätet.`, code: CLOCK_WHOLE_MINUTES, params: { which, slot: SLOT_MINUTES } },
       );
     }
   }
@@ -373,20 +373,20 @@ function assertLunchFits(dto: UpsertTeacherWorkRuleDto): void {
   }
   if (width < lunchMinutes) {
     throw new BadRequestException(
-      `Lunchfönstret är ${width} minuter långt och rymmer inte en lunch på ${lunchMinutes} minuter.`,
+      { message: `Lunchfönstret är ${width} minuter långt och rymmer inte en lunch på ${lunchMinutes} minuter.`, code: LUNCH_WINDOW_TOO_SHORT, params: { width, lunch: lunchMinutes } },
     );
   }
   // The window's own edges have to sit on the grid as well. Not because the
   // database says so — it does not — but because a window from 10:32 gives the
   // solver a domain whose first legal start is 10:35, and a school that wrote
   // exactly `lunchMinutes` of room would then have none. See solver-grid.ts.
-  for (const [label, value] of [
-    ['Fönstrets starttid', lunchStartTime],
-    ['Fönstrets sluttid', lunchEndTime],
+  for (const [label, which, value] of [
+    ['Fönstrets starttid', 'WINDOW_START', lunchStartTime],
+    ['Fönstrets sluttid', 'WINDOW_END', lunchEndTime],
   ] as const) {
     if (minutesOf(value) % SLOT_MINUTES !== 0) {
       throw new BadRequestException(
-        `${label} måste ligga på ett helt ${SLOT_MINUTES}-minutersintervall, till exempel 10:30 eller 10:35.`,
+        { message: `${label} måste ligga på ett helt ${SLOT_MINUTES}-minutersintervall, till exempel 10:30 eller 10:35.`, code: CLOCK_OFF_GRID, params: { which, slot: SLOT_MINUTES, example: '10:30', next: '10:35' } },
       );
     }
   }

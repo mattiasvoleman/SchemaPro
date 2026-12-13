@@ -8,7 +8,7 @@ import { addDays, datesBetween } from './external-rule';
 import type { UtilisationResponse } from './local-types';
 import { clockOfMinutes, minutesOfClock, wholeSchoolHolidays, type FrameLike } from './school-time';
 import { utilisation, type HeldInterval, type UtilisationTarget } from './utilisation';
-import { REQUEST_NOT_VALID } from '../common/problems';
+import { RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -41,7 +41,7 @@ export class UtilisationService {
     const openTo = query.openTo ?? DEFAULT_OPEN.to;
     if (!DATE.test(query.from) || !DATE.test(query.to)) throw new BadRequestException({ message: 'from and to must be YYYY-MM-DD.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_AND_TO_MUST_BE' } });
     if (query.to < query.from) throw new BadRequestException({ message: 'to must not be before from.', code: REQUEST_NOT_VALID, params: { reason: 'TO_MUST_NOT_BE_BEFORE' } });
-    if (datesBetween(query.from, query.to).length > MAX_DAYS) throw new BadRequestException(`A report covers at most ${MAX_DAYS} days.`);
+    if (datesBetween(query.from, query.to).length > MAX_DAYS) throw new BadRequestException({ message: `A report covers at most ${MAX_DAYS} days.`, code: RANGE_TOO_LONG, params: { max: MAX_DAYS } });
     if (!CLOCK.test(openFrom) || !CLOCK.test(openTo) || openTo <= openFrom) {
       throw new BadRequestException({ message: 'openFrom and openTo must be HH:MM with openTo after openFrom.', code: REQUEST_NOT_VALID, params: { reason: 'OPENFROM_AND_OPENTO_MUST_BE' } });
     }

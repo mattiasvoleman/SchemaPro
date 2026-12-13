@@ -7,6 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { UpsertStaffingPolicyDto } from './dto/staffing-policy.dto';
+import { REGULATED_HOURS_ABOVE_ANNUAL } from '../common/problems';
 
 /**
  * The policy as the client sees it: the one Decimal column as a number.
@@ -106,7 +107,7 @@ export class StaffingPolicyService {
     // both numbers.
     if (data.fullTimeRegulatedHoursPerYear > data.fullTimeAnnualHours) {
       throw new BadRequestException(
-        `Den reglerade arbetstiden (${data.fullTimeRegulatedHoursPerYear} h) kan inte vara större än årsarbetstiden (${data.fullTimeAnnualHours} h).`,
+        { message: `Den reglerade arbetstiden (${data.fullTimeRegulatedHoursPerYear} h) kan inte vara större än årsarbetstiden (${data.fullTimeAnnualHours} h).`, code: REGULATED_HOURS_ABOVE_ANNUAL, params: { regulated: data.fullTimeRegulatedHoursPerYear, annual: data.fullTimeAnnualHours } },
       );
     }
 

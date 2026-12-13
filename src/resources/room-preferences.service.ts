@@ -9,7 +9,7 @@ import type {
   CreateRoomPreferenceDto,
   UpdateRoomPreferenceDto,
 } from './dto/room-preference.dto';
-import { ROOM_RULE_NOT_FOUND } from '../common/problems';
+import { ROOM_LOCK_GRADES, ROOM_RULE_NOT_FOUND } from '../common/problems';
 import { ROOM_PREFERENCE_GRADES_HALF, ROOM_PREFERENCE_GRADES_ORDER, ROOM_PREFERENCE_TARGET_AMBIGUOUS } from '../common/kept-sentences';
 
 /**
@@ -232,11 +232,14 @@ export class RoomPreferencesService {
     if (usable.length > 0) return;
 
     const names = rooms.map((room) => room.name).join(', ');
-    throw new BadRequestException(
-      `Låset går inte att hålla: ${names || 'salarna'} är reserverade för andra ` +
+    throw new BadRequestException({
+      message:
+        `Låset går inte att hålla: ${names || 'salarna'} är reserverade för andra ` +
         `årskurser än ${minGradeLevel}–${maxGradeLevel}. Ändra salens årskurser ` +
         `eller välj en annan sal.`,
-    );
+      code: ROOM_LOCK_GRADES,
+      params: { names, from: minGradeLevel, to: maxGradeLevel },
+    });
   }
 
   async remove(id: string, user: AuthenticatedUser): Promise<{ id: string }> {

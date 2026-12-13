@@ -42,7 +42,7 @@ import { lockApplyYearKey, lockYearForGrundschemaEdit } from './regeneration-loc
 import { loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { readOtherSchoolHolds } from './other-school-holds';
 import { rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
-import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, ROOM_MOVE_LESSON_HELD, ROOM_MOVE_LESSON_OUTSIDE_YEAR, ROOM_MOVE_LESSON_TWICE, ROOM_MOVE_SAME_ROOM, ROOM_NOT_FOUND } from '../common/problems';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
 
 /** The code a stale apply answers with, so the page recomputes rather than guesses. */
@@ -813,23 +813,23 @@ function checkedMoves(state: YearState, changes: RoomChangeDto[]): Map<string, R
   const moves = new Map<string, RoomChangeDto>();
   for (const change of changes) {
     if (moves.has(change.lessonId)) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is moved more than once.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is moved more than once.`, code: ROOM_MOVE_LESSON_TWICE });
     }
     const lesson = lessons.get(change.lessonId);
     if (!lesson) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is not in this academic year.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is not in this academic year.`, code: ROOM_MOVE_LESSON_OUTSIDE_YEAR });
     }
     // A locked lesson keeps its room, and a parked one occupies none.
     if (lesson.isLocked || lesson.isParked) {
       throw new BadRequestException(
-        `Lesson ${change.lessonId} is ${lesson.isLocked ? 'locked' : 'parked'} and keeps its room.`,
+        { message: `Lesson ${change.lessonId} is ${lesson.isLocked ? 'locked' : 'parked'} and keeps its room.`, code: ROOM_MOVE_LESSON_HELD, params: { state: lesson.isLocked ? 'LOCKED' : 'PARKED' } },
       );
     }
     if (!rooms.has(change.toRoomId)) {
-      throw new BadRequestException(`Room ${change.toRoomId} does not exist.`);
+      throw new BadRequestException({ message: `Room ${change.toRoomId} does not exist.`, code: ROOM_NOT_FOUND });
     }
     if (change.toRoomId === change.fromRoomId) {
-      throw new BadRequestException(`Lesson ${change.lessonId} is moved to the room it is in.`);
+      throw new BadRequestException({ message: `Lesson ${change.lessonId} is moved to the room it is in.`, code: ROOM_MOVE_SAME_ROOM });
     }
     if (lesson.roomId !== change.fromRoomId) throw stale();
     moves.set(change.lessonId, change);
