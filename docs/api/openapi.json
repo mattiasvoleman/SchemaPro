@@ -8314,7 +8314,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/CoverDecideResponse"
                 }
               }
             }
@@ -30051,7 +30051,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AbsenceChangeResponse"
                 }
               }
             }
@@ -30124,7 +30124,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AbsenceChangeResponse"
                 }
               }
             }
@@ -30198,7 +30198,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AbsenceChangeResponse"
                 }
               }
             }
@@ -34052,6 +34052,128 @@
       }
     },
     "schemas": {
+      "AbsenceChangeResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string"
+          },
+          "endsAt": {
+            "type": "string"
+          },
+          "wholeDays": {
+            "type": "boolean"
+          },
+          "reasonId": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "WITHDRAWN"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "ENDED",
+              "ONGOING",
+              "PLANNED",
+              "WITHDRAWN"
+            ]
+          },
+          "selfReported": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AbsenceCounts"
+          },
+          "passCounts": {
+            "$ref": "#/components/schemas/AbsencePassCounts"
+          },
+          "unnotified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "userId",
+          "startsAt",
+          "endsAt",
+          "wholeDays",
+          "reasonId",
+          "status",
+          "phase",
+          "selfReported",
+          "createdAt",
+          "counts",
+          "passCounts"
+        ]
+      },
+      "AbsenceCounts": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "number"
+          },
+          "covered": {
+            "type": "number"
+          },
+          "cancelled": {
+            "type": "number"
+          },
+          "handled": {
+            "type": "number"
+          },
+          "passedOpen": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "open",
+          "covered",
+          "cancelled",
+          "handled",
+          "passedOpen"
+        ]
+      },
+      "AbsencePassCounts": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "type": "number"
+          },
+          "covered": {
+            "type": "number"
+          },
+          "handled": {
+            "type": "number"
+          },
+          "passedOpen": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "open",
+          "covered",
+          "handled",
+          "passedOpen"
+        ]
+      },
       "AbsenceWatchFiguresDto": {
         "type": "object",
         "properties": {
@@ -35235,6 +35357,34 @@
         },
         "required": [
           "done"
+        ]
+      },
+      "CoverDecideResponse": {
+        "type": "object",
+        "properties": {
+          "lessonId": {
+            "type": "string"
+          },
+          "absenceId": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "unnotified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "lessonId",
+          "absenceId",
+          "warnings"
         ]
       },
       "CoverSettingsDto": {
