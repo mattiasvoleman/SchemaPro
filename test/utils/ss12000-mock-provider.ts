@@ -330,6 +330,15 @@ export function isoDay(offsetDays: number): string {
   return new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 }
 
+/**
+ * Where the fixtures' defaults stand against the REAL day: a pupil's enrolment, a group and its members start 60 days before it, and a group ends 200 days after it. The three
+ * starts are one number on purpose (a member is in the group from the day the group is), and what they are relative to is the real clock. A spec that fixes its own `today`
+ * (fetch-plan.spec.ts says '2026-10-10') and writes dates of its own beside these ties them to the real day by a comment only, and is green until the real day leaves
+ * the window it assumed (g680 F2): give such a spec's fixtures their dates (the `startDate` and `endDate` options) from its own `today`, and not these defaults.
+ */
+export const STARTED_DAYS_AGO = 60;
+export const ENDS_IN_DAYS = 200;
+
 const META = { created: '2026-08-01T08:00:00+02:00', modified: '2026-08-01T08:00:00+02:00' };
 
 export function s1Organisation(id: string, displayName: string, schoolUnitCode = '12345678'): Json {
@@ -363,7 +372,7 @@ export function s1Pupil(
         enroledAt: { id: organisationId },
         schoolYear: options.schoolYear ?? 7,
         schoolType: 'GR',
-        startDate: options.startDate ?? isoDay(-60),
+        startDate: options.startDate ?? isoDay(-STARTED_DAYS_AGO),
         ...(options.endDate ? { endDate: options.endDate } : {}),
       },
     ],
@@ -399,12 +408,12 @@ export function s1Group(
     id,
     meta: { ...META, modified: options.modified ?? META.modified },
     displayName,
-    startDate: options.startDate ?? isoDay(-60),
-    ...(options.endDate !== undefined ? { endDate: options.endDate } : { endDate: isoDay(200) }),
+    startDate: options.startDate ?? isoDay(-STARTED_DAYS_AGO),
+    ...(options.endDate !== undefined ? { endDate: options.endDate } : { endDate: isoDay(ENDS_IN_DAYS) }),
     groupType,
     schoolType: 'GR',
     organisation: { id: organisationId },
-    groupMemberships: members.map((personId) => ({ person: { id: personId }, startDate: options.startDate ?? isoDay(-60) })),
+    groupMemberships: members.map((personId) => ({ person: { id: personId }, startDate: options.startDate ?? isoDay(-STARTED_DAYS_AGO) })),
   };
 }
 
