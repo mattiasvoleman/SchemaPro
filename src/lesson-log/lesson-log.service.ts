@@ -16,6 +16,7 @@ import {
   type PutLessonLogDto,
   type PutSubstituteNoteDto,
 } from './dto/lesson-log.dto';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 /**
  * LEKTIONSLOGG (20261203090000): a lesson's topic and homework, which the
@@ -120,7 +121,6 @@ export interface HandedOverLesson {
   noted: boolean;
 }
 
-export const LESSON_NOT_FOUND = 'LESSON_NOT_FOUND';
 export const LESSON_LOG_NOT_YOURS = 'LESSON_LOG_NOT_YOURS';
 export const SUBSTITUTE_NOTE_NOT_YOURS = 'SUBSTITUTE_NOTE_NOT_YOURS';
 export const LESSON_LOG_STALE = 'LESSON_LOG_STALE';

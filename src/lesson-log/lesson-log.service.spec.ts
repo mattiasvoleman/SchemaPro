@@ -9,12 +9,12 @@ import {
   LESSON_LOG_STALE,
   LESSON_LOG_TOO_LONG,
   LESSON_LOG_TOPIC_ONE_LINE,
-  LESSON_NOT_FOUND,
   LessonLogService,
   SUBSTITUTE_NOTE_NOT_YOURS,
   SUBSTITUTE_NOTE_STALE,
   assertRange,
 } from './lesson-log.service';
+import { LESSON_NOT_FOUND } from '../common/problems';
 
 const LESSON = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';

@@ -332,7 +332,7 @@ describe('BlockCardSplitService', () => {
   });
 
   it('refuses an Ångra that names a lesson no card moves back', async () => {
-    expect(await refusal(service.merge(undo({ halves: [{ keepId: id(7), partIds: [], isGenerated: true, exemptFrom: [] }] }), user))).toEqual([400, undefined]);
+    expect(await refusal(service.merge(undo({ halves: [{ keepId: id(7), partIds: [], isGenerated: true, exemptFrom: [] }] }), user))).toEqual([400, 'REQUEST_NOT_VALID']);
     expect(hold).not.toHaveBeenCalled();
   });
 

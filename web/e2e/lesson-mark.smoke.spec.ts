@@ -3,6 +3,11 @@ import { scan, format, setScheme } from "./axe";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
 import { KIND, uid } from "./stub/sessions";
 
+// A route handler still fetching when the test ends fails the worker ("route.fetch: Test ended"), outside any test. The routes go first, and a handler in flight fails unseen.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /**
  * Undantag med flit on the card, in a browser (E1b, Klart (e)): the mark is a word on the lesson's card and not only a colour, it is read
  * after the lesson's name, it is the block card's for every member that has one, and nothing reaches past its box, at 1280, 390 and 320 px

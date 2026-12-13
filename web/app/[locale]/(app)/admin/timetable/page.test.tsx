@@ -6661,6 +6661,9 @@ describe("marking many on the board (E5b)", () => {
   it("marks all the view shows with Ctrl+A on the board, and only what a filter leaves", async () => {
     const { container } = render(<TimetablePage />);
     await screen.findByRole("button", { name: "boardKeys.dayAll(days.1)" });
+    // The day's name is drawn in the commit that brings the board's keyboard, and the listener goes up in that commit's effects: a chord
+    // pressed in between is nobody's, and no wait for the bar brings it back (the Web job was red on 2026-12-12).
+    await boardKeysCame();
     fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
     expect(await marked(LESSONS.length)).toBeInTheDocument();
   });
@@ -6672,6 +6675,7 @@ describe("marking many on the board (E5b)", () => {
     await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
     await user.click(await screen.findByRole("option", { name: "timetable.viewResources" }));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "boardKeys.dayAll(days.1)" }).length).toBeGreaterThan(1));
+    await boardKeysCame();
     fireEvent.keyDown(card(container, "l-slojd"), { key: "a", ctrlKey: true });
     expect(await marked(LESSONS.length)).toBeInTheDocument();
   });

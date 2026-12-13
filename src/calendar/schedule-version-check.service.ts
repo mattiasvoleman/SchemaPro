@@ -10,6 +10,7 @@ import { judgeLessons, type JudgeItem, type LessonRefusal, type LessonRefusalPar
 import { lessonRefusalText } from './lesson-refusal';
 import { MasterLessonsService, type DayLesson } from './master-lessons.service';
 import type { VersionLesson } from './schedule-versions.service';
+import { SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
 /*
  * WHAT A RESTORE WOULD BREAK, SAID BEFORE IT IS ASKED FOR (R1, g480 L-3).
@@ -77,7 +78,7 @@ const dateOf = (value: string | null | undefined): Date | null => (value ? new D
 
 const minutesOf = (clock: string): number => {
   const match = /^(\d{1,2}):(\d{2})/.exec(clock);
-  if (!match) throw new BadRequestException(`Version snapshot contains an invalid time: "${clock}".`);
+  if (!match) throw new BadRequestException({ message: `Version snapshot contains an invalid time: "${clock}".`, code: VERSION_SNAPSHOT_INVALID });
   return Number(match[1]) * 60 + Number(match[2]);
 };
 
@@ -123,19 +124,19 @@ export class ScheduleVersionCheckService {
         where: { id: versionId },
         select: { id: true, schoolId: true, academicYearId: true, name: true, lessons: true },
       });
-      if (!version) throw new NotFoundException('Schedule version not found.');
+      if (!version) throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       const lessons = version.lessons as unknown as VersionLesson[];
-      if (!Array.isArray(lessons)) throw new BadRequestException('Version snapshot is malformed.');
+      if (!Array.isArray(lessons)) throw new BadRequestException({ message: 'Version snapshot is malformed.', code: VERSION_SNAPSHOT_INVALID });
 
       // As the restore reads it, before anything is asked: a damaged snapshot is refused here as it is there.
       const asked: AskedLesson[] = lessons
         .filter((lesson) => lesson.isParked !== true)
         .map((lesson) => {
           if (!Number.isInteger(lesson.dayOfWeek) || lesson.dayOfWeek < 1 || lesson.dayOfWeek > 7) {
-            throw new BadRequestException(`Version snapshot contains an invalid weekday: "${String(lesson.dayOfWeek)}".`);
+            throw new BadRequestException({ message: `Version snapshot contains an invalid weekday: "${String(lesson.dayOfWeek)}".`, code: VERSION_SNAPSHOT_INVALID });
           }
           if (lesson.recurrence !== undefined && !RECURRENCES.includes(lesson.recurrence)) {
-            throw new BadRequestException(`Version snapshot contains an invalid recurrence: "${String(lesson.recurrence)}".`);
+            throw new BadRequestException({ message: `Version snapshot contains an invalid recurrence: "${String(lesson.recurrence)}".`, code: VERSION_SNAPSHOT_INVALID });
           }
           return {
             lesson,

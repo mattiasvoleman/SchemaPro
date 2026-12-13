@@ -277,6 +277,7 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('TeacherAbsenceCovers', ['substituteId', 'schoolId'], 'SET NULL', kept),
   key('SubstitutePoolMembers', ['createdByUserId', 'schoolId'], 'SET NULL', kept),
   key('RetentionDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
+  key('FixedCleaningDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
   key('LeaveDelegationDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
   key('AttendanceSharingDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
   key('LessonLogs', ['writtenById', 'schoolId'], 'SET NULL', kept),

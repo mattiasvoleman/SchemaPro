@@ -66,6 +66,7 @@ import {
 import { holdRelocated, reapplyInTransaction, relocatedOf, type BatchLessonView } from './cancellation-batches.service';
 import type { CreateScheduleActivityDto, ScheduleActivitySelectionDto } from './dto/schedule-activity.dto';
 import { teacherWhere } from '../staffing/teaching-staff';
+import { ACTIVITY_NOT_FOUND } from '../common/problems';
 
 export const ACTIVITY_SUBJECT = 'ACTIVITY_SUBJECT';
 export const ACTIVITY_SUBJECT_COUNTS = 'ACTIVITY_SUBJECT_COUNTS';
@@ -1234,7 +1235,7 @@ export class ScheduleActivitiesService {
 
   private async requireActivity(tx: PrismaClient, id: string): Promise<ActivityRow> {
     const row = await tx.scheduleActivity.findUnique({ where: { id }, select: ACTIVITY_SELECT });
-    if (!row) throw new NotFoundException('Aktiviteten finns inte.');
+    if (!row) throw new NotFoundException({ message: 'Aktiviteten finns inte.', code: ACTIVITY_NOT_FOUND });
     if (row.removedAt !== null) {
       throw new ConflictException({ message: 'Aktiviteten är redan borttagen.', code: ACTIVITY_REMOVED });
     }
