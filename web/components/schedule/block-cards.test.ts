@@ -37,6 +37,20 @@ const posts = [
 const names = new Map([["b", "Språkval åk 7"]]);
 
 describe("cardsOf", () => {
+  it("names the block of every lesson that is split with its block only: on a card or apart, and also where the other post has no lesson placed", () => {
+    const whole = (rows: MasterLesson[], required = posts) => [...cardsOf(rows, required, names).together.entries()].sort();
+    expect(whole([lesson("a-ty", "ty7", "de"), lesson("b-fr", "fr7", "fr"), lesson("c-ty", "ty7", "de", { dayOfWeek: 3 }), lesson("d-sv", "7a", "sv")])).toEqual([
+      ["a-ty", "Språkval åk 7"],
+      ["b-fr", "Språkval åk 7"],
+      ["c-ty", "Språkval åk 7"],
+    ]);
+    // Franska has a post in the block and no lesson placed: the gateway still refuses Tyska alone.
+    expect(whole([lesson("a-ty", "ty7", "de")])).toEqual([["a-ty", "Språkval åk 7"]]);
+    // A block of one post is cut alone, and a parked lesson has no editor.
+    expect(whole([lesson("a-ty", "ty7", "de")], posts.filter((post) => post.subjectId !== "fr"))).toEqual([]);
+    expect(whole([lesson("a-ty", "ty7", "de", { isParked: true })])).toEqual([]);
+  });
+
   it("makes one card of the members standing in one slot, keyed by its first lesson", () => {
     const { cards, cardOf, apart } = cardsOf(
       [lesson("a-ty", "ty7", "de"), lesson("b-fr", "fr7", "fr"), lesson("c-sv", "7a", "sv")],

@@ -166,6 +166,7 @@
       "LEAVE_REQUEST_NOT_FOUND": "Ledighetsansökan finns inte längre.",
       "LESSON_CHANGED": "Lektionen har ändrats av någon annan sedan sidan läste den, och din ändring gjordes inte. Läs om schemat och gör ändringen igen om den fortfarande gäller.",
       "LESSON_DATE_FORM": "Dagen är inte skriven som ÅÅÅÅ-MM-DD. Skriv den så, till exempel 2026-08-17.",
+      "LESSON_IS_PLACED": "Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.",
       "LESSON_LENGTHS_MISMATCH": "Lektionslängderna stämmer inte med antalet lektioner och längden på den längsta. Ändra dem så att de stämmer, eller ange bara lektionslängderna.",
       "LESSON_LENGTHS_TOO_MANY_KINDS": "En timplanspost kan ha högst tre olika lektionslängder.",
       "LESSON_LENGTH_OFF_GRID": "{minutes} minuter går inte att lägga på schemat, som räknar i hela {slot}-minutersintervall. Närmast är {below} eller {above} minuter.",
@@ -187,6 +188,9 @@
       "MASS_EDIT_ANSWER_CHANGED": "Sedan du prövade har schemat ändrats: {going} går nu och {clashing} krockar. Svaret gäller inte längre för: {names}. Ingenting ändrades. Pröva igen.",
       "MASS_EDIT_TOO_MANY": "Högst {max} lektioner åt gången för den här ändringen. Markera färre.",
       "MASS_LOCK_TOO_LARGE": "Det är för många lektioner att låsa eller låsa upp på en gång: {lessons} lektioner räknas som {units} (en lektion med undantag med flit räknas som två, eftersom Ångra säger undantaget igen), och högst {max} går att ändra i en transaktion.",
+      "MERGE_GAP": "Det finns veckor mellan de två lektionerna som lektionen skulle ha hållits i: en sammanslagning lägger till dem. Ändra veckorna först, om det är det du vill.",
+      "MERGE_OVERLAP": "De två lektionerna hålls samma vecka, så de är inte två halvor av en lektion: en sammanslagning vore en lektion som hålls en gång mindre. Ändra veckorna så att de inte överlappar, om det är halvor du vill slå ihop.",
+      "MERGE_RECURRENCE": "De två lektionerna har olika paritet (udda och jämna veckor): det är två lektioner och inte två halvor.",
       "NATIONAL_CODE_UNKNOWN": "Ämneskoden ”{value}” är inte känd. Välj en kod ur timplanens lista, eller lämna fältet tomt för ett ämne utanför timplanen.",
       "NATIONAL_TIMPLAN_NOT_FOUND": "Den nationella timplanen finns inte. Ladda om sidan.",
       "NO_MASTER_TIMETABLE": "Läsåret har inget grundschema än. Generera ett schema först.",
@@ -281,6 +285,7 @@
       "SHIFT_NO_SUCH_WEEKDAY": "Ingen {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} 6 {lördag} 7 {söndag} other {sådan veckodag}} ligger mellan {from} och {to}, så passet skulle aldrig gå.",
       "SIGNATURE_TAKEN": "Signaturen ”{signature}” används redan av en annan lärare det här läsåret. Välj en annan signatur.",
       "SPAN_OUTSIDE_VERSION": "Årskurs {from}–{to} innehåller ingen årskurs i {version}, som gäller årskurs {first}–{last}.",
+      "SPLIT_NOTHING_FROM": "Lektionen hålls inte från den veckan: den kan redan vara delad där, eller så slutar den före, eller så återstår bara veckor av en annan paritet. Det finns inget att ändra från den veckan.",
       "SPRING_START_OUTSIDE_YEAR": "Vårterminen börjar efter läsårets första dag och senast på dess sista.",
       "STAFFING_REQUIREMENT_OUTSIDE_YEAR": "En timplanspost finns inte i det här läsåret.",
       "STAFFING_REQUIREMENT_TWICE": "Samma timplanspost ändras mer än en gång.",
@@ -1241,6 +1246,7 @@
     "noAddress": "Ingen adress",
     "noLogin": "Ingen inloggning",
     "emailOptionalHint": "Frivillig för elever och vårdnadshavare. Utan adress syns personen i listor, närvaro och schema, men kan inte logga in förrän en adress finns.",
+    "emailRequiredForRole": "{role, select, TEACHER {En lärare} SCHOOL_ADMIN {En administratör} other {Personen}} behöver en e-postadress: det är med den personen bjuds in och loggar in. Lägg in en för att kunna spara.",
     "withoutAddressNote": "{count, plural, one {# person utan adress kan inte bjudas in} other {# personer utan adress kan inte bjudas in}}",
     "addressGivenAndInvited": "Adressen är sparad och inbjudan skickad.",
     "massInvite": {
@@ -3198,6 +3204,7 @@
     "weekFailed": "Veckoväljaren kunde inte laddas.",
     "weekLoading": "Laddar veckorna…",
     "editFromHint": "Före veckan står lektionen kvar som den är. Veckorna sätts av det här valet.",
+    "editFromBlock": "Lektionen är med i blocket {block}. Ett block delas som helhet, så lektionen kan inte ändras från en viss vecka ensam: gör det på blockets kort, där blockets lektioner står tillsammans.",
     "editMerge": "Slå ihop med halvan från {date}",
     "editMergeFirst": "Slå ihop med halvan från läsårets början",
     "historySplit": "{lesson}: ändrad från {date}",
@@ -5318,7 +5325,8 @@
     "createdWithoutClass": "{count, plural, one {# elev skapades utan klass.} other {# elever skapades utan klass.}} Ge dem en klass under Personer.",
     "withoutAddress": "{count, plural, one {# elev har ingen e-postadress i filen och skapas utan inloggning.} other {# elever har ingen e-postadress i filen och skapas utan inloggning.}} De syns i listor, närvaro och schema. En senare fil med adressen lägger den på eleven med samma förnamn, efternamn och klass.",
     "createdWithoutAddress": "{count, plural, one {# elev skapades utan e-postadress.} other {# elever skapades utan e-postadress.}} De kan inte bjudas in förrän en adress finns: ge dem en under Personer, eller läs in en fil med adresserna.",
-    "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen."
+    "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen.",
+    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen."
   },
   "grades": {
     "grade": "{grade, plural, =0 {Förskoleklass} other {Åk #}}"
@@ -6215,6 +6223,7 @@
     "unitHintPercentFactor": "Med Faktor är procenten räknad tid: tjänstgöringsgraden × ämnets andel av lärarens räknade tid (minuter × faktor). SCB:s ämnesomfattning räknas på undervisningstid och tas i SCB-filen från lektionsminuterna, utan faktor.",
     "shareWithIntegrations": "Dela tjänstgöringsgrad och årsarbetstid med integrationer (SS12000)",
     "shareWithIntegrationsHint": "Av: /ss12000/v1/duties visar bara vem som har en tjänst, med signatur och mentorsuppdrag. På: även tjänstgöringsgrad i procent och, för ferietjänst, årsarbetstid i timmar. Nedsättning, eget riktmärke och anteckning delas aldrig. Med På syns ändå att en tjänst utan årsarbetstid är en semestertjänst. I båda lägena flyttas tjänstens ändringstid även när något som inte delas ändras — men aldrig vad som ändrades.",
+    "shareNeedsDecider": "Bara rektor eller en fullständig administratör ändrar det här.",
     "factor": {
       "tableTitle": "Faktor per ämne",
       "hint": "Tjänstgöring = lektionstid × ämnets faktor, 0,5–3 (1 = minuterna som de är). Faktorn är skolans per ämne och gäller alla läsår, även tidigare års siffror, och syns inte i lärarnas historik. Faktorerna sparas här; beräkningsmodellen när du sparar inställningarna.",

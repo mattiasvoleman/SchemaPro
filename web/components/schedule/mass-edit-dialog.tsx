@@ -237,6 +237,11 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
   const question = isAsked(kind);
 
   const sentence = (error: unknown): string => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
+  // A refused lesson in the reader's language where the row has a code the catalogue words, else as the gateway wrote it (api-error-text.ts). A ring's sentence is the dialog's own, said once.
+  const saidOf = (lesson: MassEditLesson): string => {
+    const message = withoutRing(lesson.message);
+    return lesson.code ? withoutRing(apiErrorText(new ApiError(409, message, lesson.code, lesson.params), tCommon)) : message;
+  };
   const canAsk = open && question && outside.length === 0 && !tooMany && plan.items.length > 0 && working === null;
 
   const ask = async () => {
@@ -460,7 +465,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
                     {refused.slice(0, SHOWN).map((lesson) => (
                       <li key={lesson.lessonId}>
                         <span className="font-medium">{names.get(lesson.lessonId) ?? "?"}</span>
-                        {withoutRing(lesson.message) ? `: ${withoutRing(lesson.message)}` : ""}
+                        {saidOf(lesson) ? `: ${saidOf(lesson)}` : ""}
                       </li>
                     ))}
                   </ul>

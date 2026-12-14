@@ -109,6 +109,8 @@ export interface MassEditLessonOutcome {
   message?: string;
   /** The rules the judge named, as `reasons` of the problem do (`TEACHER`, `ROOM`, `FRAME` …). */
   reasons?: string[];
+  /** The refusal's own `params`, as the problem of a PATCH alone carries them: what a client writes the sentence of the code from in its reader's language. */
+  params?: Record<string, string | number>;
   /**
    * What a PATCH of the lesson alone says beside the saved lesson, said only when there is something: the staffing policy's WARN (STAFF_TEACHER_NOT_QUALIFIED), the
    * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT) and an exemption ended (EXEMPTION_ENDED). A mass edit
@@ -198,6 +200,8 @@ interface Refusal {
   code: string;
   message: string;
   reasons: string[];
+  /** The flat `params` of the refusal, when it sends any. */
+  params?: Record<string, string | number>;
   /** The lessons a card's undo is refused for (BLOCK_CARD_STALE: the lessons of the block that have been set aside), comma-joined as the refusal says them (g553). */
   missing?: string;
 }
@@ -281,6 +285,13 @@ function capOfItems(items: ReadonlyArray<{ patch: object }>): number {
   return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map((kind) => MASS_EDIT_CAPS[kind]));
 }
 
+/** The strings and finite numbers of a refusal's `params`, which is what a problem forwards (http-exception.filter.ts safeParams), or undefined for none. */
+function flatParams(params: unknown): Record<string, string | number> | undefined {
+  if (typeof params !== 'object' || params === null) return undefined;
+  const flat = Object.entries(params).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || Number.isFinite(entry[1]));
+  return flat.length > 0 ? Object.fromEntries(flat) : undefined;
+}
+
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
   if (!(error instanceof HttpException)) return null;
@@ -293,7 +304,8 @@ function refusalOf(error: unknown): Refusal | null {
   if (typeof code !== 'string' || !(refusing.includes(code) || (error.getStatus() === 409 && code.startsWith('MERGE_')))) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
   const missing = code === BLOCK_CARD_STALE && typeof body.params?.lessonIds === 'string' && body.params.lessonIds !== '' ? body.params.lessonIds : undefined;
-  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(missing ? { missing } : {}) };
+  const params = flatParams(body.params);
+  return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(params ? { params } : {}), ...(missing ? { missing } : {}) };
 }
 
 /**
@@ -842,6 +854,7 @@ export class MassEditService {
           code: refusal.code,
           message: ring.has(item.lessonId) ? `${refusal.message} ${MASS_EDIT_RING_SENTENCE}`.trim() : refusal.message,
           reasons: refusal.reasons,
+          ...(refusal.params ? { params: refusal.params } : {}),
           ...(ring.has(item.lessonId) ? { ring: true as const } : {}),
           ...(item.card ? { card: true as const } : {}),
         })),

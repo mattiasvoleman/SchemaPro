@@ -643,6 +643,9 @@ export default function TimetablePage() {
   const inPeriod = useCallback(
     (lesson: MasterLesson, patch: Partial<LessonSnapshot>) => {
       if (blockKit?.cardIdOf(lesson.id)) return void toast.error(t("periodNoBlock"));
+      // A lesson of a block standing apart from its card is split with the block only (SPLIT_BLOCK).
+      const block = blockKit?.wholeBlockOf(lesson.id);
+      if (block !== undefined) return void toast.error(t("editFromBlock", { block }));
       void import("./split-save")
         .then((m) => m.saveFrom({ lesson, from: period!.from, to: period!.to, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved }))
         .catch(showError);
@@ -2021,6 +2024,7 @@ export default function TimetablePage() {
             <LessonEditDialog
               open={editing !== null}
               lesson={editing}
+              wholeBlock={editing ? blockKit?.wholeBlockOf(editing.id) : undefined}
               onOpenChange={(open) => {
                 if (!open) closeEditor();
               }}

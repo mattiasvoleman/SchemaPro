@@ -1194,6 +1194,9 @@ describe('UsersService', () => {
       expect(report.sent).toBe(2);
       expect(report.errors).toHaveLength(1);
       expect(report.errors[0]?.userId).toBe('id-2');
+      // A refusal of the gateway's own keeps the code and params its row is worded from; an error that is none carries neither.
+      expect(report.errors[0]).toMatchObject({ code: 'INVITATION_EMAIL_FAILED' });
+      expect(report.errors[0]).not.toHaveProperty('params');
     });
 
     // Första veckan utan operatören: a mass invitation taken up again invites nobody twice.
@@ -1372,7 +1375,7 @@ describe('UsersService', () => {
       const report = await service.inviteMany(['id-1'], testUser());
 
       expect(report).toMatchObject({ sent: 0, alreadyRegistered: 0 });
-      expect(report.errors).toHaveLength(1);
+      expect(report.errors).toEqual([{ userId: 'id-1', message: expect.any(String), code: 'REQUEST_NOT_VALID', params: { reason: 'INACTIVE_PEOPLE_CANNOT_BE_INVITED' } }]);
     });
   });
 

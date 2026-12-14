@@ -4340,6 +4340,26 @@ describe("a parallel block (Block i schemat)", () => {
     expect(screen.getByRole("button", { name: "timetable.undo" })).toBeDisabled();
   });
 
+  it("does not cut a block's lesson that is on no card in a period either, and says why (SPLIT_BLOCK)", async () => {
+    // Slöjd stands alone and Musik has no lesson placed: there is no card, and the block's other post still makes the cut a refusal.
+    state.lessons = [...LESSONS, BLOCK_LESSONS[0]!];
+    showPage();
+    const alone = () => document.querySelector('[data-lesson-id="l-sv1"]') as HTMLElement;
+    await waitFor(() => expect(alone()).not.toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "timetable.weekButton" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "placementWeek.weeks.label" }), { target: { value: "2026-08-17" } });
+    fireEvent.change(screen.getByLabelText("timetable.weekTo"), { target: { value: "2026-08-24" } });
+    splitSave.saveFrom.mockClear();
+    await waitFor(() => expect(blockNames.read).toHaveBeenCalled());
+    fireEvent.pointerDown(alone(), { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
+    // 4ma1 holds pupils of two classes, so the move is asked about first, as a card's is.
+    await confirmClasses();
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.editFromBlock(Språkval åk 4)"));
+    expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
   it("does not move a block's lesson drawn on its own either, in a period", async () => {
     showPage();
     await card();
@@ -4695,6 +4715,18 @@ describe("a parallel block (Block i schemat)", () => {
     expect(
       screen.queryAllByRole("button").filter((el) => el.textContent?.includes("timetable.blocks.apart(Språkval åk 4)")),
     ).toHaveLength(2);
+  });
+
+  it("offers no weeks to cut from in the dialog of a member standing apart, and names its block instead (SPLIT_BLOCK)", async () => {
+    state.lessons = [...LESSONS, ...BLOCK_LESSONS, lesson("l-sv3", "s-sl", "g-ma1", "15:00")];
+    const user = userEvent.setup();
+    showPage();
+    const apart = (await screen.findAllByRole("button", { name: /Språkval åk 4/ })).find((el) => el.textContent?.includes("timetable.blocks.apart(Språkval åk 4)"))!;
+    await user.click(apart);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("timetable.editFromBlock(Språkval åk 4)")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("combobox", { name: "timetable.editFrom" })).toBeNull();
   });
 
   it("selects a card's lessons with it: counted as lessons, locked as a whole block, deleted as the card", async () => {

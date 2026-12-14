@@ -287,7 +287,8 @@ export interface BulkInvitationReport {
    * invitation. A mass invitation taken up again after a stop, a refusal or a closed tab therefore invites nobody twice.
    */
   alreadyInvited: number;
-  errors: { userId: string; message: string }[];
+  /** `code` and the flat `params` of the refusal, when it has them: what a client writes the sentence from in its reader's language. */
+  errors: { userId: string; message: string; code?: string; params?: Record<string, string | number> }[];
   /**
    * Set when the project's mail limit was spent: the rest of the people were NOT tried, and `notTried` says how many. A refusal that
    * was the same for the next person is a reason to stop, not a failure of each of them.
@@ -746,6 +747,7 @@ export class UsersService {
             error instanceof Error
               ? error.message
               : 'Inbjudan kunde inte skickas.',
+          ...codedOf(error),
         });
       } finally {
         this.invitingNow.delete(key);
@@ -1712,6 +1714,17 @@ export interface UninvitedPerson {
 /** What became of one: written, already there (the address, or another unique key, was the school's), or refused before anything was written, with the error `create` would have thrown. */
 export type UninvitedOutcome = { outcome: 'CREATED' } | { outcome: 'KNOWN' } | { outcome: 'REFUSED'; error: unknown };
 export const UNINVITED_BATCH = 500;
+
+/** The `code` and flat `params` a refusal carries, for a report's row; nothing for any other error. */
+function codedOf(error: unknown): { code?: string; params?: Record<string, string | number> } {
+  if (!(error instanceof HttpException)) return {};
+  const body = error.getResponse();
+  if (typeof body !== 'object' || body === null) return {};
+  const { code, params } = body as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string') return {};
+  const flat = typeof params === 'object' && params !== null ? Object.entries(params).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || Number.isFinite(entry[1])) : [];
+  return { code, ...(flat.length > 0 ? { params: Object.fromEntries(flat) } : {}) };
+}
 
 /** Whether an error is an HttpException carrying this `code`: the bulk invitation counts some refusals and reports the rest. */
 function isCoded(error: unknown, code: string): boolean {

@@ -269,8 +269,12 @@ vi.mock("./students-bulk-dialogs", () => ({
   ),
 }));
 
+const importDialog = vi.hoisted(() => ({ mayWritePosts: undefined as boolean | undefined }));
 vi.mock("@/components/import/csv-import-dialog", () => ({
-  CsvImportDialog: () => null,
+  CsvImportDialog: (props: { mayWritePosts?: boolean }) => {
+    importDialog.mayWritePosts = props.mayWritePosts;
+    return null;
+  },
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
@@ -343,6 +347,20 @@ describe("People page", () => {
     render(<PeoplePage />);
 
     expect(rowNames()).toHaveLength(4);
+  });
+
+  // A teacher file with a tjänst writes posts, which only a profile that decides may: the dialog is told which the reader is.
+  it.each([
+    ["EXPEDITION", false],
+    ["FULL", true],
+  ])("tells the import dialog whether %s may write posts", async (profile, mayWritePosts) => {
+    const user = userEvent.setup();
+    state.myProfile = profile;
+    importDialog.mayWritePosts = undefined;
+    render(<PeoplePage />);
+
+    await user.click(screen.getByRole("button", { name: "button" }));
+    await waitFor(() => expect(importDialog.mayWritePosts).toBe(mayWritePosts));
   });
 
   it("keeps every row action an icon on the row, the envelope included, with delete last", () => {
@@ -647,6 +665,25 @@ describe("People page", () => {
 
       expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
       await user.type(screen.getByLabelText(/^email/), "ny@skolan.se");
+      expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
+    });
+
+    it("says before Spara that an addressless pupil cannot be made a teacher, and saves once an address is there", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alva Utan"));
+      // As a pupil she is saved without one, and nothing is said of it.
+      expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
+      expect(screen.queryByText("emailRequiredForRole(STUDENT)")).not.toBeInTheDocument();
+
+      await user.click(screen.getAllByRole("combobox")[0]!);
+      await user.click(screen.getByRole("option", { name: "TEACHER" }));
+      expect(screen.getByText("emailRequiredForRole(TEACHER)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
+
+      await user.type(screen.getByLabelText(/^email/), "alva@skolan.se");
+      expect(screen.queryByText("emailRequiredForRole(TEACHER)")).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "save" })).toBeEnabled();
     });
 

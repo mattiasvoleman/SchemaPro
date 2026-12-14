@@ -62,6 +62,9 @@ const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
   INVALID_DATE: 'Datumet finns inte.',
 };
 
+/** The code of each no to a merge, written out so that the web and its contract test can hold them by name. */
+const MERGE_CODES: Record<MergeRefusal, string> = { RECURRENCE: 'MERGE_RECURRENCE', OVERLAP: 'MERGE_OVERLAP', GAP: 'MERGE_GAP' };
+
 const MERGE_REFUSALS: Record<MergeRefusal, string> = {
   RECURRENCE: 'De två lektionerna har olika paritet (udda och jämna veckor): det är två lektioner och inte två halvor.',
   OVERLAP: 'De två lektionerna hålls samma vecka, så de är inte två halvor av en lektion: en sammanslagning vore en lektion som hålls en gång mindre. Ändra veckorna så att de inte överlappar, om det är halvor du vill slå ihop.',
@@ -372,7 +375,7 @@ export class LessonSplitService {
 
     const year = await this.yearOf(tx, a);
     const merged = mergeWindows(windowOf(a), windowOf(b), year, a.dayOfWeek);
-    if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: `MERGE_${merged.reason}` });
+    if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: MERGE_CODES[merged.reason] });
 
     // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
     const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];

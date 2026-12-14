@@ -196,9 +196,10 @@ describe('MassEditService', () => {
     expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     expect(result).toMatchObject({ dryRun: true, going: 1, clashing: 2, parked: 0, versionId: null, undo: [] });
     expect(result.lessons).toEqual([
-      { lessonId: L1, status: 'REFUSED', code: 'MASTER_LESSON_REFUSED', message: 'Krock.', reasons: ['TEACHER', 'ROOM'] },
+      // Each row carries its refusal's own params, which the web writes the sentence of the code from in the reader's language.
+      { lessonId: L1, status: 'REFUSED', code: 'MASTER_LESSON_REFUSED', message: 'Krock.', reasons: ['TEACHER', 'ROOM'], params: { reason: 'TEACHER', reasons: 'TEACHER,ROOM' } },
       { lessonId: L2, status: 'APPLIED' },
-      { lessonId: L3, status: 'REFUSED', code: 'MASTER_LESSON_REFUSED', message: 'Krock.', reasons: ['FRAME'] },
+      { lessonId: L3, status: 'REFUSED', code: 'MASTER_LESSON_REFUSED', message: 'Krock.', reasons: ['FRAME'], params: { reason: 'FRAME', reasons: 'FRAME' } },
     ]);
   });
 

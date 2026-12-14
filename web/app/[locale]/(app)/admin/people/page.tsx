@@ -740,6 +740,8 @@ export default function PeoplePage() {
   /** Whether the dialog shows the two post fields: a member of staff, and a year to write into. */
   // A post is rektor's or a full administrator's to write (Roller i skolan).
   const showsPost = MAY_HAVE_WORK_TIME.includes(form.role) && activeYearId !== null && decides;
+  // The address the save would leave is empty and the role must have one, or the person had one and the field was cleared (the gateway does not remove an address).
+  const needsAddress = form.email.trim() === "" && (!mayHaveNoAddress(form.role) || (editing !== null && editing.email !== null));
 
   /**
    * The post the dialog would write: the stored row with the two fields
@@ -1418,6 +1420,8 @@ export default function PeoplePage() {
               label={t("email")}
               optional={mayHaveNoAddress(form.role)}
               hint={mayHaveNoAddress(form.role) ? t("emailOptionalHint") : undefined}
+              // A pupil or guardian with no address is made a teacher or an administrator only with one (users.service.ts ADDRESS_REQUIRED): said here, and Spara is off.
+              error={needsAddress && editing?.email === null ? t("emailRequiredForRole", { role: form.role }) : undefined}
             >
               <Input
                 type="email"
@@ -1574,7 +1578,7 @@ export default function PeoplePage() {
               disabled={
                 form.firstName.trim().length === 0 ||
                 form.lastName.trim().length === 0 ||
-                (form.email.trim().length === 0 && (editing ? editing.email !== null : !mayHaveNoAddress(form.role))) ||
+                needsAddress ||
                 postProblem !== null ||
                 mutations.create.isPending ||
                 mutations.update.isPending ||
@@ -1721,6 +1725,7 @@ export default function PeoplePage() {
 
       <LazyCsvImportDialog
         kinds={importKinds}
+        mayWritePosts={decides}
         open={importOpen}
         onOpenChange={setImportOpen}
       />

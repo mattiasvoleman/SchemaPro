@@ -12,8 +12,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
+import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
-import { hoursToInvite, inviteInParts, type InvitationReport, type MassProgress } from "@/lib/mass-invitation";
+import { hoursToInvite, inviteInParts, type InvitationFailure, type InvitationReport, type MassProgress } from "@/lib/mass-invitation";
 
 /**
  * The mass invitation of the people page: the people on screen who have never been invited, sent in parts with the progress said, and
@@ -46,6 +47,8 @@ export function InviteAllDialog({
 }) {
   const t = useTranslations("people.massInvite");
   const tCommon = useTranslations("common");
+  // A person not invited, in the reader's language where the row has a code the catalogue words; without one, the gateway's own sentence, and its log's English as the general one.
+  const saidOf = (failure: InvitationFailure): string => apiErrorText(new ApiError(failure.code ? 409 : 500, failure.message, failure.code, failure.params), tCommon);
   const [progress, setProgress] = useState<MassProgress | null>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -135,7 +138,7 @@ export function InviteAllDialog({
               {progress.failed.length > 0 ? (
                 <Notice tone="destructive" title={t("failed", { count: progress.failed.length })}>
                   <ul className="list-disc pl-4">
-                    {[...new Set(progress.failed.map((failure) => failure.message))].slice(0, 3).map((message) => (
+                    {[...new Set(progress.failed.map(saidOf))].slice(0, 3).map((message) => (
                       <li key={message}>{message}</li>
                     ))}
                   </ul>

@@ -633,6 +633,9 @@ const CONTRACT_BY_WORD: Record<string, TeacherContractKind> = {
   semestertjanst: "SEMESTER",
 };
 
+/** Whether any mapped row of a teacher file states a tjänst, which makes its import write posts (import.service.ts statesAPost): a row that states one has its percentage. */
+export const statesAnyPost = (rows: readonly unknown[]): boolean => (rows as readonly TeacherRow[]).some((row) => row.employmentPercent !== undefined);
+
 /**
  * Teacher rows: name and e-mail, plus the optional post.
  *
