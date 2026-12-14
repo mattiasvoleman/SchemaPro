@@ -18,13 +18,13 @@ import {
  * The notice that the fixed cleanings are paused (P4, 20270407090100), a job of the JobRunner. Off with GALLRING_BACKGROUND=off (the test setup), as the gallring is.
  *
  * From 2027-01-01, the school's own day, the three nightly cleanings that no retention decision reaches are paused for every school that has not decided (20270403090000). A school
- * that never opens Dataskydd would not learn it, so the database says so in the inbox of rektor and the full administrators, once a week ahead (from 2026-12-25) and once when
- * it takes effect (until 2027-01-15), and only to a school that has not decided. Every rule of it, who, when, how many times, is the database's
+ * that never opens Dataskydd would not learn it, so the database says so in the inbox of rektor and the full administrators, once ahead (from Monday 2026-12-21, 07:00) and once when
+ * it has taken effect (from Monday 2027-01-04, 07:00, until 2027-01-15), and only to a school that has not decided. Every rule of it, who, when, how many times, is the database's
  * (app.fixed_cleanings_notice_phase, app.fixed_cleanings_notice_at); this job asks it and delivers what it wrote.
  *
  * Each tick:
  *   1. app.fixed_cleanings_notice_schools(): the schools that are due a notice at this moment: none outside the two windows, so on an ordinary day this is one cheap query
- *      every five minutes and nothing else;
+ *      every five minutes and nothing else; and, in the weeks of the windows, a school whose time zone the database does not know (skipped), which is counted and said once;
  *   2. JobRunner.claimNightly: those of them past 07:00 local time with no run today, at most ten, each claimed by exactly one API instance;
  *   3. per school, one after another: app.fixed_cleanings_notify(school) writes the notices in one statement, once for each person and phase, and gives them back with
  *      the addresses, and they are handed to the delivery after the commit that wrote them, never before (a rolled-back write tells nobody); the claim is marked done.
@@ -36,6 +36,8 @@ import {
 export class FixedCleaningsNoticeJob implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FixedCleaningsNoticeJob.name);
   private running: Promise<void> | null = null;
+  /** The schools already said to have a time zone the database does not know, so that a night's five-minute ticks say it once and not a hundred times. */
+  private readonly saidSkipped = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -75,11 +77,21 @@ export class FixedCleaningsNoticeJob implements OnModuleInit, OnModuleDestroy {
 
   private async pass(now?: Date): Promise<JobCounts> {
     const at = now ?? new Date();
-    const due = await this.prisma.withDeliveryService((tx) => tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM app.fixed_cleanings_notice_schools() AS id`));
-    const ids = (due ?? []).map((row) => row.id);
-    if (ids.length === 0 || !this.jobs) return { schools: 0 };
+    const due = await this.prisma.withDeliveryService((tx) =>
+      tx.$queryRaw<Array<{ school_id: string; skipped: boolean }>>(Prisma.sql`SELECT school_id, skipped FROM app.fixed_cleanings_notice_schools()`),
+    );
+    const ids = (due ?? []).filter((row) => !row.skipped).map((row) => row.school_id);
+    // A school whose time zone the database does not know is no school the notice can be due: it is left out of the list, counted, and said once (g750 F4).
+    const skipped = (due ?? []).filter((row) => row.skipped).map((row) => row.school_id);
+    for (const id of skipped) {
+      if (this.saidSkipped.has(id)) continue;
+      this.saidSkipped.add(id);
+      this.logger.warn(`Fixed cleanings notice skipped a school whose time zone the database does not know [school=${id}]`);
+    }
+    const left: JobCounts = skipped.length > 0 ? { skipped: skipped.length } : {};
+    if (ids.length === 0 || !this.jobs) return { schools: 0, ...left };
     const claimed = await this.jobs.claimNightly(FIXED_CLEANINGS_NOTICE_JOB, FIXED_CLEANINGS_NOTICE_HOUR_LOCAL, ids, FIXED_CLEANINGS_NOTICE_SCHOOLS_PER_TICK, at);
-    const total: JobCounts = { schools: claimed.length, failed: 0, notices: 0 };
+    const total: JobCounts = { schools: claimed.length, failed: 0, notices: 0, ...left };
     for (const claim of claimed) {
       try {
         total['notices'] = (total['notices'] ?? 0) + (await this.runSchool(claim.schoolId));

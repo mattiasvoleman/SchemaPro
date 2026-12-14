@@ -9834,10 +9834,10 @@ DECLARE
   got integer;
   with_address integer;
   moment timestamptz;
-  before_day timestamptz := timestamp '2026-12-24 23:59' AT TIME ZONE 'Europe/Stockholm';
-  first_ahead timestamptz := timestamp '2026-12-25 00:00' AT TIME ZONE 'Europe/Stockholm';
+  before_day timestamptz := timestamp '2026-12-20 23:59' AT TIME ZONE 'Europe/Stockholm';
+  first_ahead timestamptz := timestamp '2026-12-21 00:00' AT TIME ZONE 'Europe/Stockholm';
   last_ahead timestamptz := timestamp '2026-12-31 23:59' AT TIME ZONE 'Europe/Stockholm';
-  first_started timestamptz := timestamp '2027-01-01 00:00' AT TIME ZONE 'Europe/Stockholm';
+  first_started timestamptz := timestamp '2027-01-04 00:00' AT TIME ZONE 'Europe/Stockholm';
   last_started timestamptz := timestamp '2027-01-15 23:59' AT TIME ZONE 'Europe/Stockholm';
   after_day timestamptz := timestamp '2027-01-16 00:00' AT TIME ZONE 'Europe/Stockholm';
 BEGIN
@@ -9848,28 +9848,42 @@ BEGIN
 
   -- Fönstren, i skolans egen dag (Stockholm).
   PERFORM pg_temp.ut_expect('608o the day before the first window is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, before_day), '-'), '-');
-  PERFORM pg_temp.ut_expect('608o 2026-12-25 is a week ahead', app.fixed_cleanings_notice_phase(ps, first_ahead), 'AHEAD');
+  PERFORM pg_temp.ut_expect('608o Monday 2026-12-21 is the first day ahead', app.fixed_cleanings_notice_phase(ps, first_ahead), 'AHEAD');
   PERFORM pg_temp.ut_expect('608o 2026-12-31 is still ahead', app.fixed_cleanings_notice_phase(ps, last_ahead), 'AHEAD');
-  PERFORM pg_temp.ut_expect('608o 2027-01-01 is when it has started', app.fixed_cleanings_notice_phase(ps, first_started), 'STARTED');
+  -- The holiday and the weekend between the two: nothing is said (AHEAD would speak of the first of January as to come, and STARTED waits for the first working day).
+  PERFORM pg_temp.ut_expect('608o New Year''s Day is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-01 00:00' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o the Saturday is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-02 12:00' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o the Sunday is no phase, to its last minute', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-03 23:59' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o Monday 2027-01-04 is when it has started', app.fixed_cleanings_notice_phase(ps, first_started), 'STARTED');
   PERFORM pg_temp.ut_expect('608o 2027-01-15 is the last day it is told', app.fixed_cleanings_notice_phase(ps, last_started), 'STARTED');
   PERFORM pg_temp.ut_expect('608o 2027-01-16 is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, after_day), '-'), '-');
   -- A school that is not there is read at Stockholm's day, as app.fixed_cleanings_run reads it.
   PERFORM pg_temp.ut_expect('608o a school that does not exist is at Stockholm''s day', app.fixed_cleanings_notice_phase(gen_random_uuid(), first_started), 'STARTED');
 
-  -- The school's own day: 2026-12-31 11:30 UTC is 2027-01-01 00:30 in Auckland and 12:30 on the 31st in Stockholm.
-  moment := timestamp '2026-12-31 11:30' AT TIME ZONE 'UTC';
-  PERFORM pg_temp.ut_expect('608o Stockholm is still a week ahead at that moment', app.fixed_cleanings_notice_phase(ps, moment), 'AHEAD');
+  -- The school's own day: 2027-01-03 11:30 UTC is Monday 2027-01-04 00:30 in Auckland and noon on the Sunday in Stockholm.
+  moment := timestamp '2027-01-03 11:30' AT TIME ZONE 'UTC';
+  PERFORM pg_temp.ut_expect('608o Stockholm has nothing to say at that moment', coalesce(app.fixed_cleanings_notice_phase(ps, moment), '-'), '-');
   UPDATE "Schools" SET "timezone" = 'Pacific/Auckland' WHERE id = ps;
   PERFORM pg_temp.ut_expect('608o Auckland has started at that moment', app.fixed_cleanings_notice_phase(ps, moment), 'STARTED');
   UPDATE "Schools" SET "timezone" = 'America/Los_Angeles' WHERE id = ps;
-  PERFORM pg_temp.ut_expect('608o Los Angeles is still ahead on 2027-01-01 at 05:00 UTC (its 31st, 21:00)', app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-01 05:00' AT TIME ZONE 'UTC'), 'AHEAD');
+  PERFORM pg_temp.ut_expect('608o Los Angeles is still on the Sunday at 2027-01-04 05:00 UTC (its 21:00)', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-04 05:00' AT TIME ZONE 'UTC'), '-'), '-');
   UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = ps;
 
+  -- A school whose time zone the database does not know (g750 F4): no phase, no error, and every other school is still asked, with the school counted while the notices can be due.
+  UPDATE "Schools" SET "timezone" = 'Mars/Olympus_Mons' WHERE id = other;
+  PERFORM pg_temp.ut_expect('608o a time zone that is none gives no phase and no error', coalesce(app.fixed_cleanings_notice_phase(other, first_ahead), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o ... and the notice for it writes nothing and fails nothing', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(other, first_ahead)), '0');
+  PERFORM pg_temp.ut_expect('608o ... the list still holds the school that is fine', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'true');
+  PERFORM pg_temp.ut_expect('608o ... and counts the school that is not', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE skipped AND school_id = other), '1');
+  PERFORM pg_temp.ut_expect('608o ... not as one that is due', (other IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'false');
+  PERFORM pg_temp.ut_expect('608o ... and not outside the season, where the list is otherwise empty', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools_at(timestamp '2026-06-01 12:00' AT TIME ZONE 'UTC') WHERE skipped), '0');
+  UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = other;
+
   -- The schools that are due: this one at a moment inside a window, and not at one outside; a school that has decided is not.
-  PERFORM pg_temp.ut_expect('608o the school is due at the first window', (ps IN (SELECT app.fixed_cleanings_notice_schools_at(first_ahead)))::text, 'true');
-  PERFORM pg_temp.ut_expect('608o ... and not after the last', (ps IN (SELECT app.fixed_cleanings_notice_schools_at(after_day)))::text, 'false');
+  PERFORM pg_temp.ut_expect('608o the school is due at the first window', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'true');
+  PERFORM pg_temp.ut_expect('608o ... and not after the last', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(after_day)))::text, 'false');
   INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (ps, false);
-  PERFORM pg_temp.ut_expect('608o a school that has decided (paused) is not due', (ps IN (SELECT app.fixed_cleanings_notice_schools_at(first_started)))::text, 'false');
+  PERFORM pg_temp.ut_expect('608o a school that has decided (paused) is not due', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_started)))::text, 'false');
   PERFORM pg_temp.ut_expect('608o ... and has no phase', coalesce(app.fixed_cleanings_notice_phase(ps, first_started), '-'), '-');
   DELETE FROM "FixedCleaningSettings" WHERE "schoolId" = ps;
   INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (ps, true);
@@ -9921,7 +9935,7 @@ BEGIN
   -- The job's doors, with the moment of the database's own clock: what they answer is what the phase says now, whatever day it is.
   DELETE FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE';
   PERFORM pg_temp.ut_expect('608o the job''s list holds the school exactly when the phase now says it is due',
-    (ps IN (SELECT app.fixed_cleanings_notice_schools()))::text, (app.fixed_cleanings_notice_phase(ps, clock_timestamp()) IS NOT NULL)::text);
+    (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools() WHERE NOT skipped))::text, (app.fixed_cleanings_notice_phase(ps, clock_timestamp()) IS NOT NULL)::text);
   PERFORM pg_temp.ut_expect('608o the job''s notice writes for the school what the phase now says: one row each, or none',
     (SELECT count(*)::text FROM app.fixed_cleanings_notify(ps)), CASE WHEN app.fixed_cleanings_notice_phase(ps, clock_timestamp()) IS NULL THEN 0 ELSE deciders + 1 END::text);
 

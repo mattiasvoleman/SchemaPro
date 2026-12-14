@@ -313,9 +313,9 @@ const SV: Record<PushKind, Template> = {
   },
   FIXED_CLEANINGS_PAUSE_STARTED: {
     title: 'Fasta städningar',
-    one: 'De fasta städningarna är pausade sedan 1 januari 2027. Öppna appen för att läsa mer.',
-    bare: 'De fasta städningarna är pausade sedan 1 januari 2027. Öppna appen för att läsa mer.',
-    many: 'De fasta städningarna är pausade sedan 1 januari 2027. Öppna appen för att läsa mer.',
+    one: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
+    bare: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
+    many: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
   },
   REPORTING_RATE_DIGEST: {
     title: 'Rapporteringsgrad',
@@ -553,9 +553,9 @@ const EN: Record<PushKind, Template> = {
   },
   FIXED_CLEANINGS_PAUSE_STARTED: {
     title: 'Fixed cleanings',
-    one: 'The fixed cleanings have been paused since 1 January 2027. Open the app to read more.',
-    bare: 'The fixed cleanings have been paused since 1 January 2027. Open the app to read more.',
-    many: 'The fixed cleanings have been paused since 1 January 2027. Open the app to read more.',
+    one: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
+    bare: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
+    many: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
   },
   REPORTING_RATE_DIGEST: {
     title: 'Reporting rate',

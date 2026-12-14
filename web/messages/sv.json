@@ -4749,7 +4749,7 @@
     "lessonPupilMoved": "En elevs lektion {when} är nu {subject}.",
     "externalBookingClash": "{days, plural, one {# dag} other {# dagar}} av externa bokningar står nu i en sal som har en lektion. Se Externa bokningar.",
     "lessonReportReminder": "{count, plural, one {# ny lektion hölls} other {# nya lektioner hölls}} för minst {limitDays, plural, one {# dag} other {# dagar}} sedan och saknar sparat register. Äldre öppna lektioner kan finnas kvar. Se Min rapportering.",
-    "fixedCleaningsPause": "{phase, select, STARTED {De fasta städningarna är pausade sedan 1 januari 2027, eftersom skolan inte har beslutat. Besluta under Dataskydd.} other {De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat före dess. Besluta under Dataskydd.}}",
+    "fixedCleaningsPause": "{phase, select, STARTED {Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd.} other {Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd.}}",
     "reportingRateDigest": "Rapporteringsgrad {from} – {to}: {reported, number} av {held, plural, one {# hållen lektion} other {# hållna lektioner}} hade ett sparat register. Se Rapporteringsgrad.",
     "cover": {
       "COVER_REQUESTED": "Kan du vikariera? {count, plural, one {En lektion} other {# lektioner}} från {when}.",

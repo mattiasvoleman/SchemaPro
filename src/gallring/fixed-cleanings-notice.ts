@@ -31,16 +31,19 @@ export function phaseOf(meta: Record<string, unknown>): Phase {
   return meta['phase'] === 'STARTED' ? 'STARTED' : 'AHEAD';
 }
 
-/** The two sentences (English, Swedish) of each phase. The same words as the inbox's (web/messages, notices.fixedCleaningsPause). */
+/**
+ * The two sentences (English, Swedish) of each phase. The same words as the inbox's (web/messages, notices.fixedCleaningsPause). Each says the RULE ("for a school that has not decided") and not a fact about
+ * the school that reads it, so that it stays true after the school has decided and after the dates it names (a notice stays in the inbox for months, g750 F5).
+ */
 export function noticeSentences(phase: Phase): { en: string; sv: string } {
   return phase === 'STARTED'
     ? {
-        en: 'The fixed cleanings have been paused since 1 January 2027, because the school has not decided. Decide under Data protection in Rastra timetable.',
-        sv: 'De fasta städningarna är pausade sedan 1 januari 2027, eftersom skolan inte har beslutat. Besluta under Dataskydd i Rastra Schema.',
+        en: 'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. Decide under Data protection in Rastra timetable.',
+        sv: 'Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd i Rastra Schema.',
       }
     : {
-        en: 'The fixed cleanings are paused from 1 January 2027 if the school has not decided by then. Decide under Data protection in Rastra timetable.',
-        sv: 'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat före dess. Besluta under Dataskydd i Rastra Schema.',
+        en: 'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. Decide under Data protection in Rastra timetable.',
+        sv: 'Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd i Rastra Schema.',
       };
 }
 

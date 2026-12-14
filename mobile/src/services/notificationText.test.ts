@@ -374,14 +374,14 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
   [
     'FIXED_CLEANINGS_PAUSE, a week ahead',
     row('FIXED_CLEANINGS_PAUSE', { phase: 'AHEAD', pausedFrom: '2027-01-01' }),
-    'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat. Se Dataskydd i Rastra Schema på webben.',
-    'The fixed cleanings are paused from 1 January 2027 if the school has not decided. See Data protection in Rastra timetable on the web.',
+    'Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Se Dataskydd i Rastra Schema på webben.',
+    'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. See Data protection in Rastra timetable on the web.',
   ],
   [
     'FIXED_CLEANINGS_PAUSE, when it has started',
     row('FIXED_CLEANINGS_PAUSE', { phase: 'STARTED', pausedFrom: '2027-01-01' }),
-    'De fasta städningarna är pausade sedan 1 januari 2027. Se Dataskydd i Rastra Schema på webben.',
-    'The fixed cleanings have been paused since 1 January 2027. See Data protection in Rastra timetable on the web.',
+    'Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Se Dataskydd i Rastra Schema på webben.',
+    'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. See Data protection in Rastra timetable on the web.',
   ],
   [
     'EXTERNAL_BOOKING_CLASH, that days clash and nothing of the hirer or the room',

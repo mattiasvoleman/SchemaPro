@@ -165,7 +165,7 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
       // lesson, its subject, its class or its time (the e-mail says no more).
       return t("lessonReportReminder", { count: Number(meta.count ?? 0), limitDays: Number(meta.limitDays ?? 0) });
     case "FIXED_CLEANINGS_PAUSE":
-      // Which of the two notices it is (a week ahead, or paused since 1 January 2027) and nothing else: the date is the rule's, the page has what is held back.
+      // Which of the two notices it is (ahead of 1 January 2027, or paused since it) and nothing else: the date is the rule's, the page has what is held back.
       return t("fixedCleaningsPause", { phase: str("phase") === "STARTED" ? "STARTED" : "AHEAD" });
     case "REPORTING_RATE_DIGEST":
       // Last week's lessons held and reported for the school as a whole and the

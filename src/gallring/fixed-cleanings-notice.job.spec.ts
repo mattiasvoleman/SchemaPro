@@ -32,7 +32,7 @@ const row = (n: number, phase = 'AHEAD', email: string | null = `rektor${n}@exam
   meta: { phase, pausedFrom: '2027-01-01' },
 });
 
-function night(options: { due?: string[]; notices?: Record<string, NoticeRow[]>; failFor?: string; failList?: boolean } = {}) {
+function night(options: { due?: string[]; skipped?: string[]; notices?: Record<string, NoticeRow[]>; failFor?: string; failList?: boolean } = {}) {
   const tx = createTxMock();
   const prisma = createPrismaMock(tx);
   const events: string[] = [];
@@ -42,7 +42,7 @@ function night(options: { due?: string[]; notices?: Record<string, NoticeRow[]>;
     if (text.includes('app.fixed_cleanings_notice_schools()')) {
       events.push('list');
       if (options.failList) throw Object.assign(new Error('boom'), { name: 'PrismaClientKnownRequestError' });
-      return (options.due ?? []).map((id) => ({ id }));
+      return [...(options.due ?? []).map((school_id) => ({ school_id, skipped: false })), ...(options.skipped ?? []).map((school_id) => ({ school_id, skipped: true }))];
     }
     if (text.includes('app.fixed_cleanings_notify(')) {
       events.push(`notify:${school}`);
@@ -136,6 +136,29 @@ describe('FixedCleaningsNoticeJob', () => {
     expect(settled).toHaveBeenCalledWith(FIXED_CLEANINGS_NOTICE_JOB, expect.any(Date), { ok: true, counts: { schools: 2, failed: 1, notices: 1 } });
   });
 
+  it('leaves out a school whose time zone the database does not know, counts it, and says so once and not at every tick (g750 F4)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    const { job, claim, settled } = night({ due: ['s1'], skipped: ['bad'], notices: { s1: [row(1)] } });
+
+    await job.tick();
+    await job.tick();
+
+    // Only the school that is fine is claimed, in both ticks.
+    expect(claim.mock.calls.map((call) => call[2])).toEqual([['s1'], ['s1']]);
+    expect(settled).toHaveBeenLastCalledWith(FIXED_CLEANINGS_NOTICE_JOB, expect.any(Date), { ok: true, counts: { schools: 1, failed: 0, notices: 1, skipped: 1 } });
+    const said = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('Fixed cleanings notice skipped'));
+    expect(said).toEqual(['Fixed cleanings notice skipped a school whose time zone the database does not know [school=bad]']);
+  });
+
+  it('counts a skipped school even when no other school is due', async () => {
+    const { job, claim, settled } = night({ due: [], skipped: ['bad'] });
+
+    await job.tick();
+
+    expect(claim).not.toHaveBeenCalled();
+    expect(settled).toHaveBeenCalledWith(FIXED_CLEANINGS_NOTICE_JOB, expect.any(Date), { ok: true, counts: { schools: 0, skipped: 1 } });
+  });
+
   it('never throws from a tick: a list that cannot be read is a failed pass, told to the runner, and the next tick runs', async () => {
     const { job, settled } = night({ failList: true });
     await expect(job.tick()).resolves.toBeUndefined();
@@ -179,8 +202,8 @@ describe('the notice as the delivery has it', () => {
   it('is one entry for each phase, since an entry has one text', () => {
     const entries = noticeEntries('school-1', [row(1, 'AHEAD'), row(2, 'STARTED')]);
     expect(entries.map((entry) => entry.meta['phase'])).toEqual(['AHEAD', 'STARTED']);
-    expect(entries[1]!.email!.body).toContain('paused since 1 January 2027');
-    expect(entries[1]!.email!.body).toContain('pausade sedan 1 januari 2027');
+    expect(entries[1]!.email!.body).toContain('Since 1 January 2027 the fixed cleanings are paused for a school that has not decided');
+    expect(entries[1]!.email!.body).toContain('Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat');
   });
 
   it('says no figure and no person: the sentences carry the date and the page to decide on, nothing else', () => {
