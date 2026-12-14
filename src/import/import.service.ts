@@ -2661,11 +2661,12 @@ export class ImportService {
       unaddressed.set(key, [...(unaddressed.get(key) ?? []), { id: pupil.id, first: pupil.firstName, last: pupil.lastName, group: pupil.studentGroupId ?? '' }]);
     }
     const seenWithoutAddress = new Set<string>();
-    // How many rows of the file are a name in a class: a name that stands on two rows is two pupils of the file, and a pupil with no address cannot be told from either (g732 F2).
-    const rowsOfName = new Map<string, number>();
+    // The addresses a name in a class stands with in the file, each address once and "no address" as one of them: a name that stands with two addresses is two pupils of the file, and a pupil
+    // with no address cannot be told from either (g732 F2). The same row twice (the same address) is one pupil, and is the second row's to say ("finns redan"), not a reason to give nobody an address.
+    const addressesOfName = new Map<string, Set<string>>();
     for (const row of rows) {
       const key = nameKey(row.firstName, row.lastName, row.studentGroupId);
-      rowsOfName.set(key, (rowsOfName.get(key) ?? 0) + 1);
+      addressesOfName.set(key, (addressesOfName.get(key) ?? new Set<string>()).add(row.email?.trim().toLowerCase() ?? ''));
     }
     const toWrite: PersonToWrite[] = [];
 
@@ -2703,13 +2704,20 @@ export class ImportService {
         }
         seenEmails.add(email);
         // The address is new to the school, and a pupil of that name in that class has none: the one the school meant, now with an
-        // address. More than one cannot be chosen between, in the register or in the file: a file with that name on two rows has a second pupil
+        // address. More than one cannot be chosen between, in the register or in the file: a file with that name on two rows with two addresses has a second pupil
         // of that name, and giving the address to the one the school has would put it on whichever of the two the file lists first (g732 F2).
         if (role === 'STUDENT' && known.length > 0) {
-          if (known.length > 1 || (rowsOfName.get(nameKey(row.firstName, row.lastName, row.studentGroupId)) ?? 0) > 1) {
+          if (known.length > 1) {
             report.errors.push({
               row: rowNumber,
-              message: `Det finns flera elever som heter ${row.firstName.trim()} ${row.lastName.trim()} i klassen, i registret eller på raderna i filen, och en av dem saknar e-postadress, så adressen kan inte läggas på rätt. Lägg adressen under Personer.`,
+              message: `Det finns flera elever som heter ${row.firstName.trim()} ${row.lastName.trim()} i klassen och saknar e-postadress, så adressen kan inte läggas på rätt. Lägg adressen under Personer.`,
+            });
+            continue;
+          }
+          if ((addressesOfName.get(nameKey(row.firstName, row.lastName, row.studentGroupId))?.size ?? 0) > 1) {
+            report.errors.push({
+              row: rowNumber,
+              message: `${row.firstName.trim()} ${row.lastName.trim()} står på flera rader i filen med olika adresser (eller en utan), och en elev med det namnet i klassen saknar e-postadress, så adressen kan inte läggas på rätt. Lägg adressen under Personer.`,
             });
             continue;
           }
