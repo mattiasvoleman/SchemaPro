@@ -28,6 +28,8 @@ import {
 import { Notice } from "@/components/ui/notice";
 import { TableScroll } from "@/components/ui/table-scroll";
 import { apiErrorText } from "@/lib/api-error-text";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 
 /** The gateway's code for "the schedule moved since the proposal was read". */
 const STALE = "ROOM_PROPOSAL_STALE";
@@ -140,6 +142,8 @@ export function RoomOptimizationDialog({
   const t = useTranslations("roomOptimization");
   const tCommon = useTranslations("common");
   const { propose, apply } = useRoomOptimization();
+  /** Direkt: a room change reaches the published lessons, and the school is asked first (g502 L-7). */
+  const reach = useDirectReachAsk();
   const [walkers, setWalkers] = useState<RoomWalkers>("TEACHERS");
   const [proposal, setProposal] = useState<RoomProposal | null>(null);
   /*
@@ -199,18 +203,23 @@ export function RoomOptimizationDialog({
    */
   const undo = async (yearId: string, moves: RoomMove[], applied: RoomApplyResult) => {
     try {
-      await apply.mutateAsync({
-        academicYearId: yearId,
-        basis: applied.basis,
-        changes: moves.map((move) => ({
-          lessonId: move.lessonId,
-          fromRoomId: move.toRoomId,
-          toRoomId: move.fromRoomId,
-        })),
-      });
+      await reach.ask(
+        () =>
+          apply.mutateAsync({
+            academicYearId: yearId,
+            basis: applied.basis,
+            changes: moves.map((move) => ({
+              lessonId: move.lessonId,
+              fromRoomId: move.toRoomId,
+              toRoomId: move.fromRoomId,
+            })),
+          }),
+        { change: "rooms", academicYearId: yearId },
+      );
       onApplied();
       toast.success(t("undone"));
     } catch (error) {
+      if (error instanceof DirectReachDeclined) return;
       toast.error(
         error instanceof ApiError && error.status === 409 ? t("undoStale") : errorMessage(error),
       );
@@ -221,11 +230,10 @@ export function RoomOptimizationDialog({
     if (!proposal || !academicYearId) return;
     const moves = proposal.changes;
     try {
-      const result = await apply.mutateAsync({
-        academicYearId,
-        basis: proposal.basis,
-        changes: moves,
-      });
+      const result = await reach.ask(
+        () => apply.mutateAsync({ academicYearId, basis: proposal.basis, changes: moves }),
+        { change: "rooms", academicYearId },
+      );
       onApplied();
       changeOpen(false);
       toast.success(t("applied", { count: result.updated }), {
@@ -241,6 +249,8 @@ export function RoomOptimizationDialog({
         },
       });
     } catch (error) {
+      // The school said no to the question (Avbryt): nothing was applied, and the proposal stays.
+      if (error instanceof DirectReachDeclined) return;
       if (error instanceof ApiError && error.status === 409) {
         // Either the schedule moved since the proposal was read, or the moves
         // would now clash. Both make this proposal unappliable, so the way on
@@ -272,174 +282,177 @@ export function RoomOptimizationDialog({
     proposal !== null && (proposal.missedWishes.before > 0 || proposal.missedWishes.after > 0);
 
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("title")}</DialogTitle>
-          <DialogDescription>{t("body")}</DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={changeOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("title")}</DialogTitle>
+            <DialogDescription>{t("body")}</DialogDescription>
+          </DialogHeader>
 
-        {proposal === null ? (
-          <>
-            <fieldset className="space-y-2" disabled={propose.isPending}>
-              <legend className="mb-2 text-sm font-medium">{t("walkersLabel")}</legend>
-              <div className="flex flex-wrap gap-2">
-                {WALKER_CHOICES.map((choice) => (
-                  <label
-                    key={choice.value}
-                    className={cn(
-                      "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm",
-                      walkers === choice.value && "border-primary bg-primary/5",
-                    )}
-                  >
-                    <input
-                      type="radio"
-                      name="room-walkers"
-                      value={choice.value}
-                      checked={walkers === choice.value}
-                      onChange={() => setWalkers(choice.value)}
-                      className="accent-primary"
-                    />
-                    {t(choice.label)}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <p className="text-sm text-muted-foreground">{t("unchanged")}</p>
-            {floorHint(roomsWithoutFloor, rooms.length)}
-            <DialogFooter className="flex-wrap gap-2">
-              <Button variant="outline" onClick={() => changeOpen(false)}>
-                {tCommon("cancel")}
-              </Button>
-              <Button
-                onClick={() => void compute()}
-                disabled={!academicYearId || propose.isPending}
-                data-writes="SCHEMALAGGNING DRIFT"
-              >
-                {propose.isPending ? (
-                  <>
-                    <Loader2 className="animate-spin" />
-                    {t("computing")}
-                  </>
-                ) : (
-                  t("compute")
-                )}
-              </Button>
-            </DialogFooter>
-          </>
-        ) : (
-          <>
-            {proposal.changes.length === 0 ? (
-              <p className="text-sm font-medium">{t("nothingToDo")}</p>
-            ) : (
-              <p className="text-sm font-medium">{t("moves", { count: proposal.changes.length })}</p>
-            )}
+          {proposal === null ? (
+            <>
+              <fieldset className="space-y-2" disabled={propose.isPending}>
+                <legend className="mb-2 text-sm font-medium">{t("walkersLabel")}</legend>
+                <div className="flex flex-wrap gap-2">
+                  {WALKER_CHOICES.map((choice) => (
+                    <label
+                      key={choice.value}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm",
+                        walkers === choice.value && "border-primary bg-primary/5",
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="room-walkers"
+                        value={choice.value}
+                        checked={walkers === choice.value}
+                        onChange={() => setWalkers(choice.value)}
+                        className="accent-primary"
+                      />
+                      {t(choice.label)}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <p className="text-sm text-muted-foreground">{t("unchanged")}</p>
+              {floorHint(roomsWithoutFloor, rooms.length)}
+              <DialogFooter className="flex-wrap gap-2">
+                <Button variant="outline" onClick={() => changeOpen(false)}>
+                  {tCommon("cancel")}
+                </Button>
+                <Button
+                  onClick={() => void compute()}
+                  disabled={!academicYearId || propose.isPending}
+                  data-writes="SCHEMALAGGNING DRIFT"
+                >
+                  {propose.isPending ? (
+                    <>
+                      <Loader2 className="animate-spin" />
+                      {t("computing")}
+                    </>
+                  ) : (
+                    t("compute")
+                  )}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <>
+              {proposal.changes.length === 0 ? (
+                <p className="text-sm font-medium">{t("nothingToDo")}</p>
+              ) : (
+                <p className="text-sm font-medium">{t("moves", { count: proposal.changes.length })}</p>
+              )}
 
-            <TableScroll>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-muted-foreground">
-                    <th className="py-1 pr-3 font-medium">{t("who")}</th>
-                    {[...DIMENSIONS].reverse().map((dimension) => (
-                      <th key={dimension.key} className="py-1 pr-3 font-medium">
-                        {t(dimension.label)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(
-                    [
-                      ["rowTeachers", proposal.teachers],
-                      ["rowGroups", proposal.groups],
-                    ] as const
-                  ).map(([label, walk]) => (
-                    <tr key={label} className="border-t">
-                      <th scope="row" className="py-1.5 pr-3 text-left font-medium">
-                        {t(label)}
-                      </th>
+              <TableScroll>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs text-muted-foreground">
+                      <th className="py-1 pr-3 font-medium">{t("who")}</th>
                       {[...DIMENSIONS].reverse().map((dimension) => (
-                        <td key={dimension.key} className="py-1.5 pr-3">
+                        <th key={dimension.key} className="py-1 pr-3 font-medium">
+                          {t(dimension.label)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(
+                      [
+                        ["rowTeachers", proposal.teachers],
+                        ["rowGroups", proposal.groups],
+                      ] as const
+                    ).map(([label, walk]) => (
+                      <tr key={label} className="border-t">
+                        <th scope="row" className="py-1.5 pr-3 text-left font-medium">
+                          {t(label)}
+                        </th>
+                        {[...DIMENSIONS].reverse().map((dimension) => (
+                          <td key={dimension.key} className="py-1.5 pr-3">
+                            <BeforeAfter
+                              before={walk.before[dimension.key]}
+                              after={walk.after[dimension.key]}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {showWishes ? (
+                      <tr className="border-t">
+                        <th scope="row" className="py-1.5 pr-3 text-left font-medium">
+                          {t("missedWishes")}
+                        </th>
+                        <td className="py-1.5 pr-3" colSpan={DIMENSIONS.length}>
                           <BeforeAfter
-                            before={walk.before[dimension.key]}
-                            after={walk.after[dimension.key]}
+                            before={proposal.missedWishes.before}
+                            after={proposal.missedWishes.after}
                           />
                         </td>
-                      ))}
-                    </tr>
-                  ))}
-                  {showWishes ? (
-                    <tr className="border-t">
-                      <th scope="row" className="py-1.5 pr-3 text-left font-medium">
-                        {t("missedWishes")}
-                      </th>
-                      <td className="py-1.5 pr-3" colSpan={DIMENSIONS.length}>
-                        <BeforeAfter
-                          before={proposal.missedWishes.before}
-                          after={proposal.missedWishes.after}
-                        />
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-            </TableScroll>
+                      </tr>
+                    ) : null}
+                  </tbody>
+                </table>
+              </TableScroll>
 
-            {improved.length > 0 ? (
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">{t("mostImproved")}</h3>
-                <ul className="space-y-1 text-sm" aria-label={t("mostImproved")}>
-                  {improved.map((walker) => (
-                    <li key={`${walker.kind}:${walker.id}`} className="flex flex-wrap gap-x-3">
-                      <span className="font-medium">{nameOf(walker)}</span>
-                      {DIMENSIONS.filter(
-                        ({ key }) => walker.before[key] !== walker.after[key],
-                      ).map(({ key, label }) => (
-                        <span key={key} className="text-muted-foreground">
-                          {t(label)}{" "}
-                          <BeforeAfter before={walker.before[key]} after={walker.after[key]} />
-                        </span>
-                      ))}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
+              {improved.length > 0 ? (
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold">{t("mostImproved")}</h3>
+                  <ul className="space-y-1 text-sm" aria-label={t("mostImproved")}>
+                    {improved.map((walker) => (
+                      <li key={`${walker.kind}:${walker.id}`} className="flex flex-wrap gap-x-3">
+                        <span className="font-medium">{nameOf(walker)}</span>
+                        {DIMENSIONS.filter(
+                          ({ key }) => walker.before[key] !== walker.after[key],
+                        ).map(({ key, label }) => (
+                          <span key={key} className="text-muted-foreground">
+                            {t(label)}{" "}
+                            <BeforeAfter before={walker.before[key]} after={walker.after[key]} />
+                          </span>
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
-            {proposal.frozenLessonIds.length > 0 ? (
-              <p className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-                {t("frozen", { count: proposal.frozenLessonIds.length })}
-              </p>
-            ) : null}
+              {proposal.frozenLessonIds.length > 0 ? (
+                <p className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+                  {t("frozen", { count: proposal.frozenLessonIds.length })}
+                </p>
+              ) : null}
 
-            {floorHint(proposal.roomsWithoutFloor, proposal.roomsTotal)}
+              {floorHint(proposal.roomsWithoutFloor, proposal.roomsTotal)}
 
-            {proposal.changes.length > 0 ? (
-              <p className="text-xs text-muted-foreground">{t("calendarNote")}</p>
-            ) : null}
+              {proposal.changes.length > 0 ? (
+                <p className="text-xs text-muted-foreground">{t("calendarNote")}</p>
+              ) : null}
 
-            <DialogFooter className="flex-wrap gap-2">
-              {proposal.changes.length === 0 ? (
-                <Button onClick={() => changeOpen(false)}>{tCommon("close")}</Button>
-              ) : (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={() => setProposal(null)}
-                    disabled={apply.isPending}
-                  >
-                    {t("back")}
-                  </Button>
-                  <Button onClick={() => void doApply()} disabled={apply.isPending} data-writes="SCHEMALAGGNING DRIFT">
-                    {apply.isPending ? <Loader2 className="animate-spin" /> : null}
-                    {t("apply")}
-                  </Button>
-                </>
-              )}
-            </DialogFooter>
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
+              <DialogFooter className="flex-wrap gap-2">
+                {proposal.changes.length === 0 ? (
+                  <Button onClick={() => changeOpen(false)}>{tCommon("close")}</Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outline"
+                      onClick={() => setProposal(null)}
+                      disabled={apply.isPending}
+                    >
+                      {t("back")}
+                    </Button>
+                    <Button onClick={() => void doApply()} disabled={apply.isPending} data-writes="SCHEMALAGGNING DRIFT">
+                      {apply.isPending ? <Loader2 className="animate-spin" /> : null}
+                      {t("apply")}
+                    </Button>
+                  </>
+                )}
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+      {reach.question}
+    </>
   );
 }

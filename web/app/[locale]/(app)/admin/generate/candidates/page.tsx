@@ -59,6 +59,8 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useScheduleCandidates, useStartCandidates } from "../use-schedule-candidates";
 import { ApplyDialog } from "./apply-dialog";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { LunchLocksNote, PeriodNote } from "@/components/schedule/period-note";
 import { periodDatesOf } from "@/lib/period-note";
 import { ComparisonTable, type IdleState } from "./comparison-table";
@@ -355,6 +357,8 @@ export default function CandidatesPage() {
   const start = useStartCandidates();
   const apply = useApplyCandidate();
   const discard = useDiscardCandidates();
+  /** Direkt: "Tillämpa" takes published lessons off the calendar, and the school is asked first (g502 L-7). */
+  const reach = useDirectReachAsk();
   const [applying, setApplying] = useState<CandidateView | null>(null);
   const applyReasonRef = useRef<HTMLDivElement | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
@@ -378,12 +382,20 @@ export default function CandidatesPage() {
     // The digest of the avsteg the dialog showed and the admin ticked; a
     // candidate without any sends none (acceptedDeviationsOf).
     const accepted = acceptedDeviationsOf(candidate, check);
+    // The mode the apply names: the one the dialog was confirmed in, or the one the school has just chosen in the question (utkast is a choice there).
+    let mode = check.mode;
     try {
-      const result = await apply.mutateAsync({
-        candidateId: candidate.id,
-        expectedMode: check.mode,
-        ...(accepted !== null ? { acceptedDeviations: accepted } : {}),
-      });
+      const result = await reach.ask(
+        (answered) => {
+          mode = answered ?? check.mode;
+          return apply.mutateAsync({
+            candidateId: candidate.id,
+            expectedMode: mode,
+            ...(accepted !== null ? { acceptedDeviations: accepted } : {}),
+          });
+        },
+        { change: "regenerate", academicYearId: year?.id },
+      );
       setApplying(null);
       toast.success(t("applied.toast", { ordinal: candidate.ordinal, count: result.lessonsCreated }), {
         description: (
@@ -393,7 +405,7 @@ export default function CandidatesPage() {
               <Link href={timetableHref} className="font-medium underline underline-offset-4">
                 {t("applied.versionsLink")}
               </Link>
-              {check.mode === "DIRECT" ? (
+              {mode === "DIRECT" ? (
                 <Link href="/admin/publishing" className="font-medium underline underline-offset-4">
                   {t("applied.publishingLink")}
                 </Link>
@@ -404,6 +416,8 @@ export default function CandidatesPage() {
         duration: APPLIED_TOAST_MS,
       });
     } catch (error) {
+      // The school said no to the question (Avbryt): nothing was applied, and the dialog stays for another look.
+      if (error instanceof DirectReachDeclined) return;
       // Every refusal leaves this candidate as it was; the page reads the
       // batch and its check again (useApplyCandidate) and shows why.
       setApplying(null);
