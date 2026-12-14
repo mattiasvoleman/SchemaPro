@@ -22,6 +22,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 WEEK = "n30-g10-m0-s1-t5-y0.0.0.3.10.10-h"
 FIXTURE = REPO / "prisma" / "provskola-vecka.json"
+#: The corpus's week with a language choice laid in parallel blocks (one for each year), for the rows of a block (M12b).
+BLOCK_WEEK = "n12-g3-m0-s1-b"
+BLOCK_FIXTURE = REPO / "prisma" / "provskola-vecka-block.json"
 
 _BENCH = REPO / "optimization-engine" / "benchmarks"
 if str(_BENCH) not in sys.path:
@@ -68,3 +71,12 @@ def test_the_committed_file_names_no_school_a_kommun_or_a_person() -> None:
     text = FIXTURE.read_text()
     assert "@" not in text
     assert all(label.split("-")[0] in {"subject", "group", "room", "constraint", "teacher", "req", "year", "request", "block"} for label in json.loads(text)["labels"].values())
+
+
+def test_the_committed_week_with_blocks_is_what_the_generator_makes(tmp_path: Path) -> None:
+    exporter = _exporter()
+    exporter.export_week(BLOCK_WEEK, tmp_path)
+    made = json.loads((tmp_path / f"{BLOCK_WEEK}.json").read_text())
+    assert json.loads(BLOCK_FIXTURE.read_text()) == exporter.compact(made)
+    in_block = [post for post in made["request"]["requirements"] if post.get("blockId")]
+    assert len(in_block) == 9 and len({post["blockId"] for post in in_block}) == 3
