@@ -4749,6 +4749,7 @@
     "lessonPupilMoved": "A pupil’s lesson ({when}) is now {subject}.",
     "externalBookingClash": "{days, plural, one {# day} other {# days}} of external bookings now stand in a room that has a lesson. See External bookings.",
     "lessonReportReminder": "{count, plural, one {# new lesson was held} other {# new lessons were held}} at least {limitDays, plural, one {# day} other {# days}} ago with no saved register. Older open lessons may remain. See My reporting.",
+    "fixedCleaningsPause": "{phase, select, STARTED {The fixed cleanings have been paused since 1 January 2027, because the school has not decided. Decide under Data protection.} other {The fixed cleanings are paused from 1 January 2027 if the school has not decided by then. Decide under Data protection.}}",
     "reportingRateDigest": "Reporting rate {from} – {to}: {reported, number} of {held, plural, one {# lesson held} other {# lessons held}} had a saved register. See Reporting rate.",
     "cover": {
       "COVER_REQUESTED": "Can you substitute? {count, plural, one {One lesson} other {# lessons}} from {when}.",

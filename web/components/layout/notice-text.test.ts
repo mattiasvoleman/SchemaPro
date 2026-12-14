@@ -213,3 +213,31 @@ describe("the guardian's notices of a leave request that asks for consent (Ledig
     }
   });
 });
+
+/*
+ * The notice to rektor and the full administrators that the fixed cleanings are paused (P4, FIXED_CLEANINGS_PAUSE): which of the two it is, with the real messages, and where it
+ * leads. It says no figure and no person; the page has what is held back.
+ */
+describe("the administrator's notice about the pause of the fixed cleanings", () => {
+  it("says a week ahead that they are paused from 1 January 2027 if the school has not decided, in both languages", () => {
+    const entry = row("FIXED_CLEANINGS_PAUSE", { phase: "AHEAD", pausedFrom: "2027-01-01" });
+    expect(say("sv", entry)).toBe("De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat före dess. Besluta under Dataskydd.");
+    expect(say("en", entry)).toBe("The fixed cleanings are paused from 1 January 2027 if the school has not decided by then. Decide under Data protection.");
+  });
+
+  it("says when it has started that they have been paused since 1 January 2027", () => {
+    const entry = row("FIXED_CLEANINGS_PAUSE", { phase: "STARTED", pausedFrom: "2027-01-01" });
+    expect(say("sv", entry)).toBe("De fasta städningarna är pausade sedan 1 januari 2027, eftersom skolan inte har beslutat. Besluta under Dataskydd.");
+    expect(say("en", entry)).toBe("The fixed cleanings have been paused since 1 January 2027, because the school has not decided. Decide under Data protection.");
+  });
+
+  it("reads a notice with no meta, or a phase it does not know, as the one a week ahead: the milder sentence, never a blank", () => {
+    for (const meta of [{}, { phase: "SOMETHING" }]) {
+      expect(say("sv", row("FIXED_CLEANINGS_PAUSE", meta))).toMatch(/^De fasta städningarna pausas från 1 januari 2027/);
+    }
+  });
+
+  it("leads to the page where the school decides, for whoever reads it", () => {
+    expect(noticeHref(row("FIXED_CLEANINGS_PAUSE", { phase: "AHEAD" }), "SCHOOL_ADMIN", false)).toBe("/admin/dataskydd");
+  });
+});

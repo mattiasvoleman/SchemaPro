@@ -292,6 +292,8 @@ export const sv = {
       lessonReportLimit_one: 'en dag',
       lessonReportLimit_other: '{count} dagar',
       externalBookingClash: 'Externa bokningar krockar med lektioner. Se Externa bokningar i Rastra Schema på webben.',
+      fixedCleaningsPauseAhead: 'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat. Se Dataskydd i Rastra Schema på webben.',
+      fixedCleaningsPauseStarted: 'De fasta städningarna är pausade sedan 1 januari 2027. Se Dataskydd i Rastra Schema på webben.',
       reportingRateDigest: 'Rapporteringsgrad {span}: veckans sammanställning för skolan finns i Rastra Schema på webben.',
       fallback: 'Notis',
     },

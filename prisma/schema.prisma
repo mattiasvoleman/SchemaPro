@@ -139,6 +139,8 @@ enum NotificationType {
   LEAVE_CONSENT_REMINDER
   /// To whoever applied: a guardian did not consent and the request ended. Says not which guardian (20270205090000).
   LEAVE_CONSENT_REFUSED
+  /// To rektor and the full administrators of a school that has not decided about the fixed cleanings: they are paused from 2027-01-01, a week before and when it takes effect (P4, 20270407090000). Says only which of the two and the date; the page has the rest.
+  FIXED_CLEANINGS_PAUSE
 }
 
 /// A decision on an absent rastvakt's pass (20261210090000).
