@@ -231,11 +231,24 @@ describe('OptimizationJobsService', () => {
       expect(proxy.triggerScheduling).not.toHaveBeenCalled();
     });
 
-    it('asks nothing of a run that holds the rest (Håll resten), which removes only what it has to let go: its write asks', async () => {
+    it.each([['CURRENT'], ['HOLD_REST']] as const)('asks at the click of a run that starts from %s too, and not only of one that starts from nothing', async (source) => {
       direct();
 
-      await expect(service.start(YEAR_ID, testUser(), undefined, undefined, { source: 'HOLD_REST' })).resolves.toEqual({ jobId: JOB_ID });
-      expect(tx.calendarLesson.count).not.toHaveBeenCalled();
+      await expect(service.start(YEAR_ID, testUser(), undefined, undefined, { source })).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+    });
+
+    it('asks the synchronous trigger the same question without making a run row', async () => {
+      direct();
+
+      await expect(service.requireDirectReachFor(YEAR_ID, testUser())).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
     });
 
     it('starts beside no candidate run, or one past its lease', async () => {

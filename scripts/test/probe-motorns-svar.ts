@@ -29,7 +29,8 @@
  *   (ma-r)  Direkt (g502 L-7): en skola som publicerat och inte svarat nekas vid klicket, före motorn, med ingenting ändrat; efter svaret går körningen och tar de ersatta lektionernas
  *           publicerade rader ur kalendern;
  *   (ma-s)  en publicering som görs medan motorn räknar frågas det om av skrivningen: körningen slutar med svaret kvar och ingenting ändrat, "Skriv in det" nekas tills skolan svarat, och skriver sedan;
- *   (ma-t)  en salsoptimering som byter sal på en publicerad lektion nekas helt (säkerhetsversionen med) före svaret och går efter det.
+ *   (ma-t)  en salsoptimering som byter sal på en publicerad lektion nekas helt (säkerhetsversionen med) före svaret och går efter det;
+ *   (ma-u)  ett schemaförslags "Tillämpa" i Direkt nekas helt (kalendern, lektionerna, versionerna och loggen som de var) före svaret och går efter det.
  *
  * Skrivningen dödas på databasen och inte i en attrapp: statementet som ska dö känns igen på sin text vid pg:s `Client.prototype.query`, backenden avslutas av ägaren och avvaktas bort,
  * och statementet går sedan till en död anslutning (som g623:s prov i probe-schedule-candidates.ts).
@@ -1043,6 +1044,33 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     await reach.acknowledge(w.admin, w.year);
     const done = await rooms.apply(body, w.admin);
     assert.ok(done.calendarUpdated > 0, 'published lessons took the new room');
+  });
+
+  await check('(ma-u) a schemaförslag applied in Direkt before the school has answered is refused whole (calendar, lessons, versions and log as they were), and goes after', async () => {
+    const w = await plant('z');
+    assert.equal((await run(w)).status, 'SUCCEEDED');
+    await publish(w);
+    const { runId } = await candidates.start({ academicYearId: w.year, count: 2 }, w.admin);
+    for (let tries = 0; candidates.running.includes(runId); tries++) {
+      assert.ok(tries < 6000, 'the candidate run never ended');
+      await sleep(20);
+    }
+    const chosen = (await all<{ id: string }>(`SELECT id FROM "ScheduleCandidates" WHERE "runId" = $1 AND "solverStatus" IN ('OPTIMAL', 'FEASIBLE') ORDER BY ordinal`, [runId]))[0];
+    assert.ok(chosen, 'the run made a candidate that can be applied');
+    const state = async () => [
+      await calendarRows(w),
+      (await lessonIds(w)).join(','),
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [w.school])).n,
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleChangeLogs" WHERE "schoolId" = $1`, [w.school])).n,
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleCandidateRuns" WHERE "schoolId" = $1 AND ("appliedAt" IS NOT NULL OR status = 'CANCELLING')`, [w.school])).n,
+    ];
+    const before = await state();
+    const refusal = await refusedWith(candidates.apply(chosen.id, 'DIRECT', w.admin), 409, 'DIRECT_REACH_UNANSWERED');
+    assert.deepEqual(refusal.params, PERIOD);
+    assert.deepEqual(await state(), before, 'a no leaves nothing behind');
+    await reach.acknowledge(w.admin, w.year);
+    assert.ok((await candidates.apply(chosen.id, 'DIRECT', w.admin)).lessonsCreated > 0);
+    assert.ok((await calendarRows(w)) < (before[0] as number), 'the published lessons it replaces are gone');
   });
 
   await sweepSchools();

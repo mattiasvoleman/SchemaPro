@@ -61,6 +61,8 @@ vi.mock("@/lib/queries", async (importOriginal) => {
     useOptimizationJob: actual.useOptimizationJob,
     useOptimizationHistory: actual.useOptimizationHistory,
     useLunchSettings: () => ({ data: null }),
+    // The card of where the run starts reads the year's versions; without it the card does not arrive (its boundary leaves it out).
+    useScheduleVersions: () => ({ data: [], isSuccess: true }),
   };
 });
 
@@ -227,6 +229,20 @@ describe("Generera in Direkt asks before it takes published lessons off the cale
     await userEvent.click(within(dialog).getByRole("button", { name: "directReach.stayDirect" }));
 
     await waitFor(() => expect(writes()).toEqual(["POST /api/v1/publication-settings/direct-reach/acknowledge", "POST /api/v1/optimization/jobs"]), SLOW);
+  });
+
+  // Håll resten keeps the lessons and removes only those it lets go, so the question says that and not that the laid lessons are replaced (g742, finding 8).
+  it("says of a run of Håll resten that only the lessons it lets go are removed", async () => {
+    gw.history[Y1] = [laid("job-1")];
+    const Page = await loadPage();
+    render(<Page />);
+    await userEvent.click(await screen.findByRole("radio", { name: /generate\.startHold/ }, SLOW));
+    await userEvent.click(await runButton());
+
+    const dialog = await question();
+    expect(dialog.textContent).toContain("directReach.holdRest");
+    expect(dialog.textContent).not.toContain("directReach.regenerate");
+    expect(dialog.textContent).toContain("directReach.audienceSeen(24|40)");
   });
 
   it("starts nothing when the school says no, and says nothing of it", async () => {

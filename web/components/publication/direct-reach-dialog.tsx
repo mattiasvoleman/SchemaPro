@@ -82,7 +82,7 @@ export function DirectReachDialog({ reach, change = "edit", onAnswered, onDeclin
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm">
-          <p>{change === "edit" ? t("who") : change === "rooms" ? t("rooms") : t("regenerate")}</p>
+          <p>{change === "edit" ? t("who") : change === "rooms" ? t("rooms") : change === "holdRest" ? t("holdRest") : t("regenerate")}</p>
           {reach.audience ? (
             <p data-testid="direct-reach-audience">
               {t(change === "edit" ? "audience" : "audienceSeen", { pupils: reach.audience.pupils, guardians: reach.audience.guardians })}

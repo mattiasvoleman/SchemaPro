@@ -152,7 +152,7 @@ describe('OptimizationController', () => {
 
       await expect(controller.trigger(dto({ startFrom: { source: 'CURRENT' } }), user)).rejects.toBe(refusal);
 
-      expect(jobs.requireDirectReachFor).toHaveBeenCalledWith(YEAR_ID, user, { source: 'CURRENT' });
+      expect(jobs.requireDirectReachFor).toHaveBeenCalledWith(YEAR_ID, user);
       expect(proxy.triggerScheduling).not.toHaveBeenCalled();
     });
 

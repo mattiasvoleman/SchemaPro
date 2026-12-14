@@ -1,6 +1,6 @@
 import { HttpException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { DEFAULT_CANDIDATES_CONFIG, type CandidatesConfig } from '../config/configuration';
 import { PrismaService } from '../database/prisma.service';
@@ -81,15 +81,6 @@ import { OPTIMIZATION_JOB_NOT_FOUND, SCHOOL_CONTEXT_MISSING } from '../common/pr
 function reportToStore(solverStatus: string, report: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
   const view = solverStatus === 'TIMEOUT' ? timeoutReportOf(report) : null;
   return view === null ? Prisma.DbNull : (view as unknown as Prisma.InputJsonValue);
-}
-
-/**
- * The question before a Generera in Direkt (requireDirectReachBeforeRegeneration). Not for Håll resten, which holds the machine's lessons where they stand and removes only what
- * it had to let go: asking for it would ask about a run that reaches nobody, and its write asks with what it did remove.
- */
-async function askBeforeRegeneration(tx: PrismaClient, schoolId: string, academicYearId: string, startFrom?: StartRequest): Promise<void> {
-  if (startFrom?.source === 'HOLD_REST') return;
-  await requireDirectReachBeforeRegeneration(tx, schoolId, academicYearId);
 }
 
 /** A params blob to store, with its teachers kept beside the figures when it has any. */
@@ -694,7 +685,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // no year before it), not in a job that fails later. What needs the week waits for the run.
       if (startFrom) await assertStartable(tx, academicYearId, startFrom);
       // Direkt (g502 L-7): a run that would take published lessons off the calendar asks the school first, at the click and not after the engine has solved.
-      await askBeforeRegeneration(tx, user.schoolId as string, academicYearId, startFrom);
+      await requireDirectReachBeforeRegeneration(tx, user.schoolId as string, academicYearId);
       try {
         return await tx.optimizationJob.create({
           data: {
@@ -842,9 +833,9 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** The question at the click for the synchronous trigger, which makes no row (start asks in its own transaction). */
-  async requireDirectReachFor(academicYearId: string, user: AuthenticatedUser, startFrom?: StartRequest): Promise<void> {
+  async requireDirectReachFor(academicYearId: string, user: AuthenticatedUser): Promise<void> {
     const schoolId = requireSchoolId(user);
-    await this.prisma.withRls(user, (tx) => askBeforeRegeneration(tx, schoolId, academicYearId, startFrom));
+    await this.prisma.withRls(user, (tx) => requireDirectReachBeforeRegeneration(tx, schoolId, academicYearId));
   }
 
   /**

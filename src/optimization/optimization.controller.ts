@@ -143,7 +143,7 @@ export class OptimizationController {
     // reader: the hidden sentence without HR-läs, the post's days read back
     // with it (work-days.ts). Every other error goes on untouched.
     // A school in Direkt that has not answered is told before the engine is woken (g502 L-7), as Generera's button is.
-    await this.jobsService.requireDirectReachFor(dto.academicYearId, user, dto.startFrom);
+    await this.jobsService.requireDirectReachFor(dto.academicYearId, user);
     const result = await this.proxy
       .triggerScheduling(
         dto.academicYearId,

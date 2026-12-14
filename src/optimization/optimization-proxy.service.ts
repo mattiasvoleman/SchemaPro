@@ -950,7 +950,8 @@ export async function regenerationSweepDay(
  * THE QUESTION AT THE CLICK (g502 L-7). A Generera in Direkt takes the coming published lessons of the masters it replaces off the calendar (calendarSweepWhere), and families
  * see the hours go until somebody publishes again, so the school is asked first, as it is before a hand edit (direct-reach.ts). Asked here before the engine is woken: a
  * school that has not answered is told at once and not after minutes of solving. The write asks again with what it removed (writeRegeneration), for a year that changed
- * while the engine solved. Nothing is counted for a school that has answered, is in Utkast or has no publication that still holds.
+ * while the engine solved. Nothing is counted for a school that has answered, is in Utkast or has no publication that still holds. Håll resten is asked too, though it removes only
+ * what it lets go and may let go of nothing: a school answers once, and the other way round was a no after the whole solve, with no answer kept (g742, finding 3).
  */
 export async function requireDirectReachBeforeRegeneration(
   tx: PrismaClient,

@@ -595,7 +595,7 @@ export default function GeneratePage() {
             weights,
             ...(startFrom ? { startFrom } : {}),
           }),
-        { change: "regenerate", academicYearId: year.id },
+        { change: startFrom?.source === "HOLD_REST" ? "holdRest" : "regenerate", academicYearId: year.id },
       );
       setJobId(newJobId);
     } catch (error) {

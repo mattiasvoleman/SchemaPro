@@ -34,10 +34,10 @@ export const DIRECT_REACH_KEY = PUBLICATION_KEYS.directReach;
 
 /**
  * What is about to be changed, which decides what the question says (the dialog). A hand edit moves or removes published lessons and tells the families ("edit"). A Generera,
- * a schemaförslag's "Tillämpa" ("regenerate") and a run's kept answer ("kept") take the coming published lessons of what they replace off the calendar, and a salsoptimering
- * changes rooms ("rooms"); none of those three sends a notice. A kept answer cannot be written in another mode than it was solved in, so "kept" offers no utkast.
+ * a schemaförslag's "Tillämpa" ("regenerate") and a run's kept answer ("kept") take the coming published lessons of what they replace off the calendar, a run of Håll resten
+ * ("holdRest") only those of the lessons it lets go, and a salsoptimering changes rooms ("rooms"); none of those sends a notice. A kept answer cannot be written in another mode than it was solved in, so "kept" offers no utkast.
  */
-export type DirectReachChange = "edit" | "regenerate" | "kept" | "rooms";
+export type DirectReachChange = "edit" | "regenerate" | "holdRest" | "kept" | "rooms";
 
 /** The cached state of a year, or of the active one. */
 export const directReachKey = (academicYearId?: string): readonly string[] =>
