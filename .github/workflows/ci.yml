@@ -32,6 +32,8 @@ jobs:
   api:
     name: API — typecheck, tests & coverage
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 31 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 60
     env:
       # Neither placeholder is needed any more: schema.prisma names no env(),
       # and prisma.config.ts reads DIRECT_URL with a '' fallback, so `prisma
@@ -216,6 +218,8 @@ jobs:
   web:
     name: Web — typecheck, build, bundle & browser gates
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 45 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 90
     env:
       # Placeholder values so `next build` can prerender; real values are
       # injected at deploy time. Never commit real keys.
@@ -331,6 +335,8 @@ jobs:
   solver:
     name: Solver — pytest & coverage
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 42 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: optimization-engine
@@ -1545,6 +1551,8 @@ jobs:
   security:
     name: Security — dependency audit & SAST
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 5 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -1642,6 +1650,8 @@ jobs:
   mobile:
     name: Mobile — typecheck & tests
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 2 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile
