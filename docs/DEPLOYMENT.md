@@ -369,6 +369,18 @@ within `pool_timeout`, 10 s unless the URL sets it), `too slow to measure in 5 s
 stopped answering, and that statement keeps its connection). The line never holds
 the address or the password of the database. A stop is another matter: a statement that never came back keeps its connection, and the API's stop (SIGTERM) closes the pool only when every connection has been given back, so a deploy can then run on until the platform's own kill (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS` after SIGTERM, §5).
 
+### 3.2 The database session's time zone is UTC
+
+The API assumes that its database session is in UTC and does not set the zone itself. The adapter reads a `timestamptz` as if the session had printed it in UTC, so in a session of another zone an instant read back is off by the zone's offset: a write that compares one (the exam planner's version check) matches no row and says nothing, and the check for a taken room can compare the wrong hours (src/publication/room-taken.ts).
+
+At boot the API reads `current_setting('TimeZone')` and logs a warning when it is not UTC, or when it cannot be read (`timeZoneWarning`, src/database/pool-config.ts). It starts all the same, because an API that refuses to start is an outage. The warning names the zone. When it is in the log, set the zone on the API's role in the Supabase SQL editor and restart the API:
+
+```sql
+alter role app_authenticated set TimeZone to 'UTC';
+```
+
+A role's setting reaches the sessions opened after it, not the connections that are already open. Look in the log of the restart: a warning that is still there means the session the API was given had been opened before the change.
+
 ---
 
 ## 4. Deploy the AI engine (solver)
