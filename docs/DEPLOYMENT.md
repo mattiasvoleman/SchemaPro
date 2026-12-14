@@ -369,6 +369,18 @@ within `pool_timeout`, 10 s unless the URL sets it), `too slow to measure in 5 s
 stopped answering, and that statement keeps its connection). The line never holds
 the address or the password of the database. A stop is another matter: a statement that never came back keeps its connection, and the API's stop (SIGTERM) closes the pool only when every connection has been given back, so a deploy can then run on until the platform's own kill (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS` after SIGTERM, §5).
 
+### 3.2 The database session's time zone is UTC
+
+The API assumes that its database session is in UTC and does not set the zone itself. The adapter reads a `timestamptz` as if the session had printed it in UTC, so in a session of another zone an instant read back is off by the zone's offset: a write that compares one (the exam planner's version check) matches no row and says nothing, and the check for a taken room can compare the wrong hours (src/publication/room-taken.ts).
+
+At boot the API reads `current_setting('TimeZone')` and logs a warning when it is not UTC, or when it cannot be read (`timeZoneWarning`, src/database/pool-config.ts). It starts all the same, because an API that refuses to start is an outage. The warning names the zone. When it is in the log, set the zone on the API's role in the Supabase SQL editor and restart the API:
+
+```sql
+alter role app_authenticated set TimeZone to 'UTC';
+```
+
+A role's setting reaches the sessions opened after it, not the connections that are already open: until the API restarts, its pool holds some of each (measured against a plain connection, 2026-12-14: the connection open before the change kept its zone, and the ones the pool opened after it were UTC). Look in the log of the restart: a warning that is still there means the session the API was given had been opened before the change. The API reads the zone once, on one connection, and the pooler of §3 hands it connections that it opened itself, so a restart of the API does not by itself retire a session the pooler opened before the change, and a log without the warning is a statement about one connection and not about every transaction. How long the pooler keeps such a session is not read here; if the warning stays, that is a question for the project's operator (not answered in this document).
+
 ---
 
 ## 4. Deploy the AI engine (solver)
@@ -541,7 +553,7 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 
 **Without a healthcheck a refused start is a stopped API.** With no healthcheck path, Railway gives the traffic to a new deployment as soon as its container starts, whether or not it comes up (read 2026-11-18: no service in the project had one). With one, Railway asks the path until it answers a 2xx (its default timeout is 300 s) before it takes the traffic from the deployment that is running: a start that is refused (§3, §5.1) or one that cannot reach its database marks the new deployment failed and leaves the previous one serving. Railway asks until it gets a 2xx or the timeout passes, and not after the deployment is live (docs.railway.com, Deployments › Healthchecks, read 2026-12-10), so a database that is gone later does not restart anything.
 
-**Turn it on, once for each service** (a setting in Railway: no file in this repository turns it on, and Railway's `railway.json` is not used, being deprecated and stopping on 2027-01-01):
+**Turn it on, once for each service** (a setting in Railway: no file in this repository turns it on, and Railway's `railway.json` is not used: Railway has deprecated it, a new service cannot opt into it, and an existing file works until 2027-01-01 only for a service that already uses it (Railway's Config as Code page, read 2026-12-14)):
 
 1. Railway → the **API** service → **Settings → Deploy → Healthcheck Path**: `/health/ready`. Leave **Healthcheck Timeout** at its default.
 2. Railway → the **engine** service → the same setting: `/health`. The engine answers it without a key and without solving.
@@ -894,6 +906,13 @@ Walk the full product loop once, in order:
   (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
   `LoginParked`), and the provider is asked only every fourteenth night after its
   last try, so a login somebody has put right is taken by itself.
+  **An API without `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` deletes no
+  login.** The night counts as failed like any other, so a departed person who
+  was invited is not pseudonymised and is parked after seven nights, and the
+  provider is never asked. The API starts all the same, logging `SUPABASE_URL /
+  SUPABASE_SERVICE_ROLE_KEY not set — user invitations are disabled.`, and the
+  administrator's start page says whether invitations are configured. Set the two
+  variables (§5): the next night that tries the login takes it.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a
@@ -3988,8 +4007,9 @@ Roughly ordered by expected value for a real school.
 1. ~~**Timetable adjustments**~~ — ✅ done: lessons on the master-timetable
    review page open an edit dialog (day/time/room/teacher) backed by
    `PATCH /api/v1/master-lessons/:id` with conflict validation; future
-   published lessons without attendance move along automatically. A full
-   drag-and-drop interaction remains a nice-to-have on top.
+   published lessons without attendance move along automatically. The board also
+   moves a lesson by dragging it, or with the keyboard
+   (`docs/schedule-editing.md`).
 2. ~~**Real-time schedule updates**~~ — ✅ done: a Socket.IO gateway in
    NestJS (`src/realtime/`) authenticates via the Supabase JWT handshake and
    emits `calendar_lesson_updated` to school/user rooms; lesson cancel /
@@ -3997,21 +4017,27 @@ Roughly ordered by expected value for a real school.
 3. ~~**Substitute management**~~ — ✅ done: the admin **Day planner** page
    cancels/reinstates lessons and assigns substitutes per lesson via
    `PATCH /api/v1/calendar-lessons/:id/{cancel,reinstate,substitute}`.
-4. **Holiday calendar** — a first-class school-holidays entity instead of the
-   current mechanism (full-day group `UNAVAILABLE` constraints), plus term
-   date ranges when publishing.
+4. ~~**Holiday calendar**~~ — ✅ done: school holidays are an entity of their own
+   (`SchoolBreaks`), which publishing reads.
 5. **Reports & exports** — ✅ partially done: the admin **Reports** page shows
-   attendance rates per class/student for a period with CSV export. Still
-   open: printable timetables (PDF) and school-wide trend reports.
-6. **Notifications** — email/push for schedule changes, unrecorded
-   attendance, and repeated student absences (guardian notifications).
-7. **Guardian role** — parents viewing their child's schedule and attendance;
-   requires a guardianship relation and new RLS policies.
-8. **SIS import** — CSV/Excel import for students, teachers and groups so
-   onboarding doesn't require manual entry.
-9. **Incremental re-optimization** — re-solve with the existing timetable as
-   a warm start and "minimal changes" as an objective, instead of full
-   regeneration.
+   attendance rates per class/student for a period with CSV export, and a
+   timetable exports to PDF, iCal and print. Its *Frånvarostatistik* tab shows
+   the school's absence month by month over three läsår, and its classes
+   (`src/absence-stats/`). Still open: trend reports of anything but absence.
+6. ~~**Notifications**~~ — ✅ done: notices in the app, by push and for some by
+   e-mail, reminders to a teacher who has not reported attendance
+   (`src/reporting-rate/`) and notices when a pupil's absences repeat
+   (`src/absence-watch/`).
+7. ~~**Guardian role**~~ — ✅ done: guardians see their child's published
+   week, report absence and apply for leave, on the web and in their own app
+   (`src/family/`). A child's attendance marks are the pupil's own (PRODUCT.md).
+8. ~~**SIS import**~~ — ✅ done: CSV import of pupils, staff and groups with
+   column mapping (`src/import/`), and SS12000 synchronisation.
+9. ~~**Incremental re-optimization**~~ — ✅ done: Generera can start from a
+   schedule (`startFrom`: the current one, last year's, a saved version, or
+   *Håll resten*). The engine holds each lesson where it was until the week shows
+   that it cannot stay, and lays the rest; *Håll resten* holds them as fixed
+   (§35.8, §35.8a; `src/optimization/start-schedule.ts`).
 10. **More locales** — the i18n plumbing supports it; each language is one
     message catalog in `web/messages/`.
 
@@ -4020,11 +4046,14 @@ Roughly ordered by expected value for a real school.
     typecheck + e2e, web typecheck + build, solver pytest, and mobile
     typecheck, unit tests and a Metro bundle on every push/PR. It never
     builds the app: builds run on EAS or with `eas build --local` (§15).
-12. **Durable job queue** — move optimization jobs from the in-memory map to
-    Redis/BullMQ or a `OptimizationJobs` table; prerequisite for horizontal
-    scaling and job history.
-13. **Redis-backed throttling** — the ThrottlerModule is already wired for
-    it (`REDIS_URL`), just needs the storage package enabled.
+12. **Durable job queue** — ✅ partially done: a run is a row in
+    `OptimizationJobs` with a lease that its process renews, so its history is
+    kept and a run whose process died is swept. The work still runs inside the
+    API process; a queue outside it is needed for horizontal scaling.
+13. **Redis-backed throttling** — the counters live in the API process
+    (`WindowedThrottlerStorage`), which is right for one instance.
+    `AppModule` sketches the Redis path but does not wire it: setting
+    `REDIS_URL` alone changes nothing.
 14. **Seeded staging environment** — ✅ partially done: `npm run db:seed`
     creates a demo school (subjects, rooms, classes, 8 teachers, 80 students,
     full curriculum) via `prisma/seed.ts`; run with owner credentials
@@ -8263,7 +8292,7 @@ Direkt stays the default. What changes is that the school is asked once, before 
 ### 42.2 What the gateway does
 
 - `GET /api/v1/publication-settings/direct-reach` (every administrator) answers whether the page should ask, which period is published, and, only when it asks, how many pupils and guardians can get a notice (counted, never listed). `POST …/acknowledge` (area Publicering) writes the answer at the database's own clock.
-- **The guard** (`requireDirectReachAnswered`, `src/publication/direct-reach.ts`) is called by `PATCH /master-lessons/:id`, `PATCH /master-lessons/block-card` and `DELETE /master-lessons/:id` **after** they have moved or removed the published lessons, inside their transaction, with the number reached. In Direkt, with at least one lesson reached and no answer, it answers **409 `DIRECT_REACH_UNANSWERED`** and the transaction rolls the whole edit back: nothing has moved and no notice has gone. An edit that reached no published lesson (`propagate: false`, a note, a lesson outside the period) asks nothing, and nothing asks in utkast. E4's laying calls the same function with the number it reached.
+- **The guard** (`requireDirectReachAnswered`, `src/publication/direct-reach.ts`) is called by `PATCH /master-lessons/:id`, `PATCH /master-lessons/block-card` and `DELETE /master-lessons/:id`, and also by a block card's split and merge, a swap's application, a restored version and *Skriv in förläggningarna*, **after** they have moved or removed the published lessons, inside their transaction, with the number reached. In Direkt, with at least one lesson reached and no answer, it answers **409 `DIRECT_REACH_UNANSWERED`** and the transaction rolls the whole edit back: nothing has moved and no notice has gone. An edit that reached no published lesson (`propagate: false`, a note, a lesson outside the period) asks nothing, and nothing asks in utkast. E4's laying calls the same function with the number it reached.
 - **Guarded the same way**: `POST /api/v1/swaps/apply`, after its moves have propagated and inside its transaction, so a refused swap rolls back its safety version with it. So are `POST /api/v1/placement-write-in` (Skriv in förläggningarna, with the number of calendar lessons it removed) and `POST /api/v1/schedule-versions/:id/restore` (the future published lessons of the templates it changes).
 - **Not guarded**: Generera's apply (`optimization-proxy.service.ts`), the acceptance of a schedule proposal (`schedule-candidates.service.ts`) and the room optimization's apply (`room-optimization.service.ts`) sweep or move published lessons in Direkt without calling the guard; whether they should ask is a decision not taken. The proposal's acceptance counts the future lessons it removes before it writes (`futureCalendarLessons`). The other writers of published lessons (vikarier, inläsning) have their own explicit confirmations and are not the first drag of a school that has never been asked.
 
@@ -8678,6 +8707,7 @@ The code (`optimization-proxy.service.ts`, `optimization-jobs.service.ts`, `sche
 - **Left in the row, the run ends `ENGINE_ANSWER_KEPT`.** When the write fails (the failure that stopped it is `errorParams.cause`), when the API is stopped while the write goes (`onModuleDestroy`) and when the sweep finds the lease out with an answer in the row. Not when the write was refused because the school changed while the engine solved (`GENERATE_STALE`): that run ends `GENERATE_STALE` as it always has and the answer goes with it, since "Skriv in det" would find the basis changed and throw it away. A run stopped while the engine was still solving is `ENGINE_RUN_ABANDONED` as before: no answer was there to keep.
 - **"Skriv in det"**: `POST /api/v1/optimization/jobs/:id/answer/apply` (class areas SCHEMALAGGNING and DRIFT, 10 a minute). One transaction: the publication lock, the year's locks (two clicks on one run meet here), the answer read after them, the publish mode compared with the one it was solved for (409 `PUBLISH_MODE_CHANGED`), the school read again and its basis compared with the one the engine was sent, then the shared regeneration write scoped to exactly the draft the fetch saw, the safety version "Före körningens sparade svar" and the `REGENERATE` entry; the run becomes `SUCCEEDED` and the answer goes in the same transaction. Its row is then what a run that wrote its week leaves (g635 F1): no conflicts and no summary (an answer is kept only of a `FEASIBLE` or `OPTIMAL` run, and the engine sends none with one), the free-day wishes and limits on teaching in a row the written week does not keep in `notes`, read off the timetable the write left as Generera's own write reads them, and its `startedFrom`. A school that has changed is 409 `KEPT_ANSWER_STALE` (the parts that changed as params), and the answer is thrown away in a transaction of its own. An answer that was written, is too old, or was taken by another click is 409 `KEPT_ANSWER_GONE`.
 - **Never read by a view.** `JOB_SELECT` names its columns and carries `answerStoredAt` only; the job views say `answerKept` (the run has ended, or its lease has run out, with an answer in the row) and nothing of what it holds.
+- **The run's own writes are made once more.** The write of a run's end (`SUCCEEDED`, after the week is written) and the write of its failure (`FAILED`) are each repeated once when the database had no connection for them, aborted them for another writer (a deadlock or a serialization failure) or lost the connection under them (`retryOnceIfBusyOrConflictOrConnectionLost`, `src/database/pool-wait.ts`). Both are the same write twice on one row, which is why they may be repeated: a write that creates a row may not. Each retry is a warning in the log (`Optimization job end is written once more`, `Optimization job failure is written once more`, with the job id and the error's name). When the write of the end fails both times, the week the run wrote stands (a run that ended `INFEASIBLE` or `TIMEOUT` wrote none) and the run is stored `FAILED` as `GENERATE_END_NOT_RECORDED`, with the failure's code in `errorParams.cause`. When the failure's write fails both times too, the run stays `RUNNING` until its lease runs out, and the sweep then ends it `ENGINE_ANSWER_KEPT` or `ENGINE_RUN_ABANDONED`.
 
 ### 51.2 Measured
 
