@@ -647,7 +647,7 @@ Ett förslag och *Ta in* rymmer 160 brickor (`FILL_MAX_BRICKS`, 80 före E7c). I
 
 **Det som ingen påfyllning lägger** sägs bredvid: posterna utan lärare, en i taget med antalet brickor och en länk till posten (`/admin/requirements?post=…`), och antalet brickor i parallella block.
 
-**Målet** är inte hela veckan: påfyllningen når omkring 86–88 % av veckan i skolans form, och det som blir över bevisar motorn omöjligt med resten stilla (M10).
+**Målet** är inte hela veckan: sedan grupperna i ett ämne läggs årskurs för årskurs som en enhet och startpunkterna växer (E14) når påfyllningen omkring 93 % av veckan med trettio klasser (674 av 724 lektioner, M10) och 94–96 % av en vecka byggd i en skolas form (M11), mot 84–88 % och 90–91 % före E14 (DEPLOYMENT §35.13). Det som blir över bevisar motorn omöjligt med resten stilla (M10).
 
 **Taket** höjdes från 80 till 160 efter mätning (*Taket sedan E7c* ovan). *Flera på en gång* har sina tak kvar: de satser som mättes i (mg-am) och (mg-ao) ligger nära budgeten.
 
