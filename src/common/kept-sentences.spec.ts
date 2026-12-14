@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import * as ts from 'typescript';
 import * as kept from './kept-sentences';
 import { NAMED_CHECKS } from './utils/prisma-errors';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * The codes of kept-sentences.ts at the places that throw them, read as source.
@@ -11,7 +12,7 @@ import { NAMED_CHECKS } from './utils/prisma-errors';
  * is said from the catalogue (api-error-text.ts), and a refusal that was kept as the gateway wrote it would then be said in other words. A code that is to be said
  * in two languages goes to problems.ts, which the web's contract test asks a sentence for.
  */
-const SRC = join(__dirname, '..');
+const SRC = pristine(join(__dirname, '..'));
 const CODES: Record<string, string> = Object.fromEntries(Object.entries(kept) as Array<[string, string]>);
 const WEB_REGISTRY = readFileSync(join(SRC, '..', 'web', 'lib', 'problem-codes.ts'), 'utf8');
 

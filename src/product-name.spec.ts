@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../test/utils/pristine-source';
 
 /*
  * The product is Rastra (decided 2026-10-17): Rastra Schema in Swedish and
@@ -18,7 +19,7 @@ import * as ts from 'typescript';
  * edit puts the new name in.
  */
 
-const ROOT = join(__dirname, '..');
+const ROOT = pristine(join(__dirname, '..'));
 
 /** Identifiers that keep the old name, each with why. */
 const KEPT: ReadonlyArray<readonly [RegExp, string]> = [

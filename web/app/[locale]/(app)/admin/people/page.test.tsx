@@ -699,10 +699,11 @@ describe("People page", () => {
       expect(updatePerson).toHaveBeenLastCalledWith(expect.not.objectContaining({ adultFrom: expect.anything() }));
 
       await user.click(editButton("Alma Berg"));
-      await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2027-05-01");
+      // A day far ahead: the dialog warns of a day today or in the past, so a near one turns this case over when it comes (K3).
+      await user.type(screen.getByRole("textbox", { name: /^adultFrom/ }), "2099-05-01");
       expect(screen.queryByText("adultFromPast")).toBeNull();
       await user.click(screen.getByRole("button", { name: "save" }));
-      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultFrom: "2027-05-01" }));
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", adultFrom: "2099-05-01" }));
     });
 
     it("warns that a day today or in the past makes the pupil of age at once, and not for the stored one left alone (K6b)", async () => {

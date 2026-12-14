@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../test/utils/pristine-source';
 
 /*
  * HANDBOKENS 5.3 OCH BRÄDET (E10). Avsnittet "Granska och justera grundschemat" i användarmanualen (docs/manual/anvandarmanual.html) ska beskriva varje knapp och varje tangent på
@@ -29,7 +30,7 @@ import * as ts from 'typescript';
  * ritas). Ägarfilerna läses som TypeScript (ett syntaxträd), så en kommentar eller en sträng med `//` frågar efter ingenting. Sista provet visar att kontrollerna kan falla, på små dokument med ett fel var.
  */
 
-const ROOT = join(__dirname, '..');
+const ROOT = pristine(join(__dirname, '..'));
 const MANUAL = readFileSync(join(ROOT, 'docs/manual/anvandarmanual.html'), 'utf8');
 const MESSAGES = JSON.parse(readFileSync(join(ROOT, 'web/messages/sv.json'), 'utf8')) as Record<string, unknown>;
 const INVENTORY = JSON.parse(readFileSync(join(ROOT, 'docs/manual/bradets-kontroller.json'), 'utf8')) as {

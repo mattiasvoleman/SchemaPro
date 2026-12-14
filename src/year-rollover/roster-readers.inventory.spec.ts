@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * WHO READS A ROSTER, AND ON WHICH BASIS.
@@ -32,7 +33,7 @@ import * as ts from 'typescript';
  *     leaves it stops; either is a decision, so the list is written out.
  */
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = pristine(join(__dirname, '..', '..'));
 const SRC = join(ROOT, 'src');
 
 type Basis = 'PROJECTED' | 'CURRENT' | 'SOURCE';
