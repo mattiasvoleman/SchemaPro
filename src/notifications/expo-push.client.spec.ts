@@ -235,7 +235,8 @@ describe('ExpoPushClient', () => {
         const tickets = await real().send([message(1)]);
         expect(tickets).toEqual([{ status: 'error', details: { error: 'RequestFailed' } }]);
         expect(attempts).toBe(4);
-        expect(requests).toBeGreaterThan(0);
+        // Each of the four was given up by the limit (the client logs that, whatever the server had been handed by then): so the count does not lean on a race between the limit and the socket.
+        expect(warn.mock.calls.filter(([line]) => line === 'Expo did not answer in time [path=send, limit=250 ms]')).toHaveLength(4);
         expect(Date.now() - started).toBeLessThan(15_000);
       }, 30_000);
 
@@ -248,7 +249,8 @@ describe('ExpoPushClient', () => {
         const tickets = await real().send([message(1)]);
         expect(tickets).toEqual([{ status: 'error', details: { error: 'RequestFailed' } }]);
         expect(attempts).toBe(4);
-        expect(requests).toBeGreaterThan(0);
+        // Each of the four was given up by the limit (the client logs that, whatever the server had been handed by then): so the count does not lean on a race between the limit and the socket.
+        expect(warn.mock.calls.filter(([line]) => line === 'Expo did not answer in time [path=send, limit=250 ms]')).toHaveLength(4);
         expect(Date.now() - started).toBeLessThan(15_000);
       }, 30_000);
 
