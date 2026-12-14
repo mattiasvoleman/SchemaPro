@@ -780,6 +780,14 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-demo-reset.ts
 
+      # M12: Provskolan, a week of the corpus (30 classes, 724 lessons) as the rows of a school made beside the demo school by `db:seed-provskola`. The rows go in
+      # against the real schema, the database counts the pairs of groups that share a pupil and each group's pupils as the week says, the command refuses a database
+      # with a real school and makes, remakes and deletes only its own school. A school of its own spec and the slug `provskolan`, both dropped; owner credentials only.
+      - name: Provskolan probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-provskola.ts
+
       # P3b: the three fixed cleanings that touch records about people (absence statistics, the export's order row, the reporting reminders'
       # ledger) do nothing for a school that has paused them, and a school with no decision is paused from 2027-01-01 (the rule is given a day,
       # so it holds before the date too). A school of the probe's own that it drops; owner credentials only: the cleanings are jobs, and the
