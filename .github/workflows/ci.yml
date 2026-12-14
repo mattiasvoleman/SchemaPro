@@ -207,13 +207,17 @@ jobs:
           cmd="$(docker image inspect --format '{{json .Config.Cmd}}' schemapro-api:ci)"
           entrypoint="$(docker image inspect --format '{{json .Config.Entrypoint}}' schemapro-api:ci)"
           echo "user: ${user:-none}, entrypoint: $entrypoint, command: $cmd"
-          # Root by any spelling: no user, the name root, or a uid of nothing but zeros (0, 00, 0000), each with or without a group.
-          case "${user%%:*}" in
+          # Root by any spelling: no user, the name root, or a uid of nothing but zeros (0, 00, 0000), each with or without a group, and with a sign (Docker reads +0 and -0 as uid 0).
+          uid="${user%%:*}"
+          uid="${uid#[+-]}"
+          case "$uid" in
             ''|root) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
             *[!0]*) ;;
             *) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
           esac
           if [ "$cmd" != '["node","dist/main.js"]' ]; then echo "::error::the image starts with $cmd, not [\"node\",\"dist/main.js\"]"; exit 1; fi
+          # The node image's own, which runs the command (the runtime stage names none). A FROM that moves to an image with another entrypoint is a change somebody makes on purpose, here as well.
+          if [ "$entrypoint" != '["docker-entrypoint.sh"]' ]; then echo "::error::the image's entrypoint is $entrypoint, not [\"docker-entrypoint.sh\"], the node image's"; exit 1; fi
 
   web:
     name: Web — typecheck, build, bundle & browser gates

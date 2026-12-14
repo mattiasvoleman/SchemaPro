@@ -10,8 +10,9 @@ import { join } from 'node:path';
  * is written in the step, so that this holds the step to the Dockerfile: change CMD and the step says no until it is changed too, and drop the step's comparison and this says so.
  *
  * The step's own script is run here, with a `docker` that answers what the image would: a user spelled in every way root can be (none, root, 0, 00, 0000, with a group or without) is refused,
- * a named or numeric user of another kind is not, and the command is compared as it is printed. The entrypoint is printed and not compared (g708, section 3): the runtime stage inherits the node
- * image's `docker-entrypoint.sh`, which runs the command, so the Dockerfile is held to naming no ENTRYPOINT of its own, which `docker image inspect` would show and the step would let through.
+ * a named or numeric user of another kind is not, and the command is compared as it is printed. So is the entrypoint (g739 F9): the runtime stage inherits the node image's
+ * `docker-entrypoint.sh`, which runs the command, and the step holds it to exactly that, so a `FROM` that moves to an image with another entrypoint is a change made on purpose, in the step as
+ * well. The Dockerfile is held to naming no ENTRYPOINT of its own, which `docker image inspect` would show as another value and the step now refuses.
  *
  * It reads files and imports nothing from src/, so no Stryker slice runs it.
  */
@@ -62,9 +63,11 @@ const START = '["node","dist/main.js"]';
 
 describe('the API image’s declaration', () => {
   it('has a user that is not root, and the command that starts the compiled gateway, in the Dockerfile', () => {
-    const users = [...dockerfile.matchAll(/^USER (\S+)$/gm)].map((match) => match[1]);
+    // Instructions are case-insensitive in a Dockerfile, and the user is root as `root`, `0`, `00`, `+0` and any of them with a group.
+    const users = [...dockerfile.matchAll(/^USER\s+(\S+)\s*$/gim)].map((match) => match[1]!);
     expect(users.length).toBeGreaterThan(0);
-    expect(['root', '0']).not.toContain(users[users.length - 1]);
+    const uid = users[users.length - 1]!.split(':')[0]!.replace(/^[+-]/, '');
+    expect(uid).not.toMatch(/^(root|0*)$/);
     expect(/^CMD (\[.*\])$/m.exec(dockerfile)?.[1]).toBe('["node", "dist/main.js"]');
   });
 
@@ -73,7 +76,8 @@ describe('the API image’s declaration', () => {
     const cmd = /^CMD (\[.*\])$/m.exec(dockerfile)![1]!;
     expect(step).toContain("docker image inspect --format '{{.Config.User}}' schemapro-api:ci");
     expect(step).toContain("docker image inspect --format '{{json .Config.Cmd}}' schemapro-api:ci");
-    expect(step).toContain('case "${user%%:*}" in');
+    expect(step).toContain('uid="${user%%:*}"');
+    expect(step).toContain('case "$uid" in');
     // The command as `docker image inspect` prints it: the Dockerfile's, without the spaces.
     expect(step).toContain(`if [ "$cmd" != '${JSON.stringify(JSON.parse(cmd))}' ]; then`);
   });
@@ -104,6 +108,9 @@ describe('the API image’s declaration', () => {
     ['uid 0000', '0000'],
     ['uid 0 with a group', '0:0'],
     ['uid 0000 with a group', '0000:1000'],
+    ['uid +0, which Docker reads as 0', '+0'],
+    ['uid -0', '-0'],
+    ['uid +00 with a group', '+00:1000'],
   ])('refuses %s, and says why', (_what, user) => {
     const answered = runStep({ user, cmd: START });
     expect(answered.code).toBe(1);
@@ -118,13 +125,21 @@ describe('the API image’s declaration', () => {
     }
   });
 
-  it('prints the entrypoint it finds and does not compare it', () => {
+  it('prints the entrypoint it finds, and takes the node image’s', () => {
     const answered = runStep({ user: 'appuser', cmd: START, entrypoint: '["docker-entrypoint.sh"]' });
+    expect(answered.code).toBe(0);
     expect(answered.out).toContain('entrypoint: ["docker-entrypoint.sh"]');
-    expect(runStep({ user: 'appuser', cmd: START, entrypoint: 'null' }).code).toBe(0);
+  });
+
+  it('refuses another entrypoint than the node image’s, and one that only looks like it, and says what it found (g739 F9)', () => {
+    for (const entrypoint of ['null', '["sh","-c"]', '["docker-entrypoint.sh", "x"]', '["/usr/local/bin/docker-entrypoint.sh"]', '["docker-entrypoint.sh","node"]']) {
+      const answered = runStep({ user: 'appuser', cmd: START, entrypoint });
+      expect([entrypoint, answered.code]).toEqual([entrypoint, 1]);
+      expect(answered.out).toContain(`the image's entrypoint is ${entrypoint}`);
+    }
   });
 
   it('names no ENTRYPOINT of its own in the Dockerfile: the node image’s runs the command, and one more would start in front of it unread', () => {
-    expect(dockerfile).not.toMatch(/^\s*ENTRYPOINT\b/m);
+    expect(dockerfile).not.toMatch(/^\s*ENTRYPOINT\b/im);
   });
 });
