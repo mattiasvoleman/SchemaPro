@@ -172,6 +172,11 @@ export interface BlockKit {
   lessonIdsOf: (id: string, whole?: boolean) => string[] | undefined;
   /** The card a lesson is drawn in, by the card's id (what a selection of the card holds); undefined: the lesson stands alone. The overview draws each lesson in its own class's row and asks this to treat a block as one. */
   cardIdOf: (lessonId: string) => string | undefined;
+  /**
+   * The block's name for a placed lesson whose post shares a block with another post: such a lesson is split only as the block, on its card (the gateway refuses it
+   * alone, SPLIT_BLOCK, also when the other posts have no lessons placed); undefined: the lesson can be cut alone.
+   */
+  wholeBlockOf: (lessonId: string) => string | undefined;
   /** Says why a card was not moved there, or not set aside; false: not a card. */
   refuse: (id: string, tray: boolean) => boolean;
   /** Says a save that split a block, with the way back; false: the page's own toast. */
@@ -219,6 +224,8 @@ export function cardsOf(
   apart: Map<string, string>;
   /** Each block's placed lessons. */
   byBlock: Map<string, MasterLesson[]>;
+  /** The placed lessons of blocks of more than one post, by id, to the block's name (BlockKit.wholeBlockOf). */
+  together: Map<string, string>;
 } {
   const blockOfKey = new Map(
     requirements.flatMap((post) => (post.blockId ? [[keyOf(post), post.blockId] as const] : [])),
@@ -263,7 +270,11 @@ export function cardsOf(
       for (const lesson of here) if (!inCard.includes(lesson)) apart.set(lesson.id, name);
     }
   }
-  return { cards, cardOf, apart, byBlock };
+  // A lesson Generera wrote from a förläggning is refused first as LESSON_IS_PLACED (lesson-split.service.ts asks it before the block), so it is left out: its editor says that, not the block.
+  const together = new Map<string, string>(
+    [...byBlock].flatMap(([blockId, placed]) => ((postsOf.get(blockId) ?? 0) > 1 ? placed.filter((lesson) => lesson.fromPlacement !== true).map((lesson) => [lesson.id, names.get(blockId) ?? unnamed] as const) : [])),
+  );
+  return { cards, cardOf, apart, byBlock, together };
 }
 
 /** The year's block names, as the requirements page reads them (same key). */
@@ -355,7 +366,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
   }, [blocks]);
   // A string, so the cards change with its text and not with the translator.
   const unnamed = t("unnamed");
-  const { cards, cardOf, apart, byBlock } = useMemo(
+  const { cards, cardOf, apart, byBlock, together } = useMemo(
     () => cardsOf(lessons, requirements, names, unnamed, linked),
     [lessons, requirements, names, unnamed, linked],
   );
@@ -611,6 +622,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
         return true;
       },
       cardIdOf: (lessonId) => cardOf.get(lessonId)?.id,
+      wholeBlockOf: (lessonId) => together.get(lessonId),
       lessonIdsOf: (id, whole) => {
         const card = cards.get(id);
         if (!card) return undefined;
@@ -630,7 +642,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
       },
       announce: writes.announce,
     }),
-    [cards, cardOf, apart, byBlock, linked, writes],
+    [cards, cardOf, apart, byBlock, together, linked, writes],
   );
   // The block's placed lessons, which Lås blocket acts on: its label is theirs, not the card's.
   const blockLocked = opened ? (byBlock.get(opened.blockId) ?? opened.lessons).every((lesson) => lesson.isLocked) : false;

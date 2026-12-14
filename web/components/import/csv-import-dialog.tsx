@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Notice } from "@/components/ui/notice";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Download } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   type ImportKind,
   type ParsedCsv,
   type RowError,
+  statesAnyPost,
 } from "@/lib/csv";
 import {
   IMPORT_NEEDS_YEAR,
@@ -160,6 +162,11 @@ export interface CsvImportDialogProps {
    * that knows which year it is showing is never the less reliable source.
    */
   academicYearId?: string | null;
+  /**
+   * Whether the profile takes decisions (rektor, a full administrator). A teacher file that states a tjänst writes posts, which are theirs alone and are refused whole
+   * for anybody else (import.service.ts importTeachers), so the dialog says it and does not offer the import. Omitted is true.
+   */
+  mayWritePosts?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -187,6 +194,7 @@ export function CsvImportDialog({
   open,
   onOpenChange,
   source = null,
+  mayWritePosts = true,
 }: CsvImportDialogProps) {
   const t = useTranslations("csvImport");
   const tMap = useTranslations("columnMapping");
@@ -288,6 +296,7 @@ export function CsvImportDialog({
   const mappingHolds = mapping !== null && !mapping.applied.ok;
 
   const missingYear = IMPORT_NEEDS_YEAR[kind] && targetYear === null;
+  const postsRefused = !mayWritePosts && kind === "teachers" && preview !== null && statesAnyPost(preview.rows);
   const createdWithoutClass = (report?.warnings ?? []).filter((warning) => warning.code === WITHOUT_CLASS).length;
   const createdWithoutAddress = (report?.warnings ?? []).filter((warning) => warning.code === WITHOUT_ADDRESS).length;
   const staffingWarnings = (report?.warnings ?? []).filter((warning) => warning.code !== WITHOUT_CLASS && warning.code !== WITHOUT_ADDRESS);
@@ -591,6 +600,12 @@ export function CsvImportDialog({
               ) : null}
             </div>
 
+            {postsRefused ? (
+              <Notice tone="warning" role="status">
+                <p>{t("postsNeedDecider")}</p>
+              </Notice>
+            ) : null}
+
             <DialogFooter>
               <Button variant="outline" onClick={() => handleOpenChange(false)}>
                 {tCommon("cancel")}
@@ -603,6 +618,7 @@ export function CsvImportDialog({
                   preview.errors.length > 0 ||
                   mappingHolds ||
                   missingYear ||
+                  postsRefused ||
                   importCsv.isPending
                 }
               >

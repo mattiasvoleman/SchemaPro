@@ -104,6 +104,8 @@ export interface MassEditLesson {
   /** The judge's sentence, as a PATCH of the lesson alone says it. */
   message?: string;
   reasons?: string[];
+  /** The refusal's own params, which the catalogue's sentence of `code` is written from; a gateway older than the web sends none. */
+  params?: Record<string, string | number>;
   /** What a PATCH of the lesson alone says beside the saved lesson: the staffing policy, the ämnesfördelning, a block split, an exemption ended. */
   warnings?: StaffingWarning[];
   lockedByMove?: true;

@@ -11,6 +11,14 @@
  * for a network error, because the administrator pressed Stop or because the tab was closed.
  */
 
+/** A person the gateway could not invite: its sentence, and the code and params it is held by (a gateway older than the web sends neither). */
+export interface InvitationFailure {
+  userId: string;
+  message: string;
+  code?: string;
+  params?: Record<string, string | number>;
+}
+
 /** What POST /api/v1/users/invitations answers. Fields a gateway older than the web does not send are optional. */
 export interface InvitationReport {
   sent: number;
@@ -19,7 +27,7 @@ export interface InvitationReport {
   alreadyInvited?: number;
   /** People with no address to send to (Personer utan e-postadress). */
   noAddress?: number;
-  errors: { userId: string; message: string }[];
+  errors: InvitationFailure[];
   /** The project's mail limit was spent: the rest of the part was not tried. */
   stopped?: "RATE_LIMITED";
   /** How many of the part's people were not tried because of it. */
@@ -44,7 +52,7 @@ export interface MassProgress {
   alreadyRegistered: number;
   alreadyInvited: number;
   noAddress: number;
-  failed: { userId: string; message: string }[];
+  failed: InvitationFailure[];
 }
 
 /** The people in one call: twenty is a few seconds of Supabase calls, short enough for a progress bar that moves. */
