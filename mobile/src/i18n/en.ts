@@ -288,6 +288,8 @@ export const en: Messages = {
       lessonReportLimit_one: 'one day',
       lessonReportLimit_other: '{count} days',
       externalBookingClash: 'External bookings clash with lessons. See External bookings in Rastra timetable on the web.',
+      fixedCleaningsPauseAhead: 'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. See Data protection in Rastra timetable on the web.',
+      fixedCleaningsPauseStarted: 'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. See Data protection in Rastra timetable on the web.',
       reportingRateDigest: 'Reporting rate {span}: the week\'s summary for the school is in Rastra timetable on the web.',
       fallback: 'Notification',
     },

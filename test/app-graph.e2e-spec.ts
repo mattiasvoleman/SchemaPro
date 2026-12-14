@@ -106,6 +106,12 @@ describe('The test harness is AppModule (e2e)', () => {
     expect(appInterceptors).toEqual(['ClassSerializerInterceptor', 'LessonExclusionInterceptor']);
   });
 
+  it('applies a NUL-free text pipe after the ValidationPipe, in AppModule and in the harness alike (P4, g433 L-3): a route\'s own sentence for a field answers first, then the NUL check', () => {
+    const order = (source: string): string[] => [...source.matchAll(/provide:\s*APP_PIPE,\s*(?:useValue:\s*new\s+(ValidationPipe)|useClass:\s*(\w+))/g)].map((match) => match[1] ?? match[2]!);
+    expect(order(MODULE)).toEqual(['ValidationPipe', 'NulFreeTextPipe']);
+    expect(order(withoutComments(readFileSync(join(__dirname, 'utils', 'test-app.ts'), 'utf8')))).toEqual(['ValidationPipe', 'NulFreeTextPipe']);
+  });
+
   it("imports AppModule's feature modules, each one it does not named with why", () => {
     expect(appImports.length).toBeGreaterThan(25);
     const app = new Set(appImports);

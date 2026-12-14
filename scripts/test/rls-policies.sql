@@ -71451,3 +71451,54 @@ BEGIN
 END $$;
 SET LOCAL ROLE app_authenticated;
 ROLLBACK;
+
+-- ===========================================================================
+-- 608 (P4, 20270407090100): beskedet om pausen av de fasta städningarna, jobbets två dörrar som API-rollen. Ägarens sida (fönstren, vem som får beskedet, en gång per person och fas)
+-- är 608o i rls-owner-checks.sql.
+--
+--   608  som API-rollen med en inloggning: dörrarna nekar (FC403) och listan är tom; kärnan, fasen och ägarens lista kan ingen API-roll köra (42501); utan inloggning, som jobbet,
+--        kan de två dörrarna köras (och svarar det fasen nu säger, vilken dag det än är); PostgREST-rollen kan ingenting av det (42501)
+-- ===========================================================================
+
+BEGIN;
+SELECT pg_temp.ut_become('SCHOOL_ADMIN');
+DO $$
+DECLARE
+  school uuid := app.current_school_id();
+BEGIN
+  PERFORM pg_temp.ut_expect('608 the API role is app_authenticated', current_user::text, 'app_authenticated');
+  -- A signed-in administrator, a person with a login, is no job.
+  PERFORM pg_temp.ut_expect('608 a signed-in administrator is refused the job''s notice', pg_temp.ut_try(format($q$SELECT * FROM app.fixed_cleanings_notify(%L)$q$, school)), 'FC403');
+  PERFORM pg_temp.ut_expect('608 ... and is given no school by the job''s list', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools()), '0');
+  -- The core, its helper and the owner's list are no API role's, signed in or not.
+  PERFORM pg_temp.ut_expect('608 the core is no API role''s', pg_temp.ut_try(format($q$SELECT * FROM app.fixed_cleanings_notice_at(%L, now())$q$, school)), '42501');
+  PERFORM pg_temp.ut_expect('608 ... nor the phase', pg_temp.ut_try(format($q$SELECT app.fixed_cleanings_notice_phase(%L, now())$q$, school)), '42501');
+  PERFORM pg_temp.ut_expect('608 ... nor the owner''s list', pg_temp.ut_try($q$SELECT app.fixed_cleanings_notice_schools_at(now())$q$), '42501');
+  -- The job: no login at all. The two doors run; what they answer depends on the day (the windows), so only that they run and that the list and the notice agree.
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM pg_temp.ut_expect('608 the job may run the list', pg_temp.ut_try($q$SELECT count(*) FROM app.fixed_cleanings_notice_schools()$q$), 'ok');
+  PERFORM pg_temp.ut_expect('608 the job may run the notice for the school', pg_temp.ut_try(format($q$SELECT count(*) FROM app.fixed_cleanings_notify(%L)$q$, school)), 'ok');
+  PERFORM pg_temp.ut_expect('608 ... and the second night of it tells nobody again', (SELECT count(*)::text FROM app.fixed_cleanings_notify(school)), '0');
+  PERFORM pg_temp.ut_expect('608 ... for a school that is not there it says so', pg_temp.ut_try(format($q$SELECT * FROM app.fixed_cleanings_notify(%L)$q$, gen_random_uuid())), 'FC404');
+  RAISE NOTICE 'ut 608: % checks', current_setting('ut.checks');
+END $$;
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  stmt text;
+BEGIN
+  PERFORM pg_temp.ut_expect('608 expected to act as authenticated', current_user::text, 'authenticated');
+  FOREACH stmt IN ARRAY ARRAY[
+    $q$SELECT * FROM app.fixed_cleanings_notice_schools()$q$,
+    $q$SELECT * FROM app.fixed_cleanings_notify(gen_random_uuid())$q$,
+    $q$SELECT * FROM app.fixed_cleanings_notice_at(gen_random_uuid(), now())$q$,
+    $q$SELECT app.fixed_cleanings_notice_phase(gen_random_uuid(), now())$q$,
+    $q$SELECT app.fixed_cleanings_notice_schools_at(now())$q$
+  ] LOOP
+    PERFORM pg_temp.ut_expect('608 PostgREST''s role: ' || left(stmt, 60), pg_temp.ut_try(stmt), '42501');
+  END LOOP;
+  RAISE NOTICE 'ut 608 (authenticated): % checks', current_setting('ut.checks');
+END $$;
+RESET ROLE;
+ROLLBACK;

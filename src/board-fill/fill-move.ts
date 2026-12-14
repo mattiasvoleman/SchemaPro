@@ -1,37 +1,34 @@
-import { costOf, prepare, probeAt, roomsByFit, type PossibleSubject, type PossibleWorld } from '../calendar/possible-times';
+import { costOf, roomsByFit, type PossibleSubject, type PossibleWorld } from '../calendar/possible-times';
 import { searchMakeRoom, type MakeRoomProposal, type Placement } from '../swaps/swap-make-room';
 import { makeRoomWorldOf } from '../swaps/swap-rooms';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson, SwapMove, SwapSlot } from '../swaps/swap-types';
-import { FILL_MAX_MOVED_PER_BRICK } from './dto/fill.dto';
 import { pointsOf, startTimesOf, type FillLeft, type FillPlaced, type FillWorld } from './fill-plan';
 
 /*
- * LÄGG DET SOM GÅR, "FÅR FLYTTA" (E7a PR 2): the bricks the fill could not lay, laid by moving the lesson that stands in the way.
+ * LÄGG DET SOM GÅR, "FÅR FLYTTA" (E7a PR 2, E15): the bricks the fill could not lay, laid by moving the lessons that stand in the way.
  *
  * The choice is the schemaläggare's and it is off by default. When it is on, the fill has laid what it can (fill-plan.ts) and this takes the bricks it left for want of a time
  * (NO_FREE_START), of a room (NO_ROOM) or of a time the judge let through (JUDGE), one at a time in the order they were left, and asks E5a's Gör plats (swaps/swap-make-room.ts)
- * what has to move for the brick to stand at a time where exactly one lesson that may be moved stands in the way (E3's IN_THE_WAY: probeAt). What it adds to the plan is a
- * brick laid and the lessons that were moved out of its way, and the world it asks the next brick in is the school as it will stand with them.
+ * what has to move for the brick to stand at a time where only lessons that may be moved stand in the way. What it adds to the plan is a brick laid and the lessons that were
+ * moved out of its way, and the world it asks the next brick in is the school as it will stand with them.
  *
  * WHAT IT NEVER DOES, and why each is a line and not a limit:
  *   - It never moves a lesson the generation keeps (a locked lesson, one Generera wrote from a förläggning, one with an exemption): Gör plats's search holds them as walls, and
  *     Ta in refuses a move of one (board-fill.service.ts), so a client cannot name one.
  *   - It never moves more lessons than the cap the schemaläggare gave (`maxMoved`), counted over the whole proposal. A set of moves that would take the cap over is not offered.
- *   - It moves a lesson ONE LEVEL: a lesson that stands in the way of the brick goes to a free place, never to a place another lesson that moves holds. Gör plats goes three
- *     levels deep and a person can use it so (by hand, on the brick); the fill does not, because a set of moves with a lesson that lands where another leaves can be written in
- *     no order (a cycle) one lesson at a time, and Ta in writes them one lesson at a time through the hand edit's own write, which judges each. A set whose landings stand where
- *     another moving lesson stands is left out (`orderable`).
+ *   - It moves TWO LESSONS AT MOST for a brick (E15): each in the brick's way goes to a free place, or to the place of the other, which goes to a free place. Measured on the
+ *     school's week, two lay two to three times what one does and a third adds nothing (docs/DEPLOYMENT.md §35.14). A person has Gör plats's three.
+ *   - It never proposes a set of moves that cannot be written one lesson at a time, because Ta in writes them one at a time through the hand edit's own write, which judges each.
+ *     The moves are given in an order in which no lesson lands where another still stands (`writeOrder`); a ring, two lessons that trade places, has no such order and is left out.
  *   - It moves only lessons that stand alone: a lesson laid beside others (a block, halves of a class, a replacing group) goes with them in Gör plats, and a hand edit of one
  *     of them is a break of the block. Such a set is left out.
  *
- * WHAT HOLDS TODAY AND WHAT IS ONLY GUARDED (g546 L-6). E3's IN_THE_WAY is exactly one lesson and the search goes one level, so Gör plats gives this ONE lesson to move for a brick: in
- * every proposal made so far `moved` is as long as `placed`. The three lines above (at most three lessons for a brick and the cap as the most units the search may use; one lesson
- * and not a unit; `orderable`) cannot bite on what the search answers today. They are kept as lines that hold, not as limits that are reached: what Ta in writes is one lesson at a
- * time, each judged by the hand edit's own write, so a set that breaks one of them is not safe in ANY order, and the day the question is two lessons or the search a second level
- * nothing else has to be right for the fill to stay so. `fill-move.guards.spec.ts` gives the move round the answers the real search does not, and each line is held there by a mutant.
+ * WHICH TIMES IT ASKS ABOUT. The times of the week where no rule shuts the stretch and at most two lessons, both ones that may be moved, stand in the way, those with the
+ * fewest first and then the cheapest for the brick. Six are compared once one of them has a way (the fewest moves, then the cheapest), and until one has, up to thirty are
+ * asked. A time nobody stands in, opened by a lesson moved for an earlier brick, is taken with nothing moved.
  *
- * NO PATIENCE HERE, AND WHY (g546 L-5). A brick the search finds no way for costs 30 to 190 ms, and when most bricks have none the round spends the proposal's time on them. The second
+ * NO PATIENCE HERE, AND WHY (g546 L-5). A brick the search finds no way for cost 30 to 190 ms when a chain was one move, and about 0.3 s a brick on the school's week since it is two (E15), and when most bricks have none the round spends the proposal's time on them. The second
  * round of the plan (fill-plan.ts) gives up on bricks in a row and on a teacher's; measured on the move round (`docs/schedule-editing.md`, Lägg det som går), a patience of eight or four
  * in a row left 5 or 6 of the 6 bricks that HAVE a way unreached when 100 had none, for the bricks with a way stand among the others and not first; and a patience per teacher reached
  * them all but saved only 14 % of the time in the median (6 % where the teachers are open a little) against a load that moved the figures by more. It is not built. What bounds the round is
@@ -43,6 +40,14 @@ import { pointsOf, startTimesOf, type FillLeft, type FillPlaced, type FillWorld 
 
 /** The reasons for which a brick is worth moving something for: the time or the room is what is missing, and a lesson that stands may be what holds it. */
 export const MOVABLE_REASONS: ReadonlySet<FillLeft['reason']> = new Set<FillLeft['reason']>(['NO_FREE_START', 'NO_ROOM', 'JUDGE']);
+
+/** The levels of a chain (E15): a lesson in the brick's way, and the lesson in that one's way. */
+export const FILL_CHAIN_DEPTH = 2;
+/**
+ * The most lessons a chain moves for one brick. Measured on the school's week (docs/DEPLOYMENT.md §35.14): two lay two to three times what one does, a third adds nothing and
+ * takes ten times as long. Ta in itself takes three a brick (FILL_MAX_MOVED_PER_BRICK), as the proposals of the move round before this one could ask.
+ */
+export const FILL_CHAIN_MOVES = 2;
 
 export interface FillMoved {
   lessonId: string;
@@ -68,8 +73,10 @@ export interface FillMoveOptions {
   judge: (sets: ReadonlyArray<readonly SwapMove[]>, context: SwapContext, unplacedIds: ReadonlySet<string>) => Promise<boolean[]>;
   /** Told of each brick as it is laid, with the lessons that were moved for it (as they stood and as they stand), before the next is asked about. */
   onPlaced?: (placed: FillPlaced, moved: ReadonlyArray<{ before: SwapLesson; after: SwapLesson }>) => void;
-  /** The targets tried for one brick (the times where one lesson stands in the way, the cheapest first). */
+  /** The times compared for one brick once one of them has a way. */
   targets?: number;
+  /** The times asked about for one brick until one has a way. */
+  searchTargets?: number;
   /** The sets Gör plats is asked for at each target. */
   limit?: number;
   /** The time Gör plats is given at each target. */
@@ -108,21 +115,35 @@ const standingOf = (placed: FillPlaced): SwapLesson => ({
   isGenerated: false,
 });
 
-/** Whether a set of moves can be written one lesson at a time, in any order: no landing stands where another moving lesson stood. */
-export function orderable(proposal: MakeRoomProposal, brickId: string, clash: (a: Placement, b: Placement) => boolean): boolean {
+/**
+ * The moves of the lessons that are not the brick, in an order in which they can be written one at a time: a lesson whose landing stands where another moving lesson stands now
+ * is written after that one. Null when there is no such order (two lessons that trade places) or a moving lesson has no move in the set.
+ */
+export function writeOrder(proposal: MakeRoomProposal, brickId: string, clash: (a: Placement, b: Placement) => boolean): SwapMove[] | null {
   const moving = proposal.units.filter((unit) => !unit.members.some((member) => member.id === brickId));
   const landing = new Map(proposal.moves.map((move) => [move.lessonId, move]));
+  const waiting: Array<{ move: SwapMove; unit: (typeof moving)[number]; after: Set<number> }> = [];
   for (const unit of moving) {
     const move = landing.get(unit.members[0]!.id);
-    if (!move) return false;
-    const rooms = move.room ? new Map([[unit.members[0]!.id, move.room.to]]) : undefined;
-    for (const other of moving) {
-      if (other === unit) continue;
-      // `unit` at its landing against `other` where it stood.
-      if (clash({ unit, to: move.to, ...(rooms ? { rooms } : {}) }, { unit: other, to: other.slot })) return false;
+    if (!move) return null;
+    waiting.push({ move, unit, after: new Set() });
+  }
+  for (const [at, entry] of waiting.entries()) {
+    const rooms = entry.move.room ? new Map([[entry.unit.members[0]!.id, entry.move.room.to]]) : undefined;
+    for (const [other, stays] of waiting.entries()) {
+      // `entry` at its landing against `stays` where it stands now.
+      if (other !== at && clash({ unit: entry.unit, to: entry.move.to, ...(rooms ? { rooms } : {}) }, { unit: stays.unit, to: stays.unit.slot })) entry.after.add(other);
     }
   }
-  return true;
+  const order: SwapMove[] = [];
+  const written = new Set<number>();
+  while (order.length < waiting.length) {
+    const next = waiting.findIndex((entry, at) => !written.has(at) && [...entry.after].every((other) => written.has(other)));
+    if (next < 0) return null;
+    written.add(next);
+    order.push(waiting[next]!.move);
+  }
+  return order;
 }
 
 /**
@@ -148,6 +169,7 @@ export async function fillByMoving(
   let cut = false;
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
   const targetsMax = options.targets ?? 6;
+  const searchMax = Math.max(targetsMax, options.searchTargets ?? 30);
 
   for (const entry of left) {
     // The lessons that may still be moved: what the cap leaves, and what the writes leave once the brick itself is one.
@@ -178,25 +200,32 @@ export async function fillByMoving(
       continue;
     }
     const subject: PossibleSubject = { unit, lesson, unplaced: true };
-    const prepared = prepare(possible, subject);
     const length = lengthOf(lesson);
 
-    // The times where exactly one lesson that may be moved holds the stretch, the cheapest for the brick first.
-    const targets: Array<{ dayOfWeek: number; startMinutes: number; score: number }> = [];
+    const roomWorld = makeRoomWorldOf(possible, { otherRooms: true });
+
+    // The times where only lessons that may be moved hold the stretch, those with the fewest of them first and then the cheapest for the brick.
+    const movable = Math.min(room, FILL_CHAIN_MOVES);
+    const targets: Array<{ dayOfWeek: number; startMinutes: number; inTheWay: number; score: number }> = [];
     for (const dayOfWeek of window.days) {
       for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
-        if (probeAt(possible, subject, prepared, dayOfWeek, startMinutes).kind !== 'IN_THE_WAY') continue;
+        const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
+        const own = roomWorld.inTheWay(unit, to);
+        const other = roomWorld.otherRoom?.(unit, to);
+        const way = other && !other.closed && (own.closed || other.lessons.length < own.lessons.length) ? other : own;
+        if (way.closed || way.lessons.length > movable || way.lessons.some((blocker) => context.unitOf.get(blocker.id)?.locked !== false)) continue;
         const costed = costOf(possible, subject, { dayOfWeek, startMinutes, rooms: new Map([[lesson.id, lesson.roomId]]), roomChanged: false });
-        targets.push({ dayOfWeek, startMinutes, score: costed.score });
+        targets.push({ dayOfWeek, startMinutes, inTheWay: way.lessons.length, score: costed.score });
       }
     }
-    targets.sort((a, b) => a.score - b.score || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
+    targets.sort((a, b) => a.inTheWay - b.inTheWay || a.score - b.score || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
 
-    const roomWorld = makeRoomWorldOf(possible, { otherRooms: true });
     const unplacedIds: ReadonlySet<string> = new Set([lesson.id]);
     const startsOfSchool = [...new Set(data.lessons.map((other) => other.startMinutes))].sort((a, b) => a - b);
-    let best: { proposal: MakeRoomProposal; count: number } | null = null;
-    for (const target of targets.slice(0, targetsMax)) {
+    let best: { proposal: MakeRoomProposal; order: SwapMove[] } | null = null;
+    for (const [at, target] of targets.slice(0, searchMax).entries()) {
+      // Once a way is found, only the first few times are compared with it, and none that has more lessons in the way than the way moves.
+      if (best !== null && (at >= targetsMax || target.inTheWay > best.order.length)) break;
       if (now() >= options.deadline) {
         cut = true;
         break;
@@ -217,18 +246,18 @@ export async function fillByMoving(
         },
         limit: options.limit ?? 2,
         budgetMs: options.searchMs ?? 400,
-        // One level, and no more lessons than the cap leaves, the brick not counted.
-        depth: 1,
-        maxUnits: Math.min(room, FILL_MAX_MOVED_PER_BRICK) + 1,
+        // Two levels, and no more lessons than the cap leaves, the brick not counted.
+        depth: FILL_CHAIN_DEPTH,
+        maxUnits: movable + 1,
         perUnit: 8,
         maxCandidates: 300,
         now,
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
-        // A set that moves nothing but the brick is no set of moves (the brick's own start was free after all): nothing was thrown for its size.
-        if (count === 0) continue;
-        if (count > room || count > FILL_MAX_MOVED_PER_BRICK) {
+        // A set that moves nothing but the brick is a way only at a time nobody stands in: elsewhere it is no set of moves (and nothing was thrown for its size).
+        if (count === 0 && target.inTheWay > 0) continue;
+        if (count > movable) {
           stats.thrown.size += 1;
           continue;
         }
@@ -236,11 +265,12 @@ export async function fillByMoving(
           stats.thrown.notAlone += 1;
           continue;
         }
-        if (!orderable(proposal, lesson.id, roomWorld.landingsClash)) {
+        const order = writeOrder(proposal, lesson.id, roomWorld.landingsClash);
+        if (order === null) {
           stats.thrown.notOrderable += 1;
           continue;
         }
-        if (best === null || count < best.count || (count === best.count && proposal.score < best.proposal.score)) best = { proposal, count };
+        if (best === null || order.length < best.order.length || (order.length === best.order.length && proposal.score < best.proposal.score)) best = { proposal, order };
       }
     }
 
@@ -254,8 +284,8 @@ export async function fillByMoving(
     const own = proposal.moves.find((move) => move.lessonId === lesson.id)!;
     const roomId = own.room?.to ?? lesson.roomId;
     const movedNow: Array<{ before: SwapLesson; after: SwapLesson }> = [];
-    for (const move of proposal.moves) {
-      if (move.lessonId === lesson.id) continue;
+    // In the order they can be written one at a time: Ta in writes them in the order they are given.
+    for (const move of best.order) {
       const before = context.lessonById.get(move.lessonId)!;
       const after: SwapLesson = {
         ...before,
@@ -289,7 +319,7 @@ export async function fillByMoving(
       costs: proposal.soft,
       freeStarts: 0,
       rank: 1,
-      moves: best.count,
+      ...(best.order.length > 0 ? { moves: best.order.length } : {}),
     };
     standing.push(standingOf(result));
     placed.push(result);

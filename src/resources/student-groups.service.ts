@@ -210,7 +210,9 @@ export async function splitLockedClass(
   const taken = await tx.studentGroup.findMany({
     where: {
       academicYearId: theClass.academicYearId,
-      OR: names.map((name) => ({ name: { equals: name, mode: 'insensitive' as const } })),
+      // `in` and not `equals`: Prisma writes `equals` with mode 'insensitive' as ILIKE, which reads `_` and `%` in a name (a class called 7_A gives the half 7_A:1) as wildcards, and a half is
+      // refused as taken by a group of another name (g750 F1).
+      name: { in: [...names], mode: 'insensitive' as const },
     },
     select: { name: true },
     orderBy: { name: 'asc' },

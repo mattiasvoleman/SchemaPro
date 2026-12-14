@@ -24,6 +24,7 @@ const DTO = readFileSync(join(ROOT, "src", "board-fill", "dto", "fill.dto.ts"), 
 const VERSIONS = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.service.ts"), "utf8");
 const VERSIONS_CONTROLLER = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.controller.ts"), "utf8");
 const MOVE = readFileSync(join(ROOT, "src", "board-fill", "fill-move.ts"), "utf8");
+const BLOCKERS = readFileSync(join(ROOT, "src", "board-fill", "fill-blockers.ts"), "utf8");
 const WEB = readFileSync(join(__dirname, "board-fill.ts"), "utf8");
 
 /** The quoted names of a declaration, from `start` to the next semicolon: comments between the members are skipped. */
@@ -74,6 +75,14 @@ describe("what the page asks for and is answered", () => {
 
   it("knows the code of a stale proposal by the gateway's own", () => {
     expect(SERVICE).toContain(`export const BOARD_FILL_STALE = '${BOARD_FILL_STALE}';`);
+  });
+
+  it("reads what stands in the way under the gateway's names, and the three things a lesson can hold", () => {
+    for (const name of ["FillBlocker", "FillBlockedTime"]) expect(sorted(fieldsOf(WEB, name)), name).toEqual(sorted(fieldsOf(BLOCKERS, name)));
+    expect(BLOCKERS).toContain("export type FillBlockerWhat = 'TEACHER' | 'ROOM' | 'CLASS';");
+    expect(WEB).toContain('what: "TEACHER" | "ROOM" | "CLASS";');
+    expect(MOVE).toContain("export const FILL_CHAIN_MOVES = 2;");
+    expect(WEB).toContain("export const FILL_CHAIN_MOVES = 2;");
   });
 
   it("reads fields the gateway sends, with the names it sends them by", () => {

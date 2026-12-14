@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
@@ -31,7 +31,8 @@ import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
-import { fillByMoving, type FillMoved } from './fill-move';
+import { FILL_BLOCKED_BUDGET_MS, whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
+import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
 import { planUnits } from './fill-units';
@@ -66,7 +67,7 @@ export { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY };
  *
  * "FÅR FLYTTA" (E7a PR 2, fill-move.ts). Nothing that stands is moved unless the schemaläggare says so, with a cap (`mayMove.max`): the bricks the fill left for want of a time
  * or a room are then asked of E5a's Gör plats, which lessons that stand in their way may go to a free place, and what it finds is `moved` in the answer (never a lesson the
- * generation keeps, one level, lessons that stand alone). Ta in writes each brick's moves first, through the hand edit's own write (MasterLessonsService.updateIn: judged,
+ * generation keeps, a chain of two lessons at most, lessons that stand alone). Ta in writes each brick's moves first, through the hand edit's own write (MasterLessonsService.updateIn: judged,
  * logged, locked by the move, announced, the families told in Direkt), and then the brick, in the same transaction and under the same version.
  */
 
@@ -155,6 +156,11 @@ export interface FillLeftView extends FillBrickView {
    * not the same as a brick the time ran out before it was begun on. The page says the first of them in other words (g536 L-6).
    */
   tried?: boolean;
+  /**
+   * With a reason a move can help against (NO_FREE_START, NO_ROOM, JUDGE): the times of the week the fewest lessons hold, and what each of them holds (fill-blockers.ts, E15).
+   * Absent when a rule shuts every time, or nothing holds any of them.
+   */
+  inTheWay?: FillBlockedTime[];
 }
 
 export interface FillProposal {
@@ -378,7 +384,7 @@ export class BoardFillService {
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
-        // "Får flytta": the bricks the plan left for want of a time or a room, laid by moving the lesson that stands in their way, up to the cap, with what the proposal's time has left.
+        // "Får flytta": the bricks the plan left for want of a time or a room, laid by moving the lessons that stand in their way, up to the cap, with what the proposal's time has left.
         let plan = planned;
         let moved: FillMoved[] = [];
         if (dto.mayMove !== undefined) {
@@ -415,7 +421,33 @@ export class BoardFillService {
           costs: entry.costs,
           ...(entry.moves !== undefined ? { moves: entry.moves } : {}),
         }));
-        for (const entry of leftEntries) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}) });
+        // What stands in the way of each brick left for want of a time or a room, in the school as the proposal leaves it: what stands (the moved where they were moved) and what was laid.
+        const movedTo = new Map(moved.map((entry) => [entry.lessonId, entry.to]));
+        const after = [
+          ...around.data.lessons.map((lesson) => {
+            const to = movedTo.get(lesson.id);
+            return to ? { ...lesson, dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes, roomId: to.roomId, isLocked: true, isGenerated: false } : lesson;
+          }),
+          ...plan.placed.map(standingFor),
+        ];
+        const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
+        // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
+        let inTheWay = new Map<string, FillBlockedTime[]>();
+        try {
+          inTheWay = whatStandsInTheWay(
+            { ...around, data: { ...around.data, lessons: after } },
+            window,
+            leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
+            proposed,
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS },
+          );
+        } catch (error) {
+          Logger.warn(`Vad som står i vägen kunde inte läsas för förslaget: ${error instanceof Error ? error.message : String(error)}`, BoardFillService.name);
+        }
+        for (const entry of leftEntries) {
+          const times = inTheWay.get(entry.brick.key);
+          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
+        }
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
         // record the same read (EMPLOYMENT).

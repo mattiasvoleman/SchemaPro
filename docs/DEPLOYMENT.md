@@ -7667,6 +7667,7 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/m8_paths.py`, `optimization-engine/benchmarks/m8_cliques.py` | M8's measurements of the roads (the years one at a time, §35.7 and §35.9) and of the clique rows (§35.10); run by hand, not by the nightly. |
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
+| `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
 fixed seed, so CP-SAT repeats the same search exactly, with the budget in CP-SAT's *deterministic* time (operations counted, not seconds: the same on every machine) and a wall-clock limit a thousand times
@@ -8057,6 +8058,32 @@ What is left is in the years with groups, and for a reason that has not changed:
 
 **Not measured.** The judge (no database: these are the fill's ceilings; the probe `probe-lagg-det-som-gar.ts` holds the whole proposal against a database), the service's 20 s with the judge asking about each time of a unit (a unit is asked about as a card is: six times at most, a whole set of lessons at a time), and the engine on the starts that grow for a school with a lunch rule that is not the corpus's.
 
+### 35.14 What a chain of one or two moves lays of what is left (E15, omgång 18, step 0)
+
+*Lägg det som går* leaves some bricks unlaid (§35.13). **The ceiling: a chain of one or two moves lays at most 27 to 37 % of what is left, and only if the lessons in the way may move.** `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings.
+
+| Week, order of the years | Left by the fill | One move | At most two moves |
+|---|---|---|---|
+| M10's (724 lessons), lowest first | 55 | 9 laid (46 left) | 20 laid (35 left) |
+| M10's, highest first | 50 | 8 laid (42 left) | 14–16 laid (34–36 left) |
+| the form of a real school, lowest first | – | 22 % of what is left | 37 % |
+| the form of a real school, highest first | – | 18 % | 27 % |
+
+- **Only if the lessons may move.** With the fill's lessons locked, as *Ta in* leaves them, the chain lays **nothing**: a locked lesson never moves. The chains above move lessons that *Lås upp omgången* (E13) would release first.
+- **Wider limits do not help.** On M10's highest-first week, every target and every landing (`--targets 1000 --per-unit 0 --candidates 0`) gave 15 for two moves against 14–16 with the defaults, and three moves gave 15. A second and a third pass over what was still left added at most two.
+- The planner's share of the time is seconds for the whole week (4 to 27 s on a Mac at a load of 16 to 50); the judge's questions against a database are not in it.
+
+**What the move round does since** (`src/board-fill/fill-move.ts`: two lessons at most, a chain written in the order that goes, thirty times asked until one has a way), with the fill's lessons unlocked and the default cap of 30 moved lessons:
+
+| Week, order of the years | Left by the fill | Before | After |
+|---|---|---|---|
+| M10's, lowest first | 55 | 7 | 16 (20 with no cap) |
+| M10's, highest first | 50 | 5 | 13 |
+| the form of a real school, lowest first | – | 20 % of what is left | 33 % |
+| the form of a real school, highest first | – | 15 % | 15 % |
+
+The round itself took 9 to 20 s for all the bricks left, at a load of 40 to 50, with no database; the proposal gives it what is left of its 20 s, so a run over many bricks leaves the last of them as TIME and a second round asks them again.
+
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
 A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind it, `GET /api/v1/intake`. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. It writes nothing and holds no migration.
@@ -8163,6 +8190,32 @@ R1 left seven choices open in its reviews. They are taken here, each with its re
 
 Deploy order: any. The gateway and the web are each additive to the other.
 
+## 39. A lesson left over the ramtid or the class's lunch on purpose ("Undantag med flit", E1b)
+
+When the judge says a time breaks the stage's ramtid or the class's lunch, an administrator can answer "Lägg ändå", and the lesson then carries the answer: `MasterLessons."exemptFrom"` (`text[]`, `FRAME` and `LUNCH`, a CHECK on the two names) and the same column on `PublishedLessons`, so that a publication taken into use or a draft that is thrown away gives the answer back. The lesson is locked in the same moment. The trigger `MasterLessons_exemption_ends` empties the list when the day, the clock or the dates change, the lock is lifted or the lesson is parked, whoever writes the row, unless the writer sets the list in the same statement or says `app.keep_exemptions = on` in its transaction (the PATCH that answers yes again for the new time, a restored version, a discarded draft): the answer holds for the time it was given for. The column is written by a request that names the rule (the PATCH and the create with `exempt`, and a schedule file's import, which creates lessons with the rules of its column `Undantag`) and by a restore or a discarded draft that puts a row back that had it. No automat (Generera, the swaps, Optimera salar) writes the column. What the feature does is in `docs/schedule-editing.md`; this section is what an operator needs.
+
+**What the engine is told.** Nothing for the ramtid: a lock may lie outside its class's frame, and the engine accepts it as it always has. For the lunch the payload names the lock, `fixedLessons[].exemptFromLunch: true`, sent only on a lock whose lesson carries `LUNCH`, so that the engine does not refuse a meal the school placed by hand on it (`LUNCH_PLACEMENT_COLLIDES`). A meal the engine lays itself is still laid clear of the lock. A request from a school with no exemption is byte for byte what it was.
+
+### 39.1 Deploy order
+
+**The migration first, then the engine, then the gateway, then the web.**
+
+1. **The migration** (`20270307090000_ett_undantag_med_flit_sparas_pa_lektionen`) is run before the code that uses it is merged (§2). It adds a column to `MasterLessons` and one to `PublishedLessons`, a CHECK and the trigger. It takes `ACCESS EXCLUSIVE` on both tables with `NOWAIT`, in a loop that retries every 50 ms for 30 s and holds nothing between tries, because a lesson write that holds the lock would otherwise put every reader behind a migration that waits: if the two tables are not free at once it stops with nothing changed (`prisma migrate resolve --rolled-back 20270307090000_ett_undantag_med_flit_sparas_pa_lektionen`, then deploy again). It changes no row, and the API that is live meanwhile names its columns and reads no `exemptFrom`, so it is undisturbed.
+2. **The engine before the API.** The engine's request models forbid unknown fields (`extra="forbid"`), so an engine without the field answers 422 to a run that carries it, and the API and the engine deploy from `main` within minutes of each other and not atomically (an engine can also be rolled back alone). So merge the engine's release first, and verify before the gateway's: **`https://<solver-host>/openapi.json` has `exemptFromLunch` under `FixedLesson`.** Check it again after any rollback of the engine.
+3. **If the engine does not have it anyway,** the gateway does not stop. It reads a 422 only when the request carried the field and the engine refuses exactly `body.fixedLessons.<i>.exemptFromLunch`, and sends the same request again without the key. The key only lets go of a refusal, so the second request cannot lay a wrong week: a week that did not need the exemption is laid as before, and a week with a meal the school placed on the exempted lock is refused with `LUNCH_PLACEMENT_COLLIDES`, which the page has a sentence for. A 422 for a request without the key, or for another field, is a 422 after one call. (This is unlike `pinnedLessons`, §22.1: there the key is never dropped, because without it the lesson the school pinned would be laid anywhere without a word.)
+4. **The web last.** The dialog "Lägg ändå" sends `exempt` on the lesson's PATCH. An API without it refuses the field (the global `ValidationPipe` forbids unknown fields, 400) for the minutes between the two deployments, and a school sees the old refusal and nothing is saved.
+
+### 39.2 Rolling back
+
+- The API before this release can be brought back at any time: it names its columns, reads no `exemptFrom` and writes a lesson with the default, the empty list. It can neither show nor give an exemption, and the trigger still ends one when that API moves the lesson. The exemptions that stand meanwhile are listed by `SELECT id, "exemptFrom" FROM "MasterLessons" WHERE cardinality("exemptFrom") > 0`.
+- The engine can be rolled back past this release while the gateway is live (step 3 above), and then a school with a `LUNCH` exemption is refused by name for a week with a meal placed on the lock.
+- The migration is rolled back with `DROP TRIGGER "MasterLessons_exemption_ends" ON "MasterLessons"; DROP FUNCTION app.master_lesson_exemption_ends(); ALTER TABLE "MasterLessons" DROP CONSTRAINT "MasterLessons_exemptFrom_names_a_rule_that_can_be_broken", DROP COLUMN "exemptFrom"; ALTER TABLE "PublishedLessons" DROP COLUMN "exemptFrom";`, after the gateway has been rolled back past every part that reads the column, then `prisma migrate resolve --rolled-back`.
+
+### 39.3 What is not done here
+
+- The function `app.master_lesson_exemption_ends()` has no `REVOKE ... FROM PUBLIC`, which nearly all of the schema's other trigger functions have: the next migration that touches `MasterLessons` adds it.
+- A school's students and participants read `exemptFrom` through the PostgREST door like every other column of the table; whether to revoke it by column or let it stand is a decision not taken.
+
 ## 40. Outgoing e-mail and push wait in the database ("Mejlen överlever en omstart", omgång 15, H3)
 
 The delivery (`src/notifications/notification-delivery.service.ts`) used to keep what a committed transaction wanted sent in an array in the process. The API is deployed at every merge, so a reminder to a whole school (some 82 mails and 4 000 pushes, a minute or so of queue) could be lost half-sent: the inbox rows were there, the mail and the push never came, and nothing tried again. The queue is now two tables, **`OutboundNotices`** and **`OutboundPace`** (migration `20270309090000`), and the process only works through it.
@@ -8236,32 +8289,6 @@ The lanes are two serial consumers in each process, one for the alarm types (`CR
 - **Kvittens' word** (*Skickad*) is said by the process that wrote the batch and is gone with it (§ Kvittens, known limit above).
 - **`notifyUsers` still reads the recipients' addresses inside the caller's transaction** when a key is set, and the delivery now reads them again when it plans (from `Users`, so that an address changed or a person removed in between counts). The first read is no longer needed and can go in a change of `notifications.service.ts`, which this one did not touch.
 - **The kitchen's letter (`sendLetter`) is not queued**: it is one mail a day and its job keeps its own claim and asks again. It takes its place in the same pace and goes under a key that is the letter's own fingerprint, so asking again after an answer that never came does not send it twice within the day.
-
-## 39. A lesson left over the ramtid or the class's lunch on purpose ("Undantag med flit", E1b)
-
-When the judge says a time breaks the stage's ramtid or the class's lunch, an administrator can answer "Lägg ändå", and the lesson then carries the answer: `MasterLessons."exemptFrom"` (`text[]`, `FRAME` and `LUNCH`, a CHECK on the two names) and the same column on `PublishedLessons`, so that a publication taken into use or a draft that is thrown away gives the answer back. The lesson is locked in the same moment. The trigger `MasterLessons_exemption_ends` empties the list when the day, the clock or the dates change, the lock is lifted or the lesson is parked, whoever writes the row, unless the writer sets the list in the same statement or says `app.keep_exemptions = on` in its transaction (the PATCH that answers yes again for the new time, a restored version, a discarded draft): the answer holds for the time it was given for. The column is written by a request that names the rule (the PATCH and the create with `exempt`, and a schedule file's import, which creates lessons with the rules of its column `Undantag`) and by a restore or a discarded draft that puts a row back that had it. No automat (Generera, the swaps, Optimera salar) writes the column. What the feature does is in `docs/schedule-editing.md`; this section is what an operator needs.
-
-**What the engine is told.** Nothing for the ramtid: a lock may lie outside its class's frame, and the engine accepts it as it always has. For the lunch the payload names the lock, `fixedLessons[].exemptFromLunch: true`, sent only on a lock whose lesson carries `LUNCH`, so that the engine does not refuse a meal the school placed by hand on it (`LUNCH_PLACEMENT_COLLIDES`). A meal the engine lays itself is still laid clear of the lock. A request from a school with no exemption is byte for byte what it was.
-
-### 39.1 Deploy order
-
-**The migration first, then the engine, then the gateway, then the web.**
-
-1. **The migration** (`20270307090000_ett_undantag_med_flit_sparas_pa_lektionen`) is run before the code that uses it is merged (§2). It adds a column to `MasterLessons` and one to `PublishedLessons`, a CHECK and the trigger. It takes `ACCESS EXCLUSIVE` on both tables with `NOWAIT`, in a loop that retries every 50 ms for 30 s and holds nothing between tries, because a lesson write that holds the lock would otherwise put every reader behind a migration that waits: if the two tables are not free at once it stops with nothing changed (`prisma migrate resolve --rolled-back 20270307090000_ett_undantag_med_flit_sparas_pa_lektionen`, then deploy again). It changes no row, and the API that is live meanwhile names its columns and reads no `exemptFrom`, so it is undisturbed.
-2. **The engine before the API.** The engine's request models forbid unknown fields (`extra="forbid"`), so an engine without the field answers 422 to a run that carries it, and the API and the engine deploy from `main` within minutes of each other and not atomically (an engine can also be rolled back alone). So merge the engine's release first, and verify before the gateway's: **`https://<solver-host>/openapi.json` has `exemptFromLunch` under `FixedLesson`.** Check it again after any rollback of the engine.
-3. **If the engine does not have it anyway,** the gateway does not stop. It reads a 422 only when the request carried the field and the engine refuses exactly `body.fixedLessons.<i>.exemptFromLunch`, and sends the same request again without the key. The key only lets go of a refusal, so the second request cannot lay a wrong week: a week that did not need the exemption is laid as before, and a week with a meal the school placed on the exempted lock is refused with `LUNCH_PLACEMENT_COLLIDES`, which the page has a sentence for. A 422 for a request without the key, or for another field, is a 422 after one call. (This is unlike `pinnedLessons`, §22.1: there the key is never dropped, because without it the lesson the school pinned would be laid anywhere without a word.)
-4. **The web last.** The dialog "Lägg ändå" sends `exempt` on the lesson's PATCH. An API without it refuses the field (the global `ValidationPipe` forbids unknown fields, 400) for the minutes between the two deployments, and a school sees the old refusal and nothing is saved.
-
-### 39.2 Rolling back
-
-- The API before this release can be brought back at any time: it names its columns, reads no `exemptFrom` and writes a lesson with the default, the empty list. It can neither show nor give an exemption, and the trigger still ends one when that API moves the lesson. The exemptions that stand meanwhile are listed by `SELECT id, "exemptFrom" FROM "MasterLessons" WHERE cardinality("exemptFrom") > 0`.
-- The engine can be rolled back past this release while the gateway is live (step 3 above), and then a school with a `LUNCH` exemption is refused by name for a week with a meal placed on the lock.
-- The migration is rolled back with `DROP TRIGGER "MasterLessons_exemption_ends" ON "MasterLessons"; DROP FUNCTION app.master_lesson_exemption_ends(); ALTER TABLE "MasterLessons" DROP CONSTRAINT "MasterLessons_exemptFrom_names_a_rule_that_can_be_broken", DROP COLUMN "exemptFrom"; ALTER TABLE "PublishedLessons" DROP COLUMN "exemptFrom";`, after the gateway has been rolled back past every part that reads the column, then `prisma migrate resolve --rolled-back`.
-
-### 39.3 What is not done here
-
-- The function `app.master_lesson_exemption_ends()` has no `REVOKE ... FROM PUBLIC`, which nearly all of the schema's other trigger functions have: the next migration that touches `MasterLessons` adds it.
-- A school's students and participants read `exemptFrom` through the PostgREST door like every other column of the table; whether to revoke it by column or let it stand is a decision not taken.
 
 ## 41. Leave and absence, what was missing ("Ledighet och anmälan", omgång 15, K6)
 
@@ -8883,3 +8910,113 @@ Whether the ones that go on are right is a question for the jurist (the sakbeskr
 **Rolling back.** The gateway and the web can be rolled back; the tables and the new functions can stay and nothing reads them. To restore the three bodies as they were, run the `CREATE OR REPLACE` of `20270224090000_jobbens_ovriga_dorrar_svarar_inte_en_inloggning` for them (their md5 above are the ones before); the objects can be dropped after (`DROP TABLE "FixedCleaningDecisions", "FixedCleaningSettings"; DROP FUNCTION app.fixed_cleanings_waiting(interval), app.fixed_cleanings_waiting_for(uuid, interval), app.fixed_cleanings_run_today(), app.fixed_cleanings_run(uuid, timestamptz), app.fixed_cleaning_decision_is_logged(), app.fixed_cleaning_decisions_are_append_only(), app.fixed_cleaning_settings_are_stamped();`) and `prisma migrate resolve --rolled-back 20270403090000_de_fasta_stadningarna_kan_pausas_for_skolan`. After a rollback of the bodies the three cleanings run again for every school, and the history is gone with the table.
 
 **Tests.** `scripts/test/probe-fasta-stadningar.ts` (CI, after the demo reset probe) holds the rule at the turn of the year in five zones, the three cleanings' gates, the history (written by the trigger, kept as it was, the person's name nulled with the person) and the counts against what the three remove and against their boundaries, and each has a mutant that fails it; `scripts/test/rls-policies.sql` sections 570 (the tables, their arms, columns, privileges, triggers and functions) and 571 (who reads and writes the decision and its history, and who is told what the first night would take); `test/admin-areas.e2e-spec.ts` (the route: who may decide and the body's shape); `src/gallring/gallring.service.spec.ts` and `web/app/[locale]/(app)/admin/dataskydd/page.test.tsx` (the page).
+
+## 57. A mail address is one person's in a school, in whatever case it is written ("Adressnyckeln", omgång 18, P4)
+
+`Users` has had the key (`schoolId`, `email`) since the first migration, and it compares bytes: `Anna@skola.se` and `anna@skola.se` are two rows to it. The gateway compares without case on every write (`assertAddressIsFree` in `src/users/users.service.ts`, and the import reads an address with `mode: 'insensitive'`), but two writes at the same moment could both pass it, and a path that does not ask (a SQL function, a script) was never stopped. The database now has its own key (g718 H-1, g481 L-4).
+
+### 57.1 What the migration is
+
+`20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage`, one transaction, three steps:
+
+1. `LOCK TABLE "Users" IN SHARE MODE NOWAIT`, in a loop with a 30 s ceiling and `lock_timeout` 5 s. Writes to `Users` wait for the file; reads and the `KEY SHARE` of the foreign keys that point at `Users` do not. It never waits while it holds a lock, and after 30 s it stops with nothing changed and can be run again (`prisma migrate resolve --rolled-back 20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage`, then deploy).
+2. It counts the addresses that two or more people of one school hold when case is ignored (`GROUP BY "schoolId", lower("email") HAVING count(*) > 1`). If there is one it **stops with the count and changes nothing**: the message never names an address, and it does not clean up for the school, because which of two people keeps an address is the school's to say.
+3. `CREATE UNIQUE INDEX "Users_schoolId_lower_email_key" ON "Users" ("schoolId", lower("email"))`, and a `COMMENT` on it. A person with no address (`NULL`) has no entry to clash with, so a school can still have any number of pupils without one. The same address in two schools is still two rows (a login can belong to several schools, §12).
+
+**The old key stays** (`Users_schoolId_email_key`, the `@@unique([schoolId, email])` of `schema.prisma`): a Prisma call on `schoolId_email` and every `ON CONFLICT ("schoolId", "email")` reads it, and the new key is the stricter one, so the old protects nothing the new does not. Prisma cannot say a key on an expression, so `schema.prisma` does not mention the new one (as `HuvudmanMembers_huvudmanId_email_key`, 20261212090000).
+
+**A write that meets the key** gets SQLSTATE `23505`, which the gateway's filter answers as the 409 it answers `P2002` with ("A resource with the same unique identifier already exists."), as `assertAddressIsFree` does. The import reports it on the row (`writePeople`).
+
+### 57.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). The API before the release does not know the key and keeps working: it asks for the address without case itself. The API after it, with no migration, also works; the key is the database's own.
+
+**Before it**, as the owner: `prisma migrate status` lists exactly this migration as pending; the file's checksum (sha256, what Prisma records) is `1b5c06a2fa26d5808fad9b87695d4459253d608ba15ec7a8ddbecaf65ce0968d`; and, to know the migration will not stop, `SELECT count(*) FROM (SELECT 1 FROM "Users" WHERE "email" IS NOT NULL GROUP BY "schoolId", lower("email") HAVING count(*) > 1) d` is 0 (the migration asks the same, in the same transaction that holds the lock).
+
+**After it:** `SELECT indexdef FROM pg_indexes WHERE indexname = 'Users_schoolId_lower_email_key'` is `CREATE UNIQUE INDEX "Users_schoolId_lower_email_key" ON public."Users" USING btree ("schoolId", lower(email))`, and `prisma migrate status` is up to date.
+
+**What it costs:** writes to `Users` wait while the index is built, and nothing else does. Measured on a throwaway Postgres 16 in Docker on a laptop (not production, and not its hardware), in one transaction with the migration file as it stands: with 100 000 further rows in `Users` the check took 74 ms and the build 123 ms, about 0.2 s; with 1 000 000 further rows the check took 1.1 s and the build 1.9 s, about 3 s. A school's whole `Users` table is a small fraction of that. If a write that arrives meanwhile cannot wait, it waits for the length of the file and then goes on; nothing is refused.
+
+**Rolling back.** The gateway and the web can be rolled back with nothing to undo: the key refuses only what the gateway would have refused as a duplicate. To remove the key: `DROP INDEX "Users_schoolId_lower_email_key"` (it takes an `ACCESS EXCLUSIVE` lock for the moment it runs), and `prisma migrate resolve --rolled-back 20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage` if the migration is to be run again.
+
+**Tests.** Section `607o` of `scripts/test/rls-owner-checks.sql` (CI, the RLS job): the key is there and on the lower-cased address; a second person with the address in capitals or in lower case is refused by it, also as a change to another person's address; a person may change the case of their own address; the same address in another school is allowed; three pupils with no address in one school are allowed. With the key dropped the section fails.
+
+### 57.3 The import no longer gives an address to a pupil it cannot tell from another (g732 F2)
+
+A students file with an address on a row gives it to the one pupil of that name in that class who has none (a second upload with the addresses added, *Personer utan e-postadress*, §7.2). That is a guess by name, and it put an address on the wrong pupil in two cases, both closed in `ImportService.importPeople`:
+
+- **A pupil who has left** (`isActive = false`) was still a candidate. A new pupil with the same name was taken for them, got their row and the new pupil's address was never made a person. Only an active pupil is read now.
+- **The name stands on two rows of the file.** The pupil the school has could be either, and the address went to whichever the file listed first. Both rows are now refused, and nobody is made or changed: the administrator gives the address under *Personer*. The sentence says what is the case: *… står på flera rader i filen med olika adresser (eller en utan), och en elev med det namnet i klassen saknar e-postadress …* for a name that stands with two addresses in the file, and still *Det finns flera elever som heter … i klassen och saknar e-postadress …* when the register has more than one pupil of the name with none. **The same row twice** (one address) is one pupil: it gets the address once and the second row is the file repeating itself (*skipped*), not a refusal (g750 F7).
+
+**What is left:** a new pupil with the same name and class as an active pupil who has no address, and who is not in the file, is still taken for that pupil. Nothing in a row says otherwise (a file has no date of birth and no id), and the report says `updated`, not `created`. A school that has namesakes in a class gives their addresses under *Personer*.
+
+## 58. A NUL character in a text of a request is a 400 on every route ("NUL-spärren", omgång 18, P4)
+
+PostgreSQL's `text` cannot hold U+0000 (SQLSTATE `22021`) and `jsonb` refuses `\u0000` (`22P05`). 159 of the 163 free-text fields of the DTOs had no sentence of their own for it, so a NUL in a name, a note or a search reached the statement as the driver's own sentence and a **500**: the transaction rolled back and nothing was written, but the person was told the server failed, and sending it again failed the same way (g433 L-3). Four places answered before: the teachers' signature and note (`UpsertTeacherEmploymentDto`), a scope assessment's note, a version's name, and the people import's door (`ImportBodyDoor`, which says which rows of the file have one).
+
+### 58.1 What it is
+
+**No migration, no new route.** `NulFreeTextPipe` (`src/common/nul-free-text.pipe.ts`) is a global pipe, provided by `AppModule` with `APP_PIPE` **after** the `ValidationPipe`:
+
+- It reads every argument a route takes with `@Body`, `@Query` and `@Param`: every string, and every key of every object, to any depth (an explicit stack, not recursion: a body of up to a megabyte can be nested deeper than the call stack). A NUL anywhere is a **400** with the code `TEXT_HAS_NUL_CHARACTER`, before the handler runs. The answer names no field and no value, and has no params (`web/messages`: *En text i förfrågan innehåller ett nolltecken (U+0000), som databasen inte kan spara. Ta bort tecknet och försök igen.*).
+- **After the `ValidationPipe`:** a field with a sentence of its own for a NUL (the four above) answers with it, as it did, and a field the `ValidationPipe` refuses for another reason (a UUID, a date) is refused for that. **After the guards:** a caller who is not signed in, or may not use the route, is told so (401, 403) and not that a character is wrong.
+- **The import's door keeps its lists.** `ImportBodyDoor` is a pipe of the controller, so it runs after this one; it says *which* rows have a NUL, by the file's own line numbers (`IMPORT_NUL_CHARACTER`), which is more use to a school than "a text has one". The `rows` of a body that is an `ImportFileRowsDto` (every DTO of the import is one) and the `persons` of the SS12000 roster's untyped body are left to it; the rest of an import's body, its query and its path are judged here. A list that is called `rows` in any other body is judged here: the exemption is the class, not the name.
+- **Not covered:** a handler that reads `request.body` itself instead of `@Body`, and a socket's messages (a realtime event writes nothing the database holds as text). A route that reads the raw request is its own sentence's to write.
+
+### 58.2 Deploy order
+
+The gateway alone; nothing to run first, and the web and the mobile app are unchanged in their calls. The web's `common.codes.TEXT_HAS_NUL_CHARACTER` (sv, en) says the 400 in the reader's language; an older web has no sentence for the code and says its general one for a 400. **Rolling back** removes the pipe and the answer goes back to the driver's 500.
+
+### 58.3 Tests
+
+`src/common/nul-free-text.pipe.spec.ts` (the walk: strings, keys, nesting a hundred thousand levels deep, `\\u0000` typed as six characters is not a NUL; the pipe: body, query and path, the lists left to the door and only those); `test/nul-free-text.e2e-spec.ts` (the real app: a room's name, a path, a teacher without the right to the route gets 403 first, the import keeps `IMPORT_NUL_CHARACTER`); `test/app-graph.e2e-spec.ts` (the pipe is provided after the `ValidationPipe`, in `AppModule` and in the harness alike). With the pipe left out of the harness three of those fail.
+
+## 59. Rektor and the full administrators of a school that has not decided are told that the fixed cleanings are paused ("Beskedet om pausen", omgång 18, P4)
+
+From 2027-01-01, the school's own day, the three nightly cleanings that touch records about people and that no retention decision reaches are paused for every school that has not decided (§56). A school that never opens *Dataskydd* would not learn that something has stopped, so the database now says it in the inbox, **twice, and only to a school that has not decided**.
+
+### 59.1 What it is
+
+**Three migrations with §57's**, in this order, each its own file (an enum value cannot be used in the transaction that adds it):
+
+- **`20270407090000_ett_besked_om_pausen_ar_en_notistyp`**: `ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'FIXED_CLEANINGS_PAUSE'`, and nothing else. It takes no lock on any table, so the API that is running does not notice; it does not know the type and writes none.
+- **`20270407090100_besked_om_pausen_skrivs_av_jobbet`**: five functions in `app`, no table, no row, no lock on a table (17 ms for the file on a laptop):
+  - `fixed_cleanings_notice_phase(school, at)`, `fixed_cleanings_notice_schools_at(at)`, `fixed_cleanings_notice_at(school, at)`: the rule and the writer, taking a moment so that the suite can try the edges of the windows and the school's own zone without moving a clock. **No API role runs them.**
+  - `fixed_cleanings_notice_schools()` (returning `(school_id, skipped)`) and `fixed_cleanings_notify(school)`: the **job's two doors**, asking the database's own clock. `EXECUTE` for `app_authenticated` only, and refused (`FC403`) or empty for a session with any login (`request.jwt.claims` or `request.jwt.claim.sub` set), a person or not, as every job door is (§40.1).
+
+**The rule.** A school is due a notice when it has **no row in `FixedCleaningSettings`** (one that chose *Kör* or *Pausa* has nothing to be told) and its own day (`Schools.timezone`, Stockholm for a school the database does not know) is in one of two windows:
+
+| Phase | School's days | Says |
+| --- | --- | --- |
+| `AHEAD` | Monday 2026-12-21 to 2026-12-31 | from 2027-01-01 the cleanings are paused for a school that has not decided before then |
+| `STARTED` | Monday 2027-01-04 to 2027-01-15 | since 2027-01-01 they are paused for a school that has not decided |
+
+The two start on **Mondays**, the first working day after each weekend: an administrator has time to decide before Christmas, and the notice that the pause has begun comes on the first working day of the year and not on a holiday. Nothing is written from 2027-01-01 to 2027-01-03: AHEAD would speak of the first of January as to come when it has come, and STARTED waits for the first working day. **Each sentence says the rule** (*for a school that has not decided*) **and not a fact about the school that reads it**, so that it stays true in the inbox after the school has decided and after the dates it names (g750 F5): the notice stays in the inbox for months.
+
+**A school whose `timezone` the database does not know** (`Schools.timezone` has no CHECK, and `AT TIME ZONE` throws for a name that is none, which used to stop the list for every school, g750 F4): its phase is `NULL`, nothing is written for it, and the list returns it with `skipped = true` from 2026-12-20 to 2027-01-16 (UTC), so that the job counts it (`counts.skipped` in `JobRuns`) and logs it **once** (`Fixed cleanings notice skipped a school whose time zone the database does not know [school=…]`) and not at every tick. `app.job_claim_nightly`, which every nightly job shares, has the same weakness (a bad zone fails there) and stays a known row.
+
+Each notice is a row in `Notifications` (type `FIXED_CLEANINGS_PAUSE`, `meta` `{"phase": …, "pausedFrom": "2027-01-01"}`: the phase and the date, never a figure, a person or a name) for **each active administrator whose profile decides** (`app.admin_profile_decides`: rektor and full, the ones the `FixedCleaningSettings` policies let write) **who has not had that phase**, written in one statement under an advisory lock per school (two API instances can exist during a deploy). **That row is the memory of who was told:** no new table. Notifications are purged after a month at the earliest (`MIN_MONTHS`) and the windows are 11 and 12 days, so a row that exists is never gone while its window is open. An administrator who arrives in a window is told the next night; one who arrives after it, and a school created after it, see the pause on the page, which says it was automatic from 2027-01-01.
+
+**The job** (`FixedCleaningsNoticeJob`, `src/gallring/fixed-cleanings-notice.job.ts`, of the `JobRunner`, off with `GALLRING_BACKGROUND=off`): every five minutes it asks `fixed_cleanings_notice_schools()` (empty outside the windows, so one cheap query), claims the due schools at **07:00 their own time**, at most ten a tick (`claimNightly`, one API instance per school and day), has each written by `fixed_cleanings_notify` and hands the notices to the delivery **after the commit** that wrote them. A school that fails is logged by id and error class and retried by its claim the same day. Logs carry ids and counts, never a name.
+
+**Where it shows.** The inbox always (web bell, linking to `/admin/dataskydd`; the app's list), and as a push and a mail through the delivery that is there: **delivered whatever the person chose and offered no switch** (`deliveredRegardless`, as the alarm is), since a notice about a deletion that stops is the one an administrator who had switched it off would never hear of. The push says *Fasta städningar* and that they are paused from, or since, 1 January 2027, and no more (§ push-messages). The mail is sent only when mail is configured (`RESEND_API_KEY`, `EMAIL_FROM`, which the user has still to set), so for now the inbox and the push are what reaches anyone.
+
+### 59.2 Deploy order and operations
+
+**Run both migrations before the merge** (§20.2), the first alone and then the second. **Before them**, as the owner: `prisma migrate status` lists exactly these two as pending (after `20270406090000` of §57); the files' checksums (sha256, what Prisma records) are `555c71a35b457dab256e54452cc3c7ba04a1b70d3e3f84cb91a2fdba44281e68` and `b375e0b37abaadb7ba80e33ca204cb73d0f843aa4bf95ce38ffb42bc10d1e0bb`; `SELECT unnest(enum_range(NULL::"NotificationType"))::text` has no `FIXED_CLEANINGS_PAUSE`. **After the first:** it has. **After the second:** `SELECT proname, proacl::text FROM pg_proc WHERE pronamespace = 'app'::regnamespace AND proname LIKE 'fixed_cleanings_notice%' OR proname = 'fixed_cleanings_notify' ORDER BY 1` gives `{postgres=X/postgres}` for `fixed_cleanings_notice_at`, `fixed_cleanings_notice_phase` and `fixed_cleanings_notice_schools_at` (no API role runs them, and nothing is granted to PUBLIC) and `{postgres=X/postgres,app_authenticated=X/postgres}` for `fixed_cleanings_notice_schools` and `fixed_cleanings_notify`; every one is `SECURITY DEFINER` (`prosecdef`) with `search_path` `public, pg_temp`. Read the privileges per role, as in §56.2: `has_function_privilege('authenticated', 'app.fixed_cleanings_notify(uuid)', 'EXECUTE')` is false.
+
+**The API before the release** does not know the type, the functions or the job, and keeps working; **the API after it without the migrations** answers the job's first query with `42883`, which the job logs once a tick as a failed pass (`JobRuns`, and a failing job in the counts of `/health/ready`, which stays *ready*), changing nothing: nothing is written before the windows open, but the list query runs every five minutes, so run the migrations first. **Nothing is sent before 2026-12-21 (school's day)**: until then the list is empty.
+
+**What a school sees**, and when it will be seen: on Monday 2026-12-21 at 07:00 local the first notice reaches each rektor and full administrator of every school with no decision; on Monday 2027-01-04 at 07:00 the second. A school that decides in between gets no more. To see it without waiting, as the owner, in a transaction you roll back: `SELECT * FROM app.fixed_cleanings_notice_at('<school>', timestamptz '2026-12-26 12:00+01')` writes and shows the rows (the address included), and a second call writes none.
+
+**Rolling back.** The gateway, the web and the app can be rolled back: the job stops, and the rows already written stay in the inbox (the web and an older app say nothing for a type they do not know; the new web's bell would). The functions and the enum value can stay; to remove the functions: `DROP FUNCTION app.fixed_cleanings_notify(uuid), app.fixed_cleanings_notice_at(uuid, timestamptz), app.fixed_cleanings_notice_schools(), app.fixed_cleanings_notice_schools_at(timestamptz), app.fixed_cleanings_notice_phase(uuid, timestamptz)`. An enum value cannot be dropped.
+
+### 59.3 Tests
+
+Section `608o` of `scripts/test/rls-owner-checks.sql` (47 checks, as the owner, every moment written out so that it does not depend on the day it runs): the edges of both windows in Stockholm (and the holiday and weekend between them), the school's own day in Auckland and Los Angeles, a school whose time zone is none (no phase, no error, the others still asked, the school counted and not outside the weeks), a school that has decided (paused or running) is told nothing, who is told (rektor and full, who are active; not a reader, not a schemaläggare, not one who has left, not a teacher or a guardian), once per person and phase, a rektor who arrives in the week is told the next night and only they, the other phase is another notice, nothing outside the windows, a school that is not there (`FC404`), the job's doors with the database's own clock, and a login, or a `sub` claim alone, refused (`FC403`). `scripts/test/probe-fasta-stadningar.ts` check (8), which CI runs: two sessions asking for one school's notice at once write each administrator's notice once, the second waiting for the advisory lock for as long as the first holds it and then finding both told (with the lock taken out of the function the check fails, g750 F3). Section `608` (as the API role): a signed-in administrator is refused and given no school, the core and its helpers are no API role's (`42501`), the job's two doors run without a login, PostgREST's role runs none. Eight mutants of the functions each fail `608o` (no memory of who was told, every profile told, one who has left told, either edge of a window moved one day, the UTC day in place of the school's, the `sub` claim let through, a school that decided told). `src/gallring/fixed-cleanings-notice.job.spec.ts` holds the job (registered only with the switch on, the due schools claimed at 07:00 local and at most ten, the notices handed over after the commit and not before, a school that fails logged and left to its claim, a tick that never throws, one at a time) and the entries (one for each phase, the mail only to those who have an address, no figure and no person in a sentence); `src/notifications/notification-types.contract.spec.ts` holds the type in every place it is shown (the push in both languages, the web bell, the app's inbox).
+
+### 59.4 After 2027-01-15, and what can go (g750 F9, F10)
+
+**Take the job and the five functions away after 2027-01-15.** From the 16th the job asks a list that is empty every five minutes and writes nothing for ever: the functions, `FixedCleaningsNoticeJob` and its line in `GallringModule` are dead weight, and nothing the next year needs (the pause is a decision a school makes once, on the page). The rows in the inboxes stay (a notice is a notice); the enum value `FIXED_CLEANINGS_PAUSE` cannot be dropped, and the web, the app and the push keep their sentences for the rows that are there. Take them away in a migration of its own that drops the five functions (`DROP FUNCTION`, as under *Rolling back*), with the job; it is a follow-up and nothing before then.
+
+**The old key `Users_schoolId_email_key`** (§57) can be dropped when nothing reads it: it is the `@@unique([schoolId, email])` of `schema.prisma`, read by a Prisma call on `schoolId_email` and by every `ON CONFLICT ("schoolId", "email")`; each write also keeps a second b-tree for it. `Users_schoolId_lower_email_key` holds everything it held and more, so it can go in a migration that also takes the `@@unique` out of `schema.prisma` and moves each of those calls to the new key. A follow-up.

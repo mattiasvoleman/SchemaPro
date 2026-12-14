@@ -13,7 +13,7 @@
  *   (sk-e) en läggning som inte nämner lektionen när delens alla bricka är parkerade lektioner nekas som en gammal bild, och ingen ny lektion görs;
  *   (sk-f) sex som läst samma bild och lägger varsin: en skriver, fem får 409 REQUIREMENT_PLACEMENTS_STALE och ingenting skrivs för dem;
  *   (sk-g) skolans LOCK-regler för salar är den andra hälften av generatorns regel (g524 M-1): en sal som ämnets regel inte lämnar nekas med skälet LOCK och
- *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar;
+ *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en salstyp träffar som motorn räknar;
  *   (sk-h) en parkerad lektion med en klass till (7A och 8A) frågas salen med de behov förslaget valde den för: en regel för åk 7 når inte ett spann 7-8, så salen
  *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3);
  *   (sk-j) en handändring och en läggning bredvid någon annans skrivning (U18): ett år som en annan håller i mer än 5 s är 409 SCHEDULE_BUSY och ingenting skrivs, och årets

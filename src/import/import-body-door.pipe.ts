@@ -22,8 +22,9 @@ const DEPTH = 4;
  *
  * The same walk looks for U+0000. PostgreSQL's text cannot hold it (22021), and 159 of the 163 text fields of the DTOs have no sentence of their
  * own for it: the cell reached the table as the driver's own sentence and a 500. The fields that have one (the teachers' signature and note) answer
- * first, as the ValidationPipe is global and runs before this pipe; this is the door for the rest of the import. A guard in the body parser for
- * every route of the gateway is a decision of its own (it changes every route's answer) and is not made here.
+ * first, as the ValidationPipe is global and runs before this pipe; this is the door for the rest of the import. Every other route has the global NulFreeTextPipe
+ * (P4, g433 L-3, src/common/nul-free-text.pipe.ts: a 400 TEXT_HAS_NUL_CHARACTER, after the ValidationPipe), which runs before this pipe and therefore leaves the `rows` of
+ * an import (an ImportFileRowsDto) and the roster's `persons` to it: a NUL in a row is told here, by the file's line numbers.
  *
  * Only the body of a request whose body has `rows`: nothing else of the controller (the user, the query) is looked at.
  *
