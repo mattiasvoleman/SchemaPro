@@ -1,5 +1,7 @@
 "use client";
 
+import { profileDecides } from "@/lib/admin-areas";
+import { useProfile } from "@/components/profile-context";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -70,6 +72,10 @@ export function StaffingPolicyCard({ id = "staffing-policy" }: { id?: string }) 
   const tCommon = useTranslations("common");
   const { data: policy, isSuccess, isError } = useStaffingPolicy();
   const save = useSaveStaffingPolicy();
+  // Sharing tjänst % with the integrations is a decision (Roller i skolan), rektor's or a full administrator's: the gateway refuses a change by anybody else
+  // (staffing-policy.service.ts), so the switch is off for them and says why. A fixture's profile without the field reads as full.
+  const me = useProfile().profile;
+  const decides = profileDecides(me?.adminProfile === undefined ? "FULL" : me.adminProfile);
 
   const [draft, setDraft] = useState<PolicyDraft>(DEFAULT_POLICY_DRAFT);
   const [loaded, setLoaded] = useState(false);
@@ -318,9 +324,11 @@ export function StaffingPolicyCard({ id = "staffing-policy" }: { id?: string }) 
           <div className="space-y-1">
             <Label htmlFor={`${id}-share`}>{t("shareWithIntegrations")}</Label>
             <p className="text-xs text-muted-foreground">{t("shareWithIntegrationsHint")}</p>
+            {decides ? null : <p className="text-xs text-muted-foreground">{t("shareNeedsDecider")}</p>}
           </div>
           <Switch
             id={`${id}-share`}
+            disabled={!decides}
             checked={draft.shareEmploymentWithIntegrations}
             onCheckedChange={(checked) => patch({ shareEmploymentWithIntegrations: checked })}
           />

@@ -85,7 +85,7 @@ describe("the most a proposal holds", () => {
     cleanup();
     open("en");
     await screen.findByRole("option", { name: "7A (30 left)" });
-    expect(screen.getByText(`A proposal holds at most ${FILL_MAX_BRICKS} bricks, because Ta in writes everything in one step that has to finish before its time limit. A year and the whole school are filled in rounds when there are more.`)).toBeTruthy();
+    expect(screen.getByText(`A proposal holds at most ${FILL_MAX_BRICKS} bricks, because Take into the schedule writes everything in one step that has to finish before its time limit. A year and the whole school are filled in rounds when there are more.`)).toBeTruthy();
   });
 
   it("says by name that a scope is over it, and only the scope that is: a class of 30 is not, the school of 260 and the class of 230 are", async () => {

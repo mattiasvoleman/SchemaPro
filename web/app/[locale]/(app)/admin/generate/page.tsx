@@ -1261,6 +1261,17 @@ export default function GeneratePage() {
               {runAgainButton}
             </div>
           ) : null}
+          {/* The run finished and only its end could not be written (g736b F1): the week may stand, and the sentence says to look. */}
+          {job.status === "FAILED" && job.errorCode === "GENERATE_END_NOT_RECORDED" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button asChild variant="outline">
+                <Link href={boardHref}>
+                  {t("viewTimetable")}
+                  <ArrowRight />
+                </Link>
+              </Button>
+            </div>
+          ) : null}
           {job.status === "SUCCEEDED" && !noScheduleProduced ? (
             <div className="flex flex-wrap items-center gap-3">
               <Badge variant="success">{t("lessonsGenerated", { count: job.lessonsGenerated })}</Badge>
@@ -1516,9 +1527,12 @@ export default function GeneratePage() {
                 </span>
                 <span className="flex items-center gap-2">
                   <Badge variant={solverRunVariant(run)}>{t(`historyStatus.${historyStatusKey(run)}`)}</Badge>
-                  <span className="tabular-nums text-muted-foreground">
-                    {t("lessonsGenerated", { count: run.lessonsGenerated })}
-                  </span>
+                  {/* A run whose end was not written stored no count, and "0" would say that the engine laid nothing. */}
+                  {run.errorCode === "GENERATE_END_NOT_RECORDED" ? null : (
+                    <span className="tabular-nums text-muted-foreground">
+                      {t("lessonsGenerated", { count: run.lessonsGenerated })}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}

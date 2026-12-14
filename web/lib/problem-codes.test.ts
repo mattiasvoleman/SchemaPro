@@ -652,9 +652,9 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "DECISION", plans: "ONE", names: '"A"' }, 'Personen står som den som registrerade beslutet om den beslutade lokala timplanen "A" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision on the decided local timplan "A" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "SPAN", plans: "NONE", names: "" }, "Personen står som den som registrerade årskurspannet för en beslutad lokal timplan och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.", "This person is recorded as the one who registered the span of grades for a decided local timplan and cannot be removed. Deactivate the account instead; the decision keeps their name."],
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "BOTH", plans: "MANY", names: '"A", "B"' }, 'Personen står som den som registrerade beslutet eller årskurspannet för de beslutade lokala timplanerna "A", "B" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision or the span of grades for the decided local timplans "A", "B" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
-    ["ADDRESS_REQUIRED", { role: "TEACHER" }, "En lärare behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "A teacher needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
-    ["ADDRESS_REQUIRED", { role: "SCHOOL_ADMIN" }, "En administratör behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "An administrator needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
-    ["ADDRESS_REQUIRED", { role: "GUARDIAN" }, "Personen behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "The person needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["ADDRESS_REQUIRED", { role: "TEACHER" }, "En lärare behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "A teacher needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["ADDRESS_REQUIRED", { role: "SCHOOL_ADMIN" }, "En administratör behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "An administrator needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["ADDRESS_REQUIRED", { role: "GUARDIAN" }, "Personen behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "The person needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
     ["BOARD_FILL_TOO_MANY", { kind: "BRICKS", asked: 200, max: 160 }, "Det är 200 brickor att lägga, och ett förslag rymmer högst 160: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.", "There are 200 lessons to place, and a proposal holds at most 160: Take into the schedule writes everything in one step that has to finish within the time limit. Fill one class or one year at a time."],
     ["BOARD_FILL_TOO_MANY", { kind: "WRITES", asked: 201, max: 180 }, "Det är 201 skrivningar (brickor och flyttade lektioner), och Ta in rymmer högst 180: det måste hinna före tidsgränsen. Ta färre åt gången.", "There are 201 writes (lessons to place and lessons moved), and Take into the schedule holds at most 180: it has to finish within the time limit. Take in fewer at a time."],
     ["HALF_HAS_SUBJECT", { taken: "7A:1 (Slöjd)", count: 1 }, "Det finns redan en post för 7A:1 (Slöjd). Ta bort den eller välj ett annat ämne.", "There is already an entry for 7A:1 (Slöjd). Remove it or choose another subject."],
@@ -720,5 +720,26 @@ describe("a refusal of one lov in a list", () => {
   it("is not fooled by a breakName that is not a string", () => {
     const error = apiError(400, "x", "DATE_OUTSIDE_ACADEMIC_YEAR", { field: "endDate", start: "a", end: "b", breakName: 7 });
     expect(apiErrorText(error, swedish)).toBe("Slutdatumet måste ligga inom läsåret (a – b).");
+  });
+});
+
+/** An import that finds a post of its file gone when it writes (g732): the web says that nothing was saved, as the gateway's own sentence does, and not the general sentence of a post that is not in the year. */
+describe("an import whose timplanspost was removed meanwhile", () => {
+  const gone = apiError(404, "En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.", "IMPORT_TEACHING_POST_GONE");
+  const elsewhere = apiError(404, "Timplansposten finns inte.", "TEACHING_POST_NOT_FOUND");
+
+  it("says that nothing was saved and to read the file in again, in both languages", () => {
+    expect(apiErrorText(gone, swedish)).toMatch(/Inget sparades\. Läs in filen igen\./);
+    expect(apiErrorText(gone, english)).toMatch(/Nothing was saved\. Read the file in again\./);
+  });
+
+  it("is not the sentence of a post that is not in the year", () => {
+    expect(apiErrorText(gone, swedish)).not.toBe(apiErrorText(elsewhere, swedish));
+    expect(apiErrorText(gone, english)).not.toBe(apiErrorText(elsewhere, english));
+  });
+
+  it("calls the post a curriculum entry in English, as the navigation does (a teaching post is a tjänst)", () => {
+    expect(apiErrorText(gone, english)).toMatch(/curriculum entry/);
+    expect(apiErrorText(gone, english)).not.toMatch(/teaching post/i);
   });
 });

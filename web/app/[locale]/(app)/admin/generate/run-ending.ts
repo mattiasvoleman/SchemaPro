@@ -56,6 +56,7 @@ export type RunEndingKey =
   | "TRANSACTION_TIMED_OUT"
   | "GENERATE_DATABASE_ERROR"
   | "GENERATE_FAILED_UNEXPECTED"
+  | "GENERATE_END_NOT_RECORDED"
   | "START_NO_PREVIOUS_YEAR"
   | "START_VERSION_NOT_FOUND"
   | "START_NOTHING_EMPTY"
@@ -153,6 +154,8 @@ export function runEnding(code: string | null, params: Params, stored = false): 
     case "TRANSACTION_TIMED_OUT":
     case "GENERATE_DATABASE_ERROR":
     case "GENERATE_FAILED_UNEXPECTED":
+    // The run had finished and only its end could not be written (g736b F1): the sentence of what failed would say that nothing was written, which would be false of it.
+    case "GENERATE_END_NOT_RECORDED":
       return { key: code };
     // A year that goes missing while the run writes its version (the school's own year, the version's first read): the run's code is the one of the throw (K2, g724 LÅG-2), and the page says what it says of a run that was refused.
     case "ACADEMIC_YEAR_NOT_FOUND":
