@@ -32,7 +32,7 @@ import type { PublishMode } from './publish-mode';
  * (ett byte flyttar publicerade lektioner på samma sätt och rullas tillbaka med sin säkerhetsversion), POST placement-write-in (E4b: förläggningarna skrivs in,
  * och de lektioner de ersätter tas bort ur kalendern), POST schedule-versions/:id/restore (en återställning tar de framtida publicerade lektionerna av
  * mallar som den ändrar, restore-calendar.ts) och (g502 L-7) genereringens skrivning, som Generera, "Skriv in det" och ett schemaförslags "Tillämpa" delar, och
- * salsoptimeringens apply. De tre senare skickar ingen notis: frågan säger vad de gör i stället. Generera frågar dessutom vid klicket, före motorn
+ * salsoptimeringens apply. Genereringens skrivning skickar ingen notis: frågan säger vad den gör i stället. Salsoptimeringen skickar SCHEDULE_CHANGED som ett salsbyte för hand (tellFamilies), efter vakten. Generera frågar dessutom vid klicket, före motorn
  * (requireDirectReachBeforeRegeneration, optimization-proxy.service.ts), så att ingen väntar i minuter på ett nej.
  * E4:s läggning går genom PATCHens skrivning och frågar där: en parkerad lektion som läggs tillbaka flyttar sina kalenderrader som ett drag (updateIn), och en ny
  * lektion (createIn) når ingen förrän kalendern nästa gång genereras. En skrivväg som lämnar den skrivningen måste själv anropa funktionen med det antal den nådde.

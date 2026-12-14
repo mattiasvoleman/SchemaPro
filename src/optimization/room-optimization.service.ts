@@ -12,9 +12,11 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { weeksCanOverlap } from '../calendar/lesson-recurrence';
 import { reconcilableLessons } from '../calendar/master-lessons.service';
+import { tellFamilies } from '../calendar/restore-calendar';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
+import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -212,6 +214,7 @@ export class RoomOptimizationService {
     private readonly proxy: OptimizationProxyService,
     private readonly versions: ScheduleVersionsService,
     private readonly realtime: RealtimeService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -334,6 +337,8 @@ export class RoomOptimizationService {
         else byPair.set(key, [move]);
       }
       let calendarUpdated = 0;
+      /** The lessons with a published row that took the new room: whose families are told. */
+      const reached = new Set<string>();
       for (const pair of byPair.values()) {
         const lessonIds = pair.map((move) => move.lessonId);
         const { count } = await tx.masterLesson.updateMany({
@@ -360,11 +365,13 @@ export class RoomOptimizationService {
         // A date that sat in the to-room by hand BEFORE the apply cannot be
         // told apart from one this moved, and goes back with them.
         if (mode === 'DRAFT') continue;
-        const published = await tx.calendarLesson.updateMany({
+        const published = await tx.calendarLesson.updateManyAndReturn({
           where: { ...reconcilableLessons(lessonIds), roomId: pair[0]!.fromRoomId },
           data: { roomId: pair[0]!.toRoomId },
+          select: { masterLessonId: true },
         });
-        calendarUpdated += published.count;
+        calendarUpdated += published.length;
+        for (const row of published) if (row.masterLessonId !== null) reached.add(row.masterLessonId);
       }
 
       // Direkt: published lessons took another room. The school is asked before the first change that reaches them (g502 L-7); the throw rolls the whole apply
@@ -384,6 +391,17 @@ export class RoomOptimizationService {
           after: { roomId: move.toRoomId },
         })),
       });
+
+      // The families are told, as of a room changed by hand (MasterLessonsService.update): SCHEDULE_CHANGED to the pupils and the guardians of the lessons whose published
+      // rows took a new room, once each however many of their lessons did (tellFamilies). A lesson with no published row in the room it left (nothing published yet, or
+      // every date moved by hand) tells nobody, and a draft moves no published row. In this transaction, so an apply that is refused or rolled back tells nobody; an undo
+      // is an apply, and says it again, as moving the lessons back by hand does.
+      await tellFamilies(
+        tx,
+        this.notifications,
+        state.schoolId,
+        state.lessons.filter((lesson) => reached.has(lesson.id)).map(toldOf),
+      );
 
       // The basis of what is now stored, computed from what was read with the
       // moves laid over it. Only roomId was written, and the year's lock keeps
@@ -906,6 +924,20 @@ function stale(): ConflictException {
       'Grundschemat har ändrats sedan förslaget beräknades. Beräkna ett nytt förslag.',
     code: ROOM_PROPOSAL_STALE,
   });
+}
+
+/** A lesson as the notice to its families reads it: who attends it and the slot the notice names (a room change moves no time). */
+function toldOf(lesson: LessonRow) {
+  return {
+    id: lesson.id,
+    subjectId: lesson.subjectId,
+    studentGroupId: lesson.studentGroupId,
+    extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+    studentIds: lesson.participants.map((entry) => entry.studentId),
+    dayOfWeek: lesson.dayOfWeek,
+    startTime: clock(lesson.startTime).slice(0, 5),
+    endTime: clock(lesson.endTime).slice(0, 5),
+  };
 }
 
 /**

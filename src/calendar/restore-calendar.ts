@@ -578,6 +578,9 @@ export async function moveRows(
 // The families are told
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+/** What tellFamilies reads of a lesson: who attends it, its subject, and the place the notice names. */
+export type ToldLesson = { id: string } & Pick<TemplateFields, 'subjectId' | 'studentGroupId' | 'extraGroupIds' | 'studentIds' | 'dayOfWeek' | 'startTime' | 'endTime'>;
+
 /**
  * SCHEDULE_CHANGED to the pupils and the guardians of the lessons whose published rows the restore moved or took, as a hand edit in Direkt
  * tells them (master-lessons.service, update(): the roster attending the lesson as it is after the change, its subject and its new time). The
@@ -589,12 +592,14 @@ export async function moveRows(
  * thirty. A moved lesson is told by its place now, a lesson that went by the place it had. The rosters and the guardians are read once for
  * all the lessons (NotificationsService.recipientsPerLesson). Written in the restore's transaction, so a restore that is refused or rolled
  * back tells nobody, and delivered after the commit like every other notice. Returns how many people were told.
+ *
+ * Flera på en gång and salsoptimeringens apply tell their families through this too.
  */
 export async function tellFamilies(
   tx: PrismaClient,
   notifications: Pick<NotificationsService, 'recipientsPerLesson' | 'notifyUsers'>,
   schoolId: string,
-  lessons: ReadonlyArray<{ id: string } & TemplateFields>,
+  lessons: ReadonlyArray<ToldLesson>,
 ): Promise<number> {
   if (lessons.length === 0) return 0;
   const ordered = [...lessons].sort(

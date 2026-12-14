@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
 import { ApiError } from "@/lib/api";
-import type { DirectReach } from "@/lib/direct-reach";
+import type { DirectReach, DirectReachChange } from "@/lib/direct-reach";
 import { DirectReachDialog } from "./direct-reach-dialog";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -23,13 +23,13 @@ const reach: DirectReach = {
   audience: { pupils: 1, guardians: 2 },
 };
 
-function mount(over: Partial<DirectReach> = {}, locale: "sv" | "en" = "sv") {
+function mount(over: Partial<DirectReach> = {}, locale: "sv" | "en" = "sv", change?: DirectReachChange) {
   const onAnswered = vi.fn();
   const onDeclined = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
       <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en} timeZone="Europe/Stockholm">
-        <DirectReachDialog reach={{ ...reach, ...over }} onAnswered={onAnswered} onDeclined={onDeclined} />
+        <DirectReachDialog reach={{ ...reach, ...over }} change={change} onAnswered={onAnswered} onDeclined={onDeclined} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -53,6 +53,34 @@ describe("DirectReachDialog", () => {
     expect(screen.getByTestId("direct-reach-audience").textContent).toContain("1 pupil and 2 guardians");
     expect(screen.getByRole("button", { name: "Continue in Direkt" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use draft" })).toBeTruthy();
+  });
+
+  // A change that tells the families (a hand edit, a salsoptimering's apply) counts those who can get a notice; the ones that send none count those who see the timetable.
+  it.each([
+    ["edit", "sv", "som kan få en notis"],
+    ["rooms", "sv", "som kan få en notis"],
+    ["regenerate", "sv", "som ser schemat"],
+    ["holdRest", "sv", "som ser schemat"],
+    ["kept", "sv", "som ser schemat"],
+    ["edit", "en", "who can get a notice"],
+    ["rooms", "en", "who can get a notice"],
+    ["regenerate", "en", "who see the timetable"],
+  ] as const)("counts the audience of a %s change in %s as '%s'", (change, locale, phrase) => {
+    mount({}, locale, change);
+    expect(screen.getByTestId("direct-reach-audience").textContent).toContain(phrase);
+  });
+
+  it("says that a room change sends a notice, and a Generera sends none, in both languages", () => {
+    mount({}, "sv", "rooms");
+    expect(screen.getByRole("dialog").textContent).toContain("får en notis om att schemat har ändrats");
+    expect(screen.getByRole("dialog").textContent).not.toContain("Ingen notis skickas");
+    cleanup();
+    mount({}, "en", "rooms");
+    expect(screen.getByRole("dialog").textContent).toContain("get a notice that the timetable has changed");
+    expect(screen.getByRole("dialog").textContent).not.toContain("No notice is sent");
+    cleanup();
+    mount({}, "en", "regenerate");
+    expect(screen.getByRole("dialog").textContent).toContain("No notice is sent");
   });
 
   it("still asks without a period or an audience, and says no sentence about a period it was not sent", () => {

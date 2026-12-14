@@ -4352,6 +4352,7 @@ async function runChecks(
       proxy,
       {} as ScheduleVersionsService,
       { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
+      {} as NotificationsService,
     ).propose({ academicYearId: targetYearId, walkers: 'BOTH' } as never, rullAdmin);
     return { basis: basis.kind, reads: { ...reads, roomBasis: proposal.basis } };
   };

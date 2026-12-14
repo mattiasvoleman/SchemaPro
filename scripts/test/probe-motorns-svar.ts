@@ -48,7 +48,7 @@ import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
-import type { NotificationsService } from '../../src/notifications/notifications.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
 import { OptimizationJobsService, type OptimizationJobView } from '../../src/optimization/optimization-jobs.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
 import { RoomOptimizationService } from '../../src/optimization/room-optimization.service';
@@ -1025,25 +1025,57 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
         from(Promise.resolve({ data: { requestId: body.requestId, status: 'OPTIMAL', changes: [], teachers: walking, groups: walking, missedWishes: { before: 0, after: 0 }, walkers: [], frozenLessonIds: [] } })),
     };
     const roomProxy = new OptimizationProxyService(api, still as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
-    const rooms = new RoomOptimizationService(api, roomProxy, versions, realtime);
+    // The real notices, so that what the families are told is counted in the database.
+    const rooms = new RoomOptimizationService(api, roomProxy, versions, realtime, new NotificationsService(api, { wants: () => false, emailConfigured: () => false, enqueue: () => undefined } as never));
     const moved = await one<{ id: string; from: string; to: string }>(
       `SELECT m.id, m."roomId" AS "from", r.id AS "to" FROM "MasterLessons" m JOIN "Rooms" r ON r."schoolId" = m."schoolId" AND r.name = 'MSV sal 32'
         WHERE m."schoolId" = $1 AND m."startTime" = '08:00' AND m."dayOfWeek" = 1 AND m."roomId" <> r.id ORDER BY m.id LIMIT 1`,
       [w.school],
     );
+    // A second lesson of the same class, in another slot, that goes to the same room: a person whose two lessons move is told once.
+    const second = await one<{ id: string; from: string }>(
+      `SELECT m2.id, m2."roomId" AS "from" FROM "MasterLessons" m2 JOIN "MasterLessons" m ON m.id = $1
+        WHERE m2."studentGroupId" = m."studentGroupId" AND m2.id <> m.id AND m2."roomId" IS NOT NULL AND m2."roomId" <> $2
+          AND NOT (m2."dayOfWeek" = m."dayOfWeek" AND m2."startTime" < m."endTime" AND m2."endTime" > m."startTime")
+          AND NOT EXISTS (SELECT 1 FROM "MasterLessons" x WHERE x."roomId" = $2 AND x."dayOfWeek" = m2."dayOfWeek" AND x."startTime" < m2."endTime" AND x."endTime" > m2."startTime")
+        ORDER BY m2.id LIMIT 1`,
+      [moved.id, moved.to],
+    );
+    assert.ok(second, 'the class has a second lesson that can go to the same room');
     const { basis } = await rooms.propose({ academicYearId: w.year, walkers: 'TEACHERS' } as never, w.admin);
-    const body = { academicYearId: w.year, basis, changes: [{ lessonId: moved.id, fromRoomId: moved.from, toRoomId: moved.to }] };
+    const body = {
+      academicYearId: w.year,
+      basis,
+      changes: [
+        { lessonId: moved.id, fromRoomId: moved.from, toRoomId: moved.to },
+        { lessonId: second.id, fromRoomId: second.from, toRoomId: moved.to },
+      ],
+    };
     const state = async () => [
       (await one<{ room: string }>(`SELECT "roomId" AS room FROM "MasterLessons" WHERE id = $1`, [moved.id])).room,
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND "roomId" = $2`, [moved.id, moved.to])).n,
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [w.school])).n,
     ];
+    const told = async () => (await all<{ userId: string }>(`SELECT "userId" FROM "Notifications" WHERE "schoolId" = $1 AND type = 'SCHEDULE_CHANGED'`, [w.school])).map((row) => row.userId).sort();
+    const inTheLesson = (
+      await all<{ id: string }>(`SELECT u.id FROM "Users" u JOIN "MasterLessons" m ON m."studentGroupId" = u."studentGroupId" WHERE m.id = $1 AND u.role = 'STUDENT'`, [moved.id])
+    ).map((row) => row.id);
+    // One guardian of every pupil of the class: told once, and not once per pupil or per lesson.
+    const guardian = await one<{ id: string }>(
+      `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'MSVguardian', 'MSVsvar', 'GUARDIAN', $3, true, now()) RETURNING id`,
+      [w.school, `${MARKER}-y-guardian@example.invalid`, randomUUID()],
+    );
+    for (const pupil of inTheLesson) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [w.school, guardian.id, pupil]);
     const before = await state();
+    const toldBefore = await told();
     await refusedWith(rooms.apply(body, w.admin), 409, 'DIRECT_REACH_UNANSWERED');
     assert.deepEqual(await state(), before, 'the room, the calendar and the versions are as they were');
+    assert.deepEqual(await told(), toldBefore, 'a no tells nobody');
     await reach.acknowledge(w.admin, w.year);
     const done = await rooms.apply(body, w.admin);
     assert.ok(done.calendarUpdated > 0, 'published lessons took the new room');
+    assert.ok(inTheLesson.length > 0);
+    assert.deepEqual(await told(), [...toldBefore, ...inTheLesson, guardian.id].sort(), 'after the answer the pupils of the moved lessons and their guardian are told, once each, though two of their lessons moved');
   });
 
   await check('(ma-u) a schemaförslag applied in Direkt before the school has answered is refused whole (calendar, lessons, versions and log as they were), and goes after', async () => {

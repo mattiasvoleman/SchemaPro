@@ -766,6 +766,10 @@ export function givenRolloverWorld(
                 for (const row of found) Object.assign(row, args['data']);
                 return { count: found.length };
               }
+              case 'updateManyAndReturn': {
+                for (const row of found) Object.assign(row, args['data']);
+                return found.map((row) => ({ ...row }));
+              }
               case 'deleteMany': {
                 rows[name] = table(name).filter((row) => !found.includes(row));
                 return { count: found.length };
