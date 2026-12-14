@@ -6,8 +6,10 @@ disconnect message through the app's own http middlewares, and a TestClient neve
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
+import logging
 import socket
 import threading
 import time
@@ -111,9 +113,9 @@ def test_a_search_without_a_caller_is_solved_as_it_was() -> None:
     assert solver.value(x) == 5
 
 
-def _payload() -> dict[str, Any]:
+def _payload(request_id: str | None = None) -> dict[str, Any]:
     return {
-        "requestId": str(uuid4()),
+        "requestId": request_id or str(uuid4()),
         "academicYearId": str(uuid4()),
         "requirements": [
             {
@@ -150,9 +152,9 @@ def engine() -> Iterator[int]:
     thread.join(15)
 
 
-def _ask(port: int, path: str) -> socket.socket:
+def _ask(port: int, path: str, request_id: str | None = None) -> socket.socket:
     """A request sent and not waited for: the socket is what the caller closes."""
-    body = json.dumps(_payload()).encode()
+    body = json.dumps(_payload(request_id)).encode()
     head = (
         f"POST {path} HTTP/1.1\r\nHost: engine\r\nX-API-Key: {API_KEY}\r\n"
         f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
@@ -163,7 +165,9 @@ def _ask(port: int, path: str) -> socket.socket:
 
 
 @pytest.mark.parametrize("path", ["/v1/schedule", "/api/v1/optimize"])
-def test_the_search_stops_when_the_caller_closes(engine: int, path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_search_stops_when_the_caller_closes(
+    engine: int, path: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
     searching = threading.Event()
     ended = threading.Event()
     outcome: list[BaseException] = []
@@ -179,8 +183,10 @@ def test_the_search_stops_when_the_caller_closes(engine: int, path: str, monkeyp
             ended.set()
 
     monkeypatch.setattr(scheduler_solver.SchedulerSolver, "solve", hard)
+    caplog.set_level(logging.INFO)
 
-    caller = _ask(engine, path)
+    request_id = str(uuid4())
+    caller = _ask(engine, path, request_id)
     assert searching.wait(10), "the solve never began"
     time.sleep(0.3)
     assert not ended.is_set(), "the search was over before the caller left"
@@ -188,6 +194,15 @@ def test_the_search_stops_when_the_caller_closes(engine: int, path: str, monkeyp
 
     assert ended.wait(STOPPED_WITHIN), "the search went on after its caller had gone"
     assert [type(error) for error in outcome] == [SolveCancelledError]
+
+    # The line that says the thread has ended carries the request's own id.
+    def said() -> list[dict[str, Any]]:
+        return [json.loads(record.getMessage()) for record in caplog.records if '"solve_cancelled"' in record.getMessage()]
+
+    deadline = time.monotonic() + STOPPED_WITHIN
+    while not said() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [line["request_id"] for line in said()] == [request_id]
 
 
 def test_a_caller_who_waits_gets_the_answer_and_the_connection_goes_on(engine: int, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,3 +235,131 @@ def test_the_ceiling_still_answers_a_caller_who_waits(engine: int, monkeypatch: 
 
     assert response.status_code == 503, response.text
     assert response.json()["code"] == "SOLVER_TIMEOUT"
+
+
+def test_only_the_caller_who_goes_has_its_search_stopped(engine: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two callers at once, one of them closes: its search is stopped and the other's is not (a token per request)."""
+    searching = {"a": threading.Event(), "b": threading.Event()}
+    ended = {"a": threading.Event(), "b": threading.Event()}
+    outcome: dict[str, BaseException] = {}
+    ids = {"a": str(uuid4()), "b": str(uuid4())}
+    which = {value: key for key, value in ids.items()}
+
+    def hard(self: scheduler_solver.SchedulerSolver, request: Any) -> None:
+        key = which[str(request.request_id)]
+        searching[key].set()
+        try:
+            _search(*_pigeons())
+        except BaseException as error:
+            outcome[key] = error
+            raise
+        finally:
+            ended[key].set()
+
+    monkeypatch.setattr(scheduler_solver.SchedulerSolver, "solve", hard)
+
+    callers = {key: _ask(engine, "/v1/schedule", ids[key]) for key in ("a", "b")}
+    assert searching["a"].wait(10) and searching["b"].wait(10), "a solve never began"
+    time.sleep(0.3)
+    callers["a"].close()
+
+    assert ended["a"].wait(STOPPED_WITHIN), "the search of the caller who went was not stopped"
+    # Long enough for a stop that reached the other search too to have ended it.
+    assert not ended["b"].wait(1.5), "the search of a caller who stayed was stopped with the one who went"
+    assert [type(outcome["a"])] == [SolveCancelledError]
+
+    callers["b"].close()
+    assert ended["b"].wait(STOPPED_WITHIN), "the search of the second caller was not stopped when it went"
+
+
+class _SilentCaller:
+    """A request whose `receive()` never says anything: nobody has gone."""
+
+    async def receive(self) -> dict[str, str]:
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+
+class _FailingCaller:
+    async def receive(self) -> dict[str, str]:
+        raise RuntimeError("the watch failed")
+
+
+async def test_a_solve_that_ends_first_leaves_no_watch_on_its_caller() -> None:
+    work: asyncio.Future[Any] = asyncio.ensure_future(asyncio.sleep(0.05, result="answer"))
+    others = len(asyncio.all_tasks())
+
+    answer = await optimize._stopped_with_its_caller(work, _SilentCaller(), solve_cancel.CancelToken(), "r")  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+
+    assert answer == "answer"
+    assert len(asyncio.all_tasks()) < others, "the watch on the caller was left waiting"
+
+
+async def test_a_watch_that_fails_says_nothing_about_the_caller_and_the_solve_goes_on() -> None:
+    token = solve_cancel.CancelToken()
+    work: asyncio.Future[Any] = asyncio.ensure_future(asyncio.sleep(0.2, result="answer"))
+
+    answer = await optimize._stopped_with_its_caller(work, _FailingCaller(), token, "r")  # type: ignore[arg-type]
+
+    assert answer == "answer"
+    assert not token.cancelled
+
+
+class _GoneSoon:
+    async def receive(self) -> dict[str, str]:
+        await asyncio.sleep(0.05)
+        return {"type": "http.disconnect"}
+
+
+async def test_the_stop_is_said_again_until_the_solve_has_ended() -> None:
+    """A stop asked before CP-SAT has made the wrapper that takes it is lost (CancelToken.cancel): one call is not enough."""
+
+    class Counting(solve_cancel.CancelToken):
+        calls = 0
+
+        def cancel(self) -> None:
+            self.calls += 1
+            super().cancel()
+
+    token = Counting()
+
+    async def ends_at_the_third_stop() -> None:
+        while token.calls < 3:
+            await asyncio.sleep(0.01)
+        raise SolveCancelledError("The caller of this solve has gone.")
+
+    work: asyncio.Future[Any] = asyncio.ensure_future(ends_at_the_third_stop())
+
+    with pytest.raises(SolveCancelledError):
+        await asyncio.wait_for(optimize._stopped_with_its_caller(work, _GoneSoon(), token, "r"), 5)  # type: ignore[arg-type]
+    assert token.calls >= 3
+
+
+async def test_a_caller_who_goes_leaves_how_long_the_call_had_gone_on_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    token = solve_cancel.CancelToken()
+
+    async def ends_when_stopped() -> None:
+        while not token.cancelled:
+            await asyncio.sleep(0.01)
+        raise SolveCancelledError("The caller of this solve has gone.")
+
+    work: asyncio.Future[Any] = asyncio.ensure_future(ends_when_stopped())
+    with caplog.at_level(logging.INFO), pytest.raises(SolveCancelledError):
+        await optimize._stopped_with_its_caller(work, _GoneSoon(), token, "r")  # type: ignore[arg-type]
+
+    said = [json.loads(record.getMessage()) for record in caplog.records if '"solve_caller_gone"' in record.getMessage()]
+    assert len(said) == 1 and said[0]["request_id"] == "r" and isinstance(said[0]["elapsed_seconds"], float)
+
+
+async def test_a_message_that_is_no_disconnect_is_not_taken_for_one() -> None:
+    class Chatty:
+        def __init__(self) -> None:
+            self.said = [{"type": "http.request"}, {"type": "http.disconnect"}]
+
+        async def receive(self) -> dict[str, str]:
+            return self.said.pop(0)
+
+    caller = Chatty()
+    await asyncio.wait_for(optimize._until_gone(caller), 5)  # type: ignore[arg-type]
+    assert caller.said == []

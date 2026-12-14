@@ -62,7 +62,7 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
     expect(SERVICE).toContain("No lesson that stands was moved, and none is written");
     expect(SERVICE).toContain("reason: 'GENERATE'");
     expect(SERVICE).toContain("reason: 'ANOTHER_QUESTION'");
-    expect(SERVICE).toContain("private readonly asking = new Map<string, { began: number }>();");
+    expect(SERVICE).toContain("private readonly asking = new Map<string, Question>();");
     expect(SECTION).toContain("Den flyttar ingen lektion och skriver ingenting.");
     expect(SECTION).toContain("håller inget lås i schemat medan motorn räknar");
   });
@@ -70,10 +70,15 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
   it("says that Avbryt, or closing the dialog, lets the question go and stops the engine, as the dialog, the gateway and the engine do (g711 M1)", () => {
     expect(DIALOG).toContain('next || phase === "taking" ? undefined : (discard(), onClose())');
     expect(DIALOG).toContain("asking.current?.abort();");
-    // The gateway: the caller's close is a signal, the school's question is let go of on it, and the call to the engine carries it.
-    expect(read("src", "board-fill", "board-fill.controller.ts")).toContain("@ClientGone() gone: AbortSignal");
-    expect(SERVICE).toContain("gone?.addEventListener('abort', letGo, { once: true });");
-    expect(SERVICE).toContain("...(gone ? { signal: gone } : {})");
+    // The gateway: the caller's close is a signal, Avbryt's own call names the question, either lets go of the school's question, and the call to the engine carries the signal.
+    const controller = read("src", "board-fill", "board-fill.controller.ts");
+    expect(controller).toContain("@ClientGone() gone: AbortSignal");
+    expect(controller).toContain("@Delete('ask-engine/:askId')");
+    expect(DIALOG).toContain("if (id !== null) void cancelAsk(id);");
+    expect(SERVICE).toContain("mine.left.signal.addEventListener('abort', letGo, { once: true });");
+    expect(SERVICE).toContain("gone?.addEventListener('abort', closed, { once: true });");
+    expect(SERVICE).toContain("held.left.abort('cancel');");
+    expect(SERVICE).toContain("timeoutMs: FILL_ASK_WAIT_MS, signal: gone });");
     // The engine: a closed call stops the search.
     expect(read("optimization-engine", "app", "api", "v1", "optimize.py")).toContain("cancel.cancel()");
     expect(SECTION).toContain("Avbryt under frågan släpper den: ingenting skrivs, motorn slutar räkna och du kan fråga igen direkt.");

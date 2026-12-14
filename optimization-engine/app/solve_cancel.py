@@ -6,7 +6,10 @@ thread finds it in CURRENT (asyncio.to_thread copies the context), and every Sol
 with it (scheduler_solver._solve_guarded). Cancelling stops what is searching and lets nothing new start: the SolveCancelledError
 the next boundary raises ends the thread, whatever stage it was in.
 
-What is not stopped: the model BUILD between two solves, which is Python and ends at the next Solve.
+What is not stopped at once: the model BUILD between two solves, which is Python, and the week-load bounds
+(week_load.py), whose own solvers do not pass _solve_guarded and are held to their own few seconds. Both end at the
+next Solve. Measured from a closed connection to the thread's end: 4 to 58 ms in a search, up to 0.7 s in the build
+and the week load of a large week (g747).
 """
 
 from __future__ import annotations

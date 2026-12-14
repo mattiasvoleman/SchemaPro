@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { Area } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -43,12 +43,28 @@ export class BoardFillController {
    * BOARD_FILL_ASK_CANNOT_HOLD when a lesson that stands cannot be held, 400 BOARD_FILL_ASK_TOO_MANY over that many bricks. A POST because the question is a body.
    *
    * A caller who goes before the answer (Avbryt in the web, a closed tab) lets go of the school's question at once, the call to the engine is closed, and the engine stops its search (g711 M1):
-   * the school can ask again straight away.
+   * the school can ask again straight away. `askId` (a uuid the page makes) names the question for Avbryt's own call below. It is in the query and not in the body: a gateway before the field
+   * refuses an unknown field of the body and ignores an unknown one of the query, and the web and the API deploy apart.
    */
   @Post('ask-engine')
   @HttpCode(200)
-  askEngine(@Body() dto: AskEngineDto, @CurrentUser() user: AuthenticatedUser, @ClientGone() gone: AbortSignal): Promise<AskEngineAnswer> {
-    return this.ask.ask(dto, user, gone);
+  askEngine(
+    @Body() dto: AskEngineDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @ClientGone() gone: AbortSignal,
+    @Query('askId', new ParseUUIDPipe({ optional: true })) askId?: string,
+  ): Promise<AskEngineAnswer> {
+    return this.ask.ask(dto, user, gone, askId?.toLowerCase());
+  }
+
+  /**
+   * `DELETE /api/v1/board-fill/ask-engine/:askId` — Avbryt's own call (g747 MEDEL 1), for a road on which the closed connection does not reach the gateway. Lets go of the school's question when it
+   * has this id and is the caller's own, and of nothing else: another administrator's question stays. 204 whether it found one or not, so that a question that had just ended is no error.
+   */
+  @Delete('ask-engine/:askId')
+  @HttpCode(204)
+  cancelAsk(@Param('askId', ParseUUIDPipe) askId: string, @CurrentUser() user: AuthenticatedUser): void {
+    this.ask.cancel(askId.toLowerCase(), user);
   }
 
   /**

@@ -244,9 +244,8 @@ def register_exception_handlers(application: FastAPI) -> None:
         request: Request,
         exc: SolveCancelledError,
     ) -> JSONResponse:
-        # Nobody reads it: the caller went, which is why the search was stopped. 499, as the gateway writes for the
-        # same thing, and not an error of the engine's.
-        logger.info("solve_cancelled", path=request.url.path)
+        # Nobody reads it: the caller went, which is why the search was stopped (run_solver logged it). 499, as the
+        # gateway writes for the same thing, and not an error of the engine's.
         return JSONResponse(
             status_code=499,
             content=error_payload(code="SOLVE_CANCELLED", message=str(exc)),

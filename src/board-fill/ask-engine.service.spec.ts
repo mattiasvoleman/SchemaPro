@@ -5,7 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { OptimizationProxyService } from '../optimization/optimization-proxy.service';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { FILL_MAX_BRICKS } from './dto/fill.dto';
-import { AskEngineService, askJudgeTimeoutMs, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, FILL_ASK_KEEP_ROUNDS, FILL_ASK_MAX_BRICKS, FILL_ASK_SECONDS } from './ask-engine.service';
+import { AskEngineService, askJudgeTimeoutMs, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, FILL_ASK_KEEP_ROUNDS, FILL_ASK_MAX_BRICKS, FILL_ASK_SECONDS, CANCEL_AHEAD_MS } from './ask-engine.service';
 import { BOARD_FILL_STALE, type BoardFillService } from './board-fill.service';
 
 /*
@@ -74,7 +74,7 @@ describe('AskEngineService', () => {
     const answer = await service.ask(dto, asAdmin);
     const [path, payload, , options] = proxy.callAiEngine.mock.calls[0]!;
     expect(path).toBe('/v1/schedule');
-    expect(options).toEqual({ timeoutMs: 45_000 });
+    expect(options).toEqual({ timeoutMs: 45_000, signal: expect.any(AbortSignal) });
     expect(payload.requirements).toEqual([expect.objectContaining({ id: ANON_POST, lessonsPerWeek: 2, pinnedLessons: [{ dayOfWeek: 1, startTime: '08:00:00', endTime: '09:00:00' }, null] })]);
     expect(payload.search).toEqual({ maxSeconds: FILL_ASK_SECONDS });
     expect(payload.previousLessons).toEqual([]);
@@ -598,11 +598,14 @@ describe('AskEngineService', () => {
       const first = service.ask(dto, asAdmin, gone.signal);
       const ended = expect(first).rejects.toThrow('engine call ended');
       await tick();
-      expect(proxy.callAiEngine.mock.calls[0]![3]).toEqual({ timeoutMs: 45_000, signal: gone.signal });
+      const options = proxy.callAiEngine.mock.calls[0]![3] as { timeoutMs: number; signal: AbortSignal };
+      expect([options.timeoutMs, options.signal.aborted]).toEqual([45_000, false]);
       await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
 
       gone.abort();
 
+      // The engine call's signal is the question's own, which the caller's going aborts.
+      expect(options.signal.aborted).toBe(true);
       proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
       await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
       call.fail(new Error('engine call ended'));
@@ -626,6 +629,91 @@ describe('AskEngineService', () => {
       await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
       secondCall.answer({ status: 'TIMEOUT', lessons: [] });
       await second;
+    });
+
+    const ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const colleague = testUser({ userId: '44444444-4444-4444-8444-444444444444', authId: '55555555-5555-4555-8555-555555555555' });
+    const otherSchool = testUser({ schoolId: '88888888-8888-4888-8888-888888888888' });
+
+    /** A question with the id ID on its way at the engine, and what says whether it was let go of. */
+    const asked = async (gone?: AbortSignal) => {
+      const call = heldCall();
+      const first = service.ask(dto, asAdmin, gone, ID);
+      const ended = expect(first).rejects.toThrow('engine call ended');
+      await tick();
+      const { signal } = proxy.callAiEngine.mock.calls[0]![3] as { signal: AbortSignal };
+      return { signal, end: async () => { call.fail(new Error('engine call ended')); await ended; } };
+    };
+
+    it('lets go of the question Avbryt names, when its own asker names it, and says which road told', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const question = await asked();
+
+      service.cancel(ID, asAdmin);
+
+      expect(question.signal.aborted).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/avbröts av den som frågade \[by=cancel, elapsedMs=\d+\]/));
+      proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
+      await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      await question.end();
+      log.mockRestore();
+    });
+
+    it('says the connection told when it did', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const gone = new AbortController();
+      const question = await asked(gone.signal);
+      gone.abort();
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/\[by=close, elapsedMs=\d+\]/));
+      await question.end();
+      log.mockRestore();
+    });
+
+    it.each([
+      ['another administrator of the school, with the same id', colleague, ID],
+      ['its asker with another id', asAdmin, 'cccccccc-0000-4000-8000-000000000000'],
+      ['the same user in another school', otherSchool, ID],
+    ])('leaves the question alone for %s', async (_who, user, id) => {
+      const question = await asked();
+
+      service.cancel(id, user);
+
+      expect(question.signal.aborted).toBe(false);
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
+      await question.end();
+    });
+
+    it('takes no question for an Avbryt that got here before it, once, and only the asker\'s own with that id', async () => {
+      service.cancel(ID, asAdmin);
+      proxy.callAiEngine.mockResolvedValue({ status: 'TIMEOUT', lessons: [] });
+      // Another's question with the id, and another id of the asker's, are not the one that was cancelled.
+      await expect(service.ask(dto, colleague, undefined, ID)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      await expect(service.ask(dto, asAdmin, undefined, 'cccccccc-0000-4000-8000-000000000000')).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      tray.trayIn.mockClear();
+
+      await expect(service.ask(dto, asAdmin, undefined, ID)).rejects.toMatchObject({ status: 499 });
+      expect(tray.trayIn).not.toHaveBeenCalled();
+      await expect(service.ask(dto, asAdmin, undefined, ID)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+    });
+
+    it('forgets an Avbryt that came first after a minute', async () => {
+      const now = jest.spyOn(Date, 'now');
+      now.mockReturnValue(1_000_000);
+      service.cancel(ID, asAdmin);
+      now.mockReturnValue(1_000_000 + CANCEL_AHEAD_MS);
+      proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
+      await expect(service.ask(dto, asAdmin, undefined, ID)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      now.mockRestore();
+    });
+
+    it('does not read the week again for a caller who has gone between the rounds of holding it', async () => {
+      const gone = new AbortController();
+      tray.trayIn.mockImplementationOnce(async () => {
+        gone.abort();
+        return { bricks };
+      });
+      await expect(service.ask(dto, asAdmin, gone.signal)).rejects.toMatchObject({ status: 499 });
+      expect(proxy.prepareSchedule).not.toHaveBeenCalled();
     });
 
     it('takes no question and reads nothing for a caller who has already gone', async () => {
@@ -655,6 +743,26 @@ describe('AskEngineService', () => {
       });
       await expect(service.ask(dto, asAdmin, gone.signal)).rejects.toMatchObject({ status: 499 });
       expect(fill.judgeLaid).not.toHaveBeenCalled();
+    });
+
+    it('says nothing, and lets go of nothing, when the caller goes after its question has ended', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const gone = new AbortController();
+      proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
+      await service.ask(dto, asAdmin, gone.signal);
+      // Another question for the school is on its way when the first one's connection closes (the answer was written, the close came after).
+      const call = heldCall();
+      const second = service.ask(dto, asAdmin);
+      await tick();
+      log.mockClear();
+
+      gone.abort();
+
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('avbröts'));
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
+      call.answer({ status: 'TIMEOUT', lessons: [] });
+      await second;
+      log.mockRestore();
     });
   });
 });

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, status
 
 from app.config import Settings
 from app.dependencies import get_app_settings, verify_api_key
-from app.exceptions import SolverTimeoutError
+from app.exceptions import SolveCancelledError, SolverTimeoutError
 from app.logging_config import get_logger
 from app.schemas.schedule import OptimizeScheduleRequest, OptimizeScheduleResponse, SearchOptions
 from app.solve_cancel import CURRENT, CancelToken
@@ -93,11 +94,13 @@ async def _stopped_with_its_caller(
     if caller is None:
         return await work
     gone = asyncio.ensure_future(_until_gone(caller))
+    began = time.monotonic()
     try:
         await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
         # A watch that failed says nothing about the caller: the solve goes on.
         if not work.done() and gone.exception() is None:
-            logger.info("solve_caller_gone", request_id=request_id)
+            # How long the call had gone on: what a Generera whose wait ran out leaves in the engine's log now that it is stopped and no longer ends in an optimization_completed.
+            logger.info("solve_caller_gone", request_id=request_id, elapsed_seconds=round(time.monotonic() - began, 1))
             while not work.done():
                 cancel.cancel()
                 await asyncio.wait({work}, timeout=_STOP_AGAIN_SECONDS)
@@ -159,6 +162,10 @@ async def run_solver(
             _stopped_with_its_caller(asyncio.ensure_future(solved()), caller, cancel, str(payload.request_id)),
             timeout=timeout,
         )
+    except SolveCancelledError:
+        # The thread has ended. Said here and not by the route's handler, which has no request id: two callers who go at once are told apart.
+        logger.info("solve_cancelled", request_id=str(payload.request_id))
+        raise
     except asyncio.TimeoutError:
         logger.error("optimization_timed_out", request_id=str(payload.request_id))
         # The solve's thread is still running (it cannot be stopped from here),
