@@ -388,6 +388,17 @@ describe('the sakbeskrivning keeps what only the owner can answer open', () => {
     for (const part of ['region', 'säkerhetskopior', 'avsändare och SMTP', 'RESEND_API_KEY']) expect(section).toContain(part);
   });
 
+  it('keeps the reservations of 8.7 on the offentlighetsprincip: no legal assessment, a lawyer reads the law, and its open questions stand in 13', () => {
+    const part = sakbeskrivning.slice(sakbeskrivning.indexOf('### 8.7 '), sakbeskrivning.indexOf('### 8.8 '));
+    expect(part).toContain('Dokumentet gör ingen rättslig bedömning');
+    expect(part).toContain('En jurist ska läsa lagtexterna innan något av det här läggs till grund');
+    for (const id of ['B9', 'B13', 'B18']) {
+      expect(part).toContain(`**${id}**`);
+      expect(section).toContain(`| **${id}** |`);
+    }
+    expect(section).toContain('| **F8** |');
+  });
+
   it('answers none of them: no region is named as the production\'s, and the production\'s state of mail stays out', () => {
     expect(section).not.toMatch(/produktionens (?:Supabase|Vercel)[^.]*(?:eu-|Frankfurt|Stockholm)/i);
     expect(section).toContain('Beskriver båda lägena (4.2 och 4.3) och säger inte vilket som gäller i produktionen (F3)');
