@@ -11,7 +11,8 @@
 ENHETERNA (som E14:s, src/board-fill/fill-units.ts, så långt motorns block går): ett ämnes undervisningsgrupper i en årskurs, med lika många lektioner av samma längd, olika lärare, inga gemensamma elever och elever ur
 minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. `units` är alla sådana grupper, `units3` och `units2` delar dem i enheter om högst tre respektive två grupper.
 
-ARMARNA: `base` är begäran som den är. Allt annat lika.
+ARMARNA: `base` är begäran som den är. Allt annat lika. Armarna VARVAS (för varje vecka och frö alla armar i tur och ordning), så att maskinens last slår lika på dem. Körningen stannar
+om disken har mindre än 10 GB ledigt.
 
 `hold` är Håll resten (M10 (b)): påfyllningens lektioner i enheterna hålls som `fixedLessons` (arm `held-units`) mot lika många andra lagda lektioner, slumpade (`held-others`).
 
@@ -27,6 +28,7 @@ import importlib.util
 import json
 import os
 import random
+import shutil
 import sys
 import uuid
 from pathlib import Path
@@ -92,6 +94,12 @@ def uptime() -> str:
     return os.popen("uptime").read().split("load average", 1)[-1].lstrip("s: ").strip()
 
 
+def guard_disk() -> None:
+    free = shutil.disk_usage("/").free / 1e9
+    if free < 10:
+        raise SystemExit(f"stopped: {free:.1f} GB free on the disk, under 10")
+
+
 def emit(row: dict, out) -> None:
     print(json.dumps(row), flush=True)
     if out:
@@ -126,9 +134,19 @@ def count(args: argparse.Namespace) -> None:
 def run(args: argparse.Namespace) -> None:
     out = open(args.out, "a") if args.out else None
     for name, document in weeks_of(Path(args.weeks_dir), args.weeks):
-        for arm in args.arms.split(","):
-            variant, units = with_units(document, ARMS[arm])
-            for seed in range(1, args.seeds + 1):
+        variants = {arm: with_units(document, ARMS[arm]) for arm in args.arms.split(",")}
+        # An arm whose request is another's (no family larger than its cap) is not run again: the row says which it is.
+        same: dict[str, str] = {}
+        for arm, (variant, _units) in variants.items():
+            first = next(other for other, (earlier, _) in variants.items() if earlier["request"] == variant["request"])
+            if first != arm:
+                same[arm] = first
+        for seed in range(1, args.seeds + 1):
+            for arm, (variant, units) in variants.items():
+                if arm in same:
+                    emit({"week": name, "arm": arm, "seed": seed, "sameAs": same[arm]}, out)
+                    continue
+                guard_disk()
                 load = uptime()
                 row = {"week": name, "arm": arm, "units": len(units), "seed": seed, "mode": args.mode, "budget": args.budget if args.mode == "clock" else None, "detBudget": args.det_budget if args.mode == "count" else None, "loadBefore": load}
                 row.update(measured(variant["request"], args, seed))
@@ -151,6 +169,7 @@ def hold(args: argparse.Namespace) -> None:
         outside = [row for row in laid if row["requirementId"] not in members]
         for seed in range(1, args.seeds + 1):
             for arm, held in (("held-units", inside), ("held-others", random.Random(seed).sample(outside, min(len(inside), len(outside))))):
+                guard_disk()
                 request = ask.question(document, engine.standing_of(held), "FIXED", "free")
                 row = {"week": name, "arm": arm, "held": len(held), "seed": seed, "mode": args.mode, "budget": args.budget, "loadBefore": uptime()}
                 row.update(measured(request, args, seed))
