@@ -358,6 +358,8 @@ def _the_report_is_true_and_complete(
     payload: dict[str, Any], env: dict[str, Any], response: OptimizeScheduleResponse,
 ) -> dict[str, set[Any]]:
     assert response.status in ("OPTIMAL", "FEASIBLE"), response.status
+    # A rule that gave way is a `deviation`, "never under `conflicts`" (schedule.py, the DEVIATION category): the gateway reads a solved answer's conflicts as none.
+    assert response.conflicts is None
     assert hard_violations(payload, response.lessons, env["SCHEDULE_DAY_END_MINUTES"]) == []
     truth = independent_deviations(payload, response.lessons)
     said = reported(response)

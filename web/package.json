@@ -12,6 +12,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "playwright test --project=smoke --project=a11y --project=document-size --project=visual --project=visual-mobile",
+    "pretest:pseudonym-browsers": "node -e \"console.error('test:pseudonym-browsers needs Firefox and WebKit (npx playwright install firefox webkit) and a production build served with E2E_STUB_PORT set (npm run build && npm run start): see playwright.config.ts')\"",
     "test:pseudonym-browsers": "playwright test --project=pseudonym-firefox --project=pseudonym-webkit",
     "test:smoke": "playwright test --project=smoke",
     "test:a11y": "playwright test --project=a11y",

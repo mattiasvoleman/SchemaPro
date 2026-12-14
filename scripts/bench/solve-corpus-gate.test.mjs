@@ -433,3 +433,101 @@ test('a road that throws on one of its weeks fails the gate on that week alone',
   assert.equal(verdict.failed, true, verdict.lines.join('\n'));
   assert.ok(verdict.reasons.some((r) => r.startsWith(ROAD[0]) && r.includes('ERROR (KeyError)')), verdict.reasons.join('\n'));
 });
+
+// ---- M10: the five rows of the roads profile (g674, question 4) -------------------------------------------
+// `corpus_measure.py --profile roads` hands the same verdict five more rows: `hold<G>-<week>` (Håll resten) and `ask<K>-<week>` (Fråga motorn), built by
+// benchmarks/roads.py. The verdict reads no row's road: they are weeks like the others, which is what these tests hold, with the rows' own names and facts (what
+// `roads.py --list` prints; test_roads.py holds the numbers in EXPECTED_FACTS). The work in the rows is made up, in the shape of the runner's (a budget of 4, about
+// a second of work), because what is held here is the verdict's reading of a row and not a measurement. Before these, the three ways a road row can go wrong
+// (lost, refused, slower) were known only from a run of the verdict by hand.
+
+const ROAD_ROWS = [
+  ['hold8-n9-g10-m0-s1-e1630', { base: 'n9-g10-m0-s1-e1630', road: 'hold', heldYears: '<=8', held: 138, free: 69 }],
+  ['hold8-n12-g10-m0-s1-e1700', { base: 'n12-g10-m0-s1-e1700', road: 'hold', heldYears: '<=8', held: 180, free: 90 }],
+  ['hold0-n12-g10-m0-s1-e1700', { base: 'n12-g10-m0-s1-e1700', road: 'hold', heldYears: 'every second post', held: 136, free: 134 }],
+  ['ask20-n9-g10-m0-s1-e1630', { base: 'n9-g10-m0-s1-e1630', road: 'ask', open: 20, held: 187 }],
+  ['ask100-n9-g10-m0-s1-e1630', { base: 'n9-g10-m0-s1-e1630', road: 'ask', open: 100, held: 107 }],
+];
+
+/** A road row as corpus_measure builds it at three seeds: the corpus version and the road's facts, the middle seed's work and each seed's. */
+const roadRow = ([name, facts], seedWork) => {
+  const found = seedWork.filter((work) => work !== null).sort((a, b) => a - b);
+  return { ...seeded(name, found.length >= 2 ? found[1] : null, seedWork), facts: { corpusVersion: 1, ...facts } };
+};
+/** What the floor lays: well inside the budget at every seed (the rows are about a second of work in a budget of 4). */
+const roadsFloor = () => ROAD_ROWS.map((row) => roadRow(row, [0.7, 0.8, 0.9]));
+const roadsWith = (change) => ROAD_ROWS.map((row, i) => change(roadRow(row, [0.7, 0.8, 0.9]), i));
+const gone = (row) => ({ ...row, status: 'TIMEOUT', firstScheduleDeterministic: null, firstScheduleSeconds: null, seedWork: [null, null, null] });
+
+test('a road row the floor lays well inside the budget and this tree loses fails the gate on its own: lost, and clearly', () => {
+  for (const [i, [name]] of ROAD_ROWS.entries()) {
+    const verdict = gate(roadsWith((row, at) => (at === i ? gone(row) : row)), roadsFloor());
+    assert.equal(verdict.failed, true, `${name}: ${verdict.lines.join('\n')}`);
+    assert.ok(verdict.reasons.some((r) => r.startsWith(name) && r.includes('well inside the budget')), verdict.reasons.join('\n'));
+  }
+});
+
+test('a road row the floor lays and this tree refuses fails the gate: a rule that holds or pins got stricter', () => {
+  for (const [i, [name]] of ROAD_ROWS.entries()) {
+    const refusal = (row) => ({
+      ...row, status: 'INFEASIBLE', firstScheduleDeterministic: null, firstScheduleSeconds: null, seedWork: [null, null, null],
+      conflictCodes: ['PLACED_LESSON_MARGINS_PAST_THE_DAY'],
+    });
+    const verdict = gate(roadsWith((row, at) => (at === i ? refusal(row) : row)), roadsFloor());
+    assert.equal(verdict.failed, true, `${name}: ${verdict.lines.join('\n')}`);
+    assert.ok(
+      verdict.reasons.some((r) => r.startsWith(name) && r.includes('INFEASIBLE (PLACED_LESSON_MARGINS_PAST_THE_DAY)')),
+      verdict.reasons.join('\n'),
+    );
+  }
+});
+
+test('road rows that all need 30% more work than the floor fail on the average; one row at three times the work does not, among the gate\'s weeks', () => {
+  const slower = ROAD_ROWS.map((row) => roadRow(row, [0.91, 1.04, 1.17]));
+  const verdict = gate(slower, roadsFloor());
+  assert.equal(verdict.failed, true, verdict.lines.join('\n'));
+  assert.ok(verdict.reasons.some((r) => r.includes('on average')), verdict.reasons.join('\n'));
+  // One slow row next to the thirteen weeks of the gate's own profile is one week's luck, as for any week.
+  const among = [...rest(), ...ROAD_ROWS.map((row, i) => roadRow(row, i === 0 ? [2.1, 2.4, 2.7] : [0.7, 0.8, 0.9]))];
+  const unchanged = [...rest(), ...roadsFloor()];
+  assert.equal(gate(among, unchanged).failed, false, gate(among, unchanged).lines.join('\n'));
+});
+
+test('a road row that the floor and this tree both lose decides nothing, and is named as guarding nothing', () => {
+  const both = roadsWith((row, at) => (at === 4 ? gone(row) : row));
+  const verdict = gate(both, both);
+  assert.equal(verdict.failed, false, verdict.lines.join('\n'));
+  assert.ok(verdict.lines.some((line) => line.includes('guarding nothing tonight') && line.includes('ask100-n9-g10-m0-s1-e1630')), verdict.lines.join('\n'));
+});
+
+test('a road row whose held part differs between the trees is not a week the gate can compare: the verdict is invalid, not green', () => {
+  // The held part is the corpus's witness and the engine's own hand-out of rooms (roads.py): a tree that holds one lesson more or fewer is another week under the same name.
+  for (const [i, [name]] of ROAD_ROWS.entries()) {
+    const other = roadsWith((row, at) => (at === i ? { ...row, facts: { ...row.facts, held: row.facts.held - 1 } } : row));
+    assert.match(invalidReason(other, roadsFloor()) ?? '', new RegExp(`did not read the same week for ${name}`));
+    assert.equal(exitCodeOf(gate(other, roadsFloor())), 2, name);
+  }
+});
+
+test("a tree that does not build the roads' rows, or builds them in the other order, is not compared to a floor that does", () => {
+  const without = roadsFloor().slice(0, 3);
+  assert.match(invalidReason(without, roadsFloor()) ?? '', /only in the floor: ask20-n9-g10-m0-s1-e1630, ask100-n9-g10-m0-s1-e1630/);
+  // The order of the rows is the order of the files; the verdict reads rows by name and so does not mind the order.
+  assert.equal(gate([...roadsFloor()].reverse(), roadsFloor()).failed, false);
+});
+
+test('the road rows of these tests are the ones benchmarks/roads.py builds', () => {
+  const source = readFileSync(new URL('../../optimization-engine/benchmarks/roads.py', import.meta.url), 'utf8');
+  const hold = source.slice(source.indexOf('HOLD_WEEKS: tuple'), source.indexOf('ASK_WEEKS: tuple'));
+  const ask = source.slice(source.indexOf('ASK_WEEKS: tuple'), source.indexOf('ASK_SEED'));
+  for (const [name, facts] of ROAD_ROWS) {
+    const amount = /^(?:hold|ask)(\d+)-/.exec(name)[1];
+    const section = facts.road === 'hold' ? hold : ask;
+    assert.ok(section.includes(`("${facts.base}", ${amount})`), `${name}: roads.py has no (${facts.base}, ${amount}) among its ${facts.road} weeks`);
+  }
+  assert.equal(
+    (hold.match(/\("n\d+-/g) ?? []).length + (ask.match(/\("n\d+-/g) ?? []).length,
+    ROAD_ROWS.length,
+    'roads.py builds a row these tests do not know, or the reverse',
+  );
+});
