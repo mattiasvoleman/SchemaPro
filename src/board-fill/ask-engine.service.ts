@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { BoardTrayService } from '../board-tray/board-tray.service';
@@ -134,7 +135,7 @@ function tooMany(asked: number): HttpException {
 export class AskEngineService {
   private readonly logger = new Logger(AskEngineService.name);
   /** The schools a question is being asked for, with when it began: one at a time for a school. */
-  private readonly asking = new Map<string, number>();
+  private readonly asking = new Map<string, { began: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -143,7 +144,8 @@ export class AskEngineService {
     private readonly proxy: OptimizationProxyService,
   ) {}
 
-  async ask(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
+  /** `gone` aborts when the caller goes before the answer (abortsWhenClientGone): the school's question is let go of then, and nothing more is asked of the engine for nobody (g711 M1). */
+  async ask(dto: AskEngineDto, user: AuthenticatedUser, gone?: AbortSignal): Promise<AskEngineAnswer> {
     const schoolId = requireSchoolId(user);
     // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6). Only a scope that names bricks reads
     // the list (`bricksAsked`; the DTO does not even validate it for another scope).
@@ -151,16 +153,30 @@ export class AskEngineService {
     // The same for a hold: the held bricks are bricks of the question (a key that is not one is another picture than the page read), so more of them than a question holds cannot be asked either, and the
     // DTO lets through twice as many (`FILL_MAX_BRICKS`, what Ta in takes in) as a question rymmer. Refused here, before the tray is read (g700 F3).
     if ((dto.hold?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.hold!.length);
+    // A caller who has already gone takes no question.
+    if (gone?.aborted) throw clientGone();
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
-    this.asking.set(schoolId, Date.now());
+    const mine = { began: Date.now() };
+    this.asking.set(schoolId, mine);
+    // Only the question that holds the school's place gives it up: one that was let go of must not, when it ends, let go of the one asked after it.
+    const release = () => {
+      if (this.asking.get(schoolId) === mine) this.asking.delete(schoolId);
+    };
+    // AT ONCE when the caller goes, whatever step the question is at: the next question does not wait for this one to unwind.
+    const letGo = () => {
+      release();
+      this.logger.log(`Fråga motorn avbröts av den som frågade [elapsedMs=${Date.now() - mine.began}]`);
+    };
+    gone?.addEventListener('abort', letGo, { once: true });
     try {
-      return await this.run(dto, user);
+      return await this.run(dto, user, gone);
     } finally {
-      this.asking.delete(schoolId);
+      gone?.removeEventListener('abort', letGo);
+      release();
     }
   }
 
-  private async run(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
+  private async run(dto: AskEngineDto, user: AuthenticatedUser, gone?: AbortSignal): Promise<AskEngineAnswer> {
     const began = Date.now();
     const requestId = randomUUID();
 
@@ -200,10 +216,13 @@ export class AskEngineService {
     const notAsked = plan.unplaceable.map((entry) => ({ brick: viewOf(byKey.get(entry.brick.key)!), reason: entry.reason }));
     if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
 
-    // 3. The engine, with no transaction open.
+    // 3. The engine, with no transaction open. Not asked for a caller who has gone meanwhile; one who goes while it works closes the call, and the engine stops its search.
+    if (gone?.aborted) throw clientGone();
     const payload = this.payloadOf(prepared, plan.requirements);
     const engineBegan = Date.now();
-    const response = await this.proxy.callAiEngine<AiEngineScheduleResponse>('/v1/schedule', payload, prepared.anonMaps, { timeoutMs: FILL_ASK_WAIT_MS });
+    const response = await this.proxy.callAiEngine<AiEngineScheduleResponse>('/v1/schedule', payload, prepared.anonMaps, { timeoutMs: FILL_ASK_WAIT_MS, ...(gone ? { signal: gone } : {}) });
+    // An answer to nobody is not judged.
+    if (gone?.aborted) throw clientGone();
     const engineMs = Date.now() - engineBegan;
     this.logger.log(`Fråga motorn [requestId=${requestId}, asked=${plan.asked}, held=${plan.held}, status=${response.status}, engineMs=${engineMs}]`);
 

@@ -134,7 +134,7 @@ def test_the_request_is_said_before_the_solve_starts_and_stays_when_the_solve_ne
 
     said_when_the_solve_started: list[int] = []
 
-    async def never_answers(payload: object, settings: object) -> object:
+    async def never_answers(payload: object, settings: object, caller: object = None) -> object:
         said_when_the_solve_started.append(len(_events(caplog, "optimization_requested")))
         raise SolverTimeoutError("Optimization timed out.", route="optimize", ceiling_seconds=230.0)
 

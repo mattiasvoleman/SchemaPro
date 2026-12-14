@@ -874,7 +874,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 ) : null}
               </div>
               <p id="fill-ask-hint" className="text-xs text-muted-foreground">
-                {askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
+                {phase === "engine" ? t("askingHint") : askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
               </p>
             </div>
           </fieldset>

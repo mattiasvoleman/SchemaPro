@@ -101,3 +101,11 @@ def error_payload(
     if details:
         payload["details"] = details
     return payload
+
+
+class SolveCancelledError(OptimizationEngineError):
+    """The caller of a solve went before its answer (the gateway's Avbryt): the search is stopped and nothing is said.
+
+    Raised from the solve's own thread at the next search it would start (app.solve_cancel). An
+    OptimizationEngineError, so that the solver's guard against a CP-SAT crash passes it through.
+    """

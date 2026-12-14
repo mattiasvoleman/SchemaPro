@@ -580,6 +580,83 @@ describe('AskEngineService', () => {
       await first;
     });
   });
+
+  // Avbryt in the web aborts its request (abortsWhenClientGone): the school's one question must not be held for an answer nobody will read (g711 M1).
+  describe('a caller who goes before the answer', () => {
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    /** An engine call that is answered, or refused, when the test says so: the proxy ends an aborted call, the test decides when. */
+    const heldCall = () => {
+      let answer: (value: unknown) => void = () => undefined;
+      let fail: (error: unknown) => void = () => undefined;
+      proxy.callAiEngine.mockImplementationOnce(() => new Promise((resolve, reject) => { answer = resolve; fail = reject; }));
+      return { answer: (value: unknown) => answer(value), fail: (error: unknown) => fail(error) };
+    };
+
+    it('lets go of the school\'s question at once, while the call to the engine is still to end, and hands the engine call the signal', async () => {
+      const gone = new AbortController();
+      const call = heldCall();
+      const first = service.ask(dto, asAdmin, gone.signal);
+      const ended = expect(first).rejects.toThrow('engine call ended');
+      await tick();
+      expect(proxy.callAiEngine.mock.calls[0]![3]).toEqual({ timeoutMs: 45_000, signal: gone.signal });
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
+
+      gone.abort();
+
+      proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
+      await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+      call.fail(new Error('engine call ended'));
+      await ended;
+    });
+
+    it('does not let go of the question asked after it when it ends', async () => {
+      const gone = new AbortController();
+      const firstCall = heldCall();
+      const first = service.ask(dto, asAdmin, gone.signal);
+      const ended = expect(first).rejects.toThrow('engine call ended');
+      await tick();
+      gone.abort();
+      const secondCall = heldCall();
+      const second = service.ask(dto, asAdmin);
+      await tick();
+
+      firstCall.fail(new Error('engine call ended'));
+      await ended;
+
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
+      secondCall.answer({ status: 'TIMEOUT', lessons: [] });
+      await second;
+    });
+
+    it('takes no question and reads nothing for a caller who has already gone', async () => {
+      const gone = new AbortController();
+      gone.abort();
+      await expect(service.ask(dto, asAdmin, gone.signal)).rejects.toMatchObject({ status: 499 });
+      expect(tray.trayIn).not.toHaveBeenCalled();
+      proxy.callAiEngine.mockResolvedValueOnce({ status: 'TIMEOUT', lessons: [] });
+      await expect(service.ask(dto, asAdmin)).resolves.toMatchObject({ outcome: 'UNDECIDED' });
+    });
+
+    it('does not ask the engine when the caller goes while the week is read', async () => {
+      const gone = new AbortController();
+      tray.trayIn.mockImplementationOnce(async () => {
+        gone.abort();
+        return { bricks };
+      });
+      await expect(service.ask(dto, asAdmin, gone.signal)).rejects.toMatchObject({ status: 499 });
+      expect(proxy.callAiEngine).not.toHaveBeenCalled();
+    });
+
+    it('does not judge an answer to nobody', async () => {
+      const gone = new AbortController();
+      proxy.callAiEngine.mockImplementationOnce(async () => {
+        gone.abort();
+        return { status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] };
+      });
+      await expect(service.ask(dto, asAdmin, gone.signal)).rejects.toMatchObject({ status: 499 });
+      expect(fill.judgeLaid).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('the most a question takes is what Ta in takes in', () => {

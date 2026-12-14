@@ -3015,6 +3015,7 @@
     "askSlow": "{count, plural, one {That is # brick} other {That is # bricks}}: the answer may take all {seconds} seconds and may be \"could not decide\".",
     "askTooMany": "{count, plural, one {That is # brick} other {That is # bricks}}, and a question to the engine takes at most {max}. Ask about one class or one year at a time, or generate with Hold the rest.",
     "askingEngine": "Asking the engine…",
+    "askingHint": "Cancel lets the question go: nothing is written, the engine stops working and you can ask again straight away.",
     "askLeftOver": "Ask about only what was left over",
     "askLeftOverHint": "What the proposal laid is held where it lies, and the engine is asked about the rest.",
     "engineLaid": "The engine laid {laid, plural, one {# lesson} other {# lessons}}. What it laid has been through the same check as a hand edit, and Take in takes it in.",

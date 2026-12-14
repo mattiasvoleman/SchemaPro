@@ -20,6 +20,7 @@ from uuid import UUID
 from ortools.sat.python import cp_model
 
 from app.config import Settings
+from app.solve_cancel import stops_with_its_caller
 from app.exceptions import (
     InvalidScheduleInputError,
     OptimizationEngineError,
@@ -1336,6 +1337,7 @@ class SolverCrashedError(RuntimeError):
     """
 
 
+@stops_with_its_caller
 def _solve_guarded(
     solver: cp_model.CpSolver,
     model: cp_model.CpModel,
@@ -1345,6 +1347,8 @@ def _solve_guarded(
     degrade: bool = True,
 ) -> cp_model.CpSolverStatus:
     """solver.Solve(model), retried once without presolve when CP-SAT throws.
+
+    A CALLER WHO HAS GONE STOPS IT (app.solve_cancel, the decorator): the search is told to stop and no later one starts.
 
     EVERY Solve in this module goes through here. CP-SAT can throw out of
     Solve on a model it accepts, and nothing above the call caught it: the
