@@ -372,6 +372,18 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     "Reporting rate 2 Nov – 8 Nov: the week's summary for the school is in Rastra timetable on the web.",
   ],
   [
+    'FIXED_CLEANINGS_PAUSE, a week ahead',
+    row('FIXED_CLEANINGS_PAUSE', { phase: 'AHEAD', pausedFrom: '2027-01-01' }),
+    'Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Se Dataskydd i Rastra Schema på webben.',
+    'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. See Data protection in Rastra timetable on the web.',
+  ],
+  [
+    'FIXED_CLEANINGS_PAUSE, when it has started',
+    row('FIXED_CLEANINGS_PAUSE', { phase: 'STARTED', pausedFrom: '2027-01-01' }),
+    'Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Se Dataskydd i Rastra Schema på webben.',
+    'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. See Data protection in Rastra timetable on the web.',
+  ],
+  [
     'EXTERNAL_BOOKING_CLASH, that days clash and nothing of the hirer or the room',
     row('EXTERNAL_BOOKING_CLASH', { days: 3 }),
     'Externa bokningar krockar med lektioner. Se Externa bokningar i Rastra Schema på webben.',
@@ -415,9 +427,9 @@ describe('notificationText', () => {
     expect(notificationText(entry, translatorFor('en'), 'en')).toBe(enText);
   });
 
-  it('covers all thirty-one types the gateway writes', () => {
+  it('covers all thirty-two types the gateway writes', () => {
     const types = new Set(CASES.map(([, entry]) => entry.type));
-    expect(types.size).toBe(31);
+    expect(types.size).toBe(32);
   });
 
   describe('the three notices of Ledighetspolicy', () => {
@@ -594,7 +606,7 @@ describe('notificationText', () => {
   });
 
   it('survives a reminder and a weekly note with no meta', () => {
-    for (const type of ['LESSON_REPORT_REMINDER', 'REPORTING_RATE_DIGEST'] as const) {
+    for (const type of ['LESSON_REPORT_REMINDER', 'REPORTING_RATE_DIGEST', 'FIXED_CLEANINGS_PAUSE'] as const) {
       for (const locale of ['sv', 'en'] as const) {
         const text = notificationText(row(type, null), translatorFor(locale), locale);
         expect(text).not.toMatch(/undefined|NaN|\{/);

@@ -1707,10 +1707,7 @@ describe('StudentGroupsService — Halvklasser', () => {
         expect.objectContaining({
           where: {
             academicYearId: YEAR_ID,
-            OR: [
-              { name: { equals: '7A:1', mode: 'insensitive' } },
-              { name: { equals: '7A:2', mode: 'insensitive' } },
-            ],
+            name: { in: ['7A:1', '7A:2'], mode: 'insensitive' },
           },
         }),
       );

@@ -131,6 +131,9 @@ export function notificationText(entry: NotificationRow, t: Translate, locale: L
         limit: t('notifications.text.lessonReportLimit', { count: limitDays }),
       });
     }
+    case 'FIXED_CLEANINGS_PAUSE':
+      // Which of the two it is and nothing else; the date is the rule's, and the page on the web has what is held back.
+      return t(str('phase') === 'STARTED' ? 'notifications.text.fixedCleaningsPauseStarted' : 'notifications.text.fixedCleaningsPauseAhead');
     case 'REPORTING_RATE_DIGEST': {
       // The rektor's weekly note: the week it concerns and nothing else. The
       // share, the lessons and the teachers are read on the web, behind the

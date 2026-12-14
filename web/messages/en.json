@@ -356,6 +356,7 @@
       "TERM_PERIODS_MISSING": "Give either the first day of the spring term or two periods, not both.",
       "TERM_SUBJECTS_SAME": "The halves swap between two different subjects, for example textile craft and wood and metal craft. If the halves read the same subject in turn, give it once.",
       "TERM_TEACHER_TWICE": "The halves have lessons at the same time, so the same teacher or co-teacher cannot be in both subjects.",
+      "TEXT_HAS_NUL_CHARACTER": "A text in the request has a NUL character (U+0000), which the database cannot store. Remove it and try again.",
       "TIME_INVALID": "The time “{value}” is not valid. Write it as HH:MM.",
       "TIME_ORDER": "The end time must be after the start time.",
       "TIMPLAN_CREDIT_GROUP_OF_ANOTHER_YEAR": "The group {groupName} belongs to a different school year than {yearName}.",
@@ -4755,6 +4756,7 @@
     "lessonPupilMoved": "A pupil’s lesson ({when}) is now {subject}.",
     "externalBookingClash": "{days, plural, one {# day} other {# days}} of external bookings now stand in a room that has a lesson. See External bookings.",
     "lessonReportReminder": "{count, plural, one {# new lesson was held} other {# new lessons were held}} at least {limitDays, plural, one {# day} other {# days}} ago with no saved register. Older open lessons may remain. See My reporting.",
+    "fixedCleaningsPause": "{phase, select, STARTED {Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. Decide under Data protection.} other {From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. Decide under Data protection.}}",
     "reportingRateDigest": "Reporting rate {from} – {to}: {reported, number} of {held, plural, one {# lesson held} other {# lessons held}} had a saved register. See Reporting rate.",
     "cover": {
       "COVER_REQUESTED": "Can you substitute? {count, plural, one {One lesson} other {# lessons}} from {when}.",

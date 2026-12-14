@@ -43,7 +43,8 @@ export interface NotificationRow {
     | "CRISIS_ENDED"
     | "CRISIS_GUARDIAN_AFTER"
     | "LESSON_REPORT_REMINDER"
-    | "REPORTING_RATE_DIGEST";
+    | "REPORTING_RATE_DIGEST"
+    | "FIXED_CLEANINGS_PAUSE";
   meta: Record<string, unknown> | null;
   readAt: string | null;
   createdAt: string;
@@ -63,6 +64,8 @@ const HREF: Partial<Record<NotificationRow["type"], string>> = {
   // Rapporteringsgrad (D2): the teacher to the lessons that stand open, rektor to the week's figures.
   LESSON_REPORT_REMINDER: "/teacher/reporting-rate",
   REPORTING_RATE_DIGEST: "/admin/reporting-rate",
+  // Fasta städningar (P4): rektor and the full administrators to the page where the school decides.
+  FIXED_CLEANINGS_PAUSE: "/admin/dataskydd",
   // Kvittens: the guardian to the message they are asked to confirm.
   // Lokal: the expedition to the list of days that clash with a lesson.
   EXTERNAL_BOOKING_CLASH: "/admin/external-bookings",
@@ -161,6 +164,9 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
       // Rapporteringsgrad: how many lessons and the school's limit, never which
       // lesson, its subject, its class or its time (the e-mail says no more).
       return t("lessonReportReminder", { count: Number(meta.count ?? 0), limitDays: Number(meta.limitDays ?? 0) });
+    case "FIXED_CLEANINGS_PAUSE":
+      // Which of the two notices it is (ahead of 1 January 2027, or paused since it) and nothing else: the date is the rule's, the page has what is held back.
+      return t("fixedCleaningsPause", { phase: str("phase") === "STARTED" ? "STARTED" : "AHEAD" });
     case "REPORTING_RATE_DIGEST":
       // Last week's lessons held and reported for the school as a whole and the
       // week's dates, never a teacher.

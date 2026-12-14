@@ -27,6 +27,7 @@ import { RolesGuard } from './auth/roles.guard';
 import { HuvudmanGuard } from './auth/huvudman.guard';
 import { AddressThrottlerGuard } from './common/address-throttler.guard';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { NulFreeTextPipe } from './common/nul-free-text.pipe';
 import { LessonExclusionInterceptor } from './calendar/lesson-exclusion';
 import { WindowedThrottlerStorage } from './common/windowed-throttler-storage';
 import { OptimizationModule } from './optimization/optimization.module';
@@ -224,6 +225,12 @@ import type { ThrottleConfig } from './config/configuration';
         transform: true,
         transformOptions: { enableImplicitConversion: false },
       }),
+    },
+    // P4, g433 L-3: after the ValidationPipe (which has a sentence of its own for the fields that have one), a NUL character (U+0000) in any text of the body, the query or the
+    // path is a 400 TEXT_HAS_NUL_CHARACTER on every route: the database cannot store it, and a request that reached it was a 500 (src/common/nul-free-text.pipe.ts).
+    {
+      provide: APP_PIPE,
+      useClass: NulFreeTextPipe,
     },
     // RFC-7807 error shape for all exceptions.
     {

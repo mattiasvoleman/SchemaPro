@@ -21,6 +21,7 @@ import { DiscoveryModule } from '@nestjs/core';
 import { HttpService } from '@nestjs/axios';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { configureHttpEdge } from '../../src/common/http-defaults';
+import { NulFreeTextPipe } from '../../src/common/nul-free-text.pipe';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { of } from 'rxjs';
@@ -248,6 +249,8 @@ export const GLOBAL_PROVIDERS = [
       transformOptions: { enableImplicitConversion: false },
     }),
   },
+  // P4, g433 L-3: the same second pipe as AppModule's, after the ValidationPipe (src/common/nul-free-text.pipe.ts).
+  { provide: APP_PIPE, useClass: NulFreeTextPipe },
   { provide: APP_FILTER, useClass: HttpExceptionFilter },
   { provide: APP_INTERCEPTOR, useClass: ClassSerializerInterceptor },
 ];

@@ -213,3 +213,31 @@ describe("the guardian's notices of a leave request that asks for consent (Ledig
     }
   });
 });
+
+/*
+ * The notice to rektor and the full administrators that the fixed cleanings are paused (P4, FIXED_CLEANINGS_PAUSE): which of the two it is, with the real messages, and where it
+ * leads. It says no figure and no person; the page has what is held back.
+ */
+describe("the administrator's notice about the pause of the fixed cleanings", () => {
+  it("says ahead of the day that they are paused from 1 January 2027 for a school that has not decided, in both languages", () => {
+    const entry = row("FIXED_CLEANINGS_PAUSE", { phase: "AHEAD", pausedFrom: "2027-01-01" });
+    expect(say("sv", entry)).toBe("Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd.");
+    expect(say("en", entry)).toBe("From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. Decide under Data protection.");
+  });
+
+  it("says when it has started that they are paused since 1 January 2027 for a school that has not decided, a rule that stays true after the school has decided", () => {
+    const entry = row("FIXED_CLEANINGS_PAUSE", { phase: "STARTED", pausedFrom: "2027-01-01" });
+    expect(say("sv", entry)).toBe("Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd.");
+    expect(say("en", entry)).toBe("Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. Decide under Data protection.");
+  });
+
+  it("reads a notice with no meta, or a phase it does not know, as the one a week ahead: the milder sentence, never a blank", () => {
+    for (const meta of [{}, { phase: "SOMETHING" }]) {
+      expect(say("sv", row("FIXED_CLEANINGS_PAUSE", meta))).toMatch(/^Från 1 januari 2027 pausas de fasta städningarna/);
+    }
+  });
+
+  it("leads to the page where the school decides, for whoever reads it", () => {
+    expect(noticeHref(row("FIXED_CLEANINGS_PAUSE", { phase: "AHEAD" }), "SCHOOL_ADMIN", false)).toBe("/admin/dataskydd");
+  });
+});

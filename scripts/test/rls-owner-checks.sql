@@ -9765,3 +9765,191 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- 607o ----------------------------------------------------------------------
+-- En adress är en person i skolan, i vilket skiftläge den än skrivs (P4, 20270406090000): nyckeln ("schoolId", lower("email")) stöter ut en andra
+-- person med samma adress, också vid en ändring, släpper in samma adress i en annan skola (en inloggning kan ha flera) och tillåter hur många personer
+-- som helst utan adress. Ägarens rader: gatewayens egen jämförelse (assertAddressIsFree) prövas i users.service.spec.ts, och här vad databasen gör när den inte frågas.
+BEGIN;
+CREATE FUNCTION pg_temp.ae_refuses(p_sql text, p_what text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  EXECUTE p_sql;
+  RAISE EXCEPTION 'adress 607o: % was not refused', p_what;
+EXCEPTION WHEN unique_violation THEN
+  IF position('Users_schoolId_lower_email_key' IN SQLERRM) = 0 THEN
+    RAISE EXCEPTION 'adress 607o: % was refused, but not by the address key: %', p_what, SQLERRM;
+  END IF;
+END
+$f$;
+DO $$
+DECLARE
+  school uuid;
+  other uuid;
+  one uuid;
+BEGIN
+  SELECT s.id INTO school FROM "Schools" s ORDER BY s.id LIMIT 1;
+  SELECT s.id INTO other FROM "Schools" s WHERE s.id <> school ORDER BY s.id LIMIT 1;
+  PERFORM pg_temp.ut_expect('607o the key is there and is on the lower-cased address',
+    (SELECT (pg_get_indexdef(i.indexrelid) LIKE '%UNIQUE%("schoolId", lower(email))%')::text
+       FROM pg_index i WHERE i.indexrelid = '"Users_schoolId_lower_email_key"'::regclass), 'true');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (school, 'ae-Anna@example.invalid', 'Ae', 'Anna', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO one;
+  -- Another spelling of the same address, as a new person and as a change to an old one.
+  PERFORM pg_temp.ae_refuses(format($q$INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (%L, 'AE-ANNA@example.invalid', 'Ae', 'Två', 'TEACHER', gen_random_uuid(), true, now())$q$, school), 'a second person with the address in capitals');
+  PERFORM pg_temp.ae_refuses(format($q$INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (%L, 'ae-anna@example.invalid', 'Ae', 'Tre', 'STUDENT', gen_random_uuid(), true, now())$q$, school), 'a second person with the address in lower case');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (school, 'ae-bertil@example.invalid', 'Ae', 'Bertil', 'TEACHER', gen_random_uuid(), true, now());
+  PERFORM pg_temp.ae_refuses(format($q$UPDATE "Users" SET email = 'Ae-Anna@Example.Invalid' WHERE "schoolId" = %L AND email = 'ae-bertil@example.invalid'$q$, school), 'a change to the address of another person');
+  -- The same person may change the case of their own address.
+  UPDATE "Users" SET email = 'AE-ANNA@example.invalid' WHERE id = one;
+  PERFORM pg_temp.ut_expect('607o a person changes the case of their own address', (SELECT email FROM "Users" WHERE id = one), 'AE-ANNA@example.invalid');
+  -- An address in another school is another person: one login may belong to several schools.
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (other, 'ae-anna@example.invalid', 'Ae', 'Annan skola', 'TEACHER', gen_random_uuid(), true, now());
+  PERFORM pg_temp.ut_expect('607o the address is held in both schools',
+    (SELECT count(*)::text FROM "Users" WHERE lower(email) = 'ae-anna@example.invalid'), '2');
+  -- A person with no address has nothing to clash with, and any number of them stand in one school.
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    SELECT school, NULL, 'Ae', 'Utan ' || n, 'STUDENT', gen_random_uuid(), true, now() FROM generate_series(1, 3) n;
+  PERFORM pg_temp.ut_expect('607o three pupils with no address in one school',
+    (SELECT count(*)::text FROM "Users" WHERE "schoolId" = school AND email IS NULL AND "firstName" = 'Ae'), '3');
+  RAISE NOTICE 'ut 607o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 608o ----------------------------------------------------------------------
+-- Beskedet om pausen av de fasta städningarna (P4, 20270407090000 och 20270407090100): vilken fas en skola är i vid ett ögonblick, skolans egen dag som mått, vem som får beskedet och
+-- hur många gånger, och att jobbets dörrar nekar en inloggning. Ägarens sida, som tar ett ögonblick; API-rollens dörrar prövas i rls-policies.sql (608). Allt planteras och rullas tillbaka.
+-- Ögonblicken är alltid utskrivna, så att avsnittet inte beror på dagen det körs; bara dörrarna som frågar klockan själva (notify, notice_schools) frågar fasen med samma klocka och
+-- väntar sig det den svarar.
+BEGIN;
+DO $$
+DECLARE
+  ps uuid := (SELECT id FROM "Schools" WHERE slug <> 'rls-fixture-school' ORDER BY "createdAt" LIMIT 1);
+  other uuid := (SELECT id FROM "Schools" WHERE slug = 'rls-fixture-school');
+  deciders integer;
+  rektor uuid; full_admin uuid; reader uuid; scheduler uuid; gone uuid; late uuid;
+  got integer;
+  with_address integer;
+  moment timestamptz;
+  before_day timestamptz := timestamp '2026-12-20 23:59' AT TIME ZONE 'Europe/Stockholm';
+  first_ahead timestamptz := timestamp '2026-12-21 00:00' AT TIME ZONE 'Europe/Stockholm';
+  last_ahead timestamptz := timestamp '2026-12-31 23:59' AT TIME ZONE 'Europe/Stockholm';
+  first_started timestamptz := timestamp '2027-01-04 00:00' AT TIME ZONE 'Europe/Stockholm';
+  last_started timestamptz := timestamp '2027-01-15 23:59' AT TIME ZONE 'Europe/Stockholm';
+  after_day timestamptz := timestamp '2027-01-16 00:00' AT TIME ZONE 'Europe/Stockholm';
+BEGIN
+  DELETE FROM "FixedCleaningSettings" WHERE "schoolId" IN (ps, other);
+  DELETE FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE';
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+
+  -- Fönstren, i skolans egen dag (Stockholm).
+  PERFORM pg_temp.ut_expect('608o the day before the first window is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, before_day), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o Monday 2026-12-21 is the first day ahead', app.fixed_cleanings_notice_phase(ps, first_ahead), 'AHEAD');
+  PERFORM pg_temp.ut_expect('608o 2026-12-31 is still ahead', app.fixed_cleanings_notice_phase(ps, last_ahead), 'AHEAD');
+  -- The holiday and the weekend between the two: nothing is said (AHEAD would speak of the first of January as to come, and STARTED waits for the first working day).
+  PERFORM pg_temp.ut_expect('608o New Year''s Day is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-01 00:00' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o the Saturday is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-02 12:00' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o the Sunday is no phase, to its last minute', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-03 23:59' AT TIME ZONE 'Europe/Stockholm'), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o Monday 2027-01-04 is when it has started', app.fixed_cleanings_notice_phase(ps, first_started), 'STARTED');
+  PERFORM pg_temp.ut_expect('608o 2027-01-15 is the last day it is told', app.fixed_cleanings_notice_phase(ps, last_started), 'STARTED');
+  PERFORM pg_temp.ut_expect('608o 2027-01-16 is no phase', coalesce(app.fixed_cleanings_notice_phase(ps, after_day), '-'), '-');
+  -- A school that is not there is read at Stockholm's day, as app.fixed_cleanings_run reads it.
+  PERFORM pg_temp.ut_expect('608o a school that does not exist is at Stockholm''s day', app.fixed_cleanings_notice_phase(gen_random_uuid(), first_started), 'STARTED');
+
+  -- The school's own day: 2027-01-03 11:30 UTC is Monday 2027-01-04 00:30 in Auckland and noon on the Sunday in Stockholm.
+  moment := timestamp '2027-01-03 11:30' AT TIME ZONE 'UTC';
+  PERFORM pg_temp.ut_expect('608o Stockholm has nothing to say at that moment', coalesce(app.fixed_cleanings_notice_phase(ps, moment), '-'), '-');
+  UPDATE "Schools" SET "timezone" = 'Pacific/Auckland' WHERE id = ps;
+  PERFORM pg_temp.ut_expect('608o Auckland has started at that moment', app.fixed_cleanings_notice_phase(ps, moment), 'STARTED');
+  UPDATE "Schools" SET "timezone" = 'America/Los_Angeles' WHERE id = ps;
+  PERFORM pg_temp.ut_expect('608o Los Angeles is still on the Sunday at 2027-01-04 05:00 UTC (its 21:00)', coalesce(app.fixed_cleanings_notice_phase(ps, timestamp '2027-01-04 05:00' AT TIME ZONE 'UTC'), '-'), '-');
+  UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = ps;
+
+  -- A school whose time zone the database does not know (g750 F4): no phase, no error, and every other school is still asked, with the school counted while the notices can be due.
+  UPDATE "Schools" SET "timezone" = 'Mars/Olympus_Mons' WHERE id = other;
+  PERFORM pg_temp.ut_expect('608o a time zone that is none gives no phase and no error', coalesce(app.fixed_cleanings_notice_phase(other, first_ahead), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o ... and the notice for it writes nothing and fails nothing', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(other, first_ahead)), '0');
+  PERFORM pg_temp.ut_expect('608o ... the list still holds the school that is fine', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'true');
+  PERFORM pg_temp.ut_expect('608o ... and counts the school that is not', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE skipped AND school_id = other), '1');
+  PERFORM pg_temp.ut_expect('608o ... not as one that is due', (other IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'false');
+  PERFORM pg_temp.ut_expect('608o ... and not outside the season, where the list is otherwise empty', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools_at(timestamp '2026-06-01 12:00' AT TIME ZONE 'UTC') WHERE skipped), '0');
+  UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = other;
+
+  -- The schools that are due: this one at a moment inside a window, and not at one outside; a school that has decided is not.
+  PERFORM pg_temp.ut_expect('608o the school is due at the first window', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'true');
+  PERFORM pg_temp.ut_expect('608o ... and not after the last', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(after_day)))::text, 'false');
+  INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (ps, false);
+  PERFORM pg_temp.ut_expect('608o a school that has decided (paused) is not due', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_started)))::text, 'false');
+  PERFORM pg_temp.ut_expect('608o ... and has no phase', coalesce(app.fixed_cleanings_notice_phase(ps, first_started), '-'), '-');
+  DELETE FROM "FixedCleaningSettings" WHERE "schoolId" = ps;
+  INSERT INTO "FixedCleaningSettings" ("schoolId", "runs") VALUES (ps, true);
+  PERFORM pg_temp.ut_expect('608o ... and one that chose to run them has none either', coalesce(app.fixed_cleanings_notice_phase(ps, first_started), '-'), '-');
+  PERFORM pg_temp.ut_expect('608o ... and the notice writes nothing for it', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(ps, first_started)), '0');
+  DELETE FROM "FixedCleaningSettings" WHERE "schoolId" = ps;
+
+  -- Who is told: the active administrators who decide (rektor, full), and nobody else.
+  SELECT count(*) INTO deciders FROM "Users" u WHERE u."schoolId" = ps AND u.role = 'SCHOOL_ADMIN' AND u."isActive" AND u."adminProfile" IN ('REKTOR', 'FULL');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-rektor@example.invalid', 'Pb', 'Rektor', 'SCHOOL_ADMIN', 'REKTOR', gen_random_uuid(), true, now()) RETURNING id INTO rektor;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-full@example.invalid', 'Pb', 'Full', 'SCHOOL_ADMIN', 'FULL', gen_random_uuid(), true, now()) RETURNING id INTO full_admin;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-reader@example.invalid', 'Pb', 'Läsare', 'SCHOOL_ADMIN', 'LASARE', gen_random_uuid(), true, now()) RETURNING id INTO reader;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-sched@example.invalid', 'Pb', 'Schema', 'SCHOOL_ADMIN', 'SCHEMALAGGARE', gen_random_uuid(), true, now()) RETURNING id INTO scheduler;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-gone@example.invalid', 'Pb', 'Slutat', 'SCHOOL_ADMIN', 'FULL', gen_random_uuid(), false, now()) RETURNING id INTO gone;
+  deciders := deciders + 2;
+
+  SELECT count(*), count(*) FILTER (WHERE email IS NOT NULL) INTO got, with_address FROM app.fixed_cleanings_notice_at(ps, first_ahead);
+  PERFORM pg_temp.ut_expect('608o a week ahead: the notice reaches each rektor and full administrator who is at the school', got::text, deciders::text);
+  PERFORM pg_temp.ut_expect('608o ... as one row each, of the phase', (SELECT count(*)::text FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE' AND "schoolId" = ps AND meta ->> 'phase' = 'AHEAD'), deciders::text);
+  PERFORM pg_temp.ut_expect('608o ... and to the new rektor and the new full administrator', (SELECT count(*)::text FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE' AND "userId" IN (rektor, full_admin)), '2');
+  PERFORM pg_temp.ut_expect('608o ... and to no reader, no schemaläggare, and nobody who has left', (SELECT count(*)::text FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE' AND "userId" IN (reader, scheduler, gone)), '0');
+  PERFORM pg_temp.ut_expect('608o ... and to nobody who is not an administrator',
+    (SELECT count(*)::text FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."type" = 'FIXED_CLEANINGS_PAUSE' AND u.role <> 'SCHOOL_ADMIN'), '0');
+  PERFORM pg_temp.ut_expect('608o the row says the phase and the date and nothing of a person',
+    (SELECT meta::text FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE' AND "userId" = rektor), '{"phase": "AHEAD", "pausedFrom": "2027-01-01"}');
+  PERFORM pg_temp.ut_expect('608o the rows come back with the address of each, for the mail and the push after the commit', with_address::text, got::text);
+
+  -- Once per person and phase.
+  PERFORM pg_temp.ut_expect('608o a second night a week ahead tells nobody twice', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(ps, last_ahead)), '0');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (ps, 'pb-late@example.invalid', 'Pb', 'Sen', 'SCHOOL_ADMIN', 'REKTOR', gen_random_uuid(), true, now()) RETURNING id INTO late;
+  PERFORM pg_temp.ut_expect('608o a rektor who arrives in the week is told the next night, and only they',
+    (SELECT string_agg(user_id::text, ',') FROM app.fixed_cleanings_notice_at(ps, last_ahead)), late::text);
+  PERFORM pg_temp.ut_expect('608o the other phase is another notice: when it has started, each is told again',
+    (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(ps, first_started)), (deciders + 1)::text);
+  PERFORM pg_temp.ut_expect('608o ... and each has one of each', (SELECT count(*)::text FROM (SELECT "userId" FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE' AND "schoolId" = ps GROUP BY "userId" HAVING count(DISTINCT meta ->> 'phase') = 2) d), (deciders + 1)::text);
+  PERFORM pg_temp.ut_expect('608o a notice outside the windows is none', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(ps, after_day)), '0');
+  PERFORM pg_temp.ut_expect('608o ... nor before them', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(ps, before_day)), '0');
+  -- The other school is its own: nothing is told of this school's administrators there.
+  PERFORM pg_temp.ut_expect('608o the other school''s administrators are told by the other school''s night, not this one''s',
+    (SELECT count(*)::text FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."type" = 'FIXED_CLEANINGS_PAUSE' AND u."schoolId" = other), '0');
+  PERFORM pg_temp.ut_expect('608o a school that is not there is refused', pg_temp.ut_try(format('SELECT * FROM app.fixed_cleanings_notice_at(%L, now())', gen_random_uuid())), 'FC404');
+
+  -- The job's doors, with the moment of the database's own clock: what they answer is what the phase says now, whatever day it is.
+  DELETE FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE';
+  PERFORM pg_temp.ut_expect('608o the job''s list holds the school exactly when the phase now says it is due',
+    (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools() WHERE NOT skipped))::text, (app.fixed_cleanings_notice_phase(ps, clock_timestamp()) IS NOT NULL)::text);
+  PERFORM pg_temp.ut_expect('608o the job''s notice writes for the school what the phase now says: one row each, or none',
+    (SELECT count(*)::text FROM app.fixed_cleanings_notify(ps)), CASE WHEN app.fixed_cleanings_notice_phase(ps, clock_timestamp()) IS NULL THEN 0 ELSE deciders + 1 END::text);
+
+  -- A session with a login (claims), a person or not, is told nothing and writes nothing.
+  DELETE FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE';
+  PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000000ff","role":"authenticated"}', true);
+  PERFORM pg_temp.ut_expect('608o a login is refused the job''s notice', pg_temp.ut_try(format('SELECT * FROM app.fixed_cleanings_notify(%L)', ps)), 'FC403');
+  PERFORM pg_temp.ut_expect('608o ... and the core', pg_temp.ut_try(format('SELECT * FROM app.fixed_cleanings_notice_at(%L, %L)', ps, first_ahead)), 'FC403');
+  PERFORM pg_temp.ut_expect('608o ... and is given no school by the job''s list', (SELECT count(*)::text FROM app.fixed_cleanings_notice_schools()), '0');
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-0000000000ff', true);
+  PERFORM pg_temp.ut_expect('608o a login that is nobody''s (the sub claim alone) is refused as well', pg_temp.ut_try(format('SELECT * FROM app.fixed_cleanings_notify(%L)', ps)), 'FC403');
+  PERFORM pg_temp.ut_expect('608o ... and no row was written', (SELECT count(*)::text FROM "Notifications" WHERE "type" = 'FIXED_CLEANINGS_PAUSE'), '0');
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  RAISE NOTICE 'ut 608o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;

@@ -525,10 +525,17 @@ export class UsersService {
         else seen.add(address);
       }
       // In the order of the address, whatever the order of the file: two imports that write overlapping people at once take their addresses in one order and so wait for each
-      // other in one direction, never in a circle (the unique index holds an address from the row that wrote it until it commits). The answers are given by id, in the order asked.
+      // other in one direction, never in a circle (the unique index holds an address from the row that wrote it until it commits). The order is that of the LOWER-CASED address, since
+      // that is what the index holds (Users_schoolId_lower_email_key, 20270406090000): by the raw address `Bob@x` sorts before `anna@x` and `Anna@x` before `bob@x`, so two files that
+      // spell the same two addresses in different case would take the two entries in opposite orders and wait for each other in a circle (40P01). The answers are given by id, in the order asked.
+      const lowered = (person: UninvitedPerson): string | null => (person.email === null ? null : person.email.toLowerCase());
       const writing = people
         .filter((_, index) => !refused.has(index) && !taken.has(index))
-        .sort((a, b) => (a.email === b.email ? (a.id < b.id ? -1 : 1) : a.email === null ? 1 : b.email === null ? -1 : a.email < b.email ? -1 : 1));
+        .sort((a, b) => {
+          const x = lowered(a);
+          const y = lowered(b);
+          return x === y ? (a.id < b.id ? -1 : 1) : x === null ? 1 : y === null ? -1 : x < y ? -1 : 1;
+        });
       const wrote = new Set<string>();
       for (let at = 0; at < writing.length; at += UNINVITED_BATCH) {
         const written = await tx.user.createManyAndReturn({
@@ -1590,12 +1597,15 @@ function recordedATimplanDecision(
  * An address no other person of the school has, in either case (g481-L-4). The key of `Users` is (schoolId, email) and compares bytes, so `Anna@skola.se` and
  * `anna@skola.se` are two rows to it, and a PATCH or a create could give two people one address: the import looks an address up without case (`mode:
  * 'insensitive'`) and then finds two. A mail address is read without case, so the second is refused as the first duplicate is, with the same 409.
- * Asked in the transaction that writes; two writes at the same moment can still pass it together (the database has no key that ignores case), which is
- * the slimmer window it was before.
+ * Asked in the transaction that writes, to say it first and in the school's own sentence; two writes at the same moment can pass it together, and the
+ * database's own key (`Users_schoolId_lower_email_key` on (schoolId, lower(email)), 20270406090000, P4) then refuses the second: a unique violation the
+ * filter answers as the same 409.
  */
 async function assertAddressIsFree(tx: PrismaClient, schoolId: string, email: string, exceptId?: string): Promise<void> {
   const taken = await tx.user.findFirst({
-    where: { schoolId, email: { equals: email, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+    // `in` and not `equals`: Prisma writes `equals` with mode 'insensitive' as ILIKE, which reads `_` and `%` in the address as wildcards (`anna_berg@x` would find `anna.berg@x`), and `in` as
+    // LOWER(email) IN (LOWER($1)), which is what the key (Users_schoolId_lower_email_key) holds and what createUninvitedMany asks.
+    where: { schoolId, email: { in: [email], mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { id: true },
   });
   if (taken) throw new ConflictException('A record with these values already exists.');

@@ -356,6 +356,7 @@
       "TERM_PERIODS_MISSING": "Ange antingen vårterminens första dag eller två perioder, inte båda.",
       "TERM_SUBJECTS_SAME": "Halvorna byter mellan två olika ämnen, till exempel textilslöjd och trä- och metallslöjd. Läser halvorna samma ämne var sin period, ange det en gång.",
       "TERM_TEACHER_TWICE": "Halvorna har lektion samtidigt, så samma lärare eller medlärare kan inte finnas i båda ämnena.",
+      "TEXT_HAS_NUL_CHARACTER": "En text i förfrågan innehåller ett nolltecken (U+0000), som databasen inte kan spara. Ta bort tecknet och försök igen.",
       "TIME_INVALID": "Tiden ”{value}” är inte giltig. Skriv den som TT:MM.",
       "TIME_ORDER": "Sluttiden måste vara efter starttiden.",
       "TIMPLAN_CREDIT_GROUP_OF_ANOTHER_YEAR": "Gruppen {groupName} hör till ett annat läsår än {yearName}.",
@@ -4755,6 +4756,7 @@
     "lessonPupilMoved": "En elevs lektion {when} är nu {subject}.",
     "externalBookingClash": "{days, plural, one {# dag} other {# dagar}} av externa bokningar står nu i en sal som har en lektion. Se Externa bokningar.",
     "lessonReportReminder": "{count, plural, one {# ny lektion hölls} other {# nya lektioner hölls}} för minst {limitDays, plural, one {# dag} other {# dagar}} sedan och saknar sparat register. Äldre öppna lektioner kan finnas kvar. Se Min rapportering.",
+    "fixedCleaningsPause": "{phase, select, STARTED {Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd.} other {Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd.}}",
     "reportingRateDigest": "Rapporteringsgrad {from} – {to}: {reported, number} av {held, plural, one {# hållen lektion} other {# hållna lektioner}} hade ett sparat register. Se Rapporteringsgrad.",
     "cover": {
       "COVER_REQUESTED": "Kan du vikariera? {count, plural, one {En lektion} other {# lektioner}} från {when}.",
