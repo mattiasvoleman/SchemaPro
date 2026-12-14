@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * A problem code put together from parts (`SPLIT_${reason}`, 'X_' + reason) is a code no reader of the source finds: the web's contract test holds the codes it finds written out, and the
@@ -8,7 +9,7 @@ import * as ts from 'typescript';
  *
  * The source is read, and nothing of it imported, so that no mutation run takes this spec.
  */
-const SRC = join(__dirname, '..');
+const SRC = pristine(join(__dirname, '..'));
 
 /** Put together on purpose, each with why. */
 const ON_PURPOSE: readonly string[] = [

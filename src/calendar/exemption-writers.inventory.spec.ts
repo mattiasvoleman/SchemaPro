@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * NO AUTOMAT GIVES AN EXEMPTION, AND NO WRITE PATH GIVES ONE WITHOUT THE REQUEST NAMING THE RULE (Undantag med flit, E1b).
@@ -12,7 +13,7 @@ import * as ts from 'typescript';
  * time (probe-undantag.ts); this keeps the list of writers that mean to keep one.
  */
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = pristine(join(__dirname, '..', '..'));
 const SRC = join(ROOT, 'src');
 
 const SETTERS: Record<string, string> = {

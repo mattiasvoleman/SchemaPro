@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as ts from 'typescript';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * NO WRITE PATH OF THE GRUNDSCHEMA'S LESSONS ANSWERS 409 WITHOUT A CODE (En domare med ord, E1).
@@ -21,7 +22,7 @@ import * as ts from 'typescript';
  * rest of the timetable" and the one a person acts on.
  */
 
-const ROOT = join(__dirname, '..', '..');
+const ROOT = pristine(join(__dirname, '..', '..'));
 const SRC = join(ROOT, 'src');
 
 /** Every file of src/ that writes a master lesson, and what it writes it for. */
