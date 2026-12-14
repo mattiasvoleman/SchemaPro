@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Printer } from "lucide-react";
 import { isJudged } from "@/lib/period-view";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { formatStamp, type VersionStamp } from "@/lib/employment-history-view";
 import { periodOf, tickedBoxes, UPPDRAG_BOXES, type AssignmentPeriod } from "@/lib/uppdrag-view";
 import { dutyPeriodLine, dutySlotsLine } from "@/lib/duty-lines";
@@ -93,6 +93,7 @@ export function Uppdragsbeskrivning({
   const tStaffing = useTranslations("staffing");
   const tAreas = useTranslations("adminAreas");
   const tDays = useTranslations("days");
+  const formatPercent = useFormatPercent();
   const locale = useLocale();
   const employment = load.employment;
   const assignments = load.assignments ?? [];

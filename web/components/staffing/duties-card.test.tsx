@@ -28,6 +28,7 @@ vi.mock("@/lib/queries", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     `${namespace === "days" ? "day" : ""}${key}${values ? `(${Object.values(values).join("|")})` : ""}`,
 }));

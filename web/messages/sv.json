@@ -2430,7 +2430,7 @@
         "TIGHT_WEEK": "Veckan är trång. Årskursens lektioner, växlingstiden mellan dem och lunchen behöver åtminstone så här stor del av ramtiderna:",
         "SHORT_CLOCK": "Sökningen fick {budget, number} s av de {configured, number} s som motorn är inställd på, för att förberedelserna tog tid.",
         "SHORT_CLOCK_WAIT": "Sökningen fick {budget, number} s av de {configured, number} s som motorn är inställd på. Tjänsten väntade {wait, number} s på svaret.",
-        "SLOW_SETUP": "Kontrollerna och förberedelserna tog {setup, number} s av körningens {total, number} s.",
+        "SLOW_SETUP": "Kontrollerna, läsningen av startschemat och förberedelserna tog {setup, number} s av körningens {total, number} s.",
         "NOTHING_FOUND": "Ingen orsak kunde mätas."
       },
       "tightYear": "{grades, select, any {Klasser med okänd årskurs} other {Åk {grades}}}: minst {percent, number} %",
@@ -2554,6 +2554,7 @@
     "profileHint": "Justera vad lösaren optimerar för. Högre = viktigare. Sparas för skolan, så att alla som schemalägger ser samma profil, och skickas med varje körning.",
     "profileSaving": "Sparar profilen för skolan …",
     "profileSaved": "Profilen är sparad för skolan.",
+    "profileBrowserDropped": "Skolans profil används. De värden den här webbläsaren hade sparade har tagits bort.",
     "profileSaveFailed": "Profilen kunde inte sparas för skolan. Reglagen står kvar som du ställde dem.",
     "profileReadOnly": "Du kan se skolans profil men inte ändra den: den ändras av den som schemalägger.",
     "profileUnreadable": "Skolans profil kunde inte läsas, så reglagen är låsta: en sparning nu skulle skriva förvalen över den. Ladda om sidan. Körningen går med de värden som står.",
@@ -3019,6 +3020,11 @@
     "writing": "Skriver in…",
     "leftTitle": "{count, plural, one {# förläggning skrivs inte in} other {# förläggningar skrivs inte in}}",
     "leftTitleWritten": "{count, plural, one {# förläggning skrevs inte in} other {# förläggningar skrevs inte in}}",
+    "leftSummary": {
+      "REFUSED": "{count} som veckan inte håller",
+      "NO_ROOM": "{count} utan sal",
+      "BLOCK": "{count} i parallella block"
+    },
     "left": {
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
@@ -3033,6 +3039,9 @@
     },
     "written": "{lessons, plural, one {# lektion skrevs} other {# lektioner skrevs}} in, för {posts, plural, one {# post} other {# poster}}.",
     "nothingChanged": "Inget ändrades: lektionerna fanns redan precis som förläggningarna ger dem.",
+    "willRemove": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar tas bort.",
+    "removed": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar togs bort.",
+    "nothingWritten": "Inget ändrades.",
     "replaced": "{count, plural, one {# lektion} other {# lektioner}} som en tidigare körning skrev ur förläggningar ersattes.",
     "calendarRemoved": "{count, plural, one {# daterad lektion} other {# daterade lektioner}} togs bort ur kalendern från idag. De nya lektionerna läggs dit vid nästa publicering.",
     "unknown": "Inget svar kom från tjänsten, så det är inte säkert om förläggningarna skrevs in. Förhandsvisningen läses på nytt och visar vad som återstår att skriva.",
@@ -3753,6 +3762,7 @@
     "otherRowRefused": "Ändringen sparades inte: lektionen {when} på samma post skulle inte hålla. {reason}",
     "stillFailing": "{count, plural, one {En lektion på posten håller fortfarande inte} other {# lektioner på posten håller fortfarande inte}}, och Generera körs inte förrän de håller igen: {rows}",
     "block": {
+      "gone": "ett block som inte längre finns",
       "brickText": "{minutes} min, {count, plural, one {# post} other {# poster}}",
       "brickLabel": "{block}, {minutes} min, {count, plural, one {# post} other {# poster}}",
       "cardRooms": "{chosen, plural, =0 {Motorn väljer sal} other {Sal på # av {total} poster}}",
@@ -7738,7 +7748,6 @@
   "directReach": {
     "title": "Ändringen når familjerna direkt",
     "published": "Skolan publicerar i läget Direkt, och en publicering gäller {from}–{to}. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
-    "publishedNoPeriod": "Skolan publicerar i läget Direkt. En ändring flyttar eller tar bort de publicerade lektionerna i kalendern på en gång.",
     "who": "När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis om att schemat har ändrats. När du tar bort en hel lektion ur schemat skickas ingen notis. Lärarna ser ändringen i sin kalender.",
     "audience": "I skolan finns {pupils, plural, one {# elev} other {# elever}} och {guardians, plural, one {# vårdnadshavare} other {# vårdnadshavare}} som kan få en notis. En ändring når bara dem som har lektionen.",
     "draftOffer": "Vill du arbeta med schemat utan att något når familjerna förrän du publicerar, byt till utkast. Då ligger ändringarna som ett utkast tills du publicerar dem.",
@@ -9136,7 +9145,7 @@
     "runNothing": "Inget",
     "runWaitingScb": "{count, plural, one {# lärare väntar på SCB-filen} other {# lärare väntar på SCB-filen}}",
     "runWaitingLogin": "{count, plural, one {# inloggning kunde inte tas bort och försöks igen nästa natt} other {# inloggningar kunde inte tas bort och försöks igen nästa natt}}",
-    "runWaitingParked": "{count, plural, one {# inloggning är parkerad: leverantören har inte tagit bort den på sju nätter, och någon behöver rätta det hos leverantören. Den frågas bara var fjortonde natt} other {# inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt}}",
+    "runWaitingParked": "{count, plural, one {# inloggning är parkerad: den har inte kunnat tas bort hos inloggningsleverantören på sju nätter. Den som driver tjänsten behöver se efter hos leverantören och i tjänstens inställningar för den. Ett nytt försök görs bara var fjortonde natt} other {# inloggningar är parkerade: de har inte kunnat tas bort hos inloggningsleverantören på sju nätter. Den som driver tjänsten behöver se efter hos leverantören och i tjänstens inställningar för den. Ett nytt försök görs bara var fjortonde natt}}",
     "runRefused": "{kind}: {count, plural, one {# rad går inte att ta bort automatiskt och behöver ses över} other {# rader går inte att ta bort automatiskt och behöver ses över}}; resten av slaget fortsätter nästa natt",
     "runContinues": "{kinds} fortsätter nästa natt",
     "historyTitle": "Beslutshistorik",

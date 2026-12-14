@@ -38,7 +38,8 @@ const BANNED_IDENTIFIERS = new Set([
   "Audio",
 ]);
 /** `a.<name>` that is a way out or a store, whatever `a` is: document.cookie, navigator.sendBeacon, navigator.serviceWorker, form.submit(), x.postMessage(). */
-const BANNED_PROPERTIES = new Set(["cookie", "sendBeacon", "serviceWorker", "submit", "postMessage", "innerHTML", "outerHTML", "insertAdjacentHTML", "ping"]);
+// `constructor`: `({}).constructor.constructor("…")` is `Function` by another road, and nothing here reads an object's constructor. `setAttribute`: the other way to give an element an address.
+const BANNED_PROPERTIES = new Set(["cookie", "sendBeacon", "serviceWorker", "submit", "postMessage", "innerHTML", "outerHTML", "insertAdjacentHTML", "ping", "constructor", "setAttribute"]);
 /** The objects whose properties are the page's globals: `window["fetch"]` and `globalThis[name]` reach what the identifier list names, by a string. */
 const GLOBAL_OBJECT = /\b(window|globalThis|self|top|parent)\b/;
 /**
@@ -70,6 +71,8 @@ function isNameOnly(node: ts.Identifier): boolean {
 
 /** Elements that createElement makes which load or send something; only an anchor (the download) is let through. */
 const ALLOWED_ELEMENT = "a";
+/** The one module that gives an element an address (the download anchor's blob): elsewhere an anchor with a remote address and a `click()` would be a way out that no other rule sees. */
+const DOWNLOAD_MODULE = "lib/pseudonym-download.ts";
 /** Navigating away with data in the address: location.href = …, location.assign(…), location.replace(…). (`anchor.href = blobUrl`, the download, is not this, and `string.replace` is not.) */
 const LOCATION_PROPERTIES = new Set(["href", "assign", "replace", "reload"]);
 /** JSX elements that load, send or frame something. `<a download>` is not one of them. */
@@ -157,6 +160,16 @@ export function closureOf(entries: readonly string[]): Closure {
         !(node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]!) && node.arguments[0]!.text === ALLOWED_ELEMENT)
       ) {
         findings.push({ file: rel, what: `createElement(${node.arguments.map((argument) => argument.getText(source)).join(", ")})` });
+      } else if (
+        rel !== DOWNLOAD_MODULE &&
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.name.text === "href" &&
+        // `location.href = …` is found by the rule above, as a navigation.
+        !/(^|\.)location$/.test(node.left.expression.getText(source))
+      ) {
+        findings.push({ file: rel, what: `assignment to ${node.left.getText(source)}` });
       } else if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "open") {
         findings.push({ file: rel, what: "open()" });
       } else if (ts.isPropertyAccessExpression(node) && /^write(ln)?$/.test(node.name.text) && /(^|\.)document$/.test(node.expression.getText(source))) {

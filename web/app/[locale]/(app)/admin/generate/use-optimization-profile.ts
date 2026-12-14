@@ -75,6 +75,7 @@ export function useOptimizationProfile(): {
   status: ProfileStatus;
 } {
   const t = useTranslations("common");
+  const tGenerate = useTranslations("generate");
   const queryClient = useQueryClient();
   const { profile } = useProfile();
   const mayWrite = profileWrites(profile.adminProfile, "SCHEMALAGGNING");
@@ -155,11 +156,14 @@ export function useOptimizationProfile(): {
       latest.current = view.weights;
       setWeights(view.weights);
       if (view.stored && local !== null) {
+        const held = browserProfile(local);
         try {
           window.localStorage.removeItem(LOCAL_KEY);
         } catch {
           // a browser that will not forget is no reason to fail
         }
+        // Said when what this browser held was another profile than the school's: it is not dropped without a word (g501 L-5).
+        if (held !== null && WEIGHT_KEYS.some((key) => held[key] !== view.weights[key])) toast.info(tGenerate("profileBrowserDropped"));
       }
       setStatus("idle");
       return;
@@ -180,7 +184,7 @@ export function useOptimizationProfile(): {
     latest.current = view.weights;
     setWeights(view.weights);
     setStatus("idle");
-  }, [query.data, mayWrite, saveNow]);
+  }, [query.data, mayWrite, saveNow, tGenerate]);
 
   // A move made in the last half second before the page is left is saved then and there, not dropped with the timer: the browser kept every
   // move as it was made, and the school's profile should not lose the last one to a click on another page.

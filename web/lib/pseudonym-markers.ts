@@ -73,7 +73,8 @@ export function markerText(kind: MarkerKind, n: number): string {
 
 /** Normalises text the way a name is compared: the same letters whatever the composition, blanks run together, Swedish case folding. */
 export function normaliseText(value: string): string {
-  return value.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("sv");
+  // One identity for what a reader reads as one value (review of #496, L-8): a full-width letter is its plain one (NFKC), a character that shows nothing is not there, and a typographic apostrophe is a straight one.
+  return value.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/\s+/g, " ").trim().toLocaleLowerCase("sv");
 }
 
 /**

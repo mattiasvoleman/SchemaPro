@@ -172,6 +172,12 @@ describe("savedToast", () => {
     expect(toasts.warning).not.toHaveBeenCalled();
   });
 
+  it("holds the plain saved toast as long as a warning when the save took lessons out of the calendar (g565 L-3)", () => {
+    savedToast(lookup({}), "Sparat", [], undefined, 3);
+    savedToast(lookup({}), "Sparat", [], undefined, 0);
+    expect(toasts.success.mock.calls).toEqual([["Sparat", { duration: 12_000 }], ["Sparat"]]);
+  });
+
   it("says saved WITH the policy's sentences when it warned, and holds the toast longer", () => {
     const t = lookup(sv.engineMessages as Record<string, string>);
     savedToast(t, "Vikarie tillsatt", [

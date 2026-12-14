@@ -328,8 +328,12 @@ describe("what the answer and the button depend on", () => {
       expect(checkButton()).toBeEnabled();
       expect(checkButton()).toHaveTextContent("button");
     } finally {
+      // The unmock is queued and carried out at the next import, and a resolve still in flight would put the mock back and throw the unmock away (g596 L-9): wait for
+      // what is loading, unmock, and load it once here.
+      await vi.dynamicImportSettled();
       vi.doUnmock("@/lib/week-check");
       vi.resetModules();
+      await expect(import("@/lib/week-check")).resolves.toHaveProperty("askWeekCheck");
     }
   });
 });

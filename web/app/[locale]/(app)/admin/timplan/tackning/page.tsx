@@ -60,7 +60,7 @@
 // rendering for three ids.
 
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { Target } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { useAcademicYears, useGroups, usePeople, useSubjects } from "@/lib/queries";
@@ -90,10 +90,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TableScroll } from "@/components/ui/table-scroll";
 
-/** Hours to the tenth with a decimal comma, as the matrix prints them. */
-const hoursText = (hours: number): string => {
+/** Hours to the tenth with the reader's decimal mark, as the matrix prints them. */
+const hoursText = (hours: number, locale: string): string => {
   const rounded = Math.round(hours * 10) / 10;
-  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1).replace(".", ",")} h`;
+  if (Number.isInteger(rounded)) return `${rounded} h`;
+  return `${locale === "sv" ? rounded.toFixed(1).replace(".", ",") : rounded.toFixed(1)} h`;
 };
 
 /*
@@ -499,6 +500,7 @@ interface ClassRowProps {
 }
 
 function ClassRow({ row, subjects, cell, open, gradeName, onToggle }: ClassRowProps) {
+  const locale = useLocale();
   const t = useTranslations("timplanCoverage");
   const { summary } = row;
   const short = summary.linesCovered < summary.linesWithTarget;
@@ -558,8 +560,8 @@ function ClassRow({ row, subjects, cell, open, gradeName, onToggle }: ClassRowPr
           {summary.localTimplanId === null ? "" : ` / ${summary.targetMinutesPerWeek}`}
         </span>
         <span className="block text-xs text-muted-foreground">
-          {hoursText(summary.plannedHours)}
-          {summary.localTimplanId === null ? "" : ` / ${hoursText(summary.targetHours)}`}
+          {hoursText(summary.plannedHours, locale)}
+          {summary.localTimplanId === null ? "" : ` / ${hoursText(summary.targetHours, locale)}`}
         </span>
       </td>
     </tr>

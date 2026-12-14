@@ -5,6 +5,7 @@ import type { PeriodLoad, TeacherLoad } from "@/lib/teacher-load";
 import { YearComparison } from "./year-comparison";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

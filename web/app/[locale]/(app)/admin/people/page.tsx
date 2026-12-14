@@ -1304,7 +1304,7 @@ export default function PeoplePage() {
                       <Badge variant="outline">{t("notInvited")}</Badge>
                     )}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-right" data-person-actions={person.id}>
                     <RowActions
                       name={`${person.firstName} ${person.lastName}`}
                       actions={actionsOf(person)}
@@ -1714,6 +1714,16 @@ export default function PeoplePage() {
             }}
             teacher={workTimeFor}
             rule={workRuleOf(workTimeFor.id)}
+            // Opened from the link (focusCap), there is no button to give focus back to and it would fall to the page: the row's own button for it, or the menu that holds it (g390 L-3).
+            returnFocus={
+              focusCap
+                ? () => {
+                    const buttons = [...document.querySelectorAll<HTMLButtonElement>(`[data-person-actions="${workTimeFor.id}"] button`)];
+                    const own = tWorkTime("editFor", { name: `${workTimeFor.firstName} ${workTimeFor.lastName}` });
+                    (buttons.find((button) => button.getAttribute("aria-label") === own) ?? buttons.at(-1))?.focus();
+                  }
+                : undefined
+            }
             focusCap={focusCap}
           />
         </Suspense>

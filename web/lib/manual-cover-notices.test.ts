@@ -27,7 +27,7 @@ describe("anvandarmanual 6.3: the notices of a decision", () => {
 
   it("quotes the warning the page gives when a piece could not be written, as the catalog has it", () => {
     const warning = sv.coverBoard.unnotified.replace("{count, plural, one {en lektion eller ett rastvaktspass} other {# lektioner eller rastvaktspass}}", "N lektioner eller rastvaktspass");
-    expect(MANUAL).toContain(warning.replace("Ändringen är gjord, men", "Ändringen är gjord, men"));
+    expect(MANUAL).toContain(warning);
     expect(MANUAL).toContain("Då är det du som berättar det för dem.");
   });
 

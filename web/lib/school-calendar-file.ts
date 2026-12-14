@@ -51,6 +51,8 @@ const TERM_DATE = /terminsstart|terminsslut|läsårsstart|läsårsslut|läsåret
 const STAFF_DAY = /studiedag|planeringsdag|konferensdag|kompetensdag|personaldag|utvecklingsdag|staff/i;
 
 const kindOf = (name: string): BreakKind => (STAFF_DAY.test(name) ? "STAFF_DAY" : "HOLIDAY");
+/** The kind a CSV's type cell names: "Planering" alone is a planning day, which a NAME that only begins so is not (g498 L-5). */
+const kindOfCell = (cell: string): BreakKind => (/^planering$/i.test(cell) ? "STAFF_DAY" : kindOf(cell));
 
 /** A real calendar day as YYYY-MM-DD, or null: 2027-02-30 is not one, and is not rolled over to 2 March. */
 function realDay(year: number, month: number, day: number): string | null {
@@ -77,6 +79,19 @@ export function parseDateCell(value: string): string | null {
 }
 
 // ---- ICS
+
+/** A date written month first that day first cannot read (02/22/2027): the file it stands in is month first, and its other dates would be read wrong or half (g498 L-3). */
+const isMonthFirstOnly = (value: string): boolean => {
+  const match = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(value.trim());
+  return match !== null && Number(match[1]) <= 12 && Number(match[2]) > 12;
+};
+
+/** RFC 5545 3.3.6, the days of a whole-day or timed event's DURATION: P2W, P3D, P1DT2H. Null when it is not one. */
+function durationDays(value: string): { days: number; timed: boolean } | null {
+  const match = /^\+?P(?:(\d{1,4})W)?(?:(\d{1,4})D)?(T(?:\d{1,6}H)?(?:\d{1,6}M)?(?:\d{1,6}S)?)?$/.exec(value.trim().toUpperCase());
+  if (!match || (match[1] === undefined && match[2] === undefined && match[3] === undefined)) return null;
+  return { days: Number(match[1] ?? 0) * 7 + Number(match[2] ?? 0), timed: match[3] !== undefined };
+}
 
 /** RFC 5545 3.1: a line that continues on the next one starts with a space or a tab there. */
 const unfold = (text: string): string[] => text.replace(/\r\n|\r/g, "\n").replace(/\n[ \t]/g, "").split("\n");
@@ -175,7 +190,8 @@ function readIcs(text: string): CalendarFile {
         problems.push({ code: "CANCELLED", place: number, value: summary });
         continue;
       }
-      if (find("RRULE")) {
+      // RDATE is a list of further days of the same event, and is a recurrence as much as a rule is (g498 L-2).
+      if (find("RRULE") || find("RDATE")) {
         problems.push({ code: "RECURRING", place: number, value: summary });
         continue;
       }
@@ -189,8 +205,17 @@ function readIcs(text: string): CalendarFile {
         continue;
       }
       const endProperty = find("DTEND");
+      const duration = endProperty ? undefined : find("DURATION");
       let end = start.day;
-      if (endProperty) {
+      if (duration) {
+        // An event may give its length instead of its end (RFC 5545 3.6.1): a whole day of N days ends N-1 after it begins, and a timed one N days after (g498 L-2).
+        const length = durationDays(duration.value);
+        if (!length) {
+          problems.push({ code: "BAD_DATE", place: number, value: duration.value });
+          continue;
+        }
+        end = addDays(start.day, length.timed ? length.days : Math.max(length.days - 1, 0));
+      } else if (endProperty) {
         const parsed = icsDate(endProperty.value);
         if (!parsed) {
           problems.push({ code: "BAD_DATE", place: number, value: endProperty.value });
@@ -258,6 +283,9 @@ function readCsv(text: string): CalendarFile {
   }
 
   const entries: CalendarEntry[] = [];
+  // One date that only reads month first and the whole file is: none of its day-first forms is trusted (g498 L-3).
+  const monthFirst = parsed.rows.some((row) => isMonthFirstOnly(row[at.start] ?? "") || (at.end >= 0 && isMonthFirstOnly(row[at.end] ?? "")));
+  const readDate = (cell: string): string | null => (monthFirst && /^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$/.test(cell.trim()) ? null : parseDateCell(cell));
   parsed.rows.forEach((row, index) => {
     const place = parsed.rowNumbers[index] ?? index + 2;
     const name = row[at.name]!.trim();
@@ -265,13 +293,13 @@ function readCsv(text: string): CalendarFile {
       problems.push({ code: "NO_NAME", place });
       return;
     }
-    const start = parseDateCell(row[at.start]!);
+    const start = readDate(row[at.start]!);
     if (!start) {
       problems.push({ code: "BAD_DATE", place, value: row[at.start] });
       return;
     }
     const endCell = at.end >= 0 ? row[at.end]!.trim() : "";
-    const end = endCell === "" ? start : parseDateCell(endCell);
+    const end = endCell === "" ? start : readDate(endCell);
     if (!end) {
       problems.push({ code: "BAD_DATE", place, value: endCell });
       return;
@@ -297,7 +325,7 @@ function readCsv(text: string): CalendarFile {
       key: `FILE:${entries.length}`,
       source: "FILE",
       name: name.slice(0, 120),
-      kind: kindCell !== "" ? kindOf(kindCell) : kindOf(name),
+      kind: kindCell !== "" ? kindOfCell(kindCell) : kindOf(name),
       startDate: start,
       endDate: end,
       minGradeLevel: min,

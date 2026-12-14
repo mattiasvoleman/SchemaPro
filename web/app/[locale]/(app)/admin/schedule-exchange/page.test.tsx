@@ -332,6 +332,30 @@ describe("Schema som fil: sparat som ett schema att utgå från (Ett schema som 
     expect(button).toBeEnabled();
   });
 
+  it("does not save the same file twice: the button is dead once it is saved, and alive again when the file or the format changes (g480 L-4)", async () => {
+    post.mockResolvedValue(SAVED);
+    renderPage();
+    await choose(csvFile());
+    const user = userEvent.setup();
+    const button = screen.getByRole("button", { name: "import.saveStart" });
+
+    await user.click(button);
+    await screen.findByText("import.savedStart(Inläst ur fil: schema.csv|28|31)");
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    await choose(csvFile("annan.csv"));
+    expect(button).toBeEnabled();
+    await user.click(button);
+    await screen.findByText("import.savedStart(Inläst ur fil: schema.csv|28|31)");
+    expect(button).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("import.format"), { target: { value: "UNTIS_GPU" } });
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(/import\.savedStart\(/)).toBeNull();
+  });
+
   it("shows the gateway's own refusal of a file it cannot read, and forgets a saved version when the file is changed", async () => {
     post.mockResolvedValueOnce(SAVED).mockRejectedValueOnce(new ApiError(400, "Filen går inte att läsa.", "IMPORT_UNREADABLE"));
     renderPage();

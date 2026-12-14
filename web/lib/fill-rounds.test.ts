@@ -96,4 +96,21 @@ describe("a parallel block's cards (E7c)", () => {
     expect(rounds.map((round) => round.count)).toEqual([3, 2]);
     expect(bricksOfRound(rounds[0]!, [...own, ...cards], 3).map((entry) => entry.card)).toEqual([0, 0, undefined]);
   });
+
+  it("takes a block whole or leaves it for the next round, and never cuts one the cap would split (g698 L-2)", () => {
+    // Two blocks of four cards, their groups' bricks interleaved on the tray, and a cap of six: three of each would lay nothing.
+    const block = (id: string, group: string, nth: number): TrayBrick => ({ ...brick(group, nth), blockId: id, cannotPlace: "BLOCK", card: nth });
+    const tray = [0, 1].flatMap((at) => [block("x", "sp", at), block("y", "sp", at), block("x", "ty", at), block("y", "ty", at)]);
+    const round = { grade: 7, groupIds: ["sp", "ty"], count: 8 };
+
+    const first = bricksOfRound(round, tray, 6);
+    expect(first.map((entry) => entry.blockId)).toEqual(["x", "x", "x", "x"]);
+    expect(bricksOfRound(round, tray, 6, first.length).map((entry) => entry.blockId)).toEqual(["y", "y", "y", "y"]);
+  });
+
+  it("cuts a block that alone is over the cap, which no round can hold", () => {
+    const block = (nth: number): TrayBrick => ({ ...brick("sp", nth), blockId: "x", cannotPlace: "BLOCK", card: nth });
+    const tray = [0, 1, 2, 3, 4].map(block);
+    expect(bricksOfRound({ grade: 7, groupIds: ["sp"], count: 5 }, tray, 3)).toHaveLength(3);
+  });
 });

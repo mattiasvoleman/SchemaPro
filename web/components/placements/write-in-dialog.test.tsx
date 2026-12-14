@@ -134,6 +134,8 @@ describe("the dialog of Skriv in förläggningarna", () => {
       "name of row-g: left.BLOCK",
     ]);
     expect(screen.getByText("leftTitle(7)")).toBeInTheDocument();
+    // How many for each reason, before the lines: five the week does not hold, one with no room, one of a block.
+    expect(screen.getByTestId("write-in-summary").textContent).toBe("leftSummary.REFUSED(5) · leftSummary.NO_ROOM(1) · leftSummary.BLOCK(1)");
   });
 
   it("says what is left as left before the press and as was left after it: the heading changes tense with the write", async () => {
@@ -162,8 +164,24 @@ describe("the dialog of Skriv in förläggningarna", () => {
     requests.preview.mockResolvedValue(answer({ lessonsWritten: 0, postsWritten: 0, lessonsReplaced: 2 }));
     renderDialog();
 
-    expect(await screen.findByText("willWrite(0|0)")).toBeInTheDocument();
+    expect(await screen.findByText("willRemove(2)")).toBeInTheDocument();
+    expect(screen.queryByText("willWrite(0|0)")).toBeNull();
+    expect(screen.queryByText("willReplace(2)")).toBeNull();
     expect(confirm()).toBeEnabled();
+  });
+
+  it("says what was taken away when a write only removed what an earlier one wrote, not that zero lessons were written", async () => {
+    requests.preview.mockResolvedValue(answer({ lessonsWritten: 0, postsWritten: 0, lessonsReplaced: 2 }));
+    requests.write.mockResolvedValue(answer({ preview: false, lessonsWritten: 0, postsWritten: 0, lessonsReplaced: 2 }));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willRemove(2)");
+
+    await user.click(confirm());
+
+    expect(await screen.findByText("removed(2)")).toBeInTheDocument();
+    expect(screen.queryByText("written(0|0)")).toBeNull();
+    expect(screen.queryByText("replaced(2)")).toBeNull();
   });
 
   it("says that the preview could not be read, and writes nothing from it", async () => {
@@ -222,6 +240,19 @@ describe("the dialog of Skriv in förläggningarna", () => {
 
     expect(await screen.findByText("nothingChanged")).toBeInTheDocument();
     expect(screen.queryByText("restorePoint")).toBeNull();
+  });
+
+  it("says only that nothing changed when a write left rows that no longer hold, not that the lessons already are what the rows give", async () => {
+    requests.write.mockResolvedValue(answer({ preview: false, lessonsWritten: 0, postsWritten: 0, lessonsReplaced: 0, safetyVersionId: null, notWritten: [left({})] }));
+    requests.preview.mockResolvedValue(answer({ lessonsWritten: 1 }));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(1|5)");
+
+    await user.click(confirm());
+
+    expect(await screen.findByText("nothingWritten")).toBeInTheDocument();
+    expect(screen.queryByText("nothingChanged")).toBeNull();
   });
 
   it("says that the schedule is being rewritten (409 SCHEDULE_BUSY) and nothing changed, and leaves the dialog open to try again", async () => {

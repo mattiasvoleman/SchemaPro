@@ -83,6 +83,8 @@ describe("the tool that looks (it must find what it is looking for)", () => {
         "identifier XMLHttpRequest",
         "identifier fetch",
         "location.href",
+        // The probe's own "download" anchor: only the download module gives an element an address.
+        "assignment to anchor.href",
         "property .cookie",
         "window.open",
         // The names the calls above go through are findings of their own since X1b (offline-probe-aliases.ts says why).
@@ -93,5 +95,12 @@ describe("the tool that looks (it must find what it is looking for)", () => {
     );
     // The package that is imported is found; the one that is imported only for its types (erased when the code is built) is not.
     expect(found.packages).toEqual(["clsx"]);
+  });
+
+  it("finds a second anchor with an address of its own, an attribute that gives one, and Function reached through a constructor", () => {
+    const found = closureOf(["lib/__fixtures__/offline-probe-anchor.ts"]);
+    expect(found.findings.map((f) => f.what).sort()).toEqual(
+      ["assignment to anchor.href", "property .constructor", "property .constructor", "property .setAttribute"].sort(),
+    );
   });
 });

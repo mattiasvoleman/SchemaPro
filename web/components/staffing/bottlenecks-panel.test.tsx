@@ -4,6 +4,7 @@ import type { SubjectBottleneck } from "@/lib/teacher-load";
 import { BottlenecksPanel } from "./bottlenecks-panel";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

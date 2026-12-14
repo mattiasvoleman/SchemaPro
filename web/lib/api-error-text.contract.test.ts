@@ -42,7 +42,12 @@ const FAILURE = String.raw`(?:error|err|e|ex|cause|caught|failure|reason|excepti
  *   - `errorText(t, x, "")` and the like (a helper that takes the fallback for a failure with no code of its own): an empty fallback
  *     is the failure's own `message`, so pass `tCommon`, which says a 404, a 429, a 5xx and a lost connection in the reader's language;
  *   - a toast whose text reads `x.message` or `x?.message` anywhere in the call, for any of the names above and however long the call is;
- *   - an optional chain on the failure's message wherever it is: `error?.message ?? t("failed")` is the same read as the ternary above.
+ *   - an optional chain on the failure's message wherever it is: `error?.message ?? t("failed")` is the same read as the ternary above;
+ *   - the message alone in braces, as JSX text, a prop or a piece of a template (`<p>{error.message}</p>`, `title={e.message}`,
+ *     `${error.message}`), and handed to a state setter (`setMessage(error.message)`), also through a chain (`query.error.message`)
+ *     (g439 L-1);
+ *   - the message as what a ternary falls back to (`known ? t("x") : caught.message`), over several lines or one.
+ * A read through another name (`reply.message`), or handed on as a property (`{ message: error.message }`), is not seen.
  */
 const RAW_SINKS: ReadonlyArray<readonly [string, RegExp]> = [
   ["instanceof ? x.message :", /(\b\w+) instanceof (?:Api)?Error(?: && \1\??\.message)?\s*\?\s*\1\??\.message\s*:\s*[^\n;]+/g],
@@ -52,6 +57,10 @@ const RAW_SINKS: ReadonlyArray<readonly [string, RegExp]> = [
   ["errorText(…, \"\")", /\b(?:errorText|failureText|publicationErrorText)\(\s*(?:\w+,\s*)?[\w.]+,\s*""\s*\)/g],
   ["toast reads x.message", new RegExp(String.raw`toast\.(?:error|warning|info|message)\([^;]{0,2000}?\b${FAILURE}\??\.message\b`, "g")],
   ["x?.message", new RegExp(String.raw`\b${FAILURE}\?\.message\b`, "g")],
+  ["{x.message}", new RegExp(String.raw`[^\n]{0,60}\{\s*(?:\w+\??\.)*${FAILURE}\.message\s*\}`, "g")],
+  ["setX(x.message)", new RegExp(String.raw`\bset[A-Z]\w*\(\s*(?:\w+\??\.)*${FAILURE}\.message\b`, "g")],
+  // A ternary's colon has a space before it, a property's has none.
+  ["? a : x.message", new RegExp(String.raw`\?[^;?]{0,160}?\s:\s*(?:\w+\??\.)*${FAILURE}\??\.message\b(?=[ \t]*(?:[,;)\]}]|$))`, "gm")],
 ];
 
 /**
@@ -79,6 +88,36 @@ const NOT_A_SENTENCE: ReadonlyArray<{ file: string; hit: string; why: string }> 
     file: "lib/queries.ts",
     hit: "error instanceof Error ? error.message : \"Importen avbröts.",
     why: "the row a later import batch stopped at keeps the failure's `message` and carries the failure itself (`failure`), which the dialog says through apiErrorText",
+  },
+  {
+    file: "app/[locale]/(app)/admin/staffing/staffing-proposal-dialog.tsx",
+    hit: "${who}: ${error.message}",
+    why: "a caught ApiError (the 409 of an apply) whose row this page has no sentence for: the gateway's Swedish, which starts with the row's name",
+  },
+  {
+    file: "components/import/csv-import-dialog.tsx",
+    hit: "`}>{error.message}",
+    why: "a row of the import's own list of row errors (`{ row, message }`), not a caught failure",
+  },
+  {
+    file: "app/[locale]/(app)/admin/supervision/shift-dialog.tsx",
+    hit: "? caught.message.slice(prefix[0].length) : caught.message",
+    why: "a field's refusal that this page's catalogue has no sentence for: the gateway's, without the field name in front",
+  },
+  {
+    file: "components/import/csv-import-dialog.tsx",
+    hit: "? t(\"rejectedByServer\") : error.message",
+    why: "a row of the import's own list of row errors (`{ row, message }`), not a caught failure",
+  },
+  {
+    file: "lib/api-error-text.ts",
+    hit: "? t(\"error\") : error.message",
+    why: "the module that says failures: its last resort is the gateway's own words, or the general sentence where there are none",
+  },
+  {
+    file: "components/timplan/timplan-import-dialog.tsx",
+    hit: "`}>{error.message}",
+    why: "a row of the import's own list of row errors (`{ row, message }`), not a caught failure",
   },
 ];
 
@@ -109,6 +148,14 @@ const FORMS: ReadonlyArray<readonly [string, string]> = [
   ["a toast on an optional chain", 'toast.error(error?.message ?? t("x"))'],
   ["a toast whose text is long", `toast.error("${"x".repeat(1500)}" + error.message)`],
   ["an optional chain outside a toast", 'setMessage(failure?.message ?? "")'],
+  ["JSX text", "<p>{error.message}</p>"],
+  ["a prop", "<Alert title={e.message} />"],
+  ["a state setter", "setMessage(error.message)"],
+  ["a template outside a toast", "const line = `${who}: ${error.message}`"],
+  ["a chain in JSX", "<p>{query.error.message}</p>"],
+  ["a chain in a setter", "setMessage(result.error.message)"],
+  ["what a ternary falls back to", 'const text = known ? t("x") : caught.message;'],
+  ["what a ternary over several lines falls back to", "message: prefix\n  ? caught.message.slice(3)\n  : caught.message,"],
 ];
 
 const SINKS_FOUND = (line: string): string[] => RAW_SINKS.filter(([, pattern]) => new RegExp(pattern.source, pattern.flags).test(line)).map(([name]) => name);
@@ -141,7 +188,7 @@ describe("a failure is told through apiErrorText", () => {
   });
 
   it("does not take a message that is not a failure's for a sink", () => {
-    for (const line of ["const text = problem.message", "toast.error(t(error.code))", "setRefusal({ message: refusal.message })", "toast.error(t('x', { name: user.name }))"]) {
+    for (const line of ["const text = problem.message", "toast.error(t(error.code))", "setRefusal({ message: refusal.message })", "toast.error(t('x', { name: user.name }))", "return { code: error.code ?? null, message: error.message };"]) {
       expect(SINKS_FOUND(line)).toEqual([]);
     }
   });

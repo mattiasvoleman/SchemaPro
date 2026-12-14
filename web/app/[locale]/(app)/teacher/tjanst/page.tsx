@@ -54,7 +54,7 @@ import { scopeCardOf, scopeDayText, scopeYearNote } from "@/lib/assignment-scope
 import { dutyPeriodLine, dutySlotsLine } from "@/lib/duty-lines";
 import { useLastYearTjanst } from "./use-last-year-tjanst";
 import { isJudged, postAtStart } from "@/lib/period-view";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { LoadBar } from "@/components/staffing/load-bar";
 import { AnnualCard } from "@/components/staffing/annual-card";
 import { Page } from "@/components/layout/page";
@@ -84,6 +84,9 @@ export default function MyStaffingPage() {
   const tStaffing = useTranslations("staffing");
   const locale = useLocale();
   const tDays = useTranslations("days");
+  const formatPercent = useFormatPercent();
+  /** A teacher's own tjänst %, which the gateway never leaves out for them (src/staffing/hr-visibility.ts hides it only from administrators); the null in the type is an administrator's reading of the same row. */
+  const ownPercent = (value: number | null): string => (value === null ? "—" : formatPercent(value));
   const { profile } = useProfile();
   const { data: years, activeYear, isLoading: yearLoading, isError: yearError } = useActiveYear();
   const yearId = activeYear?.id ?? null;
@@ -413,11 +416,3 @@ export default function MyStaffingPage() {
   );
 }
 
-/**
- * A teacher's own tjänst %, which the gateway never leaves out for them
- * (src/staffing/hr-visibility.ts hides it only from administrators); the
- * null in the type is an administrator's reading of the same row.
- */
-function ownPercent(value: number | null): string {
-  return value === null ? "—" : formatPercent(value);
-}

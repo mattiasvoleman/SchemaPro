@@ -56,19 +56,13 @@ export class ApiError extends Error {
   }
 }
 
-/**
- * How many of the validation sentences are kept. Three are shown (lib/api-error-text.ts) and the rest are counted for the reader, so
- * the count is true as far as this reaches: a bound on a runaway list, not on what is told.
- */
-const MAX_PROBLEMS = 100;
-
-/** The sentences of a problem's `errors` (field name → sentences), in order, or undefined when it holds none. */
+/** The sentences of a problem's `errors` (field name → sentences), all of them, in order, or undefined when it holds none. Three are shown and the rest are counted (lib/api-error-text.ts), so a cap here makes that count wrong (g427 L-6). */
 function problemSentences(errors: unknown): string[] | undefined {
   if (typeof errors !== "object" || errors === null || Array.isArray(errors)) return undefined;
   const sentences = Object.values(errors)
     .flatMap((list) => (Array.isArray(list) ? list : []))
     .filter((sentence): sentence is string => typeof sentence === "string" && sentence !== "");
-  return sentences.length > 0 ? sentences.slice(0, MAX_PROBLEMS) : undefined;
+  return sentences.length > 0 ? sentences : undefined;
 }
 
 async function authHeader(): Promise<Record<string, string>> {

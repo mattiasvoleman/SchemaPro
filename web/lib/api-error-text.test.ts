@@ -24,6 +24,15 @@ describe("apiErrorText", () => {
     });
   });
 
+  describe("a refusal with no sentence at all (g415 L-6)", () => {
+    it("says the general sentence of the status, and the reader's own word for a failure that is not the gateway's", () => {
+      expect(apiErrorText(apiError(400, ""), swedish)).toBe("Förfrågan kunde inte behandlas. Ladda om sidan och försök igen.");
+      expect(apiErrorText(apiError(400, ""), english)).toBe("The request could not be processed. Reload the page and try again.");
+      expect(apiErrorText(new Error(""), swedish)).toBe("Något gick fel");
+      expect(apiErrorText(new Error(""), english)).toBe("Something went wrong");
+    });
+  });
+
   describe("a 400 from the gateway's validation", () => {
     const refused = (problems: string[]) => apiError(400, "One or more fields failed validation.", undefined, problems);
 

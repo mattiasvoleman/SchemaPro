@@ -160,6 +160,15 @@ describe("where a seam is NOT bridged", () => {
     expect(run(text).files[0]!.text).toBe(text);
   });
 
+  it("takes a personnummer whose check digit holds even where a letter follows it, as it does on one line, and leaves one whose check digit does not (review of #496, L-3)", () => {
+    const held = run(["Brev till vårdnadshavare", "Elev 640823-", "3234Anna går i 7A", ""].join("\r\n"));
+    expect(held.report.totals.pnr.occurrences).toBe(1);
+    expect(held.files[0]!.text).not.toContain("3234");
+    const kept = run(["Brev till vårdnadshavare", "Elev 800101-", "1234Anna går i 7A", ""].join("\r\n"));
+    expect(kept.report.totals.pnr.occurrences).toBe(0);
+    expect(kept.files[0]!.text).toContain("1234Anna");
+  });
+
   it("still puts a telephone number of nine or ten digits together that a line break cut, and one cut right after its plus", () => {
     expect(run(["Brev till vårdnadshavare", "Ring mig på 070 123 45", "67 om det brådskar", ""].join("\r\n")).files[0]!.text).toBe(
       ["Brev till vårdnadshavare", "Ring mig på TEL-0001", " om det brådskar", ""].join("\r\n"),

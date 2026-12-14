@@ -2430,7 +2430,7 @@
         "TIGHT_WEEK": "The week is tight. The year's lessons, the margins between them and the lunch breaks need at least this much of the frame times:",
         "SHORT_CLOCK": "The search was given {budget, number} s of the {configured, number} s the engine is set to give it, because the preparation took time.",
         "SHORT_CLOCK_WAIT": "The search was given {budget, number} s of the {configured, number} s the engine is set to give it. The service waited {wait, number} s for the answer.",
-        "SLOW_SETUP": "The checks and the preparation took {setup, number} s of the run's {total, number} s.",
+        "SLOW_SETUP": "The checks, the reading of the start schedule and the preparation took {setup, number} s of the run's {total, number} s.",
         "NOTHING_FOUND": "No cause could be measured."
       },
       "tightYear": "{grades, select, any {Classes with unknown years} other {Year {grades}}}: at least {percent, number} %",
@@ -2554,6 +2554,7 @@
     "profileHint": "Tune what the engine optimizes for. Higher = more important. Saved for the school, so everyone who schedules sees the same profile, and sent with every run.",
     "profileSaving": "Saving the profile for the school …",
     "profileSaved": "The profile is saved for the school.",
+    "profileBrowserDropped": "The school's profile is used. The values this browser had saved have been removed.",
     "profileSaveFailed": "The profile could not be saved for the school. The sliders stay as you set them.",
     "profileReadOnly": "You can see the school's profile but not change it: it is changed by whoever schedules.",
     "profileUnreadable": "The school's profile could not be read, so the sliders are locked: a save now would write the defaults over it. Reload the page. A run goes with the values shown.",
@@ -3019,6 +3020,11 @@
     "writing": "Writing in…",
     "leftTitle": "{count, plural, one {# placement is not written in} other {# placements are not written in}}",
     "leftTitleWritten": "{count, plural, one {# placement was not written in} other {# placements were not written in}}",
+    "leftSummary": {
+      "REFUSED": "{count} that the week does not hold",
+      "NO_ROOM": "{count} with no room",
+      "BLOCK": "{count} in parallel blocks"
+    },
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
@@ -3033,6 +3039,9 @@
     },
     "written": "{lessons, plural, one {# lesson was} other {# lessons were}} written in, for {posts, plural, one {# post} other {# posts}}.",
     "nothingChanged": "Nothing changed: the lessons were already exactly what the placements give.",
+    "willRemove": "{count, plural, one {# lesson that an earlier run wrote from placements is} other {# lessons that an earlier run wrote from placements are}} removed.",
+    "removed": "{count, plural, one {# lesson that an earlier run wrote from placements was} other {# lessons that an earlier run wrote from placements were}} removed.",
+    "nothingWritten": "Nothing changed.",
     "replaced": "{count, plural, one {# lesson that an earlier run wrote from placements was} other {# lessons that an earlier run wrote from placements were}} replaced.",
     "calendarRemoved": "{count, plural, one {# dated lesson was} other {# dated lessons were}} taken off the calendar from today. The new lessons are put there at the next publish.",
     "unknown": "No answer came from the service, so it is not certain whether the placements were written in. The preview is read again and shows what is left to write.",
@@ -3753,6 +3762,7 @@
     "otherRowRefused": "The change was not saved: the lesson {when} on the same post would not hold. {reason}",
     "stillFailing": "{count, plural, one {One lesson on the post still does not hold} other {# lessons on the post still do not hold}}, and Generate does not run until they do: {rows}",
     "block": {
+      "gone": "a block that no longer exists",
       "brickText": "{minutes} min, {count, plural, one {# entry} other {# entries}}",
       "brickLabel": "{block}, {minutes} min, {count, plural, one {# entry} other {# entries}}",
       "cardRooms": "{chosen, plural, =0 {The engine chooses the room} other {Room for # of {total} entries}}",
@@ -7738,7 +7748,6 @@
   "directReach": {
     "title": "The change reaches families straight away",
     "published": "The school publishes in Direkt mode, and a publication covers {from}–{to}. A change moves or removes the published lessons in the calendar at once.",
-    "publishedNoPeriod": "The school publishes in Direkt mode. A change moves or removes the published lessons in the calendar at once.",
     "who": "When a lesson is moved, the pupils in it and their guardians get a notice that the timetable has changed. When you remove a whole lesson from the timetable, no notice is sent. Teachers see the change in their calendar.",
     "audience": "The school has {pupils, plural, one {# pupil} other {# pupils}} and {guardians, plural, one {# guardian} other {# guardians}} who can get a notice. A change reaches only those who have the lesson.",
     "draftOffer": "If you want to work on the timetable without anything reaching families until you publish, switch to draft. Your changes are then kept as a draft until you publish them.",
@@ -9136,7 +9145,7 @@
     "runNothing": "Nothing",
     "runWaitingScb": "{count, plural, one {# teacher waits for the SCB return} other {# teachers wait for the SCB return}}",
     "runWaitingLogin": "{count, plural, one {# login could not be removed and is retried next night} other {# logins could not be removed and are retried next night}}",
-    "runWaitingParked": "{count, plural, one {# login is parked: the provider has not removed it in seven nights, and somebody has to put it right with the provider. It is asked about only every fourteenth night} other {# logins are parked: the provider has not removed them in seven nights, and somebody has to put it right with the provider. They are asked about only every fourteenth night}}",
+    "runWaitingParked": "{count, plural, one {# login is parked: it could not be removed at the sign-in provider in seven nights. Whoever runs the service needs to look at the provider and at the service's settings for it. It is tried again only every fourteenth night} other {# logins are parked: they could not be removed at the sign-in provider in seven nights. Whoever runs the service needs to look at the provider and at the service's settings for it. They are tried again only every fourteenth night}}",
     "runRefused": "{kind}: {count, plural, one {# row cannot be removed automatically and needs to be looked at} other {# rows cannot be removed automatically and need to be looked at}}; the rest of the kind continues next night",
     "runContinues": "{kinds} continue next night",
     "historyTitle": "Decision history",

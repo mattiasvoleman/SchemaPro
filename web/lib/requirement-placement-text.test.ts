@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { createTranslator } from "use-intl";
+import { describe, expect, it, vi } from "vitest";
+import svMessages from "@/messages/sv.json";
 import type { MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
 import {
@@ -121,5 +123,20 @@ describe("a refused change of a post's teacher", () => {
     ["a plain error", new Error("boom")],
   ])("is null for %s, which the caller shows as every other failure", (_what, error) => {
     expect(placementChangeSentence(t, error)).toBeNull();
+  });
+});
+
+/** The real translator: next-intl logs a missing value and answers with the key, which the page must not show (g671 L-11). */
+describe("a verdict whose value the gateway left out, with the real translator", () => {
+  const t = createTranslator({ locale: "sv", messages: svMessages, namespace: "requirements.placements", onError: vi.fn() }) as unknown as MessageLookup;
+
+  it.each(["TEACHER", "OTHER_SCHOOL", "AVAILABILITY"])("says the general sentence for %s without its values", (reason) => {
+    expect(verdictSentence(t, reason)).toBe(t("verdict.UNKNOWN"));
+    expect(verdictSentence(t, reason)).not.toContain("verdict.");
+  });
+
+  it("says the sentence itself when the values are there", () => {
+    expect(verdictSentence(t, "OTHER_SCHOOL", { schools: "Skolan intill" })).toBe("Tiden är upptagen av Skolan intill.");
+    expect(verdictSentence(t, "FRAME")).toBe(t("verdict.FRAME"));
   });
 });

@@ -32,6 +32,9 @@ export interface WriteInDialogProps {
 /** The reasons the generator would not take a room (placement-room-refusal.ts), by the code the gateway says them with. */
 const ROOM_REASONS = ["SEATS", "TYPE", "YEARS", "LOCK"] as const;
 
+/** The reasons a förläggning is left (WriteInNotWritten), in the order the summary counts them. */
+const LEFT_REASONS = ["REFUSED", "NO_ROOM", "BLOCK"] as const;
+
 export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
   const t = useTranslations("writeIn");
   const tCommon = useTranslations("common");
@@ -57,6 +60,8 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
 
   const answer = written ?? preview.data ?? null;
   const nothingToWrite = answer !== null && answer.lessonsWritten === 0 && answer.lessonsReplaced === 0;
+  // A write that writes nothing new and takes away what an earlier one wrote: it is not "0 lessons are written" (g671 L-10).
+  const onlyRemoves = answer !== null && answer.lessonsWritten === 0 && answer.lessonsReplaced > 0;
 
   const sentenceOfLeft = (left: WriteInNotWritten): string => {
     if (left.reason === "NO_ROOM") return t("left.NO_ROOM");
@@ -125,9 +130,14 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
             {written !== null ? (
               <>
                 <p ref={answerRef} tabIndex={-1} className="font-medium focus:outline-none" role="status">
-                  {nothingToWrite ? t("nothingChanged") : t("written", { lessons: written.lessonsWritten, posts: written.postsWritten })}
+                  {nothingToWrite
+                    ? // "The lessons were already exactly what the placements give" is not true of a row that was left: then only that nothing changed (g671 L-10).
+                      t(written.notWritten.length > 0 ? "nothingWritten" : "nothingChanged")
+                    : onlyRemoves
+                      ? t("removed", { count: written.lessonsReplaced })
+                      : t("written", { lessons: written.lessonsWritten, posts: written.postsWritten })}
                 </p>
-                {written.lessonsReplaced > 0 ? <p>{t("replaced", { count: written.lessonsReplaced })}</p> : null}
+                {written.lessonsReplaced > 0 && !onlyRemoves ? <p>{t("replaced", { count: written.lessonsReplaced })}</p> : null}
                 {written.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("calendarRemoved", { count: written.calendarLessonsRemoved })}</Notice> : null}
                 {written.safetyVersionId !== null ? <p>{t("restorePoint")}</p> : null}
               </>
@@ -135,8 +145,8 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
               <p className="font-medium">{t("nothingToWrite")}</p>
             ) : (
               <>
-                <p className="font-medium">{t("willWrite", { lessons: answer.lessonsWritten, posts: answer.postsWritten })}</p>
-                {answer.lessonsReplaced > 0 ? <p>{t("willReplace", { count: answer.lessonsReplaced })}</p> : null}
+                <p className="font-medium">{onlyRemoves ? t("willRemove", { count: answer.lessonsReplaced }) : t("willWrite", { lessons: answer.lessonsWritten, posts: answer.postsWritten })}</p>
+                {answer.lessonsReplaced > 0 && !onlyRemoves ? <p>{t("willReplace", { count: answer.lessonsReplaced })}</p> : null}
                 {answer.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("willRemoveCalendar", { count: answer.calendarLessonsRemoved })}</Notice> : null}
                 {running ? <Notice tone="warning">{t("runningNote")}</Notice> : null}
                 <p className="text-muted-foreground">{t("willRestorePoint")}</p>
@@ -148,6 +158,15 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
                 <h3 id="write-in-left" className="font-medium">
                   {t(written !== null ? "leftTitleWritten" : "leftTitle", { count: answer.notWritten.length })}
                 </h3>
+                {/* A school with hundreds of posts and no rooms has hundreds of lines in a box of 256 px: how many for each reason comes before them (g671 L-8). */}
+                {answer.notWritten.length > 1 ? (
+                  <p className="text-muted-foreground" data-testid="write-in-summary">
+                    {LEFT_REASONS.map((reason) => ({ reason, count: answer.notWritten.filter((left) => left.reason === reason).length }))
+                      .filter((entry) => entry.count > 0)
+                      .map((entry) => t(`leftSummary.${entry.reason}`, { count: entry.count }))
+                      .join(" · ")}
+                  </p>
+                ) : null}
                 <ul className="max-h-64 space-y-1 overflow-y-auto pr-1" tabIndex={0} aria-labelledby="write-in-left">
                   {answer.notWritten.map((left) => (
                     <li key={left.rowId} className="break-words" data-testid="write-in-left">

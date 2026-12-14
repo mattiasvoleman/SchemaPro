@@ -214,7 +214,7 @@ describe("/admin/dataskydd", () => {
     const table = await screen.findByRole("table", { name: "Senaste gallringar" });
     const cells = within(table).getAllByRole("cell").map((cell) => cell.textContent ?? "");
     expect(cells[3]).toBe(
-      "2 inloggningar är parkerade: leverantören har inte tagit bort dem på sju nätter, och någon behöver rätta det hos leverantören. De frågas bara var fjortonde natt · Närvaro: 1 rad går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Ändringsloggar: 3 rader går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Notiser fortsätter nästa natt",
+      "2 inloggningar är parkerade: de har inte kunnat tas bort hos inloggningsleverantören på sju nätter. Den som driver tjänsten behöver se efter hos leverantören och i tjänstens inställningar för den. Ett nytt försök görs bara var fjortonde natt · Närvaro: 1 rad går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Ändringsloggar: 3 rader går inte att ta bort automatiskt och behöver ses över; resten av slaget fortsätter nästa natt · Notiser fortsätter nästa natt",
     );
   });
 

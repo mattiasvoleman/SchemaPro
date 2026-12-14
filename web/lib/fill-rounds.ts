@@ -79,7 +79,18 @@ export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap:
  */
 export function bricksOfRound(round: FillRound, bricks: readonly TrayBrick[], cap: number, passed = 0): TrayBrick[] {
   const groups = new Set(round.groupIds);
-  // The cards' bricks first, so that a unit over the cap has its blocks whole in its first round.
   const own = bricks.filter((brick) => groups.has(brick.studentGroupId));
-  return [...own.filter((brick) => brick.card !== undefined), ...own.filter((brick) => brick.card === undefined)].slice(passed, passed + cap);
+  const cards = own.filter((brick) => brick.card !== undefined);
+  // The cards' bricks first, a block's together: a unit over the cap then has its first blocks whole in its first round, and the rest follow.
+  const blocks = [...new Set(cards.map((brick) => brick.blockId))];
+  const ordered = [...blocks.flatMap((id) => cards.filter((brick) => brick.blockId === id)), ...own.filter((brick) => brick.card === undefined)];
+  // A block the cap would cut is left for the next round (a part of one is laid nowhere), unless it alone is over the cap (g698 L-2).
+  let end = Math.min(passed + cap, ordered.length);
+  const next = ordered[end];
+  if (next?.card !== undefined) {
+    let start = end;
+    while (start > passed && ordered[start - 1]!.blockId === next.blockId) start -= 1;
+    if (start > passed) end = start;
+  }
+  return ordered.slice(passed, end);
 }

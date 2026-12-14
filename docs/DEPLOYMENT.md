@@ -889,8 +889,9 @@ Walk the full product loop once, in order:
   that the provider will not delete is tried again the next night, and not in two
   hours: `GallringLoginFailures` (a table of its own, written only by the two gallring functions
   that keep it and read by the school's administrators) counts NIGHTS (one for a school day at most).
-  After seven nights the login is parked: the page says a human has to put it right
-  with the provider (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
+  After seven nights the login is parked: the page says whoever runs the service has
+  to look at the provider and at the service's settings for it
+  (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
   `LoginParked`), and the provider is asked only every fourteenth night after its
   last try, so a login somebody has put right is taken by itself.
 - **The read log (läslogg)**: every gateway read of another person's data

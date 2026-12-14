@@ -575,6 +575,25 @@ describe("Gaps page — free time", () => {
     expect(onDay("gaps.freeTitle", 4).join("\n")).not.toMatch(/–1[5-7]:00/);
   });
 
+  it("does not take a pupil who has left for a pupil two groups share (g512 L-3)", async () => {
+    const user = userEvent.setup();
+    // Ma71 and En71 share only s-4, who has left: her rows stay in both groups, and the judge and the generator read active pupils alone.
+    state.groups = [...GROUPS, { id: "g-en71", academicYearId: "y-1", name: "En71", kind: "TEACHING_GROUP", gradeLevel: null }];
+    state.people = [...PEOPLE, person("s-4", "Liv", "Sten", "STUDENT", { isActive: false, studentGroupId: "g-7a" })];
+    state.memberships = [
+      { studentId: "s-4", studentGroupId: "g-ma71" },
+      { studentId: "s-4", studentGroupId: "g-en71" },
+    ];
+    state.lessons = [...WEEK, lesson("l11", "g-en71", "t-ola", "r-b03", 2, "09:00", "10:00")];
+    render(<GapsPage />);
+
+    await check(user, "Ma71");
+    await searchFree(user);
+
+    // Tuesday is whole for Ma71: En71's lesson is nobody's in Ma71.
+    expect(onDay("gaps.freeTitle", 2)).toEqual(["days.2 | 08:00–17:00 | gaps.durationHoursOnly(9) | timetable.recurrenceAll"]);
+  });
+
   it("stops offering time a ramtid has closed", async () => {
     const user = userEvent.setup();
     render(<GapsPage />);

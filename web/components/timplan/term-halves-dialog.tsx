@@ -872,11 +872,11 @@ function TermHalvesForm({
               <p>
                 {t(read === "swapWithOther" ? "hoursHalvesSubject" : "hoursHalves", {
                   first: halfLabel(0),
-                  firstHours: formatHours(hoursOf(0)),
+                  firstHours: formatHours(hoursOf(0), locale),
                   ...(read === "swapWithOther" ? { subject: postSubject } : {}),
                   second: halfLabel(1),
-                  secondHours: formatHours(hoursOf(1)),
-                  classHours: formatHours(classHours),
+                  secondHours: formatHours(hoursOf(1), locale),
+                  classHours: formatHours(classHours, locale),
                 })}
               </p>
               {([0, 1] as const).slice(0, subjectCount).map((subject) => (
