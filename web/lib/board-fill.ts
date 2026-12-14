@@ -44,6 +44,43 @@ export interface FillLeft extends FillBrickView {
   reason: FillLeftReason;
   /** With the reason TIME only: the brick was tried, and the time ran out before the rest of its starts were. Absent for a brick the time ran out before it was begun on. */
   tried?: boolean;
+  /** With a reason a move can help against: the times of the week the fewest lessons hold, and what each of them holds (E15). Absent when a rule shuts every time, nothing holds any, or from an older gateway. */
+  inTheWay?: FillBlockedTime[];
+}
+
+/** The most lessons the gateway's chain moves for one brick (FILL_CHAIN_MOVES in src/board-fill/fill-move.ts, held by board-fill.contract.test.ts). */
+export const FILL_CHAIN_MOVES = 2;
+
+/** A lesson that holds a time a left brick might stand at (src/board-fill/fill-blockers.ts). */
+export interface FillBlocker {
+  /** Null for a brick of this proposal, which stands nowhere yet. */
+  lessonId: string | null;
+  subjectId: string;
+  studentGroupId: string;
+  what: "TEACHER" | "ROOM" | "CLASS";
+  locked: boolean;
+}
+
+export interface FillBlockedTime {
+  dayOfWeek: number;
+  startMinutes: number;
+  by: FillBlocker[];
+}
+
+/**
+ * The left bricks that have a time only locked lessons hold, split by whether the lessons of that time are all among `releasable` (the lessons the dialog's rounds laid, which it can
+ * unlock): a chain moves no locked lesson, so these are the bricks an unlock opens a way for.
+ */
+export function heldByLocks(left: readonly FillLeft[], releasable: ReadonlySet<string>): { ofRounds: number; others: number } {
+  let ofRounds = 0;
+  let others = 0;
+  for (const entry of left) {
+    // Only a time the chain could move after an unlock: it moves at most FILL_CHAIN_MOVES lessons (src/board-fill/fill-move.ts), so a time held by more is no time an unlock opens.
+    const locked = (entry.inTheWay ?? []).filter((time) => time.by.length <= FILL_CHAIN_MOVES && time.by.every((blocker) => blocker.locked && blocker.lessonId !== null));
+    if (locked.some((time) => time.by.every((blocker) => releasable.has(blocker.lessonId!)))) ofRounds += 1;
+    else if (locked.length > 0) others += 1;
+  }
+  return { ofRounds, others };
 }
 
 /** A lesson that stands and is moved to make room for a brick ("får flytta"): where it stood and where it goes, and the brick it is moved for. Ids only; the page finds the names. */
