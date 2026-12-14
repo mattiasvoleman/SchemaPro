@@ -553,7 +553,7 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 
 **Without a healthcheck a refused start is a stopped API.** With no healthcheck path, Railway gives the traffic to a new deployment as soon as its container starts, whether or not it comes up (read 2026-11-18: no service in the project had one). With one, Railway asks the path until it answers a 2xx (its default timeout is 300 s) before it takes the traffic from the deployment that is running: a start that is refused (§3, §5.1) or one that cannot reach its database marks the new deployment failed and leaves the previous one serving. Railway asks until it gets a 2xx or the timeout passes, and not after the deployment is live (docs.railway.com, Deployments › Healthchecks, read 2026-12-10), so a database that is gone later does not restart anything.
 
-**Turn it on, once for each service** (a setting in Railway: no file in this repository turns it on, and Railway's `railway.json` is not used, being deprecated and stopping on 2027-01-01):
+**Turn it on, once for each service** (a setting in Railway: no file in this repository turns it on, and Railway's `railway.json` is not used: Railway has deprecated it, a new service cannot opt into it, and an existing file works until 2027-01-01 only for a service that already uses it (Railway's Config as Code page, read 2026-12-14)):
 
 1. Railway → the **API** service → **Settings → Deploy → Healthcheck Path**: `/health/ready`. Leave **Healthcheck Timeout** at its default.
 2. Railway → the **engine** service → the same setting: `/health`. The engine answers it without a key and without solving.
@@ -4007,8 +4007,9 @@ Roughly ordered by expected value for a real school.
 1. ~~**Timetable adjustments**~~ — ✅ done: lessons on the master-timetable
    review page open an edit dialog (day/time/room/teacher) backed by
    `PATCH /api/v1/master-lessons/:id` with conflict validation; future
-   published lessons without attendance move along automatically. A full
-   drag-and-drop interaction remains a nice-to-have on top.
+   published lessons without attendance move along automatically. The board also
+   moves a lesson by dragging it, or with the keyboard
+   (`docs/schedule-editing.md`).
 2. ~~**Real-time schedule updates**~~ — ✅ done: a Socket.IO gateway in
    NestJS (`src/realtime/`) authenticates via the Supabase JWT handshake and
    emits `calendar_lesson_updated` to school/user rooms; lesson cancel /
@@ -4016,21 +4017,25 @@ Roughly ordered by expected value for a real school.
 3. ~~**Substitute management**~~ — ✅ done: the admin **Day planner** page
    cancels/reinstates lessons and assigns substitutes per lesson via
    `PATCH /api/v1/calendar-lessons/:id/{cancel,reinstate,substitute}`.
-4. **Holiday calendar** — a first-class school-holidays entity instead of the
-   current mechanism (full-day group `UNAVAILABLE` constraints), plus term
-   date ranges when publishing.
+4. ~~**Holiday calendar**~~ — ✅ done: school holidays are an entity of their own
+   (`SchoolBreaks`), which publishing reads.
 5. **Reports & exports** — ✅ partially done: the admin **Reports** page shows
-   attendance rates per class/student for a period with CSV export. Still
-   open: printable timetables (PDF) and school-wide trend reports.
-6. **Notifications** — email/push for schedule changes, unrecorded
-   attendance, and repeated student absences (guardian notifications).
-7. **Guardian role** — parents viewing their child's schedule and attendance;
-   requires a guardianship relation and new RLS policies.
-8. **SIS import** — CSV/Excel import for students, teachers and groups so
-   onboarding doesn't require manual entry.
-9. **Incremental re-optimization** — re-solve with the existing timetable as
-   a warm start and "minimal changes" as an objective, instead of full
-   regeneration.
+   attendance rates per class/student for a period with CSV export, and a
+   timetable exports to PDF, iCal and print. Still open: school-wide trend
+   reports.
+6. ~~**Notifications**~~ — ✅ done: notices in the app, by push and for some by
+   e-mail, reminders to a teacher who has not reported attendance
+   (`src/reporting-rate/`) and notices when a pupil's absences repeat
+   (`src/absence-watch/`).
+7. ~~**Guardian role**~~ — ✅ done: guardians see their child's schedule and
+   attendance, on the web and in their own app.
+8. ~~**SIS import**~~ — ✅ done: CSV import of pupils, staff and groups with
+   column mapping (`src/import/`), and SS12000 synchronisation.
+9. ~~**Incremental re-optimization**~~ — ✅ done: Generera can start from a
+   schedule (`startFrom`: the current one, last year's, a saved version, or
+   *Håll resten*). The engine holds each lesson where it was until the week shows
+   that it cannot stay, and lays the rest; *Håll resten* holds them as fixed
+   (§35.8, §35.8a; `src/optimization/start-schedule.ts`).
 10. **More locales** — the i18n plumbing supports it; each language is one
     message catalog in `web/messages/`.
 
@@ -4039,11 +4044,14 @@ Roughly ordered by expected value for a real school.
     typecheck + e2e, web typecheck + build, solver pytest, and mobile
     typecheck, unit tests and a Metro bundle on every push/PR. It never
     builds the app: builds run on EAS or with `eas build --local` (§15).
-12. **Durable job queue** — move optimization jobs from the in-memory map to
-    Redis/BullMQ or a `OptimizationJobs` table; prerequisite for horizontal
-    scaling and job history.
-13. **Redis-backed throttling** — the ThrottlerModule is already wired for
-    it (`REDIS_URL`), just needs the storage package enabled.
+12. **Durable job queue** — ✅ partially done: a run is a row in
+    `OptimizationJobs` with a lease that its process renews, so its history is
+    kept and a run whose process died is swept. The work still runs inside the
+    API process; a queue outside it is needed for horizontal scaling.
+13. **Redis-backed throttling** — the counters live in the API process
+    (`WindowedThrottlerStorage`), which is right for one instance.
+    `AppModule` sketches the Redis path but does not wire it: setting
+    `REDIS_URL` alone changes nothing.
 14. **Seeded staging environment** — ✅ partially done: `npm run db:seed`
     creates a demo school (subjects, rooms, classes, 8 teachers, 80 students,
     full curriculum) via `prisma/seed.ts`; run with owner credentials
@@ -8282,7 +8290,7 @@ Direkt stays the default. What changes is that the school is asked once, before 
 ### 42.2 What the gateway does
 
 - `GET /api/v1/publication-settings/direct-reach` (every administrator) answers whether the page should ask, which period is published, and, only when it asks, how many pupils and guardians can get a notice (counted, never listed). `POST …/acknowledge` (area Publicering) writes the answer at the database's own clock.
-- **The guard** (`requireDirectReachAnswered`, `src/publication/direct-reach.ts`) is called by `PATCH /master-lessons/:id`, `PATCH /master-lessons/block-card` and `DELETE /master-lessons/:id` **after** they have moved or removed the published lessons, inside their transaction, with the number reached. In Direkt, with at least one lesson reached and no answer, it answers **409 `DIRECT_REACH_UNANSWERED`** and the transaction rolls the whole edit back: nothing has moved and no notice has gone. An edit that reached no published lesson (`propagate: false`, a note, a lesson outside the period) asks nothing, and nothing asks in utkast. E4's laying calls the same function with the number it reached.
+- **The guard** (`requireDirectReachAnswered`, `src/publication/direct-reach.ts`) is called by `PATCH /master-lessons/:id`, `PATCH /master-lessons/block-card` and `DELETE /master-lessons/:id`, and also by a block card's split and merge, a swap's application, a restored version and *Skriv in förläggningarna*, **after** they have moved or removed the published lessons, inside their transaction, with the number reached. In Direkt, with at least one lesson reached and no answer, it answers **409 `DIRECT_REACH_UNANSWERED`** and the transaction rolls the whole edit back: nothing has moved and no notice has gone. An edit that reached no published lesson (`propagate: false`, a note, a lesson outside the period) asks nothing, and nothing asks in utkast. E4's laying calls the same function with the number it reached.
 - **Guarded the same way**: `POST /api/v1/swaps/apply`, after its moves have propagated and inside its transaction, so a refused swap rolls back its safety version with it. So are `POST /api/v1/placement-write-in` (Skriv in förläggningarna, with the number of calendar lessons it removed) and `POST /api/v1/schedule-versions/:id/restore` (the future published lessons of the templates it changes).
 - **Not guarded**: Generera's apply (`optimization-proxy.service.ts`), the acceptance of a schedule proposal (`schedule-candidates.service.ts`) and the room optimization's apply (`room-optimization.service.ts`) sweep or move published lessons in Direkt without calling the guard; whether they should ask is a decision not taken. The proposal's acceptance counts the future lessons it removes before it writes (`futureCalendarLessons`). The other writers of published lessons (vikarier, inläsning) have their own explicit confirmations and are not the first drag of a school that has never been asked.
 
