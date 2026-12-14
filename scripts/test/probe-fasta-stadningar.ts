@@ -379,7 +379,31 @@ async function main(): Promise<void> {
       const [row] = await owner.$queryRaw<{ absence_months: bigint; export_orders: bigint; reminders: bigint }[]>(
         Prisma.sql`SELECT absence_months, export_orders, reminders FROM app.fixed_cleanings_waiting_for(${id}::uuid, '13 months'::interval)`,
       );
-      assert.deepEqual({ absence: Number(row!.absence_months), orders: Number(row!.export_orders), reminders: Number(row!.reminders) }, { absence: 1, orders: 1, reminders: 1 });
+      assert.deepEqual({ absence: Number(row!.absence_months), orders: Number(row!.export_orders), reminders: Number(row!.reminders) }, { absence: 1, orders: 1, reminders: 0 }, 'a school with no settings has no reminders, so the night takes none of the ledger');
+    });
+
+    await check('(7) a school whose reminders are off counts no reminder row, and the night leaves them; the reminders on again, both count and take them (g720b F1)', async () => {
+      const id = await school('w3');
+      await decide(id, true);
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "ReportingSettings" ("schoolId", "teacherReminders", "teacherRemindersOn") VALUES (${id}::uuid, false, NULL)`);
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO "ReportingReminders" ("id", "schoolId", "teacherId", "calendarLessonId", "lessonDate") VALUES (${randomUUID()}::uuid, ${id}::uuid, ${randomUUID()}::uuid, ${randomUUID()}::uuid, '2019-01-15'::date)`);
+      });
+      const waiting = async () => {
+        const [row] = await owner.$queryRaw<{ reminders: bigint }[]>(Prisma.sql`SELECT reminders FROM app.fixed_cleanings_waiting_for(${id}::uuid, '13 months'::interval)`);
+        return Number(row!.reminders);
+      };
+      const held = async () => Number((await owner.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM "ReportingReminders" WHERE "schoolId" = ${id}::uuid`))[0]!.n);
+      assert.equal(await waiting(), 0, 'nothing of the ledger is waiting');
+      await clean(id);
+      assert.equal(await held(), 1, 'and the night leaves the row');
+      await owner.$executeRaw(Prisma.sql`UPDATE "ReportingSettings" SET "teacherReminders" = true, "teacherRemindersOn" = '2026-01-01'::date WHERE "schoolId" = ${id}::uuid`);
+      assert.equal(await waiting(), 1, 'the reminders on, the row is waiting');
+      await clean(id);
+      assert.equal(await held(), 0, 'and the night takes it');
     });
   } finally {
     const dropped = made.splice(0);
