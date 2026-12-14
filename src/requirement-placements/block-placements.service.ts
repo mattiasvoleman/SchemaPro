@@ -268,7 +268,11 @@ export class BlockPlacementsService {
     });
     // The judge's index is the place in `judged`; the answer's is the lesson's and the member's.
     const tooClose = near.map(
-      (found): BlockVerdictView => ({ ...tooCloseVerdict(found), index: origins[found.index]!.index, requirementId: origins[found.index]!.requirementId }),
+      (found): BlockVerdictView => ({
+        ...tooCloseVerdict(found),
+        index: origins[found.index]!.index,
+        requirementId: origins[found.index]!.requirementId,
+      }),
     );
     return { verdicts: blockVerdictsOf(verdicts, origins), tooClose };
   }
