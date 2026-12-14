@@ -74,6 +74,7 @@ const ROOM_TYPE_NAME: Record<string, (typeof DEFAULT_ROOM_TYPES)[number]> = {
   WORKSHOP: 'Trä- och metallslöjd',
   ART: 'Bildsal',
   MUSIC: 'Musiksal',
+  OTHER: 'Övrigt',
 };
 
 /** What the generator's subject codes are called in a school. The others are named by their code. */
