@@ -246,7 +246,9 @@ async function main(): Promise<void> {
     lessons: all,
     laid: laidTotal,
     left: board.tally.left,
-    share: Number((laidTotal / all).toFixed(4)),
+    // What stands on the board of what it asks, and not only what this run laid: a run without --reset starts on the board as it stands.
+    onBoard: board.tally.laid,
+    share: Number((board.tally.laid / all).toFixed(4)),
     proposals,
     passes: pass,
     plannedRounds: run.planned,

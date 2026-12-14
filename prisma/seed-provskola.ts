@@ -46,16 +46,18 @@ async function main(): Promise<void> {
   }
   const args = process.argv.slice(2);
   const reset = args.includes('--reset');
-  const weekFile = flagValue(args, '--week') ?? REPO_WEEK;
+  const weekArg = flagValue(args, '--week');
   const roomNames = flagValue(args, '--room-names');
   if (roomNames !== undefined && roomNames !== 'by-type' && roomNames !== 'mixed') {
     console.error('--room-names is by-type or mixed.');
     process.exit(1);
   }
-  if (args.includes('--week') && (weekFile === undefined || weekFile.startsWith('--'))) {
+  // `--week` with nothing after it is a mistake and not the repo's week: the value is read before the default is given.
+  if (args.includes('--week') && (weekArg === undefined || weekArg.startsWith('--'))) {
     console.error('--week takes the path of a week document.');
     process.exit(1);
   }
+  const weekFile = weekArg ?? REPO_WEEK;
   const prisma = new PrismaClient({ adapter: createPgAdapter(databaseUrl) });
   try {
     const existing = await prisma.school.findUnique({ where: { slug: PROVSKOLAN.slug } });

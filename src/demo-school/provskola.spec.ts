@@ -86,7 +86,8 @@ describe('the week the repo holds, as the rows of a school', () => {
     expect(new Set(firstTen.map((room) => room.roomType)).size).toBeGreaterThan(1);
     const byType = planProvskola(week, SPEC, { roomNames: 'BY_TYPE' });
     expect(byType.rooms.map((room) => room.name)).toContain('Gymnastiksal 1');
-    expect([...byType.rooms].sort((a, b) => a.name.localeCompare(b.name, 'sv'))[0]!.name).toBe('Bildsal 1');  });
+    expect([...byType.rooms].sort((a, b) => a.name.localeCompare(b.name, 'sv'))[0]!.name).toBe('Bildsal 1');
+  });
 
   it('gives a teaching group the lowest year of its members’ classes only when asked to', () => {
     const none = planProvskola(week, SPEC);
