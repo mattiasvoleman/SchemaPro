@@ -865,6 +865,17 @@ describe('OptimizationJobsService', () => {
         );
       });
 
+      it('says the error\'s name in the log, since the stored row no longer carries its text (g736b F1)', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (...args: unknown[]) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(warn).toHaveBeenCalledWith(`Optimization job failed [jobId=${JOB_ID}, TypeError]`);
+        // The name only: the error's own text is not in the log (it can hold a name or a number from the school).
+        expect(warn.mock.calls.flat().join(' ')).not.toContain('x is not a function');
+      });
+
       it('stores a bug after the answer as the end that was not recorded too: its own sentence would say that no timetable was saved', async () => {
         tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
 

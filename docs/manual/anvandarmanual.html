@@ -1803,10 +1803,13 @@
       det gäller. Kolumnerna skolans namn och avdelning läses inte, och
       skälet står under kolumnen.</li>
     <li><strong>Sekretessmarkering.</strong> En rad vars cell i kolumnen
-      <em>sekretessmarkering</em> säger något annat än tomt, 0, nej eller ett
-      streck (till exempel 1, Ja eller X) läses inte in, som i Skola24, som inte
-      tar in personen heller. Det gäller också en rubrik som skrivs på ett annat
-      sätt men nämner sekretessmarkeringen eller skyddad identitet. Raden nämns
+      <em>sekretessmarkering</em> säger något annat än nej läses inte in, som i
+      Skola24, som inte tar in personen heller. Som nej räknas en tom cell,
+      <em>nej</em>, <em>n</em>, <em>no</em>, <em>false</em>, <em>f</em>,
+      <em>ingen</em>, noll (0, 00, 0,0 och 0.0) och ett streck; allt annat håller
+      raden, till exempel 1, Ja eller X. Det gäller varje fil i importen, inte
+      bara en från Skola24, och också en rubrik som nämner sekretessmarkeringen,
+      skyddad identitet eller skyddad personuppgift. Raden nämns
       med sitt radnummer (aldrig med något ur den), resten av filen läses, och
       importen stoppas inte av raden. En kolumn som kan vara en
       sekretessmarkering under ett annat namn läses in, och dialogen säger det:
@@ -7503,7 +7506,7 @@
       <tr><td class="k"><span class="ui">Veckor</span></td><td>Filterraden</td><td>En vecka av läsåret, eller <span class="ui">Till och med</span> en period; <span class="ui">Visa bara veckan</span> går tillbaka.</td></tr>
       <tr><td class="k"><span class="ui">Lektionstid</span></td><td>Filterraden</td><td>Panelen som jämför veckans minuter med timplansposterna (avsnittet om lektionstid mot timplansposterna).</td></tr>
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
-      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Slå ihop med halvan från läsårets början</span>, <span class="ui">Slå ihop med halvan från …</span> (en delad lektions halvor kan slås ihop igen), <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>.</td></tr>
+      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>. Sist, för en delad lektion, <span class="ui">Slå ihop med halvan från läsårets början</span> eller <span class="ui">Slå ihop med halvan från …</span>, som slår ihop halvorna igen.</td></tr>
       <tr><td class="k"><span class="ui">Parkering</span>, <span class="ui">Sätt tillbaka</span></td><td>Under brädet</td><td>Dra en lektion hit för att lyfta ut den tillfälligt, till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Du drar tillbaka den till brädet i den kombinerade vyn, och <span class="ui">Sätt tillbaka</span> på kortet, som finns i alla vyer, lägger den där den stod.</td></tr>
       <tr><td class="k"><span class="ui">Byt plats</span>, <span class="ui">Flytta</span>, <span class="ui">Byt sal</span>, <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>, <span class="ui">Lås</span>, <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span>, <span class="ui">Markera samma ämne</span>, <span class="ui">Rensa</span></td><td>Raden för markerade</td><td>Visas så snart en lektion är markerad (skift-klick, eller skift-Enter), med antalet markerade. <span class="ui">Byt plats</span> kräver exakt två; <span class="ui">Markera samma ämne</span> lägger till vyns lektioner i samma ämnen; <span class="ui">Rensa</span> tar bort markeringen; de andra gäller alla markerade på en gång (avsnitten om att flytta flera lektioner på en gång och om att byta sal eller lärare, parkera och låsa flera på en gång).</td></tr>
       <tr><td class="k"><span class="ui">Gör plats</span></td><td>På en upptagen tid</td><td>När tiden du släpper på är upptagen: erbjuder att flytta det som står där (avsnittet om att göra plats när tiden är upptagen).</td></tr>
@@ -14474,6 +14477,11 @@
         <td class="k">Körningen avbröts innan den blev klar</td>
         <td>Oftast för att tjänsten startades om: varje driftsättning startar om tjänsten, och en körning som pågår då avbryts. Det kan också vara en körning vars svar inte kunde sparas, eller vars sparade svar blev för gammalt för att skrivas in (efter 24 timmar). Har motorn hunnit svara och svaret finns kvar står det i stället <em>Motorn svarade, men schemat hann inte skrivas in</em> (raden nedan). Meddelandet säger ungefär hur länge den hade pågått när tjänsten sist hördes av.</td>
         <td>Titta i grundschemat om något hann skrivas, och kör annars Generera igen. Oftast skrevs inget schema, och då är schemat som det var.</td>
+      </tr>
+      <tr>
+        <td class="k">Körningen blev klar, men servern kunde inte skriva ner att den är slut</td>
+        <td>Motorn hade svarat, och veckan var skriven om svaret var ett schema. Det som misslyckades var den sista skrivningen, den om själva körningen, till exempel för att databasen var upptagen. Körningen står som misslyckad fast det den skrev finns kvar.</td>
+        <td>Tryck <span class="ui">Granska schemat</span> och titta om veckan står där, innan du kör Generera igen.</td>
       </tr>
       <tr>
         <td class="k">Motorn svarade, men schemat hann inte skrivas in</td>

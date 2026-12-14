@@ -722,3 +722,24 @@ describe("a refusal of one lov in a list", () => {
     expect(apiErrorText(error, swedish)).toBe("Slutdatumet måste ligga inom läsåret (a – b).");
   });
 });
+
+/** An import that finds a post of its file gone when it writes (g732): the web says that nothing was saved, as the gateway's own sentence does, and not the general sentence of a post that is not in the year. */
+describe("an import whose timplanspost was removed meanwhile", () => {
+  const gone = apiError(404, "En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.", "IMPORT_TEACHING_POST_GONE");
+  const elsewhere = apiError(404, "Timplansposten finns inte.", "TEACHING_POST_NOT_FOUND");
+
+  it("says that nothing was saved and to read the file in again, in both languages", () => {
+    expect(apiErrorText(gone, swedish)).toMatch(/Inget sparades\. Läs in filen igen\./);
+    expect(apiErrorText(gone, english)).toMatch(/Nothing was saved\. Read the file in again\./);
+  });
+
+  it("is not the sentence of a post that is not in the year", () => {
+    expect(apiErrorText(gone, swedish)).not.toBe(apiErrorText(elsewhere, swedish));
+    expect(apiErrorText(gone, english)).not.toBe(apiErrorText(elsewhere, english));
+  });
+
+  it("calls the post a curriculum entry in English, as the navigation does (a teaching post is a tjänst)", () => {
+    expect(apiErrorText(gone, english)).toMatch(/curriculum entry/);
+    expect(apiErrorText(gone, english)).not.toMatch(/teaching post/i);
+  });
+});
