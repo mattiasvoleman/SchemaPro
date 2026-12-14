@@ -8883,3 +8883,42 @@ Whether the ones that go on are right is a question for the jurist (the sakbeskr
 **Rolling back.** The gateway and the web can be rolled back; the tables and the new functions can stay and nothing reads them. To restore the three bodies as they were, run the `CREATE OR REPLACE` of `20270224090000_jobbens_ovriga_dorrar_svarar_inte_en_inloggning` for them (their md5 above are the ones before); the objects can be dropped after (`DROP TABLE "FixedCleaningDecisions", "FixedCleaningSettings"; DROP FUNCTION app.fixed_cleanings_waiting(interval), app.fixed_cleanings_waiting_for(uuid, interval), app.fixed_cleanings_run_today(), app.fixed_cleanings_run(uuid, timestamptz), app.fixed_cleaning_decision_is_logged(), app.fixed_cleaning_decisions_are_append_only(), app.fixed_cleaning_settings_are_stamped();`) and `prisma migrate resolve --rolled-back 20270403090000_de_fasta_stadningarna_kan_pausas_for_skolan`. After a rollback of the bodies the three cleanings run again for every school, and the history is gone with the table.
 
 **Tests.** `scripts/test/probe-fasta-stadningar.ts` (CI, after the demo reset probe) holds the rule at the turn of the year in five zones, the three cleanings' gates, the history (written by the trigger, kept as it was, the person's name nulled with the person) and the counts against what the three remove and against their boundaries, and each has a mutant that fails it; `scripts/test/rls-policies.sql` sections 570 (the tables, their arms, columns, privileges, triggers and functions) and 571 (who reads and writes the decision and its history, and who is told what the first night would take); `test/admin-areas.e2e-spec.ts` (the route: who may decide and the body's shape); `src/gallring/gallring.service.spec.ts` and `web/app/[locale]/(app)/admin/dataskydd/page.test.tsx` (the page).
+
+## 57. A mail address is one person's in a school, in whatever case it is written ("Adressnyckeln", omgång 18, P4)
+
+`Users` has had the key (`schoolId`, `email`) since the first migration, and it compares bytes: `Anna@skola.se` and `anna@skola.se` are two rows to it. The gateway compares without case on every write (`assertAddressIsFree` in `src/users/users.service.ts`, and the import reads an address with `mode: 'insensitive'`), but two writes at the same moment could both pass it, and a path that does not ask (a SQL function, a script) was never stopped. The database now has its own key (g718 H-1, g481 L-4).
+
+### 57.1 What the migration is
+
+`20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage`, one transaction, three steps:
+
+1. `LOCK TABLE "Users" IN SHARE MODE NOWAIT`, in a loop with a 30 s ceiling and `lock_timeout` 5 s. Writes to `Users` wait for the file; reads and the `KEY SHARE` of the foreign keys that point at `Users` do not. It never waits while it holds a lock, and after 30 s it stops with nothing changed and can be run again (`prisma migrate resolve --rolled-back 20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage`, then deploy).
+2. It counts the addresses that two or more people of one school hold when case is ignored (`GROUP BY "schoolId", lower("email") HAVING count(*) > 1`). If there is one it **stops with the count and changes nothing**: the message never names an address, and it does not clean up for the school, because which of two people keeps an address is the school's to say.
+3. `CREATE UNIQUE INDEX "Users_schoolId_lower_email_key" ON "Users" ("schoolId", lower("email"))`, and a `COMMENT` on it. A person with no address (`NULL`) has no entry to clash with, so a school can still have any number of pupils without one. The same address in two schools is still two rows (a login can belong to several schools, §12).
+
+**The old key stays** (`Users_schoolId_email_key`, the `@@unique([schoolId, email])` of `schema.prisma`): a Prisma call on `schoolId_email` and every `ON CONFLICT ("schoolId", "email")` reads it, and the new key is the stricter one, so the old protects nothing the new does not. Prisma cannot say a key on an expression, so `schema.prisma` does not mention the new one (as `HuvudmanMembers_huvudmanId_email_key`, 20261212090000).
+
+**A write that meets the key** gets SQLSTATE `23505`, which the gateway's filter answers as the 409 it answers `P2002` with ("A resource with the same unique identifier already exists."), as `assertAddressIsFree` does. The import reports it on the row (`writePeople`).
+
+### 57.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). The API before the release does not know the key and keeps working: it asks for the address without case itself. The API after it, with no migration, also works; the key is the database's own.
+
+**Before it**, as the owner: `prisma migrate status` lists exactly this migration as pending; the file's checksum (sha256, what Prisma records) is `1b5c06a2fa26d5808fad9b87695d4459253d608ba15ec7a8ddbecaf65ce0968d`; and, to know the migration will not stop, `SELECT count(*) FROM (SELECT 1 FROM "Users" WHERE "email" IS NOT NULL GROUP BY "schoolId", lower("email") HAVING count(*) > 1) d` is 0 (the migration asks the same, in the same transaction that holds the lock).
+
+**After it:** `SELECT indexdef FROM pg_indexes WHERE indexname = 'Users_schoolId_lower_email_key'` is `CREATE UNIQUE INDEX "Users_schoolId_lower_email_key" ON public."Users" USING btree ("schoolId", lower(email))`, and `prisma migrate status` is up to date.
+
+**What it costs:** writes to `Users` wait while the index is built, and nothing else does. Measured on a throwaway Postgres 16 in Docker on a laptop (not production, and not its hardware), in one transaction with the migration file as it stands: with 100 000 further rows in `Users` the check took 74 ms and the build 123 ms, about 0.2 s; with 1 000 000 further rows the check took 1.1 s and the build 1.9 s, about 3 s. A school's whole `Users` table is a small fraction of that. If a write that arrives meanwhile cannot wait, it waits for the length of the file and then goes on; nothing is refused.
+
+**Rolling back.** The gateway and the web can be rolled back with nothing to undo: the key refuses only what the gateway would have refused as a duplicate. To remove the key: `DROP INDEX "Users_schoolId_lower_email_key"` (it takes an `ACCESS EXCLUSIVE` lock for the moment it runs), and `prisma migrate resolve --rolled-back 20270406090000_en_adress_finns_en_gang_per_skola_oavsett_skiftlage` if the migration is to be run again.
+
+**Tests.** Section `607o` of `scripts/test/rls-owner-checks.sql` (CI, the RLS job): the key is there and on the lower-cased address; a second person with the address in capitals or in lower case is refused by it, also as a change to another person's address; a person may change the case of their own address; the same address in another school is allowed; three pupils with no address in one school are allowed. With the key dropped the section fails.
+
+### 57.3 The import no longer gives an address to a pupil it cannot tell from another (g732 F2)
+
+A students file with an address on a row gives it to the one pupil of that name in that class who has none (a second upload with the addresses added, *Personer utan e-postadress*, §7.2). That is a guess by name, and it put an address on the wrong pupil in two cases, both closed in `ImportService.importPeople`:
+
+- **A pupil who has left** (`isActive = false`) was still a candidate. A new pupil with the same name was taken for them, got their row and the new pupil's address was never made a person. Only an active pupil is read now.
+- **The name stands on two rows of the file.** The pupil the school has could be either, and the address went to whichever the file listed first. Both rows are now refused with the sentence that already told two pupils with no address apart (*Det finns flera elever som heter … i klassen, i registret eller på raderna i filen …*), and nobody is made or changed: the administrator gives the address under *Personer*.
+
+**What is left:** a new pupil with the same name and class as an active pupil who has no address, and who is not in the file, is still taken for that pupil. Nothing in a row says otherwise (a file has no date of birth and no id), and the report says `updated`, not `created`. A school that has namesakes in a class gives their addresses under *Personer*.

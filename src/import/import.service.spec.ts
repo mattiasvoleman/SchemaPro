@@ -300,6 +300,33 @@ describe('ImportService', () => {
         expect(users.create).not.toHaveBeenCalled();
       });
 
+      it('is not given an address when the file has that name on two rows: a second pupil of that name is in the file, and the one the school has could be either (g732 F2)', async () => {
+        held([{ id: 'p1', firstName: 'Alma', lastName: 'Berg', studentGroupId: GROUP_7A }]);
+
+        const report = await upload([
+          { firstName: 'Alma', lastName: 'Berg', email: 'alma1@example.com', className: '7A' },
+          { firstName: 'Alma', lastName: 'Berg', email: 'alma2@example.com', className: '7A' },
+        ]);
+
+        expect(report.errors).toEqual([
+          { row: 1, message: expect.stringContaining('flera elever') },
+          { row: 2, message: expect.stringContaining('flera elever') },
+        ]);
+        expect(users.update).not.toHaveBeenCalled();
+        // The second row is not made either: a pupil made beside the one with no address would be the same two pupils again.
+        expect(users.create).not.toHaveBeenCalled();
+      });
+
+      it('reads only the pupils who are at the school as the ones a row may give an address: one who has left is nobody the file means (g732 F2)', async () => {
+        held([]);
+
+        await upload([{ firstName: 'Alma', lastName: 'Berg', email: 'alma@example.com', className: '7A' }]);
+
+        expect(tx.user.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { role: 'STUDENT', email: null, isActive: true } }));
+        // ... and a new pupil of that name is made, not an address given to somebody who has gone.
+        expect(users.create).toHaveBeenCalledWith(expect.objectContaining({ email: 'alma@example.com' }), expect.anything());
+      });
+
       it('is skipped, not made twice, when the address the file gives is a pupil\'s already', async () => {
         held([{ id: 'p1', firstName: 'Alma', lastName: 'Berg', studentGroupId: GROUP_7A }]);
         users.update.mockRejectedValueOnce(new ConflictException('taken'));

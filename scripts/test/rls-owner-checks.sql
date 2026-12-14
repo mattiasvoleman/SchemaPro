@@ -9765,3 +9765,56 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- 607o ----------------------------------------------------------------------
+-- En adress är en person i skolan, i vilket skiftläge den än skrivs (P4, 20270406090000): nyckeln ("schoolId", lower("email")) stöter ut en andra
+-- person med samma adress, också vid en ändring, släpper in samma adress i en annan skola (en inloggning kan ha flera) och tillåter hur många personer
+-- som helst utan adress. Ägarens rader: gatewayens egen jämförelse (assertAddressIsFree) prövas i users.service.spec.ts, och här vad databasen gör när den inte frågas.
+BEGIN;
+CREATE FUNCTION pg_temp.ae_refuses(p_sql text, p_what text) RETURNS void LANGUAGE plpgsql AS $f$
+BEGIN
+  EXECUTE p_sql;
+  RAISE EXCEPTION 'adress 607o: % was not refused', p_what;
+EXCEPTION WHEN unique_violation THEN
+  IF position('Users_schoolId_lower_email_key' IN SQLERRM) = 0 THEN
+    RAISE EXCEPTION 'adress 607o: % was refused, but not by the address key: %', p_what, SQLERRM;
+  END IF;
+END
+$f$;
+DO $$
+DECLARE
+  school uuid;
+  other uuid;
+  one uuid;
+BEGIN
+  SELECT s.id INTO school FROM "Schools" s ORDER BY s.id LIMIT 1;
+  SELECT s.id INTO other FROM "Schools" s WHERE s.id <> school ORDER BY s.id LIMIT 1;
+  PERFORM pg_temp.ut_expect('607o the key is there and is on the lower-cased address',
+    (SELECT (pg_get_indexdef(i.indexrelid) LIKE '%UNIQUE%("schoolId", lower(email))%')::text
+       FROM pg_index i WHERE i.indexrelid = '"Users_schoolId_lower_email_key"'::regclass), 'true');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (school, 'ae-Anna@example.invalid', 'Ae', 'Anna', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO one;
+  -- Another spelling of the same address, as a new person and as a change to an old one.
+  PERFORM pg_temp.ae_refuses(format($q$INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (%L, 'AE-ANNA@example.invalid', 'Ae', 'Två', 'TEACHER', gen_random_uuid(), true, now())$q$, school), 'a second person with the address in capitals');
+  PERFORM pg_temp.ae_refuses(format($q$INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (%L, 'ae-anna@example.invalid', 'Ae', 'Tre', 'STUDENT', gen_random_uuid(), true, now())$q$, school), 'a second person with the address in lower case');
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (school, 'ae-bertil@example.invalid', 'Ae', 'Bertil', 'TEACHER', gen_random_uuid(), true, now());
+  PERFORM pg_temp.ae_refuses(format($q$UPDATE "Users" SET email = 'Ae-Anna@Example.Invalid' WHERE "schoolId" = %L AND email = 'ae-bertil@example.invalid'$q$, school), 'a change to the address of another person');
+  -- The same person may change the case of their own address.
+  UPDATE "Users" SET email = 'AE-ANNA@example.invalid' WHERE id = one;
+  PERFORM pg_temp.ut_expect('607o a person changes the case of their own address', (SELECT email FROM "Users" WHERE id = one), 'AE-ANNA@example.invalid');
+  -- An address in another school is another person: one login may belong to several schools.
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (other, 'ae-anna@example.invalid', 'Ae', 'Annan skola', 'TEACHER', gen_random_uuid(), true, now());
+  PERFORM pg_temp.ut_expect('607o the address is held in both schools',
+    (SELECT count(*)::text FROM "Users" WHERE lower(email) = 'ae-anna@example.invalid'), '2');
+  -- A person with no address has nothing to clash with, and any number of them stand in one school.
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    SELECT school, NULL, 'Ae', 'Utan ' || n, 'STUDENT', gen_random_uuid(), true, now() FROM generate_series(1, 3) n;
+  PERFORM pg_temp.ut_expect('607o three pupils with no address in one school',
+    (SELECT count(*)::text FROM "Users" WHERE "schoolId" = school AND email IS NULL AND "firstName" = 'Ae'), '3');
+  RAISE NOTICE 'ut 607o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;

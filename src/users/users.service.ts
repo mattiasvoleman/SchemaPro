@@ -1590,8 +1590,9 @@ function recordedATimplanDecision(
  * An address no other person of the school has, in either case (g481-L-4). The key of `Users` is (schoolId, email) and compares bytes, so `Anna@skola.se` and
  * `anna@skola.se` are two rows to it, and a PATCH or a create could give two people one address: the import looks an address up without case (`mode:
  * 'insensitive'`) and then finds two. A mail address is read without case, so the second is refused as the first duplicate is, with the same 409.
- * Asked in the transaction that writes; two writes at the same moment can still pass it together (the database has no key that ignores case), which is
- * the slimmer window it was before.
+ * Asked in the transaction that writes, to say it first and in the school's own sentence; two writes at the same moment can pass it together, and the
+ * database's own key (`Users_schoolId_lower_email_key` on (schoolId, lower(email)), 20270406090000, P4) then refuses the second: a unique violation the
+ * filter answers as the same 409.
  */
 async function assertAddressIsFree(tx: PrismaClient, schoolId: string, email: string, exceptId?: string): Promise<void> {
   const taken = await tx.user.findFirst({
