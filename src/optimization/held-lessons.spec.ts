@@ -277,6 +277,74 @@ describe('chooseHeldLessons: a lesson cut from a week is one lesson', () => {
   });
 });
 
+/*
+ * A lesson cut from a week is two rows in the table and one lesson on the board, and a run says of itself how many lessons it held and let go as the board counts them (g669b L-3):
+ * `heldLessons` and `releasedLessons` count the halves once, where `held` and `released` stay the rows the write and the fetch work with.
+ */
+describe('chooseHeldLessons: counted by the lesson as the board shows it (g669b L-3)', () => {
+  const cut = (day: number) => ({
+    first: lesson({ dayOfWeek: day, endDate: new Date('2026-12-18') }),
+    second: lesson({ dayOfWeek: day, startDate: new Date('2026-12-19') }),
+  });
+
+  it('counts the halves of a held lesson as one, beside the lessons that are whole', () => {
+    const { first, second } = cut(1);
+    const other = lesson({ dayOfWeek: 2 });
+    const choice = chooseHeldLessons([first, second, other], [], [post({ lessonsPerWeek: 2 })]);
+    expect(choice.held).toHaveLength(3);
+    expect(choice.heldLessons.map((ids) => [...ids].sort())).toEqual(expect.arrayContaining([[first.id, second.id].sort(), [other.id]]));
+    expect(choice.heldLessons).toHaveLength(2);
+    expect(choice.releasedLessons).toEqual({});
+  });
+
+  it('counts a cut lesson the post has no lesson for as one let go, whose two rows are both in `released`', () => {
+    const { first, second } = cut(3);
+    const other = lesson({ dayOfWeek: 1 });
+    const choice = chooseHeldLessons([first, second, other], [], [post({ lessonsPerWeek: 1 })]);
+    expect(choice.held).toEqual([other.id]);
+    expect(choice.heldLessons).toEqual([[other.id]]);
+    expect(releasedOf(choice)).toEqual({ [first.id]: 'MORE_THAN_ASKED', [second.id]: 'MORE_THAN_ASKED' });
+    expect(choice.releasedLessons).toEqual({ MORE_THAN_ASKED: 1 });
+  });
+
+  it('counts the halves of a lesson whose post is gone as one', () => {
+    const { first, second } = cut(1);
+    const choice = chooseHeldLessons([first, second], [], []);
+    expect(choice.released.size).toBe(2);
+    expect(choice.releasedLessons).toEqual({ NO_POST: 1 });
+  });
+
+  it('counts the halves of a lesson outside the post\'s period as one, and two cut lessons as two', () => {
+    const [a, b] = [cut(1), cut(2)];
+    const narrowed = post({ lessonsPerWeek: 2, startDate: new Date('2027-01-11'), endDate: new Date('2027-06-11') });
+    const choice = chooseHeldLessons([a.first, a.second, b.first, b.second], [], [narrowed]);
+    expect(choice.released.size).toBe(4);
+    expect(choice.releasedLessons).toEqual({ OTHER_WEEKS: 2 });
+  });
+
+  it('does not join two lessons that only share a day: their weeks do not follow on from each other', () => {
+    const [x, y] = [lesson({ dayOfWeek: 1, endDate: new Date('2026-12-18') }), lesson({ dayOfWeek: 1, startDate: new Date('2027-01-11') })];
+    const choice = chooseHeldLessons([x, y], [], []);
+    expect(choice.releasedLessons).toEqual({ NO_POST: 2 });
+  });
+
+  it('counts a lesson once when one of its halves is held and the other let go (the post begins on the day the lesson was cut)', () => {
+    const { first, second } = cut(1);
+    const choice = chooseHeldLessons([first, second], [], [post({ lessonsPerWeek: 1, startDate: new Date('2026-12-19') })]);
+    expect(choice.held).toEqual([second.id]);
+    expect(releasedOf(choice)).toEqual({ [first.id]: 'OTHER_WEEKS' });
+    expect(choice.heldLessons).toHaveLength(1);
+    expect(choice.releasedLessons).toEqual({});
+  });
+
+  it('counts a chain with a half the school took over once, by the machine\'s half that is held', () => {
+    const { first, second } = cut(1);
+    const choice = chooseHeldLessons([second], [first], [post({ lessonsPerWeek: 1 })]);
+    expect(choice.held).toEqual([second.id]);
+    expect(choice.heldLessons).toEqual([[second.id]]);
+  });
+});
+
 describe('chooseHeldLessons: lengths', () => {
   it('holds each lesson of a post with two lengths at the length it answers, and lets go a second lesson of the longer length', () => {
     const long = lesson({ minutes: 80, dayOfWeek: 1 });

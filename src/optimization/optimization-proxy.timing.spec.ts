@@ -748,7 +748,7 @@ describe('OptimizationProxyService: the road to the engine closes a request that
       expect(said[0]).toContain('the API waits 290 s at most');
       // The search is cut short of its 540 s, to what the deadline leaves it; 235 is the budget that would fit whole
       // and is the remedy's number, not the search's length (the review of #416, L-4).
-      expect(said[0]).toContain('its search is cut short of its 540 s');
+      expect(said[0]).toContain('its search is cut short of its 540 s where the deadline leaves it less');
       expect(said[0]).toContain('set SOLVER_MAX_TIME_SECONDS on the engine to 235 or less');
       expect(said[0]).not.toContain('about 235 s');
     });
@@ -785,7 +785,7 @@ describe('OptimizationProxyService: the road to the engine closes a request that
       expect(thrown.getResponse()).toMatchObject({ code: 'ENGINE_PATH_CLOSED', params: { elapsedSeconds: 290, pathLimitSeconds: 300 } });
       // The wait ended here, and the road closed nothing: the log does not say it did (g421 L-2).
       const said = errored.mock.calls.map(([line]) => String(line));
-      expect(said.some((line) => line.includes('The wait for the AI engine') && line.includes('ended after 290 s'))).toBe(true);
+      expect(said.some((line) => line.includes('The wait for the AI engine') && line.includes('ended after 290 s') && line.includes('holds a silent request for 300 s'))).toBe(true);
       expect(said.some((line) => line.includes('closed a call'))).toBe(false);
     } finally {
       errored.mockRestore();
@@ -846,7 +846,7 @@ describe('OptimizationProxyService: a call the road to the engine closed is said
     // It may still be solving: a schemaförslag run keeps its deadline on this, and the page says to wait.
     expect(engineMayStillBeSolving(thrown)).toBe(true);
     // The road did close this one (an edge 502 near its limit), and the log says so (g421 L-2: it says the wait ended only where it did).
-    expect(errors.some((line) => line.includes('The road to the AI engine') && line.includes('closed a call after 285 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
+    expect(errors.some((line) => line.includes('The road to the AI engine') && line.includes('closed a call after 285 s') && line.includes('holds a silent request for 300 s') && line.includes('AI_ENGINE_PATH_IDLE_LIMIT_SECONDS'))).toBe(true);
   });
 
   it.each([

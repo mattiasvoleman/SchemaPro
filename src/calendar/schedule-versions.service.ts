@@ -333,6 +333,18 @@ export class ScheduleVersionsService {
   }
 
   async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}): Promise<RestoreResult> {
+    try {
+      return await this.restoreInTransaction(versionId, user, accepted);
+    } catch (error) {
+      // The 5 s of lockYearForRegeneration holds for the rest of the transaction, the COMMIT too: the constraint that refuses a double booking takes the
+      // year's lock for the lessons there (ML409, 20270331090000), and a confirmation in progress that holds it past the 5 s ends the restore with
+      // a 55P03 from the commit, which no catch inside the body sees. The same answer as for a row a hand edit holds, with nothing written (g675 I-3).
+      if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
+      throw error;
+    }
+  }
+
+  private restoreInTransaction(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance): Promise<RestoreResult> {
     return this.prisma.withRls(user, async (tx) => {
       // The publication lock and the mode, first (publish-mode.ts). In DRAFT the
       // delete below records the published rows of the replaced masters for the
@@ -361,14 +373,9 @@ export class ScheduleVersionsService {
       // 409 SCHEDULE_BUSY with nothing written. The version is read first only
       // because it is what names the year; versions are never edited.
       await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
-      try {
-        return await this.replaceWithVersion(tx, version, user, mode, accepted);
-      } catch (error) {
-        // The 5 s holds for the rest of the transaction; a row a hand edit
-        // holds past it is the same answer.
-        if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
-        throw error;
-      }
+      // The 5 s holds for the rest of the transaction; a row a hand edit holds past it is the same answer, said by restore() above, which also
+      // meets the wait at the COMMIT.
+      return this.replaceWithVersion(tx, version, user, mode, accepted);
     }, { timeoutMs: RESTORE_TIMEOUT_MS });
   }
 

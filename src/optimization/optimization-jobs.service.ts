@@ -522,10 +522,11 @@ export function jobView(
  *
  * SCHEDULE_BUSY is another thing. It is the year's regeneration lock, held for
  * a moment by an apply, a restore or the write at the end of a run, and waited
- * for at most 5 s: a start that finds the start lock taken that long, or the
- * write of a run that finds the regeneration lock taken, answers it. A second
- * Generera start that finds a run going is not busy, it is refused: the index
- * holds even for a start that took no lock.
+ * for at most 5 s: a start that finds the year's lock taken that long (it takes
+ * that first, shared), or the start lock after it, or the write of a run that
+ * finds the regeneration lock taken, answers it. A second Generera start that
+ * finds a run going is not busy, it is refused: the index holds even for a
+ * start that took no lock.
  */
 @Injectable()
 export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
@@ -638,7 +639,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
    *   - 409 GENERATE_ALREADY_RUNNING beside a Generera run of the year that is
    *     going: the partial unique index, which two starts that pass the start
    *     lock one after the other meet too;
-   *   - 409 SCHEDULE_BUSY when the year's start lock is not free within 5 s.
+   *   - 409 SCHEDULE_BUSY when the year's lock (shared, as a hand edit takes it) or its start lock is not free within 5 s, the year's lock
+   *     first (g699 L-6).
    *
    * The sweep runs first, in its own transaction, so a run whose process died
    * does not hold the year until the five-minute job comes round.
@@ -661,6 +663,12 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // for only for its refusal: a year two steps ahead of the active one
       // (R6) is answered at the click, not in a job that fails later.
       await rostersOfYear(tx, user, academicYearId);
+      // Not while the year's grundschema is being rewritten (a Ta in above all: up to two minutes): the year's lock shared, as a hand edit takes it. A run begun then
+      // would read the week from before the rewrite and be refused at its write; and with this lock a Ta in cannot pass beside a run that is just starting.
+      // FIRST, before the start lock below (g699 L-6): the wait for it is up to 5 s, and held behind the start lock it queued every other start of the year
+      // (a second click, a schemaförslag run's start, an analysis) in the same 5 s, so that one of them could be answered for a wait that was not its own.
+      // Every start takes the year's lock and then the start lock, and no one waits for the year's lock with the start lock in hand: no cycle.
+      await lockYearForGrundschemaEdit(tx, academicYearId);
       // Not beside a schemaförslag run of the year (design §3): the run is
       // solving from the draft this job would replace, and an apply of one of
       // its candidates would meet this job's write (GENERATE_STALE) or this
@@ -668,9 +676,6 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // inside its lease and its half hour — so a run whose instance died
       // never locks the button until the sweep comes round.
       await lockYearForSolveStart(tx, academicYearId, SCHEDULE_BUSY);
-      // Nor while the year's grundschema is being rewritten (a Ta in above all: up to two minutes): the year's lock shared, as a hand edit takes it. A run begun then
-      // would read the week from before the rewrite and be refused at its write; and with this lock a Ta in cannot pass beside a run that is just starting.
-      await lockYearForGrundschemaEdit(tx, academicYearId);
       if (await yearHasActiveCandidateRun(tx, academicYearId)) throw candidatesRunning();
       // Nor beside the analysis of a refused run (G6, D2: the engine's cores are shared, and the analysis takes the same year start lock).
       if (await yearHasRunningSuggestions(tx, academicYearId)) throw suggestionsRunning();

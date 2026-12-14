@@ -380,21 +380,32 @@ describe('ScheduleCandidatesService', () => {
         return original ? original(...args) : 0;
       });
       await startAndRun();
+      // Past any rewrite of the year in progress first, so the task's fetch reads its result; and the start lock after it, never held while the
+      // year's lock is waited for (g699 L-6): a start queued behind this one waits for its few statements and not for a rewrite.
+      const rewrite = steps.findIndex((step) => step.includes(`hashtext('grundschema-regenerate')`));
+      expect(rewrite).toBeGreaterThan(-1);
       const lock = steps.findIndex((step) => step.includes(`hashtext('grundschema-solve-start')`));
-      expect(lock).toBeGreaterThan(-1);
+      expect(lock).toBeGreaterThan(rewrite);
       expect(steps[lock - 1]).toContain(`SET LOCAL lock_timeout = '5s'`);
       expect(steps.indexOf('generate-check')).toBeGreaterThan(lock);
-      // Then past any rewrite of the year in progress, so the task's fetch reads its result.
-      const rewrite = steps.findIndex((step) => step.includes(`hashtext('grundschema-regenerate')`));
-      expect(rewrite).toBeGreaterThan(lock);
       // Both before the global start lock: no start holds that one while it waits for a year.
-      expect(steps.findIndex((step) => step.includes(`hashtext('schedule-candidates-start')`))).toBeGreaterThan(rewrite);
+      expect(steps.findIndex((step) => step.includes(`hashtext('schedule-candidates-start')`))).toBeGreaterThan(lock);
     });
 
     it('409 SCHEDULE_BUSY when a rewrite of the year holds it past the 5 s, and inserts nothing', async () => {
       const original = tx.$executeRaw.getMockImplementation()!;
       tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
         if (sqlOf(args).text.includes('grundschema-regenerate')) throw new Error('canceling statement due to lock timeout (55P03)');
+        return original(...args);
+      });
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'SCHEDULE_BUSY' }) });
+      expect(tx.scheduleCandidateRun.create).not.toHaveBeenCalled();
+    });
+
+    it('409 SCHEDULE_BUSY, not CANDIDATES_RUNNING, when the year\'s start lock is not free in 5 s: what is waited for is another start\'s statements, not a run (g699 L-6)', async () => {
+      const original = tx.$executeRaw.getMockImplementation()!;
+      tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
+        if (sqlOf(args).text.includes('grundschema-solve-start')) throw new Error('canceling statement due to lock timeout (55P03)');
         return original(...args);
       });
       await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'SCHEDULE_BUSY' }) });

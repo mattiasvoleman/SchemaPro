@@ -1269,9 +1269,9 @@ async function main(): Promise<void> {
       await editing;
       for (let tries = 0; tries < 100 && (await going()) > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // The order of the two locks a start takes (the start lock, then the year's lock shared) is the order a start of schemaförslag takes them in (the start lock, then the year's lock
-      // exclusive, schedule-candidates.service.ts): the one that has the start lock is the one that waits for the year's. A start that took them the other way round would deadlock
-      // with it (40P01), in one round of two.
+      // The order of the two locks a start takes (the year's lock shared, then the start lock) is the order a start of schemaförslag takes them in (the year's lock exclusive, then the start
+      // lock, schedule-candidates.service.ts): no start waits for the year's lock with the start lock in hand (g699 L-6). A start that took them the other way round would deadlock with it
+      // (40P01), in one round of two. The start of schemaförslag is played by hand here, in its order.
       const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       for (let round = 0; round < 12; round += 1) {
         const other = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
@@ -1280,9 +1280,9 @@ async function main(): Promise<void> {
           try {
             await other.query('BEGIN');
             await other.query(`SET LOCAL lock_timeout = '5s'`);
-            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-solve-start'), hashtext($1::uuid::text))`, [year_]);
-            await pause(Math.floor(Math.random() * 30));
             await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, [year_]);
+            await pause(Math.floor(Math.random() * 30));
+            await other.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-solve-start'), hashtext($1::uuid::text))`, [year_]);
             await pause(30);
             await other.query('COMMIT');
             return 'ok';
