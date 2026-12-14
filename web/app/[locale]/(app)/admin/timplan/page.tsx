@@ -192,15 +192,15 @@ interface Draft {
   versionId: string;
 }
 
-/** 35.6 → "35,6": the field shows the decimal comma a Swedish keyboard types. */
-const weeksText = (weeks: number) => weeks.toFixed(1).replace(".", ",");
+/** 35.6 → "35,6" in Swedish, "35.6" in another language: the field shows the decimal mark its reader types (parseWeeksTenths reads either). */
+const weeksText = (weeks: number, locale: string) => (locale === "sv" ? weeks.toFixed(1).replace(".", ",") : weeks.toFixed(1));
 
-function draftOf(plan: LocalTimplanDetail): Draft {
+function draftOf(plan: LocalTimplanDetail, locale: string): Draft {
   return {
     planId: plan.id,
     cells: draftFromEntries(plan.entries),
     name: plan.name,
-    weeks: weeksText(plan.planningWeeks),
+    weeks: weeksText(plan.planningWeeks, locale),
     versionId: plan.nationalTimplanVersionId,
   };
 }
@@ -239,7 +239,7 @@ export default function TimplanPage() {
   const [selectedVerdict, setSelectedVerdict] = useState<number | null>(null);
 
   const shown = plan && plan.id === activeId ? plan : null;
-  const base = useMemo(() => (shown ? draftOf(shown) : null), [shown]);
+  const base = useMemo(() => (shown ? draftOf(shown, locale) : null), [shown, locale]);
   // The edit survives a refetch of the same plan — a PATCH that lands before
   // the PUT must not wipe the cells still waiting to be sent — and is dropped
   // the moment another plan is shown.
@@ -612,7 +612,7 @@ export default function TimplanPage() {
                       data-writes="PLANERING"
                       variant="ghost"
                       size="sm"
-                      onClick={() => change({ weeks: weeksText(SUGGESTED_WEEKS) })}
+                      onClick={() => change({ weeks: weeksText(SUGGESTED_WEEKS, locale) })}
                     >
                       {t("weeksUseSuggestion")}
                     </Button>

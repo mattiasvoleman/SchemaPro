@@ -1,3 +1,4 @@
+import { useLocale } from "next-intl";
 import { sortByName } from "@/lib/sorting";
 import type { SubjectLoad, TeacherLoad, TeacherLoadReport } from "@/lib/teacher-load";
 
@@ -65,6 +66,12 @@ export function formatPercent(value: number): string {
   return formatFigure(value, "sv");
 }
 
+/** `formatPercent` in the reader's language (the decimal comma is Swedish's: a page in English writes "53.3"). One argument, as `formatPercent` takes it: callers pass it to `map` (g451 L-2). */
+export function useFormatPercent(): (value: number) => string {
+  const locale = useLocale();
+  return (value) => formatFigure(value, locale);
+}
+
 /**
  * What a cell prints: standardvecka minutes in the subject, or the SCB share
  * of the post. Null for an empty cell, and null (not "0") for the percent view
@@ -74,12 +81,13 @@ export function cellValue(
   teacher: Pick<TeacherLoad, "subjects">,
   subjectId: string,
   unit: UnitView,
+  percent: (value: number) => string = formatPercent,
 ): { subject: SubjectLoad; text: string } | null {
   const subject = teacher.subjects.find((entry) => entry.subjectId === subjectId);
   if (!subject) return null;
   if (unit === "minutes") return { subject, text: String(subject.minutesPerWeek) };
   if (subject.percentOfEmployment === null) return null;
-  return { subject, text: `${formatPercent(subject.percentOfEmployment)} %` };
+  return { subject, text: `${percent(subject.percentOfEmployment)} %` };
 }
 
 /** The groups a teacher carries in one subject, for the cell's tooltip. */

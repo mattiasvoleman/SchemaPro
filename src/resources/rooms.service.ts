@@ -6,7 +6,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { assertRoomTypeIsTheSchools } from './room-type-ref';
 import type { CreateRoomDto, UpdateRoomDto } from './dto/room.dto';
-import { ROOM_GRADES_ORDER } from '../common/kept-sentences';
+import { ROOM_GRADES_ORDER } from '../common/problems';
 import { ROOM_HAS_PLACEMENTS, ROOM_SOLE_LOCK } from '../common/problems';
 
 @Injectable()

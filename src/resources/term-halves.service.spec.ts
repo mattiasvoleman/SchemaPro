@@ -577,6 +577,22 @@ describe('TermHalvesService', () => {
       expect(data[1]).toEqual(expect.objectContaining({ startDate: day('2027-06-11'), endDate: null }));
     });
 
+    it('cuts the list of halves to what a param may hold, so that the sentence is still said in the reader’s language', async () => {
+      const long = 'Slöjd med mycket långt ämnesnamn '.repeat(4).trim();
+      tx.teachingRequirement.findMany.mockResolvedValue([
+        { studentGroup: { name: '7A:1' }, subject: { name: long } },
+        { studentGroup: { name: '7A:2' }, subject: { name: long } },
+      ]);
+
+      const error = await service.split(POST, DTO, admin).catch((e: unknown) => e);
+
+      const { params } = (error as ConflictException).getResponse() as { params: { taken: string; count: number } };
+      expect(params.count).toBe(2);
+      expect([...params.taken].length).toBe(191);
+      expect(params.taken.length).toBeLessThanOrEqual(200);
+      expect(params.taken.endsWith('…')).toBe(true);
+    });
+
     it('a half that already has a post in one of the subjects, naming it', async () => {
       tx.teachingRequirement.findMany.mockResolvedValue([
         { studentGroup: { name: '7A:2' }, subject: { name: 'Textilslöjd' } },
@@ -588,6 +604,7 @@ describe('TermHalvesService', () => {
       expect((error as ConflictException).getResponse()).toEqual({
         message: '7A:2 har redan en post i Textilslöjd. Ta bort den eller välj ett annat ämne.',
         code: HALF_HAS_SUBJECT,
+        params: { taken: '7A:2 (Textilslöjd)', count: 1 },
       });
       nothingWritten();
     });
@@ -1055,7 +1072,7 @@ describe('TermHalvesService', () => {
         .split(POST, { ...SWAP, subjects: [{ subjectId: HEMKUNSKAP }] } as never, admin)
         .catch((e: unknown) => e);
 
-      expect((error as BadRequestException).getResponse()).toMatchObject({ code: TERM_ADJUSTED_POST_INVALID });
+      expect((error as BadRequestException).getResponse()).toMatchObject({ code: TERM_ADJUSTED_POST_INVALID, params: { kind: 'NEEDS_TWO', className: '', subjects: '' } });
       expect(tx.teachingRequirement.findFirst).not.toHaveBeenCalled();
       expect(tx.teachingRequirement.deleteMany).not.toHaveBeenCalled();
     });
@@ -1069,7 +1086,7 @@ describe('TermHalvesService', () => {
       const error = await service.split(POST, { ...SWAP, ...change } as never, admin).catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(BadRequestException);
-      expect((error as BadRequestException).getResponse()).toMatchObject({ code: TERM_ADJUSTED_POST_INVALID });
+      expect((error as BadRequestException).getResponse()).toMatchObject({ code: TERM_ADJUSTED_POST_INVALID, params: { kind: 'NOT_THE_CLASS', className: expect.any(String), subjects: expect.stringMatching(/^[^,]+(, [^,]+)*$/) } });
       expect(tx.teachingRequirement.deleteMany).not.toHaveBeenCalled();
       expect(tx.teachingRequirement.update).not.toHaveBeenCalled();
     });

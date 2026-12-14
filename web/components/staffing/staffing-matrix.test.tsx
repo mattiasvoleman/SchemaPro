@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { TeacherLoad, TeacherLoadReport } from "@/lib/teacher-load";
 import { StaffingMatrix } from "./staffing-matrix";
 
+const reader = vi.hoisted(() => ({ locale: "sv" }));
 vi.mock("next-intl", () => ({
+  useLocale: () => reader.locale,
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));
@@ -233,6 +235,17 @@ describe("StaffingMatrix", () => {
     );
   });
 
+  it("writes the percent view with the reader's decimal mark: a point on an English page", () => {
+    reader.locale = "en";
+    try {
+      renderMatrix({ unit: "percent" });
+      const anna = screen.getByRole("row", { name: /Anna Ek/ });
+      expect(within(anna).getAllByRole("cell")[0]?.textContent).toBe("53.3 %");
+    } finally {
+      reader.locale = "sv";
+    }
+  });
+
   it("switches the cells to percent of employment, and leaves a teacher without a post empty", () => {
     renderMatrix({ unit: "percent" });
     const anna = screen.getByText("Anna Ek").closest("tr")!;
@@ -353,6 +366,8 @@ describe("StaffingMatrix", () => {
     expect(within(anna).getByText("100 → 80")).toBeInTheDocument();
     expect(within(anna).getByText("periodPercentSteps(100 % → 80 %)")).toBeInTheDocument();
     expect(within(bo).getByText("80")).toBeInTheDocument();
+    // The mark is a Badge, which is a div: no paragraph may hold it (g447 L-2). jsdom keeps what React made, so it is seen here; React's own warning is not an error.
+    expect(document.querySelector("p div")).toBeNull();
   });
 
   it("gives a stretch with no taught week no status, and a period over the whole year its own grad", () => {

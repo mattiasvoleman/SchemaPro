@@ -22,6 +22,8 @@ const state = vi.hoisted(() => ({
   profile: { id: "u-admin" } as Record<string, unknown>,
   rec: { data: undefined as unknown, isLoading: false, isError: false, error: null as unknown },
   recArgs: [] as unknown[][],
+  locale: "sv",
+  posts: null as unknown[] | null,
 }));
 
 vi.mock("@/lib/csv-export", async (original) => ({
@@ -44,7 +46,7 @@ vi.mock("./use-staffing-reconciliation", () => ({
 }));
 vi.mock("@/lib/staffing-queries", () => ({
   useStaffingLoad: () => ({
-    data: { loadModel: "MINUTES", teachers: [uppdragLoad] },
+    data: { loadModel: "MINUTES", teachers: state.posts ?? [uppdragLoad] },
     isLoading: false,
     isError: false,
   }),
@@ -70,7 +72,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.f
 const markedAmong = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/protected-people", () => ({ markedAmong }));
 vi.mock("next-intl", () => ({
-  useLocale: () => "sv",
+  useLocale: () => state.locale,
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     `${namespace === "timplanCoverage.delivered.cause" ? "cause." : ""}${key}${
       values ? `(${Object.values(values).join("|")})` : ""
@@ -134,6 +136,8 @@ describe("Rapporter › Tjänstefördelning", () => {
     state.years = [YEAR_1];
     state.profile = { id: "u-admin" };
     state.rec = { data: response(), isLoading: false, isError: false, error: null };
+    state.locale = "sv";
+    state.posts = null;
   });
 
   it("asks for the active year with the gateway's default range, and states the range it used", () => {
@@ -156,6 +160,14 @@ describe("Rapporter › Tjänstefördelning", () => {
     expect(within(anna).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
       "Anna Öberg", "80 %", "2400", "2380", "2200", "-200", "0", "120", "80", "60",
     ]);
+  });
+
+  it("writes a post with the reader's decimal mark: a point on an English page", () => {
+    state.locale = "en";
+    state.posts = [{ ...uppdragLoad, employment: { ...uppdragLoad.employment!, employmentPercent: 53.3 }, periods: [] }];
+    render(<StaffingReport />);
+    const anna = screen.getByRole("button", { name: "showLines(Anna Öberg)" }).closest("tr")!;
+    expect(within(anna).getAllByRole("cell")[1]?.textContent).toBe("53.3 %");
   });
 
   it("unfolds a teacher's lines per subject and group, naming the samläsning", async () => {

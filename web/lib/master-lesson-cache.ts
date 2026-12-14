@@ -111,12 +111,20 @@ export function patchLesson(queryClient: QueryClient, id: string, fields: Lesson
   return remembered;
 }
 
+/** The year's list is read by day, start and id (lib/queries.ts useMasterLessons): a row put in goes where a read would have it, so that two lessons at one time do not change lanes at the next read (g463 L-4). */
+const inReadOrder = (lessons: readonly MasterLesson[], lesson: MasterLesson): MasterLesson[] => {
+  const after = (held: MasterLesson): boolean =>
+    held.dayOfWeek > lesson.dayOfWeek || (held.dayOfWeek === lesson.dayOfWeek && (held.startTime > lesson.startTime || (held.startTime === lesson.startTime && held.id > lesson.id)));
+  const at = lessons.findIndex(after);
+  return at === -1 ? [...lessons, lesson] : [...lessons.slice(0, at), lesson, ...lessons.slice(at)];
+};
+
 /** A lesson the gateway made: put in its year's list, once. */
 export function addLesson(queryClient: QueryClient, lesson: MasterLesson): void {
   for (const [key, lessons] of yearLists(queryClient)) {
     if (key[1] !== lesson.academicYearId) continue;
     if (lessons.some((held) => held.id === lesson.id)) continue;
-    queryClient.setQueryData(key, [...lessons, lesson]);
+    queryClient.setQueryData(key, inReadOrder(lessons, lesson));
   }
 }
 
@@ -146,7 +154,7 @@ export function putBack(queryClient: QueryClient, remembered: Remembered | undef
     if (!lessons || !row) continue;
     const at = lessons.findIndex((lesson) => lesson.id === id);
     if (at === -1) {
-      queryClient.setQueryData(key, [...lessons, row]);
+      queryClient.setQueryData(key, inReadOrder(lessons, row));
       continue;
     }
     // The lesson stands there, and is not what the write laid: a colleague's change was read since (readHeard), or the year was.

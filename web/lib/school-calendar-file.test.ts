@@ -175,3 +175,38 @@ describe("parseDateCell", () => {
     expect(parseDateCell(cell)).toBeNull(),
   );
 });
+
+/** What the reader let pass or half read (g498 L-2, L-3, L-5). */
+describe("a calendar file with a length, further dates, month-first dates or a type that says planning", () => {
+  const ics = (...lines: string[]) => ["BEGIN:VCALENDAR", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const dates = (file: ReturnType<typeof readCalendarFile>) => file.entries.map((entry) => [entry.startDate, entry.endDate]);
+
+  it("ends an event that gives its length where the length ends it, whole days and timed", () => {
+    expect(dates(readCalendarFile(ics("SUMMARY:Sportlov", "DTSTART;VALUE=DATE:20270222", "DURATION:P1W"), "a.ics"))).toEqual([["2027-02-22", "2027-02-28"]]);
+    expect(dates(readCalendarFile(ics("SUMMARY:Sportlov", "DTSTART;VALUE=DATE:20270222", "DURATION:P3D"), "a.ics"))).toEqual([["2027-02-22", "2027-02-24"]]);
+    expect(dates(readCalendarFile(ics("SUMMARY:Studiedag", "DTSTART:20270222T080000", "DURATION:PT8H"), "a.ics"))).toEqual([["2027-02-22", "2027-02-22"]]);
+    expect(readCalendarFile(ics("SUMMARY:Lov", "DTSTART;VALUE=DATE:20270222", "DURATION:en vecka"), "a.ics").problems).toEqual([{ code: "BAD_DATE", place: 1, value: "en vecka" }]);
+  });
+
+  it("skips an event with further dates as it skips one with a rule, and says which", () => {
+    const file = readCalendarFile(ics("SUMMARY:Lov", "DTSTART;VALUE=DATE:20270222", "RDATE;VALUE=DATE:20270301"), "a.ics");
+    expect(file.entries).toEqual([]);
+    expect(file.problems).toEqual([{ code: "RECURRING", place: 1, value: "Lov" }]);
+  });
+
+  it("reads no day-first date from a file that has one only a month-first reading takes, and says which rows", () => {
+    const file = readCalendarFile("namn,start,slut\nHöstlov,10/30/2026,11/03/2026\nSportlov,02/03/2027,02/07/2027\nPåsklov,2027-03-29,2027-04-02\n", "a.csv");
+    expect(dates(file)).toEqual([["2027-03-29", "2027-04-02"]]);
+    expect(file.problems).toEqual([
+      { code: "BAD_DATE", place: 2, value: "10/30/2026" },
+      { code: "BAD_DATE", place: 3, value: "02/03/2027" },
+    ]);
+    // A day-first file is read day first, as before.
+    expect(dates(readCalendarFile("namn,start\nSportlov,02/03/2027\n", "a.csv"))).toEqual([["2027-03-02", "2027-03-02"]]);
+  });
+
+  it("takes a type cell that says Planering for a staff day, and a name that only begins so for none", () => {
+    expect(readCalendarFile("namn,start,typ\nMåndag,2027-02-22,Planering\n", "a.csv").entries[0]!.kind).toBe("STAFF_DAY");
+    expect(readCalendarFile("namn,start\nPlanering av skolgården,2027-02-22\n", "a.csv").entries[0]!.kind).toBe("HOLIDAY");
+  });
+});

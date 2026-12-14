@@ -106,6 +106,9 @@ export default function ScheduleExchangePage() {
     onError: () => toast.error(t("export.failed")),
   });
 
+  // What a saved version was made from: when that changes, it is no longer this file's, and the button is for the file again.
+  useEffect(() => setSaved(null), [yearId, format, periods, files]);
+
   const bodyOf = async () => ({
     academicYearId: yearId,
     format,
@@ -389,7 +392,8 @@ export default function ScheduleExchangePage() {
             </Button>
             <Button
               variant="outline"
-              disabled={files.length === 0 || format === "" || saveStart.isPending}
+              // A second click on a file already saved would make an identical version, which nothing prunes (g480 L-4).
+              disabled={files.length === 0 || format === "" || saveStart.isPending || saved !== null}
               onClick={() => saveStart.mutate()}
               data-writes="SCHEMALAGGNING"
             >

@@ -264,6 +264,34 @@ describe("a file with no header row", () => {
   });
 });
 
+describe("the header mode and the tone of a possible mark (g670b L-6, g679 L-4)", () => {
+  it("starts again when the header mode is changed: what the user placed or treated was in the other reading's columns", async () => {
+    const user = userEvent.setup();
+    const { state } = renderPanel("guardians", PARENTS);
+    await user.click(screen.getByRole("button", { name: "format.use" }));
+    await user.selectOptions(screen.getByLabelText("format.header.label"), "present");
+    const asRead = state().assignment;
+    const field = screen.getAllByRole("combobox", { name: /^columns\.fieldOf\(/ })[0]! as HTMLSelectElement;
+    const other = [...field.options].find((option) => option.value !== field.value && option.value !== "")!.value;
+    await user.selectOptions(field, other);
+    expect(state().assignment).not.toEqual(asRead);
+
+    await user.selectOptions(screen.getByLabelText("format.header.label"), "absent");
+    await user.selectOptions(screen.getByLabelText("format.header.label"), "present");
+    expect(state().assignment).toEqual(asRead);
+  });
+
+  it("says a column that may be a mark as a warning, and a note about the same column as treated in another tone", async () => {
+    const user = userEvent.setup();
+    renderPanel("teachers", `förnamn;efternamn;e-postadress;Sekretess\nÅsa;Provsson;asa@example.invalid;0\nErik;Exempel;erik@example.invalid;1\n`);
+    // The notice's tone is its surface (components/ui/notice.tsx).
+    const warned = screen.getByText("suspectedMark(Sekretess|1)").closest("[role]")!;
+    expect(warned.className).toContain("bg-warning/10");
+    await user.click(screen.getByRole("button", { name: "treatAsMark" }));
+    expect(screen.getByText("treatedMark(Sekretess)").closest("[role]")!.className).not.toContain("bg-warning/10");
+  });
+});
+
 describe("what the description says of a column that is not read", () => {
   it("says why under the column, and stops saying it when the user places the column", async () => {
     const user = userEvent.setup();

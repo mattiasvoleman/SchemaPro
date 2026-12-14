@@ -56,12 +56,13 @@ export const SLOW_SETUP_MIN_SECONDS = 10;
 // The walk's planned-sites search (SITES) is a SEARCH, and the list above the cause names it as one ("Sökning med restid mellan
 // skolområden"): counted here it would turn "the checks and the preparation took 75 s" into a sentence whose figure is not the
 // sum of the two steps it names (5 s and 10 s).
-const SETUP_STAGES: readonly string[] = ["PRECHECKS", "BUILD"];
+// START (the reading of the schedule a week is laid from) is preparation too: without it a run where it took the most said NOTHING_FOUND under a list that shows its seconds (g497 L-2).
+const SETUP_STAGES: readonly string[] = ["PRECHECKS", "START", "BUILD"];
 
 // The steps that are searches: the same three the list above the sentence names as searches. `search.phases` has a phase for the two
 // satisfaction searches only (the engine notes none for the walk's), so a sentence made of the phases says less than the list when
 // the walk's search ran: "En sökning pågick i sammanlagt 30 s" under 60 s and 30 s.
-// The years' road (YEARS, M8 PR 5) is a search too: the week laid a year at a time between the two. START (the schedule a week is laid from) is not.
+// The years' road (YEARS, M8 PR 5) is a search too: the week laid a year at a time between the two. START (the schedule a week is laid from) is not: it is preparation (SETUP_STAGES).
 const SEARCH_STAGES: readonly string[] = ["SITES", "SEARCH_CLEAN", "YEARS", "SEARCH_CLONE"];
 
 /**

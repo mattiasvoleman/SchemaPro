@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { CircleCheck, Info, TriangleAlert } from "lucide-react";
 import type { TimplanVerdict } from "@/lib/timplan-coverage";
 import { formatH } from "@/lib/timplan-view";
@@ -38,13 +38,14 @@ export interface WarningsRailProps {
  * the deviation visible, not to refuse it.
  */
 export function WarningsRail({ verdicts, nationalNames, live, selected, onSelect }: WarningsRailProps) {
+  const locale = useLocale();
   const t = useTranslations("timplan");
   const name = (code: string | undefined) => (code ? (nationalNames.get(code) ?? code) : "");
 
   const sentence = (verdict: TimplanVerdict): string => {
     const values: Record<string, string> = {};
     for (const [key, value] of Object.entries(verdict.params)) {
-      values[key] = typeof value === "number" ? formatH(value) : value;
+      values[key] = typeof value === "number" ? formatH(value, locale) : value;
     }
     values.subject = name(verdict.subjectCode);
     values.child = name(verdict.childCode);

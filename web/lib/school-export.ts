@@ -1,6 +1,7 @@
 import { createClient } from "@/utils/supabase/client";
 import { ApiError } from "@/lib/api";
 import { pageSchool, schoolHeaders } from "@/lib/school-choice";
+import { problemCodesReady } from "@/lib/problem-code-loader";
 
 /**
  * Hela skolans data (K5): the order's shape as the gateway answers it
@@ -67,6 +68,7 @@ export async function downloadSchoolExport(id: string, filename: string): Promis
     } catch {
       // A body that is not JSON: keep the status.
     }
+    if (code) await problemCodesReady();
     throw new ApiError(response.status, detail, code);
   }
   const blob = await response.blob();

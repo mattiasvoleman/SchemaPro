@@ -28,7 +28,7 @@
  * Its own file, beside the page, so that a test can read it without rendering the page.
  */
 
-import { PROBLEM_CODES } from "@/lib/problem-codes";
+import { problemCodeTable } from "@/lib/problem-code-loader";
 
 type Params = Record<string, string | number> | null | undefined;
 
@@ -173,6 +173,7 @@ export function runEnding(code: string | null, params: Params, stored = false): 
         : { key: "START_NOTHING_USABLE", values: { offered } };
     }
     default:
-      return stored && code !== null && Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
+      // The table has come with the run it is read for (lib/queries.ts useOptimizationJob).
+      return stored && code !== null && Object.prototype.hasOwnProperty.call(problemCodeTable() ?? {}, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
   }
 }

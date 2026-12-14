@@ -44,7 +44,8 @@ export function RunsCard({ runs, timeZone }: { runs: GallringRun[]; timeZone: st
               const waiting = [
                 run.waiting["DEPARTED_PEOPLE_SCB"] ? t("runWaitingScb", { count: run.waiting["DEPARTED_PEOPLE_SCB"] }) : null,
                 run.waiting["DEPARTED_PEOPLE_LOGIN"] ? t("runWaitingLogin", { count: run.waiting["DEPARTED_PEOPLE_LOGIN"] }) : null,
-                // A login the provider has not removed in seven nights is a human's to put right (the provider is then asked only every fourteenth night).
+                // A login not removed in seven nights is a human's to put right (it is then tried only every fourteenth night). The count does not say why, and the
+                // provider may never have been asked (the API lacks its settings), so the sentence blames neither.
                 run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] ? t("runWaitingParked", { count: run.waiting["DEPARTED_PEOPLE_LOGIN_PARKED"] }) : null,
                 // Rows the database refuses to remove (a rule of its own forbids it) are left, and said by kind: somebody has to look at those rows.
                 ...RETENTION_DATA_TYPES.filter((kind) => run.waiting[`${kind}_REFUSED`]).map((kind) =>

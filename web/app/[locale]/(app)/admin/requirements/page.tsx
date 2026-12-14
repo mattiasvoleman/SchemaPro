@@ -146,7 +146,7 @@
 import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { splitGroupsByKind } from "@/lib/group-sections";
 import { subjectView } from "@/lib/requirements-subject-filter";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Grid3x3, Plus, Upload } from "lucide-react";
 import { Link } from "@/i18n/navigation";
@@ -412,6 +412,7 @@ interface CellForm {
 }
 
 export default function RequirementsPage() {
+  const locale = useLocale();
   const t = useTranslations("requirements");
   const tCommon = useTranslations("common");
   const tNav = useTranslations("nav");
@@ -1557,11 +1558,11 @@ export default function RequirementsPage() {
                 ? t("summarySubject", {
                     subject: view.subject.name,
                     lessons: peakWeekly,
-                    hours: formatHours(annualTotal),
+                    hours: formatHours(annualTotal, locale),
                   })
                 : t("summary", {
                     lessons: peakWeekly,
-                    hours: formatHours(annualTotal),
+                    hours: formatHours(annualTotal, locale),
                   })}
             </p>
             {/*
@@ -1971,7 +1972,7 @@ export default function RequirementsPage() {
                       {peakByGroup.get(group.id) ?? 0}
                     </td>
                     <td className="min-w-24 max-w-24 border-l bg-card px-3 py-2 text-right font-medium tabular-nums text-foreground sm:sticky sm:right-0 sm:z-10">
-                      {formatHours(annualMinutesByGroup.get(group.id) ?? 0)}
+                      {formatHours(annualMinutesByGroup.get(group.id) ?? 0, locale)}
                     </td>
                   </tr>
                     ))}

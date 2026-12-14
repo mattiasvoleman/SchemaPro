@@ -954,7 +954,7 @@ describe('BoardFillService', () => {
       const callsBefore = prisma.withRls.mock.calls.length;
       const refused = await service.apply({ academicYearId: YEAR, basis: 'a'.repeat(32), items: refs as never }, asAdmin).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(BadRequestException);
-      expect((refused as BadRequestException).getResponse()).toMatchObject({ code: 'BOARD_FILL_TOO_MANY', params: { asked: 161, max: FILL_MAX_WRITES } });
+      expect((refused as BadRequestException).getResponse()).toMatchObject({ code: 'BOARD_FILL_TOO_MANY', params: { asked: 161, max: FILL_MAX_WRITES, kind: 'WRITES' } });
       expect(prisma.withRls.mock.calls.length).toBe(callsBefore);
     });
 

@@ -357,6 +357,7 @@ describe('ResourcesService', () => {
       expect((error as ConflictException).getResponse()).toMatchObject({
         code: 'RESOURCE_IS_LET_OUT',
         message: 'Resursen hyrs ut i 2 serie(r) av externa bokningar. Ta bort dem först.',
+        params: { series: 2 },
       });
       expect(tx.resource.delete).not.toHaveBeenCalled();
     });

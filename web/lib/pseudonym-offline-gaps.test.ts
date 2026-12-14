@@ -52,7 +52,7 @@ describe("the tool that looks, tried on the ways out it had missed", () => {
   it("still finds what the first probe has, and nothing more in it", () => {
     const first = closureOf(["lib/__fixtures__/offline-probe.ts"]).findings.map((finding) => finding.what).sort();
     expect(first).toEqual(
-      ["identifier XMLHttpRequest", "identifier fetch", "location.href", "property .cookie", "window.open", "reference to document (document.cookie)", "reference to location", "reference to window"].sort(),
+      ["assignment to anchor.href", "identifier XMLHttpRequest", "identifier fetch", "location.href", "property .cookie", "window.open", "reference to document (document.cookie)", "reference to location", "reference to window"].sort(),
     );
   });
 });

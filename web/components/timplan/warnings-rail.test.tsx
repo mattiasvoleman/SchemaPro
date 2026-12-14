@@ -6,6 +6,7 @@ import type { TimplanVerdict } from "@/lib/timplan-coverage";
 import { WarningsRail } from "./warnings-rail";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.entries(values).map(([k, v]) => `${k}=${String(v)}`).join("|")})` : key,
 }));

@@ -41,7 +41,7 @@ import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringLessons, lessonKindOf } from './locked-coverage';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
-import { chooseHeldLessons, type HoldLesson, type HoldPost, type HoldRelease } from './held-lessons';
+import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -649,6 +649,11 @@ export interface PreparedSchedule {
    * by the write. Sorted. Empty for every other run.
    */
   heldIds: string[];
+  /**
+   * How many lessons that is as the board counts them (g669b L-3): the halves of a lesson cut from a week are one. What the run says of itself (StartedFrom) counts these, and so does `released`;
+   * `heldIds` is the rows.
+   */
+  heldLessons: number;
   /**
    * The machine's lessons Håll resten did NOT hold, by why (StartedFrom.dropped): the post is gone, its teacher or its weeks are other, it asks for fewer, or its parallel block is not complete.
    * They are in the draft, so the write replaces them. Empty for every other run.
@@ -1890,7 +1895,7 @@ export class OptimizationProxyService {
       ...(start
         ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) }
         : holding
-          ? { startedFrom: heldStartedFrom(prepared.heldIds.length, response.lessons.length, written !== null, prepared.released) }
+          ? { startedFrom: heldStartedFrom(prepared.heldLessons, response.lessons.length, written !== null, prepared.released) }
           : {}),
     };
   }
@@ -1993,7 +1998,7 @@ export class OptimizationProxyService {
    * Håll resten: which of the machine's own lessons the run holds (held-lessons.ts). Read in the transaction of the fetch, from the lessons Generera would replace, the ones it keeps (which
    * answer their posts first) and the posts as they stand now. `keyOf` is each candidate's group and subject, for the fetch's block judgement to name the posts a block is made of.
    */
-  private async chooseHeld(tx: PrismaClient, academicYearId: string): Promise<{ held: string[]; released: Map<string, HoldRelease>; keyOf: Map<string, string> }> {
+  private async chooseHeld(tx: PrismaClient, academicYearId: string): Promise<HoldChoice & { keyOf: Map<string, string> }> {
     const select = {
       id: true,
       studentGroupId: true,
@@ -2120,8 +2125,9 @@ export class OptimizationProxyService {
     // Håll resten: the machine's lessons that still answer their post (held-lessons.ts). The others are let go, and are in the draft the write replaces.
     const choice = options.holdGenerated === true ? await this.chooseHeld(tx, academicYearId) : null;
     let heldIds = choice ? sortedIds(choice.held) : [];
-    const released: StartDropped = {};
-    for (const reason of choice?.released.values() ?? []) released[reason] = (released[reason] ?? 0) + 1;
+    // Counted by lesson as the board shows it, not by row: the halves of a lesson cut from a week are one (g669b L-3).
+    let heldLessons = choice?.heldLessons ?? [];
+    const released: StartDropped = { ...(choice?.releasedLessons ?? {}) };
     const fetchHolding = (held: readonly string[]) =>
       this.fetchAndAnonymize(
         tx,
@@ -2144,8 +2150,11 @@ export class OptimizationProxyService {
       const keyOfHeld = choice!.keyOf;
       const stay = heldIds.filter((id) => !partial.has(keyOfHeld.get(id) ?? ''));
       if (stay.length === heldIds.length) break;
-      released['BLOCK_OPEN'] = (released['BLOCK_OPEN'] ?? 0) + heldIds.length - stay.length;
+      // The halves of a lesson share a post, so a lesson stays or goes whole.
+      const stayLessons = heldLessons.filter((lesson) => !partial.has(keyOfHeld.get(lesson[0]!) ?? ''));
+      released['BLOCK_OPEN'] = (released['BLOCK_OPEN'] ?? 0) + heldLessons.length - stayLessons.length;
       heldIds = stay;
+      heldLessons = stayLessons;
       data = await fetchHolding(heldIds);
     }
     const anonMaps: AnonMaps = {
@@ -2418,6 +2427,7 @@ export class OptimizationProxyService {
       // included: the write deletes them all and writes the förläggningar again.
       draftIds: sortedIds(draftRows.map((row) => row.id)),
       heldIds,
+      heldLessons: heldLessons.length,
       released,
       draftLessons,
       placedRows: data.placedRows,
@@ -5454,7 +5464,8 @@ export class OptimizationProxyService {
               // nothing in; and engineMayStillBeSolving said nothing was running.
               if (error instanceof TimeoutError || (error instanceof AxiosError && isAxiosTimeout(error))) {
                 // How long this call waited, and how long the engine says a plain request can take when it has
-                // said: both go with the run's error (pathClosed: elapsedSeconds, pathLimitSeconds and engineCeilingSeconds).
+                // said: both go with the run's error. ENGINE_PATH_CLOSED (pathClosed) carries elapsedSeconds, pathLimitSeconds and
+                // engineCeilingSeconds; ENGINE_WAIT_EXPIRED, below, carries waitSeconds and engineCeilingSeconds (g705, g434 L-3).
                 const engineSays = route === 'optimize' ? this.engineCeilingSeconds : undefined;
                 // A wait the road's limit had shortened is the road's doing, whatever the engine was still doing:
                 // the run says what the road holds and not that "the wait is a setting of the service".

@@ -913,16 +913,21 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           code: CANDIDATES_NEED_A_DRAFT,
         });
       }
-      // Before the cross-check with Generera, so a POST jobs at the same
-      // moment either sees this run or is seen (regeneration-lock.ts).
-      await lockYearForSolveStart(tx, academicYearId, CANDIDATES_RUNNING);
-      // And past any rewrite of the year in progress (an apply, a restore,
+      // Past any rewrite of the year in progress (an apply, a restore,
       // Generera's write): held until this start commits, so the run's task,
       // whose fetch begins once it has, reads the rewrite's result and not
       // the draft it replaced — and an apply's CANCELLING of newer runs
       // cannot miss a run inserted beside it. At most 5 s, then 409
-      // SCHEDULE_BUSY. Order: start lock, then this, then the global one.
+      // SCHEDULE_BUSY. Order: this, then the start lock, then the global one:
+      // the start lock is never held while the year's lock is waited for
+      // (g699 L-6), so a start queued behind another is not answered for the
+      // other's wait, and nothing waits for the year with the start lock in hand.
       await lockYearForRegeneration(tx, academicYearId, SCHEDULE_BUSY);
+      // Before the cross-check with Generera, so a POST jobs at the same
+      // moment either sees this run or is seen (regeneration-lock.ts). What
+      // is waited for here is another start's few statements, not a run: a
+      // wait that runs out is a busy schedule, not a run of schemaförslag.
+      await lockYearForSolveStart(tx, academicYearId, SCHEDULE_BUSY);
       if (await this.generateRunning(tx, academicYearId)) throw generateRunning();
       // Nor beside the analysis of a refused run (G6, D2): it holds the engine's cores, and takes the same year start lock.
       if (await yearHasRunningSuggestions(tx, academicYearId)) throw suggestionsRunning();

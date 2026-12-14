@@ -1,6 +1,9 @@
 import { isoWeekday, iterateDates } from '../calendar/publish-days';
 import { encodeWindows1252 } from '../common/windows-1252';
 import { guardFormula } from '../schedule-exchange/csv';
+import { MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR } from '../common/problems';
+
+export { MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR };
 
 /*
  * Måltidskollen (20270123090000): the portions of each lunch sitting, for the
@@ -38,7 +41,6 @@ export const MEAL_COUNTS_MAX_DAYS = 14;
 export const MEAL_COUNTS_RANGE = 'MEAL_COUNTS_RANGE';
 export const MEAL_COUNTS_PAST = 'MEAL_COUNTS_PAST';
 export const MEAL_COUNTS_BAD_ANSWER = 'MEAL_COUNTS_BAD_ANSWER';
-export const MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR = 'MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR';
 
 /** One address, as the database's CHECK says it (KitchenSettings_the_address_is_one_address). */
 export const KITCHEN_EMAIL = /^[^@\s,;<>"()]+@[^@\s,;<>"()]+\.[^@\s,;<>"()]+$/;

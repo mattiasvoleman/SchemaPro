@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
   boardMode: "ok" as "ok" | "loading" | "error",
   year: { id: "y1", name: "2026/27", startDate: "2026-08-15", endDate: "2027-06-11", isActive: true } as unknown,
   peopleLoading: false,
+  pupils: [] as unknown[],
+  memberships: [] as unknown[],
   adminProfile: "SCHEMALAGGARE" as string | null,
   readOnly: false,
   jobs: [] as Array<{ id: string; status: string; createdAt: string }>,
@@ -38,6 +40,18 @@ const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
  * The lazy modules of the page (lib/use-lazy-module.ts), held back or failed by a test that wants the moment before they arrive. By default
  * they come at once, as they do for every other test of this file.
  */
+// What the drag's mirror is built from, as the page hands it over: the real mirror is still built.
+const mirrored = vi.hoisted(() => ({ memberships: undefined as readonly unknown[] | undefined }));
+vi.mock("@/lib/placement-mirror", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/placement-mirror")>();
+  return {
+    ...actual,
+    buildMirror: (facts: Parameters<typeof actual.buildMirror>[0]) => {
+      mirrored.memberships = facts.memberships;
+      return actual.buildMirror(facts);
+    },
+  };
+});
 const tools = vi.hoisted(() => ({ gate: Promise.resolve() as Promise<void>, failDragTools: false, fetched: [] as string[] }));
 vi.mock("@/lib/use-lazy-module", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/use-lazy-module")>();
@@ -79,12 +93,13 @@ vi.mock("@/lib/queries", () => ({
       // An administrator who teaches (Users.teaches), and one who does not.
       { id: "maja", role: "SCHOOL_ADMIN", firstName: "Maja", lastName: "Mark", isActive: true, teaches: true },
       { id: "rolf", role: "SCHOOL_ADMIN", firstName: "Rolf", lastName: "Rektor", isActive: true },
+      ...state.pupils,
     ],
     isLoading: state.peopleLoading,
   }),
   useConstraints: () => ({ data: [] }),
   useFrameTimes: () => ({ data: [] }),
-  useGroupMemberships: () => ({ data: [] }),
+  useGroupMemberships: () => ({ data: state.memberships }),
   useRoomPreferences: () => ({ data: [] }),
   useOptimizationHistory: () => ({ data: state.jobs }),
 }));
@@ -272,6 +287,8 @@ beforeEach(() => {
   state.board = board();
   state.boardMode = "ok";
   state.peopleLoading = false;
+  state.pupils = [];
+  state.memberships = [];
   state.adminProfile = "SCHEMALAGGARE";
   state.readOnly = false;
   tools.fetched.length = 0;
@@ -314,6 +331,24 @@ const noWrite = async () => {
   expect(api.put).not.toHaveBeenCalled();
 };
 const lastPut = () => api.put.mock.calls.at(-1) as [string, { placements: Array<Record<string, unknown>>; baseKey?: string }];
+
+describe("the pupils the drag is held against", () => {
+  it("does not take the rows of a pupil who has left (g512 L-3): she is in no group, so two groups that share only her share no pupil", async () => {
+    state.pupils = [
+      { id: "p-here", role: "STUDENT", firstName: "Cia", lastName: "Ek", isActive: true, studentGroupId: "g-7a" },
+      { id: "p-gone", role: "STUDENT", firstName: "Liv", lastName: "Sten", isActive: false, studentGroupId: "g-7a" },
+    ];
+    state.memberships = [
+      { studentId: "p-here", studentGroupId: "g-ma71" },
+      { studentId: "p-gone", studentGroupId: "g-ma71" },
+    ];
+    mirrored.memberships = undefined;
+    renderPage();
+    await ready();
+    await waitFor(() => expect(mirrored.memberships).toBeDefined());
+    expect(mirrored.memberships).toEqual([{ studentId: "p-here", studentGroupId: "g-ma71" }]);
+  });
+});
 
 describe("the figures", () => {
   it("says first how many rows the year holds and how many lessons are left to lay", async () => {

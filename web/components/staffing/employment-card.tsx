@@ -32,7 +32,7 @@ import {
   targetMinutesPerWeek,
   type LoadPolicy,
 } from "@/lib/teacher-load";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { profileDecides } from "@/lib/admin-areas";
 import { useProfile } from "@/components/profile-context";
 import type {
@@ -168,6 +168,7 @@ export function EmploymentCard({
   const t = useTranslations("staffing");
   const tCommon = useTranslations("common");
   const tAreas = useTranslations("adminAreas");
+  const formatPercent = useFormatPercent();
   // A post is rektor's or a full administrator's to write (Roller i skolan);
   // a fixture's profile without the field reads as full.
   const me = useProfile().profile;

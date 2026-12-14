@@ -55,10 +55,12 @@ describe("DirectReachDialog", () => {
     expect(screen.getByRole("button", { name: "Use draft" })).toBeTruthy();
   });
 
-  it("says the question without a period or an audience when the gateway sent none", () => {
+  it("still asks without a period or an audience, and says no sentence about a period it was not sent", () => {
+    // Unreachable with a gateway that asks only with a period (lib/direct-reach.ts): the dialog holds up all the same, and says nothing it does not know.
     mount({ period: null, audience: null });
     expect(screen.queryByTestId("direct-reach-audience")).toBeNull();
-    expect(screen.getByRole("dialog").textContent).toContain("Skolan publicerar i läget Direkt. En ändring flyttar");
+    expect(screen.getByRole("dialog").textContent).not.toContain("Skolan publicerar i läget Direkt.");
+    expect(screen.getByRole("button", { name: "Fortsätt i Direkt" })).toBeEnabled();
   });
 
   it("stays open and says why when the answer is refused (a school administrator without Publicering)", async () => {

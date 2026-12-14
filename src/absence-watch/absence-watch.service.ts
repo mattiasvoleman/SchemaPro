@@ -4,10 +4,10 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
-import { FINDINGS_LIMIT, RECENT_DAYS } from './absence-watch';
+import { ABSENCE_WATCH_FIGURES, FINDINGS_LIMIT, RECENT_DAYS } from './absence-watch';
 import type { AbsenceWatchFiguresDto, AbsenceWatchFindingsQueryDto, AbsenceWatchLimitDto, AbsenceWatchSettingsDto } from './dto/absence-watch.dto';
 
-export const ABSENCE_WATCH_FIGURES = 'ABSENCE_WATCH_FIGURES';
+export { ABSENCE_WATCH_FIGURES };
 export const ABSENCE_WATCH_LIMIT_EXISTS = 'ABSENCE_WATCH_LIMIT_EXISTS';
 export const ABSENCE_WATCH_LIMIT_NOT_FOUND = 'ABSENCE_WATCH_LIMIT_NOT_FOUND';
 

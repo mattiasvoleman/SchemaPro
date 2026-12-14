@@ -41,6 +41,7 @@ import { weeksOfYear } from "@/lib/placement-weeks";
 import { warningText } from "@/lib/staffing-warnings";
 import { teachesLike } from "@/lib/teaching-staff";
 import type { MasterLesson } from "@/lib/types";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -198,6 +199,8 @@ function FromField({ yearId, value, onChange }: { yearId: string | undefined; va
 }
 
 export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount, lessonName, lastDay, guard, onApplied }: MassEditDialogProps) {
+  // The refused rows are said from the table of codes, which may come after the question's answer (lib/use-problem-codes.ts).
+  useProblemCodes();
   const t = useTranslations("massEdit");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages");

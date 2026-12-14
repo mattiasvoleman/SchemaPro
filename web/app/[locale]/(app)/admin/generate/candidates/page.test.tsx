@@ -104,12 +104,13 @@ const state = vi.hoisted(() => ({
 }));
 
 // A pass-through: the håltimmar are still computed for real, and the test can read the inputs the page handed them.
-const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined }));
+const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined }));
 vi.mock("./idle-calculator", async (importOriginal) => {
   const original = await importOriginal<typeof import("./idle-calculator")>();
   return {
     default: (props: Parameters<typeof original.default>[0]) => {
       idleSeen.teacherIds = props.inputs.teacherIds;
+      idleSeen.memberships = props.inputs.memberships;
       return original.default(props);
     },
   };
@@ -488,6 +489,20 @@ describe("reviewing a candidate", () => {
 
     await waitFor(() => expect(idleSeen.teacherIds).toBeDefined());
     expect([...idleSeen.teacherIds!].sort()).toEqual(["a-1", "t-1", "t-2"]);
+  });
+
+  it("does not hand the håltimmar the rows of a pupil who has left (g512 L-3)", async () => {
+    // Her rows stay in the groups she was in, and two groups that share only her share no pupil.
+    SCHOOL.people.push({ ...person("p-gone", "STUDENT", "Liv", "g-7a"), isActive: false });
+    SCHOOL.memberships.push({ studentId: "p-1", studentGroupId: "g-ma71" }, { studentId: "p-gone", studentGroupId: "g-ma71" });
+    idleSeen.memberships = undefined;
+    try {
+      render(<CandidatesPage />);
+      await waitFor(() => expect(idleSeen.memberships).toBeDefined());
+      expect(idleSeen.memberships).toEqual([{ studentId: "p-1", studentGroupId: "g-ma71" }]);
+    } finally {
+      SCHOOL.people.pop();
+    }
   });
 
   it("puts a teaching group's lesson on the week of the class its pupils come from, and offers the group itself", async () => {

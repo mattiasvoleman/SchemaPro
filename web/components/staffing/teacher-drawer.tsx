@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import { Printer } from "lucide-react";
 import { Link } from "@/i18n/navigation";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { useTeacherDuties } from "@/lib/staffing-queries";
 import type { TeacherTravel } from "@/lib/staffing-travel";
 import type { TeacherSupervision } from "@/lib/staffing-supervision";
@@ -104,6 +104,7 @@ export function TeacherDrawer({
   personName = () => null,
 }: TeacherDrawerProps) {
   const t = useTranslations("staffing");
+  const formatPercent = useFormatPercent();
   // The same query (and cache entry) DutiesCard reads: Historik names an
   // uppdrag whose version does not carry its label by today's label.
   const { data: duties } = useTeacherDuties(academicYearId, teacher.id);

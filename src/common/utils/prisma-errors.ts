@@ -5,8 +5,59 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { ABSENCE_WATCH_FIGURES } from '../../absence-watch/absence-watch';
 import { TIOARIG_TOO_EARLY } from '../grade-numbering';
-import { STUDENT_GROUP_NOT_FOUND } from '../problems';
+import {
+  CAREER_SHARE_TOTAL,
+  CONSECUTIVE_BREAK_OUT_OF_RANGE,
+  CONSECUTIVE_LIMIT_OUT_OF_RANGE,
+  CONSECUTIVE_RULE_HALF,
+  CO_TEACHER_LOAD_PERCENT_OUT_OF_RANGE,
+  CREDIT_GRADE_SPAN_HALF,
+  CREDIT_GRADE_SPAN_INVALID,
+  CREDIT_MINUTES_OUT_OF_RANGE,
+  CREDIT_NOTE_INVALID,
+  CREDIT_SCOPE_BOTH,
+  DAY_CEILING_OUT_OF_RANGE,
+  DUTY_LABEL_INVALID,
+  DUTY_MINUTES_OUT_OF_RANGE,
+  DUTY_NOTE_TOO_LONG,
+  FIRST_TEACHER_PERCENT_OUT_OF_RANGE,
+  FREE_DAY_OUT_OF_RANGE,
+  LECTURER_PERCENT_OUT_OF_RANGE,
+  LESSON_LENGTHS_NOT_CANONICAL,
+  LOCAL_TIMPLAN_GRADE_SPAN_HALF,
+  LOCAL_TIMPLAN_GRADE_SPAN_INVALID,
+  LOCAL_TIMPLAN_NAME_INVALID,
+  MAPPING_TEMPLATE_HEADER_ROW_INVALID,
+  MAPPING_TEMPLATE_KIND_UNKNOWN,
+  MAPPING_TEMPLATE_NAME_INVALID,
+  MAPPING_TEMPLATE_TOO_LARGE,
+  OPEN_AFTER_DAYS_OUT_OF_RANGE,
+  PAYROLL_NUMBER_INVALID,
+  PLANNING_WEEKS_OUT_OF_RANGE,
+  REPLACES_SUBJECT_NOT_TEACHING_GROUP,
+  SUPERVISION_AREA_NAME_INVALID,
+  SUPERVISION_DATES_OFF_WEEKDAY,
+  SUPERVISION_DATES_REVERSED,
+  SUPERVISION_DAY_INVALID,
+  SUPERVISION_GRADE_SPAN_INVALID,
+  SUPERVISION_GUARDS_OUT_OF_RANGE,
+  SUPERVISION_NOTE_INVALID,
+  SUPERVISION_OUT_OF_DAY,
+  SUPERVISION_SHIFT_NOT_WHOLE_MINUTES,
+  SUPERVISION_WINDOW_ORDER,
+  TEACHER_LOAD_PERCENT_OUT_OF_RANGE,
+  TEACHING_BLOCK_NAME_INVALID,
+  TEACHING_DAYS_OUT_OF_RANGE,
+  TIMPLAN_DECISION_NOTE_INVALID,
+  TIMPLAN_ENTRY_GRADE_OUT_OF_RANGE,
+  TIMPLAN_ENTRY_MINUTES_OUT_OF_RANGE,
+  TIMPLAN_ENTRY_NOTE_TOO_LONG,
+  TIOARIG_YEAR_TOO_EARLY,
+  YEAR_TIMPLAN_GRADE_OUT_OF_RANGE,
+} from '../kept-sentences';
+import { CREDIT_NAME_INVALID, STUDENT_GROUP_NOT_FOUND } from '../problems';
 
 /**
  * Maps well-known Prisma errors to HTTP exceptions. Under RLS a write against
@@ -159,9 +210,9 @@ export function rethrowPrismaError(error: unknown): never {
   if (isWriteConflict(error)) {
     throw writeConflict();
   }
-  const check = namedCheckViolation(error);
-  if (check) {
-    throw new BadRequestException(check);
+  const refused = namedCheck(error);
+  if (refused) {
+    throw new BadRequestException({ message: refused.message, code: refused.code });
   }
   const rawKey = rawKeyRefusal(error);
   if (rawKey === 'UNIQUE') {
@@ -858,83 +909,91 @@ export function writeConflict(): ConflictException {
  * difference will not announce itself) answers 400 naming the field rather
  * than 500.
  */
-const NAMED_CHECKS: Record<string, string> = {
-  LocalTimplans_name_is_sane: 'name: timplanen behöver ett namn på högst 100 tecken.',
-  LocalTimplans_planningWeeks_is_sane: 'planningWeeks: mellan 20,0 och 40,0 veckor.',
-  LocalTimplans_decisionNote_is_sane:
-    'decisionNote: beslutet behöver en anteckning på högst 500 tecken som identifierar det.',
-  LocalTimplans_gradeSpan_is_a_pair:
-    'gradeFrom och gradeTo: årskurspannet anges med båda, eller med inget av dem för hela skolformen.',
-  LocalTimplans_gradeSpan_is_sane:
-    'gradeFrom och gradeTo: årskurserna är 0 (förskoleklass) till 11, och den första kan inte komma efter den sista.',
-  LocalTimplanEntries_gradeLevel_is_sane: 'gradeLevel: årskursen är 0 (förskoleklass) till 11.',
-  LocalTimplanEntries_minutesPerWeek_is_sane: 'minutesPerWeek: 0 till 1200 minuter per vecka.',
-  LocalTimplanEntries_note_is_sane: 'note: anteckningen kan vara högst 500 tecken.',
-  AcademicYearTimplans_gradeLevel_is_sane: 'gradeLevel: årskursen är 0 (förskoleklass) till 11.',
+/**
+ * A CHECK's refusal: the sentence that names the field, and the code it is held by (hand-chosen, never made from the constraint's name).
+ *
+ * Four codes are the service's own for the same rule (ABSENCE_WATCH_FIGURES, CONSECUTIVE_RULE_HALF, LOCAL_TIMPLAN_GRADE_SPAN_HALF, TIOARIG_YEAR_TOO_EARLY). Seven other rules are
+ * asked first by a service under ANOTHER code (g735), so a client can meet one reason as two codes, by which of the two lines took it: CAREER_SHARE_TOTAL (CAREER_SHARES_ABOVE_WHOLE),
+ * TEACHING_BLOCK_NAME_INVALID (BLOCK_NAME_INVALID), SUPERVISION_WINDOW_ORDER (SHIFT_ENDS_BEFORE_START), SUPERVISION_DATES_REVERSED (VALID_TO_BEFORE_FROM),
+ * SUPERVISION_SHIFT_NOT_WHOLE_MINUTES (FIELD_WHOLE_MINUTES), SUPERVISION_OUT_OF_DAY (CLOCK_OUT_OF_DAY) and SUPERVISION_GRADE_SPAN_INVALID (GRADES_REVERSED, in part). The service's
+ * sentences carry values (`params`) that a CHECK has not got, and one code for both would give the web a sentence it cannot fill.
+ */
+export interface NamedCheck {
+  readonly code: string;
+  readonly message: string;
+}
+const check = (code: string, message: string): NamedCheck => ({ code, message });
+
+export const NAMED_CHECKS: Readonly<Record<string, NamedCheck>> = {
+  LocalTimplans_name_is_sane: check(LOCAL_TIMPLAN_NAME_INVALID, 'name: timplanen behöver ett namn på högst 100 tecken.'),
+  LocalTimplans_planningWeeks_is_sane: check(PLANNING_WEEKS_OUT_OF_RANGE, 'planningWeeks: mellan 20,0 och 40,0 veckor.'),
+  LocalTimplans_decisionNote_is_sane: check(TIMPLAN_DECISION_NOTE_INVALID, 'decisionNote: beslutet behöver en anteckning på högst 500 tecken som identifierar det.'),
+  LocalTimplans_gradeSpan_is_a_pair: check(LOCAL_TIMPLAN_GRADE_SPAN_HALF, 'gradeFrom och gradeTo: årskurspannet anges med båda, eller med inget av dem för hela skolformen.'),
+  LocalTimplans_gradeSpan_is_sane: check(LOCAL_TIMPLAN_GRADE_SPAN_INVALID, 'gradeFrom och gradeTo: årskurserna är 0 (förskoleklass) till 11, och den första kan inte komma efter den sista.'),
+  LocalTimplanEntries_gradeLevel_is_sane: check(TIMPLAN_ENTRY_GRADE_OUT_OF_RANGE, 'gradeLevel: årskursen är 0 (förskoleklass) till 11.'),
+  LocalTimplanEntries_minutesPerWeek_is_sane: check(TIMPLAN_ENTRY_MINUTES_OUT_OF_RANGE, 'minutesPerWeek: 0 till 1200 minuter per vecka.'),
+  LocalTimplanEntries_note_is_sane: check(TIMPLAN_ENTRY_NOTE_TOO_LONG, 'note: anteckningen kan vara högst 500 tecken.'),
+  AcademicYearTimplans_gradeLevel_is_sane: check(YEAR_TIMPLAN_GRADE_OUT_OF_RANGE, 'gradeLevel: årskursen är 0 (förskoleklass) till 11.'),
   // Frånvarobevakning (20261231090100): a limit's figures follow its kind.
-  AbsenceWatchLimits_a_kind_has_its_figures:
+  AbsenceWatchLimits_a_kind_has_its_figures: check(
+    ABSENCE_WATCH_FIGURES,
     'percent, windowDays och consecutiveDays: en andelsgräns har en andel på 1 till 100 % och 7 till 60 dagar, en gräns i följd 2 till 30 skoldagar.',
+  ),
   // Rapporteringsgrad (20270112090100): how long a register may wait before a lesson is open too long.
-  ReportingSettings_open_after_days_is_sane: 'openAfterDays: gränsen för en öppen lektion är 1 till 30 dagar.',
-  AcademicYears_tioarig_from_2028: TIOARIG_TOO_EARLY,
-  TeachingRequirements_teacher_load_percent_is_sane:
-    'teacherLoadPercent: andelen som räknas för läraren är 0 till 200 %.',
-  TeachingRequirements_co_teacher_load_percent_is_sane:
-    'coTeacherLoadPercent: andelen som räknas för medläraren är 0 till 200 %.',
-  TeacherEmployments_firstTeacherPercent_check:
-    'firstTeacherPercent: försteläraruppdragets andel är 1 till 100 % av tjänsten, i hela procent.',
-  TeacherEmployments_lecturerPercent_check: 'lecturerPercent: lektorsuppdragets andel är 1 till 100 % av tjänsten, i hela procent.',
-  TeacherEmployments_career_share_check:
-    'firstTeacherPercent: förstelärar- och lektorsuppdraget kan tillsammans vara högst hela tjänsten.',
-  TeacherEmployments_maxTeachingDaysPerWeek_check:
-    'maxTeachingDaysPerWeek: tjänsten medger 1 till 6 undervisningsdagar i veckan, eller ingen gräns.',
+  ReportingSettings_open_after_days_is_sane: check(OPEN_AFTER_DAYS_OUT_OF_RANGE, 'openAfterDays: gränsen för en öppen lektion är 1 till 30 dagar.'),
+  AcademicYears_tioarig_from_2028: check(TIOARIG_YEAR_TOO_EARLY, TIOARIG_TOO_EARLY),
+  TeachingRequirements_teacher_load_percent_is_sane: check(TEACHER_LOAD_PERCENT_OUT_OF_RANGE, 'teacherLoadPercent: andelen som räknas för läraren är 0 till 200 %.'),
+  TeachingRequirements_co_teacher_load_percent_is_sane: check(CO_TEACHER_LOAD_PERCENT_OUT_OF_RANGE, 'coTeacherLoadPercent: andelen som räknas för medläraren är 0 till 200 %.'),
+  TeacherEmployments_firstTeacherPercent_check: check(FIRST_TEACHER_PERCENT_OUT_OF_RANGE, 'firstTeacherPercent: försteläraruppdragets andel är 1 till 100 % av tjänsten, i hela procent.'),
+  TeacherEmployments_lecturerPercent_check: check(LECTURER_PERCENT_OUT_OF_RANGE, 'lecturerPercent: lektorsuppdragets andel är 1 till 100 % av tjänsten, i hela procent.'),
+  TeacherEmployments_career_share_check: check(CAREER_SHARE_TOTAL, 'firstTeacherPercent: förstelärar- och lektorsuppdraget kan tillsammans vara högst hela tjänsten.'),
+  TeacherEmployments_maxTeachingDaysPerWeek_check: check(TEACHING_DAYS_OUT_OF_RANGE, 'maxTeachingDaysPerWeek: tjänsten medger 1 till 6 undervisningsdagar i veckan, eller ingen gräns.'),
   // Sammanhängande undervisning (20261218090000), on the post beside the days.
-  TeacherEmployments_maxConsecutiveTeachingMinutes_check:
+  TeacherEmployments_maxConsecutiveTeachingMinutes_check: check(
+    CONSECUTIVE_LIMIT_OUT_OF_RANGE,
     'maxConsecutiveTeachingMinutes: gränsen för undervisning i följd är 30 till 480 minuter, i femminuterssteg.',
-  TeacherEmployments_consecutiveBreakMinutes_check:
-    'consecutiveBreakMinutes: pausen som avslutar en följd är 5 till 120 minuter, i femminuterssteg.',
-  TeacherEmployments_consecutive_is_a_pair_check:
-    'maxConsecutiveTeachingMinutes: gränsen för undervisning i följd och pausen anges tillsammans, eller ingen av dem.',
+  ),
+  TeacherEmployments_consecutiveBreakMinutes_check: check(CONSECUTIVE_BREAK_OUT_OF_RANGE, 'consecutiveBreakMinutes: pausen som avslutar en följd är 5 till 120 minuter, i femminuterssteg.'),
+  TeacherEmployments_consecutive_is_a_pair_check: check(CONSECUTIVE_RULE_HALF, 'maxConsecutiveTeachingMinutes: gränsen för undervisning i följd och pausen anges tillsammans, eller ingen av dem.'),
   // Löne-id (20270206090000): the DTO trims and makes blank null; this is a writer that went around it.
-  TeacherEmployments_payrollNumber_check:
-    'payrollNumber: Löne-id är 1 till 30 tecken, utan mellanslag först eller sist och utan radbrytningar.',
-  TeacherWorkRules_maxTeachingMinutesPerDay_check:
-    'maxTeachingMinutesPerDay: dagstaket är 30 till 720 minuter, i femminuterssteg.',
-  TeacherWorkRules_preferredFreeDayOfWeek_check:
-    'preferredFreeDayOfWeek: den önskade lediga dagen är en veckodag, 1 (måndag) till 7 (söndag).',
-  TeacherDuties_label_is_sane: 'label: uppdraget behöver ett namn på högst 80 tecken.',
-  TeacherDuties_minutesPerWeek_is_sane: 'minutesPerWeek: ett uppdrag är 1 till 2400 minuter per vecka.',
-  TeacherDuties_note_is_sane: 'note: anteckningen kan vara högst 500 tecken.',
-  TimplanCredits_minutes_is_sane: 'minutes: 1 till 600 minuter för dagen, i hela minuter.',
-  TimplanCredits_grade_span_is_whole:
-    'minGradeLevel: minGradeLevel och maxGradeLevel anges tillsammans, eller ingen av dem.',
-  TimplanCredits_grade_span_is_ordered: 'minGradeLevel: årskurserna är 0 till 12, den lägsta först.',
-  TimplanCredits_scope_is_one: 'studentGroupId: beslutet gäller en grupp eller ett årskursspann, inte båda.',
-  TimplanCredits_name_is_sane: 'name: beslutet behöver ett namn på högst 80 tecken.',
-  TimplanCredits_note_is_sane: 'note: anteckningen kan vara högst 500 tecken, och inte bara blanktecken.',
-  TeachingBlocks_name_is_sane: 'name: blocket behöver ett namn på högst 80 tecken, utan blanksteg först eller sist.',
-  SupervisionAreas_name_named: 'name: rastvaktsområdet behöver ett namn på högst 60 tecken, utan blanksteg först eller sist.',
-  SupervisionAreas_grade_span: 'minGradeLevel: årskurserna anges båda eller ingen, 0 till 12, den lägsta först.',
-  SupervisionAreas_guards_range: 'guardsNeeded: ett område behöver 0 till 10 rastvakter samtidigt.',
-  SupervisionShifts_day_is_iso: 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).',
-  SupervisionShifts_window_is_ordered: 'endTime: passet måste sluta efter att det börjar.',
-  SupervisionShifts_within_the_day: 'endTime: ett pass ligger inom ett dygn, 00:00 till 23:59.',
-  SupervisionShifts_whole_minutes: 'startTime: anges i hela minuter.',
-  SupervisionShifts_dates_are_ordered: 'validTo: Till ligger före Från.',
-  SupervisionShifts_dates_on_the_weekday: 'validFrom: Från och Till är dagar då passet går, alltså passets veckodag.',
-  SupervisionShifts_note_is_short: 'note: anteckningen kan vara högst 200 tecken.',
-  StudentGroups_only_a_teaching_group_replaces:
+  TeacherEmployments_payrollNumber_check: check(PAYROLL_NUMBER_INVALID, 'payrollNumber: Löne-id är 1 till 30 tecken, utan mellanslag först eller sist och utan radbrytningar.'),
+  TeacherWorkRules_maxTeachingMinutesPerDay_check: check(DAY_CEILING_OUT_OF_RANGE, 'maxTeachingMinutesPerDay: dagstaket är 30 till 720 minuter, i femminuterssteg.'),
+  TeacherWorkRules_preferredFreeDayOfWeek_check: check(FREE_DAY_OUT_OF_RANGE, 'preferredFreeDayOfWeek: den önskade lediga dagen är en veckodag, 1 (måndag) till 7 (söndag).'),
+  TeacherDuties_label_is_sane: check(DUTY_LABEL_INVALID, 'label: uppdraget behöver ett namn på högst 80 tecken.'),
+  TeacherDuties_minutesPerWeek_is_sane: check(DUTY_MINUTES_OUT_OF_RANGE, 'minutesPerWeek: ett uppdrag är 1 till 2400 minuter per vecka.'),
+  TeacherDuties_note_is_sane: check(DUTY_NOTE_TOO_LONG, 'note: anteckningen kan vara högst 500 tecken.'),
+  TimplanCredits_minutes_is_sane: check(CREDIT_MINUTES_OUT_OF_RANGE, 'minutes: 1 till 600 minuter för dagen, i hela minuter.'),
+  TimplanCredits_grade_span_is_whole: check(CREDIT_GRADE_SPAN_HALF, 'minGradeLevel: minGradeLevel och maxGradeLevel anges tillsammans, eller ingen av dem.'),
+  TimplanCredits_grade_span_is_ordered: check(CREDIT_GRADE_SPAN_INVALID, 'minGradeLevel: årskurserna är 0 till 12, den lägsta först.'),
+  TimplanCredits_scope_is_one: check(CREDIT_SCOPE_BOTH, 'studentGroupId: beslutet gäller en grupp eller ett årskursspann, inte båda.'),
+  TimplanCredits_name_is_sane: check(CREDIT_NAME_INVALID, 'name: beslutet behöver ett namn på högst 80 tecken.'),
+  TimplanCredits_note_is_sane: check(CREDIT_NOTE_INVALID, 'note: anteckningen kan vara högst 500 tecken, och inte bara blanktecken.'),
+  TeachingBlocks_name_is_sane: check(TEACHING_BLOCK_NAME_INVALID, 'name: blocket behöver ett namn på högst 80 tecken, utan blanksteg först eller sist.'),
+  SupervisionAreas_name_named: check(SUPERVISION_AREA_NAME_INVALID, 'name: rastvaktsområdet behöver ett namn på högst 60 tecken, utan blanksteg först eller sist.'),
+  SupervisionAreas_grade_span: check(SUPERVISION_GRADE_SPAN_INVALID, 'minGradeLevel: årskurserna anges båda eller ingen, 0 till 12, den lägsta först.'),
+  SupervisionAreas_guards_range: check(SUPERVISION_GUARDS_OUT_OF_RANGE, 'guardsNeeded: ett område behöver 0 till 10 rastvakter samtidigt.'),
+  SupervisionShifts_day_is_iso: check(SUPERVISION_DAY_INVALID, 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).'),
+  SupervisionShifts_window_is_ordered: check(SUPERVISION_WINDOW_ORDER, 'endTime: passet måste sluta efter att det börjar.'),
+  SupervisionShifts_within_the_day: check(SUPERVISION_OUT_OF_DAY, 'endTime: ett pass ligger inom ett dygn, 00:00 till 23:59.'),
+  SupervisionShifts_whole_minutes: check(SUPERVISION_SHIFT_NOT_WHOLE_MINUTES, 'startTime: anges i hela minuter.'),
+  SupervisionShifts_dates_are_ordered: check(SUPERVISION_DATES_REVERSED, 'validTo: Till ligger före Från.'),
+  SupervisionShifts_dates_on_the_weekday: check(SUPERVISION_DATES_OFF_WEEKDAY, 'validFrom: Från och Till är dagar då passet går, alltså passets veckodag.'),
+  SupervisionShifts_note_is_short: check(SUPERVISION_NOTE_INVALID, 'note: anteckningen kan vara högst 200 tecken.'),
+  StudentGroups_only_a_teaching_group_replaces: check(
+    REPLACES_SUBJECT_NOT_TEACHING_GROUP,
     'replacesSubjectId: bara en undervisningsgrupp som inte är en halvklass kan ersätta klassens lektioner i ett ämne.',
-  TeachingRequirements_lesson_lengths_are_canonical:
+  ),
+  TeachingRequirements_lesson_lengths_are_canonical: check(
+    LESSON_LENGTHS_NOT_CANONICAL,
     'lessonLengths: en längd per lektion, längsta först, 15–240 minuter i femminuterssteg och ' +
     'två eller tre olika längder — och lessonsPerWeek och minutesPerLesson ska vara antalet och den längsta.',
+  ),
   // Kolumnmappning (20270223090000): the DTO and the service refuse these first. The 40 000 bytes of the posts are the one
   // bound only the database counts (jsonb's own text, with its spaces), so a template of 200 long headers meets it here.
-  ImportMappingTemplates_placements_check:
-    'placements: en mall rymmer högst 200 kolumner och 40 000 byte. Korta rubrikerna eller spara två mallar.',
-  ImportMappingTemplates_name_check: 'name: mallens namn är 1–80 tecken, utan styrtecken.',
-  ImportMappingTemplates_headerRow_check: 'headerRow: rubrikraden är rad 1 till 20.',
-  ImportMappingTemplates_kind_check: 'kind: importens sort är en av de tretton som mallarna gäller.',
+  ImportMappingTemplates_placements_check: check(MAPPING_TEMPLATE_TOO_LARGE, 'placements: en mall rymmer högst 200 kolumner och 40 000 byte. Korta rubrikerna eller spara två mallar.'),
+  ImportMappingTemplates_name_check: check(MAPPING_TEMPLATE_NAME_INVALID, 'name: mallens namn är 1–80 tecken, utan styrtecken.'),
+  ImportMappingTemplates_headerRow_check: check(MAPPING_TEMPLATE_HEADER_ROW_INVALID, 'headerRow: rubrikraden är rad 1 till 20.'),
+  ImportMappingTemplates_kind_check: check(MAPPING_TEMPLATE_KIND_UNKNOWN, 'kind: importens sort är en av de tretton som mallarna gäller.'),
 };
 
 /** TimplanCredits' composite keys (migration 20261009100000) and the field each guards. */
@@ -965,11 +1024,11 @@ export function timplanCreditKeyField(error: unknown): string | null {
 }
 
 /**
- * The 400 sentence for a CHECK violation (23514) named in NAMED_CHECKS, or
- * null. The adapter maps no Prisma code to 23514, so it arrives as P2039 with
- * the constraint's name in the driver's message.
+ * The refusal of a CHECK violation (23514) named in NAMED_CHECKS, or null. The
+ * adapter maps no Prisma code to 23514, so it arrives as P2039 with the
+ * constraint's name in the driver's message.
  */
-export function namedCheckViolation(error: unknown): string | null {
+export function namedCheck(error: unknown): NamedCheck | null {
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
   const cause = (error.meta as { driverAdapterError?: { cause?: DriverCause } } | undefined)
     ?.driverAdapterError?.cause;
@@ -977,6 +1036,11 @@ export function namedCheckViolation(error: unknown): string | null {
   if (cause?.originalCode !== '23514' && !text.includes('violates check constraint')) return null;
   const constraint = /check constraint "([^"]+)"/.exec(text)?.[1];
   return constraint ? (NAMED_CHECKS[constraint] ?? null) : null;
+}
+
+/** The sentence alone, for a caller that reads what the CHECK says. */
+export function namedCheckViolation(error: unknown): string | null {
+  return namedCheck(error)?.message ?? null;
 }
 
 /** The problem `code` of a duty slot that is not the duty teacher's own weekly UNAVAILABLE time. */

@@ -1807,6 +1807,16 @@ describe("Justera lektion for a lesson that has an exemption (Undantag med flit)
     expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-late", exempt: ["FRAME"], isLocked: true }));
   });
 
+  it("holds the toast of a save that took dated lessons out of the calendar as long as a warning (g565 L-3)", async () => {
+    state.lessons = [lesson("l-late", "s-sl", "g-51", "10:00")];
+    const user = await openSlojd();
+    noMutation.mutateAsync.mockResolvedValueOnce({ id: "l-late", propagatedLessons: 0, removedCalendarLessons: 2 });
+    toasts.success.mockClear();
+    await user.click(await screen.findByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]![1]).toEqual({ duration: 12_000 });
+  });
+
   it("says no word of an exemption for a lesson that has none: the save is the request it always was", async () => {
     state.lessons = [lesson("l-late", "s-sl", "g-51", "10:00")];
     const user = await openSlojd();
@@ -5457,6 +5467,18 @@ describe("the board's keys that write, through the page (E2)", () => {
     fireEvent.keyDown(cardOf("l-ma1"), { key: "p" });
     await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-ma1", isParked: true })));
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith(expect.stringContaining("timetable.parked")));
+  });
+
+  it("holds the toast of a delete that took dated lessons out of the calendar as long as a warning (g565 L-3)", async () => {
+    render(<TimetablePage />);
+    await screen.findAllByRole("button", { name: /Matematik/ });
+    await boardKeysCame();
+
+    toasts.success.mockClear();
+    noMutation.mutateAsync.mockResolvedValueOnce({ removedCalendarLessons: 3 });
+    fireEvent.keyDown(cardOf("l-ma1"), { key: "Delete" });
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+    expect(toasts.success.mock.calls[0]).toEqual([expect.stringContaining("timetable.deleted"), { duration: 12_000 }]);
   });
 
   it("Delete and Backspace remove the lesson, say it, and Ångra makes it again", async () => {

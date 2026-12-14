@@ -15,6 +15,7 @@ import {
   TEACHER_DUTY_BLOCK_MISMATCH,
   TIMPLAN_IN_USE,
   TIMPLAN_IS_DECIDED,
+  NAMED_CHECKS,
   WRITE_CONFLICT,
   areaRefusal,
   blockPlacementsConflict,
@@ -1265,5 +1266,84 @@ describe('classHalfConflict', () => {
   it('says that a half class must be in the same school year as its class, as the web says it (g452 L-6)', () => {
     const conflict = classHalfConflict('HALF_IN_OTHER_YEAR');
     expect(conflict.getResponse()).toMatchObject({ code: 'HALF_IN_OTHER_YEAR', message: 'En halvklass måste ligga i samma läsår som sin klass.' });
+  });
+});
+
+/**
+ * Every CHECK of NAMED_CHECKS is held by a code of its own, chosen by hand by what the bound says (K2d): a client and a test can name the refusal
+ * without its words, and renaming a constraint does not rename what a client holds.
+ */
+describe('rethrowPrismaError and the codes of the named CHECKs', () => {
+  const PINNED: ReadonlyArray<readonly [string, string]> = [
+    ['LocalTimplans_name_is_sane', 'LOCAL_TIMPLAN_NAME_INVALID'],
+    ['LocalTimplans_planningWeeks_is_sane', 'PLANNING_WEEKS_OUT_OF_RANGE'],
+    ['LocalTimplans_decisionNote_is_sane', 'TIMPLAN_DECISION_NOTE_INVALID'],
+    ['LocalTimplans_gradeSpan_is_a_pair', 'LOCAL_TIMPLAN_GRADE_SPAN_HALF'],
+    ['LocalTimplans_gradeSpan_is_sane', 'LOCAL_TIMPLAN_GRADE_SPAN_INVALID'],
+    ['LocalTimplanEntries_gradeLevel_is_sane', 'TIMPLAN_ENTRY_GRADE_OUT_OF_RANGE'],
+    ['LocalTimplanEntries_minutesPerWeek_is_sane', 'TIMPLAN_ENTRY_MINUTES_OUT_OF_RANGE'],
+    ['LocalTimplanEntries_note_is_sane', 'TIMPLAN_ENTRY_NOTE_TOO_LONG'],
+    ['AcademicYearTimplans_gradeLevel_is_sane', 'YEAR_TIMPLAN_GRADE_OUT_OF_RANGE'],
+    ['AbsenceWatchLimits_a_kind_has_its_figures', 'ABSENCE_WATCH_FIGURES'],
+    ['ReportingSettings_open_after_days_is_sane', 'OPEN_AFTER_DAYS_OUT_OF_RANGE'],
+    ['AcademicYears_tioarig_from_2028', 'TIOARIG_YEAR_TOO_EARLY'],
+    ['TeachingRequirements_teacher_load_percent_is_sane', 'TEACHER_LOAD_PERCENT_OUT_OF_RANGE'],
+    ['TeachingRequirements_co_teacher_load_percent_is_sane', 'CO_TEACHER_LOAD_PERCENT_OUT_OF_RANGE'],
+    ['TeacherEmployments_firstTeacherPercent_check', 'FIRST_TEACHER_PERCENT_OUT_OF_RANGE'],
+    ['TeacherEmployments_lecturerPercent_check', 'LECTURER_PERCENT_OUT_OF_RANGE'],
+    ['TeacherEmployments_career_share_check', 'CAREER_SHARE_TOTAL'],
+    ['TeacherEmployments_maxTeachingDaysPerWeek_check', 'TEACHING_DAYS_OUT_OF_RANGE'],
+    ['TeacherEmployments_maxConsecutiveTeachingMinutes_check', 'CONSECUTIVE_LIMIT_OUT_OF_RANGE'],
+    ['TeacherEmployments_consecutiveBreakMinutes_check', 'CONSECUTIVE_BREAK_OUT_OF_RANGE'],
+    ['TeacherEmployments_consecutive_is_a_pair_check', 'CONSECUTIVE_RULE_HALF'],
+    ['TeacherEmployments_payrollNumber_check', 'PAYROLL_NUMBER_INVALID'],
+    ['TeacherWorkRules_maxTeachingMinutesPerDay_check', 'DAY_CEILING_OUT_OF_RANGE'],
+    ['TeacherWorkRules_preferredFreeDayOfWeek_check', 'FREE_DAY_OUT_OF_RANGE'],
+    ['TeacherDuties_label_is_sane', 'DUTY_LABEL_INVALID'],
+    ['TeacherDuties_minutesPerWeek_is_sane', 'DUTY_MINUTES_OUT_OF_RANGE'],
+    ['TeacherDuties_note_is_sane', 'DUTY_NOTE_TOO_LONG'],
+    ['TimplanCredits_minutes_is_sane', 'CREDIT_MINUTES_OUT_OF_RANGE'],
+    ['TimplanCredits_grade_span_is_whole', 'CREDIT_GRADE_SPAN_HALF'],
+    ['TimplanCredits_grade_span_is_ordered', 'CREDIT_GRADE_SPAN_INVALID'],
+    ['TimplanCredits_scope_is_one', 'CREDIT_SCOPE_BOTH'],
+    ['TimplanCredits_name_is_sane', 'CREDIT_NAME_INVALID'],
+    ['TimplanCredits_note_is_sane', 'CREDIT_NOTE_INVALID'],
+    ['TeachingBlocks_name_is_sane', 'TEACHING_BLOCK_NAME_INVALID'],
+    ['SupervisionAreas_name_named', 'SUPERVISION_AREA_NAME_INVALID'],
+    ['SupervisionAreas_grade_span', 'SUPERVISION_GRADE_SPAN_INVALID'],
+    ['SupervisionAreas_guards_range', 'SUPERVISION_GUARDS_OUT_OF_RANGE'],
+    ['SupervisionShifts_day_is_iso', 'SUPERVISION_DAY_INVALID'],
+    ['SupervisionShifts_window_is_ordered', 'SUPERVISION_WINDOW_ORDER'],
+    ['SupervisionShifts_within_the_day', 'SUPERVISION_OUT_OF_DAY'],
+    ['SupervisionShifts_whole_minutes', 'SUPERVISION_SHIFT_NOT_WHOLE_MINUTES'],
+    ['SupervisionShifts_dates_are_ordered', 'SUPERVISION_DATES_REVERSED'],
+    ['SupervisionShifts_dates_on_the_weekday', 'SUPERVISION_DATES_OFF_WEEKDAY'],
+    ['SupervisionShifts_note_is_short', 'SUPERVISION_NOTE_INVALID'],
+    ['StudentGroups_only_a_teaching_group_replaces', 'REPLACES_SUBJECT_NOT_TEACHING_GROUP'],
+    ['TeachingRequirements_lesson_lengths_are_canonical', 'LESSON_LENGTHS_NOT_CANONICAL'],
+    ['ImportMappingTemplates_placements_check', 'MAPPING_TEMPLATE_TOO_LARGE'],
+    ['ImportMappingTemplates_name_check', 'MAPPING_TEMPLATE_NAME_INVALID'],
+    ['ImportMappingTemplates_headerRow_check', 'MAPPING_TEMPLATE_HEADER_ROW_INVALID'],
+    ['ImportMappingTemplates_kind_check', 'MAPPING_TEMPLATE_KIND_UNKNOWN'],
+  ];
+
+  it('holds every row of the table, and no other', () => {
+    expect(PINNED.map(([constraint]) => constraint).sort()).toEqual(Object.keys(NAMED_CHECKS).sort());
+  });
+
+  it('gives no two CHECKs one code', () => {
+    const codes = PINNED.map(([, code]) => code);
+    expect(codes.filter((code, at) => codes.indexOf(code) !== at)).toEqual([]);
+  });
+
+  it.each(PINNED)('answers %s with a 400 of its sentence and %s', (constraint, code) => {
+    let thrown: unknown;
+    try {
+      rethrowPrismaError(driverError('23514', `new row for relation "X" violates check constraint "${constraint}"`));
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(BadRequestException);
+    expect((thrown as BadRequestException).getResponse()).toEqual({ message: NAMED_CHECKS[constraint]!.message, code });
   });
 });

@@ -1,4 +1,4 @@
-import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -126,6 +126,42 @@ describe('CancellationBatchesService, taking a batch back', () => {
   });
 
   const idsAskedOfTheDigest = (call = 0): string[] => lessonsOf.mock.calls[call]![1].map((entry) => entry.id);
+
+  describe('the name of a batch that is credited as teaching', () => {
+    const body = (name: string, credit = true) => ({
+      academicYearId: '2f6a4b3c-8d7e-4f1a-9c2b-1a2b3c4d5e6f',
+      name,
+      cause: 'MANUAL' as const,
+      fromDate: '2026-11-12',
+      toDate: '2026-11-12',
+      scope: 'SCHOOL' as const,
+      ...(credit ? { credit: { minutes: 60 } } : {}),
+    });
+    const refusal = async (name: string, credit = true) =>
+      service.create(body(name, credit) as never, user).then(
+        () => null,
+        (error: unknown) => error as BadRequestException,
+      );
+
+    it('holds 80 characters, counted as the database counts them, and writes nothing for a longer one', async () => {
+      const thrown = await refusal('å'.repeat(81));
+      expect(thrown).toBeInstanceOf(BadRequestException);
+      expect(thrown!.getResponse()).toEqual({
+        message: 'name: en avbokning som räknas som undervisningstid kan ha ett namn på högst 80 tecken.',
+        code: 'CREDIT_NAME_INVALID',
+      });
+      expect(tx.cancellationBatch.create).not.toHaveBeenCalled();
+    });
+
+    it('lets 80 through to the write, and any length of a batch that is not credited', async () => {
+      for (const [name, credit] of [['å'.repeat(80), true], ['𝔸'.repeat(80), true], ['å'.repeat(120), false]] as const) {
+        // What happens after the check is the mocks' business: the point is that it is not this refusal.
+        const thrown: unknown = await refusal(name, credit);
+        const code = thrown instanceof BadRequestException ? (thrown.getResponse() as { code?: string }).code : undefined;
+        expect(code).not.toBe('CREDIT_NAME_INVALID');
+      }
+    });
+  });
 
   describe('the preview', () => {
     it('says what comes back, the lessons carried to the template’s slot and who the digest would reach: the carried ones are people too', async () => {

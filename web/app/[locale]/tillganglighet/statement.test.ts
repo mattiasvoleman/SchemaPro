@@ -97,12 +97,15 @@ describe("tillgänglighetsredogörelsen", () => {
       expect(scope).toContain("utan inloggning");
     });
 
-    it("is said to be checked with axe only while the page has an axe spec that runs in the accessibility project", () => {
+    it("is said to be checked with axe only while the page has an axe spec that runs in the accessibility project", async () => {
       // The statement says the page is scanned with axe, empty, with a file and with a result, in both languages: that holds while this spec does.
       const spec = readFileSync(path.join(WEB, "e2e/pseudonymiserare.a11y.spec.ts"), "utf8");
       expect(spec).toContain("/sv/pseudonymisera");
       expect(spec).toContain("/en/pseudonymisera");
-      expect(readFileSync(path.join(WEB, "playwright.config.ts"), "utf8")).toContain("(a11y|a11y-app|aria)");
+      // The project as Playwright reads it, not the text of its pattern: a pattern rewritten without changing what it matches fails nothing (g430 L-2).
+      const config = (await import("../../../playwright.config")).default;
+      const accessibility = config.projects!.find((project) => project.name === "a11y")!;
+      expect((accessibility.testMatch as RegExp).test("e2e/pseudonymiserare.a11y.spec.ts")).toBe(true);
       const axe = bullets.find((bullet) => bullet.startsWith("Automatisk granskning med verktyget axe"))!;
       expect(mentions(axe)).toBe(true);
     });

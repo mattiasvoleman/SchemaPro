@@ -26,6 +26,9 @@ import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
 import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import { LESSON_NOT_FOUND } from '../common/problems';
+import { MERGE_NOT_THE_SAME, SPLIT_BLOCK, SPLIT_PARKED } from '../common/problems';
+
+export { MERGE_NOT_THE_SAME, SPLIT_BLOCK, SPLIT_PARKED };
 
 /**
  * DELA EN LEKTION FRÅN EN VECKA, OCH SLÅ IHOP IGEN (E6-2, Veckor på brädet).
@@ -48,9 +51,20 @@ import { LESSON_NOT_FOUND } from '../common/problems';
  * till B (split-band.ts, carryDraft), med rad-id:n och allt som hänger på dem. Bandet sätts i båda lägena: det är också vad en återställning känner igen halvorna på.
  */
 
-export const SPLIT_BLOCK = 'SPLIT_BLOCK';
-export const SPLIT_PARKED = 'SPLIT_PARKED';
-export const MERGE_NOT_THE_SAME = 'MERGE_NOT_THE_SAME';
+/**
+ * The code of each no to a cut, written out so that the web and its contract test can hold them by name: a code made with a template string (`SPLIT_${reason}`) is found by no reader
+ * of the source, and these had no sentence in the web until g735 (src/common/built-codes.spec.ts refuses a code built that way). The web says NOTHING_FROM and NOTHING_IN_PERIOD.
+ * The other four have no sentence, because no page can send what they answer: the pages send the Monday of a week the year has (components/schedule/board-week.tsx and the lesson
+ * dialog, lib/placement-weeks.ts weeksOfYear) with a later Monday or none as `to`, and only a hand-made request writes another day.
+ */
+const SPLIT_CODES: Record<SplitRefusal, string> = {
+  FROM_NOT_A_MONDAY: 'SPLIT_FROM_NOT_A_MONDAY',
+  FROM_OUTSIDE_YEAR: 'SPLIT_FROM_OUTSIDE_YEAR',
+  TO_BEFORE_FROM: 'SPLIT_TO_BEFORE_FROM',
+  NOTHING_FROM: 'SPLIT_NOTHING_FROM',
+  NOTHING_IN_PERIOD: 'SPLIT_NOTHING_IN_PERIOD',
+  INVALID_DATE: 'SPLIT_INVALID_DATE',
+};
 
 /** De sex nekandena av delningen, som en mening vardera: det en person kan göra åt det. */
 const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
@@ -221,13 +235,14 @@ export class LessonSplitService {
       throw new ConflictException({
         message: `Lektionen är med i blocket ${block.name}: ett block delas som helhet, och en halva ensam skulle stå utanför sitt block. Ändra hela blocket, eller dela inte.`,
         code: SPLIT_BLOCK,
+        params: { block: block.name },
       });
     }
 
     const year = await this.yearOf(tx, lesson);
     const result = splitWindow(windowOf(lesson), year, dto.from, dto.to ?? null, lesson.dayOfWeek);
     if (!result.ok) {
-      throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
+      throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: SPLIT_CODES[result.reason] });
     }
 
     // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
@@ -360,16 +375,18 @@ export class LessonSplitService {
     const b = (await this.read(tx, dto.secondId))!;
 
     if (a.academicYearId !== b.academicYearId) {
-      throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME });
+      throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME, params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } });
     }
     if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
     const different = differences(a, b);
     if (different.length > 0) {
+      const words = different.map((difference) => DIFFERENCE_WORDS[difference]).join(', ');
       throw new ConflictException({
-        message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${different.join(', ')}. Bara veckorna får skilja.`,
+        message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${words}. Bara veckorna får skilja.`,
         code: MERGE_NOT_THE_SAME,
-        // A flat param: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client.
-        params: { fields: different.join(', ') },
+        // Flat params: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client. The web
+        // says the first two differences in the reader's language and counts the rest (`field`, `second`, `more`); `fields` stays for a client that reads the words.
+        params: { field: different[0]!, second: different[1] ?? 'NONE', more: Math.max(different.length - 2, 0), fields: words },
       });
     }
 
@@ -567,19 +584,35 @@ export class LessonSplitService {
   }
 }
 
+/** What two halves of one lesson may not differ in, as the sentence words it (common.codes.MERGE_NOT_THE_SAME says the code). */
+type Difference = 'SUBJECT' | 'CLASS' | 'TIME' | 'TEACHER' | 'ROOM' | 'LOCK' | 'PARKED' | 'OWNER' | 'EXEMPT' | 'GROUPS' | 'PUPILS';
+const DIFFERENCE_WORDS: Readonly<Record<Difference, string>> = {
+  SUBJECT: 'ämne',
+  CLASS: 'klass',
+  TIME: 'tid',
+  TEACHER: 'lärare',
+  ROOM: 'sal',
+  LOCK: 'lås',
+  PARKED: 'parkering',
+  OWNER: 'ägare',
+  EXEMPT: 'undantag',
+  GROUPS: 'extra klasser',
+  PUPILS: 'elever',
+};
+
 /** What differs between two lessons beyond their weeks: the names of the fields, so that a refusal can say which. */
-function differences(a: LessonRow, b: LessonRow): string[] {
-  const out: string[] = [];
-  if (a.subjectId !== b.subjectId) out.push('ämne');
-  if (a.studentGroupId !== b.studentGroupId) out.push('klass');
-  if (a.dayOfWeek !== b.dayOfWeek || a.startTime.getTime() !== b.startTime.getTime() || a.endTime.getTime() !== b.endTime.getTime()) out.push('tid');
-  if (a.teacherId !== b.teacherId || a.coTeacherId !== b.coTeacherId) out.push('lärare');
-  if (a.roomId !== b.roomId) out.push('sal');
-  if (a.isLocked !== b.isLocked) out.push('lås');
-  if (a.isParked !== b.isParked) out.push('parkering');
-  if (a.isGenerated !== b.isGenerated) out.push('ägare');
-  if (!sameSet(a.exemptFrom, b.exemptFrom)) out.push('undantag');
-  if (!sameSet(a.extraGroups.map((entry) => entry.studentGroupId), b.extraGroups.map((entry) => entry.studentGroupId))) out.push('extra klasser');
-  if (!sameSet(a.participants.map((entry) => entry.studentId), b.participants.map((entry) => entry.studentId))) out.push('elever');
+function differences(a: LessonRow, b: LessonRow): Difference[] {
+  const out: Difference[] = [];
+  if (a.subjectId !== b.subjectId) out.push('SUBJECT');
+  if (a.studentGroupId !== b.studentGroupId) out.push('CLASS');
+  if (a.dayOfWeek !== b.dayOfWeek || a.startTime.getTime() !== b.startTime.getTime() || a.endTime.getTime() !== b.endTime.getTime()) out.push('TIME');
+  if (a.teacherId !== b.teacherId || a.coTeacherId !== b.coTeacherId) out.push('TEACHER');
+  if (a.roomId !== b.roomId) out.push('ROOM');
+  if (a.isLocked !== b.isLocked) out.push('LOCK');
+  if (a.isParked !== b.isParked) out.push('PARKED');
+  if (a.isGenerated !== b.isGenerated) out.push('OWNER');
+  if (!sameSet(a.exemptFrom, b.exemptFrom)) out.push('EXEMPT');
+  if (!sameSet(a.extraGroups.map((entry) => entry.studentGroupId), b.extraGroups.map((entry) => entry.studentGroupId))) out.push('GROUPS');
+  if (!sameSet(a.participants.map((entry) => entry.studentId), b.participants.map((entry) => entry.studentId))) out.push('PUPILS');
   return out;
 }
