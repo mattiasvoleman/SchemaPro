@@ -161,6 +161,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   IMPORT_NUL_CHARACTER: ["rows", "last", "count", "more", "source"],
   IMPORT_PERIODS_UNREADABLE: ["line", "text"],
   IMPORT_PERSONAL_NUMBER: ["rows", "last", "count", "more", "source"],
+  IMPORT_TEACHING_POST_GONE: [],
   IMPORT_TIMPLAN_TOO_LARGE: ["name", "after", "max"],
   IMPORT_UNREADABLE: ["format"],
   IMPORT_UNTIS_NO_GPU001: [],

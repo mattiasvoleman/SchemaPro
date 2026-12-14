@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { IMPORT_TEACHING_POST_GONE } from '../common/problems';
 
 /**
  * The writes of a requirements import, as set statements: one INSERT for the
@@ -130,6 +130,6 @@ async function holdRequirements(tx: PrismaClient, ids: readonly string[]): Promi
   const held = await tx.$executeRaw(Prisma.sql`
     SELECT "id" FROM "TeachingRequirements" WHERE "id" = ANY(${asked}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`);
   if (held < asked.length) {
-    throw new NotFoundException({ message: 'En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.', code: TEACHING_POST_NOT_FOUND });
+    throw new NotFoundException({ message: 'En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.', code: IMPORT_TEACHING_POST_GONE });
   }
 }
