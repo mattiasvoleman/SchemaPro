@@ -24,6 +24,8 @@
  *          assignment and a bulk on the same lessons, another press of the same apply, an absence registered for a vikarie, a publication — each started before and
  *          after the apply, and while the apply is caught after its teacher rows are written (a third connection holds the request its decisions close); with
  *          OLD_TREE the same schedules for main's.
+ *   (fd-e) an absence removed after the day was read and before the write locks it is named and nothing is written;
+ *   (fd-f) the absent teacher removed, or the absence deleted, between two decisions of one apply: no deadlock, the removal waits (U14: on main both were 40P01).
  *
  * Its own databases (probe_fd_*), dropped after; the database given is only read from (as a template) and is left as it was.
  */
@@ -226,6 +228,61 @@ async function main(): Promise<void> {
   }
 
   // ---------------------------------------------------------------------------
+
+  /**
+   * The smallest day where the apply's locks and a removal's can cross: two teachers away (A with two lessons, Y with one), three lessons in the order the apply writes them
+   * (by lesson id), a question to the colleagues on A's first lesson AND on Y's lesson (the decision on the first closes it, and takes its lines, Y's among them), and a
+   * second question on A's second lesson, which the probe holds so that the removal comes between the two.
+   */
+  async function smallWorld(database: string) {
+    await clone(database, TEMPLATE);
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-small', timezone: TZ } });
+      const S = school.id;
+      let n = 0;
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER') => {
+        n += 1;
+        return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `E${n}`, lastName: 'Dag', email: `e${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+      };
+      const admin = await person('SCHOOL_ADMIN');
+      const [a, y, s1, s2, s3] = [await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER')];
+      const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-e', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      const lesson = async (suffix: string, teacherId: string, hour: number) => {
+        const id = `00000000-0000-4000-8000-0000000000${suffix}`;
+        await owner.calendarLesson.create({ data: { id, schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${DAY}T00:00:00.000Z`), startsAt: at(hour), endsAt: at(hour + 1), status: 'SCHEDULED' } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: id, teacherId, role: 'LEAD' } });
+        return id;
+      };
+      const l1 = await lesson('e1', a.id, 8);
+      const l2 = await lesson('e2', a.id, 9);
+      const l3 = await lesson('e3', y.id, 10);
+      const away = async (userId: string) => (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23), wholeDays: false, status: 'ACTIVE' } })).id;
+      const absA = await away(a.id);
+      const absY = await away(y.id);
+      const question = async (lines: Array<[string, string]>) => {
+        const request = await owner.coverRequest.create({ data: { schoolId: S, requestedByUserId: admin.id, expiresAt: new Date(Date.now() + 86_400_000) } });
+        for (const [absenceId, calendarLessonId] of lines) await owner.coverRequestLesson.create({ data: { schoolId: S, requestId: request.id, absenceId, calendarLessonId } });
+        return request.id;
+      };
+      await question([
+        [absA, l1],
+        [absY, l3],
+      ]);
+      const q2 = await question([[absA, l2]]);
+      const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+      const items: Item[] = [
+        { lessonId: l1, absenceId: absA, userId: s1.id },
+        { lessonId: l2, absenceId: absA, userId: s2.id },
+        { lessonId: l3, absenceId: absY, userId: s3.id },
+      ];
+      return { S, admin: principal, y: y.id, absY, q2, items };
+    } finally {
+      await owner.$disconnect();
+    }
+  }
 
   /** A school with its day, its absences, stale decisions and open questions, in `database`. */
   async function build(database: string, r: Rng, { lessonsPerClass, classCount }: { lessonsPerClass: [number, number]; classCount: number }) {
@@ -749,6 +806,55 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(fd-f) den frånvarande tas bort, och dess frånvaro raderas, mellan två beslut som tillämpningen skriver: inget dödläge, borttagningen väntar', async () => {
+      const outcomes: string[] = [];
+      for (const [partner, statement] of [
+        ['den frånvarande tas bort', (who: { y: string }) => `DELETE FROM "Users" WHERE "id" = '${who.y}'`],
+        ['dess frånvaro raderas', (who: { absY: string }) => `DELETE FROM "TeacherAbsences" WHERE "id" = '${who.absY}'`],
+      ] as const) {
+        const w = await smallWorld('probe_fd_a');
+        const on = await services('probe_fd_a', 'branch');
+        const holder = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_a') });
+        const other = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_a') });
+        const watch = new Client({ connectionString: urlOf(ownerUrl, 'postgres') });
+        await Promise.all([holder.connect(), other.connect(), watch.connect()]);
+        try {
+          const basis = (await on.suggestions.proposal(DAY, [], w.admin)).basis;
+          await holder.query('BEGIN');
+          await holder.query(`SELECT 1 FROM "CoverRequests" WHERE "id" = '${w.q2}' FOR UPDATE`);
+          const waiting = async () => Number((await watch.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = 'probe_fd_a' AND wait_event_type = 'Lock'`)).rows[0].n);
+          const said = (promise: Promise<unknown>) =>
+            promise.then(
+              () => 'går',
+              (error: unknown) => {
+                const refusal = error as { getResponse?: () => { code?: string }; code?: string };
+                const code = refusal.getResponse?.().code ?? refusal.code ?? '';
+                return /deadlock|40P01|P2034|write conflict|WRITE_CONFLICT/i.test(`${String(error)} ${code}`) ? 'DÖDLÄGE' : refusal.getResponse ? `nekad ${code}` : `FEL ${String(error).replace(/\s+/g, ' ').slice(-160)}`;
+              },
+            );
+          const until = async (n: number) => {
+            for (let i = 0; i < 400; i += 1) {
+              if ((await waiting()) >= n) return;
+              await new Promise((done) => setTimeout(done, 25));
+            }
+            assert.fail(`nobody came to wait (${n})`);
+          };
+          const applying = said(on.suggestions.apply(DAY, { basis, items: w.items } as never, w.admin));
+          await until(1);
+          const deleting = said(other.query(statement(w)));
+          await until(2);
+          await holder.query('COMMIT');
+          const [applied, deleted] = await Promise.all([applying, deleting]);
+          outcomes.push(`${partner}: tillämpningen ${applied}, borttagningen ${deleted}`);
+        } finally {
+          await Promise.all([holder.end(), other.end(), watch.end()].map((closing) => closing.catch(() => undefined)));
+          await on.close();
+        }
+      }
+      for (const line of outcomes) console.log(`     ${line}`);
+      assert.deepEqual(outcomes.filter((line) => /DÖDLÄGE|FEL/.test(line)), []);
+    });
+
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
       const counts: Array<{ items: number; sent: number }> = [];
       for (const classCount of [8, 24]) {
@@ -778,14 +884,15 @@ async function main(): Promise<void> {
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
 
-    await check('(fd-e) en frånvaro som tas bort medan dagens beslut skrivs: tillämpningen nekas med lektionen namngiven, och ingenting skrivs (g614 L-1)', async () => {
+    await check('(fd-e) en frånvaro som tas bort efter dagens läsning, före låset: tillämpningen nekas med lektionen namngiven, och ingenting skrivs (g614 L-1; efter låset väntar borttagningen, (fd-f))', async () => {
       await clone('probe_fd_w', TEMPLATE);
       const w = await build('probe_fd_w', rng(7000 + SEED), { lessonsPerClass: [4, 5], classCount: 8 });
       const branch = await services('probe_fd_w', 'branch');
       const proposal = await branch.suggestions.proposal(DAY, [], w.admin);
       const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.ok(items.length >= 4, `${items.length} proposals`);
-      // The absence of the last item goes just before the day's decisions are inserted: after everything the apply read and checked, and before the key to it is asked.
+      // The absence of the last item goes just before the apply locks the absent people's rows (lockAbsent): after the day's basis was read, and before anything is decided. Gone later,
+      // while the decisions are written, it cannot: the removal waits for the write ((fd-f)).
       const target = items[items.length - 1]!;
       const named = items.find((item) => item.absenceId === target.absenceId)!.lessonId;
       const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
@@ -797,7 +904,7 @@ async function main(): Promise<void> {
       let removed = false;
       prototype.query = function (this: Client, ...args: unknown[]) {
         const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
-        if (!removed && this !== remover && /^\s*INSERT INTO "public"\."TeacherAbsenceCovers"/.test(String(text))) {
+        if (!removed && this !== remover && /^SELECT 1 FROM "Users" WHERE "id" IN[^]*FOR KEY SHARE$/.test(String(text))) {
           removed = true;
           return remover
             .query(`SET lock_timeout = '5s'`)
@@ -811,7 +918,7 @@ async function main(): Promise<void> {
           () => null,
           (error: unknown) => error as { getStatus?: () => number; getResponse?: () => { code?: string; params?: { lessonId?: string } } },
         );
-        assert.ok(removed, 'the decisions were never inserted: nothing was between the checks and the writes');
+        assert.ok(removed, 'the apply never locked the absent people’s rows: nothing was between the reading and the lock');
         assert.ok(refusal?.getStatus, `the apply was not refused as a request: ${String(refusal)}`);
         assert.deepEqual([refusal!.getStatus!(), refusal!.getResponse!().code, refusal!.getResponse!().params?.lessonId], [404, 'COVER_NOT_AFFECTED', named]);
         assert.equal(await owner.teacherAbsenceCover.count({ where: { schoolId: w.S } }), coversBefore, 'a decision was left behind by a refused apply');

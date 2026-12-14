@@ -17,7 +17,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { pairsStatement, toBoardItem, type BoardItem, type PairRow } from './cover-board';
 import { asDay, dayBounds, readPersonDays, schoolTimezone } from './cover-context';
-import { lockLessons, lockTeachers } from './cover-decisions';
+import { lockAbsent, lockLessons, lockTeachers } from './cover-decisions';
 import { COVER_PASS_NOT_FOUND, mapCoverErrors, rethrowCoverError, sqlStateOf } from './cover-errors';
 import { sendAccepted, sendClosed, sendRequested, sendUnanswered, type RequestNoticeContext } from './cover-request-notices';
 import { requestSelect, toBoardRequest, type BoardRequest } from './cover-request-reads';
@@ -597,6 +597,7 @@ export class CoverRequestsService {
     // teacher since the lookup): theirs to place no more, not a request gone.
     if (lines.length === 0) throw senderGone();
     const pairs = lines.map((line) => ({ absenceId: line.absenceId, lessonId: line.calendarLessonId }));
+    await lockAbsent(tx, pairs.map((pair) => pair.lessonId), pairs.map((pair) => pair.absenceId));
     await lockLessons(tx, pairs.map((pair) => pair.lessonId));
     // THE LOCK THAT MAKES THE FIRST YES THE ONLY ONE: any number of colleagues
     // answering together queue here, on the one request, and the first through

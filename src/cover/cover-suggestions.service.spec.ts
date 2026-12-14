@@ -855,10 +855,12 @@ describe('CoverSuggestionsService', () => {
       tx.$executeRaw.mockClear();
       await expect(service.apply(D, { basis, items }, testUser())).rejects.toBeDefined();
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => sql as unknown as { sql: string; values: unknown[] });
-      expect(locks[1]!.sql).toContain('ORDER BY "id" FOR UPDATE');
-      expect(locks[1]!.values).toEqual([[LOW, HIGH]]);
-      expect(locks[2]!.sql).toContain('cover-teacher');
-      expect(locks[2]!.values).toEqual([[S, P]]);
+      // The absent teachers' rows first (lockAbsent, U14); no one of them here, so the absences' statement is not sent.
+      expect(locks[1]!.sql).toContain('FOR KEY SHARE');
+      expect(locks[2]!.sql).toContain('ORDER BY "id" FOR UPDATE');
+      expect(locks[2]!.values).toEqual([[LOW, HIGH]]);
+      expect(locks[3]!.sql).toContain('cover-teacher');
+      expect(locks[3]!.values).toEqual([[S, P]]);
     });
 
     it('apply writes what the day decided before it writes the notices, and gives the store the day’s läsår', async () => {
@@ -900,11 +902,12 @@ describe('CoverSuggestionsService', () => {
         expect.objectContaining({ lesson: expect.any(Function), writeDecision: expect.any(Function), openQuestions: expect.any(Function) }),
       );
       expect(cover.afterCommit).toHaveBeenCalledTimes(1);
-      // The day's lock, then the lessons', then the people's.
+      // The day's lock, then the absent teachers' rows, then the lessons', then the people's.
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => (sql as { sql: string }).sql);
       expect(locks[0]).toContain("'cover:'");
-      expect(locks[1]).toContain('FOR UPDATE');
-      expect(locks[2]).toContain('cover-teacher');
+      expect(locks[1]).toContain('FOR KEY SHARE');
+      expect(locks[2]).toContain('FOR UPDATE');
+      expect(locks[3]).toContain('cover-teacher');
     });
 
     it('apply, pressed again after a lost answer: done only when every item is already this administrator’s decision, behind the write’s own locks', async () => {
@@ -924,9 +927,9 @@ describe('CoverSuggestionsService', () => {
         OR: [{ absenceId: ABSENCE, calendarLessonId: LESSON, substituteId: S }],
       });
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => (sql as { sql: string }).sql);
-      expect(locks.slice(0, 3)).toEqual([expect.stringContaining("'cover:'"), expect.stringContaining('FOR UPDATE'), expect.stringContaining('cover-teacher')]);
+      expect(locks.slice(0, 4)).toEqual([expect.stringContaining("'cover:'"), expect.stringContaining('FOR KEY SHARE'), expect.stringContaining('FOR UPDATE'), expect.stringContaining('cover-teacher')]);
       const askedAt = tx.teacherAbsenceCover.findMany.mock.invocationCallOrder[tx.teacherAbsenceCover.findMany.mock.calls.indexOf(asked)]!;
-      expect(tx.$executeRaw.mock.invocationCallOrder[2]!).toBeLessThan(askedAt);
+      expect(tx.$executeRaw.mock.invocationCallOrder[3]!).toBeLessThan(askedAt);
 
       // One item missing among them: stale, as before.
       const two = [...items, { lessonId: '66666666-6666-4666-8666-666666666666', absenceId: ABSENCE, userId: P }];

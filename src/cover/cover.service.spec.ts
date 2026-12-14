@@ -143,13 +143,13 @@ describe('CoverService', () => {
         return Promise.resolve([]);
       });
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string }) => {
-        order.push(sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
+        order.push(sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
         return Promise.resolve(1);
       });
 
       await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser());
 
-      expect(order.slice(0, 3)).toEqual(['publication', 'lesson', 'teacher']);
+      expect(order.slice(0, 5)).toEqual(['publication', 'absent', 'absent', 'lesson', 'teacher']);
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
         where: { calendarLessonId: LESSON, teacherId: { in: [A] } },
       });
@@ -389,8 +389,11 @@ describe('CoverService', () => {
         decision({ removedTeachers: [{ teacherId: A, role: 'LEAD' }] }),
       ]);
 
+      tx.$executeRaw.mockClear();
       await cover.undo(LESSON, ABSENCE, testUser());
 
+      // The absent teacher's row first (lockAbsent, U14): the undo puts that teacher back on the lesson.
+      expect((tx.$executeRaw.mock.calls[0]![0] as { sql: string }).sql).toContain('FOR KEY SHARE');
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
         where: { calendarLessonId: LESSON, teacherId: S, role: 'SUBSTITUTE' },
       });
@@ -613,7 +616,7 @@ describe('CoverService', () => {
       ]);
       const locks: string[] = [];
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string; values: unknown[] }) => {
-        locks.push(`${sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher'}:${String(sql.values[0])}`);
+        locks.push(sql.sql.includes('FOR KEY SHARE') ? 'absent' : `${sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher'}:${String(sql.values[0])}`);
         return Promise.resolve(1);
       });
       await cover.bulk(
@@ -623,7 +626,7 @@ describe('CoverService', () => {
         },
         testUser(),
       ).catch(() => undefined);
-      expect(locks.slice(0, 3)).toEqual([`lesson:${LESSON}`, `teacher:${A}`, `teacher:${B}`]);
+      expect(locks.slice(0, 5)).toEqual(['absent', 'absent', `lesson:${LESSON}`, `teacher:${A}`, `teacher:${B}`]);
     });
   });
 

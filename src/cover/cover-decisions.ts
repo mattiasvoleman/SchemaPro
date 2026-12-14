@@ -155,6 +155,27 @@ export async function writeDecision(
 }
 
 /**
+ * THE ROWS A REMOVAL LOCKS FIRST, locked before a write of decisions touches anything else (U14). Removing a person locks their Users row, then cascades: their
+ * absences, what hangs on them (the decisions, the lines of the questions to colleagues) and last their lesson rows. A write of decisions went the other way: it closed
+ * the questions on the lessons it decided (which takes the lines of an absence), took the absent teacher off the lesson and only then, at the decision's insert, asked
+ * for the absence. Removing the absent teacher while the day was written was a deadlock (40P01), and the removal was the one ended. FOR KEY SHARE, which nothing but a
+ * delete (or a change of a key) waits for: the removal waits at its first step, holding nothing the write needs, and a withdrawal (an update) is not held up.
+ *
+ * The rows: the absences the request names and every active one over the time of its lessons (another absent teacher of a lesson leaves with the decision too), the
+ * people first. Read under the caller's claims: every writer of decisions is an administrator (a colleague's yes is written as the sender), and the rows are theirs to lock.
+ */
+export async function lockAbsent(tx: PrismaClient, lessonIds: readonly string[], absenceIds: readonly string[] = []): Promise<void> {
+  const lessons = [...new Set(lessonIds)];
+  const absences = [...new Set(absenceIds)];
+  const held = Prisma.sql`SELECT a."id", a."userId" FROM "TeacherAbsences" a
+    WHERE a."id" = ANY(${absences}::uuid[])
+       OR (a."status" = 'ACTIVE' AND EXISTS (SELECT 1 FROM "CalendarLessons" l WHERE l."id" = ANY(${lessons}::uuid[]) AND a."startsAt" < l."endsAt" AND a."endsAt" > l."startsAt"))`;
+  const people = await tx.$executeRaw(Prisma.sql`SELECT 1 FROM "Users" WHERE "id" IN (SELECT held."userId" FROM (${held}) AS held) ORDER BY "id" FOR KEY SHARE`);
+  if (people === 0) return;
+  await tx.$executeRaw(Prisma.sql`SELECT 1 FROM "TeacherAbsences" WHERE "id" IN (SELECT held."id" FROM (${held}) AS held) ORDER BY "id" FOR KEY SHARE`);
+}
+
+/**
  * The row lock of each lesson, in id order (two writers taking several never
  * deadlock on each other). $executeRaw, not $queryRaw: nothing is read back.
  */

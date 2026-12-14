@@ -30,7 +30,7 @@ import {
   type DayRead,
   type QualificationRow,
 } from './cover-context';
-import { lockCoverDay, lockLessonsTogether, lockTeachersTogether } from './cover-decisions';
+import { lockAbsent, lockCoverDay, lockLessonsTogether, lockTeachersTogether } from './cover-decisions';
 import { rethrowCoverError } from './cover-errors';
 import { loadDayStore } from './day-apply-store';
 import { readSiteMap, travelBreaches, type PlacedLesson, type SiteMap } from '../common/site-travel';
@@ -223,6 +223,7 @@ export class CoverSuggestionsService {
       await lockCoverDay(tx, schoolId, date);
       const timezone = await schoolTimezone(tx, schoolId);
       const stale = (await basisOf(tx, date, timezone)) !== dto.basis;
+      await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId));
       await lockLessonsTogether(tx, lessonIds);
       await lockTeachersTogether(tx, userIds);
       if (stale) {
@@ -276,8 +277,8 @@ export class CoverSuggestionsService {
       try {
         await day.flush();
       } catch (error) {
-        // A reference to a row that is gone (an absence removed while the day was decided) aborts the transaction, so nothing can be read to name the lesson in it: the
-        // refusal is carried out and named after the rollback, below (g614 L-1).
+        // A reference to a row that is gone (a person or a lesson removed while the day was decided; an absence's removal waits for this write since lockAbsent) aborts the
+        // transaction, so nothing can be read to name the lesson in it: the refusal is carried out and named after the rollback, below (g614 L-1).
         throw isKeyRefusal(error) ? new DayKeyRefused(error) : error;
       }
       await this.cover.tellWithin(tx, user, all);
