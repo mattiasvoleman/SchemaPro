@@ -6,7 +6,7 @@ import { PrismaService } from '../database/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
-import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
 import type { VersionLesson } from '../calendar/schedule-versions.service';
 import { ConflictReads } from '../calendar/conflict-reads';
@@ -278,7 +278,7 @@ export class ScheduleExchangeService {
     ).catch((error: unknown) => {
       // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
       // commit, which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
-      if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     });
     if (result.written.created > 0) {

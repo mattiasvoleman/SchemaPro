@@ -151,7 +151,7 @@ describe('FillReleaseService.release (Lås upp), a lock that is not given before
 
   it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
     const busy = new FillReleaseService(failing(lockTimeout()), {} as never, {} as never);
-    await expect(busy.release({ academicYearId: 'y', lessonIds: ['l'] } as never, user)).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY' } });
+    await expect(busy.release({ academicYearId: 'y', lessonIds: ['l'] } as never, user)).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } } });
     const broken = new Error('connection terminated');
     const other = new FillReleaseService(failing(broken), {} as never, {} as never);
     await expect(other.release({ academicYearId: 'y', lessonIds: ['l'] } as never, user)).rejects.toBe(broken);

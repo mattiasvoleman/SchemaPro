@@ -16,7 +16,7 @@ import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import { abandonedAt } from '../optimization/generate-runs';
-import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
 import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
@@ -696,7 +696,7 @@ export class BoardFillService {
       if (outOfTime(error) === 'ran out') throw timedOut(writesOf(dto));
       // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the commit,
       // which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
-      if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     }
   }

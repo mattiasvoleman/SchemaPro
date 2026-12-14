@@ -9,7 +9,7 @@ import { isWriteConflict, rawKeyRefusal, writeConflict } from '../common/utils/p
 import { safeParams } from '../common/utils/safe-params';
 import { PrismaService } from '../database/prisma.service';
 import { KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
-import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
@@ -598,7 +598,7 @@ export class MassEditService {
       if (isWriteConflict(error)) throw writeConflict();
       // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
       // commit, which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
-      if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first.
       if (outOfTime(error) === 'ran out') {
         const seconds = Math.round(massEditTimeoutMs() / 1000);

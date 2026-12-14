@@ -377,7 +377,7 @@ describe('PlacementWriteInService.write (Skriv in förläggningarna), a lock tha
 
   it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
     const busy = new PlacementWriteInService(failing(lockTimeout()), {} as never, {} as never, {} as never);
-    await expect(busy.write('y', testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY' } });
+    await expect(busy.write('y', testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } } });
     const broken = new Error('connection terminated');
     const other = new PlacementWriteInService(failing(broken), {} as never, {} as never, {} as never);
     await expect(other.write('y', testUser())).rejects.toBe(broken);

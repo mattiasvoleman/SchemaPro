@@ -995,7 +995,7 @@ describe('ScheduleExchangeService.apply (a file read in), a lock that is not giv
 
   it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
     const busy = new ScheduleExchangeService(failing(lockTimeout()), {} as never, {} as never);
-    await expect(busy.apply({ academicYearId: 'y', format: 'TABLE_CSV', files: [], fingerprint: 'f' }, testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY' } });
+    await expect(busy.apply({ academicYearId: 'y', format: 'TABLE_CSV', files: [], fingerprint: 'f' }, testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } } });
     const broken = new Error('connection terminated');
     const other = new ScheduleExchangeService(failing(broken), {} as never, {} as never);
     await expect(other.apply({ academicYearId: 'y', format: 'TABLE_CSV', files: [], fingerprint: 'f' }, testUser())).rejects.toBe(broken);

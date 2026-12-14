@@ -1042,7 +1042,7 @@ describe('BoardFillService.apply (Ta in), a lock that is not given before the CO
 
   it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
     const busy = new BoardFillService(failing(lockTimeout()), {} as never, {} as never, {} as never, {} as never);
-    await expect(busy.apply({ academicYearId: 'y', basis: 'b', items: [{ key: 'k', dayOfWeek: 1, startTime: '08:00', roomId: null }] } as never, testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY' } });
+    await expect(busy.apply({ academicYearId: 'y', basis: 'b', items: [{ key: 'k', dayOfWeek: 1, startTime: '08:00', roomId: null }] } as never, testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } } });
     const broken = new Error('connection terminated');
     const other = new BoardFillService(failing(broken), {} as never, {} as never, {} as never, {} as never);
     await expect(other.apply({ academicYearId: 'y', basis: 'b', items: [{ key: 'k', dayOfWeek: 1, startTime: '08:00', roomId: null }] } as never, testUser())).rejects.toBe(broken);
