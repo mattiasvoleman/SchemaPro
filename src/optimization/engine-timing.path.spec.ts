@@ -102,7 +102,7 @@ describe('pathShortfall', () => {
     // The 235 is the budget that FITS the wait, and it is the remedy's number. It is not how long the search runs: the
     // engine works that out itself from the deadline it is sent (measured 251 to 259 s for a deadline of 290 s, the
     // review of #416, L-4), so the sentence says the search is cut short of its 540 s and names no length for it.
-    expect(shortfall.sentence).toContain('its search is cut short of its 540 s');
+    expect(shortfall.sentence).toContain('its search is cut short of its 540 s where the deadline leaves it less');
     expect(shortfall.sentence).not.toContain('about 235 s');
     expect(shortfall.sentence).toContain('a TIMEOUT with its explanation and suggestions');
     expect(shortfall.sentence).toContain('AI_ENGINE_URL=http://<the engine\'s service>.railway.internal:<its port>');

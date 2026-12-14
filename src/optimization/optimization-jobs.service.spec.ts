@@ -190,12 +190,13 @@ describe('OptimizationJobsService', () => {
       await service.start(YEAR_ID, testUser());
 
       // The sweep first, in a transaction of its own; then the two locks and the check; the insert; and only then the
-      // run's first heartbeat. The year's own lock is taken shared, as a hand edit takes it, so that no run begins while a Ta in writes (g697).
+      // run's first heartbeat. The year's own lock is taken shared, as a hand edit takes it, so that no run begins while a Ta in writes (g697),
+      // and FIRST: the start lock is not held while the year's lock is waited for, or every start queued behind this one waited in the same 5 s (g699 L-6).
       expect(order.slice(0, 5)).toEqual([
         'sweep',
+        'SELECT app.lock_years_for_grundschema_edit(?::uuid[])',
         "SET LOCAL lock_timeout = '5s'",
         "SELECT pg_advisory_xact_lock(hashtext('grundschema-solve-start'), hashtext(?::uuid::text))",
-        'SELECT app.lock_years_for_grundschema_edit(?::uuid[])',
         'check',
       ]);
       expect(tx.optimizationJob.create).toHaveBeenCalledTimes(1);
