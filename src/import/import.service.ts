@@ -621,7 +621,7 @@ export class ImportService {
       try {
         const outcome = await this.prisma.withRls(user, async (tx) => {
           const person = await tx.user.findFirst({
-            where: { role: { in: ['TEACHER', 'SCHOOL_ADMIN'] }, email: { equals: email, mode: 'insensitive' } },
+            where: { role: { in: ['TEACHER', 'SCHOOL_ADMIN'] }, email: { in: [email], mode: 'insensitive' } },
             select: { id: true },
           });
           if (!person) return 'missing' as const;
