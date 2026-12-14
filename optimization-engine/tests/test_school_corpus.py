@@ -250,6 +250,21 @@ def test_the_sweep_has_no_week_twice_and_every_week_is_buildable_and_inside_the_
         assert facts["requirements"] <= corpus.ENGINE_REQUIREMENTS_LIMIT
 
 
+def test_a_name_is_a_key_two_shapes_of_the_profiles_with_one_name_are_one_shape() -> None:
+    """`SchoolShape.name()` leaves out mixing, group_factor, pupils_per_class, languages, years, lunch and the day's start and changeover (g386-L-1).
+
+    Naming them would rename every week built from PRODUCTION, which differs from BASE in the day's start, its changeover and the lunch, and the nightly gate compares rows by name. So
+    nothing is named that no profile varies, and this is what keeps that true: a profile that moves one of them without a suffix would have two weeks answer to one name (and one `requestId`), and
+    the gate would compare a week with another. The same shape in two profiles is the same week and is fine.
+    """
+    by_name: dict[str, set[corpus.SchoolShape]] = {}
+    for profile in ("sweep", "gate", "cliff"):
+        for shape in corpus.profile(profile):
+            by_name.setdefault(shape.name(), set()).add(shape)
+    assert len(by_name) > 30
+    assert {name: len(shapes) for name, shapes in by_name.items() if len(shapes) > 1} == {}
+
+
 def test_the_sweep_moves_each_axis_from_the_base_and_reaches_the_production_school() -> None:
     shapes = {shape.name(): shape for shape in corpus.sweep_shapes(seeds=(1,))}
     base = corpus.BASE

@@ -274,7 +274,10 @@ class SchoolShape:
             if self.shared_teachers and self.groups_per_shared_teacher != 3 else "",
         ))
         # A day that ends otherwise than at 16:00 is another week (the cliff weeks, CLIFF_WEEKS). The start and the
-        # changeover are still not in the name (g386-L-1's other fields: nothing varies them yet).
+        # changeover are still not in the name, and nor are mixing, group_factor, pupils_per_class, languages, years and lunch (g386-L-1): the
+        # corpus's two forms, BASE and PRODUCTION, differ in the day's start, its changeover and the lunch, so naming them would rename every week
+        # built from PRODUCTION, and the nightly gate compares rows by name. No profile varies them; tests/test_school_corpus.py fails the day one
+        # does and two of its shapes share a name (a name is a key), and that is the day to name the axis, for the weeks that vary it.
         end = "" if self.day[1] == "16:00:00" else f"-e{self.day[1][:2]}{self.day[1][3:5]}"
         return f"n{self.classes}-g{self.group_subjects}-m{self.shared_teachers}-s{self.seed}{extras}{end}"
 
