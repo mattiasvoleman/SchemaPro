@@ -3938,7 +3938,7 @@
     "missedWishes": "Missade salsönskemål",
     "mostImproved": "Störst skillnad för",
     "frozen": "{count, plural, =1 {1 lektion delar redan sal med en annan lektion på samma tid och lämnas som den är.} other {# lektioner delar redan sal med en annan lektion på samma tid och lämnas som de är.}} Det kan vara avsiktligt, till exempel en delad idrottshall.",
-    "calendarNote": "Kommande lektioner som redan publicerats i kalendern följer med till den nya salen, utom de där närvaro redan registrerats, de som ställts in och de vars sal någon ändrat för hand. Lektioner som redan varit behåller sin sal.",
+    "calendarNote": "Kommande lektioner som redan publicerats i kalendern följer med till den nya salen, utom de där närvaro redan registrerats, de som ställts in och de vars sal någon ändrat för hand. Lektioner som redan varit behåller sin sal. Eleverna i de lektioner som följer med och deras vårdnadshavare får en notis om att schemat har ändrats.",
     "back": "Tillbaka",
     "apply": "Tillämpa",
     "applied": "{count, plural, =1 {1 lektion bytte sal.} other {# lektioner bytte sal.}} Schemat som det var före sparades som en version.",

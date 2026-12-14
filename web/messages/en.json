@@ -3938,7 +3938,7 @@
     "missedWishes": "Missed room wishes",
     "mostImproved": "Biggest difference for",
     "frozen": "{count, plural, =1 {1 lesson already shares its room with another lesson at the same time and is left as it is.} other {# lessons already share their room with another lesson at the same time and are left as they are.}} That may be deliberate — a shared sports hall, for instance.",
-    "calendarNote": "Upcoming lessons already published in the calendar move to the new room too, except those with attendance taken, those cancelled and those whose room someone changed by hand. Lessons that have already happened keep their room.",
+    "calendarNote": "Upcoming lessons already published in the calendar move to the new room too, except those with attendance taken, those cancelled and those whose room someone changed by hand. Lessons that have already happened keep their room. Pupils in the lessons that follow, and their guardians, get a notice that the timetable has changed.",
     "back": "Back",
     "apply": "Apply",
     "applied": "{count, plural, =1 {1 lesson changed room.} other {# lessons changed room.}} The timetable as it was before was saved as a version.",

@@ -241,6 +241,7 @@ describe('förberäknade klasslistor — every reader reads the same before and 
         {} as OptimizationProxyService,
         {} as ScheduleVersionsService,
         {} as RealtimeService,
+        {} as never,
       );
       const state = await (
         service as unknown as { readYear: (...args: unknown[]) => Promise<{ needs: Map<string, unknown> }> }
@@ -285,6 +286,7 @@ describe('förberäknade klasslistor — every reader reads the same before and 
       engine as unknown as OptimizationProxyService,
       { snapshotInTransaction: jest.fn(async () => ({ id: 'version' })) } as unknown as ScheduleVersionsService,
       { notifyMasterTimetableChanged: jest.fn() } as unknown as RealtimeService,
+      {} as never,
     );
     const proposal = await observed(() => service.propose({ academicYearId: world.yearB, walkers: 'BOTH' } as never, schoolAdmin));
     expect(proposal.kinds).toEqual(['PROJECTED']);
