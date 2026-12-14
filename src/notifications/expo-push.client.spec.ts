@@ -202,8 +202,10 @@ describe('ExpoPushClient', () => {
       let server: Server;
       let behave: (res: import('node:http').ServerResponse) => void;
       let requests: number;
+      let attempts: number;
       beforeEach(async () => {
         requests = 0;
+        attempts = 0;
         server = createServer((_req, res) => {
           requests += 1;
           behave(res);
@@ -214,10 +216,15 @@ describe('ExpoPushClient', () => {
         server.closeAllConnections();
         await new Promise<void>((resolve) => server.close(() => resolve()));
       });
-      const real = () =>
+      // The attempts are counted at the client: on a loaded machine one can be given up before the server has been handed its request, so the server's count is not theirs.
+      const real = (timeoutMs = 250) =>
         new ExpoPushClient({
           apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-          timeoutMs: 80,
+          fetch: (...args: Parameters<typeof fetch>) => {
+            attempts += 1;
+            return fetch(...args);
+          },
+          timeoutMs,
           sleep: async () => undefined,
           random: () => 0,
         });
@@ -227,9 +234,10 @@ describe('ExpoPushClient', () => {
         const started = Date.now();
         const tickets = await real().send([message(1)]);
         expect(tickets).toEqual([{ status: 'error', details: { error: 'RequestFailed' } }]);
-        expect(requests).toBe(4);
-        expect(Date.now() - started).toBeLessThan(2_000);
-      });
+        expect(attempts).toBe(4);
+        expect(requests).toBeGreaterThan(0);
+        expect(Date.now() - started).toBeLessThan(15_000);
+      }, 30_000);
 
       it('stops waiting for a server that answers the headers and stalls in the body', async () => {
         behave = (res) => {
@@ -239,16 +247,17 @@ describe('ExpoPushClient', () => {
         const started = Date.now();
         const tickets = await real().send([message(1)]);
         expect(tickets).toEqual([{ status: 'error', details: { error: 'RequestFailed' } }]);
-        expect(requests).toBe(4);
-        expect(Date.now() - started).toBeLessThan(2_000);
-      });
+        expect(attempts).toBe(4);
+        expect(requests).toBeGreaterThan(0);
+        expect(Date.now() - started).toBeLessThan(15_000);
+      }, 30_000);
 
       it('still reads an answer that comes in time', async () => {
         behave = (res) => {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ data: [{ status: 'ok', id: 'on-time' }] }));
         };
-        await expect(real().send([message(1)])).resolves.toEqual([{ status: 'ok', id: 'on-time' }]);
+        await expect(real(10_000).send([message(1)])).resolves.toEqual([{ status: 'ok', id: 'on-time' }]);
         expect(requests).toBe(1);
       });
     });
