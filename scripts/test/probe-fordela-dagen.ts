@@ -27,7 +27,8 @@
  *   (fd-e) an absence removed after the day was read and before the write locks it is named and nothing is written;
  *   (fd-f) the absent teacher removed, or the absence deleted, between two decisions of one apply: no deadlock, the removal waits (U14: on main both were 40P01).
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
- *          assignment and a colleague's yes, in both orders: no deadlock and no untranslated error (the review of #743; on #743's first head three of them were 40P01).
+ *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
+ *          on #743's first head three of them were 40P01).
  *
  * Its own databases (probe_fd_*), dropped after; the database given is only read from (as a template) and is left as it was.
  */
@@ -289,8 +290,8 @@ async function main(): Promise<void> {
   }
 
   /**
-   * The day (fd-g) plays on: X away all day with lessons at 08, 09 and 13; Y away all day; S4 away 08–09 only (free as a vikarie at 13), with a lesson at 08 that Q, also away 08–09,
-   * assists; a question to the colleagues on X's 09 lesson, sent to S2.
+   * The day (fd-g) plays on: X away all day with lessons at 08, 09, 11 (which Z, not away, assists) and 13; Y away all day; S4 away 08–09 only (free as a vikarie at 13), with a lesson
+   * at 08 that Q, also away 08–09, assists; a question to the colleagues on X's 09 lesson, sent to S2.
    */
   async function pairsWorld(database: string) {
     await clone(database, TEMPLATE);
@@ -299,12 +300,16 @@ async function main(): Promise<void> {
       const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-pairs', timezone: TZ } });
       const S = school.id;
       let n = 0;
-      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER') => {
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER', id: string = randomUUID()) => {
         n += 1;
-        return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `G${n}`, lastName: 'Dag', email: `g${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+        return owner.user.create({ data: { id, schoolId: S, authId: randomUUID(), role, firstName: `G${n}`, lastName: 'Dag', email: `g${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
       };
       const admin = await person('SCHOOL_ADMIN');
-      const [x, y, s1, s2, s3, s4, q] = [await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER')];
+      // X and the co-teacher Z have ids of a fixed order, Z's the lower: locks taken after the lesson's are taken out of id order only that way round (g743b).
+      const [zId, xId] = [randomUUID(), randomUUID()].sort();
+      const x = await person('TEACHER', xId);
+      const z = await person('TEACHER', zId);
+      const [y, s1, s2, s3, s4, q] = [await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER')];
       const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-g', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
       const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
       const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
@@ -318,6 +323,8 @@ async function main(): Promise<void> {
       const l2 = await lesson('e2', x.id, 9);
       await lesson('e3', y.id, 10);
       const l5 = await lesson('e5', x.id, 13);
+      const l8 = await lesson('e8', x.id, 11);
+      await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: l8, teacherId: z.id, role: 'ASSISTANT' } });
       const l6 = await lesson('e6', s4.id, 8);
       await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: l6, teacherId: q.id, role: 'ASSISTANT' } });
       const away = async (userId: string, from: Date, to: Date) => (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: from, endsAt: to, wholeDays: false, status: 'ACTIVE' } })).id;
@@ -330,7 +337,7 @@ async function main(): Promise<void> {
       await owner.coverRequestRecipient.create({ data: { schoolId: S, requestId: request.id, userId: s2.id } });
       const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
       const colleague = { authId: s2.authId, userId: s2.id, schoolId: S, role: Role.TEACHER, channel: 'OTHER' } as AuthenticatedUser;
-      return { admin: principal, colleague, x: x.id, s1: s1.id, s2: s2.id, s4: s4.id, absX, absS4, absQ, l1, l2, l5, l6, question: request.id };
+      return { admin: principal, colleague, x: x.id, z: z.id, s1: s1.id, s2: s2.id, s4: s4.id, absX, absS4, absQ, l1, l2, l5, l6, l8, question: request.id };
     } finally {
       await owner.$disconnect();
     }
@@ -931,6 +938,21 @@ async function main(): Promise<void> {
         },
         { name: 'en tilldelning mot borttagningen av vikarien', write: (on, w) => on.lessons.assignSubstitute(w.l1, { teacherId: w.s1 } as never, w.admin), other: (on, w) => on.users.remove(w.s1, w.admin), removal: true },
         { name: 'ett ja till en förfrågan mot borttagningen av den som svarar', write: (on, w) => on.requests.accept(w.question, w.colleague), other: (on, w) => on.users.remove(w.s2, w.admin), removal: true },
+        // The withdrawal puts Z back on the lesson the assignment took them off; a decision puts Z in as a vikarie at 13. Both ways round (g743b MEDEL 1).
+        {
+          name: 'återkallandet som sätter tillbaka en medlärare mot att medläraren sätts in som vikarie',
+          before: (on, w) => on.lessons.assignSubstitute(w.l8, { teacherId: w.s1 } as never, w.admin),
+          write: (on, w) => on.absences.withdraw(w.absX, true, w.admin),
+          other: (on, w) => on.cover.decide(w.l5, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.z, expected: 'OPEN' } as never, w.admin),
+          removal: false,
+        },
+        {
+          name: 'en medlärare sätts in som vikarie mot återkallandet som sätter tillbaka hen',
+          before: (on, w) => on.lessons.assignSubstitute(w.l8, { teacherId: w.s1 } as never, w.admin),
+          write: (on, w) => on.cover.decide(w.l5, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.z, expected: 'OPEN' } as never, w.admin),
+          other: (on, w) => on.absences.withdraw(w.absX, true, w.admin),
+          removal: false,
+        },
       ];
       const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
       const query = prototype.query;

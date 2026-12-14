@@ -34,4 +34,10 @@ describe('lockAbsent', () => {
   it('sends nothing more when there is nobody to lock', async () => {
     expect(await run(0)).toHaveLength(1);
   });
+
+  it('stops after the people locks when someone is named alongside but nobody is away', async () => {
+    const executeRaw = jest.fn().mockResolvedValueOnce(1).mockResolvedValue(0);
+    await lockAbsent({ $executeRaw: executeRaw } as unknown as PrismaClient, ['lesson-1'], [], ['person-1']);
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+  });
 });

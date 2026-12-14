@@ -317,6 +317,30 @@ describe('TeacherAbsencesService', () => {
       expect(await code(service.withdraw(ABSENCE, true, admin))).toBe('ABSENCE_HAS_HELD_DECISIONS');
     });
 
+    // restoringOf (the review of #743): an undo may put a co-teacher back, so their per-person lock is taken with the absent person's, in one id order, before the lesson locks, as the writers of
+    // decisions take theirs (lockAbsent). Here the co-teacher's id sorts before the absent person's, the order in which taking them after the lessons deadlocked.
+    it.each([
+      ['withdraw', () => service.withdraw(ABSENCE, true, admin)],
+      ['end', () => service.end(ABSENCE, { at: '2026-10-15T00:00:00Z', undoDecisions: true }, admin)],
+      ['update', () => service.update(ABSENCE, { to: '2026-10-15', undoDecisionsOutside: true }, admin)],
+    ] as const)('%s with undo takes the locks of the absent and of everyone it puts back, in id order, before the lessons', async (_name, run) => {
+      const LOW = '11111111-1111-4111-8111-111111111111';
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([
+        { id: 'd-1', absenceId: ABSENCE, calendarLessonId: 'l-ahead', absentTeacherId: ME, removedTeachers: [{ teacherId: ME, role: 'LEAD' }, { teacherId: LOW, role: 'ASSISTANT' }], decision: 'SUBSTITUTE', substituteId: null, previousNote: null, decidedAt: NOW },
+      ]);
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: 'l-ahead', startsAt: new Date('2026-10-16T08:00:00Z'), endsAt: new Date('2026-10-16T09:00:00Z') }]);
+      tx.$executeRaw.mockClear();
+      // What the undo writes is the cover service's; the mock has no lesson for it, and only the order of the locks is asked here.
+      await run().catch(() => undefined);
+      const sent = tx.$executeRaw.mock.calls.map(([statement]) => statement as { sql: string; values: unknown[] });
+      const lesson = sent.findIndex((statement) => statement.sql.includes('FOR UPDATE'));
+      expect(lesson).toBeGreaterThan(0);
+      const before = sent.slice(0, lesson);
+      expect(before.every((statement) => statement.sql.includes('cover-teacher'))).toBe(true);
+      expect(before.map((statement) => statement.values[0])).toEqual([LOW, ME]);
+    });
+
     describe('a rastvaktspass decided on (Rastvakt i vardagen)', () => {
       const pass = (overrides: Record<string, unknown> = {}) => ({
         id: 'cov-1',

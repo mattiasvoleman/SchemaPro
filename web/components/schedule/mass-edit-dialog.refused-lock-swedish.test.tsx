@@ -95,7 +95,7 @@ describe("a refused lock, read in Swedish", () => {
     const problem = await screen.findByText(/Inget ändrades: 1 lektion går inte att låsa\. Först i listan, Maths b: /);
     expect(problem.textContent).toContain("7A får ingen lunchrast på måndag");
     expect(problem.textContent).not.toContain("krockar");
-    
+
     const [, written] = post.mock.calls[0]! as [string, { items: unknown[]; dryRun?: boolean }];
     const [, question] = post.mock.calls[1]! as [string, { items: unknown[]; dryRun?: boolean }];
     expect(question).toEqual({ items: written.items, dryRun: true });
