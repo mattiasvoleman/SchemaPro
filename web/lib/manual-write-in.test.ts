@@ -51,7 +51,7 @@ describe("4.2 on the button Skriv in förläggningarna", () => {
   it("says each reason a förläggning is left, as the dialog says it: the week's verdict, the room the generator would not take (four ways), no room, and a block", () => {
     const text = bullet();
     expect(text).toContain("veckan håller inte raden");
-    expect(text).toContain("generatorn tar inte salen");
+    expect(text).toContain("motorn tar inte salen");
     // The four ways, in the order of the dialog's own sentences.
     for (const [key, phrase] of [
       ["SEATS", "för få platser"],

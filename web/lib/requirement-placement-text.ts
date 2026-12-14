@@ -35,7 +35,8 @@ export const PLACEMENT_GRID_MINUTES = 5;
  * requirements.placements translator. A reason this build has no sentence for
  * (the gateway is deployed apart from the web) reads as the general one rather
  * than as nothing, and a value the sentence needs but the gateway left out
- * does the same, because next-intl throws on a hole.
+ * does the same: next-intl does not throw on a hole, it logs and answers with
+ * the key's whole path, which is what is asked about here (g671 L-11).
  */
 export function verdictSentence(
   t: MessageLookup,
@@ -45,7 +46,8 @@ export function verdictSentence(
   const key = `verdict.${reason ?? ""}`;
   if (reason && t.has(key)) {
     try {
-      return t(key, params ?? {});
+      const sentence = t(key, params ?? {});
+      if (!sentence.endsWith(`.${key}`)) return sentence;
     } catch {
       // Falls through to the general sentence.
     }

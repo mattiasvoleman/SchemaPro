@@ -11,7 +11,7 @@ import { useAcademicYears, useGroups, usePeople, useSubjects } from "@/lib/queri
 import { useStaffingLoad } from "@/lib/staffing-queries";
 import { compareSwedish } from "@/lib/sorting";
 import { cn } from "@/lib/utils";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import { percentStepsIn } from "@/lib/period-view";
 import {
   LOST_CAUSES,
@@ -78,6 +78,7 @@ const FIELD_TAG = /^[A-Za-z]+(?:\/[A-Za-z]+)*:\s+/;
 
 export function StaffingReport() {
   const t = useTranslations("reports.staffing");
+  const formatPercent = useFormatPercent();
   const tAreas = useTranslations("adminAreas");
   /*
    * SCB's file is HR data through and through (every row's tjänst %,

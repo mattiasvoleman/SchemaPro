@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { isJudged } from "@/lib/period-view";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import type { PeriodLoad } from "@/lib/teacher-load";
 import { StatusBadge } from "@/components/staffing/staffing-matrix";
 
@@ -14,6 +14,7 @@ import { StatusBadge } from "@/components/staffing/staffing-matrix";
  */
 export function PeriodLoadList({ periods }: { periods: readonly PeriodLoad[] }) {
   const t = useTranslations("staffing");
+  const formatPercent = useFormatPercent();
   return (
     <ol className="divide-y text-sm">
       {periods.map((period) => (

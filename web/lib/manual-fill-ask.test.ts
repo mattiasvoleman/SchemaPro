@@ -62,19 +62,31 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
     expect(SERVICE).toContain("No lesson that stands was moved, and none is written");
     expect(SERVICE).toContain("reason: 'GENERATE'");
     expect(SERVICE).toContain("reason: 'ANOTHER_QUESTION'");
-    expect(SERVICE).toContain("private readonly asking = new Map<string, number>();");
+    expect(SERVICE).toContain("private readonly asking = new Map<string, Question>();");
     expect(SECTION).toContain("Den flyttar ingen lektion och skriver ingenting.");
     expect(SECTION).toContain("håller inget lås i schemat medan motorn räknar");
   });
 
-  it("says that closing the dialog lets the question go while the engine finishes, as the dialog does: only Ta in holds the dialog open", () => {
+  it("says that Avbryt, or closing the dialog, lets the question go and stops the engine, as the dialog, the gateway and the engine do (g711 M1)", () => {
     expect(DIALOG).toContain('next || phase === "taking" ? undefined : (discard(), onClose())');
     expect(DIALOG).toContain("asking.current?.abort();");
-    expect(SECTION).toContain("Stänger du dialogen medan motorn räknar släpps frågan och ingenting skrivs");
-    // The gateway goes on for what the engine takes (it waits FILL_ASK_WAIT_MS for it) and the judge after it: a question is over inside the minute the manual says, not "en halv minut", which the wait alone passes.
-    expect(SERVICE).toContain("export const FILL_ASK_WAIT_MS = 45_000;");
-    expect(SECTION).toContain("(högst ungefär en minut)");
-    expect(SECTION).not.toContain("högst en halv minut");
+    // The gateway: the caller's close is a signal, Avbryt's own call names the question, either lets go of the school's question, and the call to the engine carries the signal.
+    const controller = read("src", "board-fill", "board-fill.controller.ts");
+    expect(controller).toContain("@ClientGone() gone: AbortSignal");
+    expect(controller).toContain("@Delete('ask-engine/:askId')");
+    expect(DIALOG).toContain("if (id !== null) void cancelAsk(id);");
+    expect(SERVICE).toContain("mine.left.signal.addEventListener('abort', letGo, { once: true });");
+    expect(SERVICE).toContain("gone?.addEventListener('abort', closed, { once: true });");
+    expect(SERVICE).toContain("held.left.abort('cancel');");
+    expect(SERVICE).toContain("timeoutMs: FILL_ASK_WAIT_MS, signal: gone });");
+    // The engine: a closed call stops the search.
+    expect(read("optimization-engine", "app", "api", "v1", "optimize.py")).toContain("cancel.cancel()");
+    expect(SECTION).toContain("Avbryt under frågan släpper den: ingenting skrivs, motorn slutar räkna och du kan fråga igen direkt.");
+    expect(SECTION).toContain("Detsamma händer om du stänger dialogen eller lämnar sidan medan motorn räknar.");
+    expect(SECTION).not.toContain("motorn räknar klart");
+    // The dialog says the same while the question runs.
+    expect(DIALOG).toContain('phase === "engine" ? t("askingHint")');
+    expect(sv.fillDialog.askingHint).toBe("Avbryt släpper frågan: ingenting skrivs, motorn slutar räkna och du kan fråga igen direkt.");
   });
 
   it("offers the question about only what was left over after 'hann inte avgöra' and after a proposal that left something, and holds what the fill laid", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { loadBarSegments, formatPercent, type WeekView } from "@/lib/staffing-view";
+import { loadBarSegments, useFormatPercent, type WeekView } from "@/lib/staffing-view";
 import type { TeacherLoad } from "@/lib/teacher-load";
 
 /*
@@ -66,6 +66,7 @@ export function LoadBar({
   className?: string;
 }) {
   const t = useTranslations("staffing");
+  const formatPercent = useFormatPercent();
   const segments = loadBarSegments(teacher, week, teacher.peakMinutesPerWeek);
   const target = teacher.targetMinutesPerWeek;
   const counted =

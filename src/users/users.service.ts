@@ -23,6 +23,7 @@ import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { addDays } from '../common/year-rollover';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { listNames, rethrowPrismaError } from '../common/utils/prisma-errors';
+import { safeParams } from '../common/utils/safe-params';
 import { lockTeachers } from '../cover/cover-decisions';
 import {
   InvitationRefused,
@@ -48,23 +49,13 @@ import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
 import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
+import { ADDRESS_CHANGED_WHILE_INVITING, ADDRESS_OF_AN_INVITED_PERSON, ADDRESS_REQUIRED, ADULT_DATE_OUT_OF_RANGE, INVITATION_RATE_LIMITED, PERSON_HAS_NO_ADDRESS } from '../common/problems';
+
+export { ADDRESS_CHANGED_WHILE_INVITING, ADDRESS_OF_AN_INVITED_PERSON, ADDRESS_REQUIRED, ADULT_DATE_OUT_OF_RANGE, INVITATION_RATE_LIMITED, PERSON_HAS_NO_ADDRESS };
 
 /** A pseudonymised person (gallring, 20261021110000) cannot be made active again. */
 export const USER_IS_PSEUDONYMISED = 'USER_IS_PSEUDONYMISED';
-/** A teacher or an administrator is made, or becomes one, with no address (Personer utan e-postadress). 400. */
-export const ADDRESS_REQUIRED = 'ADDRESS_REQUIRED';
-/** An invitation is asked for a person who has no address to send it to. 409: the person is as they are, and an address is what changes it. */
-export const PERSON_HAS_NO_ADDRESS = 'PERSON_HAS_NO_ADDRESS';
-/** An address is set on a person who was invited: their login has the address it has, and the row follows it. 409. */
-export const ADDRESS_OF_AN_INVITED_PERSON = 'ADDRESS_OF_AN_INVITED_PERSON';
-/**
- * The project's mail limit is spent (Supabase answers 429, over_email_send_rate_limit): the invitation did not go, and the next one will not
- * either until the hour turns or the limit is raised. 429, with a code the web pauses a mass invitation on.
- */
-export const INVITATION_RATE_LIMITED = 'INVITATION_RATE_LIMITED';
 
-/** The address of a person was corrected while the invitation to the old one was on its way: the login is not put on the row. 409. */
-export const ADDRESS_CHANGED_WHILE_INVITING = 'ADDRESS_CHANGED_WHILE_INVITING';
 /** A last working day (`leftOn`) names a person who is, or stays, active. */
 export const USER_LEFT_ON_NEEDS_INACTIVE = 'USER_LEFT_ON_NEEDS_INACTIVE';
 /** A last working day after the school's today. */
@@ -92,8 +83,6 @@ export const A_READER_DOES_NOT_TEACH = 'A_READER_DOES_NOT_TEACH';
 export const A_TEACHER_TEACHES_ALREADY = 'A_TEACHER_TEACHES_ALREADY';
 /** The problem `code` of a day of age (PupilAdultDates) set on somebody who is no pupil. */
 export const ADULT_DATE_NEEDS_A_PUPIL = 'ADULT_DATE_NEEDS_A_PUPIL';
-/** The problem `code` of a day of age that no pupil's can be: too far back or too far ahead (`params`: `earliest` and `latest`, YYYY-MM-DD). */
-export const ADULT_DATE_OUT_OF_RANGE = 'ADULT_DATE_OUT_OF_RANGE';
 /**
  * The most years back, and ahead, a day of age an administrator sets can lie (g693-L-3). The day takes a pupil's guardians' access to their leave away from that day,
  * and the field is easy to fill with the pupil's date of BIRTH, which is 6 to 20 years back for a pupil of F to 9, or with a year typed wrong. The API took any date
@@ -287,7 +276,8 @@ export interface BulkInvitationReport {
    * invitation. A mass invitation taken up again after a stop, a refusal or a closed tab therefore invites nobody twice.
    */
   alreadyInvited: number;
-  errors: { userId: string; message: string }[];
+  /** `code` and the flat `params` of the refusal, when it has them: what a client writes the sentence from in its reader's language. */
+  errors: { userId: string; message: string; code?: string; params?: Record<string, string | number> }[];
   /**
    * Set when the project's mail limit was spent: the rest of the people were NOT tried, and `notTried` says how many. A refusal that
    * was the same for the next person is a reason to stop, not a failure of each of them.
@@ -746,6 +736,7 @@ export class UsersService {
             error instanceof Error
               ? error.message
               : 'Inbjudan kunde inte skickas.',
+          ...codedOf(error),
         });
       } finally {
         this.invitingNow.delete(key);
@@ -1713,6 +1704,17 @@ export interface UninvitedPerson {
 export type UninvitedOutcome = { outcome: 'CREATED' } | { outcome: 'KNOWN' } | { outcome: 'REFUSED'; error: unknown };
 export const UNINVITED_BATCH = 500;
 
+/** The `code` and flat `params` a refusal carries, for a report's row; nothing for any other error. */
+function codedOf(error: unknown): { code?: string; params?: Record<string, string | number> } {
+  if (!(error instanceof HttpException)) return {};
+  const body = error.getResponse();
+  if (typeof body !== 'object' || body === null) return {};
+  const { code, params } = body as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string') return {};
+  const flat = safeParams(params);
+  return { code, ...(flat ? { params: flat } : {}) };
+}
+
 /** Whether an error is an HttpException carrying this `code`: the bulk invitation counts some refusals and reports the rest. */
 function isCoded(error: unknown, code: string): boolean {
   if (!(error instanceof HttpException)) return false;
@@ -1723,8 +1725,9 @@ function isCoded(error: unknown, code: string): boolean {
 function addressRequired(role: UserRole): BadRequestException {
   const who = role === 'TEACHER' ? 'En lärare' : role === 'SCHOOL_ADMIN' ? 'En administratör' : 'Personen';
   return new BadRequestException({
-    message: `${who} behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
+    message: `${who} behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
     code: ADDRESS_REQUIRED,
+    params: { role },
   });
 }
 

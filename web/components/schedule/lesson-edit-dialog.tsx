@@ -36,7 +36,8 @@ import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EXEMPT_RULES, exemptableReasons, type ExemptRule } from "@/lib/exemptions";
 import { type MoveRefusal, moveOf, useLessonJudgement } from "@/lib/lesson-judgement";
-import { problemSentence } from "@/lib/problem-codes";
+import { problemSentence } from "@/lib/problem-sentences";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import { LessonPossibleTimes } from "@/components/schedule/lesson-possible-times";
 import { LessonRoomChoices } from "@/components/schedule/lesson-room-choices";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
@@ -87,6 +88,8 @@ export interface LessonEditDraft {
 export interface LessonEditDialogProps {
   /** The year's first and last day, which the weeks a change can apply from are among; null or absent: only the whole year. */
   year?: { startDate: string; endDate: string } | null;
+  /** The name of the lesson's block when its post shares one with another post: it is split only as the block, so the dialog says why instead of offering weeks to cut from. */
+  wholeBlock?: string;
   /** Slår ihop with another half of the lesson (the gateway's candidates); absent: no button. */
   onMerge?: (other: { id: string; startDate: string | null }) => void;
   open: boolean;
@@ -196,8 +199,11 @@ export function LessonEditDialog({
   savePending,
   none,
   year,
+  wholeBlock,
   onMerge,
 }: LessonEditDialogProps) {
+  // The judge's reasons are said from the table of codes, which may come after the first of them (lib/use-problem-codes.ts).
+  useProblemCodes();
   const t = useTranslations("timetable");
   const tCommon = useTranslations("common");
   const tDays = useTranslations("days");
@@ -355,7 +361,9 @@ export function LessonEditDialog({
           </div>
           {/* Which room, at this time (E3): ranked, with what stands in the busy ones. Closed until opened. */}
           {lesson ? <LessonRoomChoices lesson={lesson} draft={draft} onDraftChange={onDraftChange} none={none} /> : null}
-          {cutWeeks.length > 0 ? (
+          {cutWeeks.length > 0 && wholeBlock !== undefined ? (
+            <p className="col-span-2 text-xs text-muted-foreground">{t("editFromBlock", { block: wholeBlock })}</p>
+          ) : cutWeeks.length > 0 ? (
             <div className="col-span-2 space-y-2">
               <Label htmlFor="edit-from">{t("editFrom")}</Label>
               <Select value={from === "" ? "all" : from} onValueChange={(value) => onDraftChange({ ...draft, from: value === "all" ? "" : value })}>

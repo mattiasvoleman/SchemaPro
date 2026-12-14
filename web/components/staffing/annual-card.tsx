@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import type { LoadModel, TeacherLoad } from "@/lib/teacher-load";
 import type { TeacherTravel } from "@/lib/staffing-travel";
 import type { TeacherSupervision } from "@/lib/staffing-supervision";
@@ -63,6 +63,7 @@ export function AnnualCard({
   supervision = null,
 }: AnnualCardProps) {
   const t = useTranslations("staffing.annual");
+  const formatPercent = useFormatPercent();
   const hours = (value: number) => t("hours", { hours: formatPercent(value) });
   const rows: { label: string; value: string }[] = [
     {

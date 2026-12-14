@@ -2,7 +2,8 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict } from '../common/utils/prisma-errors';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
+import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { isLockTimeout } from '../publication/publish-mode';
 import { lessonExclusionOf } from '../calendar/lesson-exclusion';
 
@@ -37,6 +38,18 @@ export const GENERATE_FAILED_UNEXPECTED = 'GENERATE_FAILED_UNEXPECTED';
 /** The run ended after the engine had answered and before the week was written: the answer is kept, and can be written (ENGINE_ANSWER_KEPT). */
 export const ENGINE_ANSWER_KEPT = 'ENGINE_ANSWER_KEPT';
 
+/**
+ * A run whose engine had answered and whose week was written (triggerScheduling returned) and then failed: the failure is that of the write of the run's own end, and every
+ * sentence of the failure's code that says nothing was written would be false of it (g736 F2, g736b F1). It is stored as this code, which the page has a sentence of its own for.
+ */
+export const GENERATE_END_NOT_RECORDED = 'GENERATE_END_NOT_RECORDED';
+export const RUN_END_NOT_RECORDED_DETAIL = 'The run had finished, but the server could not record its end. What it wrote, if it wrote anything, is in the timetable: look at it before you try again.';
+
+/** `failure` as it is stored when the engine had answered before it: the end that was not recorded, with what failed kept beside it as `cause`. */
+export function failureAfterTheAnswer(failure: RunFailure): RunFailure {
+  return { message: RUN_END_NOT_RECORDED_DETAIL, code: GENERATE_END_NOT_RECORDED, params: { cause: failure.code }, subjectIds: [] };
+}
+
 export interface RunFailure {
   message: string;
   code: string;
@@ -54,6 +67,13 @@ const asParams = (value: unknown): Record<string, string | number> | null => {
   return Object.keys(out).length > 0 ? out : null;
 };
 
+/**
+ * What a run that ends on the Direkt question stores. The refusal's own sentence is for somebody at the screen ("answer, and the change is made"), which is not true of a run that has
+ * ended: nothing of it is made later (g742, finding 7). The page says it by its code; this is for who reads the run over the API.
+ */
+const RUN_UNANSWERED_MESSAGE =
+  'Körningen skulle ta bort publicerade lektioner i läget Direkt, och skolan har inte svarat på frågan om det, så ingenting skrevs. Svara på frågan eller byt till utkast och kör igen.';
+
 /** The sentence and the code a run that failed with `error` is stored with. Never without a code. */
 export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException) => readonly string[] = () => []): RunFailure {
   if (error instanceof HttpException) {
@@ -62,7 +82,9 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
     const status = error.getStatus();
     const shape = typeof body === 'object' && body !== null ? (body as { message?: unknown; code?: unknown; params?: unknown }) : null;
     const message = shape ? (typeof shape.message === 'string' ? shape.message : error.message) : typeof body === 'string' ? body : error.message;
-    if (shape && typeof shape.code === 'string' && shape.code !== '') return { message, code: shape.code, params: asParams(shape.params), subjectIds };
+    if (shape && typeof shape.code === 'string' && shape.code !== '') {
+      return { message: shape.code === DIRECT_REACH_UNANSWERED ? RUN_UNANSWERED_MESSAGE : message, code: shape.code, params: asParams(shape.params), subjectIds };
+    }
     // A refusal with a sentence and no code: by what the status says it was.
     if (status === HttpStatus.SERVICE_UNAVAILABLE || status === HttpStatus.BAD_GATEWAY || status === HttpStatus.GATEWAY_TIMEOUT) {
       return { message, code: ENGINE_UNAVAILABLE_CODE, params: shape ? asParams(shape.params) : null, subjectIds };
@@ -71,7 +93,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
   }
   // The pool had no connection for one of the run's own transactions, twice for the write after the engine (the retry in triggerScheduling): a busy server, which the
   // exception filter answers as 503 DATABASE_BUSY. A run has no response to answer in; it stores what the filter would have said.
-  if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
+  if (isPoolBusy(error)) return { message: DATABASE_BUSY_RUN_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
   if (isWriteConflict(error)) {
     return { message: 'The database ended the write for another one that ran at the same time. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
   }
@@ -87,7 +109,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
     return { message: TRANSACTION_TIMED_OUT_DETAIL, code: TRANSACTION_TIMED_OUT, params: null, subjectIds: [] };
   }
   if (isConnectionLost(error)) {
-    return { message: 'The connection to the database was lost. Nothing was written.', code: DATABASE_CONNECTION_LOST, params: null, subjectIds: [] };
+    return { message: 'The connection to the database was lost. A write whose answer was lost may have gone through: see the grundschema before running again.', code: DATABASE_CONNECTION_LOST, params: null, subjectIds: [] };
   }
   if (
     error instanceof Prisma.PrismaClientKnownRequestError ||

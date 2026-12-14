@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma } from '@prisma/client';
 import {
+  DATABASE_BUSY_DETAIL,
   DATABASE_BUSY_RETRY_AFTER_SECONDS,
+  DATABASE_BUSY_RUN_DETAIL,
   isConnectionLost,
   isPoolBusy,
   NEVER_STARTED,
@@ -137,7 +139,31 @@ const refused = (sqlstate: string, code = 'P2010') =>
 const atCommit = (originalCode: string): Error =>
   Object.assign(new Error('TransactionWriteConflict'), { name: 'DriverAdapterError', cause: { originalCode, originalMessage: 'deadlock detected', kind: 'TransactionWriteConflict' } });
 
+/** The adapter's error for a COMMIT the database answered with its ending of the session (measured U15), and for a socket that went. */
+const endedAtCommit = (originalCode = '57P01'): Error =>
+  Object.assign(new Error('terminating connection due to administrator command'), {
+    name: 'DriverAdapterError',
+    cause: { originalCode, originalMessage: 'terminating connection due to administrator command', kind: 'postgres', severity: 'FATAL' },
+  });
+const closedAtCommit = (): Error => Object.assign(new Error('Server has closed the connection.'), { name: 'DriverAdapterError', cause: { kind: 'ConnectionClosed' } });
+
 describe('isConnectionLost', () => {
+  it('is true for the adapter\'s own error of a COMMIT the database ended, or whose socket went, and false for one it refused for another reason', () => {
+    expect(isConnectionLost(endedAtCommit())).toBe(true);
+    expect(isConnectionLost(endedAtCommit('57P02'))).toBe(true);
+    expect(isConnectionLost(endedAtCommit('08006'))).toBe(true);
+    expect(isConnectionLost(closedAtCommit())).toBe(true);
+    expect(isConnectionLost(atCommit('40P01'))).toBe(false);
+    expect(isConnectionLost(atCommit('23505'))).toBe(false);
+    // A timeout that ends a session is not a lost connection (57P05 idle session, 25P03 idle in transaction).
+    expect(isConnectionLost(endedAtCommit('57P05'))).toBe(false);
+    // The adapter's own errors for a socket that timed out and a database that cannot be reached carry no SQLSTATE and are not a lost connection: the first may have committed or not and is
+    // left to the caller, the second means nothing ran. And only the adapter's own error is read for `ConnectionClosed` under `cause`: any other Error that carries it is not.
+    expect(isConnectionLost(Object.assign(new Error('Socket timeout'), { name: 'DriverAdapterError', cause: { kind: 'SocketTimeout' } }))).toBe(false);
+    expect(isConnectionLost(Object.assign(new Error('Cannot reach'), { name: 'DriverAdapterError', cause: { kind: 'DatabaseNotReachable' } }))).toBe(false);
+    expect(isConnectionLost(Object.assign(new Error('Server has closed the connection.'), { cause: { kind: 'ConnectionClosed' } }))).toBe(false);
+  });
+
   it('is true for pg\'s two words for a connection that went, and for Prisma\'s error carrying the database ending the session or a connection exception', () => {
     expect(isConnectionLost(new Error('Connection terminated unexpectedly'))).toBe(true);
     expect(isConnectionLost(new Error('Client has encountered a connection error and is not queryable'))).toBe(true);
@@ -282,6 +308,8 @@ describe('retryOnceIfBusyOrConflictOrConnectionLost (g622)', () => {
       refused('57P01'),
       refused('08006', 'P2039'),
       prismaError('P1017', 'Server has closed the connection.'),
+      endedAtCommit(),
+      closedAtCommit(),
     ];
     for (const first of firsts) {
       const attempt = jest.fn().mockRejectedValueOnce(first).mockResolvedValue('written');
@@ -321,5 +349,13 @@ describe('the operator\'s document says what the API answers to a transaction th
     expect(deployment).toContain(TRANSACTION_TIMED_OUT);
     expect(deployment).toMatch(/gives its own time[\s\S]{0,80}`statement_timeout`/);
     expect(deployment).toMatch(/Work done at COMMIT[\s\S]{0,80}not under `statement_timeout`/);
+  });
+});
+
+describe('the two sentences of DATABASE_BUSY (g705 anmärkning, g623 F6)', () => {
+  it('says "nothing was done" of a request that never got a connection, and not of a run that took minutes in the engine: it says the timetable is unchanged', () => {
+    expect(DATABASE_BUSY_DETAIL).toMatch(/nothing was done/);
+    expect(DATABASE_BUSY_RUN_DETAIL).not.toMatch(/nothing was done/);
+    expect(DATABASE_BUSY_RUN_DETAIL).toMatch(/timetable is unchanged/);
   });
 });

@@ -19,6 +19,7 @@ import type { ScheduleVersionsService } from '../calendar/schedule-versions.serv
 import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { forBigKeyWrite, ROWS_PER_LESSON } from '../database/plan-hygiene';
+import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -142,6 +143,7 @@ import {
   scheduleCandidateStale,
   SCHEDULE_BUSY,
   SCHEDULE_CANDIDATE_BUSY,
+  scheduleBusyUnnamed,
 } from './regeneration-lock';
 import { regenerationWriteBudgetMs } from './regeneration-write-budget';
 
@@ -156,6 +158,7 @@ const lessonMinutes = (start: Date, end: Date): number => {
 };
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
 import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
+import { directReachUnanswered, mustAsk, readDirectReachFacts, requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import { STAFF_UNSTAFFED_REQUIREMENTS } from '../staffing/staffing-checks';
 import { recordRead, type AccessChannel } from '../access-log/access-log';
@@ -943,6 +946,28 @@ export async function regenerationSweepDay(
   now: Date = new Date(),
 ): Promise<Date> {
   return todayInZone(await schoolTimezone(tx, schoolId), now);
+}
+
+/**
+ * THE QUESTION AT THE CLICK (g502 L-7). A Generera in Direkt takes the coming published lessons of the masters it replaces off the calendar (calendarSweepWhere), and families
+ * see the hours go until somebody publishes again, so the school is asked first, as it is before a hand edit (direct-reach.ts). Asked here before the engine is woken: a
+ * school that has not answered is told at once and not after minutes of solving. The write asks again with what it removed (writeRegeneration), for a year that changed
+ * while the engine solved. Nothing is counted for a school that has answered, is in Utkast or has no publication that still holds. Håll resten is asked too, though it removes only
+ * what it lets go and may let go of nothing: a school answers once, and the other way round was a no after the whole solve, with no answer kept (g742, finding 3).
+ */
+export async function requireDirectReachBeforeRegeneration(
+  tx: PrismaClient,
+  schoolId: string,
+  academicYearId: string,
+): Promise<void> {
+  const mode = await publishModeOf(tx, schoolId);
+  if (mode !== 'DIRECT') return;
+  const facts = await readDirectReachFacts(tx, academicYearId);
+  if (facts === null || !mustAsk(mode, facts)) return;
+  const coming = await tx.calendarLesson.count({
+    where: calendarSweepWhere({ kind: 'NOT_PRESERVED' }, academicYearId, await regenerationSweepDay(tx, schoolId)),
+  });
+  if (coming > 0) throw directReachUnanswered(facts);
 }
 
 /**
@@ -1860,6 +1885,9 @@ export class OptimizationProxyService {
       // then refused, which rolled the transaction back and the Läslogg row
       // with it. The read happened, so it is logged in a transaction of its own.
       if (error instanceof GenerateStaleAtWrite) await this.logRolledBackReads(user, error.employmentReads);
+      // The 5 s of lockYearForRegeneration hold to the COMMIT too (the rule against a double booking, ML409, takes the year's lesson lock there): the catch inside persistMasterLessons
+      // never sees a 55P03 from the commit. 409 SCHEDULE_BUSY with nothing written, as the other writers of the year answer it (U18, g748).
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     }
 
@@ -5354,8 +5382,10 @@ export class OptimizationProxyService {
     /**
      * `fellBack` is filled in, for a caller that wants to say so, when the call had to be sent again without a field the
      * engine is too old for and the answer is the same week laid without it (startLessons, M9).
+     * `signal` aborts the call when whoever it is made for has gone: the connection is closed, which the engine reads and
+     * stops its search by, and the call ends as clientGone() and not as an engine that could not be reached (g711 M1).
      */
-    options: { timeoutMs?: number; fellBack?: { startLessons?: boolean } } = {},
+    options: { timeoutMs?: number; fellBack?: { startLessons?: boolean }; signal?: AbortSignal } = {},
   ): Promise<TResponse> {
     const url = `${this.aiConfig.baseUrl}${path}`;
     // THE CALL'S WAIT, stated for the module's client AND for rxjs below, from one number: the caller's
@@ -5435,6 +5465,7 @@ export class OptimizationProxyService {
             // waits by anything else (the engine's own ceiling, a candidate's budget) states it, or the
             // client would cut it off at the default first.
             ...(waitMs !== (this.aiConfig.timeoutMs ?? FALLBACK_WAIT_MS) ? { timeout: waitMs } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
           })
           .pipe(
             timeout(waitMs),
@@ -5456,6 +5487,8 @@ export class OptimizationProxyService {
              * only thing that separates them.
              */
             catchError((error: unknown) => {
+              // THE CALL WAS ABORTED BY US: its caller has gone. First, since an aborted request has no response and would be read as an engine that could not be reached.
+              if (options.signal?.aborted) throw clientGone();
               // THE WAIT RAN OUT, by either clock. rxjs's timeout() and the HTTP client's own `timeout` are given
               // the same number of milliseconds (above), and the client's fires first: measured against a server
               // that never answers, 40 of 40 calls ended in an AxiosError "timeout of Nms exceeded" (ECONNABORTED,
@@ -6318,6 +6351,9 @@ export class OptimizationProxyService {
         new Error(`Regeneration scope changed: ${ids.length} expected, ${removedUnlocked} deleted.`)
       );
     }
+    // Direkt: the write took published lessons off the calendar. The school is asked before the first change that does (g502 L-7); the throw rolls the whole write back,
+    // so nothing has gone. Zero in DRAFT, and for a year with nothing published ahead.
+    await requireDirectReachAnswered(tx, { academicYearId, mode, reached: removedCalendarLessons });
     /*
      * What the delete left: the audit's count, and the kept half of the
      * timetable the free-day wishes are read against — the timetable this

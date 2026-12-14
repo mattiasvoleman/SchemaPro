@@ -370,7 +370,8 @@ export default function PlacementsPage() {
             keys,
             groups: groupsQuery.data ?? [],
             studentGroupOf: students,
-            memberships: membershipsQuery.data ?? [],
+            // The pupils who are there only: a pupil who has left keeps her rows, and two groups that share only her share no pupil (g512 L-3).
+            memberships: (membershipsQuery.data ?? []).filter((row) => students.has(row.studentId)),
             constraints: constraintsQuery.data,
             frames: framesQuery.data,
             numbering: year?.gradeNumbering,
@@ -437,7 +438,12 @@ export default function PlacementsPage() {
   const whenText = (day: number, start: number, minutes: number): string => `${tDays(String(day))} ${clockOfMinutes(start)}–${clockOfMinutes(start + minutes)}`;
   /** A förläggning Skriv in förläggningarna leaves, by what a school calls it: the post and the day and clock of its row, or the block that owns a block's lesson. */
   const writeInName = (left: { rowId: string; requirementId?: string; blockId?: string }): string => {
-    if (left.blockId !== undefined) return blockById.get(left.blockId)?.name ?? "";
+    if (left.blockId !== undefined) {
+      // The block's name alone is the same line three times for three lessons of one block: the day and clock tell them apart, and a block the board does not have is still named as one (g671 L-7).
+      const block = blockById.get(left.blockId);
+      const row = block?.rows.find((candidate) => candidate.id === left.rowId);
+      return [block?.name ?? tBlock("gone"), row ? whenText(row.dayOfWeek, minutesOfClock(row.startTime), row.minutes) : ""].filter(Boolean).join(" ");
+    }
     const row = everything?.placements.find((candidate) => candidate.id === left.rowId);
     return [postName(left.requirementId ? postById.get(left.requirementId) : undefined), row ? whenText(row.dayOfWeek, minutesOfClock(row.startTime), row.minutes) : ""].filter(Boolean).join(" ");
   };

@@ -552,7 +552,8 @@ function scopeOf(teachers: TeacherLoad[]): ScopeReport {
     if (total === 0) return { ...base, verdict: "NOT_JUDGED", notJudged: "NO_TEACHING" };
     if (employment === null) return { ...base, verdict: "NOT_JUDGED", notJudged: "NO_POST" };
     if (inStages === 0) return { ...base, verdict: "NOT_JUDGED", notJudged: "NO_STAGE" };
-    return { ...base, verdict: hours(inStages) > highestHours! ? "OVER_MAX" : "INSIDE", notJudged: null };
+    // No highest hours to compare with is no verdict of over the maximum (g447 L-3): a comparison with null is true of every number.
+    return { ...base, verdict: highestHours !== null && hours(inStages) > highestHours ? "OVER_MAX" : "INSIDE", notJudged: null };
   });
   return { version: SCOPE_VERSION, yearReason: null, interpretations: [SCOPE_INTERPRETATION], teachers: rows };
 }

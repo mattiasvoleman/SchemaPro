@@ -54,7 +54,7 @@ describe('SchoolPartsService', () => {
     it('names the skoldel that already holds an årskurs, and writes nothing', async () => {
       const refused = await service.create({ name: 'Sex', account: '1', gradeFrom: 3, gradeTo: 5 }, testUser()).catch((e: unknown) => e);
       expect(refused).toBeInstanceOf(ConflictException);
-      expect((refused as ConflictException).getResponse()).toMatchObject({ code: SCHOOL_PART_OVERLAPS, message: expect.stringContaining('"Lågstadiet" (F–3)') });
+      expect((refused as ConflictException).getResponse()).toMatchObject({ code: SCHOOL_PART_OVERLAPS, message: expect.stringContaining('"Lågstadiet" (F–3)'), params: { named: 'YES', name: 'Lågstadiet', span: 'F–3' } });
       expect(tx.schoolPart.create).not.toHaveBeenCalled();
     });
 
@@ -77,7 +77,10 @@ describe('SchoolPartsService', () => {
       tx.schoolPart.create.mockRejectedValueOnce(known('P2002'));
       expect(await codeOf(service.create({ name: 'Hög', account: '1', gradeFrom: 7, gradeTo: 9 }, testUser()))).toBe(SCHOOL_PART_NAME_TAKEN);
       tx.schoolPart.create.mockRejectedValueOnce(known('P2010', { driverAdapterError: { cause: { originalCode: '23P01' } } }));
-      expect(await codeOf(service.create({ name: 'Hög', account: '1', gradeFrom: 7, gradeTo: 9 }, testUser()))).toBe(SCHOOL_PART_OVERLAPS);
+      // The database's own refusal does not know which skoldel holds the årskurs.
+      await expect(service.create({ name: 'Hög', account: '1', gradeFrom: 7, gradeTo: 9 }, testUser())).rejects.toMatchObject({
+        response: expect.objectContaining({ code: SCHOOL_PART_OVERLAPS, params: { named: 'NO', name: '', span: '' } }),
+      });
       tx.schoolPart.create.mockRejectedValueOnce(new Error('boom'));
       await expect(service.create({ name: 'Hög', account: '1', gradeFrom: 7, gradeTo: 9 }, testUser())).rejects.toThrow('boom');
     });

@@ -13,7 +13,7 @@ import {
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
-const toast = vi.hoisted(() => ({ error: vi.fn() }));
+const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 const whoami = vi.hoisted(() => ({ adminProfile: "FULL" as string }));
@@ -39,6 +39,7 @@ beforeEach(() => {
   api.get.mockReset();
   api.put.mockReset();
   toast.error.mockReset();
+  toast.info.mockReset();
   window.localStorage.clear();
   whoami.adminProfile = "FULL";
 });
@@ -130,6 +131,17 @@ describe("useOptimizationProfile", () => {
     await waitFor(() => expect(result.current.weights).toEqual(SCHOOLS));
     expect(api.put).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(LOCAL_KEY)).toBeNull();
+    // What the browser held was another profile: it is not dropped without a word (g501 L-5).
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("profileBrowserDropped"));
+    expect(toast.info).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the browser's copy without a word when it is the school's own profile", async () => {
+    window.localStorage.setItem(LOCAL_KEY, JSON.stringify(SCHOOLS));
+    api.get.mockResolvedValue(view());
+    mount();
+    await waitFor(() => expect(window.localStorage.getItem(LOCAL_KEY)).toBeNull());
+    expect(toast.info).not.toHaveBeenCalled();
   });
 
   it("writes nothing for a reader (a profile that writes no Schemaläggning): the sliders are not offered and nothing is given to the school", async () => {

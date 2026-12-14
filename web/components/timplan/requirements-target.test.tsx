@@ -17,6 +17,7 @@ import {
 import { computePlannedCoverage } from "@/lib/timplan-planned";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

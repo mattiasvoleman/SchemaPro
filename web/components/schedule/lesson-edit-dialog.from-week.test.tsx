@@ -69,6 +69,14 @@ describe("Gäller: the weeks a change can apply from", () => {
     expect(screen.queryByRole("combobox", { name: "Gäller" })).toBeNull();
   });
 
+  it("says why instead of offering weeks to cut from, for a lesson of a block that is split as a whole", () => {
+    render(<LessonEditDialog {...props({ wholeBlock: "Språkval 7" })} />);
+    expect(screen.queryByRole("combobox", { name: "Gäller" })).toBeNull();
+    expect(screen.getByText(/Lektionen är med i blocket Språkval 7\. Ett block delas som helhet/)).toBeInTheDocument();
+    // The weeks of the lesson itself are still its own to set.
+    expect(screen.getByLabelText("Veckor")).toBeInTheDocument();
+  });
+
   it("puts the week in the draft, hides the week fields and says why", () => {
     const onDraftChange = vi.fn();
     const { rerender } = render(<LessonEditDialog {...props({ onDraftChange })} />);

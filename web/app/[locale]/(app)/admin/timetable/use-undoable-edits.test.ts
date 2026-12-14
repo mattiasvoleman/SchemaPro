@@ -380,8 +380,23 @@ describe("how a failed write is told", () => {
       expect(said).toEqual(["Läraren har redan en annan lektion."]);
     });
 
+    it("says a year that something else is writing with the catalogue's sentence and no 'Schemakonflikt' in front: it is no clash (U18)", () => {
+      const busy = () => new ApiError(409, "Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund.", "SCHEDULE_BUSY", { by: "RUN" });
+      expect(toldWith(busy())).toEqual(["Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund."]);
+    });
+
     it("leaves a 409 with no code as it was: a conflict with the server's words", () => {
       expect(toldWith(new ApiError(409, "Teacher already teaches Math in this slot."))).toEqual(["Schemakonflikt: Teacher already teaches Math in this slot."]);
+    });
+
+    it("adds no stop to a sentence that has one, and none to a sentence that no note follows (g709 F5)", () => {
+      // Two rules: the note of the other one follows the sentence, which already ends where it ends.
+      const two = toldWith(new ApiError(409, "Salen är upptagen.", "MASTER_LESSON_REFUSED", { reasons: "ROOM,LUNCH" }));
+      const note = (timetable(sv) as unknown as (key: string, values: Record<string, number>) => string)("moreReasons", { count: 1 });
+      expect(two).toEqual([`Salen är upptagen. ${note}`]);
+      toasts.error.mockClear();
+      // One rule: nothing follows, and the sentence is left as the gateway wrote it, stop or none.
+      expect(toldWith(new ApiError(409, "Något gick fel", "MASTER_LESSON_REFUSED", { reasons: "ROOM" }))).toEqual(["Något gick fel"]);
     });
   });
 

@@ -2617,6 +2617,7 @@ describe('AI engine wire contract — room optimisation', () => {
       proxy,
       {} as never,
       {} as never,
+      {} as never,
     ).propose({ academicYearId: 'year-1', walkers: 'TEACHERS' }, testUser());
 
     return { sent, proposal };

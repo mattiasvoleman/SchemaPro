@@ -15,7 +15,8 @@ import { parseTimeString, toWallClock } from '../common/utils/time';
 import { SLOT_MINUTES, minutesOf } from '../common/solver-grid';
 import type { UpsertTeacherWorkRuleDto } from './dto/teacher-work-rule.dto';
 import { CLOCK_OFF_GRID, CLOCK_WHOLE_MINUTES, LUNCH_WINDOW_TOO_SHORT, TEACHER_NOT_FOUND, TEACHER_WORK_RULES_OWN_ONLY } from '../common/problems';
-import { LUNCH_RULE_HALF, LUNCH_WINDOW_ORDER, WORK_RULES_TEACHERS_ONLY } from '../common/kept-sentences';
+import { LUNCH_RULE_HALF, LUNCH_WINDOW_ORDER } from '../common/kept-sentences';
+import { WORK_RULES_TEACHERS_ONLY } from '../common/problems';
 
 /**
  * A teacher's arbetstid as the client sees it: clock strings, not 1970

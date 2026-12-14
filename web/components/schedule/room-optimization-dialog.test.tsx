@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
+import { DirectReachDeclined } from "@/lib/direct-reach";
 import type { RoomProposal } from "@/lib/queries";
 import type { Room } from "@/lib/types";
 import { RoomOptimizationDialog } from "./room-optimization-dialog";
@@ -26,6 +27,10 @@ const optimisation = vi.hoisted(() => ({
 vi.mock("@/lib/queries", () => ({
   useRoomOptimization: () => optimisation,
 }));
+
+// The school's question is a hook of its own, with its own test (lib/use-direct-reach-ask.test.tsx): here it runs the write as it is, or says no, and tells what it was asked about.
+const reach = vi.hoisted(() => ({ ask: vi.fn(), question: null }));
+vi.mock("@/lib/use-direct-reach-ask", () => ({ useDirectReachAsk: () => reach }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -146,6 +151,7 @@ const APPLIED = { updated: 2, basis: "basis-2", versionId: "v-1", calendarUpdate
 
 beforeEach(() => {
   vi.clearAllMocks();
+  reach.ask.mockImplementation((run: () => Promise<unknown>) => run());
   optimisation.propose.isPending = false;
   optimisation.apply.isPending = false;
 });
@@ -399,6 +405,41 @@ describe("applying it", () => {
     expect(onApplied).toHaveBeenCalledTimes(1);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(toast.success).toHaveBeenCalledWith("applied(2)", expect.anything());
+  });
+
+  it("asks the school's question as a room change of the year it writes, before it writes", async () => {
+    optimisation.apply.mutateAsync.mockResolvedValueOnce(APPLIED);
+    const user = await computeProposal();
+
+    await user.click(screen.getByRole("button", { name: "apply" }));
+
+    expect(reach.ask).toHaveBeenCalledWith(expect.any(Function), { change: "rooms", academicYearId: "y-1" });
+  });
+
+  it("writes nothing when the school says no, keeps the proposal and says nothing", async () => {
+    reach.ask.mockImplementationOnce(() => Promise.reject(new DirectReachDeclined()));
+    const user = await computeProposal();
+
+    await user.click(screen.getByRole("button", { name: "apply" }));
+
+    expect(optimisation.apply.mutateAsync).not.toHaveBeenCalled();
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "apply" })).toBeInTheDocument();
+  });
+
+  it("asks before Ångra too, and says nothing when the school says no to it", async () => {
+    optimisation.apply.mutateAsync.mockResolvedValueOnce(APPLIED);
+    const user = await computeProposal();
+    await user.click(screen.getByRole("button", { name: "apply" }));
+    reach.ask.mockImplementationOnce(() => Promise.reject(new DirectReachDeclined()));
+
+    await undoFromToast();
+
+    expect(reach.ask).toHaveBeenLastCalledWith(expect.any(Function), { change: "rooms", academicYearId: "y-1" });
+    expect(optimisation.apply.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalledWith("undone");
   });
 
   it("keeps Ångra on screen long enough to be read and pressed", async () => {

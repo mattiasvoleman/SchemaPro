@@ -16,11 +16,11 @@ import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import { abandonedAt } from '../optimization/generate-runs';
-import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
 import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
@@ -37,6 +37,9 @@ import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type Fill
 import { planUnits } from './fill-units';
 import { cardsAmong } from './block-cards';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY } from '../common/problems';
+
+export { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY };
 
 /*
  * LÄGG DET SOM GÅR (E7a), THE GATEWAY: a proposal for the bricks of the tray, and "Ta in" that writes it.
@@ -85,8 +88,6 @@ export const FILL_APPLY_CEILING_MS = 120_000;
  * time a write: the dearest of them takes 1.3 s at 20 ms. A second a write, which this was, ran out at 37 to 52 lessons put back in Direkt. FILL_MAX_WRITES keeps a Ta in to what the ceiling holds.
  */
 export const applyTimeoutMs = (lessons: number): number => Math.min(FILL_APPLY_CEILING_MS, Math.max(15_000, 10_000 + lessons * 1_400));
-/** The code of a Ta in whose transaction ran out of its time: nothing was written and no version was kept (the transaction is rolled back with its version). */
-export const BOARD_FILL_TIMED_OUT = 'BOARD_FILL_TIMED_OUT';
 /**
  * The code of a Ta in while a Generera of the year goes: its answer is for the grundschema it read, so a Ta in would make its write refuse (GENERATE_STALE) and throw
  * the solve away, minutes of it (g697). As Fråga motorn refuses while one goes.
@@ -192,8 +193,6 @@ export interface FillApplyResult {
   after: string;
 }
 
-/** The problem `code` of a question about more bricks than Ta in can take in at once (FILL_MAX_BRICKS): the page narrows it to a year or a class. */
-export const BOARD_FILL_TOO_MANY = 'BOARD_FILL_TOO_MANY';
 /** A Ta in that names more lessons to move than FILL_MAX_MOVED: the dialog's cap (FILL_MAY_MOVE_MAX) is the same 30 and the refusal is for MORE than that, so only a call that does not come from the dialog meets it (g577 L-8). */
 export const BOARD_FILL_TOO_MANY_MOVED = 'BOARD_FILL_TOO_MANY_MOVED';
 
@@ -315,7 +314,7 @@ export class BoardFillService {
           throw new BadRequestException({
             message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
             code: BOARD_FILL_TOO_MANY,
-            params: { asked: placeable, max: FILL_MAX_BRICKS },
+            params: { asked: placeable, max: FILL_MAX_BRICKS, kind: 'BRICKS' },
           });
         }
 
@@ -695,6 +694,9 @@ export class BoardFillService {
       if (isWriteConflict(error)) throw writeConflict();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first (a connection that never came free is the filter's 503 DATABASE_BUSY).
       if (outOfTime(error) === 'ran out') throw timedOut(writesOf(dto));
+      // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the commit,
+      // which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     }
   }
@@ -705,7 +707,7 @@ export class BoardFillService {
       throw new BadRequestException({
         message: `Det är ${writesOf(dto)} skrivningar (brickor och flyttade lektioner), och Ta in rymmer högst ${FILL_MAX_WRITES}: det måste hinna före tidsgränsen. Ta färre åt gången.`,
         code: BOARD_FILL_TOO_MANY,
-        params: { asked: writesOf(dto), max: FILL_MAX_WRITES },
+        params: { asked: writesOf(dto), max: FILL_MAX_WRITES, kind: 'WRITES' },
       });
     }
     const keys = dto.items.map((item) => item.key);

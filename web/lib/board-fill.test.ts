@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
-import { applyFill, askEngine, BOARD_FILL_STALE, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposalOfAnswer, proposeFill, releaseFill, shownReasonOf, undoFill, type AskAnswer, type FillProposal } from "./board-fill";
+import { applyFill, askEngine, BOARD_FILL_STALE, cancelAsk, clockOf, FILL_VERSION_NAME_MAX, fillFailureOf, fillFigures, proposalOfAnswer, proposeFill, releaseFill, shownReasonOf, undoFill, type AskAnswer, type FillProposal } from "./board-fill";
 import { fillPreview } from "./fill-store";
 
 const post = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { post } }));
+const remove = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { post, delete: remove } }));
 
 const brick = (key: string, over: Record<string, unknown> = {}) => ({ key, postId: "p", studentGroupId: "g", subjectId: "s", teacherId: "t", minutes: 60, lessonId: null, ...over });
 const proposal = (over: Partial<FillProposal> = {}): FillProposal => ({
@@ -209,6 +210,12 @@ describe("askEngine (Fråga motorn, E7b)", () => {
     expect(post).toHaveBeenCalledWith("/api/v1/board-fill/ask-engine", request, undefined);
   });
 
+  it("sends the question's id in the query and not in the body, which a gateway before the field would refuse", async () => {
+    post.mockResolvedValue(answer());
+    await askEngine({ academicYearId: "y1", scope: "SCHOOL", askId: "0d1e2f3a-4b5c-4d6e-8f70-112233445566" });
+    expect(post).toHaveBeenCalledWith("/api/v1/board-fill/ask-engine?askId=0d1e2f3a-4b5c-4d6e-8f70-112233445566", { academicYearId: "y1", scope: "SCHOOL" }, undefined);
+  });
+
   it("reads a body with no lines of the proof as one with an empty list: the dialog is never handed undefined", async () => {
     const { conflicts: _none, ...without } = answer();
     post.mockResolvedValue(without);
@@ -220,6 +227,16 @@ describe("askEngine (Fråga motorn, E7b)", () => {
       post.mockResolvedValue(body);
       expect(await askEngine({ academicYearId: "y1", scope: "SCHOOL" })).toBeNull();
     }
+  });
+});
+
+describe("cancelAsk (Avbryt's own call, g747)", () => {
+  it("lets go of the question by its id, and says nothing when the call fails: a gateway before the route answers 404", async () => {
+    remove.mockResolvedValueOnce(undefined);
+    await cancelAsk("0d1e2f3a-4b5c-4d6e-8f70-112233445566");
+    expect(remove).toHaveBeenCalledWith("/api/v1/board-fill/ask-engine/0d1e2f3a-4b5c-4d6e-8f70-112233445566");
+    remove.mockRejectedValueOnce(new Error("HTTP 404"));
+    await expect(cancelAsk("x")).resolves.toBeUndefined();
   });
 });
 

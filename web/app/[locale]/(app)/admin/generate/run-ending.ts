@@ -17,6 +17,8 @@
  *
  *   START_NO_PREVIOUS_YEAR, START_VERSION_NOT_FOUND, START_NOTHING_TO_START_FROM (one of three sentences, by what it says of why)
  *
+ * A run whose write the school had not allowed (Direkt, and the question not answered) says so, and a kept answer that waits for that answer says it too.
+ *
  * A run stored before the figures existed, and an engine older than the field, carry none of them: the sentence is
  * then the one each ending always had. A figure that is not a finite number of seconds is not said, and the figures
  * of a step are said together or not at all (a step with no seconds is not a sentence).
@@ -28,7 +30,7 @@
  * Its own file, beside the page, so that a test can read it without rendering the page.
  */
 
-import { PROBLEM_CODES } from "@/lib/problem-codes";
+import { problemCodeTable } from "@/lib/problem-code-loader";
 
 type Params = Record<string, string | number> | null | undefined;
 
@@ -46,6 +48,8 @@ export type RunEndingKey =
   | "ENGINE_RUN_ABANDONED"
   | "ENGINE_RUN_ABANDONED_AFTER"
   | "ENGINE_ANSWER_KEPT"
+  | "ENGINE_ANSWER_KEPT_REACH"
+  | "DIRECT_REACH_UNANSWERED"
   | "ENGINE_UNAVAILABLE"
   | "GENERATE_REFUSED"
   | "GENERATE_SERVICE_ERROR"
@@ -56,6 +60,7 @@ export type RunEndingKey =
   | "TRANSACTION_TIMED_OUT"
   | "GENERATE_DATABASE_ERROR"
   | "GENERATE_FAILED_UNEXPECTED"
+  | "GENERATE_END_NOT_RECORDED"
   | "START_NO_PREVIOUS_YEAR"
   | "START_VERSION_NOT_FOUND"
   | "START_NOTHING_EMPTY"
@@ -139,9 +144,13 @@ export function runEnding(code: string | null, params: Params, stored = false): 
         ? { key: "ENGINE_RUN_ABANDONED" }
         : { key: "ENGINE_RUN_ABANDONED_AFTER", values: { lastSeenSeconds } };
     }
-    // E9: the engine answered and the week was not written; the answer is kept for 24 hours (the page offers to write it).
+    // Direkt: the write would have taken published lessons off the calendar, and the school had not answered the question (g502 L-7). At the click the page asks, so only a stored run says it.
+    case "DIRECT_REACH_UNANSWERED":
+      return stored ? { key: code } : null;
+    // E9: the engine answered and the week was not written; the answer is kept for 24 hours (the page offers to write it). One that waits for the school's answer says that.
     // And the ways a run ends that had no code of their own: every run now ends with one (src/optimization/run-failure.ts).
     case "ENGINE_ANSWER_KEPT":
+      return { key: params?.cause === "DIRECT_REACH_UNANSWERED" ? "ENGINE_ANSWER_KEPT_REACH" : code };
     case "ENGINE_UNAVAILABLE":
     case "GENERATE_REFUSED":
     case "GENERATE_SERVICE_ERROR":
@@ -153,6 +162,8 @@ export function runEnding(code: string | null, params: Params, stored = false): 
     case "TRANSACTION_TIMED_OUT":
     case "GENERATE_DATABASE_ERROR":
     case "GENERATE_FAILED_UNEXPECTED":
+    // The run had finished and only its end could not be written (g736b F1): the sentence of what failed would say that nothing was written, which would be false of it.
+    case "GENERATE_END_NOT_RECORDED":
       return { key: code };
     // A year that goes missing while the run writes its version (the school's own year, the version's first read): the run's code is the one of the throw (K2, g724 LÅG-2), and the page says what it says of a run that was refused.
     case "ACADEMIC_YEAR_NOT_FOUND":
@@ -173,6 +184,7 @@ export function runEnding(code: string | null, params: Params, stored = false): 
         : { key: "START_NOTHING_USABLE", values: { offered } };
     }
     default:
-      return stored && code !== null && Object.prototype.hasOwnProperty.call(PROBLEM_CODES, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
+      // The table has come with the run it is read for (lib/queries.ts useOptimizationJob).
+      return stored && code !== null && Object.prototype.hasOwnProperty.call(problemCodeTable() ?? {}, code) && !SAID_BY_THE_PAGE.has(code) ? { key: "GENERATE_REFUSED" } : null;
   }
 }

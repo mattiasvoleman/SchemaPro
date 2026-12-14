@@ -81,7 +81,7 @@ describe("the words of the file, and the words of the app", () => {
       "Kolumnen Sekretess kan vara en sekretessmarkering under ett annat namn: en rad har ett värde som skulle markera. Raden läses in. Är det en sekretessmarkering, välj ”Behandla som sekretessmarkering”, så läses de inte in.",
     );
     expect(english).toBe(
-      "The column Sekretess may be a confidential mark under another name: one row has a value that would mark. The row is read. If it is a confidential mark, choose “Treat as a confidential mark” and they are not read.",
+      "The column Sekretess may be a confidentiality mark under another name: one row has a value that would mark. The row is read. If it is a confidentiality mark, choose “Treat as a confidentiality mark” and they are not read.",
     );
     expect(say(sv, "sv", ["suspectedMark"], { name: "Skydd", rows: 3 })).toMatch(/: 3 rader har ett värde som skulle markera\. Raderna läses in\./);
     expect(say(en, "en", ["suspectedMark"], { name: "Skydd", rows: 3 })).toMatch(/: 3 rows have a value that would mark\. The rows are read\./);
@@ -92,7 +92,7 @@ describe("the words of the file, and the words of the app", () => {
 
   it("says of a column the user has said is a mark that its rows are not read, and has a button that reads them again, in both languages", () => {
     expect(say(sv, "sv", ["treatedMark"], { name: "Sekretess" })).toBe("Kolumnen Sekretess behandlas som en sekretessmarkering: raderna med ett värde i den läses inte in.");
-    expect(say(en, "en", ["treatedMark"], { name: "Sekretess" })).toBe("The column Sekretess is treated as a confidential mark: the rows with a value in it are not read.");
+    expect(say(en, "en", ["treatedMark"], { name: "Sekretess" })).toBe("The column Sekretess is treated as a confidentiality mark: the rows with a value in it are not read.");
     expect(say(sv, "sv", ["readAnyway"])).toBe("Läs raderna ändå");
     expect(say(en, "en", ["readAnyway"])).toBe("Read the rows anyway");
   });

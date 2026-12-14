@@ -20,6 +20,7 @@ vi.mock("@/lib/staffing-queries", () => ({
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: (namespace: string) => {
     const t = (key: string, values?: Record<string, unknown>) =>
       `${namespace === "engineMessages" ? "engine:" : ""}${key}${

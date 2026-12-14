@@ -19,11 +19,12 @@ import { ROLES_KEY } from './decorators/roles.decorator';
 import { Role } from './enums/role.enum';
 import type { AuthenticatedUser } from './interfaces/authenticated-user.interface';
 import { ACCESS_DENIED, ACTION_NOT_PERMITTED } from '../common/problems';
+import { DECISION_NOT_YOURS } from '../common/problems';
+
+export { DECISION_NOT_YOURS };
 
 /** The problem `code` of an administrator's write outside their profile's areas. */
 export const AREA_NOT_YOURS = 'AREA_NOT_YOURS';
-/** The problem `code` of a decision by an administrator who does not decide. */
-export const DECISION_NOT_YOURS = 'DECISION_NOT_YOURS';
 
 /** Requests that only read, and so need no area: reading is every administrator's. */
 const READS = new Set(['GET', 'HEAD', 'OPTIONS']);

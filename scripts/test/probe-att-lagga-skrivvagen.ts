@@ -15,15 +15,26 @@
  *   (sk-g) skolans LOCK-regler för salar är den andra hälften av generatorns regel (g524 M-1): en sal som ämnets regel inte lämnar nekas med skälet LOCK och
  *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar;
  *   (sk-h) en parkerad lektion med en klass till (7A och 8A) frågas salen med de behov förslaget valde den för: en regel för åk 7 når inte ett spann 7-8, så salen
- *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3).
+ *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3);
+ *   (sk-j) en handändring och en läggning bredvid någon annans skrivning (U18): ett år som en annan håller i mer än 5 s är 409 SCHEDULE_BUSY och ingenting skrivs, och årets
+ *          lektionslås hållet i mer än 5 s vid deras COMMIT väntas ut och skrivningen står. Det senare håller så länge app.enter_grundschema_write och
+ *          app.lock_years_for_grundschema_edit ställer tillbaka lock_timeout efter sina egna lås.
+ *   (sk-k) samma två för delningen av en lektion från en vecka, och (sk-l) för salsoptimeringens apply, som också väntar högst 5 s på sin egen nyckel (g748).
  *
  * Ett eget skolspår (slug `probe-att-lagga-skrivvagen`) som tas bort.
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
+import { from } from 'rxjs';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
+import { RoomOptimizationService } from '../../src/optimization/room-optimization.service';
 import { plant, type World } from './probe-domaren';
 
 const SLUG = 'probe-att-lagga-skrivvagen';
@@ -269,8 +280,117 @@ async function main() {
       assert.equal(both.noRoom, false, 'the room is taken for the lesson with a pupil of year 8');
       assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 5, '13:00', { lessonId: aloneLesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
     });
+    /** Another holds `key` of the year: `write` gives up after the 5 s it waits for it, as 409 SCHEDULE_BUSY. */
+    const YEAR_LOCK = `SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`;
+    const ROOM_APPLY_LOCK = `SELECT pg_advisory_xact_lock(hashtext('room-optimization'), hashtext($1::uuid::text))`;
+    const givenUp = async (holder: Client, lock: string, year: string, write: () => Promise<unknown>) => {
+      await holder.query('BEGIN');
+      await holder.query(lock, [year]);
+      const began = Date.now();
+      assert.deepEqual(await refusal(write()), { status: 409, code: 'SCHEDULE_BUSY', reason: undefined });
+      assert.ok(Date.now() - began >= 4_900, `it gave up after ${Date.now() - began} ms`);
+      await holder.query('ROLLBACK');
+    };
+    /** A write that is being confirmed holds the lock the rule against a double booking takes at COMMIT, past the 5 s: `write` waits for it and goes through. */
+    const waitedOut = async (holder: Client, year: string, write: () => Promise<unknown>) => {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [year]);
+      const began = Date.now();
+      const freed = new Promise<void>((resolve, reject) => setTimeout(() => holder.query('ROLLBACK').then(() => resolve(), reject), 7_000));
+      let took = 0;
+      try {
+        await write();
+        // Read before the holder's own 7 s are waited for in `finally`, or the figure is always 7 s whatever the write did.
+        took = Date.now() - began;
+      } finally {
+        await freed;
+      }
+      assert.ok(took >= 6_900, `it did not wait for the lock: ${took} ms`);
+    };
+    const holding = async (body: (holder: Client) => Promise<void>) => {
+      const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await holder.connect();
+      try {
+        await body(holder);
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+    };
+
+    await check('(sk-j) a hand edit and a lay beside another\'s write: a year somebody holds past 5 s is 409 SCHEDULE_BUSY with nothing written, and the year\'s lesson lock held past 5 s at their COMMIT is waited out and the write stands (U18)', async () => {
+      // A school of its own, so that no lesson of the checks above stands in the way of a place.
+      const own = await plant(owner, `${SLUG}-las`, WORLD);
+      const teacher = own.teacherId.get('T1')!;
+      const [post_] = await q<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [own.school, own.year, own.subjectId.get('Matematik'), own.classId.get('7A'), teacher],
+      );
+      const p = post_!.id;
+      const partKey = async () => (await tray.trayOfYear(own.year, undefined, own.caller)).bricks.find((brick) => brick.postId === p)!.partKey;
+      const lay = (key: string, day: number, start: string) => tray.lay({ academicYearId: own.year, postId: p, teacherId: teacher, minutes: 60, partKey: key, dayOfWeek: day, startTime: start, roomId: null } as never, own.caller);
+      const stored = async () =>
+        (await q<{ at: string }>(`SELECT "dayOfWeek" || ' ' || to_char("startTime", 'HH24:MI') AS at FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY 1`, [own.year])).map((row) => row.at);
+      const first = (await lay(await partKey(), 2, '13:00')).lesson.id;
+      const key = await partKey();
+      const move = () => masters.update(first, { dayOfWeek: 4, startTime: '13:00', endTime: '14:00' } as never, own.caller);
+
+      await holding(async (holder) => {
+        // 1. Another rewrites the year (a Ta in, an apply, a restore hold this lock exclusive) and holds it past the 5 s a hand edit waits for its share.
+        for (const write of [move, () => lay(key, 5, '08:00')]) await givenUp(holder, YEAR_LOCK, own.year, write);
+        assert.deepEqual(await stored(), ['2 13:00'], 'the refused edit or lay wrote');
+
+        // 2. A hand edit's and a lay's own lock_timeout are put back when their locks are taken, so their COMMIT waits the holder out: no 500, and what they wrote stands.
+        await waitedOut(holder, own.year, move);
+        assert.deepEqual(await stored(), ['4 13:00'], 'the hand edit is written');
+        const again = await partKey();
+        await waitedOut(holder, own.year, () => lay(again, 2, '13:00'));
+        assert.deepEqual(await stored(), ['2 13:00', '4 13:00'], 'the lay is written');
+      });
+    });
+    // The two other writers that take the year's lock SHARED through the real services (g748). A year far ahead, so that no day of them depends on when the probe runs.
+    const laterSchool = (slug: string) =>
+      plant(owner, slug, { ...WORLD, year: { from: '2096-08-13', to: '2097-06-11' }, lessons: [{ key: 'M', class: '7A', subject: 'Matematik', teacher: 'T1', room: 'R1', day: 3, start: '10:00', minutes: 60 }] });
+
+    await check('(sk-k) a split of a lesson from a week: a year somebody holds past 5 s is 409 SCHEDULE_BUSY with nothing written, and the year\'s lesson lock held past 5 s at its COMMIT is waited out', async () => {
+      const own = await laterSchool(`${SLUG}-del`);
+      const splits = new LessonSplitService(api, { notifyMasterTimetableChanged: () => undefined } as never, masters);
+      const split = () => splits.split(own.lessonId.get('M')!, { from: '2096-10-15' } as never, own.caller);
+      const lessons = async () => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [own.year]))[0]!.n);
+      await holding(async (holder) => {
+        await givenUp(holder, YEAR_LOCK, own.year, split);
+        assert.equal(await lessons(), 1, 'the refused split wrote');
+        await waitedOut(holder, own.year, split);
+        assert.equal(await lessons(), 2, 'the split is written');
+      });
+    });
+
+    await check('(sk-l) the apply of a room optimisation: the same two, and its own key held past 5 s is 409 SCHEDULE_BUSY too', async () => {
+      const own = await laterSchool(`${SLUG}-sal`);
+      const walking = { before: { roomChanges: 0, floorChanges: 0, buildingChanges: 0 }, after: { roomChanges: 0, floorChanges: 0, buildingChanges: 0 } };
+      // The proposal asks the engine; this one finds nothing to move, and the change that is applied is written here.
+      const engine = {
+        post: (_url: string, body: { requestId: string }) =>
+          from(Promise.resolve({ data: { requestId: body.requestId, status: 'OPTIMAL', changes: [], teachers: walking, groups: walking, missedWishes: { before: 0, after: 0 }, walkers: [], frozenLessonIds: [] } })),
+      };
+      const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false, enqueue: () => undefined } as unknown as NotificationDeliveryService);
+      const proxy = new OptimizationProxyService(api, engine as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
+      const rooms = new RoomOptimizationService(api, proxy, new ScheduleVersionsService(api, notifications), { notifyMasterTimetableChanged: () => undefined } as never, notifications);
+      const { basis } = await rooms.propose({ academicYearId: own.year, walkers: 'TEACHERS' } as never, own.caller);
+      const lesson = own.lessonId.get('M')!;
+      const apply = () => rooms.apply({ academicYearId: own.year, basis, changes: [{ lessonId: lesson, fromRoomId: own.roomId.get('R1'), toRoomId: own.roomId.get('R2') }] } as never, own.caller);
+      const roomOf = async () => (await q<{ roomId: string }>(`SELECT "roomId" FROM "MasterLessons" WHERE id = $1`, [lesson]))[0]!.roomId;
+      await holding(async (holder) => {
+        await givenUp(holder, YEAR_LOCK, own.year, apply);
+        await givenUp(holder, ROOM_APPLY_LOCK, own.year, apply);
+        assert.equal(await roomOf(), own.roomId.get('R1'), 'a refused apply wrote');
+        await waitedOut(holder, own.year, apply);
+        assert.equal(await roomOf(), own.roomId.get('R2'), 'the room is moved');
+      });
+    });
   } finally {
-    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
+    await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1)`, [[SLUG, `${SLUG}-las`, `${SLUG}-del`, `${SLUG}-sal`]]);
     await owner.end();
     await api.$disconnect();
   }

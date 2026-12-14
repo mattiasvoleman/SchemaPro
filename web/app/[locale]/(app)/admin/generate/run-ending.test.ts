@@ -295,6 +295,7 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
     "TRANSACTION_TIMED_OUT",
     "GENERATE_DATABASE_ERROR",
     "GENERATE_FAILED_UNEXPECTED",
+    "GENERATE_END_NOT_RECORDED",
   ] as const;
 
   it.each(RUN_FAILURES)("says %s by a sentence of its own, with no figure that is not there", (code) => {
@@ -305,6 +306,26 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
       expect(text, `${locale} ${code}`).toBeTruthy();
       expect(new IntlMessageFormat(text!, locale).format({}) as string).not.toMatch(/[{}]/);
     }
+  });
+
+  // g736b F1: a failure after the engine's answer is stored as this code, and every other sentence of a failure says that nothing was written, which is false of it. The sentence is pinned in
+  // both languages: that the run finished, and where what it wrote is. A sentence that said "nothing was written" would pass every test above it.
+  it("says of GENERATE_END_NOT_RECORDED that the run finished and where to look, and never that nothing was written", () => {
+    const jobErrors = (messages: unknown) => (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors;
+    const nothingWritten = /ingenting skrevs|inget schema sparades|inget sparades|oförändrat|nothing was written|no (timetable|schedule) was saved|unchanged/i;
+    expect(jobErrors(sv).GENERATE_END_NOT_RECORDED).toMatch(/blev klar/);
+    expect(jobErrors(sv).GENERATE_END_NOT_RECORDED).toMatch(/grundschemat/);
+    expect(jobErrors(en).GENERATE_END_NOT_RECORDED).toMatch(/had finished/);
+    expect(jobErrors(en).GENERATE_END_NOT_RECORDED).toMatch(/base timetable/);
+    expect(jobErrors(sv).GENERATE_END_NOT_RECORDED).not.toMatch(nothingWritten);
+    expect(jobErrors(en).GENERATE_END_NOT_RECORDED).not.toMatch(nothingWritten);
+  });
+
+  // g705 R8: a run that was given up may have written the week before its process went (the answer was gone or the sweep took it), so its sentence sends the reader to the grundschema first.
+  it.each(["ENGINE_RUN_ABANDONED", "ENGINE_RUN_ABANDONED_AFTER"])("says of %s that the base timetable is to be looked at before the run is run again, in both languages", (key) => {
+    const jobErrors = (messages: unknown) => (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors;
+    expect(jobErrors(sv)[key]).toMatch(/Titta i grundschemat om något hann skrivas/);
+    expect(jobErrors(en)[key]).toMatch(/Look at the base timetable to see whether anything was written/);
   });
 
   it("says the database's net, a run with no code that became FAILED, as the last resort", () => {
@@ -318,6 +339,18 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
       const text = (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors[key];
       expect(text, `${locale} ${key}`).toBeTruthy();
       expect(new IntlMessageFormat(text!, locale).format({ parts: "kraven" }) as string).not.toMatch(/[{}]/);
+    }
+  });
+
+  it("says that the school had not answered the question in Direkt, of a stored run and of a kept answer that waits for it (g502 L-7)", () => {
+    expect(runEnding("DIRECT_REACH_UNANSWERED", null, true)).toEqual({ key: "DIRECT_REACH_UNANSWERED" });
+    // At the click the page asks the question; a refusal that still reaches the toast is said by the registry's sentence.
+    expect(runEnding("DIRECT_REACH_UNANSWERED", null)).toBeNull();
+    expect(runEnding("ENGINE_ANSWER_KEPT", { cause: "DIRECT_REACH_UNANSWERED" }, true)).toEqual({ key: "ENGINE_ANSWER_KEPT_REACH" });
+    expect(runEnding("ENGINE_ANSWER_KEPT", { cause: "GENERATE_WRITE_CONFLICT" }, true)).toEqual({ key: "ENGINE_ANSWER_KEPT" });
+    for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
+      const jobErrors = (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors;
+      for (const key of ["DIRECT_REACH_UNANSWERED", "ENGINE_ANSWER_KEPT_REACH"]) expect(jobErrors[key], `${locale} ${key}`).toBeTruthy();
     }
   });
 });

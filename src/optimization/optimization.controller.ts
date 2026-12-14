@@ -73,7 +73,8 @@ export class OptimizationController {
   ) {}
 
   /**
-   * Starts an asynchronous scheduling run and returns a job id the UI polls.
+   * Starts an asynchronous scheduling run and returns a job id the UI polls. 409 DIRECT_REACH_UNANSWERED for a school in Direkt that has not answered and would lose published
+   * lessons (g502 L-7), before the engine is woken.
    */
   @Post('jobs')
   @HttpCode(HttpStatus.ACCEPTED)
@@ -110,7 +111,7 @@ export class OptimizationController {
    * "Skriv in det": writes the engine's answer that a run kept (OptimizationJobs.answer) when it ended after the engine had answered and before the week was written
    * (ENGINE_ANSWER_KEPT), by the path a candidate's apply takes. The class's areas, SCHEMALAGGNING and DRIFT, as the apply's, because in DIRECT the write also takes the replaced
    * lessons off the calendar. 409 KEPT_ANSWER_GONE (written, too old, or another click got there first), KEPT_ANSWER_STALE (the school changed since: the answer is thrown away),
-   * PUBLISH_MODE_CHANGED, GENERATE_RUNNING and SCHEDULE_CANDIDATE_BUSY. No solver call, so the apply's limit.
+   * PUBLISH_MODE_CHANGED, GENERATE_RUNNING, SCHEDULE_CANDIDATE_BUSY and, in DIRECT, DIRECT_REACH_UNANSWERED (the answer is kept). No solver call, so the apply's limit.
    */
   @Post('jobs/:id/answer/apply')
   @HttpCode(HttpStatus.OK)
@@ -141,6 +142,8 @@ export class OptimizationController {
     // days is worded for this caller first, as a stored run is for its
     // reader: the hidden sentence without HR-läs, the post's days read back
     // with it (work-days.ts). Every other error goes on untouched.
+    // A school in Direkt that has not answered is told before the engine is woken (g502 L-7), as Generera's button is.
+    await this.jobsService.requireDirectReachFor(dto.academicYearId, user);
     const result = await this.proxy
       .triggerScheduling(
         dto.academicYearId,
@@ -177,7 +180,9 @@ export class OptimizationController {
   /**
    * Applies a proposal — and, with its changes reversed, undoes one. Refused
    * with 409 ROOM_PROPOSAL_STALE when the grundschema has changed since the
-   * basis was computed. No solver call, so the limit only guards the database.
+   * basis was computed, and with 409 DIRECT_REACH_UNANSWERED in DIRECT while the
+   * school has not answered and a published lesson would take another room. No
+   * solver call, so the limit only guards the database.
    */
   @Post('rooms/apply')
   @HttpCode(HttpStatus.OK)
@@ -286,7 +291,7 @@ export class OptimizationController {
    * it, after a safety version. The class's areas, SCHEMALAGGNING and DRIFT,
    * because in DIRECT the write also takes the replaced lessons off the
    * calendar, as Generera's does. No solver call, so the room apply's limit.
-   * 409 PUBLISH_MODE_CHANGED, SCHEDULE_CANDIDATE_BUSY, _NOT_APPLICABLE or
+   * 409 PUBLISH_MODE_CHANGED, DIRECT_REACH_UNANSWERED (in DIRECT, when published lessons would go), SCHEDULE_CANDIDATE_BUSY, _NOT_APPLICABLE or
    * _STALE (with the basis parts that changed); see the service. A candidate
    * whose school rules gave way (Bästa möjliga schema) is applied only with
    * `acceptedDeviations`, its digest: 409 SCHEDULE_CANDIDATE_DEVIATIONS_NOT_

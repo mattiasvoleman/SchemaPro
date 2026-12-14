@@ -82,23 +82,24 @@ describe('shapeOperation', () => {
   it('adds the school header and the common errors to a route, and describes a bare response', () => {
     const shaped = shapeOperation(operation(), route());
     expect(shaped.parameters).toEqual([{ $ref: '#/components/parameters/SchoolId' }]);
-    expect(Object.keys(shaped.responses)).toEqual(['200', '400', '401', '403', '429']);
+    expect(Object.keys(shaped.responses)).toEqual(['200', '400', '401', '403', '429', '503']);
     expect(shaped.responses['200']).toEqual({ description: 'OK' });
     expect(shaped.responses['429']).toEqual({ $ref: '#/components/responses/TooManyRequests' });
+    expect(shaped.responses['503']).toEqual({ $ref: '#/components/responses/ServiceUnavailable' });
     expect(shaped).not.toHaveProperty('security');
   });
 
   it('adds 404 and 409, in their place among the common errors, to a route that can answer them, and only the one it can', () => {
     const both = shapeOperation(operation(), route({ operationId: 'MasterLessonsController_update', verb: 'patch' }));
-    expect(Object.keys(both.responses)).toEqual(['200', '400', '401', '403', '404', '409', '429']);
+    expect(Object.keys(both.responses)).toEqual(['200', '400', '401', '403', '404', '409', '429', '503']);
     expect(both.responses['404']).toEqual({ $ref: '#/components/responses/NotFound' });
     expect(both.responses['409']).toEqual({ $ref: '#/components/responses/Conflict' });
     // A route in one list and not in the other lists one answer: its own.
     const only = (ids: ReadonlySet<string>, other: ReadonlySet<string>) => [...ids].find((id) => !other.has(id))!;
     const notFoundOnly = shapeOperation(operation(), route({ operationId: only(NOT_FOUND_ANSWERS, CONFLICT_ANSWERS) }));
-    expect(Object.keys(notFoundOnly.responses)).toEqual(['200', '400', '401', '403', '404', '429']);
+    expect(Object.keys(notFoundOnly.responses)).toEqual(['200', '400', '401', '403', '404', '429', '503']);
     const conflictOnly = shapeOperation(operation(), route({ operationId: only(CONFLICT_ANSWERS, NOT_FOUND_ANSWERS) }));
-    expect(Object.keys(conflictOnly.responses)).toEqual(['200', '400', '401', '403', '409', '429']);
+    expect(Object.keys(conflictOnly.responses)).toEqual(['200', '400', '401', '403', '409', '429', '503']);
   });
 
   it('describes a created and an accepted response by their status', () => {

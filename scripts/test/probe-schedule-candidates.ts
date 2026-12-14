@@ -80,9 +80,10 @@
  *         end is the victim and is made once more. It ends the run SUCCEEDED,
  *         the older run removed once, when the writer's apply is refused, and
  *         CANCELLED, nothing removed, when it went through (g622);
- *   sc-r  a heartbeat, a stop and a failure of the task whose connection the database ended (before the statement, or at the COMMIT), or whose
- *         COMMIT went through and whose answer was lost, are made once more (g623): the run goes on, ends CANCELLED when a DELETE came between the
- *         tries, and keeps the engine's own code and the deadline of a call that timed out; a second try after a commit writes nothing;
+ *   sc-r  a heartbeat, a stop and a failure of the task whose connection the database ended (before the statement, at the COMMIT, or while the COMMIT
+ *         waits, which the driver reports as the adapter's own error: U15), or whose COMMIT went through and whose answer was lost, are made once
+ *         more (g623): the run goes on, ends CANCELLED when a DELETE came between the tries, and keeps the engine's own code and the deadline of a
+ *         call that timed out; a second try after a commit writes nothing;
  *   sc-w  three starts (a Generera, a second click, a schemaförslag run) queued behind a rewrite of the year each answer 409 SCHEDULE_BUSY after their own 5 s
  *         and write nothing: no start holds the start lock while it waits for the year's lock, so the second does not wait the first's 5 s on top of its
  *         own and the third is not answered CANDIDATES_RUNNING for a wait that was not a run (g699 L-6);
@@ -2102,12 +2103,14 @@ export async function scheduleCandidateChecks(
        * "updateMany" and its arguments) and `nth` which of the matching ones; `at` is where the connection goes: the backend ended before the statement
        * runs, or after it (so the COMMIT finds nothing and the first try is undone), or the transaction commits and the answer is what is lost (pg's own
        * words, as measured: "Connection terminated unexpectedly"). `before` is what another writer commits just before the statement, `between` what it
-       * commits between the two tries. The backend is ended by the owner and awaited gone.
+       * commits between the two tries. The backend is ended by the owner and awaited gone. "At the COMMIT" the COMMIT reads as pg's words or as the
+       * adapter's error, as Node happens to read the server's words first or not (measured U15); "while the COMMIT waits" the COMMIT is held by a
+       * deferred trigger that sleeps and the backend ended under it, so that it is the adapter's error every time.
        */
       interface Fault {
         match: (statement: string) => boolean;
         nth?: number;
-        at: 'before the statement' | 'at the COMMIT' | 'after the COMMIT' | 'nowhere';
+        at: 'before the statement' | 'at the COMMIT' | 'while the COMMIT waits' | 'after the COMMIT' | 'nowhere';
         before?: () => Promise<void>;
         between?: () => Promise<void>;
       }
@@ -2126,6 +2129,27 @@ export async function scheduleCandidateChecks(
           await sleep(10);
         }
       };
+      // The COMMIT of this transaction sleeps in the deferred trigger below, and the owner ends the backend once it is there.
+      const endWhileCommitting = async (tx: PrismaClient) => {
+        await tx.$executeRaw`SELECT set_config('probe.slow_commit', 'on', true)`;
+        const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        void (async () => {
+          for (let tries = 0; tries < 1000; tries++) {
+            const { rowCount } = await owner.query(`SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND state = 'active' AND query ILIKE 'COMMIT%'`, [pid]);
+            if (rowCount) {
+              await owner.query(`SELECT pg_terminate_backend($1)`, [pid]);
+              return;
+            }
+            await sleep(10);
+          }
+        })();
+      };
+      await owner.query(`CREATE OR REPLACE FUNCTION public.probe_sc_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+        IF current_setting('probe.slow_commit', true) = 'on' THEN PERFORM pg_sleep(5); END IF; RETURN NULL; END $$`);
+      await owner.query(`DROP TRIGGER IF EXISTS probe_sc_slow_commit ON "ScheduleCandidateRuns"`);
+      await owner.query(
+        `CREATE CONSTRAINT TRIGGER probe_sc_slow_commit AFTER UPDATE ON "ScheduleCandidateRuns" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.probe_sc_slow_commit()`,
+      );
       const withFaults = async <T>(faults: Fault[], work: () => Promise<T>): Promise<{ result: T; hits: number[] }> => {
         const real = api.withRls.bind(api) as PrismaService['withRls'];
         const seen = faults.map(() => 0);
@@ -2142,6 +2166,7 @@ export async function scheduleCandidateChecks(
             if (fault.at === 'before the statement') await endBackendOf(tx);
             const out = await run();
             if (fault.at === 'at the COMMIT') await endBackendOf(tx);
+            if (fault.at === 'while the COMMIT waits') await endWhileCommitting(tx);
             return out;
           };
           try {
@@ -2206,8 +2231,8 @@ export async function scheduleCandidateChecks(
       };
 
       try {
-        // The heartbeat before the second candidate's call: the backend ended before its UPDATE, and after it (the COMMIT finds nothing).
-        for (const at of ['before the statement', 'at the COMMIT'] as const) {
+        // The heartbeat before the second candidate's call: the backend ended before its UPDATE, after it (the COMMIT finds nothing), and under the COMMIT itself.
+        for (const at of ['before the statement', 'at the COMMIT', 'while the COMMIT waits'] as const) {
           const from = warned.length;
           const { runId, callsBefore } = await started('answers');
           const { hits } = await withFaults([{ match: heartbeatOf(2), at }], () => settle(runId));
@@ -2218,6 +2243,8 @@ export async function scheduleCandidateChecks(
           assert.equal(engine.calls.length - callsBefore, 2, 'the engine was asked more or less than twice');
           assert.equal(said(from, HEARTBEAT), 1, `the heartbeat said ${said(from, HEARTBEAT)} times that it tried once more`);
           assert.equal(said(from, FAILURE) + said(from, STOP), 0, 'a failure or a stop was written');
+          // The adapter's own error at the COMMIT, and not pg's words: the shape the retry had not known (U15).
+          if (at === 'while the COMMIT waits') assert.equal(said(from, /heartbeat was not started or was aborted: trying once more .*DriverAdapterError\]/), 1);
           console.log(`     sc-r: the heartbeat before the second call, its backend ended ${at}, was made once more and the run succeeded`);
         }
 
@@ -2288,6 +2315,8 @@ export async function scheduleCandidateChecks(
         }
       } finally {
         log.warn = warn;
+        await owner.query(`DROP TRIGGER IF EXISTS probe_sc_slow_commit ON "ScheduleCandidateRuns"`);
+        await owner.query(`DROP FUNCTION IF EXISTS public.probe_sc_slow_commit()`);
       }
     });
 

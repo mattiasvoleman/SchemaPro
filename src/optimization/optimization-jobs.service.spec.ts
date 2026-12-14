@@ -17,6 +17,8 @@ import type {
   AiEngineScheduleResponse,
 } from './interfaces/ai-engine-payload.interface';
 import { OptimizationJobsService, jobView } from './optimization-jobs.service';
+import { DATABASE_BUSY_RUN_DETAIL } from '../database/pool-wait';
+import { GENERATE_END_NOT_RECORDED, RUN_END_NOT_RECORDED_DETAIL } from './run-failure';
 import {
   ABANDONED_MESSAGE,
   ANSWER_KEPT_MESSAGE,
@@ -183,6 +185,8 @@ describe('OptimizationJobsService', () => {
           order.push('sweep');
           return [{ changed: 0 }];
         }
+        // No publication of the year, so no question before the run (g502 L-7).
+        if (text.includes('direct_reach_facts')) return [];
         order.push('check');
         return [{ active: 0 }];
       });
@@ -202,8 +206,54 @@ describe('OptimizationJobsService', () => {
       expect(tx.optimizationJob.create).toHaveBeenCalledTimes(1);
     });
 
+    // The question at the click (g502 L-7); the rule itself is held in optimization-proxy.service.spec.ts.
+    const direct = () => {
+      tx.$queryRaw.mockImplementation(async (sql: { strings: string[] }) => {
+        const text = sql.strings.join('?');
+        if (text.includes('school_publish_mode')) return [{ mode: 'DIRECT' }];
+        if (text.includes('direct_reach_facts')) {
+          return [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2027-06-11'), acknowledgedAt: null, answered: false }];
+        }
+        return [];
+      });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.calendarLesson.count.mockResolvedValue(12);
+    };
+
+    it('409 DIRECT_REACH_UNANSWERED at the click, before any job row, for a school in Direkt that has not answered and would lose published lessons', async () => {
+      direct();
+
+      await expect(service.start(YEAR_ID, testUser())).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+      expect(proxy.triggerScheduling).not.toHaveBeenCalled();
+    });
+
+    it.each([['CURRENT'], ['HOLD_REST']] as const)('asks at the click of a run that starts from %s too, and not only of one that starts from nothing', async (source) => {
+      direct();
+
+      await expect(service.start(YEAR_ID, testUser(), undefined, undefined, { source })).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+    });
+
+    it('asks the synchronous trigger the same question without making a run row', async () => {
+      direct();
+
+      await expect(service.requireDirectReachFor(YEAR_ID, testUser())).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+    });
+
     it('starts beside no candidate run, or one past its lease', async () => {
-      tx.$queryRaw.mockResolvedValue([{ active: 0 }]);
+      // Every read of an active run says none, and the year has no publication, so there is nothing to ask before the run.
+      tx.$queryRaw.mockImplementation(async (sql: { strings: string[] }) => (sql.strings.join('?').includes('direct_reach_facts') ? [] : [{ active: 0 }]));
       await expect(service.start(YEAR_ID, testUser())).resolves.toEqual({ jobId: JOB_ID });
     });
 
@@ -593,7 +643,7 @@ describe('OptimizationJobsService', () => {
         where: { id: JOB_ID },
         data: {
           status: 'FAILED',
-          error: 'The server is busy right now, and nothing was done. Try again in a moment.',
+          error: 'The server was too busy to finish the run, so it ended without a result. The timetable is unchanged. Try again in a moment.',
           errorCode: 'DATABASE_BUSY',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
@@ -783,10 +833,107 @@ describe('OptimizationJobsService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             status: 'FAILED',
-            error: 'conflicts write failed',
+            // The write of the run's end is what failed, so the end that was not recorded is stored (g736b F1).
+            error: RUN_END_NOT_RECORDED_DETAIL,
+            errorCode: GENERATE_END_NOT_RECORDED,
           }),
         }),
       );
+    });
+
+    describe('the write of the run\'s own end, after the week was written (g736 F2)', () => {
+      const busy = () => new Error('timeout exceeded when trying to connect');
+      const lost = () => new Error('Connection terminated unexpectedly');
+      const succeededWrites = () => tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'SUCCEEDED');
+
+      it.each([
+        ['the pool had no connection for it', busy],
+        ['the connection was lost under it', lost],
+      ])('is made once more when %s, and the run ends SUCCEEDED', async (_why, refusal) => {
+        tx.optimizationJob.update.mockRejectedValueOnce(refusal()).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update.mock.calls.some(([arg]) => arg.data.status === 'FAILED')).toBe(false);
+      });
+
+      it.each([
+        ['the pool is full both times', busy, 'DATABASE_BUSY'],
+        ['the connection is lost both times', lost, 'DATABASE_CONNECTION_LOST'],
+      ])('is stored as the end that was not recorded, and not as a timetable that is unchanged, when %s', async (_why, refusal, code) => {
+        tx.optimizationJob.update.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal()).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith({
+          where: { id: JOB_ID },
+          data: {
+            status: 'FAILED',
+            error: RUN_END_NOT_RECORDED_DETAIL,
+            errorCode: GENERATE_END_NOT_RECORDED,
+            errorParams: { cause: code },
+            finishedAt: expect.any(Date),
+          },
+        });
+        expect(RUN_END_NOT_RECORDED_DETAIL).not.toMatch(/unchanged|nothing was/i);
+      });
+
+      it('does not touch a failure of the engine\'s call or of the write before it: those still say nothing was written', async () => {
+        proxy.triggerScheduling.mockRejectedValue(busy());
+
+        await runPrivate();
+
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ error: DATABASE_BUSY_RUN_DETAIL, errorCode: 'DATABASE_BUSY' }) }),
+        );
+      });
+
+      it('is made once more when the database aborted it for another writer (a deadlock), and the run ends SUCCEEDED', async () => {
+        const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock.', { code: 'P2034', clientVersion: 'test' });
+        tx.optimizationJob.update.mockRejectedValueOnce(deadlock).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update.mock.calls.some(([arg]) => arg.data.status === 'FAILED')).toBe(false);
+      });
+
+      it('stores the end that was not recorded even when the pool is full for the failure\'s own write once: the run does not stay RUNNING for its lease', async () => {
+        const busy = () => new Error('timeout exceeded when trying to connect');
+        tx.optimizationJob.update.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValue({});
+
+        await runPrivate();
+
+        const failedWrites = tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'FAILED');
+        expect(failedWrites).toHaveLength(2);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: RUN_END_NOT_RECORDED_DETAIL, errorCode: GENERATE_END_NOT_RECORDED }) }),
+        );
+      });
+
+      it('says the error\'s name in the log, since the stored row no longer carries its text (g736b F1)', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (...args: unknown[]) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(warn).toHaveBeenCalledWith(`Optimization job failed [jobId=${JOB_ID}, TypeError]`);
+        // The name only: the error's own text is not in the log (it can hold a name or a number from the school).
+        expect(warn.mock.calls.flat().join(' ')).not.toContain('x is not a function');
+      });
+
+      it('stores a bug after the answer as the end that was not recorded too: its own sentence would say that no timetable was saved', async () => {
+        tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(1);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ error: RUN_END_NOT_RECORDED_DETAIL, errorCode: GENERATE_END_NOT_RECORDED, errorParams: { cause: 'GENERATE_FAILED_UNEXPECTED' } }) }),
+        );
+      });
     });
 
     it('records a failed first heartbeat on the job row instead of rejecting', async () => {

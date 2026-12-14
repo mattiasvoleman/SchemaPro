@@ -4,6 +4,11 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
+import { loadProblemCodes } from "@/lib/problem-code-loader";
+
+// The code table is fetched on request (lib/problem-code-loader.ts). A test asks for a sentence at once, as a page does after lib/api.ts has
+// waited for the table, so it is here before the first test of a file; problem-code-loader.test.ts starts without it.
+await loadProblemCodes();
 
 // Unmount between tests — Vitest does not do this automatically the way
 // Jest's testing-library integration does, and leaked DOM makes *ByRole

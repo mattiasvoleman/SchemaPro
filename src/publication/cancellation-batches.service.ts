@@ -12,6 +12,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { RealtimeService } from '../realtime/realtime.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { checkScope, createCreditInTransaction } from '../timplan/timplan-credits.service';
+import { CREDIT_NAME_INVALID } from '../common/problems';
 import { batchOf } from '../calendar/write-batch';
 import { enterGrundschemaWrite } from './publish-mode';
 import {
@@ -148,6 +149,9 @@ export interface ReversePreview {
  * default), and a batch that sent one sends another when it is reversed
  * (cancellation-digest.ts).
  */
+/** The longest name a credit holds (TimplanCredits_name_is_sane). */
+const CREDIT_NAME_MAX = 80;
+
 @Injectable()
 export class CancellationBatchesService {
   private readonly logger = new Logger(CancellationBatchesService.name);
@@ -183,6 +187,14 @@ export class CancellationBatchesService {
   ): Promise<{ batch: CancellationBatchView; cancelled: number; credits: number }> {
     const schoolId = requireSchoolId(user);
     const selection = checkSelection(dto);
+    // The credit takes the batch's name, and holds 80 characters (TimplanCredits_name_is_sane, counted in code points) where a batch holds 120: said here, before anything is
+    // written, and not by the database, whose refusal this transaction does not translate and answered as a 500 (K2d).
+    if (dto.credit && [...selection.name].length > CREDIT_NAME_MAX) {
+      throw new BadRequestException({
+        message: `name: en avbokning som räknas som undervisningstid kan ha ett namn på högst ${CREDIT_NAME_MAX} tecken.`,
+        code: CREDIT_NAME_INVALID,
+      });
+    }
     const { batch, lessonIds, credits } = await this.prisma.withRls(
       user,
       async (tx) => {

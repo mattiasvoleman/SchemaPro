@@ -1,11 +1,17 @@
 import { Prisma } from '@prisma/client';
-import { isWriteConflict } from '../common/utils/prisma-errors';
+import { driverAdapterCode, isWriteConflict } from '../common/utils/prisma-errors';
 
 /** The `code` of the 503 a request gets when no connection came free in time. */
 export const DATABASE_BUSY = 'DATABASE_BUSY';
 
 /** What that refusal says in English, for the 503's `detail` and for a run's stored `error` (a Generera job has no response to send it in). */
 export const DATABASE_BUSY_DETAIL = 'The server is busy right now, and nothing was done. Try again in a moment.';
+
+/**
+ * What a RUN stores for the same refusal (a Generera job's or a schemaförslag run's own transaction found no connection, or lost it): the run took minutes in the engine, so "nothing was
+ * done" is not true of it (g705 anmärkning, g623 F6); what is true is that the timetable is unchanged, since no write of the run's got through. The page words it by the code.
+ */
+export const DATABASE_BUSY_RUN_DETAIL = 'The server was too busy to finish the run, so it ended without a result. The timetable is unchanged. Try again in a moment.';
 
 /**
  * The `code` of the answer to a transaction that started and then ran out of its time (Prisma's expiry, P2028; the database's
@@ -82,7 +88,9 @@ const SQLSTATE_CONNECTION_LOST = /^(?:57P0[12]|08[0-9A-Z]{3})$/;
  * Whether `error` says the connection was lost under a transaction that had started. What the transaction wrote is NOT known
  * to be undone: a COMMIT that reached the database and whose answer was lost reads the same as one that never arrived.
  * Measured through Prisma 7 and adapter-pg by ending the backend and by cutting the socket, before and during a statement and
- * at COMMIT: pg's two messages above, or Prisma's error carrying the SQLSTATE (P2010 for raw statements, P2039 for the rest).
+ * at COMMIT: pg's two messages above, or Prisma's error carrying the SQLSTATE (P2010 for raw statements, P2039 for the rest), or, for a COMMIT the database answered with its
+ * ending of the session, the adapter's own DriverAdapterError with the SQLSTATE under `cause` (measured U15: 57P01 while the COMMIT waited; which of the two a lost COMMIT reads
+ * as is a matter of whether Node had read the server's words before the COMMIT was written).
  * A database that cannot be reached at all (ECONNREFUSED) is not this: nothing was lost, and a second try meets the same.
  */
 export function isConnectionLost(error: unknown): boolean {
@@ -91,7 +99,20 @@ export function isConnectionLost(error: unknown): boolean {
     const cause = (error.meta as { driverAdapterError?: { cause?: { kind?: unknown; originalCode?: unknown } } } | undefined)?.driverAdapterError?.cause;
     return cause?.kind === 'ConnectionClosed' || (typeof cause?.originalCode === 'string' && SQLSTATE_CONNECTION_LOST.test(cause.originalCode));
   }
+  const atCommit = driverAdapterCode(error);
+  if (atCommit !== undefined) return SQLSTATE_CONNECTION_LOST.test(atCommit);
+  if (adapterSaysClosed(error)) return true;
   return error instanceof Error && PG_CONNECTION_LOST.has(error.message);
+}
+
+/** The adapter's own error for a socket that went (ECONNRESET): no SQLSTATE to read. */
+function adapterSaysClosed(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'DriverAdapterError' &&
+    (error as { cause?: { kind?: unknown } }).cause?.kind === 'ConnectionClosed'
+  );
 }
 
 /**

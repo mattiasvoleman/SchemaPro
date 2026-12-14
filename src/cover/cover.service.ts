@@ -34,6 +34,7 @@ import {
 import { asDay, dayBounds, dayDate, schoolTimezone } from './cover-context';
 import {
   decisionsOn,
+  lockAbsent,
   lockLessons,
   lockTeachers,
   SUPERVISED_STUDY_NOTE,
@@ -341,6 +342,7 @@ export class CoverService {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
+      await lockAbsent(tx, [lessonId], [dto.absenceId], dto.substituteId ? [dto.substituteId] : []);
       await lockLessons(tx, [lessonId]);
       const done = await this.decideInTransaction(
         tx,
@@ -359,6 +361,9 @@ export class CoverService {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
+      // The people an undo may put back, read before any lock (undoInTransaction reads again under the lesson's lock and takes any that came since).
+      const restoring = (await decisionsOn(tx, [lessonId])).flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId));
+      await lockAbsent(tx, [lessonId], [absenceId], restoring);
       await lockLessons(tx, [lessonId]);
       const done = await this.undoInTransaction(tx, { lessonId, absenceId }, user);
       await this.tellWithin(tx, user, done);
@@ -375,6 +380,8 @@ export class CoverService {
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
       const lessonIds = dto.items.map((item) => item.lessonId);
+      const restoring = dto.action === 'UNDO' ? (await decisionsOn(tx, lessonIds)).flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId)) : [];
+      await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId), restoring);
       await lockLessons(tx, lessonIds);
       let items = dto.items;
       if (dto.action === 'UNDO') {

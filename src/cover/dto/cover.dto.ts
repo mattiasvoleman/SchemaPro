@@ -17,6 +17,9 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import type { CoverWarning } from '../../calendar/calendar-lessons.service';
+import type { StaffingWarning } from '../../staffing/staffing-checks';
+import type { AbsencePhase } from '../teacher-absences.service';
 
 /*
  * The cover board's DTOs. They mirror the CHECKs of 20261012090000–
@@ -369,6 +372,48 @@ export class CreateAvailabilityDto {
  * plugin reads the property types, and `?` makes a property optional. `unnotified` is there only when a notice could not be written: the lessons
  * (and passes) whose people were not told, so that the page can say so.
  */
+export class CoverDecideResponse {
+  lessonId!: string;
+  absenceId!: string;
+  /** What the decision breaks that the person should know (the staffing's and the cover's warnings, each with a `code`). */
+  warnings!: Array<StaffingWarning | CoverWarning>;
+  unnotified?: string[];
+}
+
+/** An absence as the three writes that tell notices after the commit (edit, end early, withdraw) answer it: the view, and `unnotified` when a notice could not be written (g579 L-7). */
+export class AbsenceCounts {
+  open!: number;
+  covered!: number;
+  cancelled!: number;
+  handled!: number;
+  passedOpen!: number;
+}
+
+export class AbsencePassCounts {
+  open!: number;
+  covered!: number;
+  handled!: number;
+  passedOpen!: number;
+}
+
+export class AbsenceChangeResponse {
+  id!: string;
+  userId!: string;
+  startsAt!: string;
+  endsAt!: string;
+  wholeDays!: boolean;
+  /** Read only by the admin and the absent teacher (RLS); never anywhere else. */
+  reasonId!: string | null;
+  status!: 'ACTIVE' | 'WITHDRAWN';
+  phase!: AbsencePhase;
+  selfReported!: boolean;
+  createdAt!: string;
+  counts!: AbsenceCounts;
+  /** The absent teacher's rastvaktspass over the absence, as the board derives them. */
+  passCounts!: AbsencePassCounts;
+  unnotified?: string[];
+}
+
 export class CoverUndoResponse {
   lessonId!: string;
   absenceId!: string;

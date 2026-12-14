@@ -7,8 +7,8 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
 import { abandonedAt } from '../optimization/generate-runs';
-import { lockYearForRegeneration } from '../optimization/regeneration-lock';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
+import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { stale } from './board-fill.service';
 import type { FillReleaseDto } from './dto/fill-release.dto';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
@@ -64,6 +64,9 @@ export class FillReleaseService {
       return await this.releaseIn(dto, user);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
+      // A lesson a writer holds past the year's lock's 5 s (which are the transaction's): 409 SCHEDULE_BUSY with nothing written, not a 500. The COMMIT asks the rule against a double booking
+      // nothing here, since no column it reads is changed.
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     }
   }

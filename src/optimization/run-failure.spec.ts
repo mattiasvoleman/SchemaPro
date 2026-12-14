@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DATABASE_BUSY, TRANSACTION_TIMED_OUT } from '../database/pool-wait';
+import { directReachUnanswered } from '../publication/direct-reach';
 import { WorkDaysRefusal } from './work-days';
 import {
   DATABASE_CONNECTION_LOST,
@@ -11,6 +12,9 @@ import {
   GENERATE_REFUSED,
   GENERATE_SERVICE_ERROR,
   GENERATE_WRITE_CONFLICT,
+  GENERATE_END_NOT_RECORDED,
+  RUN_END_NOT_RECORDED_DETAIL,
+  failureAfterTheAnswer,
   runFailureOf,
 } from './run-failure';
 
@@ -23,6 +27,18 @@ import {
 const known = (code: string, meta?: Record<string, unknown>, message = 'boom') => new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: 'test', ...(meta ? { meta } : {}) });
 
 describe('runFailureOf: every failure of a run has a code', () => {
+  it('stores a sentence of its own for a run that ended on the Direkt question: the refusal\'s promises a change that will not be made (g742, finding 7)', () => {
+    const stored = runFailureOf(directReachUnanswered({ validFrom: '2026-08-17', validTo: '2027-06-11' }));
+
+    expect(stored).toEqual({
+      message: 'Körningen skulle ta bort publicerade lektioner i läget Direkt, och skolan har inte svarat på frågan om det, så ingenting skrevs. Svara på frågan eller byt till utkast och kör igen.',
+      code: 'DIRECT_REACH_UNANSWERED',
+      params: { validFrom: '2026-08-17', validTo: '2027-06-11' },
+      subjectIds: [],
+    });
+    expect(stored.message).not.toContain('så görs ändringen');
+  });
+
   it('keeps the code, the params and the sentence of a refusal that has them', () => {
     const refusal = new ConflictException({ message: 'Grundschemat har ändrats.', code: 'GENERATE_STALE', params: { changed: 'requirements', figure: 3, ignored: { nested: true } } });
     expect(runFailureOf(refusal)).toEqual({ message: 'Grundschemat har ändrats.', code: 'GENERATE_STALE', params: { changed: 'requirements', figure: 3 }, subjectIds: [] });
@@ -86,5 +102,25 @@ describe('runFailureOf: every failure of a run has a code', () => {
       expect(failure.code).not.toBe('');
       expect(typeof failure.message).toBe('string');
     }
+  });
+});
+
+describe('failureAfterTheAnswer: a failure after the engine\'s answer is the end that was not recorded (g736 F2, g736b F1)', () => {
+  it.each([
+    DATABASE_BUSY,
+    DATABASE_CONNECTION_LOST,
+    GENERATE_WRITE_CONFLICT,
+    GENERATE_LOCK_TIMEOUT,
+    GENERATE_DATABASE_ERROR,
+    TRANSACTION_TIMED_OUT,
+    GENERATE_FAILED_UNEXPECTED,
+  ])('%s: stored under the end\'s own code and sentence, with the failure as the cause', (code) => {
+    const failure = { message: 'Nothing was written.', code, params: { figure: 3 }, subjectIds: ['a'] };
+    expect(failureAfterTheAnswer(failure)).toEqual({ message: RUN_END_NOT_RECORDED_DETAIL, code: GENERATE_END_NOT_RECORDED, params: { cause: code }, subjectIds: [] });
+  });
+
+  it('says nothing of an unchanged timetable or of nothing written, as the sentences of a write that never got through do', () => {
+    expect(RUN_END_NOT_RECORDED_DETAIL).not.toMatch(/unchanged|nothing was/i);
+    expect(RUN_END_NOT_RECORDED_DETAIL).toMatch(/could not record its end/);
   });
 });

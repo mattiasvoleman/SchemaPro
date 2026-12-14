@@ -18,6 +18,7 @@ import {
 } from '../../test/utils/prisma-mock';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import type { PrismaService } from '../database/prisma.service';
+import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import type {
   OptimizeRoomsRequest,
@@ -319,11 +320,14 @@ describe('RoomOptimizationService', () => {
   let http: { post: jest.Mock };
   let versions: ScheduleVersionsService;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
+  /** The notices: who each lesson reaches is by its classes (`reaches`), and what was told is notifyUsers' calls. */
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let reaches: Record<string, string[]>;
   let service: RoomOptimizationService;
   /** The MasterLessons table: read by findMany, written by updateMany. */
   let rows: LessonFixture[];
   let rooms: RoomFixture[];
-  /** The CalendarLessons table: written by updateMany. */
+  /** The CalendarLessons table: written by updateManyAndReturn. */
   let calendar: CalendarFixture[];
   let executeRaw: jest.Mock;
   /** RoomPreferences, AvailabilityConstraints, StudentGroups: empty unless a test fills them. */
@@ -361,11 +365,17 @@ describe('RoomOptimizationService', () => {
     // part of what is under test, not something to stub away.
     versions = new ScheduleVersionsService(prisma as unknown as PrismaService, { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn() } as never);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
+    reaches = { [GROUP_7A]: ['pupil-7a', 'guardian-7a'], [GROUP_7B]: ['pupil-7b'] };
+    notifications = {
+      recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: { groupIds: string[] }[]) => scopes.map((scope) => scope.groupIds.flatMap((groupId) => reaches[groupId] ?? []))),
+      notifyUsers: jest.fn().mockResolvedValue(1),
+    };
     service = new RoomOptimizationService(
       prisma as unknown as PrismaService,
       proxy,
       versions,
       realtime as unknown as RealtimeService,
+      notifications as unknown as NotificationsService,
     );
 
     rows = elinAndAlexander();
@@ -434,13 +444,13 @@ describe('RoomOptimizationService', () => {
     );
     // The same for the calendar, and it refuses a filter it does not know, so
     // a new condition cannot pass here by being ignored.
-    tx.calendarLesson.updateMany.mockImplementation(
+    tx.calendarLesson.updateManyAndReturn.mockImplementation(
       async ({ where, data }: { where: Record<string, any>; data: { roomId: string } }) => {
         const known = ['masterLessonId', 'status', 'date', 'startsAt', 'attendanceRecords', 'roomId'];
         for (const key of Object.keys(where)) {
           if (!known.includes(key)) throw new Error(`unexpected calendar filter ${key}`);
         }
-        let count = 0;
+        const written: { masterLessonId: string }[] = [];
         calendar = calendar.map((row) => {
           const lessonIds: string[] | undefined =
             where.masterLessonId === undefined
@@ -456,10 +466,10 @@ describe('RoomOptimizationService', () => {
             (where.attendanceRecords === undefined || !row.attended) &&
             (!('roomId' in where) || where.roomId === row.roomId);
           if (!matches) return row;
-          count++;
+          written.push({ masterLessonId: row.masterLessonId });
           return { ...row, roomId: data.roomId };
         });
-        return { count };
+        return written;
       },
     );
     tx.scheduleVersion.create.mockResolvedValue({
@@ -1164,7 +1174,7 @@ describe('RoomOptimizationService', () => {
 
       expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
-      expect(tx.calendarLesson.updateMany).not.toHaveBeenCalled();
+      expect(tx.calendarLesson.updateManyAndReturn).not.toHaveBeenCalled();
       expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
       expect(tx.scheduleChangeLog.createMany).not.toHaveBeenCalled();
       expect(rows).toEqual(elinAndAlexander());
@@ -1441,7 +1451,7 @@ describe('RoomOptimizationService', () => {
       });
       expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
       expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
-      expect(tx.calendarLesson.updateMany).not.toHaveBeenCalled();
+      expect(tx.calendarLesson.updateManyAndReturn).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -1648,7 +1658,7 @@ describe('RoomOptimizationService', () => {
       });
       expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
       expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
-      expect(tx.calendarLesson.updateMany).not.toHaveBeenCalled();
+      expect(tx.calendarLesson.updateManyAndReturn).not.toHaveBeenCalled();
       expect(rows).toEqual(elinAndAlexander());
     });
 
@@ -1932,6 +1942,41 @@ describe('RoomOptimizationService', () => {
     describe('the published calendar', () => {
       const CAL = (n: number) => `90000000-0000-4000-8000-00000000000${n}`;
 
+      // Direkt: the rooms of published lessons changed, so the school is asked before it is done (g502 L-7).
+      const unanswered = (answered: boolean) => {
+        const other = tx.$queryRaw.getMockImplementation();
+        tx.$queryRaw.mockImplementation(async (query: unknown) => {
+          const text = Array.isArray(query) ? query.join('?') : String((query as { sql?: string }).sql ?? '');
+          if (text.includes('direct_reach_facts')) {
+            return [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2099-06-11'), acknowledgedAt: answered ? new Date() : null, answered }];
+          }
+          return other ? other(query) : [];
+        });
+      };
+
+      it('refuses the apply that reaches published lessons for a school that has not answered, after the writes so that the transaction takes them back', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        unanswered(false);
+
+        await expect(applyProposal()).rejects.toMatchObject({
+          status: 409,
+          response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2099-06-11' } }),
+        });
+        expect(tx.scheduleChangeLog.createMany).not.toHaveBeenCalled();
+        expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+      });
+
+      it('applies for a school that has answered, and asks nothing when no published lesson moved', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        unanswered(true);
+        await expect(applyProposal()).resolves.toMatchObject({ result: { calendarUpdated: 1 } });
+
+        rows = elinAndAlexander();
+        calendar = [];
+        unanswered(false);
+        await expect(applyProposal()).resolves.toMatchObject({ result: { calendarUpdated: 0 } });
+      });
+
       it('moves the published lessons of every moved template with it', async () => {
         calendar = [
           published(CAL(1), ELIN_SECOND, ROOM_10),
@@ -1982,7 +2027,7 @@ describe('RoomOptimizationService', () => {
 
         await applyProposal();
 
-        for (const [{ where }] of tx.calendarLesson.updateMany.mock.calls) {
+        for (const [{ where }] of tx.calendarLesson.updateManyAndReturn.mock.calls) {
           expect(where).toMatchObject({
             status: 'SCHEDULED',
             attendanceRecords: { none: {} },
@@ -2009,6 +2054,126 @@ describe('RoomOptimizationService', () => {
 
         expect(calendar.map((row) => row.roomId)).toEqual([ROOM_10, ROOM_ANNEX, ROOM_1]);
         expect(undone.calendarUpdated).toBe(2);
+      });
+    });
+
+    describe('the families are told, as of a room changed by hand (the review of #742)', () => {
+      const CAL = (n: number) => `90000000-0000-4000-8000-00000000000${n}`;
+      /** Everybody who was told, in order, with what they were told. */
+      const told = () => notifications.notifyUsers.mock.calls.map((call) => call[1] as { userIds: string[]; type: string; schoolId: string; meta: Record<string, unknown> });
+      beforeEach(() => {
+        tx.subject.findMany.mockResolvedValue([{ id: SUBJECT, name: 'Matematik' }]);
+      });
+
+      it('tells the pupils and guardians of each lesson whose published lessons took a new room: SCHEDULE_CHANGED with the subject and the slot', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10), published(CAL(2), ALEX_SECOND, ROOM_1)];
+
+        await applyProposal();
+
+        // Both lessons stand on Monday 9–10, so which is told first is by their ids and not asserted.
+        const meta = { subjectName: 'Matematik', dayOfWeek: 1, startTime: '09:00', endTime: '10:00' };
+        expect(told()).toHaveLength(2);
+        expect(told()).toEqual(
+          expect.arrayContaining([
+            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7a', 'guardian-7a'], meta },
+            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7b'], meta },
+          ]),
+        );
+        // The roster is asked of who attends the lesson: its classes and its named pupils.
+        expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual(
+          expect.arrayContaining([
+            { subjectId: SUBJECT, groupIds: [GROUP_7A], participantIds: [] },
+            { subjectId: SUBJECT, groupIds: [GROUP_7B], participantIds: [] },
+          ]),
+        );
+      });
+
+      it('tells a person once, however many of their lessons moved', async () => {
+        reaches[GROUP_7B] = ['pupil-7a', 'pupil-7b'];
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10), published(CAL(2), ALEX_SECOND, ROOM_1)];
+
+        await applyProposal();
+
+        expect(told().flatMap((notice) => notice.userIds).sort()).toEqual(['guardian-7a', 'pupil-7a', 'pupil-7b']);
+      });
+
+      it('tells nobody of a lesson with no published lesson left in the room it moves from', async () => {
+        // Alexander's published date was moved by hand: nothing of it takes the new room.
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10), published(CAL(2), ALEX_SECOND, ROOM_ANNEX)];
+
+        await applyProposal();
+
+        expect(told().map((notice) => notice.userIds)).toEqual([['pupil-7a', 'guardian-7a']]);
+      });
+
+      it('tells nobody before anything is published, nor when only the past or a taken register stands in the old room', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10, { date: PAST }), published(CAL(2), ALEX_SECOND, ROOM_1, { attended: true })];
+
+        await applyProposal();
+
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+        expect(notifications.recipientsPerLesson).not.toHaveBeenCalled();
+      });
+
+      it('tells nobody in utkast, where the published calendar keeps its rooms', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        tx.$queryRaw.mockImplementation(async (sql: { strings: readonly string[] }) => (sql.strings.join('?').includes('enter_grundschema_write') ? [{ mode: 'DRAFT' }] : []));
+
+        const { result } = await applyProposal();
+
+        expect(result.calendarUpdated).toBe(0);
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      });
+
+      it('says it again when the move is undone, as moving a lesson back by hand does', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        const { proposal, result } = await applyProposal();
+        notifications.notifyUsers.mockClear();
+
+        await service.apply({ academicYearId: YEAR, basis: result.basis, changes: reversed(proposal.changes) }, user);
+
+        expect(told().map((notice) => notice.userIds)).toEqual([['pupil-7a', 'guardian-7a']]);
+      });
+
+      it('tells nobody of an apply that is refused', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        engine(swap);
+        const proposal = await propose();
+        rows[0]!.teacherId = OTHER_TEACHER;
+
+        await expect(service.apply({ academicYearId: YEAR, basis: proposal.basis, changes: proposal.changes }, user)).rejects.toMatchObject({ response: { code: ROOM_PROPOSAL_STALE } });
+
+        expect(notifications.notifyUsers).not.toHaveBeenCalled();
+      });
+
+      it('tells the families of a lesson by what its own published lessons did, not by the move it was in: two lessons leaving one room, one of them with no published lesson there', async () => {
+        // Both leave Sal 10 for the Paviljongen, so they are one statement (one pair). Only Elin's lesson has a published lesson in Sal 10.
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        engine((payload) => ({
+          changes: [
+            { lessonId: anonLesson(payload, ELIN_SECOND), roomId: anonRoom(payload, ROOM_ANNEX) },
+            { lessonId: anonLesson(payload, ALEX_FIRST), roomId: anonRoom(payload, ROOM_ANNEX) },
+          ],
+        }));
+        const proposal = await propose();
+
+        const { calendarUpdated } = await service.apply({ academicYearId: YEAR, basis: proposal.basis, changes: proposal.changes }, user);
+
+        expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+        expect(calendarUpdated).toBe(1);
+        expect(told().map((notice) => notice.userIds)).toEqual([['pupil-7a', 'guardian-7a']]);
+      });
+
+      it('asks for the people of the lesson as it stands: its class, its extra classes and the pupils named on it', async () => {
+        rows[1]!.extraGroups = [{ studentGroupId: GROUP_7C }];
+        rows[1]!.participants = [{ studentId: 'pupil-named' }];
+        reaches[GROUP_7C] = ['pupil-7c'];
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+
+        await applyProposal();
+
+        expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([{ subjectId: SUBJECT, groupIds: [GROUP_7A, GROUP_7C], participantIds: ['pupil-named'] }]);
+        expect(told().flatMap((notice) => notice.userIds).sort()).toEqual(['guardian-7a', 'pupil-7a', 'pupil-7c']);
       });
     });
 

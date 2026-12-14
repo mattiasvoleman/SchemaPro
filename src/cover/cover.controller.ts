@@ -39,6 +39,7 @@ import {
 } from './supervision-cover.service';
 import type { DayProposal } from './day-proposal';
 import {
+  AbsenceChangeResponse,
   ApplyDto,
   AvailabilityQueryDto,
   BoardQueryDto,
@@ -46,6 +47,7 @@ import {
   CounterQueryDto,
   CoverApplyResponse,
   CoverBulkResponse,
+  CoverDecideResponse,
   CoverSettingsDto,
   CoverUndoResponse,
   CreateAbsenceDto,
@@ -107,7 +109,7 @@ export class TeacherAbsencesController {
     @Param('id', uuid()) id: string,
     @Body() dto: UpdateAbsenceDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AbsenceView> {
+  ): Promise<AbsenceChangeResponse> {
     return this.absences.update(id, dto, user);
   }
 
@@ -118,7 +120,7 @@ export class TeacherAbsencesController {
     @Param('id', uuid()) id: string,
     @Body() dto: EndAbsenceDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AbsenceView> {
+  ): Promise<AbsenceChangeResponse> {
     return this.absences.end(id, dto, user);
   }
 
@@ -129,7 +131,7 @@ export class TeacherAbsencesController {
     @Param('id', uuid()) id: string,
     @Body() dto: WithdrawAbsenceDto,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<AbsenceView> {
+  ): Promise<AbsenceChangeResponse> {
     return this.absences.withdraw(id, Boolean(dto.undoDecisions), user);
   }
 }
@@ -204,7 +206,7 @@ export class CoverController {
     @Param('lessonId', uuid()) lessonId: string,
     @Body() dto: DecisionDto,
     @CurrentUser() user: AuthenticatedUser,
-  ) {
+  ): Promise<CoverDecideResponse> {
     return this.cover.decide(lessonId, dto, user);
   }
 

@@ -45,6 +45,7 @@ import type {
   StaffingWarning,
 } from "@/lib/types";
 import type { ExemptRule } from "@/lib/exemptions";
+import { problemCodesReady } from "@/lib/problem-code-loader";
 
 // ---------------------------------------------------------------------------
 // Reads — the school's own tables straight from Supabase under RLS; other
@@ -1094,7 +1095,11 @@ export function useOptimizationJob(jobId: string | null) {
       const status = query.state.data?.status;
       return status === "PENDING" || status === "RUNNING" ? 2000 : false;
     },
-    queryFn: () => api.get<OptimizationJob>(`/api/v1/optimization/jobs/${jobId}`),
+    // A run stores the code that ended it, and the page chooses its sentence by whether the code table holds it (run-ending.ts): the two come together.
+    queryFn: async () => {
+      const [job] = await Promise.all([api.get<OptimizationJob>(`/api/v1/optimization/jobs/${jobId}`), problemCodesReady()]);
+      return job;
+    },
   });
 }
 

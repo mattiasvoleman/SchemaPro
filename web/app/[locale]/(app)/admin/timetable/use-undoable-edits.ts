@@ -105,6 +105,9 @@ export function useUndoableEdits(inputs: {
             later.told({ queryClient, error, asked: changedLessons.get(error), undo: undoOfAMove.has(error), t, tCommon, again: (fresh, patch) => offerAgain.current(fresh, patch) }),
           )
           .catch(() => toast.error(apiErrorText(error)));
+      } else if (error instanceof ApiError && error.code === "SCHEDULE_BUSY") {
+        // No clash: something else is writing the year, and the sentence says so and what to do.
+        toast.error(apiErrorText(error));
       } else if (error instanceof ApiError && error.status === 409) {
         toast.error(`${t("editConflict")}: ${apiErrorText(error)}`);
       } else {

@@ -34,7 +34,11 @@ import { requirementResponse, type TeachingRequirementResponse } from './teachin
 import { SHARE_SELECT, lockPostForShares, sharesRefusal } from './requirement-shares';
 import type { AdjustedPostDto, SplitByTermDto } from './dto/term-halves.dto';
 import { HALF_CO_TEACHER_IS_TEACHER, SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
-import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW, TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
+import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW } from '../common/kept-sentences';
+import { TEACHER_TWICE_ON_POST } from '../common/problems';
+import { HALF_HAS_SUBJECT, TERM_ADJUSTED_POST_INVALID } from '../common/problems';
+
+export { HALF_HAS_SUBJECT, TERM_ADJUSTED_POST_INVALID };
 
 /** The problem codes "Dela terminsvis i halvklass" answers with besides the shared ones. */
 export const TERM_SUBJECTS_SAME = 'TERM_SUBJECTS_SAME';
@@ -48,14 +52,7 @@ export const TERM_PERIODS_MISSING = 'TERM_PERIODS_MISSING';
 export const TERM_PERIODS_INVALID = 'TERM_PERIODS_INVALID';
 /** The halves' `lessons` as no timplanspost can hold them. */
 export const TERM_LESSONS_INVALID = 'TERM_LESSONS_INVALID';
-/**
- * `adjustedPost` that is not the class's own post in one of a swap's two
- * subjects: one subject, another group's post, another subject's, the post
- * being split, or none.
- */
-export const TERM_ADJUSTED_POST_INVALID = 'TERM_ADJUSTED_POST_INVALID';
 export const CLASS_HAS_ONE_HALF = 'CLASS_HAS_ONE_HALF';
-export const HALF_HAS_SUBJECT = 'HALF_HAS_SUBJECT';
 /**
  * The class's post splits its lessons between teachers (delade lektioner).
  * The halves' four posts are staffed per subject, and a share has no half or
@@ -234,10 +231,10 @@ async function readAdjustedPost(
     subjects: readonly { id: string; name: string }[];
   },
 ): Promise<AdjustedPost> {
-  const invalid = (detail: string) =>
-    new BadRequestException({ message: `adjustedPost: ${detail}`, code: TERM_ADJUSTED_POST_INVALID });
+  const invalid = (detail: string, kind: 'NEEDS_TWO' | 'NOT_THE_CLASS', className = '', subjects = '') =>
+    new BadRequestException({ message: `adjustedPost: ${detail}`, code: TERM_ADJUSTED_POST_INVALID, params: { kind, className, subjects } });
   if (args.subjects.length < 2) {
-    throw invalid('klassens post i bytets andra ämne ändras bara vid ett byte mellan två ämnen.');
+    throw invalid('klassens post i bytets andra ämne ändras bara vid ett byte mellan två ämnen.', 'NEEDS_TWO');
   }
   const post = await tx.teachingRequirement.findFirst({
     where: {
@@ -260,6 +257,9 @@ async function readAdjustedPost(
     throw invalid(
       `posten är inte ${args.className}s egen post i ${args.subjects.map((subject) => subject.name).join(' eller ')}, ` +
         'utöver den som delas.',
+      'NOT_THE_CLASS',
+      args.className,
+      args.subjects.map((subject) => subject.name).join(', '),
     );
   }
   const shape = halvesShape(asked.lessons, post, 'adjustedPost.lessons');
@@ -596,11 +596,15 @@ export class TermHalvesService {
           orderBy: [{ studentGroup: { name: 'asc' } }, { subject: { name: 'asc' } }],
         });
         if (taken.length > 0) {
+          // The sentence of the web names them without words ("7A:1 (Slöjd)"), cut to what a param may hold (problem filter: 200 characters).
+          const listed = [...taken.map((row) => `${row.studentGroup.name} (${row.subject.name})`).join(', ')];
+          const named = listed.length > 190 ? `${listed.slice(0, 190).join('')}…` : listed.join('');
           throw new ConflictException({
             message:
               taken.map((row) => `${row.studentGroup.name} har redan en post i ${row.subject.name}`).join(', ') +
               (taken.length === 1 ? '. Ta bort den eller välj ett annat ämne.' : '. Ta bort dem eller välj andra ämnen.'),
             code: HALF_HAS_SUBJECT,
+            params: { taken: named, count: taken.length },
           });
         }
 

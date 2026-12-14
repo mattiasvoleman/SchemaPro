@@ -18,7 +18,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { pairsStatement, toBoardItem, type PairRow } from './cover-board';
 import { asDay, dayDate, localDateOf, schoolTimezone, shiftDay } from './cover-context';
-import { lockLessons, lockTeachers } from './cover-decisions';
+import { decisionsOn, lockLessons, lockTeachers } from './cover-decisions';
 import { ABSENCE_OVERLAPS, ABSENCE_SELF_REPORT_OFF, rethrowCoverError } from './cover-errors';
 import { CoverService, emptyEffects, merge, unsaid, type CoverEffects, type NoticeReport } from './cover.service';
 import { passSummaryOf, type PassSummary } from './supervision-board';
@@ -225,7 +225,7 @@ export class TeacherAbsencesService {
         throw tooFarBack();
       }
       if (dto.reasonId !== undefined) await this.checkReason(tx, dto.reasonId);
-      await lockTeachers(tx, [current.userId]);
+      await lockTeachers(tx, [current.userId, ...(dto.undoDecisionsOutside ? await this.restoringOf(tx, id) : [])]);
       await this.refuseOverlap(tx, current.userId, period, id);
       const effects = await this.settleDecisionsOutside(tx, user, id, period, Boolean(dto.undoDecisionsOutside), now);
       const row = await tx.teacherAbsence.update({
@@ -283,7 +283,7 @@ export class TeacherAbsencesService {
           code: ABSENCE_END,
         });
       }
-      await lockTeachers(tx, [current.userId]);
+      await lockTeachers(tx, [current.userId, ...(dto.undoDecisions && isAdmin ? await this.restoringOf(tx, id) : [])]);
       const effects = await this.settleDecisionsOutside(
         tx,
         user,
@@ -339,7 +339,7 @@ export class TeacherAbsencesService {
           });
         }
       }
-      await lockTeachers(tx, [current.userId]);
+      await lockTeachers(tx, [current.userId, ...(undoDecisions && isAdmin ? await this.restoringOf(tx, id) : [])]);
       const effects = await this.settleDecisionsOutside(
         tx,
         user,
@@ -364,6 +364,15 @@ export class TeacherAbsencesService {
   }
 
   // ---------------------------------------------------------------------
+
+  /**
+   * The people an undo of this absence's decisions may put back (the absent teacher and any co-teacher a decision took off the lesson with them), read before any lock so that the
+   * caller takes their per-person locks with the absent person's, in one id order, as lockAbsent does for the writers of decisions (undoInTransaction reads again under the lesson's lock).
+   */
+  private async restoringOf(tx: PrismaClient, absenceId: string): Promise<string[]> {
+    const rows = (await tx.teacherAbsenceCover.findMany({ where: { absenceId }, select: { calendarLessonId: true } })) ?? [];
+    return (await decisionsOn(tx, rows.map((row) => row.calendarLessonId))).flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId));
+  }
 
   /**
    * The decisions a new period leaves behind (null = all of them, for a

@@ -17,6 +17,11 @@ export interface RoomAsk {
   endsAt: Date;
 }
 
+/**
+ * The asks go over as ISO text with an explicit cast, which is read the same in every session. What is not is an instant the caller READ and hands back (cancellation-core's reversePlan passes
+ * `lesson.startsAt` of a lesson that moved nowhere): the adapter reads a timestamptz as if the session printed it in UTC, so in a session of another zone that instant is off by the zone's offset
+ * and the comparison here is made against the wrong hours. The API assumes a UTC session and says so at boot when it is not (timeZoneWarning, pool-config.ts; g706 avsnitt 2, g736 F1).
+ */
 const columns = (asks: readonly RoomAsk[]) => ({
   index: asks.map((_, index) => index),
   lessonIds: asks.map((ask) => ask.lessonId),

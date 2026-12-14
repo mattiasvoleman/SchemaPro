@@ -55,6 +55,46 @@ describe("api client", () => {
     vi.unstubAllGlobals();
   });
 
+  it("asks for the code table with a request, also one that succeeds (K2d)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    const { api } = await loadApi();
+    const { loadProblemCodes, problemCodeTable } = await import("@/lib/problem-code-loader");
+    expect(problemCodeTable()).toBeNull();
+    await api.get("/lessons");
+    // The fetch under way is the request's: nothing asks a second time.
+    await loadProblemCodes();
+    expect(problemCodeTable()).not.toBeNull();
+  });
+
+  it("throws a refusal with a code once the code table is there, so that its sentence can be said at once (K2d)", async () => {
+    let release = () => {};
+    const chunk = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.doMock("@/lib/problem-codes", async () => {
+      await chunk;
+      return { PROBLEM_CODES: { LATER: [] } };
+    });
+    try {
+      fetchMock.mockResolvedValue(problemResponse(409, "Conflict", "Refused.", "/lessons", "LATER"));
+      const { api } = await loadApi();
+      const { problemCodeTable } = await import("@/lib/problem-code-loader");
+      let thrown: unknown = null;
+      const request = api.get("/lessons").catch((error: unknown) => {
+        thrown = error;
+      });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(thrown).toBeNull();
+      release();
+      await request;
+      expect(thrown).toMatchObject({ status: 409, code: "LATER" });
+      expect(problemCodeTable()).toEqual({ LATER: [] });
+    } finally {
+      vi.doUnmock("@/lib/problem-codes");
+    }
+  });
+
   it("GETs against the configured base URL with a bearer token and no body", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
     const { api } = await loadApi();
@@ -272,7 +312,7 @@ describe("api client", () => {
     expect(await api.delete("/api/v1/rooms/1").catch((caught: unknown) => caught)).toMatchObject({ method: "DELETE" });
   });
 
-  it("keeps at most a hundred sentences, so that the count the reader is told is the count there is, and only strings, and leaves them out when there are none", async () => {
+  it("keeps every sentence, so that the count the reader is told is the count there is (g427 L-6), only strings and no empty one, and leaves them out when there are none", async () => {
     const many = Array.from({ length: 120 }, (_, index) => `fel ${index}`);
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 400, detail: "x", errors: { body: [...many, 7, ""] } }), { status: 400 }));
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 400, detail: "x", errors: { body: [] } }), { status: 400 }));
@@ -281,7 +321,7 @@ describe("api client", () => {
     const first = (await api.get("/a").catch((caught: unknown) => caught)) as { problems?: string[] };
     const second = (await api.get("/b").catch((caught: unknown) => caught)) as { problems?: string[] };
     const third = (await api.get("/c").catch((caught: unknown) => caught)) as { problems?: string[] };
-    expect(first.problems).toEqual(many.slice(0, 100));
+    expect(first.problems).toEqual(many);
     expect(second.problems).toBeUndefined();
     expect(third.problems).toBeUndefined();
   });

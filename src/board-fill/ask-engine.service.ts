@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { requireSchoolId } from '../common/utils/request-context';
+import { clientGone } from '../common/utils/client-gone';
+import { requireSchoolId, requireUserId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import { OptimizationProxyService } from '../optimization/optimization-proxy.service';
@@ -111,6 +112,17 @@ const clockMinutes = (clock: string): number => Number(clock.slice(0, 2)) * 60 +
 const clockText = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`;
 const clockOfMinutes = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
+/** How long an Avbryt that overtook its own question is remembered: far past the gap between two requests a page sends at once, and no id is used twice. */
+export const CANCEL_AHEAD_MS = 60_000;
+
+/** The question a school has with the engine: whose it is, the id its page gave it (a page before the field gives none), and the one thing that lets go of it, whichever way its caller went. */
+interface Question {
+  began: number;
+  userId: string | undefined;
+  askId: string | undefined;
+  left: AbortController;
+}
+
 /** A lesson that stands, as the question reads it. */
 interface StandingRow {
   id: string;
@@ -133,8 +145,10 @@ function tooMany(asked: number): HttpException {
 @Injectable()
 export class AskEngineService {
   private readonly logger = new Logger(AskEngineService.name);
-  /** The schools a question is being asked for, with when it began: one at a time for a school. */
-  private readonly asking = new Map<string, number>();
+  /** The schools a question is being asked for: one at a time for a school. */
+  private readonly asking = new Map<string, Question>();
+  /** Ids an Avbryt named before their question was here, by school and user, with when each is forgotten. */
+  private readonly cancelledAhead = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -143,7 +157,11 @@ export class AskEngineService {
     private readonly proxy: OptimizationProxyService,
   ) {}
 
-  async ask(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
+  /**
+   * `gone` aborts when the caller goes before the answer (abortsWhenClientGone) and `askId` is the page's own name for the question, by which Avbryt asks for it too (cancel): either lets go of
+   * the school's question, and nothing more is asked of the engine for nobody (g711 M1).
+   */
+  async ask(dto: AskEngineDto, user: AuthenticatedUser, gone?: AbortSignal, askId?: string): Promise<AskEngineAnswer> {
     const schoolId = requireSchoolId(user);
     // More bricks named than a question holds is refused before anything is read, and before the school's one question at a time is taken (g697 L-6). Only a scope that names bricks reads
     // the list (`bricksAsked`; the DTO does not even validate it for another scope).
@@ -151,16 +169,64 @@ export class AskEngineService {
     // The same for a hold: the held bricks are bricks of the question (a key that is not one is another picture than the page read), so more of them than a question holds cannot be asked either, and the
     // DTO lets through twice as many (`FILL_MAX_BRICKS`, what Ta in takes in) as a question rymmer. Refused here, before the tray is read (g700 F3).
     if ((dto.hold?.length ?? 0) > FILL_ASK_MAX_BRICKS) throw tooMany(dto.hold!.length);
+    // A caller who has already gone takes no question, and nor does one whose Avbryt got here first.
+    if (gone?.aborted || this.wasCancelledAhead(schoolId, user, askId)) throw clientGone();
     if (this.asking.has(schoolId)) throw problem(HttpStatus.CONFLICT, BOARD_FILL_ASK_BUSY, 'En fråga till motorn pågår redan för skolan. Vänta tills den har svarat.', { reason: 'ANOTHER_QUESTION' });
-    this.asking.set(schoolId, Date.now());
+    const mine: Question = { began: Date.now(), userId: user.userId, askId, left: new AbortController() };
+    this.asking.set(schoolId, mine);
+    // Only the question that holds the school's place gives it up: one that was let go of must not, when it ends, let go of the one asked after it.
+    const release = () => {
+      if (this.asking.get(schoolId) === mine) this.asking.delete(schoolId);
+    };
+    // AT ONCE when the caller goes, whatever step the question is at: the next question does not wait for this one to unwind. `by` says which road told: the connection closing, or Avbryt's own call.
+    const letGo = () => {
+      release();
+      this.logger.log(`Fråga motorn avbröts av den som frågade [by=${String(mine.left.signal.reason)}, elapsedMs=${Date.now() - mine.began}]`);
+    };
+    const closed = () => mine.left.abort('close');
+    mine.left.signal.addEventListener('abort', letGo, { once: true });
+    gone?.addEventListener('abort', closed, { once: true });
     try {
-      return await this.run(dto, user);
+      return await this.run(dto, user, mine.left.signal);
     } finally {
-      this.asking.delete(schoolId);
+      // A connection that closes after the answer says nothing about a question that has ended.
+      gone?.removeEventListener('abort', closed);
+      mine.left.signal.removeEventListener('abort', letGo);
+      release();
     }
   }
 
-  private async run(dto: AskEngineDto, user: AuthenticatedUser): Promise<AskEngineAnswer> {
+  /**
+   * Avbryt's own call, for a road on which the closed connection does not reach the gateway: lets go of the school's question when it is the one with this id AND this user's. Another's id, another
+   * administrator's question and one that has ended are left as they are. An id whose question is not here yet (the call overtook the question) is remembered for a minute.
+   */
+  cancel(askId: string, user: AuthenticatedUser): void {
+    const schoolId = requireSchoolId(user);
+    // No user id is no one's: two principals that both lack one must not be taken for the same user (undefined === undefined).
+    const userId = requireUserId(user);
+    const held = this.asking.get(schoolId);
+    if (held !== undefined && held.askId === askId && held.userId === userId) {
+      held.left.abort('cancel');
+      return;
+    }
+    const now = Date.now();
+    for (const [key, until] of this.cancelledAhead) if (until <= now) this.cancelledAhead.delete(key);
+    this.cancelledAhead.set(this.aheadKey(schoolId, user, askId), now + CANCEL_AHEAD_MS);
+  }
+
+  private aheadKey(schoolId: string, user: AuthenticatedUser, askId: string): string {
+    return `${schoolId}|${user.userId}|${askId}`;
+  }
+
+  private wasCancelledAhead(schoolId: string, user: AuthenticatedUser, askId: string | undefined): boolean {
+    if (askId === undefined) return false;
+    const key = this.aheadKey(schoolId, user, askId);
+    const until = this.cancelledAhead.get(key);
+    this.cancelledAhead.delete(key);
+    return until !== undefined && until > Date.now();
+  }
+
+  private async run(dto: AskEngineDto, user: AuthenticatedUser, gone: AbortSignal): Promise<AskEngineAnswer> {
     const began = Date.now();
     const requestId = randomUUID();
 
@@ -188,7 +254,7 @@ export class AskEngineService {
       });
       // A brick held where a proposal put it is held as a lesson is, and named by its key when the proof meets it.
       const holding = new Map((dto.hold ?? []).map((entry) => [entry.key, entry]));
-      const held = await this.holdTheWeek(tx, dto, user, requestId, bricks, standing, holding);
+      const held = await this.holdTheWeek(tx, dto, user, requestId, bricks, standing, holding, gone);
       this.refuseWhatLeavesNoLunch(data, held.kept);
       return { ready: true as const, basis, asked: asked.length, left, bricks, standing, holding, ...held };
     });
@@ -200,10 +266,13 @@ export class AskEngineService {
     const notAsked = plan.unplaceable.map((entry) => ({ brick: viewOf(byKey.get(entry.brick.key)!), reason: entry.reason }));
     if (plan.asked === 0) return this.answer(dto.academicYearId, basis, read.asked, 'LAID', 'NOT_ASKED', [], read.left, [], notAsked, [], [], heldAll.length, began, 0, [...holding.keys()], fixed);
 
-    // 3. The engine, with no transaction open.
+    // 3. The engine, with no transaction open. Not asked for a caller who has gone meanwhile; one who goes while it works closes the call, and the engine stops its search.
+    if (gone.aborted) throw clientGone();
     const payload = this.payloadOf(prepared, plan.requirements);
     const engineBegan = Date.now();
-    const response = await this.proxy.callAiEngine<AiEngineScheduleResponse>('/v1/schedule', payload, prepared.anonMaps, { timeoutMs: FILL_ASK_WAIT_MS });
+    const response = await this.proxy.callAiEngine<AiEngineScheduleResponse>('/v1/schedule', payload, prepared.anonMaps, { timeoutMs: FILL_ASK_WAIT_MS, signal: gone });
+    // An answer to nobody is not judged.
+    if (gone.aborted) throw clientGone();
     const engineMs = Date.now() - engineBegan;
     this.logger.log(`Fråga motorn [requestId=${requestId}, asked=${plan.asked}, held=${plan.held}, status=${response.status}, engineMs=${engineMs}]`);
 
@@ -286,10 +355,13 @@ export class AskEngineService {
     bricks: ReturnType<BoardFillService['bricksAsked']>,
     standing: StandingRow[],
     holding: Map<string, { key: string; dayOfWeek: number; startTime: string; roomId?: string | null }>,
+    gone: AbortSignal,
   ) {
     const kept = new Set<string>();
     const keptBy: Record<string, number> = {};
     for (let round = 1; ; round += 1) {
+      // Each round reads the week again: not for a caller who has gone (the next question of the school may be reading it already).
+      if (gone.aborted) throw clientGone();
       const prepared = await this.proxy.prepareSchedule(tx, dto.academicYearId, user, { requestId, alsoKeepLessonIds: [...kept] });
       if (!prepared.ready) {
         if (round === 1 && prepared.error) throw prepared.error;

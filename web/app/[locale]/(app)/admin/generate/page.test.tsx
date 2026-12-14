@@ -558,6 +558,18 @@ describe("the way to the board after a run that laid nothing (E9, Håll resten P
     expect(toTheBoard()).not.toBeNull();
   });
 
+  it("links to the timetable when the run's end could not be written, since the week may stand (g736b F1), and not from a failure that wrote nothing", () => {
+    const failed = (errorCode: string) => ended({ status: "FAILED", solverStatus: null, errorCode, errorParams: null, error: "The run failed.", lessonsGenerated: 0 });
+    state.job = failed("GENERATE_END_NOT_RECORDED");
+    const { unmount } = render(<GeneratePage />);
+    expect(screen.getByRole("link", { name: /generate\.viewTimetable/ })).toBeInTheDocument();
+    unmount();
+    cleanup();
+    state.job = failed("DATABASE_BUSY");
+    render(<GeneratePage />);
+    expect(screen.queryByRole("link", { name: /generate\.viewTimetable/ })).toBeNull();
+  });
+
   it("says nothing of the board when a timetable came back, and before any run", () => {
     state.job = ended({ solverStatus: "OPTIMAL", lessonsGenerated: 12 });
     const { unmount } = render(<GeneratePage />);
@@ -1746,6 +1758,14 @@ describe("the run history's state ladder", () => {
     render(<GeneratePage />);
 
     expect(within(historySection()).getByText("generate.historyEmpty")).toBeTruthy();
+  });
+
+  it("says no count of lessons for a run whose end was not written, which stored none, and says it for the others", () => {
+    state.history = [{ ...run, id: "job-2", status: "FAILED", solverStatus: null, errorCode: "GENERATE_END_NOT_RECORDED", lessonsGenerated: 0 }, run];
+    render(<GeneratePage />);
+
+    expect(within(historySection()).getByText("generate.lessonsGenerated(120)")).toBeTruthy();
+    expect(within(historySection()).queryByText("generate.lessonsGenerated(0)")).toBeNull();
   });
 
   it("keeps the runs it has read when a refetch fails, and says so above them", () => {

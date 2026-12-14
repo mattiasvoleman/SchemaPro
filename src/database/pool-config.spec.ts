@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaPgWithEndedTransactionGuard } from './ended-transaction-guard';
-import { createPgAdapter, pgAdapterSettings, poolErrorLogging, poolTimeoutWarning } from './pool-config';
+import { createPgAdapter, pgAdapterSettings, poolErrorLogging, poolTimeoutWarning, timeZoneWarning } from './pool-config';
 import { CONNECTION_WAIT_MS } from './prisma.service';
 
 /** docker-compose.yml's API connection, which the latency gate sizes at 25. */
@@ -247,4 +247,30 @@ describe('createPgAdapter', () => {
       );
     },
   );
+});
+
+describe('timeZoneWarning (g706 avsnitt 2, g612 L-1)', () => {
+  it('is silent for every name PostgreSQL gives UTC, and for a session that says nothing', () => {
+    for (const zone of ['UTC', 'Etc/UTC', 'UCT', 'Etc/UCT', 'Universal', 'Zulu', 'Etc/Zulu', 'Greenwich', 'GMT', 'Etc/GMT', 'GMT0', 'Etc/GMT+0', 'Etc/GMT-0', 'utc']) {
+      expect(timeZoneWarning(zone)).toBeNull();
+    }
+    expect(timeZoneWarning(undefined)).toBeNull();
+    expect(timeZoneWarning(null)).toBeNull();
+    expect(timeZoneWarning('')).toBeNull();
+  });
+
+  it('speaks for every other zone, the ones that measured wrong through the adapter included, and for one with a daylight saving that sits at +0 for half the year', () => {
+    for (const zone of ['Asia/Tokyo', 'America/St_Johns', 'Europe/London', 'Etc/GMT+1', 'Etc/GMT-5', 'GMT+1', 'Mars/UTC']) {
+      expect(timeZoneWarning(zone)).toContain(`"${zone}"`);
+    }
+  });
+
+  it('says what it breaks and what to do, and is cut where the zone is long', () => {
+    const warning = timeZoneWarning('Asia/Tokyo')!;
+    expect(warning).toMatch(/not UTC/);
+    expect(warning).toMatch(/matches no row and says nothing/);
+    expect(warning).toMatch(/ALTER ROLE \.\.\. SET TimeZone TO 'UTC'/);
+    expect(timeZoneWarning('X'.repeat(500))).toContain(`"${'X'.repeat(64)}"`);
+    expect(timeZoneWarning('X'.repeat(500))).not.toContain('X'.repeat(65));
+  });
 });

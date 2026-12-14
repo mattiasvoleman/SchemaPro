@@ -22,7 +22,7 @@ import { Checklists } from "./checklists";
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
 const profile = vi.hoisted(() => ({ readOnly: false }));
-vi.mock("@/components/profile-context", () => ({ useReadOnly: () => profile.readOnly }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: null }), useReadOnly: () => profile.readOnly }));
 const supabase = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/utils/supabase/client", () => ({ createClient: () => supabase.client }));
 

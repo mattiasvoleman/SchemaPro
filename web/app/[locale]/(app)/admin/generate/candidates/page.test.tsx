@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import { DirectReachDeclined } from "@/lib/direct-reach";
 import CandidatesPage from "./page";
 
 /*
@@ -104,12 +105,13 @@ const state = vi.hoisted(() => ({
 }));
 
 // A pass-through: the håltimmar are still computed for real, and the test can read the inputs the page handed them.
-const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined }));
+const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined }));
 vi.mock("./idle-calculator", async (importOriginal) => {
   const original = await importOriginal<typeof import("./idle-calculator")>();
   return {
     default: (props: Parameters<typeof original.default>[0]) => {
       idleSeen.teacherIds = props.inputs.teacherIds;
+      idleSeen.memberships = props.inputs.memberships;
       return original.default(props);
     },
   };
@@ -207,6 +209,9 @@ vi.mock("./use-candidate-details", () => ({
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+// The school's question in Direkt is a hook of its own, with its own test (lib/use-direct-reach-ask.test.tsx): here it runs the apply as it is, with what it was told, or says no.
+const reach = vi.hoisted(() => ({ ask: vi.fn(), question: null }));
+vi.mock("@/lib/use-direct-reach-ask", () => ({ useDirectReachAsk: () => reach }));
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ children, ...rest }: { children: React.ReactNode }) => <a {...rest}>{children}</a>,
 }));
@@ -223,6 +228,8 @@ beforeEach(() => {
   apiGet.mockReset();
   start.mutateAsync.mockReset();
   apply.mutateAsync.mockReset();
+  reach.ask.mockReset();
+  reach.ask.mockImplementation((run: (answered?: string) => Promise<unknown>) => run());
   discard.mutateAsync.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
@@ -490,6 +497,20 @@ describe("reviewing a candidate", () => {
     expect([...idleSeen.teacherIds!].sort()).toEqual(["a-1", "t-1", "t-2"]);
   });
 
+  it("does not hand the håltimmar the rows of a pupil who has left (g512 L-3)", async () => {
+    // Her rows stay in the groups she was in, and two groups that share only her share no pupil.
+    SCHOOL.people.push({ ...person("p-gone", "STUDENT", "Liv", "g-7a"), isActive: false });
+    SCHOOL.memberships.push({ studentId: "p-1", studentGroupId: "g-ma71" }, { studentId: "p-gone", studentGroupId: "g-ma71" });
+    idleSeen.memberships = undefined;
+    try {
+      render(<CandidatesPage />);
+      await waitFor(() => expect(idleSeen.memberships).toBeDefined());
+      expect(idleSeen.memberships).toEqual([{ studentId: "p-1", studentGroupId: "g-ma71" }]);
+    } finally {
+      SCHOOL.people.pop();
+    }
+  });
+
   it("puts a teaching group's lesson on the week of the class its pupils come from, and offers the group itself", async () => {
     // Cia's home is 7A and she is in Ma71: the candidate's Wednesday Ma71
     // maths is an hour of 7A's week, as on the timetable's class filter.
@@ -563,6 +584,38 @@ describe("applying", () => {
       "href",
       "/admin/publishing",
     );
+  });
+
+  it("asks the school's question as a rewrite of the year it writes, and applies into the draft when the school chooses utkast there", async () => {
+    state.check = { ...CHECK, mode: "DIRECT", futureCalendarLessons: 12, coverAssignments: 0 };
+    reach.ask.mockImplementationOnce((run: (answered?: string) => Promise<unknown>) => run("DRAFT"));
+    apply.mutateAsync.mockResolvedValue({ lessonsCreated: 3, versionId: "v-1" });
+    render(<CandidatesPage />);
+    const user = userEvent.setup();
+
+    await user.click(applyButton(1, "KEEP"));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "scheduleCandidates.apply.direct" }));
+
+    expect(reach.ask).toHaveBeenCalledWith(expect.any(Function), { change: "regenerate", academicYearId: ACTIVE.id });
+    // The mode the apply names is the one the school has just chosen, or the gateway would refuse it as changed since the dialog.
+    expect(apply.mutateAsync).toHaveBeenCalledWith({ candidateId: "c-1", expectedMode: "DRAFT" });
+    const description = renderPlain(<>{toast.success.mock.calls[0]![1].description}</>);
+    expect(within(description.container).queryByRole("link", { name: "scheduleCandidates.applied.publishingLink" })).toBeNull();
+  });
+
+  it("applies nothing when the school says no, keeps the dialog and says nothing", async () => {
+    state.check = { ...CHECK, mode: "DIRECT", futureCalendarLessons: 12, coverAssignments: 0 };
+    reach.ask.mockImplementationOnce(() => Promise.reject(new DirectReachDeclined()));
+    render(<CandidatesPage />);
+    const user = userEvent.setup();
+
+    await user.click(applyButton(1, "KEEP"));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "scheduleCandidates.apply.direct" }));
+
+    expect(apply.mutateAsync).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("reads the check again as the dialog opens, holds the confirm until it is back, and refuses one it finds stale", async () => {

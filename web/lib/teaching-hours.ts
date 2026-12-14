@@ -664,12 +664,12 @@ export function peakLessonsPerWeekByKey<T extends RequirementLoad>(
  * A non-finite input gives "0 h"; nothing sensible can be printed for it and a
  * table cell is the wrong place to learn about a NaN.
  */
-export function formatHours(minutes: number): string {
+export function formatHours(minutes: number, locale = "sv"): string {
   if (!Number.isFinite(minutes)) return "0 h";
 
   // Rounded on tenths of an hour, not on minutes: 58.04 h is 58 h, and 58,04
   // would be a precision this number does not have.
   const hours = Math.round((minutes / 60) * 10) / 10;
   if (Number.isInteger(hours)) return `${hours} h`;
-  return `${hours.toFixed(1).replace(".", ",")} h`;
+  return `${locale === "sv" ? hours.toFixed(1).replace(".", ",") : hours.toFixed(1)} h`;
 }

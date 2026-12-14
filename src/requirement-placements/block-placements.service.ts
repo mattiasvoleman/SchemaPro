@@ -111,7 +111,13 @@ export class BlockPlacementsService {
         }));
 
         const twice = firstRowWithTwoRoomsForOneMember(wanted);
-        if (twice >= 0) throw new BadRequestException({ message: `placements: förläggning ${twice + 1} anger två salar för en post.`, code: BLOCK_PLACEMENT_TWO_ROOMS, params: { row: twice + 1 } });
+        if (twice >= 0) {
+          throw new BadRequestException({
+            message: `placements: förläggning ${twice + 1} anger två salar för en post.`,
+            code: BLOCK_PLACEMENT_TWO_ROOMS,
+            params: { row: twice + 1 },
+          });
+        }
         await this.assertRoomsExist(tx, wanted);
 
         const fit = blockFitOf(block, wanted);
@@ -261,7 +267,13 @@ export class BlockPlacementsService {
       demand: demandOfBlockMembers([{ block, rows }], (member) => locks.get(member.id) ?? []),
     });
     // The judge's index is the place in `judged`; the answer's is the lesson's and the member's.
-    const tooClose = near.map((found): BlockVerdictView => ({ ...tooCloseVerdict(found), index: origins[found.index]!.index, requirementId: origins[found.index]!.requirementId }));
+    const tooClose = near.map(
+      (found): BlockVerdictView => ({
+        ...tooCloseVerdict(found),
+        index: origins[found.index]!.index,
+        requirementId: origins[found.index]!.requirementId,
+      }),
+    );
     return { verdicts: blockVerdictsOf(verdicts, origins), tooClose };
   }
 }

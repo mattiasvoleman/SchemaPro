@@ -13,10 +13,11 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
+import { uuidV4 } from "@/lib/crisis-view";
 import { fillPreview } from "@/lib/fill-store";
 import { Link } from "@/i18n/navigation";
 import { fillVersionName } from "@/lib/version-name";
@@ -181,6 +182,15 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [versionName, setVersionName] = useState<string | null>(null);
   const [error, setError] = useState<{ text: string; stale: boolean } | null>(null);
   const asking = useRef<AbortController | null>(null);
+  /** The id of the question at the engine while one is: what Avbryt names to the gateway, since the closed connection may not reach it. */
+  const engineAsk = useRef<string | null>(null);
+  /** Lets go of what is on its way: the request here and, for a question at the engine, the school's question on the gateway. */
+  const letGo = () => {
+    asking.current?.abort();
+    const id = engineAsk.current;
+    engineAsk.current = null;
+    if (id !== null) void cancelAsk(id);
+  };
   /** The versions whose Ångra has been pressed. Sonner keeps a toast and its button for 200 ms after a press, so a double click pressed it twice: two restores of one version, and a safety version for each. */
   const spent = useRef(new Set<string>());
   const [run, setRun] = useState<FillRun | null>(null);
@@ -262,7 +272,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     return () => {
       mounted.current = false;
       fillPreview.set(null);
-      asking.current?.abort();
+      letGo();
     };
   }, []);
   useEffect(() => {
@@ -336,7 +346,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     if (body === null || phase !== "idle") return;
     // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
     if (mayMove) setCap(String(capNumber));
-    asking.current?.abort();
+    letGo();
     const controller = new AbortController();
     asking.current = controller;
     if (inRounds && running === null) setRun({ key: runKey, rounds, planned: rounds.length, passAt: 0, at: 0, passed: 0, taken: [] });
@@ -384,7 +394,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       ...(base.bricks !== undefined ? { bricks: base.bricks } : {}),
       ...(held !== null && held.placed.length > 0 ? { hold: held.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: clockOf(entry.startMinutes), roomId: entry.roomId })), basis: held.basis } : {}),
     };
-    asking.current?.abort();
+    letGo();
     const controller = new AbortController();
     asking.current = controller;
     setPhase("engine");
@@ -408,7 +418,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           body.basis = fresh.basis;
         }
       }
-      const given = await askEngine(body, controller.signal);
+      const askId = uuidV4();
+      engineAsk.current = askId;
+      const given = await askEngine({ ...body, askId }, controller.signal).finally(() => {
+        // Answered or refused: the gateway holds nothing of this question any more.
+        if (engineAsk.current === askId) engineAsk.current = null;
+      });
       if (controller.signal.aborted) return;
       if (given === null) {
         setError({ text: t("errors.askFailed"), stale: false });
@@ -449,7 +464,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   /** Lets a question to the engine go: its answer, if it comes, is no one's, and the button is the reader's again (g572 L-6). */
   const cancelAsking = () => {
-    asking.current?.abort();
+    letGo();
     asking.current = null;
     setPhase("idle");
     setError(null);
@@ -486,7 +501,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   };
 
   const discard = () => {
-    asking.current?.abort();
+    letGo();
     show(null);
     setAnswer(null);
     setError(null);
@@ -874,7 +889,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 ) : null}
               </div>
               <p id="fill-ask-hint" className="text-xs text-muted-foreground">
-                {askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
+                {phase === "engine" ? t("askingHint") : askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}
               </p>
             </div>
           </fieldset>

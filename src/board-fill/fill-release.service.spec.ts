@@ -6,8 +6,8 @@ import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { BOARD_FILL_STALE } from './board-fill.service';
 import { BOARD_RELEASE_GENERATE_RUNNING, FillReleaseService } from './fill-release.service';
 
-jest.mock('../publication/publish-mode', () => ({ enterGrundschemaWrite: jest.fn(async () => 'DIRECT') }));
-jest.mock('../optimization/regeneration-lock', () => ({ lockYearForRegeneration: jest.fn(async () => undefined) }));
+jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), enterGrundschemaWrite: jest.fn(async () => 'DIRECT') }));
+jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForRegeneration: jest.fn(async () => undefined) }));
 jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => '0123456789abcdef0123456789abcdef') }));
 
 /*
@@ -139,5 +139,21 @@ describe('FillReleaseService: what it refuses', () => {
     // Another failure is not told as a conflict: it goes on as it is.
     const broken = new FillReleaseService({ withRls: async () => Promise.reject(new Error('boom')) } as never, {} as never, {} as never);
     await expect(broken.release(ask([1]), user)).rejects.toThrow('boom');
+  });
+});
+
+// The 5 s lock_timeout of the year's lock holds to the COMMIT, where the rule against a double booking takes the year's lesson lock (ML409): the error is the transaction's, thrown by withRls after the body
+// has returned, and no catch inside the body sees it (g675 I-3, U18). Held against the database by the probe of this service.
+describe('FillReleaseService.release (Lås upp), a lock that is not given before the COMMIT', () => {
+  const lockTimeout = () =>
+    new Prisma.PrismaClientKnownRequestError('canceling statement due to lock timeout', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
+  const failing = (error: unknown) => ({ withRls: jest.fn(async () => { throw error; }) }) as never;
+
+  it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
+    const busy = new FillReleaseService(failing(lockTimeout()), {} as never, {} as never);
+    await expect(busy.release({ academicYearId: 'y', lessonIds: ['l'] } as never, user)).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } } });
+    const broken = new Error('connection terminated');
+    const other = new FillReleaseService(failing(broken), {} as never, {} as never);
+    await expect(other.release({ academicYearId: 'y', lessonIds: ['l'] } as never, user)).rejects.toBe(broken);
   });
 });

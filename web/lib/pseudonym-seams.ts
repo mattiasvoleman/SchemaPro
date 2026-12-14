@@ -20,9 +20,12 @@
  * and nothing leaked, but the safe file no longer showed the form of the file, which is what it is sent for. A number that ends in the middle of a word on the second side ("0002 7" before the A of 7A) is not
  * one that was cut there; and a telephone number across a seam has nine digits or more (a Swedish number has nine or ten, a Stockholm one eight: eight digits across a line break are as often a time and a time).
  * The cost: a Stockholm number cut in two, which is left as it stood, and the page says it.
+ *
+ * A personnummer whose check digit holds is taken even where a letter follows it (review of #496, L-3): the search takes it glued to a name on one line ("800101-1234Anna"), and cutting the line in
+ * two must not be what keeps it. The false reading above was a telephone number, and a date and a number off two rows pass the check digit one time in ten at most.
  */
 
-import { findUnmerged, type Finding } from "@/lib/pseudonym-detect";
+import { findUnmerged, luhnHolds, type Finding } from "@/lib/pseudonym-detect";
 import { MARKER_PATTERN } from "@/lib/pseudonym-markers";
 import type { Body } from "@/lib/pseudonym-input";
 
@@ -140,10 +143,15 @@ function across(before: string, join: string, after: string): Finding | undefine
   ];
   return found
     .filter((one) => NUMBERS.has(one.kind) && one.start < before.length && one.end > before.length)
-    // Not ended in the middle of a word on the second side, and a telephone number of nine digits or more (see the head of this file).
-    .filter((one) => !/^\p{L}/u.test(text.slice(one.end, one.end + 1)) && (one.kind !== "tel" || text.slice(one.start, one.end).replace(/\D/g, "").length >= 9))
+    // Not ended in the middle of a word on the second side, unless it is a personnummer whose check digit holds, and a telephone number of nine digits or more (see the head of this file).
+    .filter((one) => (!/^\p{L}/u.test(text.slice(one.end, one.end + 1)) || checksOut(one, text)) && (one.kind !== "tel" || text.slice(one.start, one.end).replace(/\D/g, "").length >= 9))
     .filter((one) => others.every((other) => other.start >= one.end || other.end <= one.start || (one.start <= other.start && one.end >= other.end)))
     .sort((a, b) => Number(a.kind === "tel") - Number(b.kind === "tel") || b.end - b.start - (a.end - a.start))[0];
+}
+
+/** Whether a finding is a personnummer or a samordningsnummer whose check digit holds: the ten last digits it was written with. */
+function checksOut(one: Finding, text: string): boolean {
+  return (one.kind === "pnr" || one.kind === "sam") && luhnHolds(text.slice(one.start, one.end).replace(/\D/g, "").slice(-10));
 }
 
 /** How many numbers stand across a seam of the flow: the check on a finished text, which must find none. */

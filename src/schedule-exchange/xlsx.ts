@@ -124,8 +124,14 @@ import { MAX_QUOTE, redactPersonalNumbers } from './file-safety';
 import { childNamed, childrenNamed, element, escapeXml, MAX_NODES, parseXml, type XmlNode } from './xml';
 import { readZip, writeZip } from './zip';
 
+/** Why a workbook was not read, for the sentence the web says it in (common.codes.IMPORT_XLSX_UNREADABLE). */
+export type XlsxReason = 'LEGACY_XLS' | 'ENCRYPTED' | 'TOO_BIG' | 'UNREADABLE';
+
 export class XlsxError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: XlsxReason = 'UNREADABLE',
+  ) {
     super(message);
     this.name = 'XlsxError';
   }
@@ -568,7 +574,8 @@ const ENCRYPTED_MESSAGE =
 
 export function readXlsx(buf: Buffer): ReadXlsxResult {
   if (buf.length >= OLE2_MAGIC.length && buf.subarray(0, OLE2_MAGIC.length).equals(OLE2_MAGIC)) {
-    throw new XlsxError(buf.includes(ENCRYPTED_PACKAGE) ? ENCRYPTED_MESSAGE : LEGACY_XLS_MESSAGE);
+    if (buf.includes(ENCRYPTED_PACKAGE)) throw new XlsxError(ENCRYPTED_MESSAGE, 'ENCRYPTED');
+    throw new XlsxError(LEGACY_XLS_MESSAGE, 'LEGACY_XLS');
   }
   let entries: Map<string, Buffer>;
   try {
@@ -671,9 +678,9 @@ export function readXlsx(buf: Buffer): ReadXlsxResult {
       const where = reference ?? `${columnName(column)}${rowNumber}`;
       const text = textOf(cell, where);
       if (text === '') continue; // a styled but empty cell does not count towards the limits
-      if (rowNumber > XLSX_MAX_ROWS) throw new XlsxError(`Kalkylbladet har data på rad ${rowNumber}; högst ${XLSX_MAX_ROWS} rader läses.`);
-      if (column > XLSX_MAX_COLUMNS) throw new XlsxError(`Kalkylbladet har data i kolumn ${columnName(column)}; högst ${XLSX_MAX_COLUMNS} kolumner läses.`);
-      if (text.length > XLSX_MAX_CELL_CHARS) throw new XlsxError(`Cell ${shown(where)} har ${text.length} tecken; högst ${XLSX_MAX_CELL_CHARS} läses.`);
+      if (rowNumber > XLSX_MAX_ROWS) throw new XlsxError(`Kalkylbladet har data på rad ${rowNumber}; högst ${XLSX_MAX_ROWS} rader läses.`, 'TOO_BIG');
+      if (column > XLSX_MAX_COLUMNS) throw new XlsxError(`Kalkylbladet har data i kolumn ${columnName(column)}; högst ${XLSX_MAX_COLUMNS} kolumner läses.`, 'TOO_BIG');
+      if (text.length > XLSX_MAX_CELL_CHARS) throw new XlsxError(`Cell ${shown(where)} har ${text.length} tecken; högst ${XLSX_MAX_CELL_CHARS} läses.`, 'TOO_BIG');
       (grid[rowNumber - 1] ??= [])[column - 1] = text;
       width = Math.max(width, column);
     }

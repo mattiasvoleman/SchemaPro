@@ -28,7 +28,7 @@ import {
 } from './lesson-shape-merge';
 import type { CreateTeachingBlockDto, UpdateTeachingBlockDto } from './dto/teaching-block.dto';
 import { BLOCK_NAME_INVALID, BLOCK_NOT_FOUND, BLOCK_POSTS_OTHER_YEAR, BLOCK_POSTS_UNKNOWN } from '../common/problems';
-import { BLOCK_HAS_NO_POSTS } from '../common/kept-sentences';
+import { BLOCK_HAS_NO_POSTS } from '../common/problems';
 
 /** A block as the API answers it: its name and the rows it holds. */
 export interface TeachingBlockResponse {

@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import { ApiError } from "@/lib/api";
 import { compareYears, type ComparisonRow, type YearFigures } from "@/lib/staffing-compare";
 import { useStaffingLoad } from "@/lib/staffing-queries";
-import { formatPercent } from "@/lib/staffing-view";
+import { useFormatPercent } from "@/lib/staffing-view";
 import type { TeacherLoad } from "@/lib/teacher-load";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +36,7 @@ export function YearComparison({
   teacherName: (userId: string) => string;
 }) {
   const t = useTranslations("staffing.compare");
+  const formatPercent = useFormatPercent();
   const last = useStaffingLoad(predecessor.id);
   const [changedOnly, setChangedOnly] = useState(false);
 

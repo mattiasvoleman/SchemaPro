@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { keyOf } from "@/lib/pseudonym-markers";
 import { KnownNames, runningWords } from "@/lib/pseudonym-names";
 
 const spans = (names: KnownNames, text: string, running: boolean) => names.find(text, running).map((hit) => text.slice(hit.start, hit.end));
@@ -88,5 +89,45 @@ describe("runningWords", () => {
     ["Anna-Lena", 2],
   ])("%j has %i words of two letters or more", (text, n) => {
     expect(runningWords(text)).toBe(n);
+  });
+});
+
+/** What a reader reads as one name is one name (review of #496, L-8): the straight and the typographic apostrophe, a character that shows nothing inside a surname, full-width letters. */
+describe("a name written with characters that look like other ones", () => {
+  const names = (cell: string): KnownNames => {
+    const known = new KnownNames();
+    known.addCell(cell, "namn");
+    return known;
+  };
+  const found = (known: KnownNames, text: string): string[] => known.find(text, true).map((hit) => text.slice(hit.start, hit.end));
+
+  it("is found whichever apostrophe either side wrote", () => {
+    expect(found(names("Anna D'Angelo"), "D\u2019Angelo ringde")).toEqual(["D\u2019Angelo"]);
+    expect(found(names("Anna D\u2019Angelo"), "D'Angelo ringde")).toEqual(["D'Angelo"]);
+  });
+
+  it("is found with a soft hyphen or a zero-width space inside it, on either side", () => {
+    expect(found(names("Bo Svensson"), "Sven\u00adsson ringde")).toEqual(["Sven\u00adsson"]);
+    expect(found(names("Bo Svensson"), "Sven\u200bsson ringde")).toEqual(["Sven\u200bsson"]);
+    expect(found(names("Bo Sven\u00adsson"), "Svensson ringde")).toEqual(["Svensson"]);
+  });
+
+  it("is found in full-width letters", () => {
+    expect(found(names("Anna Lind"), "\uff2c\uff49\uff4e\uff44 ringde")).toEqual(["\uff2c\uff49\uff4e\uff44"]);
+  });
+
+  it("finds two names that only a character that shows nothing separates", () => {
+    for (const between of ["\u200b", "\u2060", "\u00ad"]) {
+      expect(found(names("Anna Lind"), `Anna${between}Lind ringde`)).toEqual(["Anna", "Lind"]);
+    }
+  });
+
+  it("leaves a character that shows nothing at the edge of the word where it stood", () => {
+    const text = "\u200bLind\u200b ringde";
+    expect(found(names("Anna Lind"), text)).toEqual(["Lind"]);
+  });
+
+  it("gives one marker to one name, however it was written", () => {
+    for (const other of ["D\u2019Angelo", "D'An\u00adgelo", "D'Angelo"]) expect(keyOf("namn", other)).toBe(keyOf("namn", "D'Angelo"));
   });
 });

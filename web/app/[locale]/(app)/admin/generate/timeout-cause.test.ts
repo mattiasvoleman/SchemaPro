@@ -295,6 +295,19 @@ describe("a setup that took a large part of the run", () => {
     expect(timeoutAccountOf(slowChecks, []).causes).toEqual([{ kind: "SLOW_SETUP", setupSeconds: 27, totalSeconds: 100 }]);
   });
 
+  it("counts the reading of the start schedule as preparation: a run where it took the most says so, and not that nothing was found (g497 L-2)", () => {
+    const slowStart = report({
+      totalSeconds: 60,
+      stages: [
+        { stage: "PRECHECKS", seconds: 2 },
+        { stage: "START", seconds: 40 },
+        { stage: "BUILD", seconds: 3 },
+        { stage: "SEARCH_CLEAN", seconds: 15 },
+      ],
+    });
+    expect(timeoutAccountOf(slowStart, []).causes).toEqual([{ kind: "SLOW_SETUP", setupSeconds: 45, totalSeconds: 60 }]);
+  });
+
   it("is not said of a run that took no time at all", () => {
     expect(timeoutAccountOf(report({ totalSeconds: 0, stages: [] }), []).causes).toEqual([{ kind: "NOTHING_FOUND" }]);
   });

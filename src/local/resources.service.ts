@@ -7,7 +7,7 @@ import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import type { CreateResourceDto, UpdateResourceDto } from './dto/resource.dto';
 import { mostHeld } from './external-conflicts';
 import type { ResourceAvailabilityResponse, ResourceResponse } from './local-types';
-import { REQUEST_NOT_VALID, RESOURCE_QUANTITY_HELD } from '../common/problems';
+import { REQUEST_NOT_VALID, RESOURCE_IS_LET_OUT, RESOURCE_QUANTITY_HELD } from '../common/problems';
 
 const SELECT = {
   id: true,
@@ -145,7 +145,8 @@ export class ResourcesService {
         if (series > 0) {
           throw new ConflictException({
             message: `Resursen hyrs ut i ${series} serie(r) av externa bokningar. Ta bort dem först.`,
-            code: 'RESOURCE_IS_LET_OUT',
+            code: RESOURCE_IS_LET_OUT,
+            params: { series },
           });
         }
         await tx.resource.delete({ where: { id } });

@@ -4,6 +4,7 @@ import type { TeacherLoad } from "@/lib/teacher-load";
 import { AnnualCard } from "./annual-card";
 
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values ? `${key}(${Object.values(values).join("|")})` : key,
 }));

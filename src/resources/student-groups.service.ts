@@ -38,7 +38,7 @@ import type {
   UpdateStudentGroupDto,
 } from './dto/student-group.dto';
 import { STUDENTS_NOT_ACTIVE, STUDENT_GROUP_NOT_FOUND, SUBJECT_NOT_FOUND } from '../common/problems';
-import { HALF_NAMES_NOT_TWO } from '../common/kept-sentences';
+import { HALF_NAMES_NOT_TWO } from '../common/problems';
 
 /** The problem codes of "Dela klassen" and of placing pupils in halves. */
 export const NOT_A_CLASS = 'NOT_A_CLASS';

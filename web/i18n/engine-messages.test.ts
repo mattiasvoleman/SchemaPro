@@ -85,6 +85,18 @@ const WEB_WORDS: Record<string, readonly (readonly [string, string])[]> = {
     ],
   ],
   PLACEMENT_PLACES_FORCED: [[PLACES_TIP, ""]],
+  // The engine is "the engine" in the web's running English (PRODUCT.md, decided 2026-12-12); the engine's own catalogue says "the solver" and is kept for its logs.
+  CONFLICT_CORE_SUMMARY: [["but the engine reports", "but the solver reports"]],
+  CONFLICT_NO_CORE: [["and the engine could not", "and the solver could not"]],
+  LUNCH_PLACED_BY_HAND: [["let the engine place", "let the solver place"]],
+  LUNCH_NO_PLACEMENT_SEATS_UNDECIDED: [["The engine ran out", "The solver ran out"]],
+  BLOCK_PROBE_SUMMARY: [["and the engine could not", "and the solver could not"]],
+  TRAVEL_PROBE_SUMMARY: [["and the engine could not", "and the solver could not"]],
+  // A lesson held where it is may be an unlocked one that is no förläggning (g695 LÅG-4 c): the web says "held" and "the lesson".
+  PLACED_LESSON_MARGINS_PAST_THE_DAY: [
+    ["is held on", "is placed on"],
+    ["Move the lesson or", "Move the placed lesson or"],
+  ],
   PLACES_CANNOT_BE_KEPT: [[PLACES_TIP, ""]],
   // The gateway writes these two figures as text with the Swedish decimal comma ("602,5"), which is how the Swedish says them and which the
   // gateway's own Swedish sentence (a spec on its side) holds equal to the Swedish catalogue. lib/engine-message.ts gives each a numeric twin,

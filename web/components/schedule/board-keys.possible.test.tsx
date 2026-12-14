@@ -294,7 +294,7 @@ describe("1 to 9: the marker goes to the best times", () => {
     await board();
     await takeUp();
     key("a", { key: "4" });
-    expect(said()).toBe("Det finns inget förslag 4.");
+    expect(said()).toBe("Brädet har inget förslag 4 att visa.");
     key("a", { key: "1" });
     expect(said()).toBe("Tisdag 08:00–09:00: förslag 1. Enter lägger.");
   });
@@ -307,7 +307,7 @@ describe("1 to 9: the marker goes to the best times", () => {
     key("a", { key: "4" });
     expect(said()).toBe("Tisdag 15:00–16:00: förslag 4. Enter lägger.");
     key("a", { key: "5" });
-    expect(said()).toBe("Det finns inget förslag 5.");
+    expect(said()).toBe("Brädet har inget förslag 5 att visa.");
   });
 
   it("keeps the lesson's own length, and goes to a time in another room as well", async () => {
@@ -356,7 +356,7 @@ describe("1 to 9: the marker goes to the best times", () => {
     await board("sv", { onLessonChange });
     await takeUp();
     key("a", { key: "9" });
-    expect(said()).toBe("Det finns inget förslag 9.");
+    expect(said()).toBe("Brädet har inget förslag 9 att visa.");
     key("a", { key: "Enter" });
     // The lesson is put down where it stands, which is no move.
     expect(onLessonChange).not.toHaveBeenCalled();
@@ -380,7 +380,7 @@ describe("1 to 9: the marker goes to the best times", () => {
     key("a", { key: " " });
     act(() => possibleStore.set({ lessonId: "a", status: "failed" }));
     key("a", { key: "1" });
-    expect(said()).toBe("Det finns inget förslag 1.");
+    expect(said()).toBe("Brädet har inget förslag 1 att visa.");
   });
 
   it("is said in English too", async () => {

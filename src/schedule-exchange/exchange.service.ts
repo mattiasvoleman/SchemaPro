@@ -5,8 +5,8 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { PrismaService } from '../database/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { requireSchoolId } from '../common/utils/request-context';
-import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publication/publish-mode';
-import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { MasterLessonsService, type DayLesson } from '../calendar/master-lessons.service';
 import type { VersionLesson } from '../calendar/schedule-versions.service';
 import { ConflictReads } from '../calendar/conflict-reads';
@@ -53,7 +53,7 @@ import {
   type RequirementRow,
   type ResolvedLesson,
 } from './exchange-plan';
-import { ACADEMIC_YEAR_NOT_FOUND, UNKNOWN_FORMAT } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_NO_ROW_FITS_THE_YEAR, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -275,7 +275,12 @@ export class ScheduleExchangeService {
         return { written: await this.write(tx, user, schoolId, plan), mode, schoolId, plan };
       },
       { timeoutMs: PLAN_TIMEOUT_MS },
-    );
+    ).catch((error: unknown) => {
+      // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
+      // commit, which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
+      throw error;
+    });
     if (result.written.created > 0) {
       if (result.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(result.schoolId, { draft: true });
       else this.realtime.notifyMasterTimetableChanged(result.schoolId);
@@ -345,8 +350,8 @@ export class ScheduleExchangeService {
         if (lessons.length === 0) {
           throw new BadRequestException({
             message: `Ingen av filens ${parsed.lessons.length} rader hör till läsåret, så ingen version sparades. Förhandsgranska filen för att se vad som saknas.`,
-            code: 'IMPORT_NO_ROW_FITS_THE_YEAR',
-            params: { read: parsed.lessons.length, unreadable: parsed.problems.length, ...unresolved },
+            code: IMPORT_NO_ROW_FITS_THE_YEAR,
+            params: { read: parsed.lessons.length, unreadable: parsed.problems.length },
           });
         }
         // The teachers the file named and this read matched are read about, as a preview records them.
@@ -389,7 +394,8 @@ export class ScheduleExchangeService {
       if (error instanceof BadRequestException) throw error;
       throw new BadRequestException({
         message: `Filen går inte att läsa som ${dto.format}: ${error instanceof Error ? redactPersonalNumbers(error.message) : 'okänt fel'}`,
-        code: 'IMPORT_UNREADABLE',
+        code: IMPORT_UNREADABLE,
+        params: { format: dto.format },
       });
     }
   }

@@ -26,10 +26,14 @@ const SENT: Record<string, Record<string, string | number>> = {
   ACADEMIC_YEAR_ENDS_TOO_LATE: { name: "2027/28", date: "2027-08-16" },
   ACADEMIC_YEAR_STARTS_TOO_EARLY: { name: "2025/26", date: "2026-06-12" },
   ACADEMIC_YEAR_STRANDS_ROWS: { requirements: 3, breaks: 1, duties: 0, periods: 0, shifts: 2, start: "2026-08-17", end: "2027-06-11" },
+  ADDRESS_REQUIRED: { role: "TEACHER" },
+  ADULT_DATE_OUT_OF_RANGE: { earliest: "2021-01-01", latest: "2045-01-01" },
   BLOCK_NAME_INVALID: { max: 80 },
   BLOCK_PLACEMENT_TWO_ROOMS: { row: 2 },
   BLOCK_POSTS_OTHER_YEAR: { names: "Kemi 8B" },
   BLOCK_POSTS_UNKNOWN: { count: 2 },
+  BOARD_FILL_TIMED_OUT: { lessons: 20, seconds: 30 },
+  BOARD_FILL_TOO_MANY: { asked: 200, max: 160, kind: "BRICKS" },
   CAREER_SHARES_ABOVE_WHOLE: { first: 60, lecturer: 50 },
   CLOCK_OFF_GRID: { which: "LUNCH_START", slot: 5, example: "11:00", next: "11:05" },
   CLOCK_OUT_OF_DAY: { field: "startTime" },
@@ -47,9 +51,14 @@ const SENT: Record<string, Record<string, string | number>> = {
   FIELD_WHOLE_MINUTES: { field: "startTime" },
   GRADES_REVERSED: { min: 9, max: 7 },
   HALF_CO_TEACHER_IS_TEACHER: { post: "Slöjd 7A", row: 1 },
+  HALF_HAS_SUBJECT: { taken: "7A:1 (Slöjd)", count: 1 },
+  IMPORT_NO_ROW_FITS_THE_YEAR: { read: 12, unreadable: 0 },
   IMPORT_NUL_CHARACTER: { rows: "3", last: "", count: 1, more: 0, source: "FILE" },
+  IMPORT_PERIODS_UNREADABLE: { line: 3, text: "2;08:00" },
   IMPORT_PERSONAL_NUMBER: { rows: "3", last: "5", count: 2, more: 0, source: "FILE" },
   IMPORT_TIMPLAN_TOO_LARGE: { name: "Grundskolan 2026", after: 510, max: 500 },
+  IMPORT_UNREADABLE: { format: "ASC_XML" },
+  IMPORT_XLSX_UNREADABLE: { reason: "TOO_BIG", rows: 20000, columns: 64, chars: 32767 },
   LANGUAGE_GRADE_OTHER_PLAN: { row: 2, grade: 8 },
   LANGUAGE_GROUP_NOT_TEACHING: { row: 3 },
   LANGUAGE_GROUP_TAKEN: { row: 2, group: "Spanska 7", subject: "Tyska", grade: 7 },
@@ -63,6 +72,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   LUNCH_LENGTH_OFF_GRID: { slot: 5 },
   LUNCH_WINDOW_TOO_SHORT: { width: 30, lunch: 45 },
   MASS_LOCK_TOO_LARGE: { lessons: 600, units: 900, max: 800 },
+  MERGE_NOT_THE_SAME: { field: "ROOM", second: "TEACHER", more: 0, fields: "sal, lärare" },
   NATIONAL_CODE_UNKNOWN: { value: "XX" },
   OVERRIDE_TWICE: { row: 4 },
   OVERRIDE_WITHOUT_POST: { count: 2 },
@@ -75,6 +85,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   RANGE_TOO_LONG: { max: 7 },
   REDUCTION_ABOVE_EMPLOYMENT: { reduction: 60, employment: 50 },
   REGULATED_HOURS_ABOVE_ANNUAL: { regulated: 1800, annual: 1767 },
+  RESOURCE_IS_LET_OUT: { series: 2 },
   RESOURCE_QUANTITY_HELD: { held: 3 },
   RESOURCE_QUANTITY_SHORT: { quantity: 2 },
   RESOURCE_TYPE_IN_USE: { count: 2 },
@@ -83,6 +94,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   ROOM_MOVE_LESSON_HELD: { state: "LOCKED" },
   ROOM_SOLE_LOCK: { subjects: "Kemi", known: "YES" },
   ROOM_TYPE_IN_USE: { rooms: 2, subjects: 1 },
+  SCHOOL_PART_OVERLAPS: { named: "YES", name: "Lågstadiet", span: "1–3" },
   SCOPE_ABOVE_EDGE: { edge: 504 },
   SCOPE_DAY_IN_FUTURE: { today: "2026-12-13" },
   SCOPE_DAY_OUTSIDE_YEAR: { from: "2025-08-17", to: "2027-06-11" },
@@ -92,8 +104,10 @@ const SENT: Record<string, Record<string, string | number>> = {
   SHIFT_NO_SUCH_WEEKDAY: { day: 3, from: "2026-08-18", to: "2026-08-18" },
   SIGNATURE_TAKEN: { signature: "ABC" },
   SPAN_OUTSIDE_VERSION: { from: 10, to: 11, version: "GR-2022", first: 1, last: 9 },
+  SPLIT_BLOCK: { block: "Språkval 7" },
   STAFF_RECORD_NEEDS_TEACHER: { what: "EMPLOYMENT" },
   STUDENTS_NOT_ACTIVE: { count: 1 },
+  TERM_ADJUSTED_POST_INVALID: { kind: "NOT_THE_CLASS", className: "9A", subjects: "Slöjd" },
   TIME_INVALID: { value: "25:99" },
   TIMPLAN_ENTRY_TWICE: { row: 3, grade: 7, first: 1 },
   TIMPLAN_GRADE_TWICE: { row: 2, grade: 7, first: 1 },
@@ -167,11 +181,13 @@ const filled = (sentence: string, values: Record<string, string | number>): stri
  * twice, so each is said in a describe of its own below, branch by branch.
  */
 const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP_BREAKS_BOARD_RULE", "SCHEDULE_BUSY", "EXAM_WINDOW", "TOO_MANY_REQUESTS",
-  // K2c: said branch by branch in "K2c, the sentences that choose" below.
+  // K2c: said branch by branch in "K2c and K2d, the sentences that choose" below.
   "ACADEMIC_YEAR_STRANDS_ROWS", "BLOCK_POSTS_UNKNOWN", "CLOCK_OFF_GRID", "CLOCK_WHOLE_MINUTES", "CONSTRAINT_RESOURCE_MISMATCH", "DATE_OUTSIDE_ACADEMIC_YEAR",
   "DATE_INVALID", "DUTY_DATE_OUTSIDE_YEAR", "DUTY_SLOTS_OVERLAP", "IMPORT_NUL_CHARACTER", "IMPORT_PERSONAL_NUMBER", "LOCAL_TIMPLAN_NAME_TAKEN", "LUNCH_CLOCK_OUT_OF_DAY",
   "OVERRIDE_WITHOUT_POST", "PERSON_HAS_STAFF_ROWS", "PERSON_RECORDED_TIMPLAN_DECISION", "RESOURCE_TYPE_IN_USE", "ROOM_HAS_PLACEMENTS", "ROOM_MOVE_LESSON_HELD",
-  "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM"]);
+  "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM",
+  // K2d, likewise.
+  "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -469,6 +485,7 @@ describe("SCHEDULE_BUSY, said by what holds the grundschema", () => {
       "Grundschemat skrivs om just nu: ett schemaförslag tillämpas, en ändring av flera lektioner görs, Ta in skriver, Generera sparar eller en version återställs. Försök igen om en stund.",
       "The base timetable is being rewritten right now: a proposal is being applied, a change of several lessons is being made, Take into the schedule is writing, Generera is saving or a version is being restored. Try again in a moment.",
     ],
+    ["OTHER", "Grundschemat skrivs om just nu. Försök igen om en stund.", "The base timetable is being rewritten right now. Try again in a moment."],
   ])("%s", (by, sv, en) => {
     const error = apiError(409, "En mening som gatewayen sa.", "SCHEDULE_BUSY", { by });
     expect(apiErrorText(error, swedish)).toBe(sv);
@@ -580,7 +597,7 @@ describe("TOO_MANY_REQUESTS, said by the wait", () => {
  * K2c: the sentences that choose (a `select` or a plural on what the gateway sends), each branch said in both languages through the real translator. The strings are written here by hand:
  * a branch swapped in the catalogue, or a select that lost a token, says something else than this.
  */
-describe("K2c, the sentences that choose", () => {
+describe("K2c and K2d, the sentences that choose", () => {
   const CASES: ReadonlyArray<readonly [string, Record<string, string | number>, string, string]> = [
     ["CLOCK_WHOLE_MINUTES", { which: "LUNCH_START", slot: 5 }, "Starttiden anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The start time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
     ["CLOCK_WHOLE_MINUTES", { which: "WINDOW_END", slot: 5 }, "Fönstrets sluttid anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The window's end time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
@@ -636,6 +653,43 @@ describe("K2c, the sentences that choose", () => {
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "DECISION", plans: "ONE", names: '"A"' }, 'Personen står som den som registrerade beslutet om den beslutade lokala timplanen "A" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision on the decided local timplan "A" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "SPAN", plans: "NONE", names: "" }, "Personen står som den som registrerade årskurspannet för en beslutad lokal timplan och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.", "This person is recorded as the one who registered the span of grades for a decided local timplan and cannot be removed. Deactivate the account instead; the decision keeps their name."],
     ["PERSON_RECORDED_TIMPLAN_DECISION", { what: "BOTH", plans: "MANY", names: '"A", "B"' }, 'Personen står som den som registrerade beslutet eller årskurspannet för de beslutade lokala timplanerna "A", "B" och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.', 'This person is recorded as the one who registered the decision or the span of grades for the decided local timplans "A", "B" and cannot be removed. Deactivate the account instead; the decision keeps their name.'],
+    ["ADDRESS_REQUIRED", { role: "TEACHER" }, "En lärare behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "A teacher needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["ADDRESS_REQUIRED", { role: "SCHOOL_ADMIN" }, "En administratör behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "An administrator needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["ADDRESS_REQUIRED", { role: "GUARDIAN" }, "Personen behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.", "The person needs an email address: it is what the person is invited and signs in with. Only pupils and guardians can be added without one."],
+    ["BOARD_FILL_TOO_MANY", { kind: "BRICKS", asked: 200, max: 160 }, "Det är 200 brickor att lägga, och ett förslag rymmer högst 160: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.", "There are 200 lessons to place, and a proposal holds at most 160: Take into the schedule writes everything in one step that has to finish within the time limit. Fill one class or one year at a time."],
+    ["BOARD_FILL_TOO_MANY", { kind: "WRITES", asked: 201, max: 180 }, "Det är 201 skrivningar (brickor och flyttade lektioner), och Ta in rymmer högst 180: det måste hinna före tidsgränsen. Ta färre åt gången.", "There are 201 writes (lessons to place and lessons moved), and Take into the schedule holds at most 180: it has to finish within the time limit. Take in fewer at a time."],
+    ["HALF_HAS_SUBJECT", { taken: "7A:1 (Slöjd)", count: 1 }, "Det finns redan en post för 7A:1 (Slöjd). Ta bort den eller välj ett annat ämne.", "There is already an entry for 7A:1 (Slöjd). Remove it or choose another subject."],
+    ["HALF_HAS_SUBJECT", { taken: "7A:1 (Slöjd), 7A:2 (Slöjd)", count: 2 }, "Det finns redan en post för 7A:1 (Slöjd), 7A:2 (Slöjd). Ta bort dem eller välj andra ämnen.", "There is already an entry for 7A:1 (Slöjd), 7A:2 (Slöjd). Remove them or choose other subjects."],
+    ["IMPORT_NO_ROW_FITS_THE_YEAR", { read: 1 }, "Filens enda rad hör inte till läsåret, så ingen version sparades. Förhandsgranska filen för att se vad som saknas.", "The file's only row does not belong to the school year, so no version was saved. Preview the file to see what is missing."],
+    ["IMPORT_NO_ROW_FITS_THE_YEAR", { read: 12 }, "Ingen av filens 12 rader hör till läsåret, så ingen version sparades. Förhandsgranska filen för att se vad som saknas.", "None of the file's 12 rows belongs to the school year, so no version was saved. Preview the file to see what is missing."],
+    ["IMPORT_UNREADABLE", { format: "UNTIS_GPU" }, "Filen går inte att läsa som Untis-filer (GPU). Kontrollera att den är hel och sparad i det formatet.", "The file cannot be read as Untis files (GPU). Check that it is complete and saved in that format."],
+    ["IMPORT_UNREADABLE", { format: "ASC_XML" }, "Filen går inte att läsa som aSc TimeTables (XML). Kontrollera att den är hel och sparad i det formatet.", "The file cannot be read as aSc TimeTables (XML). Check that it is complete and saved in that format."],
+    ["IMPORT_UNREADABLE", { format: "TABLE_CSV" }, "Filen går inte att läsa som CSV. Kontrollera att den är hel och sparad i det formatet.", "The file cannot be read as CSV. Check that it is complete and saved in that format."],
+    ["IMPORT_UNREADABLE", { format: "TABLE_XLSX" }, "Filen går inte att läsa som Excel. Kontrollera att den är hel och sparad i det formatet.", "The file cannot be read as Excel. Check that it is complete and saved in that format."],
+    ["IMPORT_UNREADABLE", { format: "NEW" }, "Filen går inte att läsa som det valda formatet. Kontrollera att den är hel och sparad i det formatet.", "The file cannot be read as the chosen format. Check that it is complete and saved in that format."],
+    ["IMPORT_XLSX_UNREADABLE", { reason: "LEGACY_XLS", rows: 20000, columns: 64, chars: 32767 }, "Filen är i det gamla Excel-formatet (.xls), som Rastra inte läser. Öppna den i Excel och välj Spara som > Excel-arbetsbok (.xlsx), eller spara tabellen som CSV.", "The file is in the old Excel format (.xls), which Rastra does not read. Open it in Excel and choose Save as > Excel workbook (.xlsx), or save the table as CSV."],
+    ["IMPORT_XLSX_UNREADABLE", { reason: "ENCRYPTED", rows: 20000, columns: 64, chars: 32767 }, "Excel-filen är lösenordsskyddad och kan inte läsas. Ta bort lösenordet i Excel och spara filen igen, eller spara tabellen som CSV.", "The Excel file is password protected and cannot be read. Remove the password in Excel and save the file again, or save the table as CSV."],
+    ["IMPORT_XLSX_UNREADABLE", { reason: "TOO_BIG", rows: 20000, columns: 64, chars: 32767 }, "Kalkylbladet är större än det som läses: högst 20000 rader, 64 kolumner och 32767 tecken i en cell.", "The sheet is larger than what is read: at most 20000 rows, 64 columns and 32767 characters in a cell."],
+    ["IMPORT_XLSX_UNREADABLE", { reason: "UNREADABLE", rows: 20000, columns: 64, chars: 32767 }, "Filen går inte att läsa som en Excel-arbetsbok (.xlsx). Kontrollera att den inte är för stor, öppna den i Excel, spara den på nytt och försök igen.", "The file cannot be read as an Excel workbook (.xlsx). Check that it is not too large, open it in Excel, save it again and retry."],
+    ["MERGE_NOT_THE_SAME", { field: "YEAR", second: "NONE", more: 0 }, "De två lektionerna ligger i olika läsår.", "The two lessons are in different school years."],
+    ["MERGE_NOT_THE_SAME", { field: "SUBJECT", second: "NONE", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: ämnet. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the subject. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "CLASS", second: "TIME", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: klassen och tiden. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the class and the time. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "TIME", second: "TEACHER", more: 1 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: tiden, läraren och en sak till. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the time, the teacher and one more thing. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "TEACHER", second: "ROOM", more: 2 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: läraren, salen och 2 saker till. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the teacher, the room and 2 more things. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "ROOM", second: "LOCK", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: salen och låset. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the room and the lock. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "LOCK", second: "PARKED", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: låset och parkeringen. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the lock and the parking. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "PARKED", second: "OWNER", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: parkeringen och vem som lade dem. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the parking and who placed them. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "OWNER", second: "EXEMPT", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: vem som lade dem och undantagen. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: who placed them and the exemptions. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "EXEMPT", second: "GROUPS", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: undantagen och de extra klasserna. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the exemptions and the extra classes. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "GROUPS", second: "PUPILS", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: de extra klasserna och eleverna. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the extra classes and the pupils. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "PUPILS", second: "NONE", more: 0 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: eleverna. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: the pupils. Only the weeks may differ."],
+    ["MERGE_NOT_THE_SAME", { field: "NEW", second: "NEWER", more: 2 }, "De två lektionerna är inte halvor av samma lektion. Det som skiljer: något, något och 2 saker till. Bara veckorna får skilja.", "The two lessons are not halves of the same lesson. What differs: something, something and 2 more things. Only the weeks may differ."],
+    ["RESOURCE_IS_LET_OUT", { series: 1 }, "Resursen hyrs ut i 1 serie av externa bokningar. Ta bort den först.", "The resource is let out in 1 series of external bookings. Remove it first."],
+    ["RESOURCE_IS_LET_OUT", { series: 3 }, "Resursen hyrs ut i 3 serier av externa bokningar. Ta bort dem först.", "The resource is let out in 3 series of external bookings. Remove them first."],
+    ["SCHOOL_PART_OVERLAPS", { named: "YES", name: "Lågstadiet", span: "1–3" }, "Årskurserna ligger redan i skoldelen ”Lågstadiet” (1–3). Två skoldelar i samma skola kan inte ha samma årskurs, så att en klass hör till högst en.", "The years are already in the school part “Lågstadiet” (1–3). Two school parts of one school cannot hold the same year, so that a class belongs to at most one."],
+    ["SCHOOL_PART_OVERLAPS", { named: "NO", name: "", span: "" }, "Årskurserna ligger redan i en annan skoldel. Två skoldelar i samma skola kan inte ha samma årskurs, så att en klass hör till högst en.", "The years are already in another school part. Two school parts of one school cannot hold the same year, so that a class belongs to at most one."],
+    ["TERM_ADJUSTED_POST_INVALID", { kind: "NEEDS_TWO", className: "", subjects: "" }, "Klassens post i bytets andra ämne ändras bara vid ett byte mellan två ämnen.", "The class's entry in the swap's other subject is changed only in a swap between two subjects."],
+    ["TERM_ADJUSTED_POST_INVALID", { kind: "NOT_THE_CLASS", className: "9A", subjects: "Slöjd, Hem- och konsumentkunskap" }, "Posten är inte 9As egen post i Slöjd, Hem- och konsumentkunskap, utöver den som delas.", "The entry is not 9A's own entry in Slöjd, Hem- och konsumentkunskap, besides the one being split."],
   ];
 
   it.each(CASES)("%s %j", (code, params, sv, en) => {
@@ -667,5 +721,26 @@ describe("a refusal of one lov in a list", () => {
   it("is not fooled by a breakName that is not a string", () => {
     const error = apiError(400, "x", "DATE_OUTSIDE_ACADEMIC_YEAR", { field: "endDate", start: "a", end: "b", breakName: 7 });
     expect(apiErrorText(error, swedish)).toBe("Slutdatumet måste ligga inom läsåret (a – b).");
+  });
+});
+
+/** An import that finds a post of its file gone when it writes (g732): the web says that nothing was saved, as the gateway's own sentence does, and not the general sentence of a post that is not in the year. */
+describe("an import whose timplanspost was removed meanwhile", () => {
+  const gone = apiError(404, "En timplanspost som filen ändrar har tagits bort av någon annan under tiden. Inget sparades.", "IMPORT_TEACHING_POST_GONE");
+  const elsewhere = apiError(404, "Timplansposten finns inte.", "TEACHING_POST_NOT_FOUND");
+
+  it("says that nothing was saved and to read the file in again, in both languages", () => {
+    expect(apiErrorText(gone, swedish)).toMatch(/Inget sparades\. Läs in filen igen\./);
+    expect(apiErrorText(gone, english)).toMatch(/Nothing was saved\. Read the file in again\./);
+  });
+
+  it("is not the sentence of a post that is not in the year", () => {
+    expect(apiErrorText(gone, swedish)).not.toBe(apiErrorText(elsewhere, swedish));
+    expect(apiErrorText(gone, english)).not.toBe(apiErrorText(elsewhere, english));
+  });
+
+  it("calls the post a curriculum entry in English, as the navigation does (a teaching post is a tjänst)", () => {
+    expect(apiErrorText(gone, english)).toMatch(/curriculum entry/);
+    expect(apiErrorText(gone, english)).not.toMatch(/teaching post/i);
   });
 });

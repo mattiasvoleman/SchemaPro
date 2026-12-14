@@ -416,12 +416,13 @@ export function hasAlternatives(
 }
 
 /**
- * Hours as this page prints them: the decimal comma, no group separator, one
+ * Hours as this page prints them: the reader's decimal mark, no group separator, one
  * decimal at most and none for a whole number — lib/teaching-hours'
  * formatHours convention, for a figure that is already in hours (the check
  * hands hours out, rounded by its own rules; this only spells them).
  */
-export function formatH(value: number): string {
+export function formatH(value: number, locale = "sv"): string {
   const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace(".", ",");
+  if (Number.isInteger(rounded)) return String(rounded);
+  return locale === "sv" ? rounded.toFixed(1).replace(".", ",") : rounded.toFixed(1);
 }

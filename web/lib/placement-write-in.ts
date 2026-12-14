@@ -6,7 +6,7 @@ import { REQUIREMENT_PLACEMENTS_KEY } from "@/lib/requirement-placements";
  * SKRIV IN FÖRLÄGGNINGARNA (E4b), the web's half: what a write of the year's förläggningar to the grundschema would do (GET), and the write (POST). The gateway's
  * side is src/requirement-placements/placement-write-in.* (the service says what is written, replaced and left, and why).
  *
- * Kept in a module of its own, fetched with the dialog the first time somebody presses the button: the week of förläggningar has no bytes to spare (components/schedule/write-in-dialog.tsx).
+ * Kept in a module of its own, fetched with the dialog the first time somebody presses the button: the week of förläggningar has no bytes to spare (components/placements/write-in-dialog.tsx).
  */
 
 /** Why a förläggning was left: the week does not hold it (or the generator would not take its room), it leaves the room to the engine, or it is a parallel block's. */
