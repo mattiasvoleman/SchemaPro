@@ -19,6 +19,7 @@ import type { ScheduleVersionsService } from '../calendar/schedule-versions.serv
 import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
 import { forBigKeyWrite, ROWS_PER_LESSON } from '../database/plan-hygiene';
+import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -5377,8 +5378,10 @@ export class OptimizationProxyService {
     /**
      * `fellBack` is filled in, for a caller that wants to say so, when the call had to be sent again without a field the
      * engine is too old for and the answer is the same week laid without it (startLessons, M9).
+     * `signal` aborts the call when whoever it is made for has gone: the connection is closed, which the engine reads and
+     * stops its search by, and the call ends as clientGone() and not as an engine that could not be reached (g711 M1).
      */
-    options: { timeoutMs?: number; fellBack?: { startLessons?: boolean } } = {},
+    options: { timeoutMs?: number; fellBack?: { startLessons?: boolean }; signal?: AbortSignal } = {},
   ): Promise<TResponse> {
     const url = `${this.aiConfig.baseUrl}${path}`;
     // THE CALL'S WAIT, stated for the module's client AND for rxjs below, from one number: the caller's
@@ -5458,6 +5461,7 @@ export class OptimizationProxyService {
             // waits by anything else (the engine's own ceiling, a candidate's budget) states it, or the
             // client would cut it off at the default first.
             ...(waitMs !== (this.aiConfig.timeoutMs ?? FALLBACK_WAIT_MS) ? { timeout: waitMs } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
           })
           .pipe(
             timeout(waitMs),
@@ -5479,6 +5483,8 @@ export class OptimizationProxyService {
              * only thing that separates them.
              */
             catchError((error: unknown) => {
+              // THE CALL WAS ABORTED BY US: its caller has gone. First, since an aborted request has no response and would be read as an engine that could not be reached.
+              if (options.signal?.aborted) throw clientGone();
               // THE WAIT RAN OUT, by either clock. rxjs's timeout() and the HTTP client's own `timeout` are given
               // the same number of milliseconds (above), and the client's fires first: measured against a server
               // that never answers, 40 of 40 calls ended in an AxiosError "timeout of Nms exceeded" (ECONNABORTED,

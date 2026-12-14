@@ -20,23 +20,29 @@ async function open(page: Page, baseURL: string) {
   await freezeClock(page);
   const misses = watchStubMisses(page);
   const asked: Array<Record<string, unknown>> = [];
+  const askIds: Array<string | null> = [];
   const taken: Array<Record<string, unknown>> = [];
   page.on("request", (request) => {
     if (request.method() !== "POST") return;
-    if (request.url().endsWith("/api/v1/board-fill/ask-engine")) asked.push(request.postDataJSON() as Record<string, unknown>);
-    if (request.url().endsWith("/api/v1/board-fill/apply")) taken.push(request.postDataJSON() as Record<string, unknown>);
+    // The question carries its id in the query (`?askId=`), so the path is what names the route.
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/board-fill/ask-engine") {
+      askIds.push(url.searchParams.get("askId"));
+      asked.push(request.postDataJSON() as Record<string, unknown>);
+    }
+    if (url.pathname === "/api/v1/board-fill/apply") taken.push(request.postDataJSON() as Record<string, unknown>);
   });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(PAGE);
   await settle(page);
   await expect(page.getByRole("heading", { level: 1, name: "Grundschema" })).toBeVisible();
-  return { misses, asked, taken };
+  return { misses, asked, askIds, taken };
 }
 
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Lägg det som går" });
 
 test("Fråga motorn: asks about the scope, draws what the engine laid as a proposal, says how many lessons were kept as locks, and Ta in sends the engine's basis", async ({ page, baseURL }) => {
-  const { misses, asked, taken } = await open(page, baseURL!);
+  const { misses, asked, askIds, taken } = await open(page, baseURL!);
   await page.getByRole("button", { name: "Lägg det som går", exact: true }).click();
   await dialog(page).getByRole("radio", { name: "Hela skolan (2 kvar)" }).check();
   await dialog(page).getByRole("button", { name: "Fråga motorn", exact: true }).click();
@@ -47,6 +53,9 @@ test("Fråga motorn: asks about the scope, draws what the engine laid as a propo
   await expect(page.locator("[data-fill-box]")).toContainText("Engelska 7B 09:00");
   expect(asked).toHaveLength(1);
   expect(asked[0]).toMatchObject({ scope: "SCHOOL" });
+  // The id Avbryt names the question by is in the query, and not in the body, which an older gateway would refuse (g747).
+  expect(asked[0]).not.toHaveProperty("askId");
+  expect(askIds[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 
   await dialog(page).getByRole("button", { name: "Ta in i schemat" }).click();
   await expect.poll(() => taken.length).toBe(1);

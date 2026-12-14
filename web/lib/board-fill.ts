@@ -375,14 +375,25 @@ export interface AskRequest {
   hold?: AskHold[];
   /** The `basis` of the proposal `hold` comes from: a held place is a place of that week, and the gateway refuses the question as Ta in does when the grundschema has moved since. */
   basis?: string;
+  /** The page's own name for the question (a uuid): Avbryt asks the gateway to let go of it by this (cancelAsk). Sent in the query, which a gateway before the field ignores. */
+  askId?: string;
 }
 
 /** The answer, or null for one that is not the gateway's (a proxy's page, an older gateway's body). */
 export async function askEngine(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer | null> {
-  const answer = await api.post<AskAnswer>("/api/v1/board-fill/ask-engine", request, signal);
+  const { askId, ...body } = request;
+  const answer = await api.post<AskAnswer>(`/api/v1/board-fill/ask-engine${askId === undefined ? "" : `?askId=${encodeURIComponent(askId)}`}`, body, signal);
   if (!(answer && answer.answeredBy === "ENGINE" && (ASK_OUTCOMES as readonly string[]).includes(answer.outcome) && typeof answer.basis === "string" && Array.isArray(answer.placed))) return null;
   // The lines of the proof are read as a list: an answer that has none (a gateway older than the field) has an empty one, and the dialog never meets `undefined`.
   return Array.isArray(answer.conflicts) ? answer : ({ ...answer, conflicts: [] } as AskAnswer);
+}
+
+/**
+ * Avbryt's own call: lets go of the question with this id on the gateway, for a road on which the closed connection does not reach it (g747). Nothing is said when it fails: a gateway before the route
+ * answers 404, and the closed connection is then what there is.
+ */
+export async function cancelAsk(askId: string): Promise<void> {
+  await api.delete(`/api/v1/board-fill/ask-engine/${encodeURIComponent(askId)}`).catch(() => undefined);
 }
 
 /** What a question the gateway refused is, for the dialog to say. */

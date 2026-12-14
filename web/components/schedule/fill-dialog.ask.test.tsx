@@ -20,8 +20,9 @@ const propose = vi.hoisted(() => vi.fn());
 const ask = vi.hoisted(() => vi.fn());
 const apply = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
+const cancel = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn(), dismiss: vi.fn(), loading: vi.fn() }));
-vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, askEngine: ask, applyFill: apply }));
+vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, askEngine: ask, cancelAsk: cancel, applyFill: apply }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -82,6 +83,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   propose.mockReset().mockResolvedValue(FILL);
   ask.mockReset().mockResolvedValue(answerOf());
+  cancel.mockReset().mockResolvedValue(undefined);
   apply.mockReset().mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [{ key: "k1", lessonId: "l1", created: true, noRoom: false }], moved: [] });
   fetchTray.mockReset().mockResolvedValue(trayOf(3));
   for (const fn of Object.values(toast)) fn.mockReset();
@@ -100,7 +102,7 @@ describe("what is said before the question is asked", () => {
     expect(screen.getByText(/Motorn lägger hela urvalet på en gång med allt annat där det står/)).toBeTruthy();
     expect(screen.getByText(/högst 20/)).toBeTruthy();
     await askNow();
-    expect(ask.mock.calls[0]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1" });
+    expect(ask.mock.calls[0]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1", askId: expect.any(String) });
   });
 
   it("says before it asks that a selection of more than thirty bricks may take all twenty seconds and end in 'hann inte avgöra'", async () => {
@@ -351,7 +353,7 @@ describe("the question about only what was left over", () => {
     await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
     expect(propose).toHaveBeenCalledTimes(1);
     expect(propose.mock.calls[0]![0]).not.toHaveProperty("mayMove");
-    expect(ask.mock.calls[1]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1", hold: [{ key: "k1", dayOfWeek: 2, startTime: "09:00", roomId: null }], basis: FILL.basis });
+    expect(ask.mock.calls[1]![0]).toEqual({ academicYearId: "y1", scope: "CLASS", studentGroupId: "g1", hold: [{ key: "k1", dayOfWeek: 2, startTime: "09:00", roomId: null }], basis: FILL.basis, askId: expect.any(String) });
     // The proposal is what the fill laid and what the engine laid, and Ta in takes in both.
     expect(await screen.findByText(/Lade 3 av 3/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Ta in i schemat$/ }));
@@ -441,8 +443,41 @@ describe("what the page holds to while a question is on its way and after it (g5
     fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
     const asking = await screen.findByRole("button", { name: /^Frågar motorn…$/ });
     expect((asking as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Avbryt släpper frågan: ingenting skrivs, motorn slutar räkna och du kan fråga igen direkt.")).toBeTruthy();
     fireEvent.click(asking);
     expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  // g747 MEDEL 1: the closed connection may not reach the gateway, so Avbryt also names the question to it.
+  it("names the question it gives up to the gateway, by the id the question was asked with: Avbryt, and closing the dialog", async () => {
+    ask.mockReturnValue(new Promise(() => undefined));
+    const first = view();
+    await askNow();
+    const asked = (ask.mock.calls[0]![0] as { askId: string }).askId;
+    expect(asked).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    expect(cancel.mock.calls).toEqual([[asked]]);
+    first.unmount();
+    // The one that was let go of is not named again.
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    cancel.mockClear();
+    ask.mockClear();
+    const second = view();
+    await askNow();
+    const next = (ask.mock.calls[0]![0] as { askId: string }).askId;
+    expect(next).not.toBe(asked);
+    second.unmount();
+    expect(cancel.mock.calls).toEqual([[next]]);
+  });
+
+  it("names no question to the gateway once it is answered", async () => {
+    const page = view();
+    await askNow();
+    await screen.findByText(/Motorn lade/);
+    page.unmount();
+    expect(cancel).not.toHaveBeenCalled();
   });
 
   it("lets the question go with Avbryt, which gives the button back and says nothing of an answer that comes after (g572 L-6)", async () => {
@@ -451,8 +486,13 @@ describe("what the page holds to while a question is on its way and after it (g5
     view();
     await screen.findByRole("option", { name: /7A \(\d+ kvar\)/ });
     expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
+    expect(screen.queryByText(/Avbryt släpper frågan/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    // g711 M1: what Avbryt does is the request's own abort (the browser closes the connection, which is all the gateway and the engine go by), and the hint says what it does only while the question is on its way.
+    const given = ask.mock.calls[0]![1] as AbortSignal;
+    expect(given.aborted).toBe(true);
+    expect(screen.queryByText(/Avbryt släpper frågan/)).toBeNull();
     const again = await screen.findByRole("button", { name: /^Fråga motorn$/ });
     expect((again as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();

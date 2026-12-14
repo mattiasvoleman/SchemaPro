@@ -52,6 +52,8 @@ describe('Lägg det som går (e2e)', () => {
   const apply = (body: unknown) => request(http()).post('/api/v1/board-fill/apply').send(body as object);
   const askEngine = (body: unknown) => request(http()).post('/api/v1/board-fill/ask-engine').send(body as object);
   const release = (body: unknown) => request(http()).post('/api/v1/board-fill/release').send(body as object);
+  const cancelAsk = (askId: string) => request(http()).delete(`/api/v1/board-fill/ask-engine/${askId}`);
+  const ASK_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
   const LESSON_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const item = { key: KEY, dayOfWeek: 2, startTime: '09:00' };
 
@@ -72,6 +74,7 @@ describe('Lägg det som går (e2e)', () => {
     await apply({ academicYearId: YEAR_ID, basis: BASIS, items: [item] }).expect(401);
     await askEngine({ academicYearId: YEAR_ID, scope: 'SCHOOL' }).expect(401);
     await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID] }).expect(401);
+    await cancelAsk(ASK_ID).expect(401);
   });
 
   it('is an administrator\'s and no teacher\'s, no pupil\'s, and not that of the one who only reads', async () => {
@@ -115,6 +118,28 @@ describe('Lägg det som går (e2e)', () => {
     await askEngine({ academicYearId: YEAR_ID, scope: 'EVERYTHING' }).set(as).expect(400);
     await askEngine({ academicYearId: YEAR_ID, scope: 'CLASS' }).set(as).expect(400);
     await askEngine({ academicYearId: YEAR_ID, scope: 'BRICKS', bricks: [] }).set(as).expect(400);
+    expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  // Avbryt's own call (g747 MEDEL 1): for a road on which the closed connection does not reach the API.
+  it('lets a question go at the same door as it is asked at, and the question that was cancelled first is not taken', async () => {
+    for (const role of [Role.TEACHER, Role.STUDENT, Role.GUARDIAN]) await cancelAsk(ASK_ID).set('x-test-user', asUser({ role })).expect(403);
+    await cancelAsk(ASK_ID).set('x-test-user', asUser({ adminProfile: 'LASARE' as never })).expect(403);
+    const as = { 'x-test-user': asUser({}) };
+    await cancelAsk('x').set(as).expect(400);
+    // 204 whether there was a question or not. The one this names has not arrived yet, so it is not taken when it does: 499, with nothing read.
+    await cancelAsk(ASK_ID).set(as).expect(204);
+    const body = { academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: GROUP_ID };
+    await askEngine(body).query({ askId: 'x' }).set(as).expect(400);
+    await askEngine(body).query({ askId: ASK_ID.toUpperCase() }).set(as).expect(499);
+    expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('takes a question\'s id for the same id whatever its case: Avbryt\'s own call and the question may spell it differently', async () => {
+    const as = { 'x-test-user': asUser({}) };
+    const other = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    await cancelAsk(other.toUpperCase()).set(as).expect(204);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: GROUP_ID }).query({ askId: other }).set(as).expect(499);
     expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
   });
 

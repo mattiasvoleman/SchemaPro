@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 
 from app.config import Settings
 from app.dependencies import get_app_settings, verify_api_key
-from app.exceptions import SolverTimeoutError
+from app.exceptions import SolveCancelledError, SolverTimeoutError
 from app.logging_config import get_logger
 from app.schemas.schedule import OptimizeScheduleRequest, OptimizeScheduleResponse, SearchOptions
+from app.solve_cancel import CURRENT, CancelToken
 from app.solve_load import ANALYSIS, GENERATION, SOLVE_LOAD
 from app.solver.scheduler_solver import SchedulerSolver, settings_for_search
 from app.timing import BUILD_HEADROOM_SECONDS, ceiling_seconds, generation_limits
@@ -68,9 +70,53 @@ def solve_ceiling_seconds(
     )
 
 
+# How often a stop is said again while the solve has not ended (CancelToken.cancel).
+_STOP_AGAIN_SECONDS = 0.1
+
+
+async def _until_gone(caller: Request) -> None:
+    """Returns when the caller disconnects.
+
+    The body has been read by now, so the next message is the disconnect. `receive()` and NOT
+    `Request.is_disconnected()`: behind the app's http middlewares that one never sees it (test_solve_cancel.py).
+    """
+    while (await caller.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _stopped_with_its_caller(
+    work: asyncio.Future[OptimizeScheduleResponse],
+    caller: Request | None,
+    cancel: CancelToken,
+    request_id: str,
+) -> OptimizeScheduleResponse:
+    """`work`, stopped if `caller` goes first. Without a caller (a direct call, a test) it is `work`."""
+    if caller is None:
+        return await work
+    gone = asyncio.ensure_future(_until_gone(caller))
+    began = time.monotonic()
+    try:
+        await asyncio.wait({work, gone}, return_when=asyncio.FIRST_COMPLETED)
+        # A watch that failed says nothing about the caller: the solve goes on.
+        if not work.done() and gone.exception() is None:
+            # How long the call had gone on: what a Generera whose wait ran out leaves in the engine's log now that it is stopped and no longer ends in an optimization_completed.
+            logger.info("solve_caller_gone", request_id=request_id, elapsed_seconds=round(time.monotonic() - began, 1))
+            while not work.done():
+                cancel.cancel()
+                await asyncio.wait({work}, timeout=_STOP_AGAIN_SECONDS)
+        return await work
+    except asyncio.CancelledError:
+        # The ceiling passed (run_solver's wait_for): as before, the wait ends and the thread is not stopped.
+        work.cancel()
+        raise
+    finally:
+        gone.cancel()
+
+
 async def run_solver(
     payload: OptimizeScheduleRequest,
     settings: Settings,
+    caller: Request | None = None,
 ) -> OptimizeScheduleResponse:
     """Run the CPU-bound solve off the event loop with a hard ceiling.
 
@@ -79,6 +125,9 @@ async def run_solver(
     seconds, whose probe is then fifteen, is answered 503 at seventy-five, not
     at a Generera's 110. `settings` is the app's and is never written to;
     settings_for_search returns a copy when the request brings a budget.
+
+    `caller` is the request being answered: when it disconnects (the gateway closes it when the school presses
+    Avbryt, g711 M1) the search is stopped and SolveCancelledError raised.
     """
     settings = settings_for_search(settings, payload.search)
     solver = SchedulerSolver(settings)
@@ -101,11 +150,22 @@ async def run_solver(
                 )
             return solver.solve(payload)
 
+    cancel = CancelToken()
+
+    async def solved() -> OptimizeScheduleResponse:
+        # Set in this task's own context, which to_thread copies to the solver's thread.
+        CURRENT.set(cancel)
+        return await asyncio.to_thread(counted)
+
     try:
         return await asyncio.wait_for(
-            asyncio.to_thread(counted),
+            _stopped_with_its_caller(asyncio.ensure_future(solved()), caller, cancel, str(payload.request_id)),
             timeout=timeout,
         )
+    except SolveCancelledError:
+        # The thread has ended. Said here and not by the route's handler, which has no request id: two callers who go at once are told apart.
+        logger.info("solve_cancelled", request_id=str(payload.request_id))
+        raise
     except asyncio.TimeoutError:
         logger.error("optimization_timed_out", request_id=str(payload.request_id))
         # The solve's thread is still running (it cannot be stopped from here),
@@ -173,12 +233,13 @@ def log_optimization_completed(response: OptimizeScheduleResponse) -> None:
 )
 async def optimize_schedule(
     payload: OptimizeScheduleRequest,
+    request: Request,
     settings: Settings = Depends(get_app_settings),
 ) -> OptimizeScheduleResponse:
     """Accept anonymized scheduling demand and return a weekly master timetable."""
     log_optimization_requested(payload)
 
-    response = await run_solver(payload, settings)
+    response = await run_solver(payload, settings, request)
 
     log_optimization_completed(response)
     return response

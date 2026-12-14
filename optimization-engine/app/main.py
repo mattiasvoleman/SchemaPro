@@ -32,6 +32,7 @@ from app.dependencies import get_app_settings, verify_api_key
 from app.exceptions import (
     InvalidScheduleInputError,
     OptimizationEngineError,
+    SolveCancelledError,
     SolverBuildError,
     SolverTimeoutError,
     error_payload,
@@ -115,11 +116,12 @@ def create_legacy_schedule_router() -> APIRouter:
     )
     async def schedule_legacy(
         payload: OptimizeScheduleRequest,
+        request: Request,
         settings: Settings = Depends(get_app_settings),
     ) -> OptimizeScheduleResponse:
         # The same two lines /api/v1/optimize says: this is the door the gateway uses.
         log_optimization_requested(payload)
-        response = await run_solver(payload, settings)
+        response = await run_solver(payload, settings, request)
         log_optimization_completed(response)
         return response
 
@@ -235,6 +237,18 @@ def register_exception_handlers(application: FastAPI) -> None:
                 message=str(exc),
                 details=details,
             ),
+        )
+
+    @application.exception_handler(SolveCancelledError)
+    async def solve_cancelled_handler(
+        request: Request,
+        exc: SolveCancelledError,
+    ) -> JSONResponse:
+        # Nobody reads it: the caller went, which is why the search was stopped (run_solver logged it). 499, as the
+        # gateway writes for the same thing, and not an error of the engine's.
+        return JSONResponse(
+            status_code=499,
+            content=error_payload(code="SOLVE_CANCELLED", message=str(exc)),
         )
 
     @application.exception_handler(OptimizationEngineError)

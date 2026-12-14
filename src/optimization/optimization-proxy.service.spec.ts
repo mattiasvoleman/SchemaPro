@@ -1787,6 +1787,41 @@ describe('OptimizationProxyService', () => {
       }
     });
 
+    it('closes the call when its caller has gone, and ends it as that and not as an engine that could not be reached (g711 M1)', async () => {
+      // Over a real socket: what the engine stops its search by is the connection closing, which only a real one shows.
+      let received!: () => void;
+      let closed!: () => void;
+      const asked = new Promise<void>((resolve) => (received = resolve));
+      const hungUp = new Promise<void>((resolve) => (closed = resolve));
+      const engine = createServer((req, res) => {
+        res.once('close', closed);
+        req.resume().once('end', received);
+      });
+      await listening(engine);
+      const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      try {
+        const real = new OptimizationProxyService(
+          {} as unknown as PrismaService,
+          new HttpService(),
+          { getOrThrow: () => ({ baseUrl: `http://127.0.0.1:${portOf(engine)}`, apiKey: 'k'.repeat(32), timeoutMs: 60_000 }) } as unknown as ConfigService,
+        );
+        const gone = new AbortController();
+        const answer = real.callAiEngine('/v1/schedule', {}, maps(), { timeoutMs: 45_000, signal: gone.signal });
+        const refused = expect(answer).rejects.toMatchObject({ status: 499 });
+        await asked;
+        gone.abort();
+
+        await refused;
+        await hungUp;
+        expect(logged).not.toHaveBeenCalled();
+      } finally {
+        logged.mockRestore();
+        engine.closeAllConnections();
+        engine.close();
+      }
+    });
+
     it('answers 503 and not 502 when the engine never responded', async () => {
       /*
        * This used to assert 502, and 502 was the wrong answer.
