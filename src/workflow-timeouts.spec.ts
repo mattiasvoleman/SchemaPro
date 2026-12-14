@@ -1,23 +1,36 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /*
- * Every job of both workflows has a `timeout-minutes` (g542 L-5).
+ * Every job of every workflow has a `timeout-minutes` (g542 L-5, and g739 F11: every file of .github/workflows, so that a third workflow is held to it the day it is added).
  *
  * A job without one is cut at GitHub's 360 minutes, so a hung step (a database that never answers, a download that never ends, a browser that does not start) holds a runner for six
  * hours and the pull request's checks stay yellow for as long. Five of ci.yml's eight jobs had none until 2026-12-14. A limit is for a hang and not for a slow night, which is why this
  * holds it only to be set and not to be over two hours: the value of each is its job's own business (the comment at it says what it was set from).
  *
- * It reads the two workflow files and imports nothing from src/, so no Stryker slice runs it (stryker.conf.json's ignorePatterns need no entry).
+ * A job that calls a reusable workflow (`uses:` at the job's own level) is left out: GitHub refuses a `timeout-minutes` beside it, and the called workflow's own jobs are held in its own file.
+ *
+ * It reads the workflow files and imports nothing from src/, so no Stryker slice runs it (stryker.conf.json's ignorePatterns need no entry).
  */
-const WORKFLOWS = ['ci.yml', 'quality-gates.yml'];
 const LONGEST_MINUTES = 120;
+const WORKFLOW_DIR = join(__dirname, '..', '.github/workflows');
+
+/** Every workflow file of the checkout, by name. */
+function workflowFiles(): string[] {
+  try {
+    return readdirSync(WORKFLOW_DIR).filter((name) => /\.ya?ml$/.test(name)).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`no ${WORKFLOW_DIR}: this spec reads the workflows from the checkout, and a copy of the sources without .github cannot run it`);
+    throw error;
+  }
+}
+const WORKFLOWS = workflowFiles();
 
 /** A job's key line under `jobs:` (GitHub lets an id hold letters, digits, `-` and `_`; a comment may follow the colon). */
 const JOB_KEY = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/;
 
 function readWorkflow(file: string): string[] {
-  const path = join(__dirname, '..', '.github/workflows', file);
+  const path = join(WORKFLOW_DIR, file);
   try {
     return readFileSync(path, 'utf8').split(/\r?\n/);
   } catch (error) {
@@ -42,6 +55,8 @@ function timeoutsOf(lines: string[]): Map<string, number | null> {
     }
     const minutes = /^ {4}timeout-minutes:\s*(\d+)\s*(?:#.*)?$/.exec(line)?.[1];
     if (current && minutes) out.set(current, Number(minutes));
+    // A job that calls a reusable workflow has no steps of its own to hang, and GitHub refuses a limit beside `uses:`.
+    if (current && /^ {4}uses:\s*\S/.test(line)) out.delete(current);
   }
   return out;
 }
@@ -54,6 +69,11 @@ describe('the timeouts of the workflows’ jobs', () => {
     expect(without).toEqual([]);
     const long = [...jobs].filter(([, minutes]) => minutes !== null && (minutes < 1 || minutes > LONGEST_MINUTES)).map(([key, minutes]) => `${key}: ${minutes}`);
     expect(long).toEqual([]);
+  });
+
+  it('reads every workflow file there is, and at least the two it was written for (a directory that read as empty would pass every row)', () => {
+    expect(WORKFLOWS).toEqual(expect.arrayContaining(['ci.yml', 'quality-gates.yml']));
+    expect(WORKFLOWS.every((file) => /\.ya?ml$/.test(file))).toBe(true);
   });
 
   it('knows the jobs it counts: the eight of ci.yml are all read', () => {
@@ -80,5 +100,10 @@ describe('the timeouts of the workflows’ jobs', () => {
       '    timeout-minutes: 9',
     ];
     expect([...timeoutsOf(lines)]).toEqual([['a', null], ['b', 30], ['c', null]]);
+  });
+
+  it('leaves a job that calls a reusable workflow out, and counts the one beside it', () => {
+    const lines = ['jobs:', '  calls:', '    uses: ./.github/workflows/other.yml', '  runs:', '    runs-on: ubuntu-latest', '    timeout-minutes: 10', '    steps:', '      - uses: actions/checkout@x'];
+    expect([...timeoutsOf(lines)]).toEqual([['runs', 10]]);
   });
 });
