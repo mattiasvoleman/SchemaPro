@@ -7,7 +7,7 @@ import {
 import { PrismaClient } from '@prisma/client';
 import type { Prisma, PrismaPromise } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { createPgAdapter } from './pool-config';
+import { createPgAdapter, timeZoneWarning } from './pool-config';
 
 /**
  * How long a transaction may wait for one of the pool's connections before it
@@ -225,6 +225,7 @@ export class PrismaService
   async onModuleInit(): Promise<void> {
     await this.$connect();
     await this.assertRlsIsEnforceable();
+    await this.warnIfNotUtc();
     this.logger.log('Prisma connected.');
   }
 
@@ -288,6 +289,20 @@ export class PrismaService
           'policies do not apply to it. DATABASE_URL should use a role that ' +
           'owns nothing (see docs/DEPLOYMENT.md §3).',
       );
+    }
+  }
+
+  /**
+   * Says so in the log when the session this boot connected as is not in UTC (timeZoneWarning, pool-config.ts; g706 avsnitt 2). Never refuses to start, and a read that fails
+   * is a warning too: the zone is a thing the API assumes and does not set, and one connection of the pool is all that is asked.
+   */
+  private async warnIfNotUtc(): Promise<void> {
+    try {
+      const [row] = await this.$queryRaw<Array<{ timeZone: string }>>`SELECT current_setting('TimeZone') AS "timeZone"`;
+      const warning = timeZoneWarning(row?.timeZone);
+      if (warning !== null) this.logger.warn(warning);
+    } catch {
+      this.logger.warn("The database session's time zone could not be read, so it is not known to be UTC.");
     }
   }
 

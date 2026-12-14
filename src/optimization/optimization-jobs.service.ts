@@ -41,7 +41,8 @@ import {
   type ConflictView,
 } from './stored-conflicts';
 import { GENERATE_STALE, lockYearForGrundschemaEdit, lockYearForSolveStart, SCHEDULE_BUSY } from './regeneration-lock';
-import { runFailureOf, type RunFailure } from './run-failure';
+import { failureAfterTheAnswer, runFailureOf, type RunFailure } from './run-failure';
+import { retryOnceIfBusyOrConflictOrConnectionLost } from '../database/pool-wait';
 import {
   ABANDONED_MESSAGE,
   abandonedAt,
@@ -974,6 +975,9 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
     rules?: ScheduleRules,
     startFrom?: StartRequest,
   ): Promise<void> {
+    // True once triggerScheduling has returned: the engine has answered and, when the answer was a timetable, the week was written (it also returns when nothing was, an INFEASIBLE or a TIMEOUT).
+    // What fails after it is the write of the run's own end, and its stored sentence is worded for both: "what it wrote, if it wrote anything".
+    let answered = false;
     try {
       // Inside the try, not before it. This is the first database write after
       // the request has already returned — a pool exhaustion or a failover here
@@ -998,8 +1002,11 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
         // The engine's answer is kept in this row until the week is written (OptimizationProxyService.keepAnswer).
         { jobId },
       );
+      answered = true;
       const conflicts: AiEngineConflictAnalysis | null | undefined = response.conflicts;
-      await this.update(jobId, user, {
+      // The end of a run that has written its week is the write that must not be lost to a full pool (g736 F2): the same write twice is the same row, so it is made once more when the pool
+      // had no connection for it, when the database aborted it for another writer, and when the connection was lost under it. The second refusal is stored as the end that was not recorded.
+      await retryOnceIfBusyOrConflictOrConnectionLost(() => this.update(jobId, user, {
         status: 'SUCCEEDED',
         solverStatus: response.status,
         lessonsGenerated: response.lessons.length,
@@ -1033,10 +1040,11 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
         // column is null for every other, and a row is written once.
         ...(response.startedFrom ? { startedFrom: response.startedFrom as unknown as Prisma.InputJsonValue } : {}),
         finishedAt: new Date(),
-      });
+      }), (error) => this.logger.warn(`Optimization job end is written once more [jobId=${jobId}, ${errorName(error)}]`));
     } catch (error) {
       this.logger.warn(`Optimization job failed [jobId=${jobId}]`);
-      await this.fail(jobId, user, runFailureOf(error, (refused) => (refused instanceof WorkDaysRefusal ? refused.subjectIds : []))).catch(() => undefined);
+      const failure = runFailureOf(error, (refused) => (refused instanceof WorkDaysRefusal ? refused.subjectIds : []));
+      await this.fail(jobId, user, answered ? failureAfterTheAnswer(failure) : failure).catch(() => undefined);
     } finally {
       this.untrack(jobId);
     }
@@ -1050,7 +1058,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
    * find its basis changed and throw it away. The run ends GENERATE_STALE, as it always has, and the answer goes with it.
    */
   private async fail(jobId: string, user: AuthenticatedUser, failure: RunFailure): Promise<void> {
-    await this.prisma.withRls(user, async (tx) => {
+    // Made once more as the run's end is (run): the same read and the same write twice is the same row, and a run whose failure was not stored stays RUNNING until its lease runs out (g736b).
+    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
       const held = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { answerStoredAt: true } });
       const stale = failure.code === GENERATE_STALE;
       const kept = held?.answerStoredAt != null && !stale;
@@ -1065,7 +1074,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
           finishedAt: new Date(),
         },
       });
-    });
+    }), (error) => this.logger.warn(`Optimization job failure is written once more [jobId=${jobId}, ${errorName(error)}]`));
   }
 
   /** Starts renewing the run's lease, and remembers it for a restart (onModuleDestroy). */
