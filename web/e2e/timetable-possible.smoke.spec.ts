@@ -132,7 +132,7 @@ test("Grundschemat: 1 takes the marker to the best time and Enter lays the lesso
   await page.keyboard.press("Space");
   await expect(page.locator("[data-possible-day]").first()).toBeAttached();
   await page.keyboard.press("9");
-  await expect.poll(async () => (await status.textContent()) ?? "").toMatch(/förslag 9|Det finns inget förslag 9|förslag 9\./);
+  await expect.poll(async () => (await status.textContent()) ?? "").toMatch(/förslag 9/);
   expect(misses, MISSES).toEqual([]);
 });
 

@@ -69,13 +69,13 @@ describe("the catalogue of Utgå från ett schema", () => {
 
   it("says the counts of a run in whole sentences, with the plural of one lesson right", () => {
     expect(say(sv, "sv", ["startNoteCounts"], { total: 180, held: 171, moved: 9, laid: 0 })).toBe(
-      "Av 180 lektioner hölls 171 där de låg, 9 flyttades och 0 lades nya.",
+      "Av 180 lektioner som motorn lade hölls 171 där de låg, 9 flyttades och 0 lades nya. Låsta och förlagda lektioner räknas inte med.",
     );
-    expect(say(sv, "sv", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Av 1 lektion hölls");
+    expect(say(sv, "sv", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Av 1 lektion som motorn lade hölls");
     expect(say(en, "en", ["startNoteCounts"], { total: 180, held: 171, moved: 9, laid: 0 })).toBe(
-      "Of 180 lessons, 171 were held where they were, 9 were moved and 0 were laid new.",
+      "Of 180 lessons the engine laid, 171 were held where they were, 9 were moved and 0 were laid new. Locked and placed lessons are not counted.",
     );
-    expect(say(en, "en", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Of 1 lesson,");
+    expect(say(en, "en", ["startNoteCounts"], { total: 1, held: 1, moved: 0, laid: 0 })).toContain("Of 1 lesson the engine laid,");
   });
 
   it("says what Håll resten did in whole sentences, with the plural of one lesson right and nothing about lessons that moved", () => {
