@@ -8,11 +8,23 @@
  */
 type CodeTable = Readonly<Record<string, readonly string[]>>;
 
-/** The longest a refusal waits for the table: a chunk request that hangs must not hang the page's answer with it. */
-export const PROBLEM_CODES_WAIT_MS = 3_000;
+/**
+ * The longest a refusal waits for the table: a chunk request that hangs must not hang the page's answer with it. A dialog whose buttons are off while its request runs stays so that
+ * long, so the wait is short: the chunk (under 4 KB gzipped) is asked for with the page's first request, long before a click in most cases.
+ */
+export const PROBLEM_CODES_WAIT_MS = 1_500;
 
 let table: CodeTable | null = null;
 let loading: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+/** Told when the table has come (the `subscribe` of useSyncExternalStore: lib/use-problem-codes.ts). */
+export function onProblemCodes(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 /** The table when it has come, and null before. */
 export const problemCodeTable = (): CodeTable | null => table;
@@ -22,6 +34,7 @@ export function loadProblemCodes(): Promise<void> {
   loading ??= import("@/lib/problem-codes").then(
     (module) => {
       table = module.PROBLEM_CODES;
+      for (const listener of listeners) listener();
     },
     () => {
       loading = null;

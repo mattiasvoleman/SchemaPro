@@ -37,6 +37,7 @@ import { cn } from "@/lib/utils";
 import { EXEMPT_RULES, exemptableReasons, type ExemptRule } from "@/lib/exemptions";
 import { type MoveRefusal, moveOf, useLessonJudgement } from "@/lib/lesson-judgement";
 import { problemSentence } from "@/lib/problem-sentences";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import { LessonPossibleTimes } from "@/components/schedule/lesson-possible-times";
 import { LessonRoomChoices } from "@/components/schedule/lesson-room-choices";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
@@ -198,6 +199,8 @@ export function LessonEditDialog({
   year,
   onMerge,
 }: LessonEditDialogProps) {
+  // The judge's reasons are said from the table of codes, which may come after the first of them (lib/use-problem-codes.ts).
+  useProblemCodes();
   const t = useTranslations("timetable");
   const tCommon = useTranslations("common");
   const tDays = useTranslations("days");

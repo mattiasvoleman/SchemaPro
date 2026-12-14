@@ -53,7 +53,7 @@ import {
   type RequirementRow,
   type ResolvedLesson,
 } from './exchange-plan';
-import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_NO_ROW_FITS_THE_YEAR, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -345,8 +345,8 @@ export class ScheduleExchangeService {
         if (lessons.length === 0) {
           throw new BadRequestException({
             message: `Ingen av filens ${parsed.lessons.length} rader hör till läsåret, så ingen version sparades. Förhandsgranska filen för att se vad som saknas.`,
-            code: 'IMPORT_NO_ROW_FITS_THE_YEAR',
-            params: { read: parsed.lessons.length, unreadable: parsed.problems.length, ...unresolved },
+            code: IMPORT_NO_ROW_FITS_THE_YEAR,
+            params: { read: parsed.lessons.length, unreadable: parsed.problems.length },
           });
         }
         // The teachers the file named and this read matched are read about, as a preview records them.

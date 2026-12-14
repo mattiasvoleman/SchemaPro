@@ -23,7 +23,7 @@ const PARAMS_OF: Readonly<Record<string, readonly string[]>> = {
   DUTY_SLOTS_OVERLAP: ['row', 'day', 'start', 'end', 'otherStart', 'otherEnd'], DUTY_TIMES_REVERSED: ['field', 'start', 'end'],
   DUTY_TIME_OFF_GRID: ['field', 'value', 'slot', 'below', 'above'], EMPLOYMENT_FROM_OUTSIDE_YEAR: ['value', 'start', 'end'], EMPLOYMENT_PERIOD_NO_MONDAY: ['from', 'to'],
   EMPLOYMENT_TO_OUTSIDE_YEAR: ['value', 'start', 'end'], FIELD_WHOLE_MINUTES: ['field'], GRADES_REVERSED: ['min', 'max'], HALF_CO_TEACHER_IS_TEACHER: ['post', 'row'],
-  IMPORT_NUL_CHARACTER: ['rows', 'last', 'count', 'more', 'source'], IMPORT_PERSONAL_NUMBER: ['rows', 'last', 'count', 'more', 'source'], IMPORT_TIMPLAN_TOO_LARGE: ['name', 'after', 'max'],
+  IMPORT_NO_ROW_FITS_THE_YEAR: ['read', 'unreadable'], IMPORT_NUL_CHARACTER: ['rows', 'last', 'count', 'more', 'source'], IMPORT_PERSONAL_NUMBER: ['rows', 'last', 'count', 'more', 'source'], IMPORT_TIMPLAN_TOO_LARGE: ['name', 'after', 'max'],
   LANGUAGE_GRADE_OTHER_PLAN: ['row', 'grade'], LANGUAGE_GROUP_NOT_TEACHING: ['row'], LANGUAGE_GROUP_TAKEN: ['row', 'group', 'subject', 'grade'], LANGUAGE_NOT_M2: ['row', 'subject'],
   LANGUAGE_WITHOUT_TIME: ['row', 'subject', 'grade'], LESSON_LENGTH_OFF_GRID: ['minutes', 'slot', 'below', 'above'], LOAD_HORIZON_UNKNOWN: ['value'],
   LOAD_PERIOD_OUTSIDE_YEAR: ['start', 'end'], LOCAL_TIMPLAN_NAME_TAKEN: ['known', 'name'], LUNCH_CLOCK_OUT_OF_DAY: ['which'], LUNCH_LENGTH_OFF_GRID: ['slot'],
@@ -39,7 +39,7 @@ const PARAMS_OF: Readonly<Record<string, readonly string[]>> = {
   TIMPLAN_GRADE_TWICE: ['row', 'grade', 'first'], TIMPLAN_VERSION_OTHER_SCHOOL_FORM: ['version', 'ofForm', 'planForm'], TOO_MANY_REQUESTS: ['seconds'], VALID_TO_BEFORE_FROM: ['to', 'from'],
   ADDRESS_REQUIRED: ['role'], ADULT_DATE_OUT_OF_RANGE: ['earliest', 'latest'], BOARD_FILL_TIMED_OUT: ['lessons', 'seconds'], BOARD_FILL_TOO_MANY: ['asked', 'max', 'kind'],
   HALF_HAS_SUBJECT: ['taken', 'count'], IMPORT_PERIODS_UNREADABLE: ['line', 'text'], IMPORT_UNREADABLE: ['format'], IMPORT_XLSX_UNREADABLE: ['reason', 'rows', 'columns', 'chars'],
-  MERGE_NOT_THE_SAME: ['field', 'more', 'fields'], RESOURCE_IS_LET_OUT: ['series'], SCHOOL_PART_OVERLAPS: ['named', 'name', 'span'], SPLIT_BLOCK: ['block'],
+  MERGE_NOT_THE_SAME: ['field', 'second', 'more', 'fields'], RESOURCE_IS_LET_OUT: ['series'], SCHOOL_PART_OVERLAPS: ['named', 'name', 'span'], SPLIT_BLOCK: ['block'],
   TERM_ADJUSTED_POST_INVALID: ['kind', 'className', 'subjects'],
 };
 
@@ -79,7 +79,7 @@ const AT_LEAST: Readonly<Record<string, number>> = {
   TIMPLAN_VERSION_OTHER_SCHOOL_FORM: 1, TOO_MANY_REQUESTS: 5, UNKNOWN_FORMAT: 2, VALID_TO_BEFORE_FROM: 2, VERSION_NAME_INVALID: 2, VERSION_SNAPSHOT_INVALID: 9,
   // K2d: the codes that got a sentence of their own in the web.
   ADDRESS_CHANGED_WHILE_INVITING: 1, ADDRESS_OF_AN_INVITED_PERSON: 1, ADDRESS_REQUIRED: 1, ADULT_DATE_OUT_OF_RANGE: 1, BLOCK_HAS_NO_POSTS: 1, BOARD_FILL_TIMED_OUT: 1,
-  BOARD_FILL_TOO_MANY: 2, CREDIT_NAME_INVALID: 1, DECISION_NOT_YOURS: 1, EXTERNAL_BOOKING_RULE_NO_DAYS: 1, HALF_HAS_SUBJECT: 1, HALF_NAMES_NOT_TWO: 1, IMPORT_PERIODS_UNREADABLE: 1,
+  BOARD_FILL_TOO_MANY: 2, CREDIT_NAME_INVALID: 1, DECISION_NOT_YOURS: 1, EXTERNAL_BOOKING_RULE_NO_DAYS: 1, HALF_HAS_SUBJECT: 1, HALF_NAMES_NOT_TWO: 1, IMPORT_NO_ROW_FITS_THE_YEAR: 1, IMPORT_PERIODS_UNREADABLE: 1,
   IMPORT_UNREADABLE: 1, IMPORT_XLSX_UNREADABLE: 1, INVITATION_RATE_LIMITED: 1, MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR: 1, MERGE_NOT_THE_SAME: 2, PERSON_HAS_NO_ADDRESS: 1,
   RESOURCE_IS_LET_OUT: 1, ROOM_GRADES_ORDER: 1, SCHOOL_PART_OVERLAPS: 1, SPLIT_BLOCK: 1, SPLIT_PARKED: 1, TEACHER_TWICE_ON_POST: 4, TERM_ADJUSTED_POST_INVALID: 1,
   TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR: 1, WORK_RULES_TEACHERS_ONLY: 1,

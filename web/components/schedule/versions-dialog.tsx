@@ -29,6 +29,7 @@ import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { handWorkWords } from "@/lib/hand-work-words";
 import { problemSentence } from "@/lib/problem-sentences";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
@@ -136,6 +137,8 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
   const { data, isLoading, error } = useRestoreCheck(versionId);
+  // The check's reasons are said from the table of codes, which may come after the check (lib/use-problem-codes.ts).
+  useProblemCodes();
   if (versionId === null) return null;
   if (isLoading) {
     return (

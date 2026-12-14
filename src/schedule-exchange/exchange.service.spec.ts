@@ -273,8 +273,9 @@ describe('ScheduleExchangeService.saveAsVersion (Ett schema som start, M9)', () 
     expect(thrown).toBeInstanceOf(BadRequestException);
     expect((thrown as BadRequestException).getResponse()).toMatchObject({
       code: 'IMPORT_NO_ROW_FITS_THE_YEAR',
-      params: { read: 2, unreadable: 0, UNKNOWN_GROUP: 2 },
     });
+    // The two the sentence and a client read; why each row was left out is what a preview says.
+    expect((thrown as BadRequestException).getResponse()).toHaveProperty('params', { read: 2, unreadable: 0 });
     expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
     expect(recordRead).not.toHaveBeenCalled();
   });

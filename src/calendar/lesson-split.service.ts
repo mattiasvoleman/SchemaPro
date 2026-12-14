@@ -51,6 +51,21 @@ export { MERGE_NOT_THE_SAME, SPLIT_BLOCK, SPLIT_PARKED };
  * till B (split-band.ts, carryDraft), med rad-id:n och allt som hänger på dem. Bandet sätts i båda lägena: det är också vad en återställning känner igen halvorna på.
  */
 
+/**
+ * The code of each no to a cut, written out so that the web and its contract test can hold them by name: a code made with a template string (`SPLIT_${reason}`) is found by no reader
+ * of the source, and these had no sentence in the web until g735 (src/common/built-codes.spec.ts refuses a code built that way). The web says NOTHING_FROM and NOTHING_IN_PERIOD.
+ * The other four have no sentence, because no page can send what they answer: the pages send the Monday of a week the year has (components/schedule/board-week.tsx and the lesson
+ * dialog, lib/placement-weeks.ts weeksOfYear) with a later Monday or none as `to`, and only a hand-made request writes another day.
+ */
+const SPLIT_CODES: Record<SplitRefusal, string> = {
+  FROM_NOT_A_MONDAY: 'SPLIT_FROM_NOT_A_MONDAY',
+  FROM_OUTSIDE_YEAR: 'SPLIT_FROM_OUTSIDE_YEAR',
+  TO_BEFORE_FROM: 'SPLIT_TO_BEFORE_FROM',
+  NOTHING_FROM: 'SPLIT_NOTHING_FROM',
+  NOTHING_IN_PERIOD: 'SPLIT_NOTHING_IN_PERIOD',
+  INVALID_DATE: 'SPLIT_INVALID_DATE',
+};
+
 /** De sex nekandena av delningen, som en mening vardera: det en person kan göra åt det. */
 const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
   FROM_NOT_A_MONDAY: 'Delningen görs från en måndag. Välj måndagen i den vecka du vill dela från.',
@@ -60,6 +75,9 @@ const SPLIT_REFUSALS: Record<SplitRefusal, string> = {
   NOTHING_IN_PERIOD: 'Lektionen hålls inte under perioden: den infaller i ett lov eller på veckor av en annan paritet. Välj en period där den hålls.',
   INVALID_DATE: 'Datumet finns inte.',
 };
+
+/** The code of each no to a merge, written out so that the web and its contract test can hold them by name. */
+const MERGE_CODES: Record<MergeRefusal, string> = { RECURRENCE: 'MERGE_RECURRENCE', OVERLAP: 'MERGE_OVERLAP', GAP: 'MERGE_GAP' };
 
 const MERGE_REFUSALS: Record<MergeRefusal, string> = {
   RECURRENCE: 'De två lektionerna har olika paritet (udda och jämna veckor): det är två lektioner och inte två halvor.',
@@ -224,7 +242,7 @@ export class LessonSplitService {
     const year = await this.yearOf(tx, lesson);
     const result = splitWindow(windowOf(lesson), year, dto.from, dto.to ?? null, lesson.dayOfWeek);
     if (!result.ok) {
-      throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: `SPLIT_${result.reason}` });
+      throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: SPLIT_CODES[result.reason] });
     }
 
     // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
@@ -357,7 +375,7 @@ export class LessonSplitService {
     const b = (await this.read(tx, dto.secondId))!;
 
     if (a.academicYearId !== b.academicYearId) {
-      throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME, params: { field: 'YEAR', more: 0, fields: '' } });
+      throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME, params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } });
     }
     if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
     const different = differences(a, b);
@@ -367,14 +385,14 @@ export class LessonSplitService {
         message: `De två lektionerna är inte halvor av samma lektion: de skiljer sig i ${words}. Bara veckorna får skilja.`,
         code: MERGE_NOT_THE_SAME,
         // Flat params: the problem filter forwards a code and flat params and drops every other field, so a `fields` list on the body never reached the client. The web
-        // says the first difference in the reader's language and counts the rest (`field`, `more`); `fields` stays for a client that reads the words.
-        params: { field: different[0]!, more: different.length - 1, fields: words },
+        // says the first two differences in the reader's language and counts the rest (`field`, `second`, `more`); `fields` stays for a client that reads the words.
+        params: { field: different[0]!, second: different[1] ?? 'NONE', more: Math.max(different.length - 2, 0), fields: words },
       });
     }
 
     const year = await this.yearOf(tx, a);
     const merged = mergeWindows(windowOf(a), windowOf(b), year, a.dayOfWeek);
-    if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: `MERGE_${merged.reason}` });
+    if (!merged.ok) throw new ConflictException({ message: MERGE_REFUSALS[merged.reason], code: MERGE_CODES[merged.reason] });
 
     // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
     const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];

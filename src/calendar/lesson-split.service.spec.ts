@@ -336,7 +336,7 @@ describe('LessonSplitService', () => {
       tx.masterLesson.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === LESSON ? lesson() : lesson({ id: other, academicYearId: 'another-year' })));
       await expect(service.merge({ firstId: LESSON, secondId: other }, user)).rejects.toMatchObject({
         status: 400,
-        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'YEAR', more: 0, fields: '' } }),
+        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } }),
       });
     });
 
@@ -352,7 +352,7 @@ describe('LessonSplitService', () => {
       );
       await expect(service.merge({ firstId: LESSON, secondId: other }, user)).rejects.toMatchObject({
         status: 409,
-        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'TEACHER', more: 1, fields: 'lärare, sal' } }),
+        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'TEACHER', second: 'ROOM', more: 0, fields: 'lärare, sal' } }),
       });
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();
     });

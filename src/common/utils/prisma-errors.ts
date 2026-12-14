@@ -43,10 +43,10 @@ import {
   SUPERVISION_DAY_INVALID,
   SUPERVISION_GRADE_SPAN_INVALID,
   SUPERVISION_GUARDS_OUT_OF_RANGE,
-  SUPERVISION_NOTE_TOO_LONG,
+  SUPERVISION_NOTE_INVALID,
   SUPERVISION_OUT_OF_DAY,
   SUPERVISION_SHIFT_NOT_WHOLE_MINUTES,
-  SUPERVISION_WINDOW_REVERSED,
+  SUPERVISION_WINDOW_ORDER,
   TEACHER_LOAD_PERCENT_OUT_OF_RANGE,
   TEACHING_BLOCK_NAME_INVALID,
   TEACHING_DAYS_OUT_OF_RANGE,
@@ -909,7 +909,15 @@ export function writeConflict(): ConflictException {
  * difference will not announce itself) answers 400 naming the field rather
  * than 500.
  */
-/** A CHECK's refusal: the sentence that names the field, and the code it is held by (hand-chosen, never made from the constraint's name). */
+/**
+ * A CHECK's refusal: the sentence that names the field, and the code it is held by (hand-chosen, never made from the constraint's name).
+ *
+ * Four codes are the service's own for the same rule (ABSENCE_WATCH_FIGURES, CONSECUTIVE_RULE_HALF, LOCAL_TIMPLAN_GRADE_SPAN_HALF, TIOARIG_YEAR_TOO_EARLY). Seven other rules are
+ * asked first by a service under ANOTHER code (g735), so a client can meet one reason as two codes, by which of the two lines took it: CAREER_SHARE_TOTAL (CAREER_SHARES_ABOVE_WHOLE),
+ * TEACHING_BLOCK_NAME_INVALID (BLOCK_NAME_INVALID), SUPERVISION_WINDOW_ORDER (SHIFT_ENDS_BEFORE_START), SUPERVISION_DATES_REVERSED (VALID_TO_BEFORE_FROM),
+ * SUPERVISION_SHIFT_NOT_WHOLE_MINUTES (FIELD_WHOLE_MINUTES), SUPERVISION_OUT_OF_DAY (CLOCK_OUT_OF_DAY) and SUPERVISION_GRADE_SPAN_INVALID (GRADES_REVERSED, in part). The service's
+ * sentences carry values (`params`) that a CHECK has not got, and one code for both would give the web a sentence it cannot fill.
+ */
 export interface NamedCheck {
   readonly code: string;
   readonly message: string;
@@ -965,12 +973,12 @@ export const NAMED_CHECKS: Readonly<Record<string, NamedCheck>> = {
   SupervisionAreas_grade_span: check(SUPERVISION_GRADE_SPAN_INVALID, 'minGradeLevel: årskurserna anges båda eller ingen, 0 till 12, den lägsta först.'),
   SupervisionAreas_guards_range: check(SUPERVISION_GUARDS_OUT_OF_RANGE, 'guardsNeeded: ett område behöver 0 till 10 rastvakter samtidigt.'),
   SupervisionShifts_day_is_iso: check(SUPERVISION_DAY_INVALID, 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).'),
-  SupervisionShifts_window_is_ordered: check(SUPERVISION_WINDOW_REVERSED, 'endTime: passet måste sluta efter att det börjar.'),
+  SupervisionShifts_window_is_ordered: check(SUPERVISION_WINDOW_ORDER, 'endTime: passet måste sluta efter att det börjar.'),
   SupervisionShifts_within_the_day: check(SUPERVISION_OUT_OF_DAY, 'endTime: ett pass ligger inom ett dygn, 00:00 till 23:59.'),
   SupervisionShifts_whole_minutes: check(SUPERVISION_SHIFT_NOT_WHOLE_MINUTES, 'startTime: anges i hela minuter.'),
   SupervisionShifts_dates_are_ordered: check(SUPERVISION_DATES_REVERSED, 'validTo: Till ligger före Från.'),
   SupervisionShifts_dates_on_the_weekday: check(SUPERVISION_DATES_OFF_WEEKDAY, 'validFrom: Från och Till är dagar då passet går, alltså passets veckodag.'),
-  SupervisionShifts_note_is_short: check(SUPERVISION_NOTE_TOO_LONG, 'note: anteckningen kan vara högst 200 tecken.'),
+  SupervisionShifts_note_is_short: check(SUPERVISION_NOTE_INVALID, 'note: anteckningen kan vara högst 200 tecken.'),
   StudentGroups_only_a_teaching_group_replaces: check(
     REPLACES_SUBJECT_NOT_TEACHING_GROUP,
     'replacesSubjectId: bara en undervisningsgrupp som inte är en halvklass kan ersätta klassens lektioner i ett ämne.',

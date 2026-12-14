@@ -675,7 +675,7 @@ describe('LessonSplitService: what a cut and a merge leave behind', () => {
     it('names everything the halves differ in, in the refusal and to the client', async () => {
       halves({ teacherId: null, roomId: null, participants: [] });
       await expect(service.merge({ firstId: A, secondId: B }, user)).rejects.toMatchObject({
-        response: { params: { fields: 'lärare, sal, elever' }, message: expect.stringContaining('de skiljer sig i lärare, sal, elever.') },
+        response: { params: { field: 'TEACHER', second: 'ROOM', more: 1, fields: 'lärare, sal, elever' }, message: expect.stringContaining('de skiljer sig i lärare, sal, elever.') },
       });
     });
 
