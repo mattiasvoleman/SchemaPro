@@ -307,6 +307,45 @@ async function main() {
       assert.deepEqual(await state(), original);
     });
 
+    await check('(mg-ap) an edit, and the Ångra of a removal, whose COMMIT waits past the 5 s for the year\'s lessons lock are 409 SCHEDULE_BUSY with nothing written, not a 500 (g675 I-3, U18)', async () => {
+      const lessons = async () => (await q<object>(`SELECT id, "dayOfWeek", "startTime"::text AS start, "isLocked" FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`, [a.school]));
+      const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await holder.connect();
+      // Another write that is being confirmed holds the lock the rule against a double booking takes at COMMIT (ML409, 20270331090000), and holds it past the 5 s.
+      const hold = async () => {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [a.year]);
+      };
+      const answered = async (promise: Promise<unknown>) => {
+        const began = Date.now();
+        const said = await refusal(promise);
+        assert.deepEqual([said.status, said.code], [409, 'SCHEDULE_BUSY']);
+        assert.ok(Date.now() - began >= 4_900, `it gave up after ${Date.now() - began} ms`);
+      };
+      try {
+        await hold();
+        const before = await lessons();
+        const versions = await count('ScheduleVersions');
+        await answered(mass.edit({ items: [hour('A1', '11:00')] } as never, a.caller));
+        assert.deepEqual(await lessons(), before, 'the refused edit wrote');
+        assert.equal(await count('ScheduleVersions'), versions, 'the refused edit left its version');
+        await holder.query('ROLLBACK');
+
+        // A removal deletes and asks the rule nothing; its Ångra lays the lesson again, and does.
+        const removed = await mass.removeMany({ lessonIds: [a1] } as never, a.caller);
+        await hold();
+        const without = await lessons();
+        await answered(mass.createMany({ lessonIds: [a1], versionId: removed.versionId } as never, a.caller));
+        assert.deepEqual(await lessons(), without, 'the refused Ångra wrote');
+        await holder.query('ROLLBACK');
+        await mass.createMany({ lessonIds: [a1], versionId: removed.versionId } as never, a.caller);
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+      await putBack();
+    });
+
     await check('(mg-b) a dry run says "1 goes, 2 clash" with the judge’s reason, and writes nothing: no version, no row changed', async () => {
       const versions = await count('ScheduleVersions');
       const logs = await count('ScheduleChangeLogs');

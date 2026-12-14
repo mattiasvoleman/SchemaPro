@@ -7,10 +7,10 @@ import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { calendarSweepWhere, regenerationSweepDay } from '../optimization/optimization-proxy.service';
-import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import type { PlacedPost } from '../optimization/placed-lessons';
-import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publication/publish-mode';
+import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { roomRefusalsOf } from './placement-room-refusal';
 import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-write-in';
@@ -188,6 +188,9 @@ export class PlacementWriteInService {
       });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
+      // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
+      // commit, which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
+      if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
       throw error;
     }
     // After the commit, so a page that reads on hearing of it finds the lessons as they now are.

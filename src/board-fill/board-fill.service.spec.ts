@@ -1032,3 +1032,19 @@ describe('BoardFillService', () => {
     });
   });
 });
+
+// The 5 s lock_timeout of the year's lock holds to the COMMIT, where the rule against a double booking takes the year's lesson lock (ML409): the error is the transaction's, thrown by withRls after the body
+// has returned, and no catch inside the body sees it (g675 I-3, U18). Held against the database by the probe of this service.
+describe('BoardFillService.apply (Ta in), a lock that is not given before the COMMIT', () => {
+  const lockTimeout = () =>
+    new Prisma.PrismaClientKnownRequestError('canceling statement due to lock timeout', { code: 'P2010', clientVersion: 'test', meta: { driverAdapterError: { cause: { originalCode: '55P03' } } } });
+  const failing = (error: unknown) => ({ withRls: jest.fn(async () => { throw error; }) }) as never;
+
+  it('is 409 SCHEDULE_BUSY, not a 500, and another failure goes on as it is', async () => {
+    const busy = new BoardFillService(failing(lockTimeout()), {} as never, {} as never, {} as never, {} as never);
+    await expect(busy.apply({ academicYearId: 'y', basis: 'b', items: [{ key: 'k', dayOfWeek: 1, startTime: '08:00', roomId: null }] } as never, testUser())).rejects.toMatchObject({ status: 409, response: { code: 'SCHEDULE_BUSY' } });
+    const broken = new Error('connection terminated');
+    const other = new BoardFillService(failing(broken), {} as never, {} as never, {} as never, {} as never);
+    await expect(other.apply({ academicYearId: 'y', basis: 'b', items: [{ key: 'k', dayOfWeek: 1, startTime: '08:00', roomId: null }] } as never, testUser())).rejects.toBe(broken);
+  });
+});
