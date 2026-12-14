@@ -7667,6 +7667,7 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/m8_paths.py`, `optimization-engine/benchmarks/m8_cliques.py` | M8's measurements of the roads (the years one at a time, §35.7 and §35.9) and of the clique rows (§35.10); run by hand, not by the nightly. |
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
+| `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
 fixed seed, so CP-SAT repeats the same search exactly, with the budget in CP-SAT's *deterministic* time (operations counted, not seconds: the same on every machine) and a wall-clock limit a thousand times
@@ -8056,6 +8057,21 @@ What is left is in the years with groups, and for a reason that has not changed:
 **What it does not change.** The engine is asked about what the fill laid in the three ways of §35.11 and answers as before. *Fråga motorn* with the lessons that stand as locks: proved impossible in 0.2 s on both weeks, with the places left over asked (`DEMAND_GROUP_LESSONS_EXCEED_GAPS`, `DEMAND_TEACHER_LESSONS_EXCEED_GAPS`, `DEMAND_ROOM_LESSONS_EXCEED_GAPS` or a lunch break). *Håll resten* on the whole school's week of §35.11: year 4 held is still undecided at 120 s (the budget these runs had; the fill before it was proved impossible by search in 100 s), and years 4–5 and more, or any part from the highest years, are INFEASIBLE in 0.2 s. On the week in the real school's form, holding the lower years of the fill with units is **TIMEOUT at 540 s** (`TIGHT_WEEK_LOAD`; a smaller part: TIMEOUT at 120 s): it was proved impossible in under a second with the fill as it was, and it is not laid now either. Every larger hold (the posts laid whole, all of what was laid) is INFEASIBLE in under a second. *Får flytta* on what is left lays none, before and after, while what the fill laid is locked (it moves no locked lesson); with the lessons unlocked, as the ceiling of §35.11 has them, it goes from 11 laid of 88 left to 5 laid of 50 left, because less is left over. The conclusion of §35.11 stands: a first timetable is not laid by any of the roads; what has changed is that the fill reaches nine tenths and a little over on both weeks, and that what it holds can leave the engine without an answer in 540 s and not always with a proof.
 
 **Not measured.** The judge (no database: these are the fill's ceilings; the probe `probe-lagg-det-som-gar.ts` holds the whole proposal against a database), the service's 20 s with the judge asking about each time of a unit (a unit is asked about as a card is: six times at most, a whole set of lessons at a time), and the engine on the starts that grow for a school with a lunch rule that is not the corpus's.
+
+### 35.14 What a chain of one or two moves lays of what is left (E15, omgång 18, step 0)
+
+*Lägg det som går* leaves some bricks unlaid (§35.13). `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings.
+
+| Week, order of the years | Left by the fill | One move | At most two moves |
+|---|---|---|---|
+| M10's (724 lessons), lowest first | 55 | 9 laid (46 left) | 20 laid (35 left) |
+| M10's, highest first | 50 | 8 laid (42 left) | 14–16 laid (34–36 left) |
+| the form of a real school, lowest first | – | 22 % of what is left | 37 % |
+| the form of a real school, highest first | – | 18 % | 27 % |
+
+- **Only if the lessons may move.** With the fill's lessons locked, as *Ta in* leaves them, the chain lays **nothing**: a locked lesson never moves. The chains above move lessons that *Lås upp omgången* (E13) would release first.
+- **Wider limits do not help.** On M10's highest-first week, every target and every landing (`--targets 1000 --per-unit 0 --candidates 0`) gave 15 for two moves against 14–16 with the defaults, and three moves gave 15. A second and a third pass over what was still left added at most two.
+- The planner's share of the time is seconds for the whole week (4 to 27 s on a Mac at a load of 16 to 50); the judge's questions against a database are not in it.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
