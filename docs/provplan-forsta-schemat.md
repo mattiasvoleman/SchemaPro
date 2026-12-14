@@ -2,7 +2,9 @@
 
 Det här är planen för det prov som ingen maskin kan göra åt oss (Q3 i omgång 18): **en schemaläggare, vid ett riktigt bräde, lägger en årskurs och en klass med handbokens 3.9**, och en person med skärmläsare gör samma sak med VoiceOver och NVDA. Mätningarna i driftboken (DEPLOYMENT §35) säger vad *Lägg det som går* lägger och hur snabbt, men inte vad som är kvar för en människa efteråt, eller hur lång tid det tar att lägga det för hand. Det är det här provet som svarar, och en skärmläsare är den enda som kan säga om brädet går att använda utan syn.
 
-Planen lovar ingenting om hur det går. Demoskolans vecka är påhittad och liten (86 lektioner), och talen som kommer ut är inte en skolas tal: de är ett första, mänskligt mått att lägga bredvid de uppmätta (DEPLOYMENT §35.11–35.13). Inget i protokollet får innehålla namnet på en skola, en kommun eller en person; se avsnitt 5.
+Planen lovar ingenting om hur det går. Demoskolans vecka är påhittad och liten (86 lektioner), och talen som kommer ut är inte en skolas tal: de är ett första, mänskligt mått att lägga bredvid de uppmätta (DEPLOYMENT §35.11–35.13).
+
+**Demoskolan prövar flödet i det lilla, och bara det.** Veckan har 86 brickor, så dialogen går inte i omgångar (de kommer först över 160 brickor), *Får flytta*-kedjan har ingenting att flytta (mätt: veckan är full) och det som blir över är en handfull brickor som ramtiden gjort omöjliga med flit. Det en schemaläggare ser här är vägen genom dialogen, hur brädet säger att något inte går, och hur en skärmläsare möter det. **Omgångar, *Får flytta* och en riktig rest kräver en skola i verklig storlek.** Den kommer med M12: ett skript (`db:seed-provskola`) lägger M10:s vecka (724 lektioner, påhittade namn) och veckan i en skolas form som en egen skola bredvid demoskolan, utan att ändra demoskolans rader, och del B av den här planen körs då i den. Tills dess är det demoskolans prov, inget annat. Inget i protokollet får innehålla namnet på en skola, en kommun eller en person; se avsnitt 5.
 
 **Vem gör vad.** Den som driftar Rastra förbereder demoskolan (avsnitt 1). En schemaläggare, som inte har byggt Rastra, gör avsnitt 2–3. Skärmläsartestet (avsnitt 4) görs av en person med en riktig skärmläsare, helst inte samma person. Resultatet skrivs i protokollet (avsnitt 5) och går till den som äger planeringen av Rastra, som lägger det bredvid M12:s mätning.
 
@@ -18,10 +20,14 @@ Demoskolan (`prisma/demo-school.ts`, påhittade personer) har:
 
 - ett aktivt läsår, åtta ämnen, sju salar, åtta lärare och åttio elever;
 - fyra klasser, **7A, 7B, 8A och 8B**, med tjugo elever var, och en nivågrupp, **Ma71**, med åtta elever från 7A och åtta från 7B (extra matematik, två lektioner i veckan);
-- **tjugoen lektioner i veckan för varje klass** (åtta poster: MA 4, SV 4, EN 3, NO 3, SO 3, IDH 2, MU 1 och SL 1, den sista på 90 minuter), och Ma71:s två. Det är **86 brickor** att lägga: 44 i årskurs 7 (7A 21, 7B 21 och Ma71 2) och 42 i årskurs 8;
+- **tjugoen lektioner i veckan för varje klass** (åtta poster: MA 4, SV 4, EN 3, NO 3, SO 3, IDH 2, MU 1 och SL 1, den sista på 90 minuter), och Ma71:s två. Det är **86 brickor** att lägga: 44 i årskurs 7 (7A 21, 7B 21 och Ma71 2) och 42 i årskurs 8. Ma71 har ingen årskurs av egen i databasen, så dialogen räknar den inte till årskurs 7 (där står *Årskurs 7 (42 kvar)*), men ett förslag för årskurs 7 tar med den och frågar om 44 brickor;
 - lunchinställningar och några tillgänglighetsregler för lärare.
 
-Den har **inte** en ramtid, en rast, en lokal timplan, en tjänst för någon lärare, ett grundschema (inga lektioner på brädet) eller en inloggning för någon person. Utan ramtid lägger brädet i skolans standarddag, och *Vad kom in* säger *Ramtid saknas för en årskurs: ger ett sämre schema*; det går att köra, men veckan blir inte som en skolas.
+Den har **inte** en ramtid, en rast, en lokal timplan, en tjänst för någon lärare, ett grundschema (inga lektioner på brädet) eller en inloggning för någon person. Utan ramtid lägger brädet i skolans standarddag, och *Vad kom in* säger *2 årskurser med klasser saknar ramtid* under *Ger ett sämre schema*; det går att köra, men veckan blir inte som en skolas.
+
+**Demoskolan lägger sig själv, om ramtiden är rymlig.** Mätt mot demoskolan som seeden gör den (en egen databas, main `dfabe5546`, förslaget och *Ta in* genom gatewayens tjänster): med ramtiden 08:00–15:30, och med 08:00–14:00, lägger *Lägg det som går* alla 44 brickor i årskurs 7 och sedan alla 21 i 8A. **Ingenting blir över**, så det finns ingen lista *Blev över* att läsa (A7) och inget att lägga för hand (C). Hela skolans 86 brickor läggs också i ett enda förslag, utan ramtider. Provet har därför en trång ramtid med flit, i 1.3.
+
+**Ett förslag är en omgång bara när brickorna är fler än 160.** Dialogen talar om *omgångar*, *Föreslå omgång 1 av …*, *Omgång 1: lade X av Y*, *Ångra omgång 1* och *Föreslå det som blev över* först när det som ska läggas är fler än 160 brickor (`FILL_MAX_BRICKS`; `fill-dialog.tsx`, `inRounds`). Demoskolans hela vecka är 86, så den möter dem aldrig: den ser knappen **Föreslå**, svaret *Lade X av Y. Ingenting annat flyttades.* och, efter **Ta in i schemat**, en ruta som säger *Lade och låste N lektioner* med en knapp **Ångra**. Del A och B är skrivna efter det.
 
 ### 1.3 Gör demoskolan till startläget
 
@@ -36,10 +42,11 @@ Det första visar vad en återställning skulle göra, och om den får göras; d
 
 Sedan, som en människa i webben, **i den här ordningen** (handbokens 3.7, steg 6 och 7, och 4.5):
 
-1. **Grunddata › Vad kom in.** Skriv upp raderna som står som *Stoppar Generera* (förväntat: inga) och *Ger ett sämre schema* (förväntat: ramtid saknas för årskurs 7 och 8). Stoppar något Generera, rätta det innan provet börjar.
-2. **Planering › Ramtider:** lägg in en ramtid för årskurs 7 och en för årskurs 8, måndag till fredag, till exempel 08:00–15:30. Valet är provledarens; skriv upp vilket det blev, så att nästa prov har samma.
-3. **Planering › Raster:** lägg in en förmiddagsrast och en eftermiddagsrast för årskurs 7–8 (4.5). Utan raster ligger lektionerna dikt mot varandra, och det är inte det en schemaläggare ser i en skola.
+1. **Grunddata › Vad kom in.** Skriv upp raderna som står som *Stoppar Generera* (förväntat: inga) och *Ger ett sämre schema* (förväntat: ett kort om ramtid, som säger *2 årskurser med klasser saknar ramtid*; handbokens tabell i 3.7 kallar det *Ramtid saknas för en årskurs*). Kort på tredje nivån om raster, rastvakt, timplan, tjänst och strömbrytare ska också finnas, och är väntade. Stoppar något Generera, rätta det innan provet börjar.
+2. **Planering › Ramtider:** lägg in en ramtid för årskurs 7 och en för årskurs 8, måndag till fredag, **08:00–13:00**, utan *Marginal mellan lektioner*. Det är en trång vecka med flit. Med en rymlig ramtid (08:00–15:30, eller 08:00–14:00) lägger påfyllningen allt i årskurs 7 och 8A och ingenting blir över, så delarna *Blev över* (A7) och C har inget att visa. Varje klass har 1 290 minuter lektioner i veckan (20 lektioner på 60 och en på 90), och 08:00–13:00 rymmer 1 250 när klassens lunch (30 minuter) och förmiddagsrasten (20) är dragna: minst en lektion för varje klass går inte att lägga, vad någon än gör. Det är det provet får mäta, och det som provet säger om *Blev över*, *Möjliga tider* och *Gör plats* är därför ett prov på hur brädet säger *det går inte*, inte på hur snabbt en människa löser det.
+3. **Planering › Raster:** lägg in en förmiddagsrast 09:30–09:50 för årskurs 7–8 (4.5). Utan raster ligger lektionerna dikt mot varandra, och det är inte det en schemaläggare ser i en skola.
 4. Öppna **Schemaläggning › Grundschema**. Brädet ska vara tomt, med knappen **Att lägga 86** och texten *0 av 86 lektioner lagda*. Står där ett annat tal, stanna och skriv upp det: demoskolan är då inte i startläget.
+5. **Förkontroll, som inte skriver något.** Tryck **Lägg det som går**, välj **En årskurs** och **Årskurs 7**, tryck **Föreslå** och läs svaret, och tryck sedan **Kasta**. Förväntat med ramtiden ovan (mätt tre gånger, med nya id:n varje gång): *Lade 38 av 44. Ingenting annat flyttades.* och under **Blev över** *6 fick ingen ledig tid med det som ligger.* Står där *Lade 44 av 44*, och ingen **Blev över**, är ramtiden för rymlig: smalna den (08:00–13:00 gav talen ovan), återställ demoskolan och börja om. Talen kan skilja något om koden har ändrats sedan dess; det som ska stämma är att **något** blir över.
 
 Före provet, som tabellägare (läser bara), går det att se att startläget är det väntade:
 
@@ -59,7 +66,7 @@ SELECT count(*) AS lektioner_pa_bradet FROM "MasterLessons"
 
 Schemaläggaren får handbokens **3.9, *Ditt första schema***, och **5.3, *Din första timme på brädet***, att läsa före provet, och ingenting annat om hur det ska gå. Hen får veta att provet inte mäter henne: det mäter vägen. Hen får avbryta när som helst, och ska göra det efter **sextio minuter** från första tryck, vad som än är kvar.
 
-Är skolan i *Direkt* eller utkastläge ställer Rastra en fråga före den första ändring som når familjer. Demoskolan är inte publicerad, så frågan ska inte komma; kommer den ändå, svara **Avbryt** och skriv upp det.
+Är skolan i *Direkt* och har en publicerad period ställer Rastra en fråga före den första ändring som flyttar eller tar bort publicerade lektioner (DEPLOYMENT §42); i utkastläge ställs den inte. Demoskolan är inte publicerad, så frågan ska inte komma; kommer den ändå, svara **Avbryt** och skriv upp det.
 
 ## 2. Del A: en årskurs med receptet
 
@@ -68,16 +75,15 @@ Receptet är handbokens 3.9, *Ett utgångsläge på brädet: lägg det som går*
 | Steg | Gör | Skriv upp |
 | :-- | :-- | :-- |
 | A1 | Öppna **Schemaläggning › Grundschema**. Tryck **Lägg det som går**. | Tiden när dialogen öppnades |
-| A2 | Välj **En årskurs** och årskurs 7. | Antalet omgångar dialogen säger (förväntat: en, eftersom 44 brickor ryms i en omgång) |
-| A3 | Tryck **Föreslå omgång 1 av …**. Vänta. | Hur lång tid förslaget tog (handbokens uppskattning: högst 20 sekunder); antalet brickor förslaget lägger, och antalet det inte hann pröva |
-| A4 | Läs svaret: vad som läggs, och vad som inte går. | Hur lång tid det tog att läsa, och vad du förstod att göra av det |
-| A5 | Tryck **Ta in i schemat**. | Hur lång tid det tog tills dialogen sade att det var gjort (*Omgång 1: lade X av Y*, och när det är den sista omgången *Alla omgångar är gjorda …*): skriv upp båda talen |
-| A6 | Stäng dialogen. Läs knappen **Att lägga** och texten *X av 86 lektioner lagda*. | Båda talen. Antalet lagda är det Rastra lade; **Att lägga** är det som är kvar av hela skolan |
-| A7 | Läs rubriken **Blev över** i dialogen (och listan **Att lägga** efter att du stängt den). Läs skälen. | Antalet som blev över i årskurs 7, och hur många som har *ingen ledig tid med det som ligger* och hur många som har *ingen ledig sal* |
-| A8 | Tryck **Föreslå det som blev över** en gång. | Tiden; hur många som lades, och om du hade väntat dig fler |
-| A9 | Tryck **Ångra omgång 1** i dialogen, läs frågan, och svara **Avbryt**. | Vad frågan sa (hur många lektioner som tas bort), och om du förstod konsekvensen. **Svara inte *Ja, ångra***: avsnitt 3 behöver det som är lagt |
+| A2 | Välj **En årskurs** och **Årskurs 7**. | Vad dialogen säger om antalet (*Årskurs 7 (42 kvar)*; Ma71 räknas inte dit, se 1.2). Dialogen säger inget om omgångar: de kommer först över 160 brickor |
+| A3 | Tryck **Föreslå**. Vänta (*Letar tider…*). | Hur lång tid förslaget tog (handbokens uppskattning: högst 20 sekunder; demoskolans tog en halv sekund i gatewayen); texten *Lade X av Y. Ingenting annat flyttades.* med båda talen (förväntat 38 av 44) |
+| A4 | Läs svaret: vad som läggs (*Visa de N lagda*), och under **Blev över** vad som inte går och varför. | Hur lång tid det tog att läsa, vad du förstod att göra av det, och antalet på varje rad under **Blev över** (förväntat: *6 fick ingen ledig tid med det som ligger.*) |
+| A5 | Tryck **Ta in i schemat**. | Hur lång tid det tog tills dialogen stängdes och en ruta sade *Lade och låste N lektioner …*, och N. Rutan har en knapp **Ångra**: tryck inte på den |
+| A6 | Läs knappen **Att lägga** och texten *X av 86 lektioner lagda*. | Båda talen. Antalet lagda är det Rastra lade; **Att lägga** är det som är kvar av hela skolan |
+| A7 | Öppna **Att lägga** (listan). Läs hur brickorna som blev över i årskurs 7 sägs (ämne, klass, lärare, *ingen ledig tid*). | Antalet som blev över i årskurs 7, och hur många som säger *ingen ledig tid* |
+| A8 | Öppna **Lägg det som går** igen, välj **En årskurs** 7, bocka **Får lektioner som redan ligger flyttas?** och tryck **Föreslå**. Tryck **Kasta**. | Tiden; hur många som lades (förväntat: inga, och inga flyttade: veckan är full, mätt), och om du hade väntat dig fler |
 
-Alla tider i A3 och A5 är **väntan**, inte arbete. Skriv upp också när du kände att du inte visste vad du skulle göra härnäst, och vad som fick dig att gå vidare.
+Alla tider i A3 och A5 är **väntan**, inte arbete. I demoskolan är de några sekunder: de säger inget om en skola med hundratals brickor (DEPLOYMENT §35). Skriv upp också när du kände att du inte visste vad du skulle göra härnäst, och vad som fick dig att gå vidare.
 
 ## 3. Del B: en klass, och det som blev över, för hand
 
@@ -85,25 +91,25 @@ Alla tider i A3 och A5 är **väntan**, inte arbete. Skriv upp också när du k�
 
 | Steg | Gör | Skriv upp |
 | :-- | :-- | :-- |
-| B1 | Tryck **Lägg det som går**, välj **En klass** och **8A**. | Antalet omgångar (förväntat: en; 21 brickor) |
-| B2 | **Föreslå omgång**, läs, och **Ta in i schemat**. | Tiderna som i A3 och A5, brickor föreslagna och lagda |
+| B1 | Tryck **Lägg det som går**, välj **En klass** och **8A**. | Vad dialogen säger om antalet (*8A (21 kvar)*) |
+| B2 | Tryck **Föreslå**, läs, och tryck **Ta in i schemat**. | Tiderna som i A3 och A5, brickor föreslagna och lagda (förväntat 20 av 21) |
 | B3 | Stäng dialogen. Läs **Att lägga** och *X av 86 lektioner lagda*. | Båda talen |
 
-Gör **inte** en omgång för 7B, 8B eller hela skolan: det som är kvar efter A och B är det som provet mäter.
+Gör **inte** ett förslag för 7B, 8B eller hela skolan: det som är kvar efter A och B är det som provet mäter.
 
 ### 3.2 Det som blev över, för hand
 
-Nu är en del av årskurs 7 och 8A lagd och resten ligger under **Att lägga**. Lägg det för hand, i den ordning du själv väljer, med det handboken ger dig: **Möjliga tider** (var en bricka kan stå), **Gör plats** på en upptagen tid (5.3), och att flytta en lektion som står i vägen. Rör inte 7B och 8B: de är inte med i provet.
+Nu är det mesta av årskurs 7 och 8A lagt, och det som blev över ligger under **Att lägga** (förväntat sju brickor: tre i 7A, tre i 7B och en i 8A, och 21 i 8B som provet inte rör). Finns inget av årskurs 7 och 8A kvar har ramtiden varit för rymlig (1.3, punkt 2 och 5): skriv upp det, och stanna. Lägg det för hand, i den ordning du själv väljer, med det handboken ger dig: **Möjliga tider** (var en bricka kan stå), **Gör plats** på en upptagen tid (5.3), och att flytta en lektion som står i vägen. Rör inte 7B och 8B: de är inte med i provet. **Vänta dig att en del inte går**: veckan rymmer inte alla lektioner (1.3, punkt 2), och *Möjliga tider* ska då säga *ingen ledig tid*. Att brädet säger det tydligt, och vad en människa gör av det, är en del av det provet mäter.
 
 | Steg | Gör | Skriv upp |
 | :-- | :-- | :-- |
 | C1 | Välj en bricka under **Att lägga** som blev över i A eller B. Starta klockan. | Vilken bricka (ämne och klass, inga namn), och varför den blev över enligt listan |
-| C2 | Lägg den: dra den till en tid som **Möjliga tider** visar, eller använd **Gör plats**. | Hur lång tid det tog; antalet handlingar (drag, klick, tangenttryck räknas inte, men ett steg som ångras gör det); om brädet nekade en flytt, och med vilket skäl |
+| C2 | Lägg den: dra den till en tid som **Möjliga tider** visar, eller använd **Gör plats** (med skärmläsare: välj brickan och lägg den med tangentbordet, S12). | Hur lång tid det tog; antalet handlingar (drag, klick, tangenttryck räknas inte, men ett steg som ångras gör det); om brädet nekade en flytt, och med vilket skäl |
 | C3 | Upprepa C1–C2 för varje bricka som blev över i årskurs 7 och 8A, tills de är lagda **eller** tills sextio minuter har gått sedan A1. | En rad per bricka, i den ordning du tog dem. Blev någon **omöjlig** att lägga för hand: vilken, och vad stod i vägen |
 | C4 | Tryck **Kontrollera veckan** på Generera-sidan, eller läs *Visa vilka* bredvid antalet konflikter. | Antalet konflikter, och om någon uppstod av det du gjorde för hand |
 | C5 | Spara en version (5.5) med namnet *provplan*. Publicera **inte**. | Att versionen finns |
 
-Det som provet ger är tre tal: **tid för varje omgång** (A3, A5, B2), **vad som blev över** (A7, B3) och **tid för resten för hand** (C3, per bricka och i summa), tillsammans med orden schemaläggaren använde om det som var svårt.
+Det som provet ger är tre tal: **tid för varje förslag och för varje *Ta in*** (A3, A5, B2), **vad som blev över** (A7, B3) och **tid för resten för hand** (C3, per bricka och i summa), tillsammans med orden schemaläggaren använde om det som var svårt.
 
 ## 4. Skärmläsartest av brädet, listan och dialogerna
 
@@ -116,14 +122,14 @@ Gör **hela avsnitt 2 och 3** med skärmläsaren, med tangentbordet, och med sam
 | Steg | Gör | Ska höra |
 | :-- | :-- | :-- |
 | S1 | Öppna Grundschema och lista rubriker och landmärken | Rubrik nivå 1 "Grundschema", landmärket huvudinnehåll |
-| S2 | Gå till knapparna ovanför brädet | Knapparna "Lägg till lektion", "Versioner", "Fler åtgärder", "Publicera till kalender", "Ångra" och "Gör om" (de två sista avstängda när inget kan ångras), "Grupper", "Lärare" och "Salar" med sitt val, och listorna "Vy" och "Färg" |
+| S2 | Gå till knapparna ovanför brädet | Knapparna "Lägg till lektion", "Versioner", "Fler åtgärder", "Publicera till kalender", "Ångra" och "Gör om" (de två sista avstängda när inget kan ångras), "Grupper", "Lärare" och "Salar" med sitt val, och väljarna (kombinationsrutorna) "Vy" och "Färg" |
 | S3 | Gå till **Att lägga** | Knapp "Att lägga" följd av antalet, och texten "X av Y lektioner lagda" bredvid |
 | S4 | Tryck Retur på **Att lägga** (listan med brickorna) | *Skriv ner:* vad som öppnas, var fokus hamnar, hur varje bricka läses (ämne, klass? tid? skäl?), och om listan går att ta sig igenom med tangentbordet |
 | S5 | Gå till **Lägg det som går** och tryck Retur | *Skriv ner:* rollen "dialog" och dess namn, var fokus hamnar, och om en användare utan syn kan veta att en dialog har öppnats |
-| S6 | Välj **En årskurs** och årskurs 7 | *Skriv ner:* hur valet och dess läge sägs (valt, inte valt), och om antalet omgångar sägs när det ändras |
-| S7 | Tryck **Föreslå omgång 1 av …** och vänta | *Skriv ner:* om väntan sägs (att något pågår), när den slutar, och hur resultatet sägs; **om resultatet aldrig sägs och bara syns, är det en avvikelse** |
-| S8 | Tryck **Ta in i schemat** | *Skriv ner:* hur det sägs att lektionerna är lagda (texten *Omgång 1: lade X av Y*), och vad fokus gör |
-| S9 | Stäng dialogen | Fokus går tillbaka till knappen **Lägg det som går**. Skriv ner om den gör det, och annars var den hamnar. Skriv också ner hur **Blev över** och **Ångra omgång** (svara *Avbryt*) sägs |
+| S6 | Välj **En årskurs** och årskurs 7 | *Skriv ner:* hur valet och dess läge sägs (valt, inte valt), och om antalet brickor (*Årskurs 7 (42 kvar)*) sägs när det ändras |
+| S7 | Tryck **Föreslå** och vänta | *Skriv ner:* om väntan sägs (att något pågår), när den slutar, och hur resultatet sägs; **om resultatet aldrig sägs och bara syns, är det en avvikelse** |
+| S8 | Tryck **Ta in i schemat** | *Skriv ner:* hur det sägs att lektionerna är lagda (rutan *Lade och låste N lektioner …*, som försvinner efter en stund), och vad fokus gör |
+| S9 | Dialogen stängs av **Ta in i schemat** (S8). Gör S5–S7 en gång till och tryck **Kasta** | Fokus går tillbaka till knappen **Lägg det som går**, i båda fallen. Skriv ner om den gör det, och annars var den hamnar. Skriv också ner hur **Blev över** (A4) sägs, och rutans knapp **Ångra** (tryck inte på den) |
 | S10 | Gå in i brädet och till en lektion | Knapp med dag, tid, ämne, klass, lärare och sal i namnet, i formen "Måndag 08:10–09:10, Svenska 7A · <lärare> Sal 101" (formen är den sparade; innehållet är demoskolans) |
 | S11 | Tryck Mellanslag på en lektion, flytta med pilarna, tryck Retur | Raden under veckan läses upp efter varje tangent och säger vad som hände (skarmlasartest.md 1.3) |
 | S12 | Tryck Mellanslag på en bricka ur **Att lägga**, eller välj den, och sök en tid med **Möjliga tider** | *Skriv ner:* om det går att veta var brickan **kan** stå utan att se brädet, och hur det sägs |
@@ -141,7 +147,7 @@ Fyll i **en tabell per körning** (en schemaläggare, en körning med skärmläs
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
 | A3 Föreslå, årskurs 7 | | | | väntan | | | | |
 | A5 Ta in, årskurs 7 | | | | väntan | | | | |
-| A8 Det som blev över, årskurs 7 | | | | väntan | | | | |
+| A8 Föreslå igen med *Får flytta*, årskurs 7 | | | | väntan | | | | |
 | B2 Föreslå, 8A | | | | väntan | | | | |
 | B2 Ta in, 8A | | | | väntan | | | | |
 | C3 Resten för hand, bricka 1 | | | | arbete | | | | |

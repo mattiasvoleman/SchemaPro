@@ -9,8 +9,9 @@ Regenerate any row with the command in its **How to measure** column. When a
 number changes, update it here in the same commit.
 
 Measured: every row carries its own date, and the dates differ. The coverage,
-bundle, accessibility and visual rows were read on 2026-11-25 from the green
-CI run of main at `199140949` (run 45697409672); the rows that say otherwise
+accessibility and visual rows were read on 2026-11-25 from the green CI run of
+main at `199140949` (run 45697409672), and the bundle rows on 2026-12-14 from
+the run of main at `da2fa75b9` (run 49347484750); the rows that say otherwise
 (mutation, latency, the solver's 2,000 pupils, the audits) are older and keep
 their dates. The first version of this file was measured on 2026-08-05 on the
 development machine (darwin/arm64). Absolute wall-clock figures are
