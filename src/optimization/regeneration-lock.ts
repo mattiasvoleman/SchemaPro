@@ -270,15 +270,27 @@ export async function lockYearMasters(tx: PrismaClient, academicYearId: string):
 /**
  * What it is that holds the base timetable when a write gives up waiting (SCHEDULE_BUSY), sent flat as `params.by` so that a client can say which: the web has a sentence for each
  * and falls back to `message` for a value it does not know (g568b L-6). RUN: another run or write of the whole year; LESSON: another change that holds the lesson or the lunch
- * window's weekday; EDIT: one of the writers of many lessons (a proposal applied, Ta in, Generera saving, a restored version).
+ * window's weekday; EDIT: one of the writers of many lessons (a proposal applied, Ta in, Generera saving, a restored version); OTHER: a wait whose holder nobody can name.
  */
-export type ScheduleBusyBy = 'RUN' | 'LESSON' | 'EDIT';
+export type ScheduleBusyBy = 'RUN' | 'LESSON' | 'EDIT' | 'OTHER';
 
 export function scheduleBusy(code: string = SCHEDULE_BUSY): ConflictException {
   return new ConflictException({
     message: 'Grundschemat skrivs om av en annan körning just nu. Försök igen om en stund.',
     code,
     params: { by: 'RUN' satisfies ScheduleBusyBy },
+  });
+}
+
+/**
+ * The same for a write of a whole year that gave up outside its own lock statements, above all at COMMIT: what is waited for there is the year's lessons lock of the rule against
+ * a double booking (ML409), held by whoever is writing, mostly a hand edit, so the sentence names no one (g748).
+ */
+export function scheduleBusyUnnamed(): ConflictException {
+  return new ConflictException({
+    message: 'Grundschemat skrivs om just nu. Försök igen om en stund.',
+    code: SCHEDULE_BUSY,
+    params: { by: 'OTHER' satisfies ScheduleBusyBy },
   });
 }
 

@@ -9,10 +9,10 @@ import { isWriteConflict, rawKeyRefusal, writeConflict } from '../common/utils/p
 import { safeParams } from '../common/utils/safe-params';
 import { PrismaService } from '../database/prisma.service';
 import { KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
-import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
@@ -596,6 +596,9 @@ export class MassEditService {
       return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
+      // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
+      // commit, which no catch inside the body sees. 409 SCHEDULE_BUSY with nothing written, as a restore answers it (g675 I-3).
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first.
       if (outOfTime(error) === 'ran out') {
         const seconds = Math.round(massEditTimeoutMs() / 1000);

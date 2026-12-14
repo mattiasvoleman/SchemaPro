@@ -206,6 +206,37 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
       // And once it is free, the write goes through and takes Kemi's lesson away with its row.
       const freed = await bridge.write(a.year, a.caller);
       assert.equal(freed.lessonsReplaced, 0, 'a lesson whose post has no row left is not the bridge\'s to take: the next Generera replaces it');
+
+      // The year is free, but a write being confirmed holds the lock the rule against a double booking takes at COMMIT (ML409, 20270331090000) past the 5 s:
+      // 409 SCHEDULE_BUSY, not a 500, and nothing written (g675 I-3, U18).
+      const late = (await owner.query<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'SI Lås', now()) RETURNING id`, [a.school])).rows[0]!.id;
+      const pLate = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [a.school, a.year, late, a.classId.get('7A'), a.teacherId.get('T1')],
+        )
+      ).rows[0]!.id;
+      await row(pLate, 4, '13:00', 60, R1);
+      const confirming = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await confirming.connect();
+      try {
+        await confirming.query('BEGIN');
+        await confirming.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [a.year]);
+        const before = [(await placed()).length, await versions(), await logRows()];
+        const began = Date.now();
+        const said = await bridge.write(a.year, a.caller).then(
+          () => 'it went through',
+          (error: unknown) => (error instanceof ConflictException ? (error.getResponse() as { code?: string }).code : String(error).replace(/\s+/g, ' ').slice(0, 200)),
+        );
+        assert.equal(said, 'SCHEDULE_BUSY');
+        assert.ok(Date.now() - began >= 4_900, `the write gave up after ${Date.now() - began} ms`);
+        assert.deepEqual([(await placed()).length, await versions(), await logRows()], before, 'the refused write wrote');
+      } finally {
+        await confirming.query('ROLLBACK').catch(() => undefined);
+        await confirming.end();
+      }
+      assert.equal((await bridge.write(a.year, a.caller)).lessonsWritten, 1, 'once it is free the row is written');
     });
 
     await check('(si-e) a pair whose even half stops holding: the odd half is written once and the even half\'s lesson stays, whatever the order of the ids (granskaren g505, M-1)', async () => {

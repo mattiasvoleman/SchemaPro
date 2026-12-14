@@ -1593,6 +1593,50 @@ async function main(): Promise<void> {
       assert.ok(stands.every((lesson) => lesson.isLocked), 'what the fill laid is locked');
       assert.equal(new Set(stands.map((lesson) => `${lesson.day} ${lesson.start}`)).size, sessions, 'the two groups stand at one time each');
     });
+
+    await check('(fp-af) Ta in whose COMMIT waits past the 5 s for the year\'s lessons lock, and Lås upp whose lesson a writer holds past it, are 409 SCHEDULE_BUSY with nothing written, not a 500 (g675 I-3, U18)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[23]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const release = new FillReleaseService(api, masters, versions);
+      await takeOutOf(year_, [seeded_.classes[0]!.id], 4);
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'CLASS', studentGroupId: seeded_.classes[0]!.id }, admin_);
+      assert.ok(proposal.placed.length > 0);
+      const standing_ = async () => ({
+        lessons: await q<object>(`SELECT id, "isLocked", "isGenerated" FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY id`, [year_]),
+        versions: Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [year_]))[0]!.n),
+      });
+      const apply = () => fill.apply({ academicYearId: year_, basis: proposal.basis, items: itemsOf(proposal) }, admin_);
+      const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await holder.connect();
+      try {
+        // Another write that is being confirmed holds the lock the rule against a double booking takes at COMMIT (ML409, 20270331090000), and holds it past the 5 s.
+        await holder.query('BEGIN');
+        await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [year_]);
+        const before = await standing_();
+        const began = Date.now();
+        const busy = await refusal(apply());
+        const waited = Date.now() - began;
+        assert.deepEqual([busy.status, busy.code], [409, 'SCHEDULE_BUSY']);
+        assert.ok(waited >= 4_900, `Ta in gave up after ${waited} ms`);
+        assert.deepEqual(await standing_(), before, 'the refused Ta in wrote');
+        await holder.query('ROLLBACK');
+
+        const applied = await apply();
+        const ids = applied.laid.map((entry) => entry.lessonId);
+        assert.ok(ids.length > 0);
+        // Lås upp changes no column the rule reads, so its COMMIT asks for no lock. A lesson a writer holds is waited for in the transaction, and answered the same way.
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM "MasterLessons" WHERE id = $1 FOR UPDATE`, [ids[0]]);
+        const handedBefore = await standing_();
+        const handed = await refusal(release.release({ academicYearId: year_, lessonIds: ids }, admin_));
+        assert.deepEqual([handed.status, handed.code], [409, 'SCHEDULE_BUSY']);
+        assert.deepEqual(await standing_(), handedBefore, 'the refused Lås upp wrote');
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [[SLUG, BLOCK_SLUG, BLOCK_NAMED_SLUG, UNIT_SLUG]]).catch((error) => console.error('sweep:', error));

@@ -4201,6 +4201,20 @@ describe('OptimizationProxyService', () => {
 
         expect(prisma.withRls).toHaveBeenCalledTimes(2);
       });
+
+      // The 5 s of the year's lock hold to the COMMIT, where the rule against a double booking takes the year's lessons lock (ML409): the catch inside the write never sees that (U18, g748).
+      it('answers 409 SCHEDULE_BUSY, naming no one, when the write’s COMMIT waited past the 5 s', async () => {
+        arrange();
+        echoEngine();
+        refuseTheWrite(lockTimeout());
+
+        await expect(service.triggerScheduling(ACADEMIC_YEAR, testUser())).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'SCHEDULE_BUSY', params: { by: 'OTHER' } },
+        });
+
+        expect(prisma.withRls).toHaveBeenCalledTimes(2);
+      });
     });
 
     it('defaults an empty group to size 1 rather than zero', async () => {

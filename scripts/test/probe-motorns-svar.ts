@@ -30,7 +30,8 @@
  *           publicerade rader ur kalendern;
  *   (ma-s)  en publicering som görs medan motorn räknar frågas det om av skrivningen: körningen slutar med svaret kvar och ingenting ändrat, "Skriv in det" nekas tills skolan svarat, och skriver sedan;
  *   (ma-t)  en salsoptimering som byter sal på en publicerad lektion nekas helt (säkerhetsversionen med) före svaret och går efter det;
- *   (ma-u)  ett schemaförslags "Tillämpa" i Direkt nekas helt (kalendern, lektionerna, versionerna och loggen som de var) före svaret och går efter det.
+ *   (ma-u)  ett schemaförslags "Tillämpa" i Direkt nekas helt (kalendern, lektionerna, versionerna och loggen som de var) före svaret och går efter det;
+ *   (ma-v)  en skrivning vars COMMIT väntar mer än 5 s på årets lektionslås skriver ingenting: anropet är 409 SCHEDULE_BUSY och inte 500, och körningen som jobb behåller sitt svar (U18, g748).
  *
  * Skrivningen dödas på databasen och inte i en attrapp: statementet som ska dö känns igen på sin text vid pg:s `Client.prototype.query`, backenden avslutas av ägaren och avvaktas bort,
  * och statementet går sedan till en död anslutning (som g623:s prov i probe-schedule-candidates.ts).
@@ -1103,6 +1104,26 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     await reach.acknowledge(w.admin, w.year);
     assert.ok((await candidates.apply(chosen.id, 'DIRECT', w.admin)).lessonsCreated > 0);
     assert.ok((await calendarRows(w)) < (before[0] as number), 'the published lessons it replaces are gone');
+  });
+
+  await check('(ma-v) a write whose COMMIT waits past the 5 s for the year\'s lessons lock writes nothing: the call is 409 SCHEDULE_BUSY and not a 500, and a run as a job keeps its answer', async () => {
+    const w = await plant('vv');
+    const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+    await holder.connect();
+    try {
+      // What somebody confirming lessons of the year holds: the rule against a double booking takes it at COMMIT (ML409).
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [w.year]);
+      await refusedWith(proxy.triggerScheduling(w.year, w.admin), 409, 'SCHEDULE_BUSY');
+      assert.equal((await weekOf(w.school))['lessons']!.length, 1, 'the refused call wrote');
+      const job = await run(w);
+      assert.deepEqual([job.status, job.errorCode, job.errorParams?.['cause'], job.answerKept], ['FAILED', 'ENGINE_ANSWER_KEPT', 'SCHEDULE_BUSY', true], JSON.stringify(job));
+      await holder.query('ROLLBACK');
+      assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 9);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
+    }
   });
 
   await sweepSchools();

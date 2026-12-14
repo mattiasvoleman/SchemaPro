@@ -57,6 +57,7 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
@@ -1030,6 +1031,36 @@ async function reviewChecks(
       }
       assert.equal(outcomes.length, 6);
     } finally {
+      await putBack(owner, school, original, snap);
+    }
+  });
+
+  await check('(x-h) an apply whose COMMIT waits past the 5 s for the year’s lessons lock is 409 SCHEDULE_BUSY and writes nothing, not a 500 (g675 I-3, U18)', async () => {
+    const snap = await snapshotOf(owner, school.yearId);
+    const holder = new Client({ connectionString: requiredEnv('PROBE_OWNER_URL') });
+    await holder.connect();
+    try {
+      const files = await bytesOf('TABLE_CSV', exchange, school.yearId, school.admin);
+      await wipeLessons(owner, school.yearId);
+      const plan = await exchange.preview({ academicYearId: school.yearId, format: 'TABLE_CSV', files }, school.admin);
+      assert.equal(plan.canApply, true);
+      // Another write that is being confirmed holds the lock the rule against a double booking takes at COMMIT (ML409, 20270331090000), and holds it past the 5 s.
+      await holder.query('BEGIN');
+      await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [school.yearId]);
+      const began = Date.now();
+      const refused = await exchange.apply({ academicYearId: school.yearId, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, school.admin).then(
+        () => 'it went through',
+        (error: unknown) => {
+          const said = error as { getStatus?: () => number; response?: { code?: string } };
+          return `${said.getStatus?.() ?? 500} ${said.response?.code ?? String(error).replace(/\s+/g, ' ').slice(0, 200)}`;
+        },
+      );
+      assert.equal(refused, '409 SCHEDULE_BUSY');
+      assert.ok(Date.now() - began >= 4_900, `the apply gave up after ${Date.now() - began} ms`);
+      assert.equal(await owner.masterLesson.count({ where: { academicYearId: school.yearId } }), 0, 'the refused apply wrote');
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined);
+      await holder.end();
       await putBack(owner, school, original, snap);
     }
   });
