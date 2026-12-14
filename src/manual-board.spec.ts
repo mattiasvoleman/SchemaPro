@@ -372,7 +372,8 @@ describe('5.3 and the board (E10)', () => {
   const keys = sliceOf(MANUAL, '<h4 id="bradets-tangenter"', '<h4 id="oversikten"');
   const labels = INVENTORY.controls.map((control) => {
     const label = message(control.key);
-    return typeof label === 'string' ? label : `<${control.key} is not in sv.json>`;
+    // A button whose text holds a value ("Slå ihop med halvan från {date}") is written in the manual with … where the value stands.
+    return typeof label === 'string' ? label.replace(/\{\w+\}/g, '…') : `<${control.key} is not in sv.json>`;
   });
 
   // The texts of the controls the stub draws when it opens the page: only these account for a button of the tree.
