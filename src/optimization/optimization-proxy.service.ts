@@ -156,6 +156,7 @@ const lessonMinutes = (start: Date, end: Date): number => {
 };
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
 import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
+import { directReachUnanswered, mustAsk, readDirectReachFacts, requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import { STAFF_UNSTAFFED_REQUIREMENTS } from '../staffing/staffing-checks';
 import { recordRead, type AccessChannel } from '../access-log/access-log';
@@ -943,6 +944,27 @@ export async function regenerationSweepDay(
   now: Date = new Date(),
 ): Promise<Date> {
   return todayInZone(await schoolTimezone(tx, schoolId), now);
+}
+
+/**
+ * THE QUESTION AT THE CLICK (g502 L-7). A Generera in Direkt takes the coming published lessons of the masters it replaces off the calendar (calendarSweepWhere), and families
+ * see the hours go until somebody publishes again, so the school is asked first, as it is before a hand edit (direct-reach.ts). Asked here before the engine is woken: a
+ * school that has not answered is told at once and not after minutes of solving. The write asks again with what it removed (writeRegeneration), for a year that changed
+ * while the engine solved. Nothing is counted for a school that has answered, is in Utkast or has no publication that still holds.
+ */
+export async function requireDirectReachBeforeRegeneration(
+  tx: PrismaClient,
+  schoolId: string,
+  academicYearId: string,
+): Promise<void> {
+  const mode = await publishModeOf(tx, schoolId);
+  if (mode !== 'DIRECT') return;
+  const facts = await readDirectReachFacts(tx, academicYearId);
+  if (facts === null || !mustAsk(mode, facts)) return;
+  const coming = await tx.calendarLesson.count({
+    where: calendarSweepWhere({ kind: 'NOT_PRESERVED' }, academicYearId, await regenerationSweepDay(tx, schoolId)),
+  });
+  if (coming > 0) throw directReachUnanswered(facts);
 }
 
 /**
@@ -6318,6 +6340,9 @@ export class OptimizationProxyService {
         new Error(`Regeneration scope changed: ${ids.length} expected, ${removedUnlocked} deleted.`)
       );
     }
+    // Direkt: the write took published lessons off the calendar. The school is asked before the first change that does (g502 L-7); the throw rolls the whole write back,
+    // so nothing has gone. Zero in DRAFT, and for a year with nothing published ahead.
+    await requireDirectReachAnswered(tx, { academicYearId, mode, reached: removedCalendarLessons });
     /*
      * What the delete left: the audit's count, and the kept half of the
      * timetable the free-day wishes are read against — the timetable this
