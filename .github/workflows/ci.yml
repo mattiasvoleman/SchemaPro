@@ -1591,7 +1591,7 @@ jobs:
       # entry counts only for the package it names, and an entry nothing uses
       # is printed as UNUSED (scripts/security/npm-audit-gate.test.mjs).
       - name: npm audit gate verdict (node:test)
-        run: node --test scripts/security/npm-audit-gate.test.mjs
+        run: node --test scripts/security/npm-audit-gate.test.mjs scripts/security/npm-audit-gate.cli.test.mjs
 
       - name: npm audit (API)
         run: node scripts/security/npm-audit-gate.mjs api

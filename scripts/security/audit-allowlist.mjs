@@ -16,7 +16,8 @@
  */
 
 /**
- * @param {Map<string, {name?: string}>} advisories GHSA id -> npm's `via` object
+ * @param {Iterable<[string, {name?: string}]>} advisories [GHSA id, npm's `via` object] pairs: a Map, or an
+ *   array when one id is reported for more than one package (a Map keyed by id keeps only the last)
  * @param {Array<{id: string, package?: string, expires: string}>} entries
  * @param {string} today `YYYY-MM-DD`
  */
@@ -26,7 +27,8 @@ export function judgeAdvisories(advisories, entries, today) {
   const used = new Set();
   for (const [id, via] of advisories) {
     const sameId = entries.filter((candidate) => candidate.id === id);
-    const entry = sameId.find((candidate) => candidate.package === via.name);
+    // `undefined === undefined` must not honour an entry that names no package for an advisory that names none.
+    const entry = sameId.find((candidate) => isName(candidate.package) && candidate.package === via.name);
     if (!entry) {
       failures.push({ id, via, why: whyNotListed(sameId, via) });
       continue;
@@ -42,14 +44,17 @@ export function judgeAdvisories(advisories, entries, today) {
   return { failures, suppressed, unused };
 }
 
+const isName = (value) => typeof value === "string" && value !== "";
+
 function whyNotListed(sameId, via) {
   if (sameId.length === 0) return "not allowlisted";
-  const named = sameId.map((entry) => entry.package);
+  const advisoryIn = isName(via.name) ? via.name : "a package the report does not name";
+  const named = sameId.map((entry) => (isName(entry.package) ? entry.package : undefined));
   if (named.every((name) => name === undefined)) {
-    return `allowlist entry names no package (the advisory is in ${via.name})`;
+    return `allowlist entry names no package (the advisory is in ${advisoryIn})`;
   }
   return (
     `allowlist entry is for ${named.map((name) => name ?? "no package").join(", ")}, ` +
-    `the advisory is in ${via.name}`
+    `the advisory is in ${advisoryIn}`
   );
 }

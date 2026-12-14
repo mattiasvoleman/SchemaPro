@@ -72,13 +72,17 @@ const today = new Date().toISOString().slice(0, 10);
 
 // Collect the concrete advisories (via objects); string vias are transitive
 // pointers to another vulnerable package, not advisories themselves.
-const advisories = new Map();
+// One pair per id AND package: an advisory id reported for two packages is two findings, and a Map
+// keyed by id would keep only the one that came last (and an allowlist entry for it could hide the other).
+const advisories = [];
+const seen = new Set();
 for (const vuln of Object.values(report.vulnerabilities ?? {})) {
   for (const via of vuln.via ?? []) {
     if (typeof via !== "object") continue;
     const id = ghsaOf(via.url);
-    if (id && FAILING.has(via.severity)) {
-      advisories.set(id, via);
+    if (id && FAILING.has(via.severity) && !seen.has(`${id} ${via.name}`)) {
+      seen.add(`${id} ${via.name}`);
+      advisories.push([id, via]);
     }
   }
 }
@@ -92,10 +96,12 @@ for (const { id, via, entry } of suppressed) {
 }
 
 for (const entry of unused) {
-  console.warn(
+  const text =
     `UNUSED ${entry.id} (${entry.package ?? "no package"}) in the ${packageDir} allowlist: ` +
-      "no advisory in this report uses it. Remove the entry.",
-  );
+    "no advisory in this report uses it. Remove the entry.";
+  // On the runner a workflow command makes it an annotation on the run's summary, where a green step's log is not read.
+  if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${path.relative(repoRoot, allowlistPath)}::${text}`);
+  else console.warn(text);
 }
 
 if (failures.length > 0) {

@@ -92,6 +92,36 @@ test("an entry that names no package is never honoured, and the failure says so"
   );
 });
 
+test("an advisory that names no package is not honoured by an entry that names none either", () => {
+  // `undefined === undefined` would have matched them. npm always names the package; the verdict does not rely on it.
+  const nameless = { severity: "high", title: "t", url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc" };
+  for (const entry of [entryFor("GHSA-aaaa-bbbb-cccc", undefined), entryFor("GHSA-aaaa-bbbb-cccc", "")]) {
+    const { failures, suppressed } = judgeAdvisories(advisories(["GHSA-aaaa-bbbb-cccc", nameless]), [entry], TODAY);
+    assert.equal(suppressed.length, 0);
+    assert.equal(failures.length, 1);
+  }
+});
+
+test("one id reported for two packages is two findings: an entry for one of them leaves the other failing", () => {
+  const entry = entryFor("GHSA-aaaa-bbbb-cccc", "pkg-a");
+  for (const order of [["pkg-a", "pkg-b"], ["pkg-b", "pkg-a"]]) {
+    const { failures, suppressed } = judgeAdvisories(
+      order.map((name) => ["GHSA-aaaa-bbbb-cccc", advisory(name)]),
+      [entry],
+      TODAY,
+    );
+    assert.deepEqual(suppressed.map((row) => row.via.name), ["pkg-a"], order.join());
+    assert.deepEqual(failures.map((row) => row.via.name), ["pkg-b"], order.join());
+  }
+});
+
+test("an expired entry that nothing uses is still returned as unused", () => {
+  const stale = entryFor("GHSA-dddd-eeee-ffff", "cross-spawn", "2026-12-01");
+  const { failures, unused } = judgeAdvisories(new Map(), [stale], TODAY);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(unused, [stale]);
+});
+
 test("an expired entry fails, and a last-day entry still holds", () => {
   const advisoryList = advisories(["GHSA-aaaa-bbbb-cccc", advisory("glob")]);
   const expired = judgeAdvisories(
