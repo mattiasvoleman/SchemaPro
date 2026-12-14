@@ -211,6 +211,8 @@ async function main(): Promise<void> {
           // The bricks that are left, as a plan left them (the reason says what is missing; only a missing time or room is worth moving something for).
           const leftEntries: FillLeft[] = carried.map((brick) => ({ brick, reason: 'NO_FREE_START', freeStarts: 0 }));
           const started = Date.now();
+          // maxWrites 80 is how the measurement of DEPLOYMENT §35.11 ran it, with `--cap` 80. The service lets one Ta in write FILL_MAX_WRITES (160) less the lessons the rounds before it
+          // laid (board-fill.service.ts), so a run meant to look like the service's sets both numbers to the service's own: the numbers here reproduce a published measurement, and are not the service's.
           const moving = await fillByMoving(standingWorld, window, [], leftEntries, { maxMoved: 30, maxWrites: 80, deadline: started + 120_000, stepMinutes: 5, starts: 'POINTS', judge: async (sets) => sets.map(() => true) });
           const move = { week: name, rounds: kind, variant, leftBefore: carried.length, laidByMoving: moving.placed.length, moved: moving.moved.length, leftAfter: moving.left.length, cut: moving.cut, ms: Date.now() - started, load: uptime() };
           console.log(`# move ${JSON.stringify(move)}`);

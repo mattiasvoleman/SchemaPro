@@ -129,6 +129,10 @@ async function open(page: Page, baseURL: string, world: LoadWorld) {
   await view.click();
   await page.getByRole("option", { name: "Kombinerad vy" }).click();
   await page.waitForFunction(() => window.__load.paintedAt !== null, undefined, { timeout: 60_000 });
+  // The view's list is a Radix Select, which takes the pointer off the whole page while it is open and gives it back when it has closed. Drawing 800 cards can outlast its closing, so the cards can be
+  // there while the list still is: a press then lands on nothing (elementFromPoint answers <html>), which is how this spec failed on a slow runner (K3).
+  await expect(page.getByRole("listbox")).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
 }
 
 test.describe("the board under 800 lessons", () => {

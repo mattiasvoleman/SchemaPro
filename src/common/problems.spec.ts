@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
 import * as problems from './problems';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * The K2 codes (src/common/problems.ts) at the places that throw them, read as source (granskning av #724).
@@ -11,7 +12,7 @@ import * as problems from './problems';
  * and K2 has two such rows for 121 sites. This holds the shape at every site: the params of each code are what the web's PROBLEM_CODES table says the sentence takes (PARAMS_OF, and nothing for
  * the rest), flat: plain literals, names and expressions, never an object or a list, and the reason of REQUEST_NOT_VALID is a short upper-case token.
  */
-const SRC = join(__dirname, '..');
+const SRC = pristine(join(__dirname, '..'));
 const SAFE_PARAM_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const REASON_TOKEN = /^[A-Z][A-Z0-9_]{2,39}$/;
 const PARAMS_OF: Readonly<Record<string, readonly string[]>> = {

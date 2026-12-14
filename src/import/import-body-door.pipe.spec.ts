@@ -5,6 +5,7 @@ import { PIPES_METADATA } from '@nestjs/common/constants';
 import { Ss12000Controller } from '../integration/integration.controller';
 import { ImportController } from './import.controller';
 import { DOOR_MAX_ROWS, ImportBodyDoor, ROSTER_FIELDS } from './import-body-door.pipe';
+import { pristine } from '../../test/utils/pristine-source';
 
 const door = new ImportBodyDoor();
 const BODY = { type: 'body' } as const;
@@ -232,7 +233,7 @@ describe('ImportBodyDoor on the SS12000 roster: a body with persons is looked at
 });
 
 describe('the door judges the fields of a roster person that importPersons reads, and no others (g718b N-2)', () => {
-  const read = (file: string): string => readFileSync(join(__dirname, '..', 'integration', file), 'utf8');
+  const read = (file: string): string => readFileSync(pristine(join(__dirname, '..', 'integration', file)), 'utf8');
   const fieldsOf = (text: string, pattern: RegExp): string[] => [...new Set([...text.matchAll(pattern)].map((match) => match[1] as string))].sort();
 
   it('lists the fields Ss12000Service.importPersons reads from a person: a sixth read there is a sixth to judge here', () => {
