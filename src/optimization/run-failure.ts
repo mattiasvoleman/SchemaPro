@@ -109,7 +109,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
     return { message: TRANSACTION_TIMED_OUT_DETAIL, code: TRANSACTION_TIMED_OUT, params: null, subjectIds: [] };
   }
   if (isConnectionLost(error)) {
-    return { message: 'The connection to the database was lost. Nothing was written.', code: DATABASE_CONNECTION_LOST, params: null, subjectIds: [] };
+    return { message: 'The connection to the database was lost. A write whose answer was lost may have gone through: see the grundschema before running again.', code: DATABASE_CONNECTION_LOST, params: null, subjectIds: [] };
   }
   if (
     error instanceof Prisma.PrismaClientKnownRequestError ||
