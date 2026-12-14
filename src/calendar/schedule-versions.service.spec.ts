@@ -2132,6 +2132,32 @@ describe('ScheduleVersionsService', () => {
         expect((error as ConflictException).getResponse()).toMatchObject({ code: 'SCHEDULE_BUSY' });
       });
 
+      it('answers the same for a 55P03 that comes from the COMMIT, after the body has finished (g675 I-3)', async () => {
+        arrangeRestore();
+        // The 5 s lock_timeout holds to the COMMIT, where the constraint against a double booking waits for the year's lock for the lessons (ML409): the error is the
+        // transaction's, thrown by withRls after the body returned, and no catch inside the body sees it.
+        const body = prisma.withRls.getMockImplementation()!;
+        prisma.withRls.mockImplementation(async (user: unknown, fn: (client: unknown) => Promise<unknown>, options?: unknown) => {
+          await body(user, fn, options);
+          throw lockTimeout();
+        });
+
+        const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
+
+        expect(error).toBeInstanceOf(ConflictException);
+        expect((error as ConflictException).getResponse()).toMatchObject({ code: 'SCHEDULE_BUSY' });
+      });
+
+      it('lets an error that is not a lock timeout through as it was', async () => {
+        arrangeRestore();
+        const broken = new Error('connection terminated');
+        prisma.withRls.mockImplementation(async () => {
+          throw broken;
+        });
+
+        await expect(service.restore(VERSION_ID, testUser())).rejects.toBe(broken);
+      });
+
       it('takes no lock for a version that does not exist', async () => {
         tx.scheduleVersion.findUnique.mockResolvedValue(null);
 

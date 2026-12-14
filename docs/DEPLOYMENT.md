@@ -6956,13 +6956,17 @@ about it, and takes the abandonment off the row.
 | `GENERATE_ALREADY_RUNNING` | a Generera run of the year is going and a second is started | the partial unique index (23505 on the insert), the one thing that holds even for a start that took no lock |
 | `CANDIDATES_RUNNING` | Generera is started beside a live schemaförslag run of the year | the start's own check, under the year's start lock |
 | `GENERATE_RUNNING` | a schemaförslag run is started, or one is applied, beside a live Generera run of the year | the candidates' check, which now counts a Generera run only while it is inside its lease and its 15 minutes (`leaseUntil >= now`) |
-| `SCHEDULE_BUSY` | the year's start lock is not free within 5 s, or (at the end of a run) the regeneration lock is not | `lockYearForSolveStart`, and the write at the end of a run, which stores it on the run |
+| `SCHEDULE_BUSY` | the year's lock (shared for Generera's start, exclusive for a schemaförslag run's) or the year's start lock is not free within 5 s, or (at the end of a run) the regeneration lock is not | `lockYearForGrundschemaEdit`, `lockYearForRegeneration` and `lockYearForSolveStart`, and the write at the end of a run, which stores it on the run |
 
 `SCHEDULE_BUSY` is "someone is rewriting the year right now": an apply, a restore or a run's write holds the regeneration lock for a
 moment, and the answer is to try again in a few seconds. `GENERATE_ALREADY_RUNNING` is "a run is going": the second start waits
 for it, and the page keeps the button waiting with the reason beside it, and after a refused click reads the history again so the
 run shows and is polled. The two kinds of run (Generera's and schemaförslag's) are kept apart as before, by the start lock and each
 start's check of the other's table: a constraint cannot span two tables, so that half is not the database's.
+
+A start takes **the year's lock first and the start lock after it** (g699 L-6, 2026-12-13): Generera's start the shared one, a schemaförslag run's start the exclusive one, the analysis' claim none. The start lock is therefore only ever held for a start's own few statements, never while the year's lock is waited for, so a second click, a schemaförslag run's start or an analysis that queues behind a Generera's start waits for those statements and not for a rewrite in progress; with a rewrite in progress they all answer `SCHEDULE_BUSY` at 5 s, none of them `CANDIDATES_RUNNING`, which is only the check's own answer. The order cannot make a cycle: no one takes the year's lock while holding the start lock.
+
+**During a rolling deploy** the old API takes the two locks in the other order (the start lock, then the year's), so a Generera start of the old version and a schemaförslag start of the new one, or the other way round, made for the same year within a few milliseconds, can end each other in a deadlock (40P01, g734; measured by running one start in the old order against one in the new). The database ends one of them after `deadlock_timeout` (1 s); the gateway answers it as it answers every write the database aborts for another, the 409 `WRITE_CONFLICT` that says to try again (`isWriteConflict`, the filter; a raw deadlock through `withRls` is read as one, checked), nothing is written, no transaction or lock is left, and a second click goes through. Two starts of the same kind, or an old Generera start beside a new Generera start (both take the year's lock shared), do not meet in this way. With `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` at 15 (§5) the overlap is seconds long.
 
 ### 27.4 Production's rows that hang now
 

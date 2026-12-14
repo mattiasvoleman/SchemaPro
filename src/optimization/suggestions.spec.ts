@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { AiEngineSuggestChangesResponse, AiEngineSuggestedChange } from './interfaces/suggest-changes.interface';
 import { STAFF_UNSTAFFED_REQUIREMENTS } from '../staffing/staffing-checks';
 import { GROUP_CONFLICTS_OVER_ENGINE_LIMIT } from './optimization-proxy.service';
@@ -587,6 +589,15 @@ describe('a run the gateway refused before the engine was asked (g393-L-4)', () 
     expect(suggestionsMayBeAskedFor(refused('ROOM_SHORTAGE'))).toBe(true);
     expect(suggestionsMayBeAskedFor({ status: 'SUCCEEDED', solverStatus: 'INFEASIBLE', errorCode: null })).toBe(true);
     expect(suggestionsMayBeAskedFor({ status: 'SUCCEEDED', solverStatus: 'TIMEOUT', errorCode: null, conflictSummaryCode: null })).toBe(true);
+  });
+
+  it('counts the places prepareSchedule answers a week before the engine, so that a new one is looked at here (g492 L-3)', () => {
+    // Each answer of prepareSchedule that refuses the week carries a `refusalCode` beside `ready: false`: the unstaffed posts, a block partly locked, a förläggning that no longer stands, more pairs than
+    // the engine takes, and two blocks on the same times that do not fit. The first four are PREFLIGHT_REFUSAL_CODES. The fifth has several codes (BLOCK_SAME_TIMES_*) and is not on the list on purpose:
+    // the analysis asked about such a run is answered at once by the same pre-flight (suggestions.service.ts: `!prepared.ready` is refusedSuggestions), without the engine, so offering it costs nothing.
+    // A sixth place fails here, and whoever adds it decides which of the two it is.
+    const source = readFileSync(join(__dirname, 'optimization-proxy.service.ts'), 'utf8');
+    expect(source.match(/^\s+refusalCode: (?!string;).+,$/gm)).toHaveLength(5);
   });
 
   it('names the gateway\'s refusals by the constants they are, so that a rename there fails here', () => {
