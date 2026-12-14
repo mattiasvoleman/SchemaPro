@@ -70,9 +70,13 @@ async function main(): Promise<void> {
   const rows = planProvskola(week, SPEC);
   let schoolId = '';
   const realSchools: string[] = [];
+  // Before the try, and not in it: the finally below deletes the school with the slug the command makes, and a failure of this check must not reach it, or the school
+  // that is not the probe's to touch is the one the probe deletes (run by hand beside a Provskolan somebody has just laid).
+  if ((await owner.school.count({ where: { slug: PROVSKOLAN.slug } })) !== 0) {
+    await owner.$disconnect();
+    throw new Error('there is a provskolan before the probe: it is not the probe\'s to touch');
+  }
   try {
-    assert.equal(await owner.school.count({ where: { slug: PROVSKOLAN.slug } }), 0, 'there is a provskolan before the probe: it is not the probe\'s to touch');
-
     await check('(1) the rows of the week go in, as many as the plan says', async () => {
       const summary = await owner.$transaction((tx) => createProvskola(tx, week, SPEC), { timeout: 120_000, maxWait: 30_000 });
       schoolId = summary.schoolId;
