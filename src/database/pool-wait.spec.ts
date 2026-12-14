@@ -157,6 +157,11 @@ describe('isConnectionLost', () => {
     expect(isConnectionLost(atCommit('23505'))).toBe(false);
     // A timeout that ends a session is not a lost connection (57P05 idle session, 25P03 idle in transaction).
     expect(isConnectionLost(endedAtCommit('57P05'))).toBe(false);
+    // The adapter's own errors for a socket that timed out and a database that cannot be reached carry no SQLSTATE and are not a lost connection: the first may have committed or not and is
+    // left to the caller, the second means nothing ran. And only the adapter's own error is read for `ConnectionClosed` under `cause`: any other Error that carries it is not.
+    expect(isConnectionLost(Object.assign(new Error('Socket timeout'), { name: 'DriverAdapterError', cause: { kind: 'SocketTimeout' } }))).toBe(false);
+    expect(isConnectionLost(Object.assign(new Error('Cannot reach'), { name: 'DriverAdapterError', cause: { kind: 'DatabaseNotReachable' } }))).toBe(false);
+    expect(isConnectionLost(Object.assign(new Error('Server has closed the connection.'), { cause: { kind: 'ConnectionClosed' } }))).toBe(false);
   });
 
   it('is true for pg\'s two words for a connection that went, and for Prisma\'s error carrying the database ending the session or a connection exception', () => {
