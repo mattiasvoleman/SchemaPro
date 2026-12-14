@@ -379,7 +379,7 @@ At boot the API reads `current_setting('TimeZone')` and logs a warning when it i
 alter role app_authenticated set TimeZone to 'UTC';
 ```
 
-A role's setting reaches the sessions opened after it, not the connections that are already open. Look in the log of the restart: a warning that is still there means the session the API was given had been opened before the change.
+A role's setting reaches the sessions opened after it, not the connections that are already open: until the API restarts, its pool holds some of each (measured against a plain connection, 2026-12-14: the connection open before the change kept its zone, and the ones the pool opened after it were UTC). Look in the log of the restart: a warning that is still there means the session the API was given had been opened before the change. The API reads the zone once, on one connection, and the pooler of §3 hands it connections that it opened itself, so a restart of the API does not by itself retire a session the pooler opened before the change, and a log without the warning is a statement about one connection and not about every transaction. How long the pooler keeps such a session is not read here; if the warning stays, that is a question for the project's operator (not answered in this document).
 
 ---
 
@@ -4021,14 +4021,16 @@ Roughly ordered by expected value for a real school.
    (`SchoolBreaks`), which publishing reads.
 5. **Reports & exports** — ✅ partially done: the admin **Reports** page shows
    attendance rates per class/student for a period with CSV export, and a
-   timetable exports to PDF, iCal and print. Still open: school-wide trend
-   reports.
+   timetable exports to PDF, iCal and print. Its *Frånvarostatistik* tab shows
+   the school's absence month by month over three läsår, and its classes
+   (`src/absence-stats/`). Still open: trend reports of anything but absence.
 6. ~~**Notifications**~~ — ✅ done: notices in the app, by push and for some by
    e-mail, reminders to a teacher who has not reported attendance
    (`src/reporting-rate/`) and notices when a pupil's absences repeat
    (`src/absence-watch/`).
-7. ~~**Guardian role**~~ — ✅ done: guardians see their child's schedule and
-   attendance, on the web and in their own app.
+7. ~~**Guardian role**~~ — ✅ done: guardians see their child's published
+   week, report absence and apply for leave, on the web and in their own app
+   (`src/family/`). A child's attendance marks are the pupil's own (PRODUCT.md).
 8. ~~**SIS import**~~ — ✅ done: CSV import of pupils, staff and groups with
    column mapping (`src/import/`), and SS12000 synchronisation.
 9. ~~**Incremental re-optimization**~~ — ✅ done: Generera can start from a
@@ -8705,7 +8707,7 @@ The code (`optimization-proxy.service.ts`, `optimization-jobs.service.ts`, `sche
 - **Left in the row, the run ends `ENGINE_ANSWER_KEPT`.** When the write fails (the failure that stopped it is `errorParams.cause`), when the API is stopped while the write goes (`onModuleDestroy`) and when the sweep finds the lease out with an answer in the row. Not when the write was refused because the school changed while the engine solved (`GENERATE_STALE`): that run ends `GENERATE_STALE` as it always has and the answer goes with it, since "Skriv in det" would find the basis changed and throw it away. A run stopped while the engine was still solving is `ENGINE_RUN_ABANDONED` as before: no answer was there to keep.
 - **"Skriv in det"**: `POST /api/v1/optimization/jobs/:id/answer/apply` (class areas SCHEMALAGGNING and DRIFT, 10 a minute). One transaction: the publication lock, the year's locks (two clicks on one run meet here), the answer read after them, the publish mode compared with the one it was solved for (409 `PUBLISH_MODE_CHANGED`), the school read again and its basis compared with the one the engine was sent, then the shared regeneration write scoped to exactly the draft the fetch saw, the safety version "Före körningens sparade svar" and the `REGENERATE` entry; the run becomes `SUCCEEDED` and the answer goes in the same transaction. Its row is then what a run that wrote its week leaves (g635 F1): no conflicts and no summary (an answer is kept only of a `FEASIBLE` or `OPTIMAL` run, and the engine sends none with one), the free-day wishes and limits on teaching in a row the written week does not keep in `notes`, read off the timetable the write left as Generera's own write reads them, and its `startedFrom`. A school that has changed is 409 `KEPT_ANSWER_STALE` (the parts that changed as params), and the answer is thrown away in a transaction of its own. An answer that was written, is too old, or was taken by another click is 409 `KEPT_ANSWER_GONE`.
 - **Never read by a view.** `JOB_SELECT` names its columns and carries `answerStoredAt` only; the job views say `answerKept` (the run has ended, or its lease has run out, with an answer in the row) and nothing of what it holds.
-- **The run's own writes are made once more.** The write of a run's end (`SUCCEEDED`, after the week is written) and the write of its failure (`FAILED`) are each repeated once when the database had no connection for them, aborted them for another writer (a deadlock or a serialization failure) or lost the connection under them (`retryOnceIfBusyOrConflictOrConnectionLost`, `src/database/pool-wait.ts`). Both are the same write twice on one row, which is why they may be repeated: a write that creates a row may not. Each retry is a warning in the log (`Optimization job end is written once more`, `Optimization job failure is written once more`, with the job id and the error's name). When the write of the end fails both times, the week stands and the run is stored `FAILED` as `GENERATE_END_NOT_RECORDED`, with the failure's code in `errorParams.cause`. When the failure's write fails both times too, the run stays `RUNNING` until its lease runs out, and the sweep then ends it `ENGINE_ANSWER_KEPT` or `ENGINE_RUN_ABANDONED`.
+- **The run's own writes are made once more.** The write of a run's end (`SUCCEEDED`, after the week is written) and the write of its failure (`FAILED`) are each repeated once when the database had no connection for them, aborted them for another writer (a deadlock or a serialization failure) or lost the connection under them (`retryOnceIfBusyOrConflictOrConnectionLost`, `src/database/pool-wait.ts`). Both are the same write twice on one row, which is why they may be repeated: a write that creates a row may not. Each retry is a warning in the log (`Optimization job end is written once more`, `Optimization job failure is written once more`, with the job id and the error's name). When the write of the end fails both times, the week the run wrote stands (a run that ended `INFEASIBLE` or `TIMEOUT` wrote none) and the run is stored `FAILED` as `GENERATE_END_NOT_RECORDED`, with the failure's code in `errorParams.cause`. When the failure's write fails both times too, the run stays `RUNNING` until its lease runs out, and the sweep then ends it `ENGINE_ANSWER_KEPT` or `ENGINE_RUN_ABANDONED`.
 
 ### 51.2 Measured
 
