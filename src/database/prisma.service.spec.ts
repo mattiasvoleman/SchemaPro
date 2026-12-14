@@ -649,6 +649,42 @@ describe('PrismaService', () => {
       await boot({});
       expect(logger.warn).not.toHaveBeenCalled();
     });
+
+    // The API assumes a session in UTC and sets nothing (g706 avsnitt 2): a zone that is not UTC is said at boot, and never stops it.
+    describe('the session\'s time zone', () => {
+      const bootIn = (zone: string) => {
+        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege }]).mockResolvedValueOnce([{ timeZone: zone }]);
+        return service.onModuleInit();
+      };
+
+      it('boots without a word when the session is in UTC, under either name', async () => {
+        await bootIn('UTC');
+        await bootIn('Etc/UTC');
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
+      });
+
+      it('boots with a warning that names the zone when it is not UTC, and goes on to say it is connected', async () => {
+        await bootIn('Asia/Tokyo');
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"Asia/Tokyo", not UTC'));
+        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
+      });
+
+      it('asks the session after the role, so that a role that refuses the boot is refused before the zone is read', async () => {
+        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege, rolbypassrls: true }]);
+        await expect(service.onModuleInit()).rejects.toThrow(/BYPASSRLS/);
+        expect($queryRaw).toHaveBeenCalledTimes(1);
+      });
+
+      it('boots with a warning of its own when the zone cannot be read, and never refuses to start over it', async () => {
+        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege }]).mockRejectedValueOnce(new Error('connection terminated'));
+        await expect(service.onModuleInit()).resolves.toBeUndefined();
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('connection terminated');
+        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
+      });
+    });
   });
 
   describe('construction', () => {

@@ -63,6 +63,24 @@ export function poolTimeoutWarning(settings: PgAdapterSettings): string | null {
   );
 }
 
+/** The names PostgreSQL gives a zone that is UTC (with no daylight saving), as `current_setting('TimeZone')` reports it. */
+const UTC_ZONE_NAMES = /^(?:Etc\/)?(?:UTC|UCT|Universal|Zulu|Greenwich|GMT0?|GMT[+-]0)$/i;
+
+/**
+ * What a session whose time zone is not UTC breaks, or null when it is UTC or says nothing (g706 avsnitt 2, g612 L-1). The adapter reads a `timestamptz` into a Date as if the
+ * session printed it in UTC, so in a session of another zone an instant read back is off by the zone's offset: the exam planner's version check (`writeReasons`) then matches
+ * no row and writes nothing, without an error. Nothing here sets the zone or guards it, so what the session reports is read at boot (PrismaService.onModuleInit). A warning and not a
+ * refusal: an API that will not start because of it is an outage, and a pooler in transaction mode may answer a startup parameter with a refusal of its own.
+ */
+export function timeZoneWarning(zone: string | null | undefined): string | null {
+  if (typeof zone !== 'string' || zone === '' || UTC_ZONE_NAMES.test(zone)) return null;
+  return (
+    `The database session's time zone is "${zone.slice(0, 64)}", not UTC. The API assumes UTC: the adapter reads a timestamptz as if the session printed it in UTC, ` +
+    'so an instant read in another zone is off by its offset, and a write that compares one (the exam planner\'s version check) matches no row and says nothing. ' +
+    'Set the time zone of the database role to UTC (ALTER ROLE ... SET TimeZone TO \'UTC\').'
+  );
+}
+
 /** Prisma 5's `max_idle_connection_lifetime`. */
 const IDLE_TIMEOUT_MILLIS = 300_000;
 

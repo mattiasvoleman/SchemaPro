@@ -17,6 +17,8 @@ import type {
   AiEngineScheduleResponse,
 } from './interfaces/ai-engine-payload.interface';
 import { OptimizationJobsService, jobView } from './optimization-jobs.service';
+import { DATABASE_BUSY_RUN_DETAIL } from '../database/pool-wait';
+import { RUN_END_NOT_RECORDED_DETAIL } from './run-failure';
 import {
   ABANDONED_MESSAGE,
   ANSWER_KEPT_MESSAGE,
@@ -593,7 +595,7 @@ describe('OptimizationJobsService', () => {
         where: { id: JOB_ID },
         data: {
           status: 'FAILED',
-          error: 'The server is busy right now, and nothing was done. Try again in a moment.',
+          error: 'The server was too busy to finish the run, so it ended without a result. The timetable is unchanged. Try again in a moment.',
           errorCode: 'DATABASE_BUSY',
           errorParams: DbNull,
           finishedAt: expect.any(Date),
@@ -787,6 +789,90 @@ describe('OptimizationJobsService', () => {
           }),
         }),
       );
+    });
+
+    describe('the write of the run\'s own end, after the week was written (g736 F2)', () => {
+      const busy = () => new Error('timeout exceeded when trying to connect');
+      const lost = () => new Error('Connection terminated unexpectedly');
+      const succeededWrites = () => tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'SUCCEEDED');
+
+      it.each([
+        ['the pool had no connection for it', busy],
+        ['the connection was lost under it', lost],
+      ])('is made once more when %s, and the run ends SUCCEEDED', async (_why, refusal) => {
+        tx.optimizationJob.update.mockRejectedValueOnce(refusal()).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update.mock.calls.some(([arg]) => arg.data.status === 'FAILED')).toBe(false);
+      });
+
+      it.each([
+        ['the pool is full both times', busy, 'DATABASE_BUSY'],
+        ['the connection is lost both times', lost, 'DATABASE_CONNECTION_LOST'],
+      ])('is stored as the end that was not recorded, and not as a timetable that is unchanged, when %s', async (_why, refusal, code) => {
+        tx.optimizationJob.update.mockRejectedValueOnce(refusal()).mockRejectedValueOnce(refusal()).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith({
+          where: { id: JOB_ID },
+          data: {
+            status: 'FAILED',
+            error: RUN_END_NOT_RECORDED_DETAIL,
+            errorCode: code,
+            errorParams: DbNull,
+            finishedAt: expect.any(Date),
+          },
+        });
+        expect(RUN_END_NOT_RECORDED_DETAIL).not.toMatch(/unchanged|nothing was/i);
+      });
+
+      it('does not touch a failure of the engine\'s call or of the write before it: those still say nothing was written', async () => {
+        proxy.triggerScheduling.mockRejectedValue(busy());
+
+        await runPrivate();
+
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ error: DATABASE_BUSY_RUN_DETAIL, errorCode: 'DATABASE_BUSY' }) }),
+        );
+      });
+
+      it('is made once more when the database aborted it for another writer (a deadlock), and the run ends SUCCEEDED', async () => {
+        const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock.', { code: 'P2034', clientVersion: 'test' });
+        tx.optimizationJob.update.mockRejectedValueOnce(deadlock).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update.mock.calls.some(([arg]) => arg.data.status === 'FAILED')).toBe(false);
+      });
+
+      it('stores the end that was not recorded even when the pool is full for the failure\'s own write once: the run does not stay RUNNING for its lease', async () => {
+        const busy = () => new Error('timeout exceeded when trying to connect');
+        tx.optimizationJob.update.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValue({});
+
+        await runPrivate();
+
+        const failedWrites = tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'FAILED');
+        expect(failedWrites).toHaveLength(2);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: RUN_END_NOT_RECORDED_DETAIL, errorCode: 'DATABASE_BUSY' }) }),
+        );
+      });
+
+      it('leaves what is not the database\'s as it was: a bug after the answer says what it was', async () => {
+        tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(1);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ error: 'x is not a function', errorCode: 'GENERATE_FAILED_UNEXPECTED' }) }),
+        );
+      });
     });
 
     it('records a failed first heartbeat on the job row instead of rejecting', async () => {

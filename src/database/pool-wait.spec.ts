@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma } from '@prisma/client';
 import {
+  DATABASE_BUSY_DETAIL,
   DATABASE_BUSY_RETRY_AFTER_SECONDS,
+  DATABASE_BUSY_RUN_DETAIL,
   isConnectionLost,
   isPoolBusy,
   NEVER_STARTED,
@@ -321,5 +323,13 @@ describe('the operator\'s document says what the API answers to a transaction th
     expect(deployment).toContain(TRANSACTION_TIMED_OUT);
     expect(deployment).toMatch(/gives its own time[\s\S]{0,80}`statement_timeout`/);
     expect(deployment).toMatch(/Work done at COMMIT[\s\S]{0,80}not under `statement_timeout`/);
+  });
+});
+
+describe('the two sentences of DATABASE_BUSY (g705 anmärkning, g623 F6)', () => {
+  it('says "nothing was done" of a request that never got a connection, and not of a run that took minutes in the engine: it says the timetable is unchanged', () => {
+    expect(DATABASE_BUSY_DETAIL).toMatch(/nothing was done/);
+    expect(DATABASE_BUSY_RUN_DETAIL).not.toMatch(/nothing was done/);
+    expect(DATABASE_BUSY_RUN_DETAIL).toMatch(/timetable is unchanged/);
   });
 });

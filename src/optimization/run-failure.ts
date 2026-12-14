@@ -2,7 +2,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict } from '../common/utils/prisma-errors';
-import { DATABASE_BUSY, DATABASE_BUSY_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
+import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
 import { isLockTimeout } from '../publication/publish-mode';
 import { lessonExclusionOf } from '../calendar/lesson-exclusion';
 
@@ -36,6 +36,28 @@ export const GENERATE_DATABASE_ERROR = 'GENERATE_DATABASE_ERROR';
 export const GENERATE_FAILED_UNEXPECTED = 'GENERATE_FAILED_UNEXPECTED';
 /** The run ended after the engine had answered and before the week was written: the answer is kept, and can be written (ENGINE_ANSWER_KEPT). */
 export const ENGINE_ANSWER_KEPT = 'ENGINE_ANSWER_KEPT';
+
+/**
+ * What a run stores when its database failure came AFTER the engine's answer, in the write of the run's own end: the week was written in the transaction before it (triggerScheduling
+ * returned), so "nothing was written" and "the timetable is unchanged" would be false of it. The code stays the failure's, so the page words it as before; the sentence says what is
+ * true (g736 F2).
+ */
+export const RUN_END_NOT_RECORDED_DETAIL = 'The run had finished, but the server could not record its end. What it wrote, if it wrote anything, is in the timetable: look at it before you try again.';
+
+/** The failures of the database whose sentence says nothing was written or that the timetable is unchanged. */
+const DATABASE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  DATABASE_BUSY,
+  DATABASE_CONNECTION_LOST,
+  GENERATE_WRITE_CONFLICT,
+  GENERATE_LOCK_TIMEOUT,
+  GENERATE_DATABASE_ERROR,
+  TRANSACTION_TIMED_OUT,
+]);
+
+/** `failure` as it is stored when the engine had answered and the week was written before it: a database failure then is the failure of the end's write, and says so. */
+export function failureAfterTheAnswer(failure: RunFailure): RunFailure {
+  return DATABASE_FAILURE_CODES.has(failure.code) ? { ...failure, message: RUN_END_NOT_RECORDED_DETAIL } : failure;
+}
 
 export interface RunFailure {
   message: string;
@@ -71,7 +93,7 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
   }
   // The pool had no connection for one of the run's own transactions, twice for the write after the engine (the retry in triggerScheduling): a busy server, which the
   // exception filter answers as 503 DATABASE_BUSY. A run has no response to answer in; it stores what the filter would have said.
-  if (isPoolBusy(error)) return { message: DATABASE_BUSY_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
+  if (isPoolBusy(error)) return { message: DATABASE_BUSY_RUN_DETAIL, code: DATABASE_BUSY, params: null, subjectIds: [] };
   if (isWriteConflict(error)) {
     return { message: 'The database ended the write for another one that ran at the same time. Nothing was written.', code: GENERATE_WRITE_CONFLICT, params: null, subjectIds: [] };
   }

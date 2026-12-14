@@ -187,7 +187,7 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
       const bare = operationsOf(document).filter(({ operation }) => {
         const names = (operation.parameters ?? []).map((parameter) => ('$ref' in parameter ? parameter.$ref : parameter.name));
         const statuses = Object.keys(operation.responses);
-        return !names.includes('#/components/parameters/SchoolId') || !['400', '401', '403', '429'].every((status) => statuses.includes(status));
+        return !names.includes('#/components/parameters/SchoolId') || !['400', '401', '403', '429', '503'].every((status) => statuses.includes(status));
       });
       expect(bare.map(({ key }) => key)).toEqual([]);
       expect(document.components?.parameters?.['SchoolId']).toMatchObject({ name: 'X-School-Id', in: 'header', required: false });
@@ -320,7 +320,7 @@ describe('OpenAPI document of /api/v1 (openapi)', () => {
         });
       const text = sources(join(__dirname, '..', 'src')).join('\n');
       const unknown: string[] = [];
-      for (const name of ['BadRequest', 'Unauthorized', 'Forbidden', 'NotFound', 'Conflict', 'TooManyRequests']) {
+      for (const name of ['BadRequest', 'Unauthorized', 'Forbidden', 'NotFound', 'Conflict', 'TooManyRequests', 'ServiceUnavailable']) {
         const description = (document.components?.responses?.[name] as { description?: string } | undefined)?.description ?? '';
         for (const [, code] of description.matchAll(/`([A-Z][A-Z0-9_]{3,})`/g)) if (!text.includes(`'${code}'`) && !text.includes(`= '${code}'`)) unknown.push(`${name}: ${code}`);
       }
