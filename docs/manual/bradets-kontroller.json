@@ -41,6 +41,8 @@
     { "key": "timetable.editTitle", "where": "På en lektion", "owner": "editDialog" },
     { "key": "timetable.editFrom", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.editFromAll", "where": "Justera lektion", "owner": "editDialog" },
+    { "key": "timetable.editMergeFirst", "where": "Justera lektion", "owner": "editDialog" },
+    { "key": "timetable.editMerge", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.lockLabel", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.duplicateLesson", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.deleteLesson", "where": "Justera lektion", "owner": "editDialog" },

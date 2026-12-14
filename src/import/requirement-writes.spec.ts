@@ -1,6 +1,6 @@
 import { NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
-import { TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { IMPORT_TEACHING_POST_GONE } from '../common/problems';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { CREATE_CHUNK, createRequirements, updateRequirements, type CreatedRequirement } from './requirement-writes';
 
@@ -178,7 +178,7 @@ describe('the writes of a requirements import', () => {
           { id: 'b', values: { lessonsPerWeek: 3, minutesPerLesson: 60 } },
         ]).catch((error: unknown) => error);
         expect(refused).toBeInstanceOf(NotFoundException);
-        expect((refused as NotFoundException).getResponse()).toMatchObject({ code: TEACHING_POST_NOT_FOUND });
+        expect((refused as NotFoundException).getResponse()).toMatchObject({ code: IMPORT_TEACHING_POST_GONE });
         expect(sentOf(tx)).toEqual([]);
       });
     });

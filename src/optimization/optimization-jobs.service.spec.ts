@@ -18,7 +18,7 @@ import type {
 } from './interfaces/ai-engine-payload.interface';
 import { OptimizationJobsService, jobView } from './optimization-jobs.service';
 import { DATABASE_BUSY_RUN_DETAIL } from '../database/pool-wait';
-import { RUN_END_NOT_RECORDED_DETAIL } from './run-failure';
+import { GENERATE_END_NOT_RECORDED, RUN_END_NOT_RECORDED_DETAIL } from './run-failure';
 import {
   ABANDONED_MESSAGE,
   ANSWER_KEPT_MESSAGE,
@@ -785,7 +785,9 @@ describe('OptimizationJobsService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             status: 'FAILED',
-            error: 'conflicts write failed',
+            // The write of the run's end is what failed, so the end that was not recorded is stored (g736b F1).
+            error: RUN_END_NOT_RECORDED_DETAIL,
+            errorCode: GENERATE_END_NOT_RECORDED,
           }),
         }),
       );
@@ -822,8 +824,8 @@ describe('OptimizationJobsService', () => {
           data: {
             status: 'FAILED',
             error: RUN_END_NOT_RECORDED_DETAIL,
-            errorCode: code,
-            errorParams: DbNull,
+            errorCode: GENERATE_END_NOT_RECORDED,
+            errorParams: { cause: code },
             finishedAt: expect.any(Date),
           },
         });
@@ -859,18 +861,29 @@ describe('OptimizationJobsService', () => {
         const failedWrites = tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'FAILED');
         expect(failedWrites).toHaveLength(2);
         expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
-          expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: RUN_END_NOT_RECORDED_DETAIL, errorCode: 'DATABASE_BUSY' }) }),
+          expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: RUN_END_NOT_RECORDED_DETAIL, errorCode: GENERATE_END_NOT_RECORDED }) }),
         );
       });
 
-      it('leaves what is not the database\'s as it was: a bug after the answer says what it was', async () => {
+      it('says the error\'s name in the log, since the stored row no longer carries its text (g736b F1)', async () => {
+        const warn = jest.spyOn((service as unknown as { logger: { warn: (...args: unknown[]) => void } }).logger, 'warn').mockImplementation(() => undefined);
+        tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(warn).toHaveBeenCalledWith(`Optimization job failed [jobId=${JOB_ID}, TypeError]`);
+        // The name only: the error's own text is not in the log (it can hold a name or a number from the school).
+        expect(warn.mock.calls.flat().join(' ')).not.toContain('x is not a function');
+      });
+
+      it('stores a bug after the answer as the end that was not recorded too: its own sentence would say that no timetable was saved', async () => {
         tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
 
         await runPrivate();
 
         expect(succeededWrites()).toHaveLength(1);
         expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
-          expect.objectContaining({ data: expect.objectContaining({ error: 'x is not a function', errorCode: 'GENERATE_FAILED_UNEXPECTED' }) }),
+          expect.objectContaining({ data: expect.objectContaining({ error: RUN_END_NOT_RECORDED_DETAIL, errorCode: GENERATE_END_NOT_RECORDED, errorParams: { cause: 'GENERATE_FAILED_UNEXPECTED' } }) }),
         );
       });
     });

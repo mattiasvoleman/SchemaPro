@@ -1802,10 +1802,19 @@
       inte har. Väljer du fältet ändå får du importens egna ord för de rader
       det gäller. Kolumnerna skolans namn och avdelning läses inte, och
       skälet står under kolumnen.</li>
-    <li><strong>Sekretessmarkering.</strong> En rad med siffran 1 i kolumnen
-      <em>sekretessmarkering</em> läses inte in, som i Skola24, som inte tar in
-      personen heller. Raden nämns med sitt radnummer (aldrig med något ur
-      den), resten av filen läses, och importen stoppas inte av raden.</li>
+    <li><strong>Sekretessmarkering.</strong> En rad vars cell i kolumnen
+      <em>sekretessmarkering</em> säger något annat än nej läses inte in, som i
+      Skola24, som inte tar in personen heller. Som nej räknas en tom cell,
+      <em>nej</em>, <em>n</em>, <em>no</em>, <em>false</em>, <em>f</em>,
+      <em>ingen</em>, noll (0, 00, 0,0 och 0.0) och ett streck; allt annat håller
+      raden, till exempel 1, Ja eller X. Det gäller varje fil i importen, inte
+      bara en från Skola24, och också en rubrik som nämner sekretessmarkeringen,
+      skyddad identitet eller skyddad personuppgift. Raden nämns
+      med sitt radnummer (aldrig med något ur den), resten av filen läses, och
+      importen stoppas inte av raden. En kolumn som kan vara en
+      sekretessmarkering under ett annat namn läses in, och dialogen säger det:
+      välj <span class="ui">Behandla som sekretessmarkering</span> om den är
+      det.</li>
     <li><strong>Lärare på signatur i timplansposter.</strong> I filen för
       timplansposterna kan läraren och medläraren anges med signatur
       (<em>larare_signatur</em> och <em>medlarare_signatur</em>) i stället för
@@ -1939,7 +1948,9 @@
       <span class="ui">Generera schema</span>, och kapitel 9 om tiden tar slut.
       Det motorn inte hann lägga går också att lägga på brädet (5.3), och
       <span class="ui">Håll resten</span> (5.2) låter en ny körning behålla
-      motorns egna lektioner och lägga bara det som saknas, runt dem. Går det
+      motorns egna lektioner och lägga bara det som saknas, runt dem. Har skolan
+      förlagt lektioner skriver <span class="ui">Skriv in förläggningarna</span>
+      (4.2) dem till grundschemat utan att fråga motorn. Går det
       inte med Generera, och hur du då lägger ett första schema med brädet,
       står i 3.9.
     </p>
@@ -4502,15 +4513,17 @@
       inte bredvid sin gamla lektion) och, i Direkt, hur många daterade
       lektioner som tas bort ur kalendern från idag. Det som skrivs är
       förläggningarna som veckan håller, med samma dom som brädet ger, och som
-      anger en sal som generatorn tar. Resten lämnas, och dialogen säger varje
+      anger en sal som motorn tar. Resten lämnas, och dialogen säger varje
       med sitt skäl: veckan håller inte raden (domen står som på kortet), raden står
       närmare en annan lektion än ramtidens marginal,
-      generatorn tar inte salen (för få platser, en annan sorts sal än ämnet
+      motorn tar inte salen (för få platser, en annan sorts sal än ämnet
       kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
       nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
       sådan lektion) eller raden hör till ett parallellt block (blockets
       lektioner läggs av Generera). Lektionerna blir låsta, och Generera skriver
       om dem ur raderna nästa gång, så en rad du flyttar efteråt följer med.
+      En inskriven lektion är förlagd: brädet låter den inte dras (5.3), och du
+      ändrar den på timplansposten.
       Före skrivningen tas en version av schemat som det är nu (5.5), så att det
       går att ta tillbaka. Efteråt står hur många daterade lektioner som försvann
       ur kalendern; de nya kommer dit vid nästa publicering (5.6). I Direkt får
@@ -7000,8 +7013,9 @@
   </ul>
   <p>
     När körningen är klar står under <span class="ui">Senaste körning</span>
-    hur det gick: till exempel ”Av 180 lektioner hölls 171 där de låg, 9
-    flyttades och 0 lades nya”. Efter <span class="ui">Håll resten</span> står i
+    hur det gick: till exempel ”Av 180 lektioner som motorn lade hölls 171 där de
+    låg, 9 flyttades och 0 lades nya. Låsta och förlagda lektioner räknas inte
+    med”. Efter <span class="ui">Håll resten</span> står i
     stället ”171 lektioner hölls kvar på sin plats, och motorn lade 9
     lektioner till”, eftersom ingen lektion flyttas, och fanns inget att hålla
     står ”Inget låg ännu att hålla kvar, så motorn lade hela veckan”. <em>Hölls</em> är lektioner som står på samma
@@ -7492,7 +7506,7 @@
       <tr><td class="k"><span class="ui">Veckor</span></td><td>Filterraden</td><td>En vecka av läsåret, eller <span class="ui">Till och med</span> en period; <span class="ui">Visa bara veckan</span> går tillbaka.</td></tr>
       <tr><td class="k"><span class="ui">Lektionstid</span></td><td>Filterraden</td><td>Panelen som jämför veckans minuter med timplansposterna (avsnittet om lektionstid mot timplansposterna).</td></tr>
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
-      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>.</td></tr>
+      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>. Sist, för en delad lektion, <span class="ui">Slå ihop med halvan från läsårets början</span> eller <span class="ui">Slå ihop med halvan från …</span>, som slår ihop halvorna igen.</td></tr>
       <tr><td class="k"><span class="ui">Parkering</span>, <span class="ui">Sätt tillbaka</span></td><td>Under brädet</td><td>Dra en lektion hit för att lyfta ut den tillfälligt, till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Du drar tillbaka den till brädet i den kombinerade vyn, och <span class="ui">Sätt tillbaka</span> på kortet, som finns i alla vyer, lägger den där den stod.</td></tr>
       <tr><td class="k"><span class="ui">Byt plats</span>, <span class="ui">Flytta</span>, <span class="ui">Byt sal</span>, <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>, <span class="ui">Lås</span>, <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span>, <span class="ui">Markera samma ämne</span>, <span class="ui">Rensa</span></td><td>Raden för markerade</td><td>Visas så snart en lektion är markerad (skift-klick, eller skift-Enter), med antalet markerade. <span class="ui">Byt plats</span> kräver exakt två; <span class="ui">Markera samma ämne</span> lägger till vyns lektioner i samma ämnen; <span class="ui">Rensa</span> tar bort markeringen; de andra gäller alla markerade på en gång (avsnitten om att flytta flera lektioner på en gång och om att byta sal eller lärare, parkera och låsa flera på en gång).</td></tr>
       <tr><td class="k"><span class="ui">Gör plats</span></td><td>På en upptagen tid</td><td>När tiden du släpper på är upptagen: erbjuder att flytta det som står där (avsnittet om att göra plats när tiden är upptagen).</td></tr>
@@ -7688,7 +7702,11 @@
     <span class="ui">Till och med</span> blir det en period, där en dragen lektion
     flyttas bara då (även blockkort, högst 5 lektioner; inte Parkering). I <span class="ui">Justera lektion</span> kan
     <span class="ui">Gäller</span> vara <span class="ui">Hela läsåret</span> eller
-    från en vecka, och en delad lektion kan slås ihop igen. Ändringen låser delen.
+    från en vecka, och en delad lektion kan slås ihop igen med
+    <span class="ui">Slå ihop med halvan från …</span> (datumet för den andra
+    halvan, eller läsårets början). Ändringen låser delen.
+    <span class="ui">Alla veckor</span> går tillbaka till hela läsårets schema,
+    och PDF- och iCal-exporten tar alla veckor, också när en vecka visas.
   </p>
   <p>
     Schemat visar en ändring direkt, men den sparas först någon sekund senare.
@@ -7749,7 +7767,8 @@
     Ångra tar steget före.
   </p>
   <p>
-    En lektion som Generera har lagt från en förläggning (4.2) är förlagd och
+    En lektion som Generera eller <span class="ui">Skriv in förläggningarna</span>
+    har lagt från en förläggning (4.2) är förlagd och
     har ordet <em>Förlagd</em> i sin text. Den går inte att flytta eller ändra
     här: ett drag av den nekas redan under dragningen, och i lektionens dialog, så
     snart du ändrar något där, och i en sparning står <em>Lektionen är förlagd, och Generera skriver om den
@@ -8685,9 +8704,11 @@
     dem stå. Vill du att Generera ska lägga om en av dem tar du av låset med
     <span class="ui">Lås lektion</span> i <span class="ui">Justera lektion</span>.
     Medan <span class="ui">Generera</span> pågår för läsåret går det inte att ta
-    in: <em>Generera pågår för läsåret. Ta in när körningen är klar: annars kastas
-    det schema den tar fram.</em> Och medan Ta in skriver går Generera inte att
-    starta förrän det är klart.
+    in: <em>Generera pågår för läsåret, och det schema den tar fram skulle kastas
+    om du tog in nu. Vänta tills körningen är klar, föreslå sedan igen och ta in.
+    En körning som har fastnat släpper av sig själv efter en stund.</em> Och
+    startar någon Generera medan Ta in skriver, väntar starten som längst fem
+    sekunder och nekas sedan: starta igen när Ta in är klar.
   </p>
   <p>
     Ta in prövar varje tid på nytt mot schemat som det ser ut nu, och skriver
@@ -9113,8 +9134,9 @@
   <h4>Att lägga: lektioner som saknas i grundschemat</h4>
   <p>
     <span class="ui">Att lägga</span> i grundschemats verktygsrad har ett tal: så
-    många lektioner saknas i grundschemat, räknade på samma sätt som Generera
-    räknar dem. Bredvid står hur många av posternas lektioner som är lagda, till
+    många lektioner saknas i grundschemat, räknade som Generera räknar dem, med en
+    skillnad: allt som redan ligger på brädet räknas, också de olåsta lektioner
+    Generera har lagt, medan Generera bara räknar dem den behåller. Bredvid står hur många av posternas lektioner som är lagda, till
     exempel <em>31 av 36 lektioner lagda</em>, och hur många som är förlagda när
     några är det. Knappen öppnar en panel med en <strong>bricka</strong> för
     varje lektion som saknas, de längsta först, med ämne och klass,
@@ -14424,7 +14446,7 @@
       <tr>
         <td class="k">Lösaren hann inte klart</td>
         <td>Problemet är stort men inte nödvändigtvis olösbart. Kortet <span class="ui">Så gick tiden</span> säger var tiden gick, hur länge sökningen fick och den sannolika orsaken.</td>
-        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, välj det under <span class="ui">Utgå från ett schema</span> (5.2): då utgår motorn från det och kan bli snabbare, men det är inte säkert. <span class="ui">Schemastabilitet</span> (5.1) styr hur mycket som ska ligga kvar där det låg. Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
+        <td>Gör det kortets <span class="ui">Nästa steg</span> säger. Det motorn inte hann lägga går att lägga på brädet (länken <span class="ui">Öppna brädet</span>, 5.3), och det du lägger där står kvar vid nästa körning. <span class="ui">Håll resten</span> (5.2) behåller motorns egna lektioner och lägger bara det som saknas. Har ni ett tidigare schema, välj det under <span class="ui">Utgå från ett schema</span> (5.2): då utgår motorn från det och kan bli snabbare, men det är inte säkert. <span class="ui">Schemastabilitet</span> (5.1) styr hur mycket som ska ligga kvar där det låg. Har skolan förlagt lektioner skriver <span class="ui">Skriv in förläggningarna</span> (4.2) dem till grundschemat utan motorn. Säger diagnosen att en årskurs är trång räcker längre tid inte alltid; se raden ovan.</td>
       </tr>
       <tr>
         <td class="k">Lösaren hann inte klart, och restiden mellan skolområdena är påslagen</td>
@@ -14454,7 +14476,12 @@
       <tr>
         <td class="k">Körningen avbröts innan den blev klar</td>
         <td>Oftast för att tjänsten startades om: varje driftsättning startar om tjänsten, och en körning som pågår då avbryts. Det kan också vara en körning vars svar inte kunde sparas, eller vars sparade svar blev för gammalt för att skrivas in (efter 24 timmar). Har motorn hunnit svara och svaret finns kvar står det i stället <em>Motorn svarade, men schemat hann inte skrivas in</em> (raden nedan). Meddelandet säger ungefär hur länge den hade pågått när tjänsten sist hördes av.</td>
-        <td>Kör Generera igen. Oftast skrevs inget schema, och då är schemat som det var.</td>
+        <td>Titta i grundschemat om något hann skrivas, och kör annars Generera igen. Oftast skrevs inget schema, och då är schemat som det var.</td>
+      </tr>
+      <tr>
+        <td class="k">Körningen blev klar, men servern kunde inte skriva ner att den är slut</td>
+        <td>Motorn hade svarat, och veckan var skriven om svaret var ett schema. Det som misslyckades var den sista skrivningen, den om själva körningen, till exempel för att databasen var upptagen. Körningen står som misslyckad fast det den skrev finns kvar.</td>
+        <td>Tryck <span class="ui">Granska schemat</span> och titta om veckan står där, innan du kör Generera igen.</td>
       </tr>
       <tr>
         <td class="k">Motorn svarade, men schemat hann inte skrivas in</td>
