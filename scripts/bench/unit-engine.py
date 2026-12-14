@@ -9,7 +9,8 @@
 `<veckokatalog>` kommer ur first-schedule-export.py (eller form_week.py), `<läggningskatalog>` ur first-schedule-fill.ts --units --dump.
 
 ENHETERNA (som E14:s, src/board-fill/fill-units.ts, så långt motorns block går): ett ämnes undervisningsgrupper i en årskurs, med lika många lektioner av samma längd, olika lärare, inga gemensamma elever och elever ur
-minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. `units` är alla sådana grupper, `units3` och `units2` delar dem i enheter om högst tre respektive två grupper.
+minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. En enhet har aldrig fler grupper än skolan har salar de får använda (platser och salstyp): E14 ger varje grupp i en enhet en egen sal, och ett block
+som inte har salar för sina medlemmar är omöjligt vilken veckan än är. `units` är alla sådana grupper, `units3` och `units2` delar dem i enheter om högst tre respektive två grupper.
 
 ARMARNA: `base` är begäran som den är. Allt annat lika. Armarna VARVAS (för varje vecka och frö alla armar i tur och ordning), så att maskinens last slår lika på dem. Körningen stannar
 om disken har mindre än 10 GB ledigt.
@@ -59,10 +60,15 @@ def units_of(request: dict, max_size: int) -> list[list[dict]]:
     units: list[list[dict]] = []
     for rows in families.values():
         left = sorted(rows, key=lambda row: row["id"])
-        while len(left) >= 2:
+        # A room for each group of a unit: the rooms that hold the family's largest group and are of the subject's type (the engine's own `_room_allowed`, the grade limits aside).
+        size = max(row["studentGroupSize"] for row in rows)
+        kind = rows[0].get("requiredRoomType")
+        rooms = sum(1 for room in request.get("rooms", []) if (room.get("capacity") is None or room["capacity"] >= size) and (kind is None or room.get("type") == kind))
+        cap = min(max_size, rooms)
+        while len(left) >= 2 and cap >= 2:
             unit: list[dict] = []
             for row in list(left):
-                if len(unit) >= max_size:
+                if len(unit) >= cap:
                     break
                 clash = any(row["teacherId"] == other["teacherId"] or row["studentGroupId"] == other["studentGroupId"] or other["studentGroupId"] in conflicts[row["studentGroupId"]] for other in unit)
                 if not clash:
