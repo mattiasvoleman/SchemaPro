@@ -130,6 +130,102 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
 
   const rawSql = () => tx.$executeRaw.mock.calls.map(([strings]) => (Array.isArray(strings) ? strings.join('?') : (strings as { sql: string }).sql).replace(/\s+/g, ' ').trim());
 
+  it('asks for the lessons, the periods, the substitutes, the other lessons and the years with exactly these filters', async () => {
+    await open();
+    const ask = expect.any(Object);
+    // L1 and L2 at 8, L3 at 10: the span is 8 to 11, and everyone is the substitutes, the lessons' teachers, the decided vikarie and the absent, once each.
+    expect(tx.calendarLesson.findMany.mock.calls).toEqual([
+      [{ where: { id: { in: [L1, L2, L3] } }, select: ask }],
+      [
+        {
+          where: {
+            id: { notIn: [L1, L2, L3] },
+            status: { in: ['SCHEDULED', 'COMPLETED'] },
+            startsAt: { lt: at(11) },
+            endsAt: { gt: at(8) },
+            teachers: { some: { teacherId: { in: [SUB, VIK] } } },
+          },
+          select: { id: true, startsAt: true, endsAt: true, teachers: { select: { teacherId: true } } },
+        },
+      ],
+    ]);
+    expect(tx.teacherAbsence.findMany.mock.calls).toEqual([
+      [{ where: { id: { in: [ABS, ABS_VIK] } }, select: { id: true, userId: true, startsAt: true, endsAt: true, status: true } }],
+      [
+        {
+          where: { status: 'ACTIVE', userId: { in: [SUB, VIK, ABSENT, OTHER] }, startsAt: { lt: at(11) }, endsAt: { gt: at(8) } },
+          select: { id: true, userId: true, startsAt: true, endsAt: true },
+          orderBy: { startsAt: 'asc' },
+        },
+      ],
+    ]);
+    expect(tx.user.findMany.mock.calls).toEqual([[{ where: { id: { in: [SUB, VIK] } }, select: { id: true, role: true, isActive: true } }]]);
+    expect(tx.academicYear.findMany.mock.calls).toEqual([
+      [
+        {
+          where: { studentGroups: { some: { id: { in: ['7a'] } } } },
+          select: { id: true, isActive: true, predecessorId: true, gradeNumbering: true, studentGroups: { where: { id: { in: ['7a'] } }, select: { id: true } } },
+        },
+      ],
+    ]);
+  });
+
+  it('asks for the periods of everyone the day touches: the vikarie of a decision and the absent teacher of a period too, not only the lessons’ teachers', async () => {
+    const EXTRA = '20000000-0000-4000-8000-00000000000e';
+    world.lessons = [lesson(L1, 8, [[OTHER, 'LEAD']])];
+    world.decisions = [decision({ calendarLessonId: L1, substituteId: EXTRA })];
+    await open();
+    // Substitutes first (SUB, VIK), then the lessons' teachers (OTHER), the decided vikarie (EXTRA), and the absent of the periods (ABSENT; VIK already there).
+    expect(tx.teacherAbsence.findMany.mock.calls[1]?.[0]).toMatchObject({ where: { userId: { in: [SUB, VIK, OTHER, EXTRA, ABSENT] } } });
+  });
+
+  it('answers a lesson’s subject from one read of the subjects of all the lessons', async () => {
+    tx.subject.findMany.mockResolvedValue([{ id: 'ma', name: 'Matematik' }]);
+    const { store } = await open();
+    expect(await store.qualification?.subject('ma')).toEqual({ name: 'Matematik' });
+    expect(tx.subject.findMany.mock.calls).toEqual([[{ where: { id: { in: ['ma'] } }, select: { id: true, name: true } }]]);
+  });
+
+  it('asks for the open questions of the lessons with the lessons of each request and the recipients who have not answered', async () => {
+    await open();
+    expect(tx.coverRequestLesson.findMany.mock.calls).toEqual([
+      [
+        {
+          where: { open: true, calendarLessonId: { in: [L1, L2, L3] } },
+          select: {
+            absenceId: true,
+            calendarLessonId: true,
+            request: {
+              select: { id: true, lessons: { select: { calendarLessonId: true } }, recipients: { where: { answer: 'PENDING' }, select: { userId: true } } },
+            },
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('gives the decisions of the lessons asked about in the order they were made, and by id for the same moment', async () => {
+    const id = (n: number) => `40000000-0000-4000-8000-00000000000${n}`;
+    world.decisions = [
+      decision({ id: id(3), calendarLessonId: L2, decidedAt: at(9) }),
+      decision({ id: id(2), calendarLessonId: L2, decidedAt: at(9) }),
+      decision({ id: id(1), calendarLessonId: L1, decidedAt: at(10) }),
+      decision({ id: id(4), calendarLessonId: L3, decidedAt: at(8) }),
+    ];
+    const { store } = await open();
+    expect((await store.decisionsOn([L1, L2])).map((row) => row.id)).toEqual([id(2), id(3), id(1)]);
+    expect((await store.decisionsOn([L3])).map((row) => row.id)).toEqual([id(4)]);
+    expect(await store.decisionsOn([])).toEqual([]);
+  });
+
+  it('reads nothing about the day when the lessons are not found, and no year for no group', async () => {
+    world.lessons = [];
+    await open();
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.teacherAbsence.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.academicYear.findMany).not.toHaveBeenCalled();
+  });
+
   it('answers the lesson as read, as a copy, and nothing for one it does not have', async () => {
     const { store } = await open();
     const first = await store.lesson(L1);
@@ -183,6 +279,76 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     await expect(store.personDay({ ...args, date: '2026-10-15' })).rejects.toThrow('own date');
   });
 
+  it('counts today among the week’s teaching dates only where the post limits days, only after a change, and only for a lesson that holds the time', async () => {
+    const held = (id: string, from: number, over: Partial<PersonLesson> = {}): PersonLesson => ({
+      id,
+      date: D,
+      start: at(from).getTime(),
+      end: at(from + 1).getTime(),
+      status: 'SCHEDULED',
+      studentGroupId: '7a',
+      subjectId: 'ma',
+      roomId: null,
+      ...over,
+    });
+    const args = { date: D, timezone: 'Europe/Stockholm', academicYearId: 'year', substitute: { id: VIK, role: 'TEACHER', isActive: true } };
+    const weekAfter = async (day: Partial<PersonDay>, change: (store: DayStore['store']) => Promise<unknown>) => {
+      world.days.set(VIK, emptyDay(VIK, day));
+      // The store changes the lessons it was handed: each case reads them afresh.
+      world.lessons = [lesson(L1, 8, [[ABSENT, 'LEAD']]), lesson(L2, 8, [[VIK, 'SUBSTITUTE']]), lesson(L3, 10, [[ABSENT, 'LEAD'], [OTHER, 'ASSISTANT']])];
+      const { store } = await open();
+      await change(store);
+      return (await store.personDay(args))?.weekTeachingDates;
+    };
+    const give = async (store: DayStore['store']) => store.addSubstitute(await store.lesson(L3), VIK);
+    const take = async (store: DayStore['store']) => store.removeTeachers(await store.lesson(L2), [VIK]);
+
+    // Nothing given or taken: the dates are as read, today or not.
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, weekTeachingDates: ['2026-10-12', D] }, async () => undefined)).toEqual(['2026-10-12', D]);
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, weekTeachingDates: ['2026-10-12'] }, async () => undefined)).toEqual(['2026-10-12']);
+    // Given a lesson today: today joins the others, in date order.
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, weekTeachingDates: ['2026-10-15'] }, give)).toEqual([D, '2026-10-15']);
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3 }, give)).toEqual([D]);
+    // A post that does not limit days, or says nothing of it: the dates stay as read.
+    expect(await weekAfter({ maxTeachingDaysPerWeek: null, weekTeachingDates: ['2026-10-12'] }, give)).toEqual(['2026-10-12']);
+    expect(await weekAfter({ maxTeachingDaysPerWeek: undefined, weekTeachingDates: ['2026-10-12'] }, give)).toEqual(['2026-10-12']);
+    // Taken the only lesson today while another stands on a day before it, or one that is cancelled today: today is no teaching day.
+    const before = held('x1', 8, { date: '2026-10-13' });
+    const cancelled = held('x2', 12, { status: 'CANCELLED' });
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, lessons: [held(L2, 8), before], weekTeachingDates: ['2026-10-13', D] }, take)).toEqual(['2026-10-13']);
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, lessons: [held(L2, 8), cancelled], weekTeachingDates: [D] }, take)).toEqual([]);
+    // Taken one of two lessons today: still a teaching day.
+    expect(await weekAfter({ maxTeachingDaysPerWeek: 3, lessons: [held(L2, 8), held('x3', 12)], weekTeachingDates: [D] }, take)).toEqual([D]);
+  });
+
+  it('closes only the question of the pair a decision is written for, and not another pair’s on the same lesson or the same absence’s on another', async () => {
+    const asks = (id: string) => ({ request: { id, lessons: [{ calendarLessonId: L1 }], recipients: [{ userId: OTHER }] } });
+    world.lines = [
+      { absenceId: ABS, calendarLessonId: L1, ...asks('a-l1') },
+      { absenceId: ABS_VIK, calendarLessonId: L1, ...asks('vik-l1') },
+      { absenceId: ABS_VIK, calendarLessonId: L3, ...asks('vik-l3') },
+    ];
+    const { store } = await open();
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS_VIK, lessonId: L1, absentTeacherId: VIK, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
+    expect(await store.openQuestions(ABS_VIK, L1, SUB)).toEqual([]);
+    expect(await store.openQuestions(ABS, L1, SUB)).toHaveLength(1);
+    expect(await store.openQuestions(ABS_VIK, L3, SUB)).toHaveLength(1);
+  });
+
+  it('says what the lesson not read is, with the code the web answers by', async () => {
+    const { store } = await open();
+    await expect(store.lesson('nope')).rejects.toMatchObject({ response: { message: 'Lesson not found.', code: 'LESSON_NOT_FOUND' } });
+  });
+
+  it('gives decisions made at the same moment by id whichever order they were read in', async () => {
+    const id = (n: number) => `40000000-0000-4000-8000-00000000000${n}`;
+    for (const order of [[2, 3], [3, 2]]) {
+      world.decisions = order.map((n) => decision({ id: id(n), calendarLessonId: L2, decidedAt: at(9) }));
+      const { store } = await open();
+      expect((await store.decisionsOn([L2])).map((row) => row.id)).toEqual([id(2), id(3)]);
+    }
+  });
+
   it('closes a question by any decision written on the lessons, the replaced vikarie’s own pair among them, and reads the questions of every pair of the lessons for it', async () => {
     const asks = { request: { id: 'req3', lessons: [{ calendarLessonId: L1 }, { calendarLessonId: L3 }], recipients: [{ userId: OTHER }] } };
     // One question with a line on L1 for VIK's own absence (a pair no item names) and one on L3 for the item's.
@@ -202,7 +368,14 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     await store.personDay(args);
     await store.personDay(args);
     expect(personDays).toHaveBeenCalledTimes(1);
-    expect(personDays.mock.calls[0]![1]).toMatchObject({ academicYearId: 'next', skipAbsences: true, userIds: [SUB, VIK] });
+    expect(personDays.mock.calls[0]![1]).toMatchObject({
+      date: D,
+      timezone: 'Europe/Stockholm',
+      academicYearId: 'next',
+      skipAbsences: true,
+      userIds: [SUB, VIK],
+      known: [expect.objectContaining({ id: SUB }), expect.objectContaining({ id: VIK })],
+    });
   });
 
   it('keeps the decisions as one write after another would leave them, and closes a question once for its request', async () => {

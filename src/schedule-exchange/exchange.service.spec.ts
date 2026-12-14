@@ -1,6 +1,6 @@
 import { testUser } from '../../test/utils/prisma-mock';
 import { Prisma } from '@prisma/client';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { blankLesson, type ExchangeLesson } from './exchange-model';
@@ -999,5 +999,249 @@ describe('ScheduleExchangeService.apply (a file read in), a lock that is not giv
     const broken = new Error('connection terminated');
     const other = new ScheduleExchangeService(failing(broken), {} as never, {} as never);
     await expect(other.apply({ academicYearId: 'y', format: 'TABLE_CSV', files: [], fingerprint: 'f' }, testUser())).rejects.toBe(broken);
+  });
+});
+
+/*
+ * K3b (skiva 12, 2026-12-14): vad tjänsten SÄGER och räknar ut, där de andra proven bara såg koden. Nattens mutationsjobb lät 314 mutanter i den här filen överleva, och de flesta
+ * var en mening som ingen läste (en refusals text, ett filnamns längd), en andra lärare som tappades ur en fråga, eller ett datum som blev tomt. En kod som är rätt med en tom mening
+ * är ett fel för den som läser raden i förhandsvisningen. Provens namn börjar med K3b så att `-t K3b` kör dem ensamma.
+ */
+describe('K3b: the sentences of a plan', () => {
+  const BLU = [{ short: 'BLU', name: null, email: null, id: null }];
+  const BOTH = [...base().teachers, ...BLU];
+
+  it('K3b says what a lesson clashes with, in a sentence for each kind, and an unavailable time without "already"', async () => {
+    const { service, masterLessons } = world({ lessons: [masterRow({ id: 'm9', dayOfWeek: 2, subjectId: 's-sv' })] });
+    masterLessons.findConflicts
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { kind: 'TEACHER', message: 't', masterLessonId: 'm9' },
+        { kind: 'ROOM', message: 'r', masterLessonId: 'import:0' },
+        { kind: 'GROUP', message: 'g' },
+        { kind: 'AVAILABILITY', message: 'a' },
+        { kind: 'DAY', message: 'd' },
+      ]);
+
+    const plan = await preview(service, [base(), base({ day: 2, room: 'A102', ref: 'x' })]);
+
+    const refusals = plan.rows[1]!.refusals;
+    expect(refusals.map((r) => r.detail)).toEqual([
+      'Läraren är redan upptagen: Svenska för 7A tis 08:10 (t)',
+      `Salen är redan upptagen: ${plan.rows[0]!.ref} (r)`,
+      'Klassen eller gruppen är redan upptagen: en regel (g)',
+      'En upptagen tid (a)',
+      'Skoldagens kant är redan upptagen: en regel (d)',
+    ]);
+    // The day's edge is told as an availability, the same code.
+    expect(refusals.map((r) => r.code)).toEqual(['CLASH_TEACHER', 'CLASH_ROOM', 'CLASH_GROUP', 'CLASH_AVAILABILITY', 'CLASH_AVAILABILITY']);
+    expect(refusals.map((r) => r.params['kind'])).toEqual(['TEACHER', 'ROOM', 'GROUP', 'AVAILABILITY', 'DAY']);
+  });
+
+  it('K3b names a lesson of the school whose subject or class the year no longer has with a question mark, not with nothing', async () => {
+    const { service, masterLessons } = world({
+      lessons: [masterRow({ id: 'm8', subjectId: 's-gone', studentGroupId: 'g-gone', dayOfWeek: 3 }), masterRow({ id: 'm7', subjectId: 's-gone2', dayOfWeek: 4 })],
+    });
+    masterLessons.findConflicts.mockResolvedValue([{ kind: 'TEACHER', message: 'x', masterLessonId: 'm8' }]);
+
+    const plan = await preview(service, [base({ day: 5 })]);
+
+    expect(plan.rows[0]!.refusals[0]!.params['with']).toBe('? för ? ons 08:10');
+    masterLessons.findConflicts.mockResolvedValue([{ kind: 'TEACHER', message: 'x', masterLessonId: 'm7' }]);
+    const again = await preview(service, [base({ day: 5 })]);
+    expect(again.rows[0]!.refusals[0]!.params['with']).toBe('? för 7A tors 08:10');
+  });
+
+  it('K3b tells a lesson that differs from the school’s own in one sentence, what differs joined by commas, and why nothing is changed', async () => {
+    const { service } = world({ lessons: [masterRow()] });
+
+    const plan = await preview(service, [base({ room: 'A102', teachers: BLU })]);
+
+    const row = plan.rows[0]!;
+    expect(row.changes.length).toBeGreaterThanOrEqual(2);
+    expect(row.refusals[0]!.params['changes']).toBe(row.changes.join(', '));
+    expect(row.refusals[0]!.detail).toBe(
+      `Skolan har redan Matematik för 7A mån 08:10, men med annan ${row.changes.join(', ')}. Importen ändrar inga befintliga lektioner: ta bort eller ändra lektionen i schemat först.`,
+    );
+  });
+
+  it('K3b says in a sentence that a lesson repeats an earlier row, naming the row', async () => {
+    const { service } = world();
+
+    const plan = await preview(service, [base({ ref: 'a1' }), base({ ref: 'a2' })]);
+
+    expect(plan.rows[1]!.refusals[0]!.detail).toBe(`Samma lektion står redan på ${plan.rows[0]!.ref}.`);
+  });
+
+  it('K3b says beside a lesson the school has that its teacher has left, and that the lesson is left as it is', async () => {
+    const { service } = world({ lessons: [masterRow({ teacherId: 't-oga' })] });
+
+    const plan = await preview(service, [base({ teachers: [{ short: 'OGA', name: null, email: null, id: null }] })]);
+
+    expect(plan.warnings.map((w) => w.detail)).toEqual(['Läraren Olle Gammal är inte längre aktiv men har kvar Matematik för 7A mån 08:10. Lektionen lämnas som den är.']);
+  });
+
+  it('K3b says in a sentence why the last lesson of a day is refused for the class’s lunch, with the clock and the minutes', async () => {
+    const { service } = world({
+      lunch: { lunchEnabled: true, lunchStartTime: time(11), lunchEndTime: time(13), lunchMinutes: 30 },
+      lessons: [masterRow({ id: 'am', startTime: time(10), endTime: time(11, 45), dayOfWeek: 1, subjectId: 's-sv' })],
+    });
+
+    const plan = await preview(service, [base({ start: '12:10', end: '13:00', day: 1 }), base({ start: '10:00', end: '11:45', day: 1, subject: 'Svenska', teachers: BLU, room: 'A102' })]);
+
+    expect(plan.rows[1]!.refusals[0]!.detail).toBe('7A får inte 30 minuter ledigt för lunch mån 11:00–13:00 med den här lektionen.');
+  });
+});
+
+describe('K3b: the second teacher of a lesson, and the weeks it runs', () => {
+  const BLU = [{ short: 'BLU', name: null, email: null, id: null }];
+  const BOTH = [...base().teachers, ...BLU];
+
+  it('K3b asks the clash scan about both teachers of a row, and holds a later row against the first’s second teacher', async () => {
+    const { service, masterLessons } = world();
+
+    await preview(service, [base({ teachers: BOTH }), base({ day: 1, start: '10:00', end: '11:00', teachers: BOTH })]);
+
+    const candidate = masterLessons.findConflicts.mock.calls[0]![3] as { teacherId: string | null; coTeacherId: string | null };
+    expect(candidate).toMatchObject({ teacherId: 't-abe', coTeacherId: 't-blu' });
+    const alongside = (masterLessons.findConflicts.mock.calls[1]![4] as { alongside: Array<{ teacherId: string | null; coTeacherId: string | null; roomId: string | null; studentGroupId: string }> }).alongside;
+    expect(alongside).toHaveLength(1);
+    expect(alongside[0]).toMatchObject({ teacherId: 't-abe', coTeacherId: 't-blu', roomId: 'r-101', studentGroupId: 'g-7a' });
+  });
+
+  it('K3b gives the clash scan the dates of a lesson that runs a part of the year, as the days they are, and none for one that runs it all', async () => {
+    const { service, masterLessons } = world();
+
+    await preview(service, [base({ weeks: 'ODD', from: '2026-09-01', to: '2026-12-18' }), base({ day: 2 })]);
+
+    const dated = masterLessons.findConflicts.mock.calls[0]![3] as { startDate: Date | null; endDate: Date | null; recurrence: string };
+    expect(dated.startDate).toEqual(new Date('2026-09-01T00:00:00.000Z'));
+    expect(dated.endDate).toEqual(new Date('2026-12-18T00:00:00.000Z'));
+    expect(dated.recurrence).toBe('ODD_WEEKS');
+    const whole = masterLessons.findConflicts.mock.calls[1]![3] as { startDate: Date | null; endDate: Date | null };
+    expect(whole.startDate).toBeNull();
+    expect(whole.endDate).toBeNull();
+  });
+
+  it('K3b holds a lesson against the dates of an earlier row, on the earlier row’s own days', async () => {
+    const { service, masterLessons } = world();
+
+    await preview(service, [base({ weeks: 'EVEN', from: '2026-09-01', to: '2026-12-18' }), base({ start: '10:00', end: '11:00' })]);
+
+    const alongside = (masterLessons.findConflicts.mock.calls[1]![4] as { alongside: Array<{ startDate: Date | null; endDate: Date | null; recurrence: string }> }).alongside[0]!;
+    expect(alongside.startDate).toEqual(new Date('2026-09-01T00:00:00.000Z'));
+    expect(alongside.endDate).toEqual(new Date('2026-12-18T00:00:00.000Z'));
+    expect(alongside.recurrence).toBe('EVEN_WEEKS');
+  });
+
+  it('K3b saves both teachers of a lesson in a version, and records the read of both', async () => {
+    const w = world();
+    (w.tx as unknown as Record<string, unknown>)['scheduleVersion'] = {
+      create: jest.fn().mockImplementation(({ data }: { data: { name: string } }) => Promise.resolve({ id: 'v-new', name: data.name })),
+    };
+
+    await w.service.saveAsVersion({ academicYearId: YEAR, format: 'TABLE_CSV', files: csv([base({ teachers: BOTH })]) }, user);
+
+    const created = (w.tx as unknown as { scheduleVersion: { create: jest.Mock } }).scheduleVersion.create.mock.calls[0]![0].data as { lessons: Array<{ teacherId: string; coTeacherId: string }> };
+    expect(created.lessons[0]).toMatchObject({ teacherId: 't-abe', coTeacherId: 't-blu' });
+    expect([...((recordRead as jest.Mock).mock.calls[0]![2] as Set<string>)].sort()).toEqual(['t-abe', 't-blu']);
+  });
+
+  it('K3b writes both teachers of a lesson into the school’s lessons and its post', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const w = world();
+    const files = csv([base({ teachers: BOTH })]);
+    const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+
+    await w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+
+    const data = w.tx.masterLesson.createMany.mock.calls[0]![0].data as Array<{ teacherId: string; coTeacherId: string }>;
+    expect(data[0]).toMatchObject({ teacherId: 't-abe', coTeacherId: 't-blu' });
+  });
+});
+
+describe('K3b: the names a version is saved under', () => {
+  function saving() {
+    const w = world();
+    (w.tx as unknown as Record<string, unknown>)['scheduleVersion'] = {
+      create: jest.fn().mockImplementation(({ data }: { data: { name: string } }) => Promise.resolve({ id: 'v-new', name: data.name })),
+    };
+    return w;
+  }
+  const savedAs = async (name: string | undefined) => {
+    const { service } = saving();
+    const files = csv([base()]).map((file) => ({ ...file, name: name as string }));
+    return (await service.saveAsVersion({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user)).name;
+  };
+
+  it('K3b keeps a name of eighty characters whole, and cuts one of eighty-one to eighty and an ellipsis', async () => {
+    expect(await savedAs('a'.repeat(80))).toBe(`Inläst ur fil: ${'a'.repeat(80)}`);
+    expect(await savedAs('a'.repeat(81))).toBe(`Inläst ur fil: ${'a'.repeat(80)}…`);
+  });
+
+  it('K3b trims the blanks round a name and keeps one blank between words, and calls a file with no name worth keeping "schema"', async () => {
+    expect(await savedAs('   Untis   2026   ')).toBe('Inläst ur fil: Untis 2026');
+    expect(await savedAs('   ')).toBe('Inläst ur fil: schema');
+    expect(await savedAs('')).toBe('Inläst ur fil: schema');
+    expect(await savedAs(undefined)).toBe('Inläst ur fil: schema');
+  });
+
+  it('K3b refuses a file that fits no row with the sentence that says how many rows it read', async () => {
+    const { service } = saving();
+
+    const thrown = await service
+      .saveAsVersion({ academicYearId: YEAR, format: 'TABLE_CSV', files: csv([base({ group: '9Z' }), base({ group: '9Y', day: 2 })]) }, user)
+      .catch((error: unknown) => error as BadRequestException);
+
+    expect((thrown as BadRequestException).getResponse()).toMatchObject({
+      message: 'Ingen av filens 2 rader hör till läsåret, så ingen version sparades. Förhandsgranska filen för att se vad som saknas.',
+    });
+  });
+});
+
+describe('K3b: what an import says when it is refused, and what it logs when it is done', () => {
+  it('K3b says in words that the file or the schedule changed since the preview, and that the rows cannot be placed', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const w = world();
+    const files = csv([base(), base({ group: '9Z', day: 2 })]);
+    const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+
+    await expect(w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: '0'.repeat(32) }, user)).rejects.toMatchObject({
+      response: { message: 'Schemat eller filen har ändrats sedan förhandsvisningen. Förhandsgranska igen.', code: 'IMPORT_PLAN_CHANGED' },
+    });
+    await expect(w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user)).rejects.toMatchObject({
+      response: { message: 'Importen har rader som inte går att placera och skrev ingenting.', code: 'IMPORT_HAS_REFUSALS' },
+    });
+  });
+
+  it('K3b logs one line, with the format and how many lessons and posts were made, and nothing of the file', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      const w = world();
+      const files = csv([base()]);
+      const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+
+      await w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+
+      expect(log).toHaveBeenCalledWith('Timetable import applied [format=TABLE_CSV, created=1, posts=1]');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('K3b says in a sentence, and with the code, that a file cannot be read as the format it was sent in, and says "okänt fel" when the reader threw no error', async () => {
+    const w = world();
+    const spy = jest.spyOn(exchangeFiles, 'readUpload').mockImplementation(() => {
+      throw 'a string and no Error';
+    });
+    try {
+      await expect(w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files: csv([base()]) }, user)).rejects.toMatchObject({
+        response: { message: 'Filen går inte att läsa som TABLE_CSV: okänt fel', code: 'IMPORT_UNREADABLE', params: { format: 'TABLE_CSV' } },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    await expect(w.service.preview({ academicYearId: YEAR, format: 'PDF' as never, files: csv([]) }, user)).rejects.toMatchObject({ response: { message: 'Okänt format.', code: 'UNKNOWN_FORMAT' } });
   });
 });
