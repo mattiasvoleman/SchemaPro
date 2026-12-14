@@ -196,14 +196,20 @@ jobs:
 
       # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
       # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
-      # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together).
+      # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together). The entrypoint is
+      # printed and not compared: the runtime stage inherits the node image's (docker-entrypoint.sh, which runs the command), so what it should be is the base image's, and the
+      # spec holds the Dockerfile to naming none of its own. Railway's own start command, set in the service's settings, is not in the repository and is not seen here.
       - name: Check what the image declares
         run: |
           user="$(docker image inspect --format '{{.Config.User}}' schemapro-api:ci)"
           cmd="$(docker image inspect --format '{{json .Config.Cmd}}' schemapro-api:ci)"
-          echo "user: ${user:-none}, command: $cmd"
-          case "$user" in
-            ''|root|0|root:*|0:*) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+          entrypoint="$(docker image inspect --format '{{json .Config.Entrypoint}}' schemapro-api:ci)"
+          echo "user: ${user:-none}, entrypoint: $entrypoint, command: $cmd"
+          # Root by any spelling: no user, the name root, or a uid of nothing but zeros (0, 00, 0000), each with or without a group.
+          case "${user%%:*}" in
+            ''|root) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+            *[!0]*) ;;
+            *) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
           esac
           if [ "$cmd" != '["node","dist/main.js"]' ]; then echo "::error::the image starts with $cmd, not [\"node\",\"dist/main.js\"]"; exit 1; fi
 
