@@ -45,16 +45,12 @@ describe("swapBehind when the layer's chunk does not arrive", () => {
     expect(view.container).toBeEmptyDOMElement();
   });
 
-  it("says so to the list the proposal came from, once for the whole week, and does not hold it against the next look (g548 L-2)", async () => {
-    const told = vi.fn();
-    const stop = swapPreview.subscribe(told);
-    // Two columns of the week, as the grid draws them: both fetch the layer, and both fail.
-    const view = render(
-      <>
-        {swapBehind(1, { startMinutes: 480, pxPerMinute: 1 })}
-        {swapBehind(2, { startMinutes: 480, pxPerMinute: 1 })}
-      </>,
-    );
+  // ONE column, on purpose (g653c F5). Two columns fetch the layer at the same moment, and vitest serves a module mock only to the first of two
+  // import() calls of the same module that are under way together (they share a call stack, so the second takes the mock for its own import of
+  // itself): the second loads the REAL layer, whose useTranslations throws if it arrives before the test is over, which under load it did. That the
+  // failure is said once for the whole week, however many columns tell it, is the store's rule and is tried there (lib/swap-store.test.ts).
+  it("says so to the list the proposal came from, and does not hold it against the next look (g548 L-2)", async () => {
+    const view = render(<>{swapBehind(1, { startMinutes: 480, pxPerMinute: 1 })}</>);
     expect(swapPreview.drawFailed()).toBe(false);
     await act(async () => {
       swapPreview.set(PROPOSAL);
@@ -79,6 +75,9 @@ describe("swapBehind when the layer's chunk does not arrive", () => {
     await waitFor(() => expect(swapPreview.drawFailed()).toBe(true));
     expect(failures).toContain(false);
     watch();
-    stop();
+    // Nothing of the layer is on its way: a real one that loaded would be drawn here, inside the test, and not after it.
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+    expect(view.container).toBeEmptyDOMElement();
   });
 });
