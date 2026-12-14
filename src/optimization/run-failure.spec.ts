@@ -11,6 +11,8 @@ import {
   GENERATE_REFUSED,
   GENERATE_SERVICE_ERROR,
   GENERATE_WRITE_CONFLICT,
+  RUN_END_NOT_RECORDED_DETAIL,
+  failureAfterTheAnswer,
   runFailureOf,
 } from './run-failure';
 
@@ -86,5 +88,29 @@ describe('runFailureOf: every failure of a run has a code', () => {
       expect(failure.code).not.toBe('');
       expect(typeof failure.message).toBe('string');
     }
+  });
+});
+
+describe('failureAfterTheAnswer: a database failure of the end\'s write says the end was not recorded (g736 F2)', () => {
+  it.each([
+    DATABASE_BUSY,
+    DATABASE_CONNECTION_LOST,
+    GENERATE_WRITE_CONFLICT,
+    GENERATE_LOCK_TIMEOUT,
+    GENERATE_DATABASE_ERROR,
+    TRANSACTION_TIMED_OUT,
+  ])('%s: the sentence is the end\'s, the code, the params and the subjects are the failure\'s', (code) => {
+    const failure = { message: 'Nothing was written.', code, params: { figure: 3 }, subjectIds: ['a'] };
+    expect(failureAfterTheAnswer(failure)).toEqual({ ...failure, message: RUN_END_NOT_RECORDED_DETAIL });
+  });
+
+  it.each([ENGINE_UNAVAILABLE_CODE, GENERATE_REFUSED, GENERATE_SERVICE_ERROR, GENERATE_FAILED_UNEXPECTED, 'GENERATE_STALE'])('%s: untouched, as it is not a failure of the database', (code) => {
+    const failure = { message: 'what it was', code, params: null, subjectIds: [] };
+    expect(failureAfterTheAnswer(failure)).toBe(failure);
+  });
+
+  it('says nothing of an unchanged timetable or of nothing written, as the sentences of a write that never got through do', () => {
+    expect(RUN_END_NOT_RECORDED_DETAIL).not.toMatch(/unchanged|nothing was/i);
+    expect(RUN_END_NOT_RECORDED_DETAIL).toMatch(/could not record its end/);
   });
 });
