@@ -8,7 +8,9 @@ measurement, in the middle of one. One week of the corpus that lays in a second 
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import multiprocessing
 import sys
 from pathlib import Path
 
@@ -85,3 +87,28 @@ def test_a_run_that_fails_leaves_the_rows_it_had_written(
         paths.main()
     capsys.readouterr()
     assert json.loads(out.read_text()) == [first]
+
+
+def test_a_run_on_two_jobs_that_fails_leaves_the_rows_it_had_written(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+) -> None:
+    """The `--jobs 2` branch of `encoding` writes `--out` after each row too, which only a real run can show (g708 F2).
+
+    `ProcessPoolExecutor` starts its workers as processes of their own, which do not see a job that a test replaced in this one, so the test above cannot reach the branch. Here the jobs are the real
+    ones: the first task lays the small week under `pairs` and the second names an encoding that does not exist, which fails in its own process (`ValueError`, raised again here when `pool.map`
+    comes to it). The rows written before it must be the first's: the final `_save` after the loop is not reached, so the file is there only if the branch saved after the row.
+    """
+    out = tmp_path / "rows.json"
+    real_pool = concurrent.futures.ProcessPoolExecutor
+    # Workers are started, never forked: a fork of a process that has run CP-SAT copies its threads' state, which is how the Mac (spawn) and the runner (fork) would otherwise differ.
+    monkeypatch.setattr(
+        concurrent.futures, "ProcessPoolExecutor",
+        lambda max_workers=None: real_pool(max_workers=max_workers, mp_context=multiprocessing.get_context("spawn")),
+    )
+    monkeypatch.setattr(sys, "argv", ["m8_paths.py", "encoding", "--only", SMALL, "--encodings", "pairs,nosuch", "--jobs", "2", "--out", str(out)])
+    with pytest.raises(ValueError, match="encoding is one of"):
+        paths.main()
+    capsys.readouterr()
+    rows = json.loads(out.read_text())
+    assert [(row["encoding"], row["status"]) for row in rows] == [("pairs", "FIRST_SCHEDULE")]
+    assert not out.with_name(out.name + ".part").exists(), "the file is moved over, not left beside"
