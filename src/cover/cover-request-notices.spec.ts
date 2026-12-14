@@ -221,3 +221,25 @@ describe('sendUnanswered: nobody said yes, to the administrator who asked', () =
     expect(none.notifyUsers).not.toHaveBeenCalled();
   });
 });
+
+describe('what no notice says, whoever it is sent to', () => {
+  // The lessons of `setup` are called Matematik, 7A and A101: nothing a notice says may carry them, in the meta, in the subject line or in the text (the head of the module).
+  const senders: Array<[string, (n: NotificationsService) => Promise<void>]> = [
+    ['sendRequested', (n) => sendRequested(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), recipientIds: ['u-a'], expiresAt: at('2027-02-01T15:30:00.000Z') })],
+    ['sendAccepted', (n) => sendAccepted(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), senderId: 'u-admin', acceptedByName: 'Anna Berg' })],
+    ['sendClosed TAKEN', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'TAKEN' })],
+    ['sendClosed WITHDRAWN', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'WITHDRAWN' })],
+    ['sendClosed NOT_NEEDED', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'NOT_NEEDED' })],
+    ['sendUnanswered', (n) => sendUnanswered(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), senderId: 'u-admin' })],
+  ];
+
+  it.each(senders)('%s names no subject, class or room', async (_name, send) => {
+    const { notifications, notifyUsers } = setup([FIRST, SECOND]);
+
+    await send(notifications);
+
+    expect(notifyUsers).toHaveBeenCalledTimes(1);
+    const said = JSON.stringify(notifyUsers.mock.calls[0]![1]);
+    for (const word of ['Matematik', '7A', 'A101']) expect(said).not.toContain(word);
+  });
+});

@@ -1009,7 +1009,6 @@ describe('ScheduleExchangeService.apply (a file read in), a lock that is not giv
  */
 describe('K3b: the sentences of a plan', () => {
   const BLU = [{ short: 'BLU', name: null, email: null, id: null }];
-  const BOTH = [...base().teachers, ...BLU];
 
   it('K3b says what a lesson clashes with, in a sentence for each kind, and an unavailable time without "already"', async () => {
     const { service, masterLessons } = world({ lessons: [masterRow({ id: 'm9', dayOfWeek: 2, subjectId: 's-sv' })] });
@@ -1243,5 +1242,72 @@ describe('K3b: what an import says when it is refused, and what it logs when it 
       spy.mockRestore();
     }
     await expect(w.service.preview({ academicYearId: YEAR, format: 'PDF' as never, files: csv([]) }, user)).rejects.toMatchObject({ response: { message: 'Okänt format.', code: 'UNKNOWN_FORMAT' } });
+  });
+});
+
+/*
+ * K3b, uppföljning (granskningen av #754): det som K3b:s prov lämnar, och som skriver till databasen eller släpper en gräns: datumen och veckorna på det som importen skriver, klassen som en lektion
+ * delar med en annan, och att varje läsning och skrivning får sin tidsgräns och sina perioder.
+ */
+describe('K3b follow-up: what an import writes of a part-year lesson, and what each door asks of the database', () => {
+  const written = async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const w = world();
+    const files = csv([base({ weeks: 'ODD', from: '2026-09-01', to: '2026-12-18', extraGroups: ['7B'] })]);
+    const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+    await w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+    return w;
+  };
+
+  it('writes the weeks and the dates of the lesson and of its post as the file said them', async () => {
+    const w = await written();
+
+    const lessonRow = w.tx.masterLesson.createMany.mock.calls[0]![0].data[0] as Record<string, unknown>;
+    expect(lessonRow).toMatchObject({ recurrence: 'ODD_WEEKS', startDate: new Date('2026-09-01T00:00:00.000Z'), endDate: new Date('2026-12-18T00:00:00.000Z') });
+    const postRow = w.tx.teachingRequirement.createMany.mock.calls[0]![0].data[0] as Record<string, unknown>;
+    expect(postRow).toMatchObject({ recurrence: 'ODD_WEEKS', startDate: new Date('2026-09-01T00:00:00.000Z'), endDate: new Date('2026-12-18T00:00:00.000Z') });
+  });
+
+  it('writes the other class of a lesson beside it, once, for the lesson written', async () => {
+    const w = await written();
+
+    const lessonRow = w.tx.masterLesson.createMany.mock.calls[0]![0].data[0] as { id: string };
+    expect(w.tx.masterLessonGroup.createMany).toHaveBeenCalledTimes(1);
+    expect(w.tx.masterLessonGroup.createMany).toHaveBeenCalledWith({ data: [{ schoolId: SCHOOL, masterLessonId: lessonRow.id, studentGroupId: 'g-7b' }] });
+  });
+
+  it('gives a preview, an apply, a save and an export a time limit of their own, as a whole year of lessons takes more than the default', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const w = world();
+    const files = csv([base()]);
+    const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+    await w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+    const saving = world();
+    (saving.tx as unknown as Record<string, unknown>)['scheduleVersion'] = { create: jest.fn().mockResolvedValue({ id: 'v', name: 'n' }) };
+    await saving.service.saveAsVersion({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+    const exporting = world();
+    await exporting.service.export(YEAR, 'TABLE_CSV', user);
+
+    const limited = expect.objectContaining({ timeoutMs: expect.any(Number) });
+    for (const door of [w, saving, exporting]) {
+      for (const call of door.prisma.withRls.mock.calls as unknown[][]) expect(call[2]).toEqual(limited);
+      expect(door.prisma.withRls).toHaveBeenCalled();
+    }
+    expect(w.prisma.withRls).toHaveBeenCalledTimes(2);
+  });
+
+  it('hands the periods of the request to the reader of the file, and none when the request names none', async () => {
+    const spy = jest.spyOn(exchangeFiles, 'readUpload');
+    try {
+      const { service } = world();
+      const files = csv([base()]);
+      await service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files, periods: 'HT' } as never, user);
+      await service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+
+      expect(spy.mock.calls[0]![2]).toEqual({ periods: 'HT' });
+      expect(spy.mock.calls[1]![2]).toEqual({});
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

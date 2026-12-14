@@ -442,6 +442,38 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     expect(rawSql().some((sql) => sql.includes('app.personal_data_read'))).toBe(true);
   });
 
+  it('lays the rows in id order whatever order they were read and changed in: the lessons, the people of each lesson, and the decisions (the key locks of the inserts are taken alike each time)', async () => {
+    world.decisions = [];
+    // Read in the order L3, L1, L2, with each lesson's people in an order that is neither their id order nor the reverse of it (c, d, a).
+    world.lessons = [
+      lesson(L3, 10, [[OTHER, 'ASSISTANT'], [VIK, 'ASSISTANT'], [ABSENT, 'LEAD']]),
+      lesson(L1, 8, [[OTHER, 'LEAD'], [VIK, 'LEAD'], [ABSENT, 'LEAD']]),
+      lesson(L2, 8, [[VIK, 'SUBSTITUTE']]),
+    ];
+    const { store, flush } = await open();
+    for (const id of [L3, L1]) {
+      await store.removeTeachers(await store.lesson(id), null);
+      // Given in the order c, d, b.
+      await store.addSubstitute(await store.lesson(id), OTHER);
+      await store.addSubstitute(await store.lesson(id), VIK);
+      await store.addSubstitute(await store.lesson(id), SUB);
+    }
+    const write = (lessonId: string, absenceId: string) =>
+      store.writeDecision({ schoolId: 'school', absenceId, lessonId, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
+    for (const [lessonId, absenceId] of [[L3, ABS_VIK], [L2, ABS], [L1, ABS_VIK], [L3, ABS], [L1, ABS]] as const) await write(lessonId, absenceId);
+
+    await flush();
+
+    const [off] = tx.$executeRaw.mock.calls;
+    // Taken off: the three of each lesson (the substitute role is a change of role for the two who were there before), in id order a, c, d.
+    expect([off![1], off![2]]).toEqual([[L1, L1, L1, L3, L3, L3], [ABSENT, OTHER, VIK, ABSENT, OTHER, VIK]]);
+    expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledWith({
+      data: [L1, L3].flatMap((calendarLessonId) => [SUB, OTHER, VIK].map((teacherId) => ({ schoolId: 'school', calendarLessonId, teacherId, role: 'SUBSTITUTE' }))),
+    });
+    const made = tx.teacherAbsenceCover.createMany.mock.calls[0]![0].data as Array<{ calendarLessonId: string; absenceId: string }>;
+    expect(made.map((row) => [row.calendarLessonId, row.absenceId])).toEqual([[L1, ABS], [L1, ABS_VIK], [L2, ABS], [L3, ABS], [L3, ABS_VIK]]);
+  });
+
   it('stamps a lesson\'s decisions one after another and no other lesson\'s: a day of many lessons is not stamped far ahead of the clock (g614 L-5)', async () => {
     const T = new Date('2026-10-14T06:00:00.000Z').getTime();
     jest.spyOn(Date, 'now').mockReturnValue(T);
@@ -539,6 +571,77 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     expect(tx.$executeRaw).not.toHaveBeenCalled();
     expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
     expect(tx.teacherAbsenceCover.createMany).not.toHaveBeenCalled();
+  });
+
+  it('writes the values of the changed decisions and of the re-aimed one, a note only for a supervised study, and logs the read of the people it was asked to', async () => {
+    const id = (n: number) => `40000000-0000-4000-8000-00000000000${n}`;
+    world.decisions = [decision({ id: id(1), calendarLessonId: L2 }), decision({ id: id(2), calendarLessonId: L3, substituteId: VIK }), decision({ id: id(3), calendarLessonId: L1, absenceId: ABS_VIK })];
+    const { store, flush } = await open();
+    const [first] = await store.decisionsOn([L2]);
+    const [second] = await store.decisionsOn([L3]);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L2, absentTeacherId: ABSENT, decision: 'SUPERVISED_STUDY', removed: [], substituteId: null, decidedByUserId: 'admin', existing: first, previousNote: 'Gamla anteckningen' } as never);
+    await store.writeDecision({ schoolId: 'school', absenceId: ABS, lessonId: L3, absentTeacherId: ABSENT, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'rektor', existing: second, previousNote: 'Hör inte hit' } as never);
+    await store.retargetDecision(id(3), SUB);
+    await store.recordEmploymentRead([SUB, SUB, VIK], 'WEB');
+    await flush();
+
+    const sql = rawSql();
+    const valuesOf = (match: (text: string) => boolean): unknown[] => tx.$executeRaw.mock.calls[sql.findIndex(match)]!.slice(1) as unknown[];
+    const stamp = expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    const removed = JSON.stringify([{ teacherId: ABSENT, role: 'LEAD' }]);
+    expect(valuesOf((text) => text.startsWith('UPDATE "TeacherAbsenceCovers"') && text.includes('SET "decision"'))).toEqual([
+      [id(1), id(2)],
+      ['SUPERVISED_STUDY', 'SUBSTITUTE'],
+      [removed, removed],
+      [null, SUB],
+      ['Gamla anteckningen', null],
+      ['admin', 'rektor'],
+      [stamp, stamp],
+    ]);
+    expect(valuesOf((text) => text.includes('SET "substituteId" = v."substituteId" FROM'))).toEqual([[id(3)], [SUB]]);
+    const logged = tx.$executeRaw.mock.calls.map(([call]) => call as { sql?: string; values?: unknown[] }).find((call) => call.sql?.includes('app.personal_data_read'));
+    // Each person once, and the channel the apply's own user came in by (this one has none), whatever the call says.
+    expect(logged?.values).toEqual(['EMPLOYMENT', null, [SUB, VIK]]);
+  });
+
+  it('refuses when the re-aimed decision is gone at the write, as it does for a changed one', async () => {
+    const { store, flush } = await open();
+    tx.$executeRaw.mockImplementation(async (strings: TemplateStringsArray | { sql: string }) =>
+      Array.isArray(strings) && /SET "substituteId" = v\."substituteId"\s+FROM/.test(strings.join('?')) ? 0 : 1,
+    );
+    await store.retargetDecision('40000000-0000-4000-8000-000000000001', SUB);
+    await expect(flush()).rejects.toMatchObject({ code: 'P2025', message: 'An operation failed because it depends on one or more records that were required but not found.' });
+  });
+
+  it('keeps what each substitute was given and what each teacher lost across lessons, and only for the teachers who leave', async () => {
+    const held = (id: string, from: number): PersonLesson => ({ id, date: D, start: at(from).getTime(), end: at(from + 1).getTime(), status: 'SCHEDULED', studentGroupId: '7a', subjectId: 'ma', roomId: null });
+    const args = (userId: string) => ({ date: D, timezone: 'Europe/Stockholm', academicYearId: 'year', substitute: { id: userId, role: 'TEACHER', isActive: true } });
+    // VIK stands on L2 and L3; OTHER on L3 with the absent one.
+    world.lessons = [lesson(L1, 8, [[ABSENT, 'LEAD']], { cancelCause: 'SICK' }), lesson(L2, 8, [[VIK, 'SUBSTITUTE']]), lesson(L3, 10, [[ABSENT, 'LEAD'], [VIK, 'ASSISTANT'], [OTHER, 'ASSISTANT']])];
+    world.days.set(VIK, emptyDay(VIK, { lessons: [held(L2, 8), held(L3, 10)] }));
+    world.days.set(OTHER, emptyDay(OTHER, { lessons: [held(L3, 10)] }));
+    const { store } = await open();
+
+    // Only the teacher who leaves loses the lesson: OTHER stays on L3 when the absent one goes.
+    await store.removeTeachers(await store.lesson(L3), [ABSENT]);
+    expect((await store.personDay(args(OTHER)))?.lessons.map((lesson) => lesson.id)).toEqual([L3]);
+    // A teacher who loses one lesson after another loses both.
+    await store.removeTeachers(await store.lesson(L2), [VIK]);
+    await store.removeTeachers(await store.lesson(L3), [VIK]);
+    expect((await store.personDay(args(VIK)))?.lessons).toEqual([]);
+    // A substitute given one lesson after another has both, and a lesson's cancellation goes with it.
+    await store.addSubstitute(await store.lesson(L1), VIK);
+    await store.addSubstitute(await store.lesson(L3), VIK);
+    expect((await store.personDay(args(VIK)))?.lessons.map((one) => [one.id, one.cancelCause])).toEqual([[L1, 'SICK'], [L3, null]]);
+  });
+
+  it('reads the school’s sites once for all the lessons of the day', async () => {
+    tx.siteTravelTime.findMany.mockResolvedValue([]);
+    const { store } = await open();
+    const first = await store.siteMap('school');
+    expect(await store.siteMap('school')).toBe(first);
+    expect(tx.siteTravelTime.findMany).toHaveBeenCalledTimes(1);
+    expect(tx.siteTravelTime.findMany).toHaveBeenCalledWith({ where: { schoolId: 'school' }, select: { siteAId: true, siteBId: true, minutes: true } });
   });
 
   it('refuses as Prisma’s update does when a decision it read is gone at the write', async () => {
