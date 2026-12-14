@@ -15,7 +15,10 @@
  *   (sk-g) skolans LOCK-regler för salar är den andra hälften av generatorns regel (g524 M-1): en sal som ämnets regel inte lämnar nekas med skälet LOCK och
  *          ingenting skrivs, en sal regeln nämner tas, och en regel för andra årskurser eller en saltyp träffar som motorn räknar;
  *   (sk-h) en parkerad lektion med en klass till (7A och 8A) frågas salen med de behov förslaget valde den för: en regel för åk 7 når inte ett spann 7-8, så salen
- *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3).
+ *          nekas inte med LOCK, medan samma regel för en lektion av 7A ensam nekar den (g528 L-3);
+ *   (sk-j) en handändring och en läggning bredvid någon annans skrivning (U18): ett år som en annan håller i mer än 5 s är 409 SCHEDULE_BUSY och ingenting skrivs, och årets
+ *          lektionslås hållet i mer än 5 s vid deras COMMIT väntas ut och skrivningen står. Det senare håller så länge app.enter_grundschema_write och
+ *          app.lock_years_for_grundschema_edit ställer tillbaka lock_timeout efter sina egna lås.
  *
  * Ett eget skolspår (slug `probe-att-lagga-skrivvagen`) som tas bort.
  */
@@ -269,8 +272,64 @@ async function main() {
       assert.equal(both.noRoom, false, 'the room is taken for the lesson with a pupil of year 8');
       assert.deepEqual(await refusal(tray.lay(req(alone, t2, 60, aloneBricks[0]!.partKey, 5, '13:00', { lessonId: aloneLesson, roomId: a.roomId.get('R2') }), a.caller)), { status: 409, code: 'BOARD_ROOM_NOT_ALLOWED', reason: 'LOCK' });
     });
+    await check('(sk-j) a hand edit and a lay beside another\'s write: a year somebody holds past 5 s is 409 SCHEDULE_BUSY with nothing written, and the year\'s lesson lock held past 5 s at their COMMIT is waited out and the write stands (U18)', async () => {
+      // A school of its own, so that no lesson of the checks above stands in the way of a place.
+      const own = await plant(owner, `${SLUG}-las`, WORLD);
+      const teacher = own.teacherId.get('T1')!;
+      const [post_] = await q<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [own.school, own.year, own.subjectId.get('Matematik'), own.classId.get('7A'), teacher],
+      );
+      const p = post_!.id;
+      const partKey = async () => (await tray.trayOfYear(own.year, undefined, own.caller)).bricks.find((brick) => brick.postId === p)!.partKey;
+      const lay = (key: string, day: number, start: string) => tray.lay({ academicYearId: own.year, postId: p, teacherId: teacher, minutes: 60, partKey: key, dayOfWeek: day, startTime: start, roomId: null } as never, own.caller);
+      const stored = async () =>
+        (await q<{ at: string }>(`SELECT "dayOfWeek" || ' ' || to_char("startTime", 'HH24:MI') AS at FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY 1`, [own.year])).map((row) => row.at);
+      const first = (await lay(await partKey(), 2, '13:00')).lesson.id;
+      const key = await partKey();
+      const move = () => masters.update(first, { dayOfWeek: 4, startTime: '13:00', endTime: '14:00' } as never, own.caller);
+
+      const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await holder.connect();
+      try {
+        // 1. Another rewrites the year (a Ta in, an apply, a restore hold this lock exclusive) and holds it past the 5 s a hand edit waits for its share.
+        await holder.query('BEGIN');
+        await holder.query(`SELECT pg_advisory_xact_lock(hashtext('grundschema-regenerate'), hashtext($1::uuid::text))`, [own.year]);
+        for (const write of [move, () => lay(key, 5, '08:00')]) {
+          const began = Date.now();
+          assert.deepEqual(await refusal(write()), { status: 409, code: 'SCHEDULE_BUSY', reason: undefined });
+          assert.ok(Date.now() - began >= 4_900, `it gave up after ${Date.now() - began} ms`);
+        }
+        assert.deepEqual(await stored(), ['2 13:00'], 'the refused edit or lay wrote');
+        await holder.query('ROLLBACK');
+
+        // 2. A write that is being confirmed holds the lock the rule against a double booking takes at COMMIT, past the 5 s. A hand edit's and a lay's own lock_timeout are put back when
+        //    their locks are taken, so their COMMIT waits for it: no 500, and what they wrote stands.
+        const waitedOut = async (write: () => Promise<unknown>) => {
+          await holder.query('BEGIN');
+          await holder.query(`SELECT pg_advisory_xact_lock(hashtextextended('MasterLessons:' || $1::text, 0))`, [own.year]);
+          const began = Date.now();
+          const freed = new Promise<void>((resolve, reject) => setTimeout(() => holder.query('ROLLBACK').then(() => resolve(), reject), 7_000));
+          try {
+            await write();
+          } finally {
+            await freed;
+          }
+          assert.ok(Date.now() - began >= 6_900, `it did not wait for the lock: ${Date.now() - began} ms`);
+        };
+        await waitedOut(move);
+        assert.deepEqual(await stored(), ['4 13:00'], 'the hand edit is written');
+        const again = await partKey();
+        await waitedOut(() => lay(again, 2, '13:00'));
+        assert.deepEqual(await stored(), ['2 13:00', '4 13:00'], 'the lay is written');
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined);
+        await holder.end();
+      }
+    });
   } finally {
-    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
+    await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, `${SLUG}-las`]);
     await owner.end();
     await api.$disconnect();
   }
