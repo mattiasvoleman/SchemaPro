@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DATABASE_BUSY, TRANSACTION_TIMED_OUT } from '../database/pool-wait';
+import { directReachUnanswered } from '../publication/direct-reach';
 import { WorkDaysRefusal } from './work-days';
 import {
   DATABASE_CONNECTION_LOST,
@@ -26,6 +27,18 @@ import {
 const known = (code: string, meta?: Record<string, unknown>, message = 'boom') => new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: 'test', ...(meta ? { meta } : {}) });
 
 describe('runFailureOf: every failure of a run has a code', () => {
+  it('stores a sentence of its own for a run that ended on the Direkt question: the refusal\'s promises a change that will not be made (g742, finding 7)', () => {
+    const stored = runFailureOf(directReachUnanswered({ validFrom: '2026-08-17', validTo: '2027-06-11' }));
+
+    expect(stored).toEqual({
+      message: 'Körningen skulle ta bort publicerade lektioner i läget Direkt, och skolan har inte svarat på frågan om det, så ingenting skrevs. Svara på frågan eller byt till utkast och kör igen.',
+      code: 'DIRECT_REACH_UNANSWERED',
+      params: { validFrom: '2026-08-17', validTo: '2027-06-11' },
+      subjectIds: [],
+    });
+    expect(stored.message).not.toContain('så görs ändringen');
+  });
+
   it('keeps the code, the params and the sentence of a refusal that has them', () => {
     const refusal = new ConflictException({ message: 'Grundschemat har ändrats.', code: 'GENERATE_STALE', params: { changed: 'requirements', figure: 3, ignored: { nested: true } } });
     expect(runFailureOf(refusal)).toEqual({ message: 'Grundschemat har ändrats.', code: 'GENERATE_STALE', params: { changed: 'requirements', figure: 3 }, subjectIds: [] });

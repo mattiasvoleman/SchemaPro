@@ -1942,6 +1942,41 @@ describe('RoomOptimizationService', () => {
     describe('the published calendar', () => {
       const CAL = (n: number) => `90000000-0000-4000-8000-00000000000${n}`;
 
+      // Direkt: the rooms of published lessons changed, so the school is asked before it is done (g502 L-7).
+      const unanswered = (answered: boolean) => {
+        const other = tx.$queryRaw.getMockImplementation();
+        tx.$queryRaw.mockImplementation(async (query: unknown) => {
+          const text = Array.isArray(query) ? query.join('?') : String((query as { sql?: string }).sql ?? '');
+          if (text.includes('direct_reach_facts')) {
+            return [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2099-06-11'), acknowledgedAt: answered ? new Date() : null, answered }];
+          }
+          return other ? other(query) : [];
+        });
+      };
+
+      it('refuses the apply that reaches published lessons for a school that has not answered, after the writes so that the transaction takes them back', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        unanswered(false);
+
+        await expect(applyProposal()).rejects.toMatchObject({
+          status: 409,
+          response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2099-06-11' } }),
+        });
+        expect(tx.scheduleChangeLog.createMany).not.toHaveBeenCalled();
+        expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+      });
+
+      it('applies for a school that has answered, and asks nothing when no published lesson moved', async () => {
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        unanswered(true);
+        await expect(applyProposal()).resolves.toMatchObject({ result: { calendarUpdated: 1 } });
+
+        rows = elinAndAlexander();
+        calendar = [];
+        unanswered(false);
+        await expect(applyProposal()).resolves.toMatchObject({ result: { calendarUpdated: 0 } });
+      });
+
       it('moves the published lessons of every moved template with it', async () => {
         calendar = [
           published(CAL(1), ELIN_SECOND, ROOM_10),

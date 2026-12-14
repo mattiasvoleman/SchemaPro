@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL, TRANSACTION_TIMED_OUT, TRANSACTION_TIMED_OUT_DETAIL, isConnectionLost, isPoolBusy } from '../database/pool-wait';
+import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { isLockTimeout } from '../publication/publish-mode';
 import { lessonExclusionOf } from '../calendar/lesson-exclusion';
 
@@ -66,6 +67,13 @@ const asParams = (value: unknown): Record<string, string | number> | null => {
   return Object.keys(out).length > 0 ? out : null;
 };
 
+/**
+ * What a run that ends on the Direkt question stores. The refusal's own sentence is for somebody at the screen ("answer, and the change is made"), which is not true of a run that has
+ * ended: nothing of it is made later (g742, finding 7). The page says it by its code; this is for who reads the run over the API.
+ */
+const RUN_UNANSWERED_MESSAGE =
+  'Körningen skulle ta bort publicerade lektioner i läget Direkt, och skolan har inte svarat på frågan om det, så ingenting skrevs. Svara på frågan eller byt till utkast och kör igen.';
+
 /** The sentence and the code a run that failed with `error` is stored with. Never without a code. */
 export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException) => readonly string[] = () => []): RunFailure {
   if (error instanceof HttpException) {
@@ -74,7 +82,9 @@ export function runFailureOf(error: unknown, subjectIdsOf: (error: HttpException
     const status = error.getStatus();
     const shape = typeof body === 'object' && body !== null ? (body as { message?: unknown; code?: unknown; params?: unknown }) : null;
     const message = shape ? (typeof shape.message === 'string' ? shape.message : error.message) : typeof body === 'string' ? body : error.message;
-    if (shape && typeof shape.code === 'string' && shape.code !== '') return { message, code: shape.code, params: asParams(shape.params), subjectIds };
+    if (shape && typeof shape.code === 'string' && shape.code !== '') {
+      return { message: shape.code === DIRECT_REACH_UNANSWERED ? RUN_UNANSWERED_MESSAGE : message, code: shape.code, params: asParams(shape.params), subjectIds };
+    }
     // A refusal with a sentence and no code: by what the status says it was.
     if (status === HttpStatus.SERVICE_UNAVAILABLE || status === HttpStatus.BAD_GATEWAY || status === HttpStatus.GATEWAY_TIMEOUT) {
       return { message, code: ENGINE_UNAVAILABLE_CODE, params: shape ? asParams(shape.params) : null, subjectIds };

@@ -7,7 +7,7 @@ import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner } from '../jobs/job-runner';
 import { recordRead } from '../access-log/access-log';
 import { readsHr } from '../staffing/hr-visibility';
-import { OptimizationProxyService } from './optimization-proxy.service';
+import { OptimizationProxyService, requireDirectReachBeforeRegeneration } from './optimization-proxy.service';
 import type {
   AiEngineConflictAnalysis,
   ObjectiveWeights,
@@ -61,6 +61,7 @@ import {
 } from './generate-runs';
 import { timeoutReportOf, type TimeoutReportView } from './timeout-report';
 import { startedFromOf, type StartedFrom, type StartRequest } from './start-schedule';
+import { requireSchoolId } from '../common/utils/request-context';
 import { assertStartable } from './start-sources';
 import {
   readAs,
@@ -683,6 +684,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // A schedule to start from that cannot be one is answered at the click (a version that is not this year's, a year with
       // no year before it), not in a job that fails later. What needs the week waits for the run.
       if (startFrom) await assertStartable(tx, academicYearId, startFrom);
+      // Direkt (g502 L-7): a run that would take published lessons off the calendar asks the school first, at the click and not after the engine has solved.
+      await requireDirectReachBeforeRegeneration(tx, user.schoolId as string, academicYearId);
       try {
         return await tx.optimizationJob.create({
           data: {
@@ -827,6 +830,12 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       }),
     );
     return this.forReader(jobs, user);
+  }
+
+  /** The question at the click for the synchronous trigger, which makes no row (start asks in its own transaction). */
+  async requireDirectReachFor(academicYearId: string, user: AuthenticatedUser): Promise<void> {
+    const schoolId = requireSchoolId(user);
+    await this.prisma.withRls(user, (tx) => requireDirectReachBeforeRegeneration(tx, schoolId, academicYearId));
   }
 
   /**

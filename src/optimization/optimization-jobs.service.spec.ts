@@ -185,6 +185,8 @@ describe('OptimizationJobsService', () => {
           order.push('sweep');
           return [{ changed: 0 }];
         }
+        // No publication of the year, so no question before the run (g502 L-7).
+        if (text.includes('direct_reach_facts')) return [];
         order.push('check');
         return [{ active: 0 }];
       });
@@ -204,8 +206,54 @@ describe('OptimizationJobsService', () => {
       expect(tx.optimizationJob.create).toHaveBeenCalledTimes(1);
     });
 
+    // The question at the click (g502 L-7); the rule itself is held in optimization-proxy.service.spec.ts.
+    const direct = () => {
+      tx.$queryRaw.mockImplementation(async (sql: { strings: string[] }) => {
+        const text = sql.strings.join('?');
+        if (text.includes('school_publish_mode')) return [{ mode: 'DIRECT' }];
+        if (text.includes('direct_reach_facts')) {
+          return [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2027-06-11'), acknowledgedAt: null, answered: false }];
+        }
+        return [];
+      });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.calendarLesson.count.mockResolvedValue(12);
+    };
+
+    it('409 DIRECT_REACH_UNANSWERED at the click, before any job row, for a school in Direkt that has not answered and would lose published lessons', async () => {
+      direct();
+
+      await expect(service.start(YEAR_ID, testUser())).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+      expect(proxy.triggerScheduling).not.toHaveBeenCalled();
+    });
+
+    it.each([['CURRENT'], ['HOLD_REST']] as const)('asks at the click of a run that starts from %s too, and not only of one that starts from nothing', async (source) => {
+      direct();
+
+      await expect(service.start(YEAR_ID, testUser(), undefined, undefined, { source })).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+    });
+
+    it('asks the synchronous trigger the same question without making a run row', async () => {
+      direct();
+
+      await expect(service.requireDirectReachFor(YEAR_ID, testUser())).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }),
+      });
+      expect(tx.optimizationJob.create).not.toHaveBeenCalled();
+    });
+
     it('starts beside no candidate run, or one past its lease', async () => {
-      tx.$queryRaw.mockResolvedValue([{ active: 0 }]);
+      // Every read of an active run says none, and the year has no publication, so there is nothing to ask before the run.
+      tx.$queryRaw.mockImplementation(async (sql: { strings: string[] }) => (sql.strings.join('?').includes('direct_reach_facts') ? [] : [{ active: 0 }]));
       await expect(service.start(YEAR_ID, testUser())).resolves.toEqual({ jobId: JOB_ID });
     });
 

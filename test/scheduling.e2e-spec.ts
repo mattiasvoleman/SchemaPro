@@ -285,7 +285,8 @@ describe('Scheduling surface (e2e)', () => {
 
       it('sweeps before it starts, in a transaction of its own that carries no login', async () => {
         harness.tx['optimizationJob']!['create']!.mockResolvedValue({ id: VERSION_ID });
-        harness.tx.$queryRaw = jest.fn(async () => [{ changed: 0 }]);
+        // The sweep's answer for every statement but the question's read, which finds no publication of the year (g502 L-7).
+        harness.tx.$queryRaw = jest.fn(async (sql?: { strings?: string[] }) => ((sql?.strings ?? []).join('?').includes('direct_reach_facts') ? [] : [{ changed: 0 }]));
         try {
           await request(http())
             .post('/api/v1/optimization/jobs')

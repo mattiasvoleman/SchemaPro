@@ -2274,6 +2274,13 @@ describe('ScheduleCandidatesService', () => {
       expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
     });
 
+    it('passes the Direkt question of the write on as it is, not as a busy year, and marks nothing applied (g502 L-7)', async () => {
+      proxy.applyCandidateWrite.mockRejectedValue(new ConflictException({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2027-06-11' } }));
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }) });
+      expect(run.appliedCandidateId).toBeUndefined();
+      expect(realtime.notifyMasterTimetableChanged).not.toHaveBeenCalled();
+    });
+
     it('409 SCHEDULE_CANDIDATE_BUSY when a year lock is not had in 5 s, and for a deadlock anywhere in the transaction', async () => {
       const original = tx.$executeRaw.getMockImplementation()!;
       tx.$executeRaw.mockImplementation(async (...args: unknown[]) => {
@@ -2473,6 +2480,13 @@ describe('ScheduleCandidatesService', () => {
       proxy.prepareSchedule.mockResolvedValue(prepared());
       proxy.applyCandidateWrite.mockRejectedValue(new ConflictException({ code: SCHEDULE_CANDIDATE_STALE, changed: ['preserved'], refusalCode: null }));
       await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: KEPT_ANSWER_STALE, params: { changed: 'preserved' } }) });
+    });
+
+    it('passes the Direkt question of the write on and keeps the answer, so that it can be written when the school has answered (g502 L-7)', async () => {
+      proxy.applyCandidateWrite.mockRejectedValue(new ConflictException({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2027-06-11' } }));
+      await expect(refusal()).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED' }) });
+      const discarded = tx.$executeRaw.mock.calls.map((call) => sqlOf(call as unknown[]).text).filter((text) => text.includes('SET "answer" = NULL'));
+      expect(discarded).toEqual([]);
     });
 
     it('409 SCHEDULE_CANDIDATE_BUSY for a lock not had in 5 s, and for a deadlock', async () => {

@@ -341,4 +341,16 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
       expect(new IntlMessageFormat(text!, locale).format({ parts: "kraven" }) as string).not.toMatch(/[{}]/);
     }
   });
+
+  it("says that the school had not answered the question in Direkt, of a stored run and of a kept answer that waits for it (g502 L-7)", () => {
+    expect(runEnding("DIRECT_REACH_UNANSWERED", null, true)).toEqual({ key: "DIRECT_REACH_UNANSWERED" });
+    // At the click the page asks the question; a refusal that still reaches the toast is said by the registry's sentence.
+    expect(runEnding("DIRECT_REACH_UNANSWERED", null)).toBeNull();
+    expect(runEnding("ENGINE_ANSWER_KEPT", { cause: "DIRECT_REACH_UNANSWERED" }, true)).toEqual({ key: "ENGINE_ANSWER_KEPT_REACH" });
+    expect(runEnding("ENGINE_ANSWER_KEPT", { cause: "GENERATE_WRITE_CONFLICT" }, true)).toEqual({ key: "ENGINE_ANSWER_KEPT" });
+    for (const [messages, locale] of [[sv, "sv"], [en, "en"]] as const) {
+      const jobErrors = (messages as { scheduleCandidates: { jobErrors: Record<string, string> } }).scheduleCandidates.jobErrors;
+      for (const key of ["DIRECT_REACH_UNANSWERED", "ENGINE_ANSWER_KEPT_REACH"]) expect(jobErrors[key], `${locale} ${key}`).toBeTruthy();
+    }
+  });
 });
