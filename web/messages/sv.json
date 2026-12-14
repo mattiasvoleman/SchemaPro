@@ -356,6 +356,7 @@
       "TERM_PERIODS_MISSING": "Ange antingen vårterminens första dag eller två perioder, inte båda.",
       "TERM_SUBJECTS_SAME": "Halvorna byter mellan två olika ämnen, till exempel textilslöjd och trä- och metallslöjd. Läser halvorna samma ämne var sin period, ange det en gång.",
       "TERM_TEACHER_TWICE": "Halvorna har lektion samtidigt, så samma lärare eller medlärare kan inte finnas i båda ämnena.",
+      "TEXT_HAS_NUL_CHARACTER": "En text i förfrågan innehåller ett nolltecken (U+0000), som databasen inte kan spara. Ta bort tecknet och försök igen.",
       "TIME_INVALID": "Tiden ”{value}” är inte giltig. Skriv den som TT:MM.",
       "TIME_ORDER": "Sluttiden måste vara efter starttiden.",
       "TIMPLAN_CREDIT_GROUP_OF_ANOTHER_YEAR": "Gruppen {groupName} hör till ett annat läsår än {yearName}.",

@@ -349,6 +349,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   TERM_PERIODS_MISSING: [],
   TERM_SUBJECTS_SAME: [],
   TERM_TEACHER_TWICE: [],
+  TEXT_HAS_NUL_CHARACTER: [],
   TIME_INVALID: ["value"],
   TIME_ORDER: [],
   TIMPLAN_CREDIT_GROUP_OF_ANOTHER_YEAR: ["groupName", "yearName"],

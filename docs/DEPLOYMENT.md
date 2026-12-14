@@ -8922,3 +8922,24 @@ A students file with an address on a row gives it to the one pupil of that name 
 - **The name stands on two rows of the file.** The pupil the school has could be either, and the address went to whichever the file listed first. Both rows are now refused with the sentence that already told two pupils with no address apart (*Det finns flera elever som heter … i klassen, i registret eller på raderna i filen …*), and nobody is made or changed: the administrator gives the address under *Personer*.
 
 **What is left:** a new pupil with the same name and class as an active pupil who has no address, and who is not in the file, is still taken for that pupil. Nothing in a row says otherwise (a file has no date of birth and no id), and the report says `updated`, not `created`. A school that has namesakes in a class gives their addresses under *Personer*.
+
+## 58. A NUL character in a text of a request is a 400 on every route ("NUL-spärren", omgång 18, P4)
+
+PostgreSQL's `text` cannot hold U+0000 (SQLSTATE `22021`) and `jsonb` refuses `\u0000` (`22P05`). 159 of the 163 free-text fields of the DTOs had no sentence of their own for it, so a NUL in a name, a note or a search reached the statement as the driver's own sentence and a **500**: the transaction rolled back and nothing was written, but the person was told the server failed, and sending it again failed the same way (g433 L-3). Four places answered before: the teachers' signature and note (`UpsertTeacherEmploymentDto`), a scope assessment's note, a version's name, and the people import's door (`ImportBodyDoor`, which says which rows of the file have one).
+
+### 58.1 What it is
+
+**No migration, no new route.** `NulFreeTextPipe` (`src/common/nul-free-text.pipe.ts`) is a global pipe, provided by `AppModule` with `APP_PIPE` **after** the `ValidationPipe`:
+
+- It reads every argument a route takes with `@Body`, `@Query` and `@Param`: every string, and every key of every object, to any depth (an explicit stack, not recursion: a body of up to a megabyte can be nested deeper than the call stack). A NUL anywhere is a **400** with the code `TEXT_HAS_NUL_CHARACTER`, before the handler runs. The answer names no field and no value, and has no params (`web/messages`: *En text i förfrågan innehåller ett nolltecken (U+0000), som databasen inte kan spara. Ta bort tecknet och försök igen.*).
+- **After the `ValidationPipe`:** a field with a sentence of its own for a NUL (the four above) answers with it, as it did, and a field the `ValidationPipe` refuses for another reason (a UUID, a date) is refused for that. **After the guards:** a caller who is not signed in, or may not use the route, is told so (401, 403) and not that a character is wrong.
+- **The import's door keeps its lists.** `ImportBodyDoor` is a pipe of the controller, so it runs after this one; it says *which* rows have a NUL, by the file's own line numbers (`IMPORT_NUL_CHARACTER`), which is more use to a school than "a text has one". The `rows` of a body that is an `ImportFileRowsDto` (every DTO of the import is one) and the `persons` of the SS12000 roster's untyped body are left to it; the rest of an import's body, its query and its path are judged here. A list that is called `rows` in any other body is judged here: the exemption is the class, not the name.
+- **Not covered:** a handler that reads `request.body` itself instead of `@Body`, and a socket's messages (a realtime event writes nothing the database holds as text). A route that reads the raw request is its own sentence's to write.
+
+### 58.2 Deploy order
+
+The gateway alone; nothing to run first, and the web and the mobile app are unchanged in their calls. The web's `common.codes.TEXT_HAS_NUL_CHARACTER` (sv, en) says the 400 in the reader's language; an older web has no sentence for the code and says its general one for a 400. **Rolling back** removes the pipe and the answer goes back to the driver's 500.
+
+### 58.3 Tests
+
+`src/common/nul-free-text.pipe.spec.ts` (the walk: strings, keys, nesting a hundred thousand levels deep, `\\u0000` typed as six characters is not a NUL; the pipe: body, query and path, the lists left to the door and only those); `test/nul-free-text.e2e-spec.ts` (the real app: a room's name, a path, a teacher without the right to the route gets 403 first, the import keeps `IMPORT_NUL_CHARACTER`); `test/app-graph.e2e-spec.ts` (the pipe is provided after the `ValidationPipe`, in `AppModule` and in the harness alike). With the pipe left out of the harness three of those fail.
