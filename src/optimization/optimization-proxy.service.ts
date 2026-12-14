@@ -142,6 +142,7 @@ import {
   scheduleCandidateStale,
   SCHEDULE_BUSY,
   SCHEDULE_CANDIDATE_BUSY,
+  scheduleBusyUnnamed,
 } from './regeneration-lock';
 import { regenerationWriteBudgetMs } from './regeneration-write-budget';
 
@@ -1883,6 +1884,9 @@ export class OptimizationProxyService {
       // then refused, which rolled the transaction back and the Läslogg row
       // with it. The read happened, so it is logged in a transaction of its own.
       if (error instanceof GenerateStaleAtWrite) await this.logRolledBackReads(user, error.employmentReads);
+      // The 5 s of lockYearForRegeneration hold to the COMMIT too (the rule against a double booking, ML409, takes the year's lesson lock there): the catch inside persistMasterLessons
+      // never sees a 55P03 from the commit. 409 SCHEDULE_BUSY with nothing written, as the other writers of the year answer it (U18, g748).
+      if (isLockTimeout(error)) throw scheduleBusyUnnamed();
       throw error;
     }
 
