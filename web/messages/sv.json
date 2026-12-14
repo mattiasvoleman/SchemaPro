@@ -909,7 +909,7 @@
     "namePlaceholder": "Matematik",
     "codePlaceholder": "MA",
     "empty": "Ämnena används i timplanen, i tjänstefördelningen och i alla schemavyer. Lägg till det första, eller importera alla från en CSV-fil.",
-    "requiredRoomType": "Kräver saltyp",
+    "requiredRoomType": "Kräver salstyp",
     "anyRoomType": "Valfri sal",
     "requiredRoomTypeHint": "Optimeraren placerar bara ämnet i salar av vald typ.",
     "addRoomType": "+ Lägg till salstyp…",
