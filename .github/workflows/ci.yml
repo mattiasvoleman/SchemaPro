@@ -1573,6 +1573,12 @@ jobs:
       # justifications. Until 2026-10-06 the API and web steps ran bare
       # `npm audit`; the braces advisory, which no release fixes, made the
       # bare form permanently red for every branch.
+      # The gate's verdict on an allowlist, on advisories typed in by hand: an
+      # entry counts only for the package it names, and an entry nothing uses
+      # is printed as UNUSED (scripts/security/npm-audit-gate.test.mjs).
+      - name: npm audit gate verdict (node:test)
+        run: node --test scripts/security/npm-audit-gate.test.mjs
+
       - name: npm audit (API)
         run: node scripts/security/npm-audit-gate.mjs api
 

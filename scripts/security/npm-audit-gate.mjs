@@ -15,7 +15,11 @@
  *     justification, so it stays visible;
  *   - every allowlist entry carries an `expires` date. Past it, the entry
  *     stops working and the gate goes red again — suppression is a lease that
- *     forces re-review, never a permanent exemption.
+ *     forces re-review, never a permanent exemption;
+ *   - an entry counts only for the package it names (`id` and `package` must
+ *     both match), and an entry that no advisory uses any more is printed as
+ *     UNUSED on every run, so a fixed package's lease does not outlive it
+ *     (the verdicts are in audit-allowlist.mjs, which a test feeds).
  *
  * Usage:  node scripts/security/npm-audit-gate.mjs <api|web|mobile>
  * Allowlist: scripts/security/audit-allowlist.json, keyed by package dir.
@@ -25,6 +29,8 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { judgeAdvisories } from "./audit-allowlist.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
@@ -77,23 +83,19 @@ for (const vuln of Object.values(report.vulnerabilities ?? {})) {
   }
 }
 
-const failures = [];
-const suppressed = [];
-for (const [id, via] of advisories) {
-  const entry = entries.find((candidate) => candidate.id === id);
-  if (!entry) {
-    failures.push({ id, via, why: "not allowlisted" });
-  } else if (entry.expires < today) {
-    failures.push({ id, via, why: `allowlist entry expired ${entry.expires}` });
-  } else {
-    suppressed.push({ id, via, entry });
-  }
-}
+const { failures, suppressed, unused } = judgeAdvisories(advisories, entries, today);
 
 for (const { id, via, entry } of suppressed) {
   console.log(`SUPPRESSED ${id} [${via.severity}] ${via.title}`);
   console.log(`           reason: ${entry.reason}`);
   console.log(`           expires: ${entry.expires} — re-review before then\n`);
+}
+
+for (const entry of unused) {
+  console.warn(
+    `UNUSED ${entry.id} (${entry.package ?? "no package"}) in the ${packageDir} allowlist: ` +
+      "no advisory in this report uses it. Remove the entry.",
+  );
 }
 
 if (failures.length > 0) {
@@ -111,5 +113,5 @@ if (failures.length > 0) {
 
 console.log(
   `npm audit gate: ${packageDir} clean ` +
-    `(${suppressed.length} suppressed by allowlist, 0 failing)`,
+    `(${suppressed.length} suppressed by allowlist, ${unused.length} unused, 0 failing)`,
 );
