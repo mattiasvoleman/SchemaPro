@@ -11,8 +11,10 @@
  *
  * Every check builds the crossing, with no luck in it: a third transaction takes the LOWEST id of the two lessons' rows, as lockLessons would, and waits until the
  * write is blocked on it; then it asks for the rest, as lockLessons would. Run twice, the lowest row in one lesson and then in the other, so that it does not matter
- * which lesson the write takes first. With the hold, the write waits holding nothing and the other writer goes through: queued, both times. THE CONTROL replaces the
- * hold with nothing, in the same run, and must meet a deadlock in at least one of the two orders; without that the check proves nothing.
+ * which lesson the write takes first. The third transaction asks for the rest only when the write waits for IT (pg_blocking_pids), not when anyone does. With the hold, the write waits holding
+ * nothing and the other writer goes through: queued, both times. THE CONTROL replaces the hold with nothing, in the same run, and must meet a deadlock in at least one of the two orders; it is
+ * built up to three times, and a control that meets none fails with what each order saw (the answer, and how many of the rows the write held while it waited), because a check that proves nothing
+ * must not be green. PROBE_ROUNDS=30 runs every check 30 times in a row.
  *
  * (rl-g), (rl-h) and (rl-i) are Flera på en gång, the card's move and its cut from a week, with a card whose followers (the block on its times) are taken along by the card's move: their rows are held with the lessons named, in the same statement.
  * Ta in (board-fill) holds the same way and is not here: board-fill.service.spec.ts holds it to the call. Its own schools (slug probe-radlas-*), dropped at the end.
@@ -41,6 +43,8 @@ import { plant, type World } from './probe-domaren';
 import { ahead, YEAR_AHEAD } from './year-ahead';
 
 const SLUG = 'probe-radlas';
+/** The control builds its two crossings this many times before it says that it met no deadlock. */
+const CONTROL_ATTEMPTS = 3;
 class RolledBack extends Error {}
 
 const WORLD: World = {
@@ -102,6 +106,9 @@ interface Case {
 }
 
 async function main(): Promise<void> {
+  /** PROBE_ROUNDS=30 runs every check that many times in a row (each race builds its own schools). A value that is not a whole number of 1 or more would run no check and end green. */
+  const rounds = Number(process.env['PROBE_ROUNDS'] ?? 1);
+  if (!Number.isInteger(rounds) || rounds < 1) throw new Error(`PROBE_ROUNDS must be a whole number of 1 or more, not '${process.env['PROBE_ROUNDS']}'`);
   const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
   await owner.connect();
   const api = new PrismaService();
@@ -129,6 +136,8 @@ async function main(): Promise<void> {
   };
 
   let failures = 0;
+  /** The checks whose control met no deadlock at the first attempt, with what each attempt saw. */
+  const retried: string[] = [];
   let built = 0;
   const schools: string[] = [];
   /** PROBE_ONLY=(rl-a) runs the checks whose label has that text. */
@@ -319,17 +328,44 @@ async function main(): Promise<void> {
 
   const isDeadlock = (error: unknown): boolean => isWriteConflict(error) || (error as { getResponse?: () => { code?: string } }).getResponse?.()?.code === 'WRITE_CONFLICT';
 
-  const someoneWaits = async (done: () => boolean): Promise<boolean> => {
+  /**
+   * The write that waits for the HOLDER, and nobody else: the session the holder's own backend blocks (pg_blocking_pids). The look used to count any session of the database that waited for
+   * a lock. On main (2026-12-14) the control of (rl-e) met no deadlock in either order (queued, queued), and the log of the run has no wait of the 1 s the database takes to end one: the
+   * holder asked for the rest while the write held none of the rows. What it was woken by could not be made again (80 rounds at connection_limit 2 and 4, load average 170). The wait is now
+   * the write's own. Its transaction id is read with it, so that the rows it holds meanwhile can be counted: a row it has locked or written has that id in xmax.
+   */
+  const blockedByHolder = async (holderPid: number, done: () => boolean): Promise<{ xid: string | null } | null> => {
     for (let attempt = 0; attempt < 400 && !done(); attempt += 1) {
-      const waiting = await owner.query<{ n: string }>(`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`);
-      if (Number(waiting.rows[0]!.n) > 0) return true;
+      const blocked = await owner.query<{ xid: string | null }>(
+        `SELECT a.backend_xid::text AS xid FROM pg_stat_activity a WHERE a.datname = current_database() AND $1::int = ANY(pg_blocking_pids(a.pid))`,
+        [holderPid],
+      );
+      if (blocked.rows.length > 0) return { xid: blocked.rows[0]!.xid };
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    return false;
+    return null;
   };
 
-  /** The write against a holder of the lowest id that then asks for the rest, as lockLessons does. */
-  const race = async (test: Case, rows: string[]): Promise<'queued' | 'deadlock'> => {
+  /**
+   * How many of `rows` the transaction `xid` has locked or written: what the holder is about to ask for and cannot have while the write waits. DIAGNOSTIC ONLY, it decides no outcome
+   * (a row written in a subtransaction, or locked together with another transaction's lock, has no such xmax and is not counted: the message then says 0 for a write that held some). A write
+   * that has written nothing has no id, and holds none.
+   */
+  const heldBy = async (xid: string | null, rows: readonly string[]): Promise<number> => {
+    if (xid === null) return 0;
+    const held = await owner.query<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE id = ANY($1::uuid[]) AND xmax::text::bigint = $2::bigint`, [rows, xid]);
+    return held.rows[0]!.n;
+  };
+
+  /** What a race came to, and how many of the rows the holder asked for the write held when it asked (the crossing: with none held, the write queues in either world). */
+  interface Outcome {
+    answer: 'queued' | 'deadlock';
+    held: number;
+  }
+
+  /** The write against a holder of the lowest id that then asks for the rest, as lockLessons does, once the write waits for the holder and not before. */
+  const race = async (test: Case, rows: string[]): Promise<Outcome> => {
+    let holderPid = 0;
     let lowestHeld!: () => void;
     const holderHasTheLowest = new Promise<void>((resolve) => (lowestHeld = resolve));
     let editorIsBlocked!: () => void;
@@ -338,6 +374,7 @@ async function main(): Promise<void> {
       .withRls(
         test.caller,
         async (tx) => {
+          holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid;
           await lockLessons(tx, [rows[0]!]);
           lowestHeld();
           await askForTheRest;
@@ -357,18 +394,25 @@ async function main(): Promise<void> {
       (error: unknown) => error,
     );
     void edit.then(() => (settled = true));
-    const waited = await someoneWaits(() => settled);
-    editorIsBlocked();
-    const [written, held] = await Promise.all([edit, holder]);
-    for (const [who, answer] of [['the write', written], ['the holder', held]] as const) {
+    let waiting: { xid: string | null } | null = null;
+    let held = 0;
+    try {
+      waiting = await blockedByHolder(holderPid, () => settled);
+      held = waiting ? await heldBy(waiting.xid, rows.slice(1)) : 0;
+    } finally {
+      // Whatever the looks above came to, the holder is let go: it would sit in its transaction (60 s) with the write waiting for it, and the disconnect below would wait for both.
+      editorIsBlocked();
+    }
+    const [written, kept] = await Promise.all([edit, holder]);
+    for (const [who, answer] of [['the write', written], ['the holder', kept]] as const) {
       if (answer !== 'ok' && !isDeadlock(answer)) assert.fail(`${who} failed for another reason: ${answer instanceof Error ? answer.message : JSON.stringify(answer)}`);
     }
-    assert.ok(waited, 'the write was never blocked on the row the holder has: the check did not begin');
-    return written === 'ok' && held === 'ok' ? 'queued' : 'deadlock';
+    assert.ok(waiting, 'the write was never blocked on the row the holder has: the check did not begin');
+    return { answer: written === 'ok' && kept === 'ok' ? 'queued' : 'deadlock', held };
   };
 
-  const both = async (test: () => Promise<Case>): Promise<Array<'queued' | 'deadlock'>> => {
-    const answers: Array<'queued' | 'deadlock'> = [];
+  const both = async (test: () => Promise<Case>): Promise<Outcome[]> => {
+    const answers: Outcome[] = [];
     for (const low of [0, 1] as const) {
       const built = await test();
       answers.push(await race(built, await idsFor(built, low)));
@@ -377,14 +421,32 @@ async function main(): Promise<void> {
   };
 
   try {
-    for (const { label, build } of cases) {
-      await check(`${label}: queued both ways with the hold, and the control without it deadlocks`, async () => {
-        setHold(true);
-        assert.deepEqual(await both(build), ['queued', 'queued'], 'with the hold');
-        setHold(false);
-        const without = await both(build);
-        assert.ok(without.includes('deadlock'), `without the hold no order met a deadlock (${without.join(', ')}): the check proves nothing`);
-      });
+    for (let round = 0; round < rounds; round += 1) {
+      for (const { label, build } of cases) {
+        await check(`${label}: queued both ways with the hold, and the control without it deadlocks`, async () => {
+          setHold(true);
+          assert.deepEqual((await both(build)).map((outcome) => outcome.answer), ['queued', 'queued'], 'with the hold');
+          // THE CONTROL, in a school of its own each time and up to CONTROL_ATTEMPTS times: one that meets no deadlock says what each order saw (the answer, and how many of the rows the holder
+          // asked for the write held while it waited), so that a check that proves nothing is a failure that says why, and not a green one.
+          setHold(false);
+          const saw: string[] = [];
+          for (let attempt = 1; attempt <= CONTROL_ATTEMPTS; attempt += 1) {
+            const without = await both(build);
+            saw.push(`attempt ${attempt}: ${without.map((outcome) => `${outcome.answer} (the write held ${outcome.held})`).join(', ')}`);
+            if (without.some((outcome) => outcome.answer === 'deadlock')) {
+              if (attempt > 1) {
+                // A green log must not hide a control that missed: a warning on stderr, an annotation of the run in Actions (one line: a workflow command ends at the line break), and the count at the end.
+                const note = `${label}: the control needed ${attempt} attempts (${saw.join('; ')})`;
+                retried.push(note);
+                console.warn(`        ${note}`);
+                if (process.env['GITHUB_ACTIONS']) console.log(`::warning title=probe-radlas: a control needed more than one attempt::${note}`);
+              }
+              return;
+            }
+          }
+          assert.fail(`without the hold no order met a deadlock in ${CONTROL_ATTEMPTS} attempts: the check proves nothing\n${saw.join('\n')}`);
+        });
+      }
     }
   } finally {
     setHold(true);
@@ -392,6 +454,7 @@ async function main(): Promise<void> {
     await api.$disconnect();
     await owner.end();
   }
+  if (retried.length > 0) console.warn(`${retried.length} control(s) needed more than one attempt:\n  ${retried.join('\n  ')}`);
   if (failures > 0) {
     console.error(`${failures} check(s) failed.`);
     process.exit(1);
