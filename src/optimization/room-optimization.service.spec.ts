@@ -2145,6 +2145,36 @@ describe('RoomOptimizationService', () => {
 
         expect(notifications.notifyUsers).not.toHaveBeenCalled();
       });
+
+      it('tells the families of a lesson by what its own published lessons did, not by the move it was in: two lessons leaving one room, one of them with no published lesson there', async () => {
+        // Both leave Sal 10 for the Paviljongen, so they are one statement (one pair). Only Elin's lesson has a published lesson in Sal 10.
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+        engine((payload) => ({
+          changes: [
+            { lessonId: anonLesson(payload, ELIN_SECOND), roomId: anonRoom(payload, ROOM_ANNEX) },
+            { lessonId: anonLesson(payload, ALEX_FIRST), roomId: anonRoom(payload, ROOM_ANNEX) },
+          ],
+        }));
+        const proposal = await propose();
+
+        const { calendarUpdated } = await service.apply({ academicYearId: YEAR, basis: proposal.basis, changes: proposal.changes }, user);
+
+        expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+        expect(calendarUpdated).toBe(1);
+        expect(told().map((notice) => notice.userIds)).toEqual([['pupil-7a', 'guardian-7a']]);
+      });
+
+      it('asks for the people of the lesson as it stands: its class, its extra classes and the pupils named on it', async () => {
+        rows[1]!.extraGroups = [{ studentGroupId: GROUP_7C }];
+        rows[1]!.participants = [{ studentId: 'pupil-named' }];
+        reaches[GROUP_7C] = ['pupil-7c'];
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10)];
+
+        await applyProposal();
+
+        expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([{ subjectId: SUBJECT, groupIds: [GROUP_7A, GROUP_7C], participantIds: ['pupil-named'] }]);
+        expect(told().flatMap((notice) => notice.userIds).sort()).toEqual(['guardian-7a', 'pupil-7a', 'pupil-7c']);
+      });
     });
 
     it('is not made stale by pupils joining a class whose only lesson is parked', async () => {
