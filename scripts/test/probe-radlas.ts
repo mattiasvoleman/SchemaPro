@@ -106,6 +106,9 @@ interface Case {
 }
 
 async function main(): Promise<void> {
+  /** PROBE_ROUNDS=30 runs every check that many times in a row (each race builds its own schools). A value that is not a whole number of 1 or more would run no check and end green. */
+  const rounds = Number(process.env['PROBE_ROUNDS'] ?? 1);
+  if (!Number.isInteger(rounds) || rounds < 1) throw new Error(`PROBE_ROUNDS must be a whole number of 1 or more, not '${process.env['PROBE_ROUNDS']}'`);
   const owner = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
   await owner.connect();
   const api = new PrismaService();
@@ -133,12 +136,12 @@ async function main(): Promise<void> {
   };
 
   let failures = 0;
+  /** The checks whose control met no deadlock at the first attempt, with what each attempt saw. */
+  const retried: string[] = [];
   let built = 0;
   const schools: string[] = [];
   /** PROBE_ONLY=(rl-a) runs the checks whose label has that text. */
   const only = process.env['PROBE_ONLY'];
-  /** PROBE_ROUNDS=30 runs every check that many times in a row (the same schools are not reused: each race builds its own). */
-  const rounds = Number(process.env['PROBE_ROUNDS'] ?? 1);
   const check = async (label: string, body: () => Promise<void>) => {
     if (only && !label.includes(only)) return;
     try {
@@ -343,7 +346,11 @@ async function main(): Promise<void> {
     return null;
   };
 
-  /** How many of `rows` the transaction `xid` holds (locked or written): what the holder is about to ask for and cannot have while the write waits. A write that has taken no row has no id yet. */
+  /**
+   * How many of `rows` the transaction `xid` has locked or written: what the holder is about to ask for and cannot have while the write waits. DIAGNOSTIC ONLY, it decides no outcome
+   * (a row written in a subtransaction, or locked together with another transaction's lock, has no such xmax and is not counted: the message then says 0 for a write that held some). A write
+   * that has written nothing has no id, and holds none.
+   */
   const heldBy = async (xid: string | null, rows: readonly string[]): Promise<number> => {
     if (xid === null) return 0;
     const held = await owner.query<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE id = ANY($1::uuid[]) AND xmax::text::bigint = $2::bigint`, [rows, xid]);
@@ -387,9 +394,15 @@ async function main(): Promise<void> {
       (error: unknown) => error,
     );
     void edit.then(() => (settled = true));
-    const waiting = await blockedByHolder(holderPid, () => settled);
-    const held = waiting ? await heldBy(waiting.xid, rows.slice(1)) : 0;
-    editorIsBlocked();
+    let waiting: { xid: string | null } | null = null;
+    let held = 0;
+    try {
+      waiting = await blockedByHolder(holderPid, () => settled);
+      held = waiting ? await heldBy(waiting.xid, rows.slice(1)) : 0;
+    } finally {
+      // Whatever the looks above came to, the holder is let go: it would sit in its transaction (60 s) with the write waiting for it, and the disconnect below would wait for both.
+      editorIsBlocked();
+    }
     const [written, kept] = await Promise.all([edit, holder]);
     for (const [who, answer] of [['the write', written], ['the holder', kept]] as const) {
       if (answer !== 'ok' && !isDeadlock(answer)) assert.fail(`${who} failed for another reason: ${answer instanceof Error ? answer.message : JSON.stringify(answer)}`);
@@ -421,7 +434,13 @@ async function main(): Promise<void> {
             const without = await both(build);
             saw.push(`attempt ${attempt}: ${without.map((outcome) => `${outcome.answer} (the write held ${outcome.held})`).join(', ')}`);
             if (without.some((outcome) => outcome.answer === 'deadlock')) {
-              if (attempt > 1) console.log(`        control: needed ${attempt} attempts\n          ${saw.join('\n          ')}`);
+              if (attempt > 1) {
+                // A green log must not hide a control that missed: a warning on stderr, an annotation of the run in Actions (one line: a workflow command ends at the line break), and the count at the end.
+                const note = `${label}: the control needed ${attempt} attempts (${saw.join('; ')})`;
+                retried.push(note);
+                console.warn(`        ${note}`);
+                if (process.env['GITHUB_ACTIONS']) console.log(`::warning title=probe-radlas: a control needed more than one attempt::${note}`);
+              }
               return;
             }
           }
@@ -435,6 +454,7 @@ async function main(): Promise<void> {
     await api.$disconnect();
     await owner.end();
   }
+  if (retried.length > 0) console.warn(`${retried.length} control(s) needed more than one attempt:\n  ${retried.join('\n  ')}`);
   if (failures > 0) {
     console.error(`${failures} check(s) failed.`);
     process.exit(1);
