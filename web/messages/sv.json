@@ -9799,6 +9799,7 @@
       "TRANSACTION_TIMED_OUT": "Skrivningen tog längre tid än tjänsten tillåter, så ingenting skrevs. Kör Generera igen, och hör av dig om det upprepas.",
       "GENERATE_DATABASE_ERROR": "Databasen avvisade ett steg i körningen, så ingenting skrevs. Kör Generera igen, och hör av dig om det upprepas.",
       "GENERATE_FAILED_UNEXPECTED": "Körningen misslyckades av ett skäl som tjänsten inte känner igen, så inget schema sparades. Kör Generera igen, och hör av dig om det upprepas.",
+      "GENERATE_END_NOT_RECORDED": "Körningen blev klar, men servern kunde inte skriva ner att den är slut. Det körningen har skrivit, om något, står i grundschemat: titta där innan du kör Generera igen.",
       "KEPT_ANSWER_GONE": "Svaret finns inte längre: det är redan skrivet, för gammalt eller kastat. Kör Generera igen.",
       "KEPT_ANSWER_STALE": "Skolan har ändrats sedan motorn svarade, så svaret passar inte längre. Det har kastats. Kör Generera igen.",
       "KEPT_ANSWER_STALE_PARTS": "Skolan har ändrats sedan motorn svarade: {parts}. Svaret passar inte längre och har kastats. Kör Generera igen.",

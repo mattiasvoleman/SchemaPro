@@ -295,6 +295,7 @@ describe("a schedule to start from that cannot be one (Ett schema som start, M9)
     "TRANSACTION_TIMED_OUT",
     "GENERATE_DATABASE_ERROR",
     "GENERATE_FAILED_UNEXPECTED",
+    "GENERATE_END_NOT_RECORDED",
   ] as const;
 
   it.each(RUN_FAILURES)("says %s by a sentence of its own, with no figure that is not there", (code) => {
