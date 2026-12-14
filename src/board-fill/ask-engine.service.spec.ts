@@ -706,6 +706,40 @@ describe('AskEngineService', () => {
       now.mockRestore();
     });
 
+    it('leaves the question of an older page, which gave no id, alone: no id is the same as none that Avbryt can name', async () => {
+      const call = heldCall();
+      const first = service.ask(dto, asAdmin);
+      const ended = expect(first).rejects.toThrow('engine call ended');
+      await tick();
+      const { signal } = proxy.callAiEngine.mock.calls[0]![3] as { signal: AbortSignal };
+
+      service.cancel(ID, asAdmin);
+
+      expect(signal.aborted).toBe(false);
+      await expect(service.ask(dto, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_ASK_BUSY } });
+      call.fail(new Error('engine call ended'));
+      await ended;
+    });
+
+    it('names no question for a principal without a user id: two of them are not one user', async () => {
+      const nobody = testUser({ userId: undefined as never });
+      expect(() => service.cancel(ID, nobody)).toThrow(expect.objectContaining({ status: 403 }));
+    });
+
+    it('forgets the Avbryts that came first and were never asked for when the next one comes, so that what it remembers does not grow with the calls', () => {
+      const now = jest.spyOn(Date, 'now');
+      const ahead = (service as unknown as { cancelledAhead: Map<string, number> }).cancelledAhead;
+      now.mockReturnValue(2_000_000);
+      for (let n = 0; n < 50; n += 1) service.cancel(`cccccccc-0000-4000-8000-${String(n).padStart(12, '0')}`, asAdmin);
+      expect(ahead.size).toBe(50);
+
+      now.mockReturnValue(2_000_000 + CANCEL_AHEAD_MS);
+      service.cancel(ID, asAdmin);
+
+      expect(ahead.size).toBe(1);
+      now.mockRestore();
+    });
+
     it('does not read the week again for a caller who has gone between the rounds of holding it', async () => {
       const gone = new AbortController();
       tray.trayIn.mockImplementationOnce(async () => {

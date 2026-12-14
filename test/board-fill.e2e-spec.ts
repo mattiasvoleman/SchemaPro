@@ -135,6 +135,14 @@ describe('Lägg det som går (e2e)', () => {
     expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
   });
 
+  it('takes a question\'s id for the same id whatever its case: Avbryt\'s own call and the question may spell it differently', async () => {
+    const as = { 'x-test-user': asUser({}) };
+    const other = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    await cancelAsk(other.toUpperCase()).set(as).expect(204);
+    await askEngine({ academicYearId: YEAR_ID, scope: 'CLASS', studentGroupId: GROUP_ID }).query({ askId: other }).set(as).expect(499);
+    expect(harness.tx['teachingRequirement']!['findMany']).not.toHaveBeenCalled();
+  });
+
   it('refuses a request that names what it fills badly, before anything is read', async () => {
     const as = { 'x-test-user': asUser({}) };
     const refused = async (body: unknown) => {

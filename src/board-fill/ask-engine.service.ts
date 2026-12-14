@@ -3,7 +3,7 @@ import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { clientGone } from '../common/utils/client-gone';
-import { requireSchoolId } from '../common/utils/request-context';
+import { requireSchoolId, requireUserId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import { OptimizationProxyService } from '../optimization/optimization-proxy.service';
@@ -202,8 +202,10 @@ export class AskEngineService {
    */
   cancel(askId: string, user: AuthenticatedUser): void {
     const schoolId = requireSchoolId(user);
+    // No user id is no one's: two principals that both lack one must not be taken for the same user (undefined === undefined).
+    const userId = requireUserId(user);
     const held = this.asking.get(schoolId);
-    if (held !== undefined && held.askId === askId && held.userId === user.userId) {
+    if (held !== undefined && held.askId === askId && held.userId === userId) {
       held.left.abort('cancel');
       return;
     }
