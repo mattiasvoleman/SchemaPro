@@ -25,7 +25,11 @@
  *   (ma-j)  städningen (app.optimization_jobs_sweep): en körning vars lån gått ut med svar kvar blir ENGINE_ANSWER_KEPT och utan ENGINE_RUN_ABANDONED, en utan svar som förut, ett svar
  *           äldre än 24 timmar tas bort och ett yngre står kvar, och antalet som returneras är körningarna den failade;
  *   (ma-k)  en omstart (onModuleDestroy) medan skrivningen pågår: körningen blir ENGINE_ANSWER_KEPT och svaret kan skrivas, en omstart före svaret är ENGINE_RUN_ABANDONED som förut;
- *   (ma-l)  ett svar som motorn inte gav (INFEASIBLE) sparas inte.
+ *   (ma-l)  ett svar som motorn inte gav (INFEASIBLE) sparas inte;
+ *   (ma-r)  Direkt (g502 L-7): en skola som publicerat och inte svarat nekas vid klicket, före motorn, med ingenting ändrat; efter svaret går körningen och tar de ersatta lektionernas
+ *           publicerade rader ur kalendern;
+ *   (ma-s)  en publicering som görs medan motorn räknar frågas det om av skrivningen: körningen slutar med svaret kvar och ingenting ändrat, "Skriv in det" nekas tills skolan svarat, och skriver sedan;
+ *   (ma-t)  en salsoptimering som byter sal på en publicerad lektion nekas helt (säkerhetsversionen med) före svaret och går efter det.
  *
  * Skrivningen dödas på databasen och inte i en attrapp: statementet som ska dö känns igen på sin text vid pg:s `Client.prototype.query`, backenden avslutas av ägaren och avvaktas bort,
  * och statementet går sedan till en död anslutning (som g623:s prov i probe-schedule-candidates.ts).
@@ -39,14 +43,20 @@ import { Client } from 'pg';
 import { from } from 'rxjs';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import type { NotificationsService } from '../../src/notifications/notifications.service';
 import { OptimizationJobsService, type OptimizationJobView } from '../../src/optimization/optimization-jobs.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
+import { RoomOptimizationService } from '../../src/optimization/room-optimization.service';
 import { ScheduleCandidatesService } from '../../src/optimization/schedule-candidates.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { PublicationsService } from '../../src/publication/publications.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
 const MARKER = 'probe-motorns-svar';
 type Check = (label: string, body: () => Promise<void>) => Promise<void>;
@@ -950,6 +960,89 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     await owner.query(`UPDATE "TeacherWorkRules" SET "preferredFreeDayOfWeek" = 2 WHERE "schoolId" = $1`, [w.school]);
     await refusedWith(candidates.applyKeptAnswer(job.id, w.admin), 409, 'KEPT_ANSWER_STALE');
     assert.equal((await rowOf(job.id)).kept, false);
+  });
+
+  // -------------------------------------------------------------------------------------------------
+  // Direkt (g502 L-7): a Generera, "Skriv in det" and a salsoptimering reach published lessons, and the school is asked first
+  // -------------------------------------------------------------------------------------------------
+
+  const publications = new PublicationsService(api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), silent, realtime, versions);
+  const reach = new DirectReachService(api);
+  const publish = (w: World) => publications.legacyPublish({ academicYearId: w.year, fromDate: '2095-08-15' }, w.admin);
+  const calendarRows = async (w: World) => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE "schoolId" = $1`, [w.school])).n;
+  const lessonIds = async (w: World) => (await all<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY id`, [w.school])).map((row) => row.id);
+  const jobsMade = async (w: World) => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "OptimizationJobs" WHERE "schoolId" = $1`, [w.school])).n;
+  const PERIOD = { validFrom: '2095-08-15', validTo: '2096-06-10' };
+
+  await check('(ma-r) Direkt: a school that has published and not answered is refused at the click, before the engine, with nothing changed; after the answer the run goes and takes the published lessons it replaces off the calendar', async () => {
+    const w = await plant('v');
+    assert.equal((await run(w)).status, 'SUCCEEDED');
+    await publish(w);
+    const [rows, masters, made, calls] = [await calendarRows(w), await lessonIds(w), await jobsMade(w), engine.calls];
+    assert.ok(rows > 0, 'the publication wrote calendar rows');
+    const refusal = await refusedWith(jobs.start(w.year, w.admin), 409, 'DIRECT_REACH_UNANSWERED');
+    assert.deepEqual(refusal.params, PERIOD);
+    assert.deepEqual([await calendarRows(w), await lessonIds(w), await jobsMade(w), engine.calls], [rows, masters, made, calls]);
+    await reach.acknowledge(w.admin, w.year);
+    assert.equal((await run(w)).status, 'SUCCEEDED');
+    assert.ok((await calendarRows(w)) < rows, 'the published lessons of the replaced ones are gone');
+  });
+
+  await check('(ma-s) a publication made while the engine solves is asked about by the write: the run keeps its answer with nothing changed, "Skriv in det" is refused until the school has answered, and then writes', async () => {
+    const w = await plant('w');
+    assert.equal((await run(w)).status, 'SUCCEEDED');
+    let arrive!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    engine.behaviour = { gate, arrived: arrive };
+    const started = await jobs.start(w.year, w.admin);
+    await arrived;
+    engine.behaviour = 'places';
+    await publish(w);
+    const [rows, masters] = [await calendarRows(w), await lessonIds(w)];
+    open();
+    const job = await finished(started.jobId, w.admin);
+    assert.deepEqual([job.status, job.errorCode, job.errorParams?.['cause'], job.answerKept], ['FAILED', 'ENGINE_ANSWER_KEPT', 'DIRECT_REACH_UNANSWERED', true], JSON.stringify(job));
+    assert.deepEqual([await calendarRows(w), await lessonIds(w)], [rows, masters]);
+    await refusedWith(candidates.applyKeptAnswer(job.id, w.admin), 409, 'DIRECT_REACH_UNANSWERED');
+    assert.equal((await rowOf(job.id)).kept, true, 'the answer is still there to be written');
+    assert.deepEqual([await calendarRows(w), await lessonIds(w)], [rows, masters]);
+    await reach.acknowledge(w.admin, w.year);
+    assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 9);
+    assert.ok((await calendarRows(w)) < rows);
+  });
+
+  await check('(ma-t) a salsoptimering that gives a published lesson another room is refused whole before the school has answered, the safety version with it, and goes after', async () => {
+    const w = await plant('y');
+    assert.equal((await run(w)).status, 'SUCCEEDED');
+    await publish(w);
+    // The rooms' engine says nothing moves: what is applied is the move below, against the basis the proposal is read on.
+    const walking = { before: { roomChanges: 0, floorChanges: 0, buildingChanges: 0 }, after: { roomChanges: 0, floorChanges: 0, buildingChanges: 0 } };
+    const still = {
+      post: (_url: string, body: { requestId: string }) =>
+        from(Promise.resolve({ data: { requestId: body.requestId, status: 'OPTIMAL', changes: [], teachers: walking, groups: walking, missedWishes: { before: 0, after: 0 }, walkers: [], frozenLessonIds: [] } })),
+    };
+    const roomProxy = new OptimizationProxyService(api, still as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
+    const rooms = new RoomOptimizationService(api, roomProxy, versions, realtime);
+    const moved = await one<{ id: string; from: string; to: string }>(
+      `SELECT m.id, m."roomId" AS "from", r.id AS "to" FROM "MasterLessons" m JOIN "Rooms" r ON r."schoolId" = m."schoolId" AND r.name = 'MSV sal 32'
+        WHERE m."schoolId" = $1 AND m."startTime" = '08:00' AND m."dayOfWeek" = 1 AND m."roomId" <> r.id ORDER BY m.id LIMIT 1`,
+      [w.school],
+    );
+    const { basis } = await rooms.propose({ academicYearId: w.year, walkers: 'TEACHERS' } as never, w.admin);
+    const body = { academicYearId: w.year, basis, changes: [{ lessonId: moved.id, fromRoomId: moved.from, toRoomId: moved.to }] };
+    const state = async () => [
+      (await one<{ room: string }>(`SELECT "roomId" AS room FROM "MasterLessons" WHERE id = $1`, [moved.id])).room,
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND "roomId" = $2`, [moved.id, moved.to])).n,
+      (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [w.school])).n,
+    ];
+    const before = await state();
+    await refusedWith(rooms.apply(body, w.admin), 409, 'DIRECT_REACH_UNANSWERED');
+    assert.deepEqual(await state(), before, 'the room, the calendar and the versions are as they were');
+    await reach.acknowledge(w.admin, w.year);
+    const done = await rooms.apply(body, w.admin);
+    assert.ok(done.calendarUpdated > 0, 'published lessons took the new room');
   });
 
   await sweepSchools();
