@@ -19,7 +19,7 @@ const JOB_ID = '66666666-6666-4666-8666-666666666666';
 
 describe('OptimizationController', () => {
   let proxy: { triggerScheduling: jest.Mock };
-  let jobs: { start: jest.Mock; get: jest.Mock; list: jest.Mock; refusalForReader: jest.Mock };
+  let jobs: { start: jest.Mock; get: jest.Mock; list: jest.Mock; refusalForReader: jest.Mock; requireDirectReachFor: jest.Mock };
   let rooms: { propose: jest.Mock; apply: jest.Mock };
   let staffing: { propose: jest.Mock; apply: jest.Mock };
   let candidates: {
@@ -46,6 +46,7 @@ describe('OptimizationController', () => {
       list: jest.fn(),
       // As the service answers every error but a days refusal: the error itself.
       refusalForReader: jest.fn(async (error: unknown) => error),
+      requireDirectReachFor: jest.fn(),
     };
     rooms = { propose: jest.fn(), apply: jest.fn() };
     staffing = { propose: jest.fn(), apply: jest.fn() };
@@ -142,6 +143,17 @@ describe('OptimizationController', () => {
       lessons: [],
       conflicts: null,
       ...overrides,
+    });
+
+    it('asks the school the Direkt question first, and does not wake the engine for a school that has not answered it (g502 L-7)', async () => {
+      const refusal = new Error('DIRECT_REACH_UNANSWERED');
+      jobs.requireDirectReachFor.mockRejectedValue(refusal);
+      const user = testUser();
+
+      await expect(controller.trigger(dto({ startFrom: { source: 'CURRENT' } }), user)).rejects.toBe(refusal);
+
+      expect(jobs.requireDirectReachFor).toHaveBeenCalledWith(YEAR_ID, user);
+      expect(proxy.triggerScheduling).not.toHaveBeenCalled();
     });
 
     it('returns only the solver verdict and the lesson count', async () => {

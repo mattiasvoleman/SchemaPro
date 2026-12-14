@@ -32,6 +32,7 @@ import {
   OptimizationProxyService,
   previousLessonsFrom,
   regenerationSweepDay,
+  requireDirectReachBeforeRegeneration,
   unplacedOf,
   yearGrades,
   type AnonMaps,
@@ -1207,6 +1208,54 @@ describe('OptimizationProxyService', () => {
    * The plans of the keys (E9, L-1, g580): the write throws away the plans a connection kept for the foreign keys right before its two removals when they take many dated rows,
    * and it is what GOES that counts, not the lessons written. In Direkt each lesson that goes is some forty dated rows of its year, each cascading by key (ROWS_PER_LESSON).
    */
+  // Direkt: a write that takes published lessons off the calendar asks the school first (g502 L-7).
+  describe('persistMasterLessons — the Direkt question', () => {
+    const school = (mode: 'DRAFT' | 'DIRECT', answered: boolean) => {
+      tx.$queryRaw.mockImplementation(async (statement: unknown) => {
+        const text = (Array.isArray(statement) ? statement.join('?') : (statement as { strings: string[] }).strings.join('?'));
+        if (text.includes('enter_grundschema_write') || text.includes('school_publish_mode')) return [{ mode }];
+        if (text.includes('direct_reach_facts')) {
+          return [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2027-06-11'), acknowledgedAt: answered ? new Date() : null, answered }];
+        }
+        return [];
+      });
+    };
+    const readFacts = () => tx.$queryRaw.mock.calls.filter(([statement]) => JSON.stringify(statement).includes('direct_reach_facts')).length;
+
+    beforeEach(() => {
+      tx.teachingRequirement.findMany.mockResolvedValue([]);
+      tx.masterLesson.findMany.mockResolvedValue([]);
+      tx.masterLesson.deleteMany.mockResolvedValue({ count: 3 });
+      tx.calendarLesson.deleteMany.mockResolvedValue({ count: 7 });
+    });
+
+    it('refuses a write that took published lessons off the calendar for a school that has not answered, with the period, and before the change log', async () => {
+      school('DIRECT', false);
+
+      await expect(persist({ status: 'FEASIBLE', lessons: [] })).rejects.toMatchObject({
+        status: 409,
+        response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2027-06-11' } }),
+      });
+      expect(tx.scheduleChangeLog.create).not.toHaveBeenCalled();
+    });
+
+    it('writes for a school that has answered', async () => {
+      school('DIRECT', true);
+      await persist({ status: 'FEASIBLE', lessons: [] });
+      expect(tx.scheduleChangeLog.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks nothing when no published lesson went, and nothing in Utkast', async () => {
+      school('DIRECT', false);
+      tx.calendarLesson.deleteMany.mockResolvedValue({ count: 0 });
+      await persist({ status: 'FEASIBLE', lessons: [] });
+      school('DRAFT', false);
+      await persist({ status: 'FEASIBLE', lessons: [] });
+      expect(readFacts()).toBe(0);
+      expect(tx.scheduleChangeLog.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe('persistMasterLessons — the plans of the keys', () => {
     beforeEach(() => {
       tx.masterLesson.deleteMany.mockResolvedValue({ count: 0 });
@@ -13390,5 +13439,54 @@ describe('alternatingWeeksOf (A/B-veckor)', () => {
     expect(alternatingWeeksOf(odd, [odd, { recurrence: 'ALL_WEEKS' }])).toBeUndefined();
     // Every post odd (two periods of odd weeks): the hour is the odd weeks'.
     expect(alternatingWeeksOf(odd, [odd, odd, odd])).toBe('ODD_WEEKS');
+  });
+});
+
+// The question at the click of a Generera (g502 L-7).
+describe('requireDirectReachBeforeRegeneration', () => {
+  const school = (mode: 'DRAFT' | 'DIRECT', facts: { answered: boolean } | null) => {
+    const tx = createTxMock();
+    tx.$queryRaw.mockImplementation(async (statement: unknown) => {
+      const text = (statement as { strings: string[] }).strings.join('?');
+      if (text.includes('school_publish_mode')) return [{ mode }];
+      if (text.includes('direct_reach_facts')) {
+        return facts === null
+          ? []
+          : [{ publishedAt: new Date('2026-08-10T08:00:00Z'), validFrom: new Date('2026-08-17'), validTo: new Date('2027-06-11'), acknowledgedAt: facts.answered ? new Date() : null, answered: facts.answered }];
+      }
+      return [];
+    });
+    tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    tx.calendarLesson.count.mockResolvedValue(12);
+    return tx;
+  };
+  const ask = (tx: ReturnType<typeof createTxMock>) =>
+    requireDirectReachBeforeRegeneration(tx as unknown as PrismaClient, 'school-1', ACADEMIC_YEAR);
+
+  it('refuses a school in Direkt that has not answered when a run would take coming published lessons, counted as the write sweeps them', async () => {
+    const tx = school('DIRECT', { answered: false });
+
+    await expect(ask(tx)).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2027-06-11' } }),
+    });
+    expect(tx.calendarLesson.count).toHaveBeenCalledWith({
+      where: calendarSweepWhere({ kind: 'NOT_PRESERVED' }, ACADEMIC_YEAR, await regenerationSweepDay(tx as unknown as PrismaClient, 'school-1')),
+    });
+  });
+
+  it('lets a run through that would take none', async () => {
+    const tx = school('DIRECT', { answered: false });
+    tx.calendarLesson.count.mockResolvedValue(0);
+    await expect(ask(tx)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['in Utkast', school('DRAFT', { answered: false })],
+    ['that has answered', school('DIRECT', { answered: true })],
+    ['with no publication that still holds', school('DIRECT', null)],
+  ])('counts nothing for a school %s', async (_label, tx) => {
+    await expect(ask(tx)).resolves.toBeUndefined();
+    expect(tx.calendarLesson.count).not.toHaveBeenCalled();
   });
 });

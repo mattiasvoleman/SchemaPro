@@ -32,6 +32,17 @@ export interface DirectReach {
 
 export const DIRECT_REACH_KEY = PUBLICATION_KEYS.directReach;
 
+/**
+ * What is about to be changed, which decides what the question says (the dialog). A hand edit moves or removes published lessons and tells the families ("edit"). A Generera,
+ * a schemaförslag's "Tillämpa" ("regenerate") and a run's kept answer ("kept") take the coming published lessons of what they replace off the calendar, a run of Håll resten
+ * ("holdRest") only those of the lessons it lets go, and a salsoptimering changes rooms ("rooms"); none of those sends a notice. A kept answer cannot be written in another mode than it was solved in, so "kept" offers no utkast.
+ */
+export type DirectReachChange = "edit" | "regenerate" | "holdRest" | "kept" | "rooms";
+
+/** The cached state of a year, or of the active one. */
+export const directReachKey = (academicYearId?: string): readonly string[] =>
+  academicYearId ? [...DIRECT_REACH_KEY, academicYearId] : DIRECT_REACH_KEY;
+
 /** The reader said no: Avbryt, or the dialog was closed. Not a failure, so nothing says it. */
 export class DirectReachDeclined extends Error {
   constructor() {
@@ -43,8 +54,11 @@ export class DirectReachDeclined extends Error {
 export const isDirectReachRefusal = (error: unknown): error is ApiError =>
   error instanceof ApiError && error.status === 409 && error.code === DIRECT_REACH_UNANSWERED;
 
-export function fetchDirectReach(): Promise<DirectReach> {
-  return api.get<DirectReach>("/api/v1/publication-settings/direct-reach");
+/** The school's state for a year; without one, the active year's. A write to another year than the active (next year's, published in summer) names it. */
+export function fetchDirectReach(academicYearId?: string): Promise<DirectReach> {
+  return api.get<DirectReach>(
+    `/api/v1/publication-settings/direct-reach${academicYearId ? `?academicYearId=${encodeURIComponent(academicYearId)}` : ""}`,
+  );
 }
 
 /** "Fortsätt i Direkt": the school answers for itself. Needs the area Publicering, which the gateway says when it is missing. */

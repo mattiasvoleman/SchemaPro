@@ -174,6 +174,63 @@ describe("useDirectReachAsk", () => {
     expect(again).toHaveBeenCalledTimes(1);
   });
 
+  it("reads the state of the year that is written, when the write names one, and says what kind of change it is (g502 L-7)", async () => {
+    // Summer: the active year's publication has run out, and next year's is the one a run would take lessons from.
+    gateway([asked], { "/api/v1/publication-settings/direct-reach/acknowledge": answered });
+    mount();
+    const run = vi.fn().mockResolvedValue("saved");
+    let outcome: Promise<unknown> | undefined;
+    await act(async () => {
+      outcome = ask(run, { change: "regenerate", academicYearId: YEAR });
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(api.get).toHaveBeenCalledWith(`/api/v1/publication-settings/direct-reach?academicYearId=${YEAR}`);
+    expect(dialog.textContent).toContain("tas bort ur kalendern på en gång");
+    expect(dialog.textContent).toContain("Ingen notis skickas");
+    expect(dialog.textContent).toContain("som ser schemat");
+    // It does not say that families get a notice: none is sent.
+    expect(dialog.textContent).not.toContain("får eleverna i den och deras vårdnadshavare en notis");
+    await userEvent.click(screen.getByRole("button", { name: "Fortsätt i Direkt" }));
+    await expect(outcome).resolves.toBe("saved");
+    expect(run).toHaveBeenCalledWith("DIRECT");
+  });
+
+  it("gives the write the mode the school has just chosen, and offers no utkast for a kept answer", async () => {
+    gateway([asked], { "/api/v1/publication-settings/mode": { publishMode: "DRAFT", baselines: [] } });
+    mount();
+    const run = vi.fn().mockResolvedValue("saved");
+    let outcome: Promise<unknown> | undefined;
+    await act(async () => {
+      outcome = ask(run, { change: "rooms" });
+    });
+    expect((await screen.findByRole("dialog")).textContent).toContain("Salsbytet ändrar sal");
+    await userEvent.click(screen.getByRole("button", { name: "Använd utkast" }));
+    await expect(outcome).resolves.toBe("saved");
+    expect(run).toHaveBeenCalledWith("DRAFT");
+  });
+
+  it("offers only Direkt and Avbryt for a kept answer, which cannot be written in another mode than it was solved in", async () => {
+    gateway([asked]);
+    mount();
+    let outcome: Promise<unknown> | undefined;
+    await act(async () => {
+      outcome = ask(vi.fn(), { change: "kept" });
+      outcome.catch(() => undefined);
+    });
+    expect((await screen.findByRole("dialog")).textContent).toContain("går det sparade svaret inte att skriva in");
+    expect(screen.queryByRole("button", { name: "Använd utkast" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+    await expect(outcome).rejects.toBeInstanceOf(DirectReachDeclined);
+  });
+
+  it("tells the write nothing of an answer it did not have to ask for", async () => {
+    gateway([answered]);
+    mount();
+    const run = vi.fn().mockResolvedValue("saved");
+    await act(() => ask(run, { change: "regenerate" }));
+    expect(run).toHaveBeenCalledWith(undefined);
+  });
+
   it("asks nothing when the state cannot be read: the gateway holds the line, and says it if the write reached families", async () => {
     gateway([new Error("offline")]);
     mount();

@@ -69,6 +69,8 @@ import { useScheduleCandidates } from "./use-schedule-candidates";
 import { useOptimizationProfile } from "./use-optimization-profile";
 import { apiErrorText } from "@/lib/api-error-text";
 import type { StartFrom } from "@/lib/start-from";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 
 /**
  * The row before a run ("N lektioner ligger fast") reads the week's board, which nothing on this page needs to draw: fetched
@@ -294,6 +296,8 @@ export default function GeneratePage() {
 
   const startOptimization = useStartOptimization();
   const applyKeptAnswer = useApplyKeptAnswer();
+  /** Direkt: a run, and writing a kept answer, take published lessons off the calendar, and the school is asked first (g502 L-7). */
+  const reach = useDirectReachAsk();
   /** Where the run starts: null from nothing, as Generera always did (start-from.tsx). Chosen for one year and cleared with it. */
   const [startFrom, setStartFrom] = useState<StartFrom | null>(null);
   /*
@@ -584,13 +588,19 @@ export default function GeneratePage() {
     if (!year) return;
     setAskingBeforeRun(false);
     try {
-      const { jobId: newJobId } = await startOptimization.mutateAsync({
-        academicYearId: year.id,
-        weights,
-        ...(startFrom ? { startFrom } : {}),
-      });
+      const { jobId: newJobId } = await reach.ask(
+        () =>
+          startOptimization.mutateAsync({
+            academicYearId: year.id,
+            weights,
+            ...(startFrom ? { startFrom } : {}),
+          }),
+        { change: startFrom?.source === "HOLD_REST" ? "holdRest" : "regenerate", academicYearId: year.id },
+      );
       setJobId(newJobId);
     } catch (error) {
+      // The school said no to the question (Avbryt): nothing was started, and it is no failure.
+      if (error instanceof DirectReachDeclined) return;
       // A candidate run that started in another tab since this page last read.
       // The overview is read again, so the section shows that run and polls
       // it, and Generera waits for it here with the reason beside it.
@@ -616,9 +626,10 @@ export default function GeneratePage() {
   /** "Skriv in det": the answer the run kept, written by the path a candidate's "Använd" takes. A school that has changed since is told so, and the answer is gone. */
   const writeKept = async (runId: string) => {
     try {
-      await applyKeptAnswer.mutateAsync(runId);
+      await reach.ask(() => applyKeptAnswer.mutateAsync(runId), { change: "kept", academicYearId: year?.id });
       toast.success(t("keptAnswerWritten"));
     } catch (error) {
+      if (error instanceof DirectReachDeclined) return;
       if (error instanceof ApiError && error.code === "KEPT_ANSWER_STALE") {
         toast.error(
           staleParts(error.params ?? null).length > 0
@@ -1539,6 +1550,7 @@ export default function GeneratePage() {
           </ul>
         )}
       </SectionCard>
+      {reach.question}
     </Page>
   );
 }

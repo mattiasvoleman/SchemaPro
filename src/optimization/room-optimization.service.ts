@@ -15,6 +15,7 @@ import { reconcilableLessons } from '../calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
+import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import type {
@@ -365,6 +366,10 @@ export class RoomOptimizationService {
         });
         calendarUpdated += published.count;
       }
+
+      // Direkt: published lessons took another room. The school is asked before the first change that reaches them (g502 L-7); the throw rolls the whole apply
+      // back, the safety version with it. Nothing is reached in Utkast (calendarUpdated is zero).
+      await requireDirectReachAnswered(tx, { academicYearId: dto.academicYearId, mode, reached: calendarUpdated });
 
       // The audit trail every other timetable write keeps; the room is all
       // that changed, so the room is all each entry records.
