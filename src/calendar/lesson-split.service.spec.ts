@@ -140,7 +140,7 @@ describe('LessonSplitService', () => {
     });
     await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({
       status: 409,
-      response: expect.objectContaining({ code: 'SPLIT_BLOCK', message: expect.stringContaining('Språkval') }),
+      response: expect.objectContaining({ code: 'SPLIT_BLOCK', message: expect.stringContaining('Språkval'), params: { block: expect.stringContaining('Språkval') } }),
     });
     expect(tx.masterLesson.create).not.toHaveBeenCalled();
     expect(tx.masterLesson.update).not.toHaveBeenCalled();
@@ -326,6 +326,20 @@ describe('LessonSplitService', () => {
       await expect(service.merge({ firstId: LESSON, secondId: LESSON }, user)).rejects.toMatchObject({ status: 400, response: expect.objectContaining({ code: 'MERGE_SAME_LESSON' }) });
     });
 
+    it('refuses two lessons of different school years, with the params the web chooses its sentence by', async () => {
+      const other = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+      tx.$queryRaw.mockImplementation(async (query: unknown) => {
+        const text = textOf(query);
+        if (/FOR NO KEY UPDATE/.test(text)) return [{ id: LESSON }, { id: other }];
+        return [];
+      });
+      tx.masterLesson.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === LESSON ? lesson() : lesson({ id: other, academicYearId: 'another-year' })));
+      await expect(service.merge({ firstId: LESSON, secondId: other }, user)).rejects.toMatchObject({
+        status: 400,
+        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } }),
+      });
+    });
+
     it('refuses two lessons that differ in more than the weeks, and names what differs', async () => {
       const other = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
       tx.$queryRaw.mockImplementation(async (query: unknown) => {
@@ -338,7 +352,7 @@ describe('LessonSplitService', () => {
       );
       await expect(service.merge({ firstId: LESSON, secondId: other }, user)).rejects.toMatchObject({
         status: 409,
-        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { fields: 'lärare, sal' } }),
+        response: expect.objectContaining({ code: 'MERGE_NOT_THE_SAME', params: { field: 'TEACHER', second: 'ROOM', more: 0, fields: 'lärare, sal' } }),
       });
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();
     });

@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { writeCsv, parseCsv } from './csv';
-import { readXlsx, writeXlsx, XlsxError } from './xlsx';
+import { readXlsx, writeXlsx, XlsxError, XLSX_MAX_CELL_CHARS, XLSX_MAX_COLUMNS, XLSX_MAX_ROWS } from './xlsx';
 import { lessonsToTable, tableToLessons } from './lesson-table';
 import { listSafeChanges, readUntisGpu, writeUntisGpu, type UntisPeriod } from './untis-gpu';
 import { readAscXml, writeAscXml } from './asc-xml';
@@ -8,6 +8,7 @@ import { readZip, writeZip } from './zip';
 import { EXCHANGE_ZIP_LIMITS, MAX_EXCHANGE_BYTES, MAX_UPLOAD_BYTES, minutesOfClock, type ExchangeDocument, type ParsedExchange } from './exchange-model';
 import { redactPersonalNumbers } from './file-safety';
 import { decodeText, type TextEncodingName } from './text-encoding';
+import { IMPORT_PERIODS_UNREADABLE, IMPORT_XLSX_UNREADABLE } from '../common/problems';
 
 export { decodeText, type TextEncodingName } from './text-encoding';
 
@@ -142,7 +143,8 @@ export function parsePeriods(text: string | undefined): UntisPeriod[] {
     const start = m ? minutesOfClock(clock(m[2]!)) : null;
     const end = m ? minutesOfClock(clock(m[3]!)) : null;
     if (!m || start === null || end === null || end <= start || periods.some((p) => p.number === Number(m[1]))) {
-      throw new BadRequestException({ message: `Tidsrastret går inte att läsa på rad ${i + 1}: ${redactPersonalNumbers(raw.trim().slice(0, 40))}`, code: 'IMPORT_PERIODS_UNREADABLE' });
+      const text = redactPersonalNumbers(raw.trim().slice(0, 40));
+      throw new BadRequestException({ message: `Tidsrastret går inte att läsa på rad ${i + 1}: ${text}`, code: IMPORT_PERIODS_UNREADABLE, params: { line: i + 1, text } });
     }
     periods.push({ number: Number(m[1]), start: clock(m[2]!), end: clock(m[3]!) });
   }
@@ -200,7 +202,11 @@ export function readUpload(format: ExchangeFormat, files: readonly UploadedFile[
         return tableToLessons(readXlsx(oneFile(files, 'Excel').bytes).rows);
       } catch (error) {
         if (error instanceof XlsxError) {
-          throw new BadRequestException({ message: error.message, code: 'IMPORT_XLSX_UNREADABLE' });
+          throw new BadRequestException({
+            message: error.message,
+            code: IMPORT_XLSX_UNREADABLE,
+            params: { reason: error.reason, rows: XLSX_MAX_ROWS, columns: XLSX_MAX_COLUMNS, chars: XLSX_MAX_CELL_CHARS },
+          });
         }
         throw error;
       }

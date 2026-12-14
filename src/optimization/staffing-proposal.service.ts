@@ -74,7 +74,7 @@ import { canonicalShares } from '../common/lesson-shares';
 import { carryPlacementTeachers } from '../requirement-placements/placement-teachers';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID, STAFFING_REQUIREMENT_OUTSIDE_YEAR, STAFFING_REQUIREMENT_TWICE, STAFFING_TEACHER_NOT_STAFF, STAFFING_TEACHER_NULL_OUTSIDE_UNDO, STAFFING_TEACHER_UNCHANGED } from '../common/problems';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
-import { TEACHER_TWICE_ON_POST } from '../common/kept-sentences';
+import { TEACHER_TWICE_ON_POST } from '../common/problems';
 
 /** The engine's route; see optimization-engine/app/api/v1/staffing.py. */
 export const STAFF_PATH = '/api/v1/staff';

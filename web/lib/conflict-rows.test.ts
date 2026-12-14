@@ -5,7 +5,7 @@ import sv from "@/messages/sv.json";
 import type { ProblemLookup } from "@/lib/api-error-text";
 import { detectConflicts } from "@/lib/conflicts";
 import type { AvailabilityConstraint } from "@/lib/types";
-import { problemSentence } from "@/lib/problem-codes";
+import { problemSentence } from "@/lib/problem-sentences";
 import type { MasterLesson } from "@/lib/types";
 import { conflictRows, exemptRows, reasonSentences, type ConflictNames } from "./conflict-rows";
 

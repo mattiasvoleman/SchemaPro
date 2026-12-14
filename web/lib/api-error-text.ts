@@ -1,4 +1,4 @@
-import { problemCodeText } from "@/lib/problem-codes";
+import { problemCodeText } from "@/lib/problem-sentences";
 
 /**
  * The sentence a failed request is shown as, in the reader's language.

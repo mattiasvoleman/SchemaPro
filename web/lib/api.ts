@@ -1,6 +1,7 @@
 import { createClient } from "@/utils/supabase/client";
 import { pageSchool, schoolHeaders } from "@/lib/school-choice";
 import { NETWORK_FAILURE } from "@/lib/network-failure";
+import { loadProblemCodes, problemCodesReady } from "@/lib/problem-code-loader";
 
 /**
  * Typed client for the NestJS gateway. All mutations and AI actions go
@@ -87,6 +88,9 @@ async function request<T>(
     throw new ApiError(0, "NEXT_PUBLIC_API_BASE_URL is not configured.");
   }
 
+  // The table of code sentences comes with the page's first request, so it is there when something is refused (lib/problem-code-loader.ts).
+  void loadProblemCodes();
+
   // The school the page was rendered for, for a session with more than one
   // (lib/school-choice.ts); a read may name another of the person's schools.
   const headers: Record<string, string> = { ...(await authHeader()), ...schoolHeaders(school ?? pageSchool()) };
@@ -141,6 +145,7 @@ async function request<T>(
     // would ask it again.
     const page = pageSchool();
     if (code === "SCHOOL_NOT_AVAILABLE" && page && (school ?? page) === page) window.location.reload();
+    if (code) await problemCodesReady();
     throw new ApiError(response.status, detail, code, params, problems, method);
   }
 

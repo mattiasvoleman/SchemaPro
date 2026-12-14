@@ -273,8 +273,9 @@ describe('ScheduleExchangeService.saveAsVersion (Ett schema som start, M9)', () 
     expect(thrown).toBeInstanceOf(BadRequestException);
     expect((thrown as BadRequestException).getResponse()).toMatchObject({
       code: 'IMPORT_NO_ROW_FITS_THE_YEAR',
-      params: { read: 2, unreadable: 0, UNKNOWN_GROUP: 2 },
     });
+    // The two the sentence and a client read; why each row was left out is what a preview says.
+    expect((thrown as BadRequestException).getResponse()).toHaveProperty('params', { read: 2, unreadable: 0 });
     expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
     expect(recordRead).not.toHaveBeenCalled();
   });
@@ -527,7 +528,11 @@ describe('ScheduleExchangeService.preview', () => {
     const { service, tx } = world();
     await expect(service.preview({ academicYearId: YEAR, format: 'PDF' as never, files: csv([]) }, user)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.preview({ academicYearId: YEAR, format: 'TABLE_XLSX', files: [{ name: 'a.xlsx', bytes: Buffer.from('not a zip') }] }, user)).rejects.toMatchObject({
-      response: { code: 'IMPORT_XLSX_UNREADABLE' },
+      response: { code: 'IMPORT_XLSX_UNREADABLE', params: { reason: 'UNREADABLE', rows: 20_000, columns: 64, chars: 32_767 } },
+    });
+    // A file the reader throws on: a zip that is none. The format is said in params, for the web's sentence.
+    await expect(service.preview({ academicYearId: YEAR, format: 'UNTIS_GPU', files: [{ name: 'ut.zip', bytes: Buffer.from('PK\u0003\u0004 broken') }] }, user)).rejects.toMatchObject({
+      response: { code: 'IMPORT_UNREADABLE', params: { format: 'UNTIS_GPU' } },
     });
     await expect(service.preview({ academicYearId: YEAR, format: 'UNTIS_GPU', files: [{ name: 'GPU005.TXT', bytes: Buffer.from('x') }] }, user)).rejects.toMatchObject({
       response: { code: 'IMPORT_UNTIS_NO_GPU001' },

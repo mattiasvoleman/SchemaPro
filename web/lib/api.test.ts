@@ -55,6 +55,46 @@ describe("api client", () => {
     vi.unstubAllGlobals();
   });
 
+  it("asks for the code table with a request, also one that succeeds (K2d)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    const { api } = await loadApi();
+    const { loadProblemCodes, problemCodeTable } = await import("@/lib/problem-code-loader");
+    expect(problemCodeTable()).toBeNull();
+    await api.get("/lessons");
+    // The fetch under way is the request's: nothing asks a second time.
+    await loadProblemCodes();
+    expect(problemCodeTable()).not.toBeNull();
+  });
+
+  it("throws a refusal with a code once the code table is there, so that its sentence can be said at once (K2d)", async () => {
+    let release = () => {};
+    const chunk = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.doMock("@/lib/problem-codes", async () => {
+      await chunk;
+      return { PROBLEM_CODES: { LATER: [] } };
+    });
+    try {
+      fetchMock.mockResolvedValue(problemResponse(409, "Conflict", "Refused.", "/lessons", "LATER"));
+      const { api } = await loadApi();
+      const { problemCodeTable } = await import("@/lib/problem-code-loader");
+      let thrown: unknown = null;
+      const request = api.get("/lessons").catch((error: unknown) => {
+        thrown = error;
+      });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(thrown).toBeNull();
+      release();
+      await request;
+      expect(thrown).toMatchObject({ status: 409, code: "LATER" });
+      expect(problemCodeTable()).toEqual({ LATER: [] });
+    } finally {
+      vi.doUnmock("@/lib/problem-codes");
+    }
+  });
+
   it("GETs against the configured base URL with a bearer token and no body", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
     const { api } = await loadApi();

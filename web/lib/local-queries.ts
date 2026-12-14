@@ -28,6 +28,7 @@ import {
   type UtilisationResponse,
 } from "@/lib/local";
 import type { RoomBookingStatus } from "@/lib/types";
+import { problemCodesReady } from "@/lib/problem-code-loader";
 
 // ---------------------------------------------------------------------------
 // Lokal: resurser, externa bokare and utnyttjande, through the gateway.
@@ -320,6 +321,7 @@ export async function downloadUtilisationCsv(params: UtilisationParams): Promise
     } catch {
       // A body that is not JSON: keep the status.
     }
+    if (code) await problemCodesReady();
     throw new ApiError(response.status, detail, code);
   }
   const blob = await response.blob();

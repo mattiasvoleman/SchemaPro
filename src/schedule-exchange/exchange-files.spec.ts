@@ -110,6 +110,12 @@ describe('renderExport and readUpload', () => {
     expect(() => readUpload('TABLE_CSV', [])).toThrow(BadRequestException);
     expect(() => readUpload('TABLE_CSV', [{ name: 'a.csv', bytes: Buffer.alloc(MAX_EXCHANGE_BYTES + 1) }])).toThrow(expect.objectContaining({ response: expect.objectContaining({ code: 'IMPORT_FILE_TOO_LARGE' }) }));
     expect(() => readUpload('TABLE_XLSX', [{ name: 'a.xlsx', bytes: Buffer.from('nope') }])).toThrow(expect.objectContaining({ response: expect.objectContaining({ code: 'IMPORT_XLSX_UNREADABLE' }) }));
+    // The reason the web chooses its sentence by: an old .xls, an encrypted one, and everything else.
+    const legacy = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    const encrypted = Buffer.concat([legacy, Buffer.from('EncryptedPackage', 'utf16le')]);
+    for (const [bytes, reason] of [[legacy, 'LEGACY_XLS'], [encrypted, 'ENCRYPTED'], [Buffer.from('nope'), 'UNREADABLE']] as const) {
+      expect(() => readUpload('TABLE_XLSX', [{ name: 'a.xlsx', bytes }])).toThrow(expect.objectContaining({ response: expect.objectContaining({ params: expect.objectContaining({ reason }) }) }));
+    }
   });
 
   it('says in the notes when a CSV was windows-1252, or had a quote that never closed', () => {
@@ -194,5 +200,6 @@ describe('decodeText, fileStem and parsePeriods', () => {
       expect(() => parsePeriods(bad)).toThrow(expect.objectContaining({ response: expect.objectContaining({ code: 'IMPORT_PERIODS_UNREADABLE' }) }));
     }
     expect(() => parsePeriods('1 08:10-09:10\nnonsense')).toThrow(/rad 2/);
+    expect(() => parsePeriods('1 08:10-09:10\nnonsense')).toThrow(expect.objectContaining({ response: expect.objectContaining({ params: { line: 2, text: 'nonsense' } }) }));
   });
 });
