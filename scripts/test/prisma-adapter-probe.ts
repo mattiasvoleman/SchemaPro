@@ -3834,17 +3834,19 @@ async function runChecks(
        VALUES ($1, $2, $3 || ' framåt', $4::date, $4::date, now())`,
       [fixture.schoolId, year.id, MARKER, dayAt(15)],
     );
-    const masterLesson = (dayOfWeek: number, extra: string = '') =>
+    const masterLesson = (dayOfWeek: number, extra: string = '', startTime: string = '08:00', endTime: string = '09:00') =>
       one<{ id: string }>(
         `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isParked", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, $6, '08:00', '09:00', $7, now()) RETURNING id`,
-        [fixture.schoolId, year.id, subject.id, sevenA.id, teacherRow.id, dayOfWeek, extra === 'parked'],
+         VALUES ($1, $2, $3, $4, $5, $6, $8, $9, $7, now()) RETURNING id`,
+        [fixture.schoolId, year.id, subject.id, sevenA.id, teacherRow.id, dayOfWeek, extra === 'parked', startTime, endTime],
       );
     // On tomorrow's weekday, with rows tomorrow and a week later: the
     // calendar holds exactly what the master would write — no drift.
     const tomorrow = new Date(today.getTime() + DAY);
     const published = await masterLesson(((tomorrow.getUTCDay() + 6) % 7) + 1);
-    const unpublished = await masterLesson(2);
+    // An hour of its own: the published lesson's weekday follows the day the probe runs, and on a Monday it is Tuesday, this one's. At the same hour the teacher and the
+    // class would have two lessons at once and the database refuses the second (ML409), so the probe fell every Monday.
+    const unpublished = await masterLesson(2, '', '10:00', '11:00');
     const parked = await masterLesson(3, 'parked');
 
     /** One calendar row; a teacher row unless told otherwise; extra group and cause as named. */
