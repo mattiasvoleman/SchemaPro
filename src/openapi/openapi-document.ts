@@ -92,7 +92,7 @@ const COMMON_RESPONSES: Readonly<Record<string, ResponseObject>> = {
   },
   ServiceUnavailable: {
     ...problem(
-      'Gatewayen kan inte svara just nu: ingen databasanslutning blev ledig i tid (`DATABASE_BUSY`, den enda som följs av `Retry-After`: försök igen då), eller en tjänst som anropet beror på svarar inte (schemamotorn, till exempel `ENGINE_NOT_REACHED`). `code` säger vilket.',
+      'Gatewayen kan inte svara just nu: ingen databasanslutning blev ledig i tid (`DATABASE_BUSY`, den enda som följs av `Retry-After`: försök igen då), eller en tjänst som anropet beror på svarar inte (schemamotorn, till exempel `ENGINE_NOT_REACHED`), eller en inställning som saknas och som inte går över av att vänta (`SS12000_SECRETS_NOT_CONFIGURED`). `code` säger vilket.',
     ),
     headers: {
       'Retry-After': { description: 'Sekunder tills anropet kan göras igen. Finns bara på `DATABASE_BUSY`.', schema: { type: 'integer' } },
