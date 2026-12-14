@@ -24,6 +24,11 @@
  *          assignment and a bulk on the same lessons, another press of the same apply, an absence registered for a vikarie, a publication — each started before and
  *          after the apply, and while the apply is caught after its teacher rows are written (a third connection holds the request its decisions close); with
  *          OLD_TREE the same schedules for main's.
+ *   (fd-e) an absence removed after the day was read and before the write locks it is named and nothing is written;
+ *   (fd-f) the absent teacher removed, or the absence deleted, between two decisions of one apply: no deadlock, the removal waits (U14: on main both were 40P01).
+ *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
+ *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
+ *          on #743's first head three of them were 40P01).
  *
  * Its own databases (probe_fd_*), dropped after; the database given is only read from (as a template) and is left as it was.
  */
@@ -39,6 +44,8 @@ import { PrismaService } from '../../src/database/prisma.service';
 import { CoverService } from '../../src/cover/cover.service';
 import { basisOf, CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
 import { TeacherAbsencesService } from '../../src/cover/teacher-absences.service';
+import { CoverRequestsService } from '../../src/cover/cover-requests.service';
+import { UsersService } from '../../src/users/users.service';
 import { enterPublication } from '../../src/publication/publish-mode';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 
@@ -226,6 +233,115 @@ async function main(): Promise<void> {
   }
 
   // ---------------------------------------------------------------------------
+
+  /**
+   * The smallest day where the apply's locks and a removal's can cross: two teachers away (A with two lessons, Y with one), three lessons in the order the apply writes them
+   * (by lesson id), a question to the colleagues on A's first lesson AND on Y's lesson (the decision on the first closes it, and takes its lines, Y's among them), and a
+   * second question on A's second lesson, which the probe holds so that the removal comes between the two.
+   */
+  async function smallWorld(database: string) {
+    await clone(database, TEMPLATE);
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-small', timezone: TZ } });
+      const S = school.id;
+      let n = 0;
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER') => {
+        n += 1;
+        return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `E${n}`, lastName: 'Dag', email: `e${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+      };
+      const admin = await person('SCHOOL_ADMIN');
+      const [a, y, s1, s2, s3] = [await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER')];
+      const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-e', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      const lesson = async (suffix: string, teacherId: string, hour: number) => {
+        const id = `00000000-0000-4000-8000-0000000000${suffix}`;
+        await owner.calendarLesson.create({ data: { id, schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${DAY}T00:00:00.000Z`), startsAt: at(hour), endsAt: at(hour + 1), status: 'SCHEDULED' } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: id, teacherId, role: 'LEAD' } });
+        return id;
+      };
+      const l1 = await lesson('e1', a.id, 8);
+      const l2 = await lesson('e2', a.id, 9);
+      const l3 = await lesson('e3', y.id, 10);
+      const away = async (userId: string) => (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23), wholeDays: false, status: 'ACTIVE' } })).id;
+      const absA = await away(a.id);
+      const absY = await away(y.id);
+      const question = async (lines: Array<[string, string]>) => {
+        const request = await owner.coverRequest.create({ data: { schoolId: S, requestedByUserId: admin.id, expiresAt: new Date(Date.now() + 86_400_000) } });
+        for (const [absenceId, calendarLessonId] of lines) await owner.coverRequestLesson.create({ data: { schoolId: S, requestId: request.id, absenceId, calendarLessonId } });
+        return request.id;
+      };
+      await question([
+        [absA, l1],
+        [absY, l3],
+      ]);
+      const q2 = await question([[absA, l2]]);
+      const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+      const items: Item[] = [
+        { lessonId: l1, absenceId: absA, userId: s1.id },
+        { lessonId: l2, absenceId: absA, userId: s2.id },
+        { lessonId: l3, absenceId: absY, userId: s3.id },
+      ];
+      return { S, admin: principal, y: y.id, absY, q2, items };
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
+  /**
+   * The day (fd-g) plays on: X away all day with lessons at 08, 09, 11 (which Z, not away, assists) and 13; Y away all day; S4 away 08–09 only (free as a vikarie at 13), with a lesson
+   * at 08 that Q, also away 08–09, assists; a question to the colleagues on X's 09 lesson, sent to S2.
+   */
+  async function pairsWorld(database: string) {
+    await clone(database, TEMPLATE);
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-pairs', timezone: TZ } });
+      const S = school.id;
+      let n = 0;
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER', id: string = randomUUID()) => {
+        n += 1;
+        return owner.user.create({ data: { id, schoolId: S, authId: randomUUID(), role, firstName: `G${n}`, lastName: 'Dag', email: `g${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
+      };
+      const admin = await person('SCHOOL_ADMIN');
+      // X and the co-teacher Z have ids of a fixed order, Z's the lower: locks taken after the lesson's are taken out of id order only that way round (g743b).
+      const [zId, xId] = [randomUUID(), randomUUID()].sort();
+      const x = await person('TEACHER', xId);
+      const z = await person('TEACHER', zId);
+      const [y, s1, s2, s3, s4, q] = [await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER'), await person('TEACHER')];
+      const year = await owner.academicYear.create({ data: { schoolId: S, name: 'probe-fd-g', startDate: new Date('2096-08-13'), endDate: new Date('2097-06-10'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const subject = await owner.subject.create({ data: { schoolId: S, name: 'Matematik' } });
+      const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      const lesson = async (suffix: string, teacherId: string, hour: number) => {
+        const id = `00000000-0000-4000-8000-0000000000${suffix}`;
+        await owner.calendarLesson.create({ data: { id, schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: new Date(`${DAY}T00:00:00.000Z`), startsAt: at(hour), endsAt: at(hour + 1), status: 'SCHEDULED' } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: id, teacherId, role: 'LEAD' } });
+        return id;
+      };
+      const l1 = await lesson('e1', x.id, 8);
+      const l2 = await lesson('e2', x.id, 9);
+      await lesson('e3', y.id, 10);
+      const l5 = await lesson('e5', x.id, 13);
+      const l8 = await lesson('e8', x.id, 11);
+      await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: l8, teacherId: z.id, role: 'ASSISTANT' } });
+      const l6 = await lesson('e6', s4.id, 8);
+      await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: l6, teacherId: q.id, role: 'ASSISTANT' } });
+      const away = async (userId: string, from: Date, to: Date) => (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: from, endsAt: to, wholeDays: false, status: 'ACTIVE' } })).id;
+      const absX = await away(x.id, at(1), at(23));
+      await away(y.id, at(1), at(23));
+      const absS4 = await away(s4.id, at(8), at(9));
+      const absQ = await away(q.id, at(8), at(9));
+      const request = await owner.coverRequest.create({ data: { schoolId: S, requestedByUserId: admin.id, expiresAt: new Date(Date.now() + 86_400_000) } });
+      await owner.coverRequestLesson.create({ data: { schoolId: S, requestId: request.id, absenceId: absX, calendarLessonId: l2 } });
+      await owner.coverRequestRecipient.create({ data: { schoolId: S, requestId: request.id, userId: s2.id } });
+      const principal: AuthenticatedUser = { authId: admin.authId, userId: admin.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
+      const colleague = { authId: s2.authId, userId: s2.id, schoolId: S, role: Role.TEACHER, channel: 'OTHER' } as AuthenticatedUser;
+      return { admin: principal, colleague, x: x.id, z: z.id, s1: s1.id, s2: s2.id, s4: s4.id, absX, absS4, absQ, l1, l2, l5, l6, l8, question: request.id };
+    } finally {
+      await owner.$disconnect();
+    }
+  }
 
   /** A school with its day, its absences, stale decisions and open questions, in `database`. */
   async function build(database: string, r: Rng, { lessonsPerClass, classCount }: { lessonsPerClass: [number, number]; classCount: number }) {
@@ -629,8 +745,8 @@ async function main(): Promise<void> {
         const free = await owner.user.findFirst({ where: { schoolId: built.S, role: 'TEACHER', id: { notIn: [...items.map((i) => i.userId), ...gone] } }, select: { id: true } });
         await owner.$disconnect();
         await mine.close();
-        // An absence on an item whose own teacher is nobody's proposed vikarie. (A withdrawal takes that teacher's cover lock before the lesson
-        // locks, the other way round from an apply, so withdrawing the absence of a proposed vikarie can deadlock — as it did before this change.)
+        // An absence on an item whose own teacher is nobody's proposed vikarie. (Withdrawing the absence of a proposed vikarie used to deadlock with the apply; since #743 the writers
+        // take that teacher's lock first too, and (fd-g) runs it.)
         const clear = (await owner0Absences(built)).filter((a) => items.some((i) => i.absenceId === a.id) && !items.some((i) => i.userId === a.userId));
         if (items.length >= 6 && asked > 0 && decided > 0 && free && clear.length > 0) {
           w = built;
@@ -749,6 +865,178 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(fd-f) den frånvarande tas bort, och dess frånvaro raderas, mellan två beslut som tillämpningen skriver: inget dödläge, borttagningen väntar', async () => {
+      const outcomes: string[] = [];
+      for (const [partner, statement] of [
+        ['den frånvarande tas bort', (who: { y: string }) => `DELETE FROM "Users" WHERE "id" = '${who.y}'`],
+        ['dess frånvaro raderas', (who: { absY: string }) => `DELETE FROM "TeacherAbsences" WHERE "id" = '${who.absY}'`],
+      ] as const) {
+        const w = await smallWorld('probe_fd_a');
+        const on = await services('probe_fd_a', 'branch');
+        const holder = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_a') });
+        const other = new Client({ connectionString: urlOf(ownerUrl, 'probe_fd_a') });
+        const watch = new Client({ connectionString: urlOf(ownerUrl, 'postgres') });
+        await Promise.all([holder.connect(), other.connect(), watch.connect()]);
+        try {
+          const basis = (await on.suggestions.proposal(DAY, [], w.admin)).basis;
+          await holder.query('BEGIN');
+          await holder.query(`SELECT 1 FROM "CoverRequests" WHERE "id" = '${w.q2}' FOR UPDATE`);
+          const waiting = async () => Number((await watch.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = 'probe_fd_a' AND wait_event_type = 'Lock'`)).rows[0].n);
+          const said = (promise: Promise<unknown>) =>
+            promise.then(
+              () => 'går',
+              (error: unknown) => {
+                const refusal = error as { getResponse?: () => { code?: string }; code?: string };
+                const code = refusal.getResponse?.().code ?? refusal.code ?? '';
+                return /deadlock|40P01|P2034|write conflict|WRITE_CONFLICT/i.test(`${String(error)} ${code}`) ? 'DÖDLÄGE' : refusal.getResponse ? `nekad ${code}` : `FEL ${String(error).replace(/\s+/g, ' ').slice(-160)}`;
+              },
+            );
+          const until = async (n: number) => {
+            for (let i = 0; i < 400; i += 1) {
+              if ((await waiting()) >= n) return;
+              await new Promise((done) => setTimeout(done, 25));
+            }
+            assert.fail(`nobody came to wait (${n})`);
+          };
+          const applying = said(on.suggestions.apply(DAY, { basis, items: w.items } as never, w.admin));
+          await until(1);
+          const deleting = said(other.query(statement(w)));
+          await until(2);
+          await holder.query('COMMIT');
+          const [applied, deleted] = await Promise.all([applying, deleting]);
+          outcomes.push(`${partner}: tillämpningen ${applied}, borttagningen ${deleted}`);
+        } finally {
+          await Promise.all([holder.end(), other.end(), watch.end()].map((closing) => closing.catch(() => undefined)));
+          await on.close();
+        }
+      }
+      for (const line of outcomes) console.log(`     ${line}`);
+      assert.deepEqual(outcomes.filter((line) => /DÖDLÄGE|FEL/.test(line)), []);
+    });
+
+    await check('(fd-g) den riktiga borttagningen (personlåset först) och ett återkallande mot ångra, Flera på en gång, tillämpningen, en tilldelning och ett ja: inget dödläge, inget oöversatt fel', async () => {
+      type World = Awaited<ReturnType<typeof pairsWorld>>;
+      type On = Services & { users: UsersService; requests: CoverRequestsService };
+      const decide = (on: On, w: World) => on.cover.decide(w.l1, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.s1, expected: 'OPEN' } as never, w.admin);
+      const applyTwo = async (on: On, w: World, items: Item[]) => on.suggestions.apply(DAY, { basis: (await on.suggestions.proposal(DAY, [], w.admin)).basis, items } as never, w.admin);
+      /** The writer, the one that crosses it, and (for a real removal) whether it can also go first. */
+      const pairs: Array<{ name: string; before?: (on: On, w: World) => Promise<unknown>; write: (on: On, w: World) => Promise<unknown>; other: (on: On, w: World) => Promise<unknown>; removal: boolean }> = [
+        { name: 'ångra mot borttagningen av den frånvarande', before: decide, write: (on, w) => on.cover.undo(w.l1, w.absX, w.admin), other: (on, w) => on.users.remove(w.x, w.admin), removal: true },
+        { name: 'Flera på en gång (ångra) mot borttagningen av den frånvarande', before: decide, write: (on, w) => on.cover.bulk({ action: 'UNDO', items: [{ lessonId: w.l1, absenceId: w.absX, expected: 'COVERED' }] } as never, w.admin), other: (on, w) => on.users.remove(w.x, w.admin), removal: true },
+        {
+          name: 'tillämpningen med en delvis frånvarande vikarie mot borttagningen av hen',
+          write: (on, w) => applyTwo(on, w, [{ lessonId: w.l1, absenceId: w.absX, userId: w.s1 }, { lessonId: w.l5, absenceId: w.absX, userId: w.s4 }]),
+          other: (on, w) => on.users.remove(w.s4, w.admin),
+          removal: true,
+        },
+        {
+          name: 'tillämpningen mot återkallandet av den föreslagna vikariens frånvaro',
+          before: (on, w) => on.cover.decide(w.l6, { absenceId: w.absS4, kind: 'SUPERVISED_STUDY', expected: 'OPEN' } as never, w.admin),
+          write: (on, w) => applyTwo(on, w, [{ lessonId: w.l6, absenceId: w.absQ, userId: w.s1 }, { lessonId: w.l5, absenceId: w.absX, userId: w.s4 }]),
+          other: (on, w) => on.absences.withdraw(w.absS4, true, w.admin),
+          removal: false,
+        },
+        { name: 'en tilldelning mot borttagningen av vikarien', write: (on, w) => on.lessons.assignSubstitute(w.l1, { teacherId: w.s1 } as never, w.admin), other: (on, w) => on.users.remove(w.s1, w.admin), removal: true },
+        { name: 'ett ja till en förfrågan mot borttagningen av den som svarar', write: (on, w) => on.requests.accept(w.question, w.colleague), other: (on, w) => on.users.remove(w.s2, w.admin), removal: true },
+        // The withdrawal puts Z back on the lesson the assignment took them off; a decision puts Z in as a vikarie at 13. Both ways round (g743b MEDEL 1).
+        {
+          name: 'återkallandet som sätter tillbaka en medlärare mot att medläraren sätts in som vikarie',
+          before: (on, w) => on.lessons.assignSubstitute(w.l8, { teacherId: w.s1 } as never, w.admin),
+          write: (on, w) => on.absences.withdraw(w.absX, true, w.admin),
+          other: (on, w) => on.cover.decide(w.l5, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.z, expected: 'OPEN' } as never, w.admin),
+          removal: false,
+        },
+        {
+          name: 'en medlärare sätts in som vikarie mot återkallandet som sätter tillbaka hen',
+          before: (on, w) => on.lessons.assignSubstitute(w.l8, { teacherId: w.s1 } as never, w.admin),
+          write: (on, w) => on.cover.decide(w.l5, { absenceId: w.absX, kind: 'SUBSTITUTE', substituteId: w.z, expected: 'OPEN' } as never, w.admin),
+          other: (on, w) => on.absences.withdraw(w.absX, true, w.admin),
+          removal: false,
+        },
+      ];
+      const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const query = prototype.query;
+      // Where a run is held: the writer just after its first lesson lock (its people's rows and locks taken), or the removal just before it deletes the person's row (its lock taken).
+      let hold: null | { at: 'lesson' | 'delete'; reached: () => void; release: Promise<void> } = null;
+      let held: object | null = null;
+      prototype.query = function (this: Client, ...args: unknown[]) {
+        const text = String(typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text ?? '');
+        if (held === this && hold) {
+          const current = hold;
+          hold = null;
+          held = null;
+          current.reached();
+          return current.release.then(() => query.apply(this, args));
+        }
+        if (hold?.at === 'lesson' && held === null && /^SELECT 1 FROM "CalendarLessons" WHERE "id" = (\$1::uuid|ANY\(\$1::uuid\[\]\))[^]*FOR UPDATE/.test(text)) {
+          held = this;
+          return query.apply(this, args);
+        }
+        if (hold?.at === 'delete' && /^\s*DELETE FROM "public"\."Users"/.test(text)) {
+          const current = hold;
+          hold = null;
+          current.reached();
+          return current.release.then(() => query.apply(this, args));
+        }
+        return query.apply(this, args);
+      };
+      const watch = new Client({ connectionString: urlOf(ownerUrl, 'postgres') });
+      await watch.connect();
+      const outcomes: string[] = [];
+      try {
+        for (const pair of pairs) {
+          for (const first of pair.removal ? (['writer', 'other'] as const) : (['writer'] as const)) {
+            const w = await pairsWorld('probe_fd_a');
+            const services_ = await services('probe_fd_a', 'branch');
+            const users = new UsersService(services_.api, { deleteUser: async () => undefined } as never, { notifyUsers: async () => 0 } as never);
+            const requests = new CoverRequestsService(services_.api, services_.cover, { notifyUsers: async () => 0 } as never, { notifyCoverBoardChanged: () => undefined, notifyLessonsChanged: async () => undefined, notifyLessonChanged: async () => undefined } as never);
+            const on: On = { ...services_, users, requests };
+            try {
+              await pair.before?.(on, w);
+              const said = (promise: Promise<unknown>) =>
+                promise.then(
+                  () => 'går',
+                  (error: unknown) => {
+                    const refusal = error as { getResponse?: () => { code?: string }; code?: string };
+                    const code = refusal.getResponse?.().code ?? refusal.code ?? '';
+                    return /deadlock|40P01|P2034|write conflict|WRITE_CONFLICT/i.test(`${String(error)} ${code}`) ? 'DÖDLÄGE' : refusal.getResponse ? `nekad ${code}` : `FEL ${String(error).replace(/\s+/g, ' ').slice(-160)}`;
+                  },
+                );
+              const waiting = async () => Number((await watch.query(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = 'probe_fd_a' AND wait_event_type = 'Lock'`)).rows[0].n);
+              let release!: () => void;
+              let reached!: () => void;
+              const released = new Promise<void>((done) => (release = done));
+              const paused = new Promise<'paused'>((done) => (reached = () => done('paused')));
+              hold = { at: first === 'writer' ? 'lesson' : 'delete', reached, release: released };
+              const one = said((first === 'writer' ? pair.write : pair.other)(on, w));
+              assert.equal(await Promise.race([paused, one]), 'paused', `${pair.name}, ${first} först: det första ledet nådde aldrig sitt uppehåll`);
+              const before = await waiting();
+              const two = said((first === 'writer' ? pair.other : pair.write)(on, w));
+              // The second comes to wait for the first: otherwise the two did not cross and the run shows nothing.
+              let waited = false;
+              for (let i = 0; i < 400 && !waited; i += 1) {
+                waited = (await waiting()) > before;
+                if (!waited) await new Promise((done) => setTimeout(done, 25));
+              }
+              release();
+              const [a, b] = await Promise.all([one, two]);
+              const [writer, other] = first === 'writer' ? [a, b] : [b, a];
+              outcomes.push(`${pair.name}, ${first === 'writer' ? 'skrivningen' : 'motparten'} först: skrivningen ${writer}, motparten ${other}${waited ? '' : ' [MÖTTES INTE]'}`);
+            } finally {
+              hold = null;
+              held = null;
+              await on.close();
+            }
+          }
+        }
+      } finally {
+        prototype.query = query;
+        await watch.end().catch(() => undefined);
+      }
+      for (const line of outcomes) console.log(`     ${line}`);
+      assert.deepEqual(outcomes.filter((line) => /DÖDLÄGE|FEL|MÖTTES INTE/.test(line)), []);
+    });
+
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
       const counts: Array<{ items: number; sent: number }> = [];
       for (const classCount of [8, 24]) {
@@ -778,14 +1066,15 @@ async function main(): Promise<void> {
       assert.ok(counts[1]!.items > counts[0]!.items * 2, 'the second world is larger');
     });
 
-    await check('(fd-e) en frånvaro som tas bort medan dagens beslut skrivs: tillämpningen nekas med lektionen namngiven, och ingenting skrivs (g614 L-1)', async () => {
+    await check('(fd-e) en frånvaro som tas bort efter dagens läsning, före låset: tillämpningen nekas med lektionen namngiven, och ingenting skrivs (g614 L-1; efter låset väntar borttagningen, (fd-f))', async () => {
       await clone('probe_fd_w', TEMPLATE);
       const w = await build('probe_fd_w', rng(7000 + SEED), { lessonsPerClass: [4, 5], classCount: 8 });
       const branch = await services('probe_fd_w', 'branch');
       const proposal = await branch.suggestions.proposal(DAY, [], w.admin);
       const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.ok(items.length >= 4, `${items.length} proposals`);
-      // The absence of the last item goes just before the day's decisions are inserted: after everything the apply read and checked, and before the key to it is asked.
+      // The absence of the last item goes just before the apply locks the absent people's rows (lockAbsent): after the day's basis was read, and before anything is decided. Gone later,
+      // while the decisions are written, it cannot: the removal waits for the write ((fd-f)).
       const target = items[items.length - 1]!;
       const named = items.find((item) => item.absenceId === target.absenceId)!.lessonId;
       const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
@@ -797,7 +1086,7 @@ async function main(): Promise<void> {
       let removed = false;
       prototype.query = function (this: Client, ...args: unknown[]) {
         const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
-        if (!removed && this !== remover && /^\s*INSERT INTO "public"\."TeacherAbsenceCovers"/.test(String(text))) {
+        if (!removed && this !== remover && /^SELECT 1 FROM "Users" WHERE "id" IN[^]*FOR KEY SHARE$/.test(String(text))) {
           removed = true;
           return remover
             .query(`SET lock_timeout = '5s'`)
@@ -811,7 +1100,7 @@ async function main(): Promise<void> {
           () => null,
           (error: unknown) => error as { getStatus?: () => number; getResponse?: () => { code?: string; params?: { lessonId?: string } } },
         );
-        assert.ok(removed, 'the decisions were never inserted: nothing was between the checks and the writes');
+        assert.ok(removed, 'the apply never locked the absent people’s rows: nothing was between the reading and the lock');
         assert.ok(refusal?.getStatus, `the apply was not refused as a request: ${String(refusal)}`);
         assert.deepEqual([refusal!.getStatus!(), refusal!.getResponse!().code, refusal!.getResponse!().params?.lessonId], [404, 'COVER_NOT_AFFECTED', named]);
         assert.equal(await owner.teacherAbsenceCover.count({ where: { schoolId: w.S } }), coversBefore, 'a decision was left behind by a refused apply');

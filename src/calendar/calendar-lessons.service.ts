@@ -19,6 +19,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import {
   decisionsOn,
+  lockAbsent,
   lockLessons,
   lockTeachers,
   mergeRemoved,
@@ -238,6 +239,8 @@ export class CalendarLessonsService {
     // The publication lock, shared, first: a cover write never lands in a
     // DRAFT publish's read of the rows it carries over (publish-mode.ts).
     await enterGrundschemaWrite(tx, requireSchoolId(user));
+    // A cancel "because the teacher cannot come" writes that absence's decision (recordCancellation): the absent teacher's rows first (U14).
+    if (dto.cause === 'TEACHER_UNAVAILABLE') await lockAbsent(tx, [id]);
     const lesson = await this.requireLesson(tx, id);
     const updated = await this.cancelInTransaction(tx, lesson, dto);
     if (dto.cause === 'TEACHER_UNAVAILABLE') await this.recordCancellation(tx, lesson, user);
@@ -492,6 +495,7 @@ export class CalendarLessonsService {
     const schoolId = requireSchoolId(user);
     if (!options.locked) {
       await enterGrundschemaWrite(tx, schoolId);
+      await lockAbsent(tx, [id], [], [teacherId]);
       await lockLessons(tx, [id]);
     }
     const store = options.store ?? this.directStore(tx, user);

@@ -310,7 +310,21 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
       await massEdit.mutateAsync({ items, versionName: "Före upplåsning" });
       toast.success(t("unlockedMoved", { count: ids.length }));
     } catch (error) {
-      toast.error(sentence(error));
+      toast.error(isRefusedLock(error) ? await refusedLock(error, items, "unlock") : sentence(error));
+    }
+  };
+
+  // A refused Lås or Lås upp is written without a question, and the gateway's 409 carries the first lesson's sentence in Swedish alone. So the same lessons are asked about (dryRun writes nothing),
+  // and the lesson that cannot is said with its own code in the reader's language; if the question cannot be had, the gateway's sentence stands.
+  const isRefusedLock = (error: unknown): error is ApiError => error instanceof ApiError && error.status === 409 && error.code === MASS_EDIT_HAS_CLASHES;
+  const refusedLock = async (error: ApiError, items: MassEditItem[], locking: "lock" | "unlock"): Promise<string> => {
+    try {
+      const asked = await massEdit.mutateAsync({ items, dryRun: true });
+      const first = refusedOf(asked)[0];
+      if (!first) return refusalText(error);
+      return t("lockRefused", { kind: locking, clashing: asked.clashing, lesson: names.get(first.lessonId) ?? "?", reason: saidOf(first) });
+    } catch {
+      return refusalText(error);
     }
   };
 
@@ -386,6 +400,10 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
     } catch (error) {
       // Avbryt on the question before a change in Direkt is an answer and not a failure: the dialog stays as it was.
       if (error instanceof DirectReachDeclined) return;
+      if (!question && isRefusedLock(error)) {
+        setProblem(await refusedLock(error, items, kind === "unlock" ? "unlock" : "lock"));
+        return;
+      }
       // Something clashes now that did not when the question was asked: the sentence says how many and which, and the answer is no longer the answer.
       if (error instanceof ApiError && error.status === 409 && (error.code === MASS_EDIT_HAS_CLASHES || error.code === MASS_EDIT_ANSWER_CHANGED)) setAnswered(null);
       // No answer at all: the gateway may have written everything, and "the server could not be reached" would be taken for "nothing happened" (g553).

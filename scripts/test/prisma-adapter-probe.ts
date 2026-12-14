@@ -5803,7 +5803,12 @@ async function runChecks(
           // +1 since Behörighet som i ett annat ämne: the subjects' pointers,
           // read beside the behörigheter the warning asks (one SELECT, and only
           // because the school has recorded a behörighet).
-          'assign a substitute': 39,
+          // +2 since U14: the per-person cover locks of the absent and of the
+          // substitute, then the absent people's rows, before anything is
+          // written (lockAbsent), so that removing one waits and does not
+          // deadlock; with nobody away, as here, the absences' statement is
+          // not sent.
+          'assign a substitute': 41,
           // +1 each since Publicering: app.enter_grundschema_write, the shared
           // publication lock and the mode in one statement, first (below).
           // +1 since Halvklasser on a PATCH that meets another group's lesson
