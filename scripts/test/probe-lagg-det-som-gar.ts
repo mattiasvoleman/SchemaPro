@@ -879,6 +879,8 @@ async function main(): Promise<void> {
       const without = await fill.propose(asked, admin_);
       const withoutMs = Date.now() - withoutStarted;
       assert.deepEqual([without.placed.length, without.moved.length, without.left.map((entry) => entry.reason)], [0, 0, ['NO_FREE_START']]);
+      // And it says what stands in the way (E15): the one hour left to the teacher is held by the class's own lesson.
+      assert.deepEqual(without.left[0]!.inTheWay, [{ dayOfWeek: blocker.day, startMinutes: minutesOf(blocker.start), by: [{ lessonId: blocker.id, subjectId: blocker.subjectId, studentGroupId: first, what: 'CLASS', locked: blocker.isLocked }] }]);
 
       // With it, one lesson moves, and the proposal writes nothing.
       const before = await standingNow();

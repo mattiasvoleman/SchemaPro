@@ -90,6 +90,16 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(MANUAL).toContain(dialog("undoneWithMoves", { count: 31, moved: 2 }).split(" Schemat är som före")[0]!);
   });
 
+  it("says what stands in the way of a left brick, and quotes the sentence that offers to unlock the rounds (E15)", () => {
+    expect(MANUAL).toContain("I vägen:");
+    expect(dialog("inTheWay", { times: "x" })).toBe("I vägen: x");
+    expect(MANUAL).toContain(dialog("lockedAllInTheWay", { rounds: 1 }));
+    expect(MANUAL).toContain("Tider som en regel stänger, till exempel ramtiden eller lärarens spärrade tid, står inte med.");
+    expect(read("src", "board-fill", "fill-blockers.ts")).toContain("if (way.closed || way.lessons.length === 0) continue;");
+    expect(read("src", "board-fill", "fill-blockers.ts")).toContain("export const FILL_BLOCKED_TIMES = 2;");
+    expect(MANUAL).toContain("de två tider där minst står i vägen");
+  });
+
   it("quotes the row for a brick that was tried and cut off by the time, with N for the count, and says what the row before it says of a brick not begun", () => {
     expect(SERVICE).toContain("entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}");
     expect(MANUAL).toContain(withN(dialog("reasons.TIME_TRIED", { count: 3 }), 3));

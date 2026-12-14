@@ -2982,6 +2982,13 @@
     "handOverFailed": "The lessons are laid and locked, but were not handed to the engine.",
     "handOverStale": "The schedule has changed since the round was laid, so nothing was handed to the engine. Read the board again.",
     "showLeft": "{reason}: show the {count} bricks",
+    "inTheWay": "In the way: {times}",
+    "blockedAt": "{day} {time} {by}",
+    "blocker": "{lesson} ({what, select, TEACHER {the teacher} ROOM {the room} other {the class}}{state, select, LOCKED {, locked} PROPOSED {, in the proposal} other {}})",
+    "lockedAllInTheWay": "None of this can be laid while the lessons are locked. Unlock the {rounds, plural, one {round} other {rounds}} so that the chain can move them.",
+    "lockedSomeInTheWay": "{count, plural, one {# brick has} other {# bricks have}} a time that only locked lessons of the {rounds, plural, one {round} other {rounds}} hold. Unlock {rounds, plural, one {it} other {them}} so that the chain can move them.",
+    "lockedOthersInTheWay": "{count, plural, one {# brick has} other {# bricks have}} a time that only locked lessons hold. A locked lesson is never moved: unlock it on the board so that the chain can move it.",
+    "unlockRounds": "{rounds, plural, one {Unlock the round} other {Unlock the rounds}}",
     "leftLine": "{lesson}, {minutes} min",
     "leftReasonName": {
       "NO_FREE_START": "No free time",

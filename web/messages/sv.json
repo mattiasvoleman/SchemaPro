@@ -2982,6 +2982,13 @@
     "handOverFailed": "Lektionerna är lagda och låsta, men lämnades inte till motorn.",
     "handOverStale": "Schemat har ändrats sedan omgången lades, så ingenting lämnades till motorn. Läs om brädet.",
     "showLeft": "{reason}: visa de {count} brickorna",
+    "inTheWay": "I vägen: {times}",
+    "blockedAt": "{day} {time} {by}",
+    "blocker": "{lesson} ({what, select, TEACHER {läraren} ROOM {salen} other {klassen}}{state, select, LOCKED {, låst} PROPOSED {, i förslaget} other {}})",
+    "lockedAllInTheWay": "Inget av det här går att lägga med lektionerna låsta. Lås upp {rounds, plural, one {omgången} other {omgångarna}}, så kan kedjan flytta dem.",
+    "lockedSomeInTheWay": "{count, plural, one {# bricka} other {# brickor}} har en tid som bara låsta lektioner från {rounds, plural, one {omgången} other {omgångarna}} håller. Lås upp {rounds, plural, one {den} other {dem}}, så kan kedjan flytta dem.",
+    "lockedOthersInTheWay": "{count, plural, one {# bricka} other {# brickor}} har en tid som bara låsta lektioner håller. En låst lektion flyttas aldrig: lås upp den på brädet, så kan kedjan flytta den.",
+    "unlockRounds": "{rounds, plural, one {Lås upp omgången} other {Lås upp omgångarna}}",
     "leftLine": "{lesson}, {minutes} min",
     "leftReasonName": {
       "NO_FREE_START": "Ingen ledig tid",

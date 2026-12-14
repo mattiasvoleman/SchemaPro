@@ -1,0 +1,123 @@
+import { makeWorld } from '../swaps/__fixtures__/swap-world';
+import type { SwapData } from '../swaps/swap-snapshot';
+import type { SwapLesson } from '../swaps/swap-types';
+import { FILL_BLOCKED_TIMES, whatStandsInTheWay } from './fill-blockers';
+import type { FillBrick, FillWorld } from './fill-plan';
+
+/*
+ * "VAD SOM STÅR I VÄGEN" (E15): the times said for a left brick, against small schools laid by hand. What stands in the way is Gör plats's own `inTheWay` (held against the
+ * judge in its own specs); what is held here is which times are said, in which order, and what each lesson is said to hold.
+ */
+
+const base = makeWorld({ seed: 5, classes: 4, perClass: 0 });
+// Monday and Tuesday, 08:00 to 10:00: two starts of an hour each day.
+const WINDOW = { days: [1, 2], fromMinutes: 480, toMinutes: 600 };
+
+const lessonOf = (id: string, classId: string, day: number, start: number, over: Partial<SwapLesson> = {}): SwapLesson => ({
+  id,
+  subjectId: `s-${id}`,
+  subjectName: 'Matematik',
+  studentGroupId: classId,
+  groupName: classId.toUpperCase(),
+  teacherId: `t-${id}`,
+  coTeacherId: null,
+  roomId: null,
+  dayOfWeek: day,
+  startMinutes: start,
+  endMinutes: start + 60,
+  recurrence: 'ALL_WEEKS',
+  startDate: null,
+  endDate: null,
+  isLocked: false,
+  isGenerated: true,
+  extraGroupIds: [],
+  studentIds: [],
+  ...over,
+});
+const brickOf = (key: string, classId: string, teacherId: string, over: Partial<SwapLesson> = {}): FillBrick => ({
+  key,
+  lesson: lessonOf(`fill:${key}`, classId, 1, 0, { teacherId, isGenerated: false, ...over }),
+});
+const worldWith = (lessons: SwapLesson[], over: Partial<SwapData> = {}): FillWorld => ({
+  data: { ...base.data, lessons, posts: [], ...over },
+  rooms: [],
+  wishes: [],
+  needsOf: () => null,
+  closedWeeks: null,
+  sharedRooms: new Set(),
+});
+const closed = (teacher: string, day: number): SwapData['constraints'][number] => ({
+  resourceType: 'TEACHER',
+  userId: teacher,
+  roomId: null,
+  studentGroupId: null,
+  minGradeLevel: null,
+  maxGradeLevel: null,
+  dayOfWeek: day,
+  startMinutes: 0,
+  endMinutes: 1440,
+});
+const said = (world: FillWorld, brick: FillBrick, proposed: string[] = []) => whatStandsInTheWay(world, WINDOW, [brick], new Set(proposed), { stepMinutes: 60 }).get(brick.key)!;
+const told = (times: ReturnType<typeof said>) => times.map((time) => [time.dayOfWeek, time.startMinutes, time.by.map((blocker) => [blocker.lessonId, blocker.what, blocker.locked])]);
+
+describe('what stands in the way of a brick that was left (E15)', () => {
+  it('says the lesson that holds a time and what it holds: the teacher first, then the room, else the class', () => {
+    const room = { id: 'r1', name: 'Sal 1', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
+    const needs = { studentGroupSize: 3, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: null };
+    // Monday 08:00 the brick's teacher teaches another class; Monday 09:00 another class holds the only room; Tuesday 08:00 the brick's class has a lesson.
+    const world = { ...worldWith([lessonOf('A', 'c2', 1, 480, { teacherId: 'T', roomId: 'r9' }), lessonOf('B', 'c3', 1, 540, { roomId: 'r1' }), lessonOf('C', 'c1', 2, 480)], { constraints: [] }), rooms: [room], needsOf: () => needs };
+    const all = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T')], new Set(), { stepMinutes: 60 }).get('k1')!;
+    expect(all).toHaveLength(FILL_BLOCKED_TIMES);
+    const each = [1, 2].flatMap((day) => [480, 540].map((start) => ({ day, start }))).map(({ day, start }) => {
+      // Each time on its own, by shutting the teacher out of the others.
+      const only = { ...world, data: { ...world.data, lessons: world.data.lessons.filter((lesson) => lesson.dayOfWeek === day && lesson.startMinutes === start) } };
+      return told(said(only, brickOf('k1', 'c1', 'T')));
+    });
+    expect(each).toEqual([[[1, 480, [['A', 'TEACHER', false]]]], [[1, 540, [['B', 'ROOM', false]]]], [[2, 480, [['C', 'CLASS', false]]]], []]);
+  });
+
+  it('counts a co-teacher on either side as the teacher', () => {
+    const lessons = [lessonOf('A', 'c2', 1, 480, { teacherId: 'x', coTeacherId: 'T' }), lessonOf('B', 'c3', 1, 540, { teacherId: 'Y' })];
+    const world = worldWith(lessons, { constraints: [closed('T', 2), closed('Y', 2)] });
+    expect(told(said(world, brickOf('k1', 'c1', 'T', { coTeacherId: 'Y' })))).toEqual([
+      [1, 480, [['A', 'TEACHER', false]]],
+      [1, 540, [['B', 'TEACHER', false]]],
+    ]);
+  });
+
+  it('says the times with the fewest lessons in the way first, then those with the fewest locked, and no more than two', () => {
+    const lessons = [
+      // Monday 08:00: two lessons (the class's and the teacher's). Monday 09:00: one locked. Tuesday 08:00: one not locked. Tuesday 09:00: one not locked.
+      lessonOf('A', 'c1', 1, 480),
+      lessonOf('A2', 'c2', 1, 480, { teacherId: 'T' }),
+      lessonOf('L', 'c1', 1, 540, { isLocked: true }),
+      lessonOf('U', 'c1', 2, 480),
+      lessonOf('V', 'c1', 2, 540),
+    ];
+    const times = said(worldWith(lessons), brickOf('k1', 'c1', 'T'));
+    expect(times).toHaveLength(2);
+    expect(times.map((time) => time.by.map((blocker) => blocker.lessonId))).toEqual([['U'], ['V']]);
+    // With one unlocked time only, the locked one is said before the one with two lessons.
+    expect(said(worldWith(lessons.filter((lesson) => lesson.id !== 'V'), { constraints: [] }), brickOf('k1', 'c1', 'T')).map((time) => time.by.map((blocker) => [blocker.lessonId, blocker.locked]))).toEqual([[['U', false]], [['L', true]]]);
+  });
+
+  it('lists no time a rule shuts and none that nobody holds', () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [closed('T', 2)] });
+    // Monday 09:00 is free and Tuesday is shut: Monday 08:00 alone is held.
+    expect(told(said(world, brickOf('k1', 'c1', 'T')))).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
+    expect(said(worldWith([], { constraints: [closed('T', 1), closed('T', 2)] }), brickOf('k1', 'c1', 'T'))).toEqual([]);
+  });
+
+  it('gives a brick of the proposal no lesson id, and keeps its subject and class', () => {
+    const world = worldWith([lessonOf('fill:other', 'c1', 1, 480, { isLocked: true })], { constraints: [closed('T', 2)] });
+    expect(said(world, brickOf('k1', 'c1', 'T'), ['fill:other'])[0]!.by).toEqual([{ lessonId: null, subjectId: 's-fill:other', studentGroupId: 'c1', what: 'CLASS', locked: true }]);
+  });
+
+  it('answers each brick beside the same lessons, none of the bricks standing, and nothing for no bricks', () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    const two = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60 });
+    expect([...two.keys()]).toEqual(['k1', 'k2']);
+    expect(told(two.get('k2')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
+    expect(whatStandsInTheWay(world, WINDOW, [], new Set(), { stepMinutes: 60 }).size).toBe(0);
+  });
+});

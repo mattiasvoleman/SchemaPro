@@ -10,10 +10,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
+import { cn } from "@/lib/utils";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
@@ -642,6 +643,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     }
   };
 
+  /** "Lås upp omgången" for what stands locked in the way: every round's lessons that are still the school's, one round after the other. A move is then allowed, and the reader asks again. */
+  const unlockRounds = async () => {
+    setMayMove(true);
+    for (const entry of unreleased) await handOverRound(entry);
+  };
+
   const take = async () => {
     if (!proposal || phase !== "idle") return;
     // A proposal is a round of the run only while it was made for the round at hand: one made for a class, and left standing when the reader chose the school, is taken in as the
@@ -740,6 +747,15 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   // The classes past the four named are counted, not left out: a school with more has more to mend than a notice says, and the notice must not say it is four.
   const noBreakBefore = noBreakAll.length > NO_BREAK_SHOWN ? `${noBreakNamed} ${t("noBreakMore", { count: noBreakAll.length - NO_BREAK_SHOWN })}` : noBreakNamed;
   /** The move round was asked for and a brick it could try was left all the same: it found no way, or the cap was spent. */
+  // The rounds whose lessons are still locked and the school's, which the dialog can unlock; and the left bricks that have a time only locked lessons hold.
+  const unreleased = run?.taken.filter((entry) => !entry.released && entry.ids.length > 0) ?? [];
+  const locked = proposal !== null && proposal.answeredBy === "FILL" ? heldByLocks(proposal.left, new Set(unreleased.flatMap((entry) => entry.ids))) : { ofRounds: 0, others: 0 };
+  const blockedText = (time: FillBlockedTime) =>
+    t("blockedAt", {
+      day: tDays(String(time.dayOfWeek)),
+      time: clockOf(time.startMinutes),
+      by: time.by.map((blocker) => t("blocker", { lesson: labelOf(blocker.subjectId, blocker.studentGroupId), what: blocker.what, state: blocker.lessonId === null ? "PROPOSED" : blocker.locked ? "LOCKED" : "FREE" })).join(", "),
+    });
   const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
   /** What the judge said of a place the engine laid, in the sentence the page has for a refused hand edit. */
@@ -1017,6 +1033,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                     ))}
                   </ul>
                   {movedNoWay ? <p className="mt-1 text-muted-foreground">{t(proposal.moved.length >= (askedToMove ?? 0) ? "moveCapReached" : "moveNoWay", { max: askedToMove ?? 0 })}</p> : null}
+                  {/* What the chain is not allowed to move (E15): said, with the way out, instead of an empty result. */}
+                  {locked.ofRounds > 0 ? (
+                    <Notice className="mt-1">
+                      <p>{proposal.placed.length === 0 ? t("lockedAllInTheWay", { rounds: unreleased.length }) : t("lockedSomeInTheWay", { count: locked.ofRounds, rounds: unreleased.length })}</p>
+                      <Button type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} data-writes="SCHEMALAGGNING DRIFT">
+                        {releasing !== null ? <Loader2 className="animate-spin" /> : null}
+                        {t("unlockRounds", { rounds: unreleased.length })}
+                      </Button>
+                    </Notice>
+                  ) : locked.others > 0 ? (
+                    <p className="mt-1 text-muted-foreground">{t("lockedOthersInTheWay", { count: locked.others })}</p>
+                  ) : null}
                   {/* The bricks themselves, by the reason they were left for (E13 d): the ones "får flytta" can make room for have a box. */}
                   {REASONS.flatMap((reason) => {
                     const of = proposal.left.filter((entry) => shownReasonOf(entry) === reason);
@@ -1048,6 +1076,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                               ) : (
                                 t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
                               )}
+                              {entry.inTheWay ? <p className={cn("text-xs", movable && "pl-6")}>{t("inTheWay", { times: entry.inTheWay.map(blockedText).join("; ") })}</p> : null}
                             </li>
                           ))}
                         </ul>

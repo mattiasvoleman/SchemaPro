@@ -31,7 +31,8 @@ import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
-import { fillByMoving, type FillMoved } from './fill-move';
+import { whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
+import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
 import { planUnits } from './fill-units';
@@ -155,6 +156,11 @@ export interface FillLeftView extends FillBrickView {
    * not the same as a brick the time ran out before it was begun on. The page says the first of them in other words (g536 L-6).
    */
   tried?: boolean;
+  /**
+   * With a reason a move can help against (NO_FREE_START, NO_ROOM, JUDGE): the times of the week the fewest lessons hold, and what each of them holds (fill-blockers.ts, E15).
+   * Absent when a rule shuts every time, or nothing holds any of them.
+   */
+  inTheWay?: FillBlockedTime[];
 }
 
 export interface FillProposal {
@@ -415,7 +421,27 @@ export class BoardFillService {
           costs: entry.costs,
           ...(entry.moves !== undefined ? { moves: entry.moves } : {}),
         }));
-        for (const entry of leftEntries) left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}) });
+        // What stands in the way of each brick left for want of a time or a room, in the school as the proposal leaves it: what stands (the moved where they were moved) and what was laid.
+        const movedTo = new Map(moved.map((entry) => [entry.lessonId, entry.to]));
+        const after = [
+          ...around.data.lessons.map((lesson) => {
+            const to = movedTo.get(lesson.id);
+            return to ? { ...lesson, dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes, roomId: to.roomId, isLocked: true, isGenerated: false } : lesson;
+          }),
+          ...plan.placed.map(standingFor),
+        ];
+        const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
+        const inTheWay = whatStandsInTheWay(
+          { ...around, data: { ...around.data, lessons: after } },
+          window,
+          leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
+          proposed,
+          { stepMinutes: 5, starts: 'POINTS' },
+        );
+        for (const entry of leftEntries) {
+          const times = inTheWay.get(entry.brick.key);
+          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
+        }
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
         // record the same read (EMPLOYMENT).
