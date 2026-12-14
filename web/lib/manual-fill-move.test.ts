@@ -30,8 +30,9 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(MANUAL).toContain(sv.fillDialog.mayMoveMax);
     expect(MANUAL).toContain(`${FILL_MAY_MOVE_DEFAULT} från början, ett heltal från 1 till ${FILL_MAY_MOVE_MAX}`);
     expect(DTO).toContain(`export const FILL_MAX_MOVED = ${FILL_MAY_MOVE_MAX};`);
-    expect(DTO).toContain("export const FILL_MAX_MOVED_PER_BRICK = 3;");
-    expect(MANUAL).toContain("och för en bricka flyttas högst tre lektioner");
+    expect(MOVE).toContain("export const FILL_CHAIN_MOVES = 2;");
+    expect(MANUAL).toContain("och för en bricka flyttas högst två lektioner");
+    expect(MANUAL).toContain("i en kedja av högst två lektioner");
   });
 
   it("says that it is off at the start, and that nothing that stands is moved without it, as the dialog's own line does", () => {
@@ -56,9 +57,12 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(SERVICE).toContain("row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0");
     expect(SERVICE).toMatch(/updateIn\([^;]*isLocked: true, \.\.\.\(move\.roomId/);
     expect(MOVE).toContain("moving.members.length === 1");
-    expect(MOVE).toContain("depth: 1,");
+    expect(MOVE).toContain("export const FILL_CHAIN_DEPTH = 2;");
+    expect(MOVE).toContain("depth: FILL_CHAIN_DEPTH,");
     expect(MANUAL).toContain("en låst lektion flyttas aldrig, inte heller en som Generera lagt från en förläggning (4.2), en med undantag (Lägg ändå, nedan) eller en som ligger tillsammans med andra");
-    expect(MANUAL).toContain("flyttas en gång, till en ledig plats, aldrig till en plats som en annan flyttad lektion står på");
+    // A chain lands on a place the other moved lesson leaves, and is written after it; a ring has no order and is never proposed.
+    expect(MOVE).toContain("const order = writeOrder(proposal, lesson.id, roomWorld.landingsClash);");
+    expect(MANUAL).toContain("En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra flyttade lektionen lämnar, och då skrivs den flytten först. Två lektioner byter aldrig plats med varandra.");
     expect(MANUAL).toContain("och en lektion som flyttas blir låst, som när du flyttar den själv");
   });
 

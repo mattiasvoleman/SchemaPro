@@ -8060,7 +8060,7 @@ What is left is in the years with groups, and for a reason that has not changed:
 
 ### 35.14 What a chain of one or two moves lays of what is left (E15, omgång 18, step 0)
 
-*Lägg det som går* leaves some bricks unlaid (§35.13). `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings.
+*Lägg det som går* leaves some bricks unlaid (§35.13). **The ceiling: a chain of one or two moves lays at most 27 to 37 % of what is left, and only if the lessons in the way may move.** `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings.
 
 | Week, order of the years | Left by the fill | One move | At most two moves |
 |---|---|---|---|
@@ -8072,6 +8072,17 @@ What is left is in the years with groups, and for a reason that has not changed:
 - **Only if the lessons may move.** With the fill's lessons locked, as *Ta in* leaves them, the chain lays **nothing**: a locked lesson never moves. The chains above move lessons that *Lås upp omgången* (E13) would release first.
 - **Wider limits do not help.** On M10's highest-first week, every target and every landing (`--targets 1000 --per-unit 0 --candidates 0`) gave 15 for two moves against 14–16 with the defaults, and three moves gave 15. A second and a third pass over what was still left added at most two.
 - The planner's share of the time is seconds for the whole week (4 to 27 s on a Mac at a load of 16 to 50); the judge's questions against a database are not in it.
+
+**What the move round does since** (`src/board-fill/fill-move.ts`: two lessons at most, a chain written in the order that goes, thirty times asked until one has a way), with the fill's lessons unlocked and the default cap of 30 moved lessons:
+
+| Week, order of the years | Left by the fill | Before | After |
+|---|---|---|---|
+| M10's, lowest first | 55 | 7 | 16 (20 with no cap) |
+| M10's, highest first | 50 | 5 | 13 |
+| the form of a real school, lowest first | – | 20 % of what is left | 33 % |
+| the form of a real school, highest first | – | 15 % | 15 % |
+
+The round itself took 9 to 20 s for all the bricks left, at a load of 40 to 50, with no database; the proposal gives it what is left of its 20 s, so a run over many bricks leaves the last of them as TIME and a second round asks them again.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 

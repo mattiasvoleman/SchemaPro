@@ -2337,7 +2337,7 @@
     <thead><tr><th style="width:22%">Sätt</th><th style="width:34%">Vad det gör</th><th>Vad mätningen visar</th></tr></thead>
     <tbody>
       <tr><td class="k"><span class="ui">Fråga motorn</span></td><td>Frågar motorn om det som blev över går att lägga när allt annat står kvar. Högst 80 brickor i en fråga: fråga en årskurs eller en klass i taget (5.3).</td><td>Bevisat omöjligt i alla 16 frågor, på 2 till 26 sekunder, och ingen bricka lades. Motorn lägger inte det påfyllningen inte lade. Svaret är ett <em>bevis</em> för just det här. Lektionerna brickorna har lagt är låsta, och för låsta lektioner kommer beviset på en bråkdel av en sekund och motorn namnger ingen lektion i vägen; de 26–33 lektioner som nämndes i mätningen gällde olåsta lektioner på mindre veckor.</td></tr>
-      <tr><td class="k"><em>Får lektioner som redan ligger flyttas?</em></td><td>Valet i förslagets dialog (5.3) lägger en bricka genom att flytta en lektion som står i vägen, högst 30 i allt.</td><td>Det flyttar aldrig en låst lektion, och allt som läggs med brickor är låst. Har du lagt allt med brickor flyttades inget: 0 av 64 brickor. Var lektionerna olåsta lades 17 av 64, med 22 flyttade lektioner; det är ett övre mått.</td></tr>
+      <tr><td class="k"><em>Får lektioner som redan ligger flyttas?</em></td><td>Valet i förslagets dialog (5.3) lägger en bricka genom att flytta det som står i vägen, i en kedja av högst två lektioner, högst 30 i allt.</td><td>Det flyttar aldrig en låst lektion, och allt som läggs med brickor är låst: lämna först omgångarna till motorn (5.3), annars flyttas inget. Var lektionerna olåsta lades 13 av de 50, med 17 flyttade lektioner. En kedja av högst två flyttar lägger som mest 27–37 % av det som blir över: ett tak, mätt utan kontrollen av varje plats.</td></tr>
       <tr><td class="k">För hand</td><td><em>Möjliga tider</em> visar var en bricka kan stå, och <span class="ui">Gör plats</span> på en upptagen tid erbjuder att flytta det som står där (5.3).</td><td>Inte mätt. Räknat: tre handlingar för varje bricka, så 85–88 brickor blir ungefär 260 handlingar. Ingen tid är utlovad.</td></tr>
     </tbody>
   </table>
@@ -8572,22 +8572,24 @@
   <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
     avslagen från början. Sätter du på den kan förslaget lägga en bricka som annars
-    inte får plats genom att flytta lektionen som står i vägen till en ledig plats.
+    inte får plats genom att flytta det som står i vägen, i en kedja av högst två
+    lektioner.
     Det gäller de brickor som blev över av skälen <em>ingen ledig tid</em>,
     <em>ingen ledig sal</em> och <em>inga tider som kontrollen släppte igenom</em>
     (tabellen nedan), och det prövas sist, med den tid förslaget har kvar sedan det
     lagt det som går utan att flytta något. Fältet
     <span class="ui">Högst så många lektioner flyttas</span> är taket: 5 från
     början, ett heltal från 1 till 30. Det gäller hela förslaget och inte varje
-    bricka, och för en bricka flyttas högst tre lektioner. En lektion flyttas bara
+    bricka, och för en bricka flyttas högst två lektioner. En lektion flyttas bara
     om den står ensam och inte är låst: en låst lektion flyttas aldrig, inte
     heller en som Generera lagt från en förläggning (4.2), en med
     undantag (<em>Lägg ändå</em>, nedan) eller en som ligger tillsammans med andra
     (ett parallellt block, halvor av en klass eller en ersättande grupp). Det en
     tidigare <em>Ta in</em> lagt är låst och flyttas därför inte, om du inte
     lämnat omgången till motorn så att lektionerna är olåsta (<em>Lämna omgången
-    till motorn</em> ovan). Lektionen flyttas en gång, till en ledig plats, aldrig till en plats som en annan
-    flyttad lektion står på. Varje flytt prövas av samma kontroll som en flytt för
+    till motorn</em> ovan). En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra
+    flyttade lektionen lämnar, och då skrivs den flytten först. Två lektioner byter
+    aldrig plats med varandra. Varje flytt prövas av samma kontroll som en flytt för
     hand, och en lektion som flyttas blir <strong>låst</strong>, som när du
     flyttar den själv.
   </p>

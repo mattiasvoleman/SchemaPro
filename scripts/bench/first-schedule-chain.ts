@@ -2,10 +2,11 @@
  * E15, steg 0: hur många av brickorna som *Lägg det som går* lämnar lägger en kedja av ett eller två byten?
  *
  *   node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-chain.ts <veckan.json> <dumpen.json> [--chains 1,2] [--targets 60] [--per-unit 8]
- *                                                                                  [--candidates 300] [--passes 1] [--out rader.jsonl]
+ *                                                                                  [--candidates 300] [--passes 1] [--product] [--max-moved 30] [--out rader.jsonl]
  *
  *   `--chains` hur många lektioner en kedja får flytta; `--targets` hur många av en brickas tider som prövas; `--per-unit` och `--candidates` är sökningens egna gränser
- *   (`--per-unit 0` är alla landningar); `--passes` tar de överblivna ett varv till så länge något läggs.
+ *   (`--per-unit 0` är alla landningar); `--passes` tar de överblivna ett varv till så länge något läggs. `--product` kör i stället produktens egen omgång, *Får flytta* (`fillByMoving`), med
+ *   högst `--max-moved` flyttade i allt, över samma överblivna och i samma två världar.
  *
  *   <veckan.json>  en vecka ur first-schedule-export.py (eller form_week.py)
  *   <dumpen.json>  vad first-schedule-fill.ts --dump skrev för samma vecka: det lagda och de överblivna
@@ -23,7 +24,8 @@
 import { execSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { costOf, roomsByFit, type PossibleSubject, type PossibleWorld } from '../../src/calendar/possible-times';
-import { pointsOf, startTimesOf, type FillWorld } from '../../src/board-fill/fill-plan';
+import { fillByMoving } from '../../src/board-fill/fill-move';
+import { pointsOf, startTimesOf, type FillLeft, type FillWorld } from '../../src/board-fill/fill-plan';
 import { windowOfFrames } from '../../src/board-fill/fill-plan';
 import { classesWithoutBreakAmong } from '../../src/swaps/lunch-break';
 import { searchMakeRoom } from '../../src/swaps/swap-make-room';
@@ -98,6 +100,20 @@ async function main(): Promise<void> {
   const templateOf = (key: string): SwapLesson => lessonOf(requirementOf.get(key.split('#')[0]!)!, key);
   const laid: SwapLesson[] = dump.laid.map((entry) => ({ ...templateOf(entry.key), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true }));
   console.log(`# ${dump.week} ${dump.rounds}: ${laid.length} lagda, ${dump.left.length} kvar, ${load()}`);
+
+  if (process.argv.includes('--product')) {
+    const maxMoved = Number(flag('max-moved', '30'));
+    for (const variant of ['låst', 'öppet'] as const) {
+      const started = Date.now();
+      const standing: FillWorld = { ...world, data: { ...world.data, lessons: [...world.data.lessons, ...laid.map((lesson) => (variant === 'låst' ? lesson : { ...lesson, isLocked: false, isGenerated: true }))] } };
+      const left: FillLeft[] = dump.left.map((key) => ({ brick: { key, lesson: templateOf(key) }, reason: 'NO_FREE_START', freeStarts: 0 }));
+      const moving = await fillByMoving(standing, window, [], left, { maxMoved, deadline: started + Number(flag('budget', '600000')), stepMinutes: 5, starts: 'POINTS', judge: (sets) => Promise.resolve(sets.map(() => true)), limit: Number(flag('limit', '2')), targets: Number(flag('compare', '6')), searchTargets: Number(flag('search', '30')) });
+      const row = { week: dump.week, rounds: dump.rounds, chain: 'product', variant, maxMoved, leftBefore: dump.left.length, placed: moving.placed.length, moved: moving.moved.length, leftAfter: moving.left.length, ms: Date.now() - started, load: load() };
+      console.log(`# chain ${JSON.stringify(row)}`);
+      if (out) appendFileSync(out, `${JSON.stringify(row)}\n`);
+    }
+    return;
+  }
 
   for (const chain of chains) {
     const depth = chain;

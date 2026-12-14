@@ -66,7 +66,7 @@ export { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY };
  *
  * "FÅR FLYTTA" (E7a PR 2, fill-move.ts). Nothing that stands is moved unless the schemaläggare says so, with a cap (`mayMove.max`): the bricks the fill left for want of a time
  * or a room are then asked of E5a's Gör plats, which lessons that stand in their way may go to a free place, and what it finds is `moved` in the answer (never a lesson the
- * generation keeps, one level, lessons that stand alone). Ta in writes each brick's moves first, through the hand edit's own write (MasterLessonsService.updateIn: judged,
+ * generation keeps, a chain of two lessons at most, lessons that stand alone). Ta in writes each brick's moves first, through the hand edit's own write (MasterLessonsService.updateIn: judged,
  * logged, locked by the move, announced, the families told in Direkt), and then the brick, in the same transaction and under the same version.
  */
 
@@ -378,7 +378,7 @@ export class BoardFillService {
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
-        // "Får flytta": the bricks the plan left for want of a time or a room, laid by moving the lesson that stands in their way, up to the cap, with what the proposal's time has left.
+        // "Får flytta": the bricks the plan left for want of a time or a room, laid by moving the lessons that stand in their way, up to the cap, with what the proposal's time has left.
         let plan = planned;
         let moved: FillMoved[] = [];
         if (dto.mayMove !== undefined) {

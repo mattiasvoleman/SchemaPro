@@ -52,7 +52,8 @@ const world = (): FillWorld => ({
     ...base.data,
     lessons: [lessonOf('A', 1, 480, { roomId: 'r1' }), lessonOf('B', 1, 540, { isLocked: true }), lessonOf('D', 2, 480, { roomId: 'r9' }), lessonOf('E', 2, 540, { isLocked: true })],
     posts: [],
-    constraints: [{ resourceType: 'TEACHER', userId: 'T', roomId: null, studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 2, startMinutes: 0, endMinutes: 1440 }],
+    // The brick's teacher is closed on Tuesday and Wednesday, so that the one time the round asks about is A's.
+    constraints: [2, 3].map((dayOfWeek) => ({ resourceType: 'TEACHER', userId: 'T', roomId: null, studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek, startMinutes: 0, endMinutes: 1440 })),
   } as SwapData,
   rooms: [],
   wishes: [],
@@ -98,33 +99,33 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     ]);
   });
 
-  it('leaves a set that would take the cap over, and asks the search for no more units than the cap and the three a brick is allowed leave', async () => {
+  it('leaves a set that would take the cap over, and asks the search for no more units than the cap and the two lessons of a chain leave', async () => {
     searchGives(answer([{ unit: unitOf(lessonOf('A', 1, 480, { roomId: 'r1' })), to: at(3, 480) }, { unit: unitOf(lessonOf('D', 2, 480, { roomId: 'r9' })), to: at(3, 540) }]));
     const result = await run({ maxMoved: 1 });
     expect(result.placed).toEqual([]);
     expect(result.left.map((entry) => entry.brick.key)).toEqual(['k1']);
     expect(result.stats.thrown).toEqual({ size: 1, notAlone: 0, notOrderable: 0 });
     // The brick and one lesson to move: two units.
-    expect((searchMakeRoom as jest.Mock).mock.calls[0]![0]).toMatchObject({ maxUnits: 2, depth: 1 });
+    expect((searchMakeRoom as jest.Mock).mock.calls[0]![0]).toMatchObject({ maxUnits: 2, depth: 2 });
     await run({ maxMoved: 2 });
     expect((searchMakeRoom as jest.Mock).mock.calls[1]![0]).toMatchObject({ maxUnits: 3 });
     await run({ maxMoved: 30 });
-    // Never more than three lessons for a brick, whatever the cap: the brick and three.
-    expect((searchMakeRoom as jest.Mock).mock.calls[2]![0]).toMatchObject({ maxUnits: 4 });
+    // Never more than two lessons for a brick, whatever the cap: the brick and two.
+    expect((searchMakeRoom as jest.Mock).mock.calls[2]![0]).toMatchObject({ maxUnits: 3 });
   });
 
-  it('leaves a set of more lessons than a brick may have moved, whatever the cap: Ta in takes three a brick (the DTO) and refuses a proposal of four, and the line is the round\'s own, not only the number it asks the search for (g567)', async () => {
-    const four = [1, 2, 3, 4].map((n) => ({ unit: unitOf(lessonOf(`M${n}`, 1 + (n % 3), 480 + 60 * n)), to: at(3, 480 + 60 * n) }));
+  it('leaves a set of more lessons than a chain moves, whatever the cap, and the line is the round\'s own, not only the number it asks the search for (g567, E15)', async () => {
+    const three = [1, 2, 3].map((n) => ({ unit: unitOf(lessonOf(`M${n}`, 1 + (n % 3), 480 + 60 * n)), to: at(3, 480 + 60 * n) }));
     // The lessons the answer names stand in the school (the round reads each of them there).
-    const school = (): FillWorld => ({ ...world(), data: { ...world().data, lessons: [...world().data.lessons, ...four.map((entry) => entry.unit.members[0]!)] } as SwapData });
-    searchGives(answer(four));
+    const school = (): FillWorld => ({ ...world(), data: { ...world().data, lessons: [...world().data.lessons, ...three.map((entry) => entry.unit.members[0]!)] } as SwapData });
+    searchGives(answer(three));
     const result = await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }));
     expect(result.placed).toEqual([]);
     expect(result.moved).toEqual([]);
     expect(result.stats.thrown).toEqual({ size: 1, notAlone: 0, notOrderable: 0 });
-    // Three are laid: the line is at three and not under it.
-    searchGives(answer(four.slice(0, 3)));
-    expect((await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }))).placed.map((entry) => entry.moves)).toEqual([3]);
+    // Two are laid: the line is at two and not under it.
+    searchGives(answer(three.slice(0, 2)));
+    expect((await fillByMoving(school(), WINDOW, [], left(), options({ maxMoved: 30 }))).placed.map((entry) => entry.moves)).toEqual([2]);
   });
 
   it('counts a set that moves nothing but the brick as thrown for no guard: it is no set of moves, and its size is not the reason (g719 finding 6)', async () => {
@@ -142,9 +143,17 @@ describe('what the move round does with a set of moves it is given (g546 L-6)', 
     expect(result.stats.thrown).toEqual({ size: 0, notAlone: 1, notOrderable: 0 });
   });
 
-  it('leaves a set where a lesson lands on the place another lesson that moves leaves: no order of one-lesson writes makes it safe', async () => {
-    // A goes to Tuesday 08:00 where D stands and D goes on to Wednesday: written A first, A lands on D; D first, D is where A... one of them is always on the other.
+  it('gives a chain in the order it is written in: the lesson that leaves its place first, and then the one that takes it', async () => {
+    // A goes to Tuesday 08:00 where D stands, and D goes on to Wednesday: written A first, A would land on D.
     searchGives(answer([{ unit: unitOf(lessonOf('A', 1, 480, { roomId: 'r1' })), to: at(2, 480) }, { unit: unitOf(lessonOf('D', 2, 480, { roomId: 'r9' })), to: at(3, 480) }]));
+    const result = await run();
+    expect(result.moved.map((entry) => entry.lessonId)).toEqual(['D', 'A']);
+    expect(result.placed.map((entry) => entry.moves)).toEqual([2]);
+    expect(result.stats.thrown).toEqual({ size: 0, notAlone: 0, notOrderable: 0 });
+  });
+
+  it('leaves a set where two lessons trade places: no order of one-lesson writes makes it safe', async () => {
+    searchGives(answer([{ unit: unitOf(lessonOf('A', 1, 480, { roomId: 'r1' })), to: at(2, 480) }, { unit: unitOf(lessonOf('D', 2, 480, { roomId: 'r9' })), to: at(1, 480) }]));
     const result = await run();
     expect(result.placed).toEqual([]);
     expect(result.moved).toEqual([]);
