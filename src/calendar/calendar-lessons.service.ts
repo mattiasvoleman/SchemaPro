@@ -495,7 +495,7 @@ export class CalendarLessonsService {
     const schoolId = requireSchoolId(user);
     if (!options.locked) {
       await enterGrundschemaWrite(tx, schoolId);
-      await lockAbsent(tx, [id]);
+      await lockAbsent(tx, [id], [], [teacherId]);
       await lockLessons(tx, [id]);
     }
     const store = options.store ?? this.directStore(tx, user);

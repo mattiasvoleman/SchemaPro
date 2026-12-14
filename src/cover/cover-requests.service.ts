@@ -597,7 +597,7 @@ export class CoverRequestsService {
     // teacher since the lookup): theirs to place no more, not a request gone.
     if (lines.length === 0) throw senderGone();
     const pairs = lines.map((line) => ({ absenceId: line.absenceId, lessonId: line.calendarLessonId }));
-    await lockAbsent(tx, pairs.map((pair) => pair.lessonId), pairs.map((pair) => pair.absenceId));
+    await lockAbsent(tx, pairs.map((pair) => pair.lessonId), pairs.map((pair) => pair.absenceId), [teacherId]);
     await lockLessons(tx, pairs.map((pair) => pair.lessonId));
     // THE LOCK THAT MAKES THE FIRST YES THE ONLY ONE: any number of colleagues
     // answering together queue here, on the one request, and the first through

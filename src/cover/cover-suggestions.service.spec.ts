@@ -853,14 +853,19 @@ describe('CoverSuggestionsService', () => {
         { lessonId: LOW, absenceId: ABSENCE, userId: S },
       ];
       tx.$executeRaw.mockClear();
+      // Somebody is away: the rows' statements are sent (lockAbsent stops after the locks when there is nobody).
+      tx.$executeRaw.mockResolvedValue(1);
       await expect(service.apply(D, { basis, items }, testUser())).rejects.toBeDefined();
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => sql as unknown as { sql: string; values: unknown[] });
-      // The absent teachers' rows first (lockAbsent, U14); no one of them here, so the absences' statement is not sent.
-      expect(locks[1]!.sql).toContain('FOR KEY SHARE');
-      expect(locks[2]!.sql).toContain('ORDER BY "id" FOR UPDATE');
-      expect(locks[2]!.values).toEqual([[LOW, HIGH]]);
-      expect(locks[3]!.sql).toContain('cover-teacher');
-      expect(locks[3]!.values).toEqual([[S, P]]);
+      // The per-person locks of the absent and of those the apply puts in, then the absent teachers' rows and their absences (lockAbsent, U14).
+      expect(locks[1]!.sql).toContain('UNION SELECT v FROM unnest');
+      expect(locks[1]!.values).toContainEqual(expect.arrayContaining([S, P]));
+      expect(locks[2]!.sql).toContain('FOR KEY SHARE');
+      expect(locks[3]!.sql).toContain('FOR KEY SHARE');
+      expect(locks[4]!.sql).toContain('ORDER BY "id" FOR UPDATE');
+      expect(locks[4]!.values).toEqual([[LOW, HIGH]]);
+      expect(locks[5]!.sql).toContain('cover-teacher');
+      expect(locks[5]!.values).toEqual([[S, P]]);
     });
 
     it('apply writes what the day decided before it writes the notices, and gives the store the day’s läsår', async () => {
@@ -893,6 +898,7 @@ describe('CoverSuggestionsService', () => {
       expect(cover.decideInTransaction).not.toHaveBeenCalled();
 
       tx.$executeRaw.mockClear();
+      tx.$executeRaw.mockResolvedValue(1);
       await expect(service.apply(D, { basis, items }, testUser())).resolves.toEqual({ applied: 1 });
       // Each decision reads and writes through the day's store, never the transaction one lesson at a time.
       expect(cover.decideInTransaction).toHaveBeenCalledWith(
@@ -902,12 +908,14 @@ describe('CoverSuggestionsService', () => {
         expect.objectContaining({ lesson: expect.any(Function), writeDecision: expect.any(Function), openQuestions: expect.any(Function) }),
       );
       expect(cover.afterCommit).toHaveBeenCalledTimes(1);
-      // The day's lock, then the absent teachers' rows, then the lessons', then the people's.
+      // The day's lock, then the people's locks and the absent teachers' rows, then the lessons', then the people's locks again (already held).
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => (sql as { sql: string }).sql);
       expect(locks[0]).toContain("'cover:'");
-      expect(locks[1]).toContain('FOR KEY SHARE');
-      expect(locks[2]).toContain('FOR UPDATE');
-      expect(locks[3]).toContain('cover-teacher');
+      expect(locks[1]).toContain('UNION SELECT v FROM unnest');
+      expect(locks[2]).toContain('FOR KEY SHARE');
+      expect(locks[3]).toContain('FOR KEY SHARE');
+      expect(locks[4]).toContain('FOR UPDATE');
+      expect(locks[5]).toContain('cover-teacher');
     });
 
     it('apply, pressed again after a lost answer: done only when every item is already this administrator’s decision, behind the write’s own locks', async () => {
@@ -917,6 +925,7 @@ describe('CoverSuggestionsService', () => {
         query.where && 'decidedByUserId' in query.where ? [decided] : [],
       );
       tx.$executeRaw.mockClear();
+      tx.$executeRaw.mockResolvedValue(1);
       await expect(service.apply(D, { basis: '0'.repeat(64), items }, testUser())).resolves.toEqual({ applied: 0, alreadyApplied: 1 });
       expect(cover.decideInTransaction).not.toHaveBeenCalled();
       expect(cover.afterCommit).not.toHaveBeenCalled();
@@ -927,9 +936,16 @@ describe('CoverSuggestionsService', () => {
         OR: [{ absenceId: ABSENCE, calendarLessonId: LESSON, substituteId: S }],
       });
       const locks = tx.$executeRaw.mock.calls.map(([sql]) => (sql as { sql: string }).sql);
-      expect(locks.slice(0, 4)).toEqual([expect.stringContaining("'cover:'"), expect.stringContaining('FOR KEY SHARE'), expect.stringContaining('FOR UPDATE'), expect.stringContaining('cover-teacher')]);
+      expect(locks.slice(0, 6)).toEqual([
+        expect.stringContaining("'cover:'"),
+        expect.stringContaining('UNION SELECT v FROM unnest'),
+        expect.stringContaining('FOR KEY SHARE'),
+        expect.stringContaining('FOR KEY SHARE'),
+        expect.stringContaining('FOR UPDATE'),
+        expect.stringContaining('cover-teacher'),
+      ]);
       const askedAt = tx.teacherAbsenceCover.findMany.mock.invocationCallOrder[tx.teacherAbsenceCover.findMany.mock.calls.indexOf(asked)]!;
-      expect(tx.$executeRaw.mock.invocationCallOrder[3]!).toBeLessThan(askedAt);
+      expect(tx.$executeRaw.mock.invocationCallOrder[5]!).toBeLessThan(askedAt);
 
       // One item missing among them: stale, as before.
       const two = [...items, { lessonId: '66666666-6666-4666-8666-666666666666', absenceId: ABSENCE, userId: P }];

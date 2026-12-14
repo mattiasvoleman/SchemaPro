@@ -228,8 +228,8 @@ describe('CalendarLessonsService', () => {
 
       await service.cancel(LESSON_ID, { reason: 'Sjuk', cause: 'TEACHER_UNAVAILABLE' }, testUser());
 
-      // The absent teacher's rows are held before the lesson is written (lockAbsent, U14).
-      expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.findIndex(([sql]) => (sql as { sql: string }).sql.includes('FOR KEY SHARE'))]!)
+      // The absent teacher's lock and rows are taken before the lesson is written (lockAbsent, U14).
+      expect(tx.$executeRaw.mock.invocationCallOrder[tx.$executeRaw.mock.calls.findIndex(([sql]) => (sql as { sql: string }).sql.includes('"TeacherAbsences"'))]!)
         .toBeLessThan(tx.calendarLesson.update.mock.invocationCallOrder[0]!);
       expect(tx.teacherAbsence.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -255,7 +255,7 @@ describe('CalendarLessonsService', () => {
       await service.cancel(LESSON_ID, { reason: 'Brandövning', cause: 'MANUAL' }, testUser());
       expect(tx.teacherAbsenceCover.create).not.toHaveBeenCalled();
       // Another cause writes no decision, and holds nobody's rows.
-      expect(tx.$executeRaw.mock.calls.filter(([sql]) => (sql as { sql: string }).sql.includes('FOR KEY SHARE'))).toEqual([]);
+      expect(tx.$executeRaw.mock.calls.filter(([sql]) => (sql as { sql: string }).sql.includes('"TeacherAbsences"'))).toEqual([]);
 
       tx.teacherAbsence.findMany.mockResolvedValue([]);
       await service.cancel(LESSON_ID, { cause: 'TEACHER_UNAVAILABLE' }, testUser());
@@ -1236,7 +1236,7 @@ describe('CalendarLessonsService', () => {
         return Promise.resolve([]);
       });
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string }) => {
-        order.push(sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
+        order.push(sql.sql.includes('UNION SELECT v FROM unnest') ? 'people' : sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
         return Promise.resolve(1);
       });
       tx.calendarLesson.findFirst.mockImplementation((query: Query) => {
@@ -1246,8 +1246,8 @@ describe('CalendarLessonsService', () => {
 
       await service.assignSubstitute(LESSON_ID, { teacherId: SUB_ID }, testUser());
 
-      // The people and their absences (lockAbsent), then the lesson, then the substitute.
-      expect(order.slice(0, 6)).toEqual(['publication', 'absent', 'absent', 'lesson', 'teacher', 'clash']);
+      // The people's locks (the substitute's among them), then the absent people and their absences (lockAbsent), then the lesson, then the substitute.
+      expect(order.slice(0, 7)).toEqual(['publication', 'people', 'absent', 'absent', 'lesson', 'teacher', 'clash']);
     });
 
     it('tells the cover board the lesson’s day changed, after the commit', async () => {

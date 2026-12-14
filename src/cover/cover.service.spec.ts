@@ -143,13 +143,13 @@ describe('CoverService', () => {
         return Promise.resolve([]);
       });
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string }) => {
-        order.push(sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
+        order.push(sql.sql.includes('UNION SELECT v FROM unnest') ? 'people' : sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher');
         return Promise.resolve(1);
       });
 
       await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser());
 
-      expect(order.slice(0, 5)).toEqual(['publication', 'absent', 'absent', 'lesson', 'teacher']);
+      expect(order.slice(0, 6)).toEqual(['publication', 'people', 'absent', 'absent', 'lesson', 'teacher']);
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
         where: { calendarLessonId: LESSON, teacherId: { in: [A] } },
       });
@@ -390,10 +390,15 @@ describe('CoverService', () => {
       ]);
 
       tx.$executeRaw.mockClear();
+      // Somebody of them is away: the rows' statements are sent (lockAbsent stops after the locks when there is nobody).
+      tx.$executeRaw.mockResolvedValue(1);
       await cover.undo(LESSON, ABSENCE, testUser());
 
-      // The absent teacher's row first (lockAbsent, U14): the undo puts that teacher back on the lesson.
-      expect((tx.$executeRaw.mock.calls[0]![0] as { sql: string }).sql).toContain('FOR KEY SHARE');
+      // The people's per-person locks first, with the ones the undo puts back beside the absent, then their rows (lockAbsent, U14).
+      const [people, rows_] = tx.$executeRaw.mock.calls.map(([statement]) => statement as { sql: string; values: unknown[] });
+      expect(people!.sql).toContain('UNION SELECT v FROM unnest');
+      expect(people!.values).toContainEqual([A]);
+      expect(rows_!.sql).toContain('FOR KEY SHARE');
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
         where: { calendarLessonId: LESSON, teacherId: S, role: 'SUBSTITUTE' },
       });
@@ -615,8 +620,11 @@ describe('CoverService', () => {
         decision({ removedTeachers: [{ teacherId: B, role: 'ASSISTANT' }, { teacherId: A, role: 'LEAD' }] }),
       ]);
       const locks: string[] = [];
+      const putBack: unknown[] = [];
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string; values: unknown[] }) => {
-        locks.push(sql.sql.includes('FOR KEY SHARE') ? 'absent' : `${sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher'}:${String(sql.values[0])}`);
+        const kind = sql.sql.includes('UNION SELECT v FROM unnest') ? 'people' : sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher';
+        if (kind === 'people') putBack.push(...sql.values);
+        locks.push(kind === 'people' || kind === 'absent' ? kind : `${kind}:${String(sql.values[0])}`);
         return Promise.resolve(1);
       });
       await cover.bulk(
@@ -626,7 +634,9 @@ describe('CoverService', () => {
         },
         testUser(),
       ).catch(() => undefined);
-      expect(locks.slice(0, 5)).toEqual(['absent', 'absent', `lesson:${LESSON}`, `teacher:${A}`, `teacher:${B}`]);
+      expect(locks.slice(0, 6)).toEqual(['people', 'absent', 'absent', `lesson:${LESSON}`, `teacher:${A}`, `teacher:${B}`]);
+      // Both who may be put back are in the people's one statement.
+      expect(putBack).toContainEqual([B, A]);
     });
   });
 

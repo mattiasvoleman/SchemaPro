@@ -454,11 +454,12 @@ describe('CoverRequestsService', () => {
         .find((call) => call.text.includes('"CalendarLessons"') && call.text.includes('FOR UPDATE'))!;
       expect(lessonLock.order).toBeLessThan(requestLock.order);
       expect(requestLock.order).toBeLessThan(pairs.order);
-      // And the absent teachers' rows before any of them (lockAbsent, U14).
-      const held = tx.$executeRaw.mock.calls
-        .map(([statement], index) => ({ text: sqlOf(statement), order: tx.$executeRaw.mock.invocationCallOrder[index]! }))
-        .find((call) => call.text.includes('FOR KEY SHARE'))!;
-      expect(held.order).toBeLessThan(lessonLock.order);
+      // And before any of them the per-person locks of the absent and of the one who says yes, in one statement (lockAbsent, U14).
+      const people = tx.$executeRaw.mock.calls
+        .map(([statement], index) => ({ text: sqlOf(statement), values: (statement as { values?: unknown[] }).values ?? [], order: tx.$executeRaw.mock.invocationCallOrder[index]! }))
+        .find((call) => call.text.includes('UNION SELECT v FROM unnest'))!;
+      expect(people.values).toContainEqual([BO]);
+      expect(people.order).toBeLessThan(lessonLock.order);
     });
 
     it('tells the colleague who comes second that it is taken, and writes nothing', async () => {

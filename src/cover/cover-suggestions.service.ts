@@ -223,7 +223,7 @@ export class CoverSuggestionsService {
       await lockCoverDay(tx, schoolId, date);
       const timezone = await schoolTimezone(tx, schoolId);
       const stale = (await basisOf(tx, date, timezone)) !== dto.basis;
-      await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId));
+      await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId), userIds);
       await lockLessonsTogether(tx, lessonIds);
       await lockTeachersTogether(tx, userIds);
       if (stale) {
