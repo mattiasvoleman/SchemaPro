@@ -141,8 +141,12 @@ def run(args: argparse.Namespace) -> None:
             first = next(other for other, (earlier, _) in variants.items() if earlier["request"] == variant["request"])
             if first != arm:
                 same[arm] = first
+        proven: set[str] = set()  # INFEASIBLE is a proof: no other seed changes it, and the arm is not run again
         for seed in range(1, args.seeds + 1):
             for arm, (variant, units) in variants.items():
+                if arm in proven:
+                    emit({"week": name, "arm": arm, "seed": seed, "status": "INFEASIBLE", "proven": True}, out)
+                    continue
                 if arm in same:
                     emit({"week": name, "arm": arm, "seed": seed, "sameAs": same[arm]}, out)
                     continue
@@ -150,6 +154,8 @@ def run(args: argparse.Namespace) -> None:
                 load = uptime()
                 row = {"week": name, "arm": arm, "units": len(units), "seed": seed, "mode": args.mode, "budget": args.budget if args.mode == "clock" else None, "detBudget": args.det_budget if args.mode == "count" else None, "loadBefore": load}
                 row.update(measured(variant["request"], args, seed))
+                if row.get("status") == "INFEASIBLE":
+                    proven.add(arm)
                 emit(row, out)
 
 
