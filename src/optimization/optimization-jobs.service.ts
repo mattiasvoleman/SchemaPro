@@ -975,7 +975,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
     rules?: ScheduleRules,
     startFrom?: StartRequest,
   ): Promise<void> {
-    // True once the engine has answered and the week has been written (triggerScheduling returned): what fails after it is the write of the run's own end.
+    // True once triggerScheduling has returned: the engine has answered and, when the answer was a timetable, the week was written (it also returns when nothing was, an INFEASIBLE or a TIMEOUT).
+    // What fails after it is the write of the run's own end, and its stored sentence is worded for both: "what it wrote, if it wrote anything".
     let answered = false;
     try {
       // Inside the try, not before it. This is the first database write after
@@ -1057,7 +1058,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
    * find its basis changed and throw it away. The run ends GENERATE_STALE, as it always has, and the answer goes with it.
    */
   private async fail(jobId: string, user: AuthenticatedUser, failure: RunFailure): Promise<void> {
-    await this.prisma.withRls(user, async (tx) => {
+    // Made once more as the run's end is (run): the same read and the same write twice is the same row, and a run whose failure was not stored stays RUNNING until its lease runs out (g736b).
+    await retryOnceIfBusyOrConflictOrConnectionLost(() => this.prisma.withRls(user, async (tx) => {
       const held = await tx.optimizationJob.findUnique({ where: { id: jobId }, select: { answerStoredAt: true } });
       const stale = failure.code === GENERATE_STALE;
       const kept = held?.answerStoredAt != null && !stale;
@@ -1072,7 +1074,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
           finishedAt: new Date(),
         },
       });
-    });
+    }), (error) => this.logger.warn(`Optimization job failure is written once more [jobId=${jobId}, ${errorName(error)}]`));
   }
 
   /** Starts renewing the run's lease, and remembers it for a restart (onModuleDestroy). */

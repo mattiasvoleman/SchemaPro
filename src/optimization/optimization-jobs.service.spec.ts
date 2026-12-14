@@ -840,6 +840,29 @@ describe('OptimizationJobsService', () => {
         );
       });
 
+      it('is made once more when the database aborted it for another writer (a deadlock), and the run ends SUCCEEDED', async () => {
+        const deadlock = new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock.', { code: 'P2034', clientVersion: 'test' });
+        tx.optimizationJob.update.mockRejectedValueOnce(deadlock).mockResolvedValue({});
+
+        await runPrivate();
+
+        expect(succeededWrites()).toHaveLength(2);
+        expect(tx.optimizationJob.update.mock.calls.some(([arg]) => arg.data.status === 'FAILED')).toBe(false);
+      });
+
+      it('stores the end that was not recorded even when the pool is full for the failure\'s own write once: the run does not stay RUNNING for its lease', async () => {
+        const busy = () => new Error('timeout exceeded when trying to connect');
+        tx.optimizationJob.update.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValue({});
+
+        await runPrivate();
+
+        const failedWrites = tx.optimizationJob.update.mock.calls.filter(([arg]) => arg.data.status === 'FAILED');
+        expect(failedWrites).toHaveLength(2);
+        expect(tx.optimizationJob.update).toHaveBeenLastCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ status: 'FAILED', error: RUN_END_NOT_RECORDED_DETAIL, errorCode: 'DATABASE_BUSY' }) }),
+        );
+      });
+
       it('leaves what is not the database\'s as it was: a bug after the answer says what it was', async () => {
         tx.optimizationJob.update.mockRejectedValueOnce(new TypeError('x is not a function')).mockResolvedValue({});
 
