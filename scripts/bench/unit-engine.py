@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""E16: lägger motorn mer om ett ämnes grupper i en årskurs ligger vid samma tid? Mätt utan motorändring: enheterna skrivs som parallella block (`blockId`, som begäran redan har).
+
+    ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/unit-engine.py count <veckokatalog> [--weeks a,b]
+    ENGINE_ROOT=... <venv>/bin/python scripts/bench/unit-engine.py run <veckokatalog> [--weeks a,b] [--arms base,units,units3,units2] [--seeds 2] [--budget 540] [--mode clock|count]
+        [--det-budget 4] [--out f.jsonl]
+    ENGINE_ROOT=... <venv>/bin/python scripts/bench/unit-engine.py hold <veckokatalog> <läggningskatalog> [--rounds grade-desc+u+g] [--weeks a,b] [--seeds 2] [--budget 540] [--out f.jsonl]
+
+`<veckokatalog>` kommer ur first-schedule-export.py (eller form_week.py), `<läggningskatalog>` ur first-schedule-fill.ts --units --dump.
+
+ENHETERNA (som E14:s, src/board-fill/fill-units.ts, så långt motorns block går): ett ämnes undervisningsgrupper i en årskurs, med lika många lektioner av samma längd, olika lärare, inga gemensamma elever och elever ur
+minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. `units` är alla sådana grupper, `units3` och `units2` delar dem i enheter om högst tre respektive två grupper.
+
+ARMARNA: `base` är begäran som den är. Allt annat lika.
+
+`hold` är Håll resten (M10 (b)): påfyllningens lektioner i enheterna hålls som `fixedLessons` (arm `held-units`) mot lika många andra lagda lektioner, slumpade (`held-others`).
+
+Varje rad bär lasten (`uptime`). Skriptet läser korpusen och motorn och ändrar ingenting i optimization-engine/.
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import hashlib
+import importlib.util
+import json
+import os
+import random
+import sys
+import uuid
+from pathlib import Path
+
+ENGINE_ROOT = Path(os.environ.get("ENGINE_ROOT") or Path(__file__).resolve().parents[2] / "optimization-engine").resolve()
+sys.path.insert(0, str(ENGINE_ROOT))
+sys.path.insert(0, str(ENGINE_ROOT / "benchmarks"))
+os.environ.setdefault("API_KEY", "benchmark-key-0000000000000000000000")
+os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
+
+ARMS = {"base": 0, "units": 99, "units3": 3, "units2": 2}
+
+
+def units_of(request: dict, max_size: int) -> list[list[dict]]:
+    """Enheterna i en begäran, var och en högst `max_size` krav."""
+    classes = {group["id"] for group in request.get("groups", [])}
+    conflicts: dict[str, set[str]] = collections.defaultdict(set)
+    for a, b in request.get("groupConflicts", []):
+        conflicts[a].add(b)
+        conflicts[b].add(a)
+    families: dict[tuple, list[dict]] = collections.defaultdict(list)
+    for row in request["requirements"]:
+        if row["studentGroupId"] in classes or row.get("blockId") or row.get("lockedDays") or not row.get("teacherId"):
+            continue
+        key = (row["subjectId"], row.get("minGradeLevel"), row.get("maxGradeLevel"), row["lessonsPerWeek"], row["minutesPerLesson"], row.get("recurrence", "ALL_WEEKS"),
+               row.get("minutesBefore", 0), row.get("minutesAfter", 0), json.dumps(row.get("periods")))
+        families[key].append(row)
+    units: list[list[dict]] = []
+    for rows in families.values():
+        left = sorted(rows, key=lambda row: row["id"])
+        while len(left) >= 2:
+            unit: list[dict] = []
+            for row in list(left):
+                if len(unit) >= max_size:
+                    break
+                clash = any(row["teacherId"] == other["teacherId"] or row["studentGroupId"] == other["studentGroupId"] or other["studentGroupId"] in conflicts[row["studentGroupId"]] for other in unit)
+                if not clash:
+                    unit.append(row)
+                    left.remove(row)
+            pupils_of = set().union(*[conflicts[row["studentGroupId"]] & classes for row in unit]) if unit else set()
+            if len(unit) >= 2 and len(pupils_of) >= 2:
+                units.append(unit)
+    return units
+
+
+def with_units(document: dict, max_size: int) -> tuple[dict, list[list[dict]]]:
+    """Veckan med enheterna som block. `max_size` 0 lämnar den som den är."""
+    request = json.loads(json.dumps(document["request"]))
+    units = units_of(request, max_size) if max_size else []
+    ids = {row["id"]: str(uuid.UUID(bytes=hashlib.md5(f"e16-unit-{unit[0]['id']}".encode()).digest(), version=4)) for unit in units for row in unit}
+    for row in request["requirements"]:
+        if row["id"] in ids:
+            row["blockId"] = ids[row["id"]]
+    return {**document, "request": request}, units
+
+
+def weeks_of(weeks_dir: Path, only: str) -> list[tuple[str, dict]]:
+    wanted = [name for name in only.split(",") if name]
+    return [(file.stem, json.loads(file.read_text())) for file in sorted(weeks_dir.glob("*.json")) if not wanted or file.stem in wanted]
+
+
+def uptime() -> str:
+    return os.popen("uptime").read().split("load average", 1)[-1].lstrip("s: ").strip()
+
+
+def emit(row: dict, out) -> None:
+    print(json.dumps(row), flush=True)
+    if out:
+        out.write(json.dumps(row) + "\n")
+        out.flush()
+
+
+def measured(request_json: dict, args: argparse.Namespace, seed: int) -> dict:
+    import corpus_measure
+    from app.exceptions import InvalidScheduleInputError
+    from app.schemas.schedule import OptimizeScheduleRequest
+
+    try:
+        request = OptimizeScheduleRequest.model_validate(request_json)
+        result = corpus_measure.measure_request(request, mode=args.mode, budget=args.budget, deterministic_budget=args.det_budget, seed=seed)
+    except InvalidScheduleInputError as refusal:
+        return {"status": "REFUSED", "code": getattr(refusal, "code", None), "params": getattr(refusal, "params", None)}
+    return {key: result[key] for key in ("status", "conflictCodes", "firstScheduleSeconds", "firstScheduleDeterministic", "totalSeconds", "load") if key in result}
+
+
+def count(args: argparse.Namespace) -> None:
+    for name, document in weeks_of(Path(args.weeks_dir), args.weeks):
+        total = sum(row["lessonsPerWeek"] for row in document["request"]["requirements"])
+        for arm, size in ARMS.items():
+            if not size:
+                continue
+            units = units_of(document["request"], size)
+            inside = sum(row["lessonsPerWeek"] for unit in units for row in unit)
+            print(f"{name}\t{arm}\t{len(units)} enheter\t{sum(len(unit) for unit in units)} krav\t{inside} av {total} lektioner", flush=True)
+
+
+def run(args: argparse.Namespace) -> None:
+    out = open(args.out, "a") if args.out else None
+    for name, document in weeks_of(Path(args.weeks_dir), args.weeks):
+        for arm in args.arms.split(","):
+            variant, units = with_units(document, ARMS[arm])
+            for seed in range(1, args.seeds + 1):
+                load = uptime()
+                row = {"week": name, "arm": arm, "units": len(units), "seed": seed, "mode": args.mode, "budget": args.budget if args.mode == "clock" else None, "detBudget": args.det_budget if args.mode == "count" else None, "loadBefore": load}
+                row.update(measured(variant["request"], args, seed))
+                emit(row, out)
+
+
+def hold(args: argparse.Namespace) -> None:
+    spec = importlib.util.spec_from_file_location("first_schedule_engine", Path(__file__).with_name("first-schedule-engine.py"))
+    engine = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(engine)
+    ask = engine._ask_module()
+    out = open(args.out, "a") if args.out else None
+    for name, document in weeks_of(Path(args.weeks_dir), args.weeks):
+        dump = Path(args.laid_dir) / f"{name}.{args.rounds}.json"
+        if not dump.exists():
+            continue
+        laid = json.loads(dump.read_text())["laid"]
+        members = {row["id"] for unit in units_of(document["request"], ARMS["units"]) for row in unit}
+        inside = [row for row in laid if row["requirementId"] in members]
+        outside = [row for row in laid if row["requirementId"] not in members]
+        for seed in range(1, args.seeds + 1):
+            for arm, held in (("held-units", inside), ("held-others", random.Random(seed).sample(outside, min(len(inside), len(outside))))):
+                request = ask.question(document, engine.standing_of(held), "FIXED", "free")
+                row = {"week": name, "arm": arm, "held": len(held), "seed": seed, "mode": args.mode, "budget": args.budget, "loadBefore": uptime()}
+                row.update(measured(request, args, seed))
+                emit(row, out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("count", "run", "hold"):
+        command = commands.add_parser(name)
+        command.add_argument("weeks_dir")
+        if name == "hold":
+            command.add_argument("laid_dir")
+            command.add_argument("--rounds", default="grade-desc+u+g")
+        command.add_argument("--weeks", default="")
+        if name != "count":
+            command.add_argument("--seeds", type=int, default=2)
+            command.add_argument("--budget", type=float, default=540.0)
+            command.add_argument("--mode", choices=("clock", "count"), default="clock")
+            command.add_argument("--det-budget", type=float, default=4.0)
+            command.add_argument("--out", default="")
+        if name == "run":
+            command.add_argument("--arms", default="base,units,units3,units2")
+    args = parser.parse_args()
+    {"count": count, "run": run, "hold": hold}[args.command](args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
