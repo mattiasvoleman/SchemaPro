@@ -906,6 +906,13 @@ Walk the full product loop once, in order:
   (`DEPARTED_PEOPLE_LOGIN_PARKED`, and the pass is settled as
   `LoginParked`), and the provider is asked only every fourteenth night after its
   last try, so a login somebody has put right is taken by itself.
+  **An API without `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` deletes no
+  login.** The night counts as failed like any other, so a departed person who
+  was invited is not pseudonymised and is parked after seven nights, and the
+  provider is never asked. The API starts all the same, logging `SUPABASE_URL /
+  SUPABASE_SERVICE_ROLE_KEY not set — user invitations are disabled.`, and the
+  administrator's start page says whether invitations are configured. Set the two
+  variables (§5): the next night that tries the login takes it.
 - **The read log (läslogg)**: every gateway read of another person's data
   (people, rosters, attendance, absence and leave, guardian links, posts and
   load, staff absences, SS12000 reads with a key) writes a
