@@ -263,5 +263,6 @@ describe("Lägg det som går about the marked bricks", () => {
     expect(within(dialog).getByText("Du har markerat 161 brickor, och ett förslag rymmer högst 160. Avmarkera några, eller ta en klass eller en årskurs i taget.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /^Föreslå$/ })).toBeDisabled();
     expect(proposed()).toHaveLength(0);
-  });
+    // 161 bricks drawn in jsdom take 3.7 s on a Mac at a load of 19, so a heavier load passes Vitest's 5 s: the time is the draw's, not a wait for something (K3).
+  }, 30_000);
 });

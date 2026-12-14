@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
 import * as problems from './problems';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * K2c: every throw whose sentence has a value baked into it, held to its code and to what the web's sentence is written from.
@@ -12,7 +13,7 @@ import * as problems from './problems';
  *
  * The three refusals of a TimplanCredits key have one sentence and three codes, chosen by the key: timplan-credits.service.spec.ts holds those.
  */
-const SRC = join(__dirname, '..');
+const SRC = pristine(join(__dirname, '..'));
 const CODES: Record<string, string> = Object.fromEntries(Object.entries(problems) as Array<[string, string]>);
 
 /** [file, the start of the sentence as the source writes it, code, the params as the source writes them]. */
