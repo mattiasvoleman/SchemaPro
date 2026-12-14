@@ -31,6 +31,7 @@ import {
   mapTeacherQualificationRows,
   mapTeacherRows,
   normalizeHeader,
+  statesAnyPost,
   formatLengthSpec,
   parseLengthSpec,
   teacherQualificationsToCsv,
@@ -40,6 +41,25 @@ import {
 } from "./csv";
 
 const BOM = "﻿";
+
+// ---------------------------------------------------------------------------
+// statesAnyPost: the gateway's statesAPost (import.service.ts), which a profile that does not decide is refused whole for
+// ---------------------------------------------------------------------------
+
+describe("statesAnyPost", () => {
+  const person = { firstName: "Karin", lastName: "Ek", email: "karin.ek@example.com" };
+  it.each([
+    ["no post column", {}, false],
+    ["a percentage", { employmentPercent: 80 }, true],
+    ["a nedsättning alone", { reductionPercent: 10 }, true],
+    ["an avtal alone", { contractKind: "FERIE" }, true],
+    ["a signature alone", { signature: "KEK" }, true],
+    ["a blank signature", { signature: "  " }, false],
+  ])("reads %s as the gateway does", (_name, post, states) => {
+    expect(statesAnyPost([{ ...person }, { ...person, ...post }])).toBe(states);
+    expect(statesAnyPost([{ ...person }])).toBe(false);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // normalizeHeader

@@ -3245,7 +3245,7 @@
     "weekFailed": "The week picker could not be loaded.",
     "weekLoading": "Loading the weeks…",
     "editFromHint": "Before the week the lesson stands as it is. The weeks are set by this choice.",
-    "editFromBlock": "The lesson is in the block {block}. A block is split as a whole, so the lesson cannot be changed from a given week on its own: do it on the block's card, where the block's lessons stand together.",
+    "editFromBlock": "The lesson is in the block {block}. A block is split as a whole, so the lesson cannot be changed from a given week on its own. Change the whole block, or do not split.",
     "editMerge": "Put together with the half from {date}",
     "editMergeFirst": "Put together with the half from the start of the year",
     "historySplit": "{lesson}: changed from {date}",

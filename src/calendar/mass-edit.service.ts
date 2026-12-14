@@ -6,6 +6,7 @@ import { couldHaveMadeRoom, ringOf } from './mass-edit-plan';
 import { outOfTime } from '../common/bulk';
 import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict, rawKeyRefusal, writeConflict } from '../common/utils/prisma-errors';
+import { safeParams } from '../common/utils/safe-params';
 import { PrismaService } from '../database/prisma.service';
 import { KEY_PLAN_ROWS, renewKeyPlansForRemoval, ROWS_PER_LESSON } from '../database/plan-hygiene';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
@@ -285,13 +286,6 @@ function capOfItems(items: ReadonlyArray<{ patch: object }>): number {
   return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map((kind) => MASS_EDIT_CAPS[kind]));
 }
 
-/** The strings and finite numbers of a refusal's `params`, which is what a problem forwards (http-exception.filter.ts safeParams), or undefined for none. */
-function flatParams(params: unknown): Record<string, string | number> | undefined {
-  if (typeof params !== 'object' || params === null) return undefined;
-  const flat = Object.entries(params).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || Number.isFinite(entry[1]));
-  return flat.length > 0 ? Object.fromEntries(flat) : undefined;
-}
-
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
 function refusalOf(error: unknown): Refusal | null {
   if (!(error instanceof HttpException)) return null;
@@ -304,7 +298,7 @@ function refusalOf(error: unknown): Refusal | null {
   if (typeof code !== 'string' || !(refusing.includes(code) || (error.getStatus() === 409 && code.startsWith('MERGE_')))) return null;
   const reasons = typeof body.params?.reasons === 'string' ? body.params.reasons : typeof body.params?.reason === 'string' ? body.params.reason : '';
   const missing = code === BLOCK_CARD_STALE && typeof body.params?.lessonIds === 'string' && body.params.lessonIds !== '' ? body.params.lessonIds : undefined;
-  const params = flatParams(body.params);
+  const params = safeParams(body.params);
   return { code, message: typeof body.message === 'string' ? body.message : '', reasons: reasons === '' ? [] : reasons.split(','), ...(params ? { params } : {}), ...(missing ? { missing } : {}) };
 }
 

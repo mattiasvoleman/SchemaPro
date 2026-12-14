@@ -270,8 +270,9 @@ export function cardsOf(
       for (const lesson of here) if (!inCard.includes(lesson)) apart.set(lesson.id, name);
     }
   }
+  // A lesson Generera wrote from a förläggning is refused first as LESSON_IS_PLACED (lesson-split.service.ts asks it before the block), so it is left out: its editor says that, not the block.
   const together = new Map<string, string>(
-    [...byBlock].flatMap(([blockId, placed]) => ((postsOf.get(blockId) ?? 0) > 1 ? placed.map((lesson) => [lesson.id, names.get(blockId) ?? unnamed] as const) : [])),
+    [...byBlock].flatMap(([blockId, placed]) => ((postsOf.get(blockId) ?? 0) > 1 ? placed.filter((lesson) => lesson.fromPlacement !== true).map((lesson) => [lesson.id, names.get(blockId) ?? unnamed] as const) : [])),
   );
   return { cards, cardOf, apart, byBlock, together };
 }

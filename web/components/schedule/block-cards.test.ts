@@ -49,6 +49,8 @@ describe("cardsOf", () => {
     // A block of one post is cut alone, and a parked lesson has no editor.
     expect(whole([lesson("a-ty", "ty7", "de")], posts.filter((post) => post.subjectId !== "fr"))).toEqual([]);
     expect(whole([lesson("a-ty", "ty7", "de", { isParked: true })])).toEqual([]);
+    // A lesson written from a förläggning is refused as placed before the block is asked (lesson-split.service.ts), so its editor does not say the block.
+    expect(whole([lesson("a-ty", "ty7", "de", { fromPlacement: true }), lesson("b-fr", "fr7", "fr")])).toEqual([["b-fr", "Språkval åk 7"]]);
   });
 
   it("makes one card of the members standing in one slot, keyed by its first lesson", () => {

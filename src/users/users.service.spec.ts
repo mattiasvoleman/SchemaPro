@@ -1377,6 +1377,22 @@ describe('UsersService', () => {
       expect(report).toMatchObject({ sent: 0, alreadyRegistered: 0 });
       expect(report.errors).toEqual([{ userId: 'id-1', message: expect.any(String), code: 'REQUEST_NOT_VALID', params: { reason: 'INACTIVE_PEOPLE_CANNOT_BE_INVITED' } }]);
     });
+
+    it('gives a row the code of the refusal it is worded from with its strings and numbers, and a row of an error that has no code neither (the statement before the invitation fails)', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      tx.user.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+        where.id === 'id-1'
+          ? Promise.reject(new Error('connection lost'))
+          : Promise.reject(new ConflictException({ message: 'Meningen.', code: 'A_CODE', params: { count: 3, name: 'Kemi' } })),
+      );
+
+      const report = await service.inviteMany(['id-1', 'id-2'], testUser());
+
+      expect(report.errors).toEqual([
+        { userId: 'id-1', message: 'connection lost' },
+        { userId: 'id-2', message: 'Meningen.', code: 'A_CODE', params: { count: 3, name: 'Kemi' } },
+      ]);
+    });
   });
 
   describe('update', () => {

@@ -633,8 +633,14 @@ const CONTRACT_BY_WORD: Record<string, TeacherContractKind> = {
   semestertjanst: "SEMESTER",
 };
 
-/** Whether any mapped row of a teacher file states a tjänst, which makes its import write posts (import.service.ts statesAPost): a row that states one has its percentage. */
-export const statesAnyPost = (rows: readonly unknown[]): boolean => (rows as readonly TeacherRow[]).some((row) => row.employmentPercent !== undefined);
+/**
+ * Whether any mapped row of a teacher file states a tjänst, which makes its import write posts (import.service.ts statesAPost): a percentage, a nedsättning, an avtal or a signature (a blank one says
+ * nothing). The mapper lets none of the other three through without the percentage, but the gateway asks all four, and so does this: the two stay equal if the mapper's rule ever changes.
+ */
+export const statesAnyPost = (rows: readonly unknown[]): boolean =>
+  (rows as readonly TeacherRow[]).some(
+    (row) => row.employmentPercent !== undefined || row.reductionPercent !== undefined || row.contractKind !== undefined || (row.signature !== undefined && row.signature.trim() !== ""),
+  );
 
 /**
  * Teacher rows: name and e-mail, plus the optional post.

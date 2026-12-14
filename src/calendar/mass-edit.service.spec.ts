@@ -190,6 +190,17 @@ describe('MassEditService', () => {
     expect(masters.updateIn.mock.calls.map((call) => call[1]).sort()).toEqual([L1, L2, L3].sort());
   });
 
+  it('keeps the numbers of a refusal\'s params on its row as well as the strings, and leaves a row with no flat param without the member (CHANGEOVER names its minutes and the day)', async () => {
+    const changeover = () => new ConflictException({ message: 'Krock.', code: 'MASTER_LESSON_REFUSED', params: { reason: 'CHANGEOVER', reasons: 'CHANGEOVER', resource: 'TEACHER', minutes: 10, day: 2, start: '08:00', end: '09:00' } });
+    const bare = () => new ConflictException({ message: 'Utan.', code: 'LESSON_IS_PLACED' });
+    const { service } = build([row(L1, 8), row(L2, 9)], writes({ [L1]: () => { throw changeover(); }, [L2]: () => { throw bare(); } }));
+    const result = await service.edit(dto([L1, L2].map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } })), { dryRun: true, onClash: 'PARK' }), user);
+    expect(result.lessons).toEqual([
+      { lessonId: L1, status: 'REFUSED', code: 'MASTER_LESSON_REFUSED', message: 'Krock.', reasons: ['CHANGEOVER'], params: { reason: 'CHANGEOVER', reasons: 'CHANGEOVER', resource: 'TEACHER', minutes: 10, day: 2, start: '08:00', end: '09:00' } },
+      { lessonId: L2, status: 'REFUSED', code: 'LESSON_IS_PLACED', message: 'Utan.', reasons: [] },
+    ]);
+  });
+
   it('says the reasons the judge named, lesson by lesson, in the order the request gave them, in a dry run that writes no version and keeps nothing', async () => {
     const { service, versions } = build([row(L1, 8), row(L2, 9), row(L3, 10)], writes({ [L1]: () => { throw refused('TEACHER,ROOM'); }, [L3]: () => { throw refused('FRAME', 'MASTER_LESSON_REFUSED'); } }));
     const result = await service.edit(dto([L1, L2, L3].map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } })), { dryRun: true, onClash: 'PARK' }), user);

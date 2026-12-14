@@ -23,6 +23,7 @@ import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { addDays } from '../common/year-rollover';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { listNames, rethrowPrismaError } from '../common/utils/prisma-errors';
+import { safeParams } from '../common/utils/safe-params';
 import { lockTeachers } from '../cover/cover-decisions';
 import {
   InvitationRefused,
@@ -1710,8 +1711,8 @@ function codedOf(error: unknown): { code?: string; params?: Record<string, strin
   if (typeof body !== 'object' || body === null) return {};
   const { code, params } = body as { code?: unknown; params?: unknown };
   if (typeof code !== 'string') return {};
-  const flat = typeof params === 'object' && params !== null ? Object.entries(params).filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || Number.isFinite(entry[1])) : [];
-  return { code, ...(flat.length > 0 ? { params: Object.fromEntries(flat) } : {}) };
+  const flat = safeParams(params);
+  return { code, ...(flat ? { params: flat } : {}) };
 }
 
 /** Whether an error is an HttpException carrying this `code`: the bulk invitation counts some refusals and reports the rest. */
@@ -1724,7 +1725,7 @@ function isCoded(error: unknown, code: string): boolean {
 function addressRequired(role: UserRole): BadRequestException {
   const who = role === 'TEACHER' ? 'En lärare' : role === 'SCHOOL_ADMIN' ? 'En administratör' : 'Personen';
   return new BadRequestException({
-    message: `${who} behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
+    message: `${who} behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
     code: ADDRESS_REQUIRED,
     params: { role },
   });
