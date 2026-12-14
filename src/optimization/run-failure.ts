@@ -38,25 +38,15 @@ export const GENERATE_FAILED_UNEXPECTED = 'GENERATE_FAILED_UNEXPECTED';
 export const ENGINE_ANSWER_KEPT = 'ENGINE_ANSWER_KEPT';
 
 /**
- * What a run stores when its database failure came AFTER the engine's answer, in the write of the run's own end: the week was written in the transaction before it (triggerScheduling
- * returned), so "nothing was written" and "the timetable is unchanged" would be false of it. The code stays the failure's, so the page words it as before; the sentence says what is
- * true (g736 F2).
+ * A run whose engine had answered and whose week was written (triggerScheduling returned) and then failed: the failure is that of the write of the run's own end, and every
+ * sentence of the failure's code that says nothing was written would be false of it (g736 F2, g736b F1). It is stored as this code, which the page has a sentence of its own for.
  */
+export const GENERATE_END_NOT_RECORDED = 'GENERATE_END_NOT_RECORDED';
 export const RUN_END_NOT_RECORDED_DETAIL = 'The run had finished, but the server could not record its end. What it wrote, if it wrote anything, is in the timetable: look at it before you try again.';
 
-/** The failures of the database whose sentence says nothing was written or that the timetable is unchanged. */
-const DATABASE_FAILURE_CODES: ReadonlySet<string> = new Set([
-  DATABASE_BUSY,
-  DATABASE_CONNECTION_LOST,
-  GENERATE_WRITE_CONFLICT,
-  GENERATE_LOCK_TIMEOUT,
-  GENERATE_DATABASE_ERROR,
-  TRANSACTION_TIMED_OUT,
-]);
-
-/** `failure` as it is stored when the engine had answered and the week was written before it: a database failure then is the failure of the end's write, and says so. */
+/** `failure` as it is stored when the engine had answered before it: the end that was not recorded, with what failed kept beside it as `cause`. */
 export function failureAfterTheAnswer(failure: RunFailure): RunFailure {
-  return DATABASE_FAILURE_CODES.has(failure.code) ? { ...failure, message: RUN_END_NOT_RECORDED_DETAIL } : failure;
+  return { message: RUN_END_NOT_RECORDED_DETAIL, code: GENERATE_END_NOT_RECORDED, params: { cause: failure.code }, subjectIds: [] };
 }
 
 export interface RunFailure {

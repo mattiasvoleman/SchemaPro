@@ -1042,7 +1042,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
         finishedAt: new Date(),
       }), (error) => this.logger.warn(`Optimization job end is written once more [jobId=${jobId}, ${errorName(error)}]`));
     } catch (error) {
-      this.logger.warn(`Optimization job failed [jobId=${jobId}]`);
+      // The error's name too: an end that was not recorded stores only its code, so what broke it is told here.
+      this.logger.warn(`Optimization job failed [jobId=${jobId}, ${errorName(error)}]`);
       const failure = runFailureOf(error, (refused) => (refused instanceof WorkDaysRefusal ? refused.subjectIds : []));
       await this.fail(jobId, user, answered ? failureAfterTheAnswer(failure) : failure).catch(() => undefined);
     } finally {
