@@ -304,6 +304,29 @@ describe("CsvImportDialog disabled states", () => {
     expect(importButton()).toBeDisabled();
   });
 
+  // A file that states a tjänst writes posts, which the gateway refuses whole for anybody who does not decide (import.service.ts importTeachers).
+  const POSTS_CSV = BOM + "fornamn;efternamn;epost;tjanst_procent\r\nKarin;Ek;karin.ek@example.com;80\r\n";
+  it.each([
+    ["does not offer the import of a teacher file with a tjänst to a profile that does not decide, and says why", false, POSTS_CSV, false],
+    ["offers it to a profile that decides", true, POSTS_CSV, true],
+    ["offers a teacher file without a tjänst to a profile that does not decide", false, TEACHERS_CSV, true],
+  ])("%s", async (_name, mayWritePosts, content, offered) => {
+    const user = userEvent.setup();
+    renderDialog({ mayWritePosts });
+
+    await switchKind(user, "teachers");
+    await uploadCsv(user, content);
+    await screen.findByText("rowsReady(count=1)");
+
+    if (offered) {
+      await waitFor(() => expect(importButton()).toBeEnabled());
+      expect(screen.queryByText("postsNeedDecider")).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText("postsNeedDecider")).toBeInTheDocument();
+      expect(importButton()).toBeDisabled();
+    }
+  });
+
   it("lets teachers import without any academic year", async () => {
     supabaseState.years = [];
     const user = userEvent.setup();

@@ -14,6 +14,8 @@ vi.mock("./subject-factors-table", () => ({
   SubjectFactorsTable: () => <div data-testid="subject-factors" />,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+const me = vi.hoisted(() => ({ adminProfile: undefined as string | undefined }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ profile: me.adminProfile === undefined ? {} : { adminProfile: me.adminProfile }, school: null }) }));
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
@@ -125,6 +127,23 @@ describe("StaffingPolicyCard", () => {
       unstaffedGeneration: "ALLOW",
       shareEmploymentWithIntegrations: false,
     });
+  });
+
+  it("leaves the integration switch off for a profile that does not decide, says why, and saves the stored value unchanged", async () => {
+    const user = userEvent.setup();
+    me.adminProfile = "SCHEMALAGGARE";
+    state.data = { id: "p1", fullTimeTeachingMinutesPerWeek: null, fullTimeRegulatedHoursPerYear: 1360, fullTimeAnnualHours: 1767, workDaysPerYear: 194, semesterHoursPerWeek: 40, qualificationMode: "WARN", overAllocationMode: "WARN", overAllocationTolerancePercent: 10, loadModel: "MINUTES", unstaffedGeneration: "ALLOW", shareEmploymentWithIntegrations: true };
+    try {
+      render(<StaffingPolicyCard />);
+      const share = await screen.findByRole("switch", { name: "shareWithIntegrations" });
+      await waitFor(() => expect(share).toHaveAttribute("aria-checked", "true"));
+      expect(share).toBeDisabled();
+      expect(screen.getByText("shareNeedsDecider")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ shareEmploymentWithIntegrations: true }));
+    } finally {
+      me.adminProfile = undefined;
+    }
   });
 
   it("keeps the integration switch on a save and sends a flip", async () => {

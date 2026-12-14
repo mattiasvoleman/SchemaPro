@@ -176,6 +176,30 @@ describe("InviteAllDialog", () => {
     expect(screen.getByRole("button", { name: "Bjud in 10 personer" })).toBeEnabled();
   });
 
+  it("says why from the catalogue where the gateway named the refusal, as it wrote it where it did not, and never its log's English", async () => {
+    const user = userEvent.setup();
+    setup({
+      count: 4,
+      pending: [ids(4)],
+      send: async () => ({
+        sent: 1,
+        alreadyRegistered: 0,
+        errors: [
+          { userId: "id-2", message: "Could not send the invitation email. Please try again.", code: "INVITATION_EMAIL_FAILED" },
+          { userId: "id-3", message: "Personen går inte att bjuda in just nu." },
+          { userId: "id-4", message: "Unique constraint failed on the fields: (`authId`)" },
+        ],
+      }),
+    });
+
+    await user.click(screen.getByRole("button", { name: "Bjud in 4 personer" }));
+
+    expect(await screen.findByText("Inbjudan kunde inte skickas. Försök igen.")).toBeInTheDocument();
+    expect(screen.getByText("Personen går inte att bjuda in just nu.")).toBeInTheDocument();
+    expect(screen.queryByText(/Unique constraint|Could not send/)).not.toBeInTheDocument();
+    expect(screen.getByText(sv.common.problemServer)).toBeInTheDocument();
+  });
+
   it("does not say that everybody is invited when some could not be: it says how many, offers Ta om, and counts those people once when they go", async () => {
     const user = userEvent.setup();
     let calls = 0;

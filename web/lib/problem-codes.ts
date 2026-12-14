@@ -179,6 +179,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   LEAVE_REQUEST_NOT_FOUND: [],
   LESSON_CHANGED: [],
   LESSON_DATE_FORM: [],
+  LESSON_IS_PLACED: [],
   LESSON_LENGTHS_MISMATCH: [],
   LESSON_LENGTHS_TOO_MANY_KINDS: [],
   LESSON_LENGTH_OFF_GRID: ["minutes", "slot", "below", "above"],

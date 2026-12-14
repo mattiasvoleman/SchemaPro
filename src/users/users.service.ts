@@ -23,6 +23,7 @@ import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { addDays } from '../common/year-rollover';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { listNames, rethrowPrismaError } from '../common/utils/prisma-errors';
+import { safeParams } from '../common/utils/safe-params';
 import { lockTeachers } from '../cover/cover-decisions';
 import {
   InvitationRefused,
@@ -275,7 +276,8 @@ export interface BulkInvitationReport {
    * invitation. A mass invitation taken up again after a stop, a refusal or a closed tab therefore invites nobody twice.
    */
   alreadyInvited: number;
-  errors: { userId: string; message: string }[];
+  /** `code` and the flat `params` of the refusal, when it has them: what a client writes the sentence from in its reader's language. */
+  errors: { userId: string; message: string; code?: string; params?: Record<string, string | number> }[];
   /**
    * Set when the project's mail limit was spent: the rest of the people were NOT tried, and `notTried` says how many. A refusal that
    * was the same for the next person is a reason to stop, not a failure of each of them.
@@ -734,6 +736,7 @@ export class UsersService {
             error instanceof Error
               ? error.message
               : 'Inbjudan kunde inte skickas.',
+          ...codedOf(error),
         });
       } finally {
         this.invitingNow.delete(key);
@@ -1701,6 +1704,17 @@ export interface UninvitedPerson {
 export type UninvitedOutcome = { outcome: 'CREATED' } | { outcome: 'KNOWN' } | { outcome: 'REFUSED'; error: unknown };
 export const UNINVITED_BATCH = 500;
 
+/** The `code` and flat `params` a refusal carries, for a report's row; nothing for any other error. */
+function codedOf(error: unknown): { code?: string; params?: Record<string, string | number> } {
+  if (!(error instanceof HttpException)) return {};
+  const body = error.getResponse();
+  if (typeof body !== 'object' || body === null) return {};
+  const { code, params } = body as { code?: unknown; params?: unknown };
+  if (typeof code !== 'string') return {};
+  const flat = safeParams(params);
+  return { code, ...(flat ? { params: flat } : {}) };
+}
+
 /** Whether an error is an HttpException carrying this `code`: the bulk invitation counts some refusals and reports the rest. */
 function isCoded(error: unknown, code: string): boolean {
   if (!(error instanceof HttpException)) return false;
@@ -1711,7 +1725,7 @@ function isCoded(error: unknown, code: string): boolean {
 function addressRequired(role: UserRole): BadRequestException {
   const who = role === 'TEACHER' ? 'En lärare' : role === 'SCHOOL_ADMIN' ? 'En administratör' : 'Personen';
   return new BadRequestException({
-    message: `${who} behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
+    message: `${who} behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.`,
     code: ADDRESS_REQUIRED,
     params: { role },
   });

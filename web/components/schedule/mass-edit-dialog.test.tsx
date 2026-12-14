@@ -119,6 +119,28 @@ describe("Flytta: asking before writing", () => {
     });
   });
 
+  it("says a refused row from the catalogue where the row has the code and params, and as the gateway wrote it where it has not", async () => {
+    const user = userEvent.setup();
+    post.mockResolvedValue(
+      answer({
+        going: 0,
+        clashing: 3,
+        lessons: [
+          clash("a", { message: "Gatewayens svenska.", params: { reason: "FRAME" } }),
+          clash("b", { code: "LESSON_CHANGED", message: "Gatewayens svenska om b." }),
+          clash("c", { code: "A_CODE_WITHOUT_A_SENTENCE", message: "Gatewayens mening om c." }),
+        ],
+      }),
+    );
+    draw({ lessons: ["a", "b", "c"].map((id) => lesson(id)) });
+    await shiftBy(user, "1");
+    await user.click(screen.getByRole("button", { name: "Pröva" }));
+    expect(await screen.findByText(/Tiden ligger utanför ramtiden för klassens stadium/)).toBeTruthy();
+    expect(screen.getByText(/Lektionen har ändrats av någon annan sedan sidan läste den/)).toBeTruthy();
+    expect(screen.getByText(/Gatewayens mening om c\./)).toBeTruthy();
+    expect(screen.queryByText(/Gatewayens svenska/)).toBeNull();
+  });
+
   it("names the lessons that cannot go, five at most and the rest counted, each with the judge's sentence", async () => {
     const user = userEvent.setup();
     const many = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"].map((id) => clash(id));

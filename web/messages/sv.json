@@ -49,7 +49,7 @@
       "ACTIVITY_OWNS_BATCH": "Avbokningen hör till en schemabrytande aktivitet: ta bort aktiviteten i stället.",
       "ADDRESS_CHANGED_WHILE_INVITING": "Personens adress ändrades medan inbjudan skickades, så inloggningen sattes inte på personen. Skicka inbjudan igen, till den nya adressen.",
       "ADDRESS_OF_AN_INVITED_PERSON": "Personen är redan inbjuden och har en inloggning med sin adress, så adressen ändras inte härifrån. Ta bort personen och lägg till den igen, eller ändra adressen i skolans personregister om skolan har ett.",
-      "ADDRESS_REQUIRED": "{role, select, TEACHER {En lärare} SCHOOL_ADMIN {En administratör} other {Personen}} behöver en e-postadress: det är med den personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.",
+      "ADDRESS_REQUIRED": "{role, select, TEACHER {En lärare} SCHOOL_ADMIN {En administratör} other {Personen}} behöver en e-postadress: det är med den som personen bjuds in och loggar in. Bara elever och vårdnadshavare kan läggas upp utan.",
       "ADULT_DATE_OUT_OF_RANGE": "Myndig från ska ligga mellan {earliest} och {latest}: dagen eleven fyller 18, inte födelsedagen. En dag som redan har passerat gör eleven myndig direkt.",
       "ANALYSIS_RANGE": "Perioden är inte giltig. Ange både första och sista dagen eller ingen av dem, med första dagen inte efter den sista, och låt perioden ligga inom läsåret.",
       "API_KEY_INVALID": "API-nyckeln gäller inte.",
@@ -183,6 +183,7 @@
       "LEAVE_REQUEST_NOT_FOUND": "Ledighetsansökan finns inte längre.",
       "LESSON_CHANGED": "Lektionen har ändrats av någon annan sedan sidan läste den, och din ändring gjordes inte. Läs om schemat och gör ändringen igen om den fortfarande gäller.",
       "LESSON_DATE_FORM": "Dagen är inte skriven som ÅÅÅÅ-MM-DD. Skriv den så, till exempel 2026-08-17.",
+      "LESSON_IS_PLACED": "Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.",
       "LESSON_LENGTHS_MISMATCH": "Lektionslängderna stämmer inte med antalet lektioner och längden på den längsta. Ändra dem så att de stämmer, eller ange bara lektionslängderna.",
       "LESSON_LENGTHS_TOO_MANY_KINDS": "En timplanspost kan ha högst tre olika lektionslängder.",
       "LESSON_LENGTH_OFF_GRID": "{minutes} minuter går inte att lägga på schemat, som räknar i hela {slot}-minutersintervall. Närmast är {below} eller {above} minuter.",
@@ -1277,6 +1278,7 @@
     "noAddress": "Ingen adress",
     "noLogin": "Ingen inloggning",
     "emailOptionalHint": "Frivillig för elever och vårdnadshavare. Utan adress syns personen i listor, närvaro och schema, men kan inte logga in förrän en adress finns.",
+    "emailRequiredForRole": "{role, select, TEACHER {En lärare} SCHOOL_ADMIN {En administratör} other {Personen}} behöver en e-postadress: det är med den som personen bjuds in och loggar in. Lägg in en för att kunna spara.",
     "withoutAddressNote": "{count, plural, one {# person utan adress kan inte bjudas in} other {# personer utan adress kan inte bjudas in}}",
     "addressGivenAndInvited": "Adressen är sparad och inbjudan skickad.",
     "massInvite": {
@@ -3243,6 +3245,7 @@
     "weekFailed": "Veckoväljaren kunde inte laddas.",
     "weekLoading": "Laddar veckorna…",
     "editFromHint": "Före veckan står lektionen kvar som den är. Veckorna sätts av det här valet.",
+    "editFromBlock": "Lektionen är med i blocket {block}. Ett block delas som helhet, så lektionen kan inte ändras från en viss vecka ensam. Ändra hela blocket, eller dela inte.",
     "editMerge": "Slå ihop med halvan från {date}",
     "editMergeFirst": "Slå ihop med halvan från läsårets början",
     "historySplit": "{lesson}: ändrad från {date}",
@@ -5364,7 +5367,8 @@
     "createdWithoutClass": "{count, plural, one {# elev skapades utan klass.} other {# elever skapades utan klass.}} Ge dem en klass under Personer.",
     "withoutAddress": "{count, plural, one {# elev har ingen e-postadress i filen och skapas utan inloggning.} other {# elever har ingen e-postadress i filen och skapas utan inloggning.}} De syns i listor, närvaro och schema. En senare fil med adressen lägger den på eleven med samma förnamn, efternamn och klass.",
     "createdWithoutAddress": "{count, plural, one {# elev skapades utan e-postadress.} other {# elever skapades utan e-postadress.}} De kan inte bjudas in förrän en adress finns: ge dem en under Personer, eller läs in en fil med adresserna.",
-    "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen."
+    "rejectedByServer": "Servern tog inte emot filen, eftersom en cell har ett värde som inte går att spara. Inget importerades. Jämför filen med mallen.",
+    "postsNeedDecider": "Filen anger tjänst (tjänst %, nedsättning, avtal eller signatur), och en tjänst skriver bara rektor eller en fullständig administratör. Välj bort de kolumnerna ovan, eller be rektor läsa in filen."
   },
   "grades": {
     "grade": "{grade, plural, =0 {Förskoleklass} other {Åk #}}"
@@ -6261,6 +6265,7 @@
     "unitHintPercentFactor": "Med Faktor är procenten räknad tid: tjänstgöringsgraden × ämnets andel av lärarens räknade tid (minuter × faktor). SCB:s ämnesomfattning räknas på undervisningstid och tas i SCB-filen från lektionsminuterna, utan faktor.",
     "shareWithIntegrations": "Dela tjänstgöringsgrad och årsarbetstid med integrationer (SS12000)",
     "shareWithIntegrationsHint": "Av: /ss12000/v1/duties visar bara vem som har en tjänst, med signatur och mentorsuppdrag. På: även tjänstgöringsgrad i procent och, för ferietjänst, årsarbetstid i timmar. Nedsättning, eget riktmärke och anteckning delas aldrig. Med På syns ändå att en tjänst utan årsarbetstid är en semestertjänst. I båda lägena flyttas tjänstens ändringstid även när något som inte delas ändras — men aldrig vad som ändrades.",
+    "shareNeedsDecider": "Bara rektor eller en fullständig administratör ändrar det här.",
     "factor": {
       "tableTitle": "Faktor per ämne",
       "hint": "Tjänstgöring = lektionstid × ämnets faktor, 0,5–3 (1 = minuterna som de är). Faktorn är skolans per ämne och gäller alla läsår, även tidigare års siffror, och syns inte i lärarnas historik. Faktorerna sparas här; beräkningsmodellen när du sparar inställningarna.",
