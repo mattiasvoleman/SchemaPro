@@ -60,6 +60,8 @@
  *   (fp-ad) the same, what (fp-ac) does not hold (review g715): another school's lessons and year, another year of the school; three hand-overs at once (one version, one line a lesson,
  *          the year's lock); who the log names; the staff room told; the version restored puts the flags back on the same lessons.
  *   (fp-ae) the groups of a subject in a year with pupils from two classes (E14): proposed at one time, a room each, no block, taken in whole and locked.
+ *   (fp-ah) what stands in the way is said of the school as the proposal leaves it (E15): a brick the proposal laid holds a time of one it left, and is said as a brick of the proposal.
+ *   (fp-ai) what a lesson in the way holds, read from the database (E15): a room the subject's LOCK rule leaves as the only one, and a teacher who stands as a co-teacher.
  *   (fp-ag) a chain of two moves (E15): the lesson in the brick's one hour can only go where a second stands, which goes to a free place; Ta in writes the second first, and nothing clashes.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
@@ -93,7 +95,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah', 'ai'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 /** (fp-z)'s school, of its own. */
@@ -1659,6 +1661,94 @@ async function main(): Promise<void> {
       const clashes = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" x JOIN "MasterLessons" y ON x.id < y.id AND x."academicYearId" = y."academicYearId" AND x."dayOfWeek" = y."dayOfWeek" AND x."startTime" < y."endTime" AND y."startTime" < x."endTime" AND (x."teacherId" = y."teacherId" OR x."studentGroupId" = y."studentGroupId") WHERE x."academicYearId" = $1 AND x."isParked" = false AND y."isParked" = false AND x."recurrence" = 'ALL_WEEKS' AND y."recurrence" = 'ALL_WEEKS' AND (x.id = ANY($2::uuid[]) OR y.id = ANY($2::uuid[]))`, [seeded_.year, ids]);
       assert.equal(Number(clashes[0]!.n), 0, 'none of the three clashes with a teacher or a class');
     });
+    await check('(fp-ah) what stands in the way is said of the school as the proposal leaves it: a brick it laid holds a time of a brick it left, and is said as a brick of the proposal (E15, review of #751)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[25]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const first = seeded_.classes[0]!.id;
+      type Row = { id: string; day: number; start: string; end: string; teacherId: string; subjectId: string };
+      const minutesOf = (clockText: string): number => Number(clockText.slice(0, 2)) * 60 + Number(clockText.slice(3, 5));
+      const inBlock = new Set((await q<{ subjectId: string }>(`SELECT "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "blockId" IS NOT NULL`, [seeded_.year, first])).map((row) => row.subjectId));
+      const lessonsOf = (await q<Row>(`SELECT id, "dayOfWeek" AS day, "startTime"::text AS start, "endTime"::text AS "end", "teacherId", "subjectId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "isParked" = false AND "fromPlacement" = false AND "teacherId" IS NOT NULL ORDER BY "dayOfWeek", "startTime"`, [seeded_.year, first])).filter((row) => !inBlock.has(row.subjectId));
+      // Two lessons of the class, of two teachers, as long as each other; the first one's hour is the one hour both teachers are left, and it is free for the class once the first is taken out.
+      let pair: { one: Row; two: Row } | null = null;
+      for (const one of lessonsOf) {
+        for (const two of lessonsOf) {
+          if (one.id === two.id || one.teacherId === two.teacherId || minutesOf(one.end) - minutesOf(one.start) !== minutesOf(two.end) - minutesOf(two.start)) continue;
+          const [busy] = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2 AND "dayOfWeek" = $3 AND "startTime" < $5::time AND "endTime" > $4::time AND id <> $6`, [seeded_.year, two.teacherId, one.day, one.start, one.end, two.id]);
+          if (Number(busy!.n) === 0) {
+            pair = { one, two };
+            break;
+          }
+        }
+        if (pair) break;
+      }
+      assert.ok(pair, 'the fixture has two such lessons');
+      const { one, two } = pair;
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[one.id, two.id]]);
+      for (const teacher of [one.teacherId, two.teacherId]) {
+        for (const day of [1, 2, 3, 4, 5]) {
+          const rows: Array<[string, string]> = day === one.day ? [['07:00', one.start.slice(0, 5)], [one.end.slice(0, 5), '18:00']] : [['07:00', '18:00']];
+          for (const [from, to] of rows) if (from < to) await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`, [seeded_.school, teacher, day, from, to]);
+        }
+      }
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'CLASS', studentGroupId: first }, admin_);
+      assert.deepEqual([proposal_.placed.length, proposal_.left.length], [1, 1], `one brick takes the hour and the other is left: ${JSON.stringify([proposal_.placed, proposal_.left])}`);
+      const laid = proposal_.placed[0]!;
+      const times = proposal_.left[0]!.inTheWay;
+      // What it holds is the class and, when the two bricks are laid in the same room, the room too: the room is said first (TEACHER, ROOM, CLASS), so either is the answer here.
+      assert.ok(times && times.length === 1 && times[0]!.by.length === 1 && ['ROOM', 'CLASS'].includes(times[0]!.by[0]!.what), `one time with one lesson: ${JSON.stringify(times)}`);
+      assert.deepEqual([times![0]!.dayOfWeek, times![0]!.startMinutes, times![0]!.by[0]!.lessonId, times![0]!.by[0]!.subjectId, times![0]!.by[0]!.studentGroupId, times![0]!.by[0]!.locked], [one.day, minutesOf(one.start), null, laid.subjectId, first, true], 'the hour is held by the brick the proposal laid, which stands nowhere yet');
+    });
+
+    await check('(fp-ai) what a lesson in the way holds is read from the school: the one room the subject\'s LOCK rule leaves, and a co-teacher as the teacher (E15, review of #751)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[26]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const first = seeded_.classes[0]!.id;
+      type Row = { id: string; day: number; start: string; end: string; teacherId: string; subjectId: string; roomId: string | null; groupId: string };
+      const minutesOf = (clockText: string): number => Number(clockText.slice(0, 2)) * 60 + Number(clockText.slice(3, 5));
+      const all = await q<Row>(`SELECT m.id, m."dayOfWeek" AS day, m."startTime"::text AS start, m."endTime"::text AS "end", m."teacherId", m."subjectId", m."roomId", m."studentGroupId" AS "groupId" FROM "MasterLessons" m JOIN "Subjects" s ON s.id = m."subjectId" WHERE m."academicYearId" = $1 AND m."isParked" = false AND m."fromPlacement" = false AND m."teacherId" IS NOT NULL AND s."requiredRoomTypeId" IS NULL ORDER BY m."dayOfWeek", m."startTime", m.id`, [seeded_.year]);
+      const inBlock = new Set((await q<{ subjectId: string }>(`SELECT "subjectId" FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "blockId" IS NOT NULL`, [seeded_.year])).map((row) => row.subjectId));
+      const overlaps = (x: Row, y: Row) => x.day === y.day && x.start < y.end && y.start < x.end;
+      const busyWith = (teacher: string, at: Row, but: string[]) => all.some((row) => row.teacherId === teacher && overlaps(row, at) && !but.includes(row.id));
+      // The brick (gone) and a second hour (next): a lesson of the class taken out in each; in the first another class's lesson holds a room, in the second another class's lesson gets the brick's teacher as co-teacher.
+      let found: { gone: Row; holder: Row; next: Row; other: Row } | null = null;
+      for (const gone of all.filter((row) => row.groupId === first && !inBlock.has(row.subjectId))) {
+        const holder = all.find((row) => row.groupId !== first && row.roomId !== null && row.day === gone.day && row.start === gone.start && row.end === gone.end && row.teacherId !== gone.teacherId);
+        if (!holder) continue;
+        for (const next of all.filter((row) => row.groupId === first && row.day !== gone.day && minutesOf(row.end) - minutesOf(row.start) === minutesOf(gone.end) - minutesOf(gone.start) && !inBlock.has(row.subjectId))) {
+          if (busyWith(gone.teacherId, next, [next.id])) continue;
+          const other = all.find((row) => row.groupId !== first && row.day === next.day && row.start === next.start && row.end === next.end && row.teacherId !== gone.teacherId && !all.some((third) => third.roomId === holder.roomId && overlaps(third, row) && third.id !== row.id));
+          if (other) {
+            found = { gone, holder, next, other };
+            break;
+          }
+        }
+        if (found) break;
+      }
+      assert.ok(found, 'the fixture has two such hours');
+      const { gone, holder, next, other } = found;
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[gone.id, next.id]]);
+      await owner.query(`UPDATE "MasterLessons" SET "coTeacherId" = $2 WHERE id = $1`, [other.id, gone.teacherId]);
+      const [rule] = await q<{ id: string }>(`INSERT INTO "RoomPreferences" ("schoolId", "subjectId", kind, "updatedAt") VALUES ($1, $2, 'LOCK', now()) RETURNING id`, [seeded_.school, gone.subjectId]);
+      await owner.query(`INSERT INTO "RoomPreferenceRooms" ("schoolId", "preferenceId", "roomId") VALUES ($1, $2, $3)`, [seeded_.school, rule!.id, holder.roomId]);
+      // The teacher is closed all week but in the two hours.
+      for (const day of [1, 2, 3, 4, 5]) {
+        let from = '07:00';
+        for (const hour of [gone, next].filter((row) => row.day === day)) {
+          if (from < hour.start.slice(0, 5)) await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,$5,'UNAVAILABLE',now())`, [seeded_.school, gone.teacherId, day, from, hour.start.slice(0, 5)]);
+          from = hour.end.slice(0, 5);
+        }
+        if (from < '18:00') await owner.query(`INSERT INTO "AvailabilityConstraints" ("schoolId","resourceType","userId","dayOfWeek","startTime","endTime",type,"updatedAt") VALUES ($1,'TEACHER',$2,$3,$4,'18:00','UNAVAILABLE',now())`, [seeded_.school, gone.teacherId, day, from]);
+      }
+      const tray_ = await tray.trayOfYear(seeded_.year, undefined, admin_);
+      const brickView = tray_.bricks.find((entry) => entry.studentGroupId === first && entry.subjectId === gone.subjectId && entry.teacherId === gone.teacherId)!;
+      assert.ok(brickView, 'the lesson taken out is a brick');
+      const proposal_ = await fill.propose({ academicYearId: seeded_.year, scope: 'BRICKS', bricks: [{ postId: brickView.postId, teacherId: brickView.teacherId, minutes: brickView.minutes, nth: brickView.nth }] }, admin_);
+      assert.equal(proposal_.placed.length, 0, `the brick is left: ${JSON.stringify(proposal_.placed)}`);
+      const said = (proposal_.left[0]!.inTheWay ?? []).map((time) => `${time.dayOfWeek} ${time.startMinutes} ${time.by.map((blocker) => `${blocker.lessonId} ${blocker.what}`).join(',')}`).sort();
+      assert.deepEqual(said, [`${gone.day} ${minutesOf(gone.start)} ${holder.id} ROOM`, `${next.day} ${minutesOf(next.start)} ${other.id} TEACHER`].sort());
+    });
+
     await check('(fp-af) Ta in whose COMMIT waits past the 5 s for the year\'s lessons lock, and Lås upp whose lesson a writer holds past it, are 409 SCHEDULE_BUSY with nothing written, not a 500 (g675 I-3, U18)', async () => {
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[23]!, letters: 'AB', pupils: 8 });
       const admin_ = adminOf(seeded_);

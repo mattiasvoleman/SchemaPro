@@ -31,9 +31,19 @@ export interface FillBlockedTime {
   by: FillBlocker[];
 }
 
+/**
+ * The time the sentences under the left bricks may take after the proposal's own time is spent (milliseconds). It is all CPU, with no wait for the database, so that on the event loop it
+ * holds up every other request for as long as it runs: 33 to 37 ms a brick on the 724-lesson week of docs/DEPLOYMENT.md §35.14, which is 6 s for the 160 bricks a proposal may have left.
+ * 3 s is some one and a half times what the 724-lesson week needs on a loaded Mac: a bound, not a measurement of the host. A brick the time ran out before has no `inTheWay`, as a brick no lesson holds has none.
+ */
+export const FILL_BLOCKED_BUDGET_MS = 3_000;
+
 export interface FillBlockedOptions {
   stepMinutes: number;
   starts?: 'STEP' | 'POINTS';
+  /** After this time (on `now`) no brick is begun on. */
+  deadline?: number;
+  now?: () => number;
 }
 
 const whatOf = (brick: SwapLesson, blocker: SwapLesson, roomId: string | null): FillBlockerWhat => {
@@ -67,7 +77,9 @@ export function whatStandsInTheWay(
   const roomWorld = makeRoomWorldOf(possible, { otherRooms: true });
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
 
+  const now = options.now ?? Date.now;
   for (const { key, lesson } of lessons) {
+    if (options.deadline !== undefined && now() >= options.deadline) break;
     const unit = context.unitOf.get(lesson.id);
     if (!unit) continue;
     const subject: PossibleSubject = { unit, lesson, unplaced: true };

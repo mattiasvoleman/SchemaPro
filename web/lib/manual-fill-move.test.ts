@@ -62,7 +62,7 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(MANUAL).toContain("en låst lektion flyttas aldrig, inte heller en som Generera lagt från en förläggning (4.2), en med undantag (Lägg ändå, nedan) eller en som ligger tillsammans med andra");
     // A chain lands on a place the other moved lesson leaves, and is written after it; a ring has no order and is never proposed.
     expect(MOVE).toContain("const order = writeOrder(proposal, lesson.id, roomWorld.landingsClash);");
-    expect(MANUAL).toContain("En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra flyttade lektionen lämnar, och då skrivs den flytten först. Två lektioner byter aldrig plats med varandra.");
+    expect(MANUAL).toContain("En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra flyttade lektionen lämnar, och då skrivs den andra lektionens flytt först. Två lektioner byter aldrig plats med varandra.");
     expect(MANUAL).toContain("och en lektion som flyttas blir låst, som när du flyttar den själv");
   });
 
@@ -97,7 +97,7 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(MANUAL).toContain("Tider som en regel stänger, till exempel ramtiden eller lärarens spärrade tid, står inte med.");
     expect(read("src", "board-fill", "fill-blockers.ts")).toContain("if (way.closed || way.lessons.length === 0) continue;");
     expect(read("src", "board-fill", "fill-blockers.ts")).toContain("export const FILL_BLOCKED_TIMES = 2;");
-    expect(MANUAL).toContain("de två tider där minst står i vägen");
+    expect(MANUAL).toContain("de två tider där färst står i vägen");
   });
 
   it("quotes the row for a brick that was tried and cut off by the time, with N for the count, and says what the row before it says of a brick not begun", () => {

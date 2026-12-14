@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
@@ -31,7 +31,7 @@ import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
-import { whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
+import { FILL_BLOCKED_BUDGET_MS, whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
 import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
@@ -431,13 +431,19 @@ export class BoardFillService {
           ...plan.placed.map(standingFor),
         ];
         const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
-        const inTheWay = whatStandsInTheWay(
-          { ...around, data: { ...around.data, lessons: after } },
-          window,
-          leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
-          proposed,
-          { stepMinutes: 5, starts: 'POINTS' },
-        );
+        // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
+        let inTheWay = new Map<string, FillBlockedTime[]>();
+        try {
+          inTheWay = whatStandsInTheWay(
+            { ...around, data: { ...around.data, lessons: after } },
+            window,
+            leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
+            proposed,
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS },
+          );
+        } catch (error) {
+          Logger.warn(`Vad som står i vägen kunde inte läsas för förslaget: ${error instanceof Error ? error.message : String(error)}`, BoardFillService.name);
+        }
         for (const entry of leftEntries) {
           const times = inTheWay.get(entry.brick.key);
           left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });

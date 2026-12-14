@@ -81,6 +81,8 @@ describe("what the page asks for and is answered", () => {
     for (const name of ["FillBlocker", "FillBlockedTime"]) expect(sorted(fieldsOf(WEB, name)), name).toEqual(sorted(fieldsOf(BLOCKERS, name)));
     expect(BLOCKERS).toContain("export type FillBlockerWhat = 'TEACHER' | 'ROOM' | 'CLASS';");
     expect(WEB).toContain('what: "TEACHER" | "ROOM" | "CLASS";');
+    expect(MOVE).toContain("export const FILL_CHAIN_MOVES = 2;");
+    expect(WEB).toContain("export const FILL_CHAIN_MOVES = 2;");
   });
 
   it("reads fields the gateway sends, with the names it sends them by", () => {

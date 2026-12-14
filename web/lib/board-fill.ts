@@ -48,6 +48,9 @@ export interface FillLeft extends FillBrickView {
   inTheWay?: FillBlockedTime[];
 }
 
+/** The most lessons the gateway's chain moves for one brick (FILL_CHAIN_MOVES in src/board-fill/fill-move.ts, held by board-fill.contract.test.ts). */
+export const FILL_CHAIN_MOVES = 2;
+
 /** A lesson that holds a time a left brick might stand at (src/board-fill/fill-blockers.ts). */
 export interface FillBlocker {
   /** Null for a brick of this proposal, which stands nowhere yet. */
@@ -72,7 +75,8 @@ export function heldByLocks(left: readonly FillLeft[], releasable: ReadonlySet<s
   let ofRounds = 0;
   let others = 0;
   for (const entry of left) {
-    const locked = (entry.inTheWay ?? []).filter((time) => time.by.every((blocker) => blocker.locked && blocker.lessonId !== null));
+    // Only a time the chain could move after an unlock: it moves at most FILL_CHAIN_MOVES lessons (src/board-fill/fill-move.ts), so a time held by more is no time an unlock opens.
+    const locked = (entry.inTheWay ?? []).filter((time) => time.by.length <= FILL_CHAIN_MOVES && time.by.every((blocker) => blocker.locked && blocker.lessonId !== null));
     if (locked.some((time) => time.by.every((blocker) => releasable.has(blocker.lessonId!)))) ofRounds += 1;
     else if (locked.length > 0) others += 1;
   }

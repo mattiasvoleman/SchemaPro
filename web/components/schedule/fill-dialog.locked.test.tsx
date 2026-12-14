@@ -116,6 +116,8 @@ describe("vad som står i vägen för det som blev över", () => {
     await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1")])])] }));
     expect(await screen.findByText("I vägen: Måndag 09:00 Matematik 8A (läraren, låst)")).toBeTruthy();
     expect(screen.getByText("Inget av det här går att lägga med lektionerna låsta. Lås upp omgången, så kan kedjan flytta dem.")).toBeTruthy();
+    // The button is described by the sentence and by what unlocking does, as the round's own button is.
+    expect(screen.getByRole("button", { name: "Lås upp omgången" })).toHaveAccessibleDescription(/Inget av det här går att lägga.*Lås upp lämnar omgångens lektioner till motorn/);
     pressed("Lås upp omgången");
     await waitFor(() => expect(release).toHaveBeenCalledWith("y1", expect.arrayContaining(["l-post-8a.1", "l-post-8a.60"])));
     await screen.findByText("Lämnad till motorn.");
@@ -143,6 +145,43 @@ describe("vad som står i vägen för det som blev över", () => {
   });
 });
 
+describe("what an unlock promises (review of #751)", () => {
+  it("says nothing of an unlock for a time that more lessons hold than the chain moves", async () => {
+    await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1"), holding("l-post-8a.2"), holding("l-post-8a.3")])])] }));
+    expect(await screen.findByText(/I vägen: Måndag 09:00/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Lås upp omgången" })).toBeNull();
+    expect(screen.queryByText(/så kan kedjan flytta/)).toBeNull();
+  });
+
+  it("does not say that none of it can be laid when only some of what was left is held by locks", async () => {
+    const free: FillLeft = { ...leftWith([at([holding("l-post-8a.2", { locked: false })])]), key: "post-7a.2" };
+    await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1")])]), free] }));
+    expect(await screen.findByText("1 bricka har en tid som bara låsta lektioner från omgången håller. Lås upp den, så kan kedjan flytta dem.")).toBeTruthy();
+    expect(screen.queryByText(/Inget av det här går att lägga/)).toBeNull();
+  });
+
+  it("drops the proposal that was made with the lessons locked once they are unlocked, and does not tell the reader to unlock what was just unlocked", async () => {
+    await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1")])])] }));
+    await screen.findByText("Inget av det här går att lägga med lektionerna låsta. Lås upp omgången, så kan kedjan flytta dem.");
+    pressed("Lås upp omgången");
+    await screen.findByText("Lämnad till motorn.");
+    await waitFor(() => expect(screen.queryByText(/I vägen:/)).toBeNull());
+    expect(screen.queryByText(/lås upp den på brädet/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Föreslå omgång 2 av 2" })).toBeTruthy();
+  });
+
+  it("keeps the proposal when the unlock did not go through", async () => {
+    release.mockImplementationOnce(async () => {
+      throw new Error("nope");
+    });
+    await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1")])])] }));
+    await screen.findByText("Inget av det här går att lägga med lektionerna låsta. Lås upp omgången, så kan kedjan flytta dem.");
+    pressed("Lås upp omgången");
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(screen.getByText("I vägen: Måndag 09:00 Matematik 8A (läraren, låst)")).toBeTruthy();
+  });
+});
+
 describe("heldByLocks", () => {
   it("counts a brick once, with the rounds' lessons before any other's, and only a time every lesson of which is locked and stands", () => {
     const releasable = new Set(["a", "b"]);
@@ -152,5 +191,6 @@ describe("heldByLocks", () => {
     const proposed = leftWith([at([holding(null)])]);
     const none = leftWith([]);
     expect(heldByLocks([mixed, ofRounds, other, proposed, none, { ...none, inTheWay: undefined }], releasable)).toEqual({ ofRounds: 1, others: 1 });
+    expect(heldByLocks([leftWith([at([holding("a"), holding("b"), holding("a")])])], releasable)).toEqual({ ofRounds: 0, others: 0 });
   });
 });

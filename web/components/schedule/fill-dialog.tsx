@@ -621,7 +621,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    */
   /** Why a hand-over was refused: a lesson of the round is gone (a hand edit or a Generera has taken it) is said of the round, not as the Ta in's "proposal" is. */
   const handOverReason = (failure: unknown): string => (failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("handOverStale") : apiErrorText(failure, tCommon));
-  const handOverRound = async (entry: FillRun["taken"][number]) => {
+  const handOverRound = async (entry: FillRun["taken"][number]): Promise<boolean> => {
     setReleasing(entry.versionId);
     try {
       const handed = await releaseFill(yearId, entry.ids);
@@ -636,8 +636,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onApplied?.();
       toast.success(t("handedOver", { released: handed.released, already: handed.already, kept: handed.kept.length }));
+      return true;
     } catch (failure) {
       toast.error(handOverReason(failure));
+      return false;
     } finally {
       setReleasing(null);
     }
@@ -646,7 +648,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /** "Lås upp omgången" for what stands locked in the way: every round's lessons that are still the school's, one round after the other. A move is then allowed, and the reader asks again. */
   const unlockRounds = async () => {
     setMayMove(true);
-    for (const entry of unreleased) await handOverRound(entry);
+    let all = true;
+    for (const entry of unreleased) all = (await handOverRound(entry)) && all;
+    // The proposal on the screen was made with the lessons locked: it says "locked" of lessons that no longer are, and the unlock has changed the board it was made on. The reader asks again.
+    if (all) show(null);
   };
 
   const take = async () => {
@@ -1036,8 +1041,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {/* What the chain is not allowed to move (E15): said, with the way out, instead of an empty result. */}
                   {locked.ofRounds > 0 ? (
                     <Notice className="mt-1">
-                      <p>{proposal.placed.length === 0 ? t("lockedAllInTheWay", { rounds: unreleased.length }) : t("lockedSomeInTheWay", { count: locked.ofRounds, rounds: unreleased.length })}</p>
-                      <Button type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} data-writes="SCHEMALAGGNING DRIFT">
+                      <p id="fill-unlock-rounds-hint">{proposal.placed.length === 0 && locked.ofRounds === proposal.left.length ? t("lockedAllInTheWay", { rounds: unreleased.length }) : t("lockedSomeInTheWay", { count: locked.ofRounds, rounds: unreleased.length })}</p>
+                      <Button type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} aria-describedby="fill-unlock-rounds-hint fill-hand-over-round-hint" data-writes="SCHEMALAGGNING DRIFT">
                         {releasing !== null ? <Loader2 className="animate-spin" /> : null}
                         {t("unlockRounds", { rounds: unreleased.length })}
                       </Button>

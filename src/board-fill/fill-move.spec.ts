@@ -250,6 +250,32 @@ describe('a chain of two moves (E15)', () => {
     expect(result.placed.map((entry) => [entry.dayOfWeek, entry.startMinutes, entry.moves])).toEqual([[1, 480, 2]]);
   });
 
+  it('asks the judge the brick and both lessons of a chain as one set, and lays nothing it refuses (a judge that waved a chain through was no test failure before)', async () => {
+    const lessons = [
+      lessonOf('A', 'c1', 1, 480, { teacherId: 'tA' }),
+      lessonOf('B', 'c1', 1, 540, { isLocked: true }),
+      lessonOf('D', 'c1', 2, 480),
+      lessonOf('E', 'c1', 2, 540, { isLocked: true }),
+    ];
+    const world = worldWith(lessons, { constraints: [closedTuesday('T'), { ...closedTuesday('T'), dayOfWeek: 3 }, { ...closedTuesday('tA'), dayOfWeek: 3 }] });
+    const asked: string[][] = [];
+    const refused = await fillByMoving(
+      world,
+      { ...WINDOW, days: [1, 2, 3] },
+      [],
+      [leftOf(brickOf('k1', 'c1', 'T', {}))],
+      options({
+        judge: async (sets) => {
+          asked.push(...sets.map((set) => set.map((move) => move.lessonId).sort()));
+          return sets.map(() => false);
+        },
+      }),
+    );
+    expect(refused.placed).toEqual([]);
+    expect(refused.moved).toEqual([]);
+    expect(asked).toContainEqual(['A', 'D', 'fill:k1']);
+  });
+
   it('takes a time that a lesson moved for an earlier brick left free, with nothing moved', async () => {
     // A (teacher x) stands where c1's brick can go; c2's brick, of teacher x, has only that time, and has it once A is gone.
     const lessons = [

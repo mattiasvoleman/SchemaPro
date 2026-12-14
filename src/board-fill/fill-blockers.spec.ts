@@ -61,6 +61,15 @@ const said = (world: FillWorld, brick: FillBrick, proposed: string[] = []) => wh
 const told = (times: ReturnType<typeof said>) => times.map((time) => [time.dayOfWeek, time.startMinutes, time.by.map((blocker) => [blocker.lessonId, blocker.what, blocker.locked])]);
 
 describe('what stands in the way of a brick that was left (E15)', () => {
+  it('begins on no brick once its time is spent: the bricks it did not reach have no row, and the ones before have theirs', () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    let clock = 0;
+    // The clock moves one tick each time it is read: the first brick is begun on, the second is not.
+    const out = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 1, now: () => clock++ });
+    expect([...out.keys()]).toEqual(['k1']);
+    expect(told(out.get('k1')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
+  });
+
   it('says the lesson that holds a time and what it holds: the teacher first, then the room, else the class', () => {
     const room = { id: 'r1', name: 'Sal 1', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
     const needs = { studentGroupSize: 3, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: null };
