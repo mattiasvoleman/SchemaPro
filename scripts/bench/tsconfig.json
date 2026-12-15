@@ -1,0 +1,10 @@
+{
+  "extends": "../test/tsconfig.json",
+  "compilerOptions": {
+    // web/lib/fill-rounds.ts, which the bench imports, reads the web's own alias.
+    "baseUrl": "../..",
+    "paths": { "@/*": ["web/*"] }
+  },
+  "include": ["./first-schedule-judge.ts"],
+  "exclude": []
+}

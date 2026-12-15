@@ -20,8 +20,9 @@
  *                       visar om planeraren hade lagt den eller vilket skäl den gav, där Gör plats fann en tid
  *   --pick-room         E17, med --make-room: en bricka som läggs på en tid där inget står i vägen får en sal som en person väljer i fälten (`WhatFitsService.roomChoices`: den första lediga sal som
  *                       generatorn skulle välja); finns ingen läggs den utan sal, som annars. Utan flaggan läggs brickan i den sal förslaget har, och brickan har ingen
- *   --room-first        E19, med --make-room: som läggformuläret (tray.tsx): för varje tid frågas `roomChoices` först, den bästa lediga salen (första FREE) följer med brickan in i *Gör plats*
- *                       (`brick.roomId`), och brickan läggs i den sal förslaget har; finns ingen ledig sal frågas *Gör plats* utan sal, som formuläret gör. Utan flaggan frågas *Gör plats* utan sal
+ *   --field-room        E17 (granskning g762), med --make-room: frågan om Gör plats ställs som läggformuläret ställer den (web/components/schedule/tray.tsx): först `WhatFitsService.roomChoices` för tiden, den bästa
+ *                       lediga salen (state FREE, rank 1) skickas som brickans `roomId` in i `suggest` (som webben, med `otherRooms` och `limit` 8), och brickan läggs i förslagets sal. Finns ingen ledig sal
+ *                       frågas brickan utan sal, som formuläret gör
  *   --times             E19: efter kedjan, för varje bricka som blev över, som läggformuläret: *Möjliga tider* (`PossibleTimesService`), den första tiden, salen som formuläret väljer (`roomChoices`) och
  *                       *Lägg* (`BoardTrayService.lay`), tills inget går
  *   --fits              E19: efter kedjan, dörren *Vad kan ligga här* (`WhatFitsService`): för varje tid på veckan (var halvtimme 08:00–16:00) frågas de brickor som blev över, och den första som får plats
@@ -325,9 +326,14 @@ async function main(): Promise<void> {
     stuckBy: {} as Record<string, number>,
     /** --pick-room: of the bricks laid at a time nothing stood in, those that were given a free room, and those where no room that the generator would choose was free. */
     roomPicked: 0,
-    /** --room-first: the times Gör plats was asked about when no room was free at them (the form then asks with no room). */
-    noFreeRoomAsked: 0,
     noRoomFree: 0,
+    /** --field-room: of the questions, those asked with the room the form's field shows (the best free room at the time), and those asked with none because no room was free then. */
+    askedWithRoom: 0,
+    askedNoFreeRoom: 0,
+    /** --field-room: of the proposals, those whose lay keeps the room asked with, those that give another, and those that give none though one was asked with. */
+    layKept: 0,
+    layChanged: 0,
+    layDropped: 0,
     /** --diagnose: what the planner says of each brick Gör plats lays, asked just before: `PLACED` (it would have laid it), or its reason. */
     plannerSaid: {} as Record<string, number>,
     actions: 0,
@@ -468,17 +474,28 @@ async function main(): Promise<void> {
           const s0 = Date.now();
           let proposalFor: Awaited<ReturnType<SwapsService['suggest']>>['proposals'][number] | undefined;
           try {
-            let formRoom: string | null = null;
-            if (has('room-first')) {
-              hand.actions += 1;
+            let askedRoom: string | null = null;
+            if (has('field-room')) {
+              // The form's field: the rooms for the time in the fields, and the best free one is what it shows (tray.tsx `best`), sent with the brick when Gör plats is pressed.
               const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
-              formRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
-              if (formRoom === null) hand.noFreeRoomAsked += 1;
+              askedRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
+              if (askedRoom !== null) hand.askedWithRoom += 1;
+              else hand.askedNoFreeRoom += 1;
             }
-            const suggestion = await swaps.suggest({ brick: { ...subjectOf(brick), ...(formRoom !== null ? { roomId: formRoom } : {}) }, limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never, user);
+            const suggestion = await swaps.suggest(
+              has('field-room')
+                ? ({ brick: { ...subjectOf(brick), ...(askedRoom !== null ? { roomId: askedRoom } : {}) }, limit: 8, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), otherRooms: true } } as never)
+                : ({ brick: subjectOf(brick), limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never),
+              user,
+            );
             proposalFor = suggestion.proposals[0];
+            if (has('field-room') && proposalFor?.lay && askedRoom !== null) {
+              if (proposalFor.lay.roomId === askedRoom) hand.layKept += 1;
+              else if (proposalFor.lay.roomId === null) hand.layDropped += 1;
+              else hand.layChanged += 1;
+            }
             // One row per question, so that what Gör plats answered at each time can be read afterwards (a time the brick was said to be blocked at and that nothing holds any more, say).
-            row({ kind: 'make-room-ask', grade: String(gradeOfGroup.get(brick.studentGroupId) ?? '?'), asked: time, blockers: suggestion.makeRoom?.blockers.length ?? null, stuck: suggestion.makeRoom?.stuck ?? null, proposals: suggestion.proposals.length, moves: proposalFor ? proposalFor.moves.length : null, depth: proposalFor?.depth ?? null, lay: proposalFor?.lay ? { ...proposalFor.lay.slot, roomId: proposalFor.lay.roomId } : null });
+            row({ kind: 'make-room-ask', grade: String(gradeOfGroup.get(brick.studentGroupId) ?? '?'), asked: time, blockers: suggestion.makeRoom?.blockers.length ?? null, stuck: suggestion.makeRoom?.stuck ?? null, proposals: suggestion.proposals.length, moves: proposalFor ? proposalFor.moves.length : null, depth: proposalFor?.depth ?? null, lay: proposalFor?.lay ? { ...proposalFor.lay.slot, roomId: proposalFor.lay.roomId } : null, askedRoom });
             const stuck = suggestion.makeRoom?.stuck;
             if (!proposalFor && stuck) hand.stuckBy[stuck] = (hand.stuckBy[stuck] ?? 0) + 1;
           } catch (failure) {
@@ -520,8 +537,9 @@ async function main(): Promise<void> {
               roomId: pickedRoom,
             };
             if (proposalFor.moves.length === 0) {
-              // Nothing stands in the way any more (the time was held by a lesson an earlier Gör plats moved): the answer has no move, and apply takes at least one (ArrayMinSize), so the brick is laid as a
-              // person lays it on a free time, by Lägg.
+              // Nothing stands in the way (no lesson of the teacher's or the class's holds the time, and the search asks nothing of the room of a brick that has none): the answer has no move, and apply
+              // takes at least one (ArrayMinSize: a Tillämpa of this proposal is a 400 in the product), so the brick is laid as a person lays it on a free time, by Lägg, and this is not Gör plats's work.
+              // The time was held by an earlier Gör plats's lay or never held: --diagnose says NO_ROOM of the bricks that were never held (a time with no free room), and --field-room that the form's field has no room then.
               hand.free += 1;
               const layAnswer = await tray.lay(layBody as never, user);
               if (layAnswer.noRoom) hand.noRoom += 1;
@@ -554,7 +572,7 @@ async function main(): Promise<void> {
       }
     }
     board = await readTray();
-    console.log(`# Gör plats: ${hand.laid} lagda av ${hand.parts} delar med brickor kvar, ${hand.noTime} utan tid ur I vägen, ${hand.proposed} förslag (${hand.free} på en tid som blivit ledig) och ${hand.applyRefused} nekade vid Tillämpa, ${hand.noProposal} frågor utan förslag, ${hand.moves} flyttade lektioner, ${hand.actions} handlingar (${load})`);
+    console.log(`# Gör plats: ${hand.laid} lagda av ${hand.parts} delar med brickor kvar, ${hand.noTime} utan tid ur I vägen, ${hand.proposed} förslag (${hand.free} utan flytt: lagda med Lägg, inte med Tillämpa) och ${hand.applyRefused} nekade vid Tillämpa, ${hand.noProposal} frågor utan förslag, ${hand.moves} flyttade lektioner, ${hand.actions} handlingar (${load})`);
     row({ kind: 'make-room', ...hand, load });
   }
 

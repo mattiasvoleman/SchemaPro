@@ -731,10 +731,9 @@ interface RunSays {
  * one that was saved while the engine worked keeps its new version and says nothing of this run (the reason was about the
  * exam as it was), so the proposal for it is refused as stale. The version is written back as the millisecond it was read as
  * (`versionIs`'s): what is below a millisecond is dropped, as before, and nothing reads it finer than that. The versions are
- * sent as instants (`toISOString()`), so this assumes a session in UTC, like the app's other `unnest` writes. The comparison itself is `timestamptz` with
- * `timestamptz` and does not read the session's time zone, but the Date it is given is not the instant in the row: the adapter reads a `timestamptz` into a Date
- * as if the session printed it in UTC, so in a session of another zone the version is off by the zone's offset, no row matches and nothing is written (g612 L-1;
- * measured through the adapter: Asia/Tokyo, Europe/Stockholm and America/St_Johns match no row, UTC one). The rows are locked first, with the lock
+ * sent as instants (`toISOString()`): the instant read is the instant in the row because every transaction runs in UTC (PrismaService sets it in its first
+ * statement), which the adapter's reading of a `timestamptz` needs (g612 L-1, g706 F-1: in a session of another zone the version was off by the offset, no row
+ * matched and nothing was written; probe-prov-svaret (pr-g) holds it in Europe/Stockholm). The rows are locked first, with the lock
  * an UPDATE of these columns takes anyway, in the order they were read: the order one write an exam took them in. Not in id
  * order: against the removal of a läsår, which holds every exam of it, that was a deadlock (probe-prov-svaret (pr-d)).
  */
