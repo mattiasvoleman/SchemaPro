@@ -7668,6 +7668,7 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
 | `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
+| `scripts/bench/unit-engine.py` | E16's measurement of a subject's groups at one time, written as parallel blocks in the engine's request (§35.16); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
 fixed seed, so CP-SAT repeats the same search exactly, with the budget in CP-SAT's *deterministic* time (operations counted, not seconds: the same on every machine) and a wall-clock limit a thousand times
@@ -8117,6 +8118,35 @@ The round itself took 9 to 20 s for all the bricks left, at a load of 40 to 50, 
 3. A school can fill in **Årskurs** for its teaching groups (*Grupper*) and give its rooms their real sizes: the manual's 3.9 says so.
 
 **Not measured.** The web (the HTTP layer, the page's own waiting), a person's time, *Generera* on a board laid this way (§35.11 asks it of the engine with the lessons held, in memory), the week of §35.12 in a school's form (it has blocks and odd weeks, which `db:seed-provskola` refuses; a follow-up), the spring half of a year with terms, and a second corpus week.
+
+### 35.16 A subject's groups at one time, asked of the engine (E16, omgång 18)
+
+**The question.** *Lägg det som går* reaches nine tenths and over by laying a subject's groups as one unit (§35.13). Is a week the engine cannot lay, or lays slowly, one it lays when it is told the same thing? **No rule came of it: nothing changes in the engine or the gateway.**
+
+**How it was asked, without a change to the engine.** A request already has parallel blocks (`blockId`: the members get the same times, hard). `scripts/bench/unit-engine.py` writes E14's units as blocks: the teaching groups a subject has in one year, with the same number and length of lessons, different teachers, no shared pupil and pupils from at least two classes. A unit never has more groups than there are rooms that hold the largest of them and are of the subject's type. Without that limit the narrow weeks below were all proved impossible, and rightly: the groups of a subject that needs a room of its own kind cannot all have one at the same time. Four arms, interleaved for each week and seed: the week as it is, all units, units of at most three groups, and units of at most two. The bar was set before measuring: one of the two large weeks from TIMEOUT to a timetable, or at least three of the narrow weeks better and none worse. Better is a timetable at every seed where there was none, or a first timetable on a quarter less work.
+
+**The seven narrow weeks of §35.7** (9 and 12 classes), count mode, 2 × 4 deterministic seconds, one worker, seeds 1–3. Each cell is the deterministic seconds to the first timetable at each seed, – for a TIMEOUT. The counts do not depend on the machine's load.
+
+| Week | Lessons, of them in units | As it is | All units | At most three | At most two |
+|---|---|---|---|---|---|
+| `n12-g4-m0-s1-e1530` | 270, 96 | 5.8, –, 6.9 | 1.8, 4.4, 10.1 | –, 5.3, 7.3 | 5.5, 8.8, 5.2 |
+| `n9-g6-m0-s1` | 207, 45 | 6.1, 5.4, 4.5 | –, –, – | as all | –, –, – |
+| `n12-g5-m0-s1` | 270, 96 | –, –, 5.7 | 2.9, 6.5, 4.3 | 8.4, 3.2, 8.3 | 4.8, 3.1, – |
+| `n9-g8-m0-s1-e1630` | 207, 72 | 5.3, 1.1, 3.2 | 4.3, 5.0, – | as all | 7.1, 8.1, 6.8 |
+| `n9-g10-m0-s1-e1630` | 207, 117 | 6.6, 6.0, – | 4.4, 8.4, 1.9 | as all | 9.3, –, 7.3 |
+| `n12-g6-m0-s1-e1645` | 270, 96 | 5.7, 5.0, 5.9 | 2.6, 5.3, 4.4 | 4.3, 6.2, 4.9 | 4.5, 8.0, 4.3 |
+| `n12-g10-m0-s1-e1700` | 270, 204 | 3.9, –, 4.5 | 0.04, 0.2, 0.03 | 0.1, 1.5, 4.0 | 1.9, 0.1, 3.2 |
+| **with a timetable, of 21** | | 16 | 17 | 16 | 16 |
+
+All units do better on four weeks (`n12-g4`, `n12-g5`, `n9-g10` and `n12-g10`; the last is the one with most of its lessons in units) and worse on two: `n9-g6` goes from three seeds of three to none, and `n9-g8` loses one. Units of three or two are no better: they lose `n9-g6` too. `n9-g6` with all units was also asked once at 540 s of clock time: TIMEOUT, where the week as it is was laid in 66 s just before (loads of 47 to 90). Nothing proved it impossible.
+
+**M10's week** (724 lessons, autumn; 246 of them in units when all are), clock mode, 540 s, two seeds: **TIMEOUT in all four arms at both seeds** (`TIGHT_WEEK_LOAD`). The machine was shared, at a load of 6 to 164, so the seconds bought less work than on a quiet one. That is no proof that a unit arm cannot lay the week; it is that none was seen to do anything the week as it is does not.
+
+**The week in the form of a real school** (M11), the same way: **TIMEOUT in all four arms at both seeds**.
+
+**Håll resten** (`unit-engine.py hold`: the lessons the fill of §35.13 laid in units held, against as many of its other lessons drawn at random, none of a parallel block; the fill with the highest year first; clock mode, 540 s, two seeds). On M10's week both holds are INFEASIBLE at both seeds: the random one by a count in under a second (a teacher's lessons exceed the gaps left), the units' by search in 43 to 47 s. On the week in the real school's form the units' hold is INFEASIBLE at both seeds and the random one TIMEOUT at both. Holding what was laid as units gives the engine no week it lays.
+
+**Why no rule.** No arm passes the bar. A hard block can only refuse when its groups do not all fit at one time; the fill's unit is laid with as many groups as fit and the rest elsewhere (§35.13), which is why it stays where E14 put it. **Not measured:** a soft variant ("at one time if it goes"), which needs a new field in the request; units only in the years whose weeks are not tight; the two large weeks on a quiet machine; and what units would do to pupils' and teachers' gaps.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
