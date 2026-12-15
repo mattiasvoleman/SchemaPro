@@ -88,8 +88,10 @@ jobs:
       # The probes and the RLS runner's scripts in scripts/test import the gateway's own
       # services and are run with `ts-node --transpile-only`, which checks no types: a
       # renamed export (readActiveStaffIds, #340) was a TypeError first seen in the Database
-      # job, after the whole RLS suite. Here it is a compile error in a minute.
-      - name: Typecheck (scripts/test)
+      # job, after the whole RLS suite. Here it is a compile error in a minute. The first-schedule
+      # bench (scripts/bench/first-schedule-judge.ts, E17) imports the same services and is held to
+      # the same check with its own tsconfig: a changed signature was found only at the next run.
+      - name: Typecheck (scripts/test and the first-schedule bench)
         run: npm run typecheck:scripts
 
       # Unit + e2e in one run so the reported coverage is the combined figure

@@ -13,6 +13,16 @@
  *   --room-names mixed|by-type   med --reset: namnen på salarna (`Sal 01` i id:ns ordning, standard, eller `Gymnastiksal 1`: se PlanOptions.roomNames i prisma/provskola.ts)
  *   --group-years       med --reset: undervisningsgrupperna får ett eget värde i fältet *Årskurs* (som en skola som fyllt i det har). Sedan E15b räknar dialogen en grupps år ur medlemmarnas
  *                       klasser, och fältet gäller bara en grupp utan medlemmar, så flaggan ändrar inte vad som läggs (utan den har en undervisningsgrupp inget eget år, och det spelar ingen roll)
+ *   --unlock            E17: *Lås upp omgången* (E13, `FillReleaseService`) efter varje *Ta in*: lektionerna som lades och flyttades lämnas till motorn, olåsta och maskinens, så att kedjan har något att flytta
+ *   --make-room         E17: *Gör plats* på det som blev över, en bricka i taget som en person gör det: första tiden *I vägen* nämner, `SwapsService.suggest` med `makeRoom` (tre nivåer, annan ledig sal),
+ *                       och förslaget tas in med `apply` (`forBrick` och `lay`). Tre handlingar för en lyckad bricka (tid, Gör plats, Tillämpa), två för en som inte gick
+ *   --diagnose          E17, med --make-room: innan Gör plats lägger en bricka frågas planeraren om just den brickan (ett förslag som inte tas in), så att `plannerSaid` i `hand` och i raderna
+ *                       visar om planeraren hade lagt den eller vilket skäl den gav, där Gör plats fann en tid
+ *   --pick-room         E17, med --make-room: en bricka som läggs på en tid där inget står i vägen får en sal som en person väljer i fälten (`WhatFitsService.roomChoices`: den första lediga sal som
+ *                       generatorn skulle välja); finns ingen läggs den utan sal, som annars. Utan flaggan läggs brickan i den sal förslaget har, och brickan har ingen
+ *   --field-room        E17 (granskning g762), med --make-room: frågan om Gör plats ställs som läggformuläret ställer den (web/components/schedule/tray.tsx): först `WhatFitsService.roomChoices` för tiden, den bästa
+ *                       lediga salen (state FREE, rank 1) skickas som brickans `roomId` in i `suggest` (som webben, med `otherRooms` och `limit` 8), och brickan läggs i förslagets sal. Finns ingen ledig sal
+ *                       frågas brickan utan sal, som formuläret gör
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -21,6 +31,9 @@
  * högst 160 brickor, en årskurs i taget med den högsta först, och varje omgång är ett förslag (`scope: BRICKS`), en version och ett *Ta in*. Efter omgångarna kommer *Föreslå det som
  * blev över*: det som finns kvar planeras i omgångar på nytt, tills ett pass inte lägger något. `onward` (fill-dialog.tsx) räknar vidare på samma sätt. Gruppernas år är de
  * facket skickar, som dialogen räknar dem (E15b: en undervisningsgrupp i sina medlemmars klassers år), så en omgång är det en schemaläggare får.
+ *
+ * STEGEN, KUMULATIVA I EN KÖRNING (E17): omgångarna (med `--unlock` släpps varje omgång efter sitt *Ta in*), *Föreslå det som blev över* (med `--move` är det kedjan, *Får flytta*), och sist `--make-room`.
+ * Sammanfattningen ger tillståndet efter var och en (`afterRounds`, `afterChain`, `afterMakeRoom`: lagda, kvar, flyttade lektioner och tjänstetid), så en körning ger alla tre.
  *
  * VAD SOM INTE KÖRS. Ingen webbläsare och inget HTTP-lager: tjänsterna anropas direkt, så tiderna är tjänsternas, inte nätets, och en fråga som webben ställer mellan två
  * omgångar (att läsa facket igen) är samma anrop. Notiser och realtid är tomma (provskolan har inga vårdnadshavare och inga som lyssnar). Lasten på maskinen skrivs vid varje rad.
@@ -32,11 +45,14 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
+import { FillReleaseService } from '../../src/board-fill/fill-release.service';
+import { WhatFitsService } from '../../src/calendar/what-fits.service';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
+import { SwapsService } from '../../src/swaps/swaps.service';
 import { bricksOfRound, planRounds, spanOfGroup, type FillRound } from '../../web/lib/fill-rounds';
 
 const flag = (name: string, fallback: string): string => {
@@ -53,12 +69,25 @@ const FILL_MAX_BRICKS = 160;
 interface Brick {
   postId: string;
   nth: number;
+  partKey: string;
+  lessonId: string | null;
   teacherId: string | null;
+  coTeacherId: string | null;
+  subjectId: string;
   minutes: number;
   studentGroupId: string;
+  recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS';
+  startDate: string | null;
+  endDate: string | null;
   blockId: string | null;
   card?: number;
   cannotPlace: 'BLOCK' | 'NO_TEACHER' | null;
+}
+
+/** A time a left brick is blocked at, as the proposal says it (FillBlockedTime): the first is what a person reads under *I vägen*. */
+interface BlockedTime {
+  dayOfWeek: number;
+  startMinutes: number;
 }
 
 /** What the dialog's `layableAmong` does for the whole school: the bricks the fill lays (a block's cards whole, never a brick with no teacher). */
@@ -71,6 +100,8 @@ async function main(): Promise<void> {
   const budgetMs = Number(flag('budget', '20000'));
   const moveCap = Number(flag('move', '0'));
   const maxPasses = Number(flag('passes', '6'));
+  const unlock = has('unlock');
+  const makeRoom = has('make-room');
   const label = flag('label', '');
   const out = flag('out', '');
   const week = flag('week', '');
@@ -106,6 +137,9 @@ async function main(): Promise<void> {
   const possible = new PossibleTimesService(api, masters);
   const fill = new BoardFillService(api, tray, masters, possible, versions);
   fill.budgetMs = budgetMs;
+  const release = new FillReleaseService(api, masters, versions);
+  const whatFits = new WhatFitsService(api, possible);
+  const swaps = new SwapsService(api, masters, versions, realtime, notifications);
 
   const admin = (await owner.query(`SELECT u.id, u."authId", u."schoolId" FROM "Users" u JOIN "Schools" s ON s.id = u."schoolId" WHERE s.slug = 'provskolan' AND u.role = 'SCHOOL_ADMIN'`)).rows[0];
   if (!admin) throw new Error('There is no provskolan: run npm run db:seed-provskola first.');
@@ -134,7 +168,7 @@ async function main(): Promise<void> {
 
   const first = await readTray();
   const all = first.tally.lessons;
-  console.log(`# första schemat genom domaren ${new Date().toISOString()} label=${label} budget=${budgetMs} move=${moveCap} lektioner=${all} brickor=${first.bricks.length}`);
+  console.log(`# första schemat genom domaren ${new Date().toISOString()} label=${label} budget=${budgetMs} move=${moveCap} unlock=${unlock} makeRoom=${makeRoom} lektioner=${all} brickor=${first.bricks.length}`);
   console.log(['pass', 'omgång', 'år', 'bad_om', 'lagda', 'kvar', 'skäl', 'förslag_ms', 'taIn_ms', 'sammanlagt_lagda', 'last'].join('\t'));
 
   let run: { rounds: FillRound[]; planned: number; passAt: number; at: number; passed: number } = { rounds: [], planned: 0, passAt: 0, at: 0, passed: 0 };
@@ -154,6 +188,17 @@ async function main(): Promise<void> {
   let totalProposeMs = 0;
   let totalApplyMs = 0;
   const reasonsTotal: Record<string, number> = {};
+  let movedTotal = 0;
+  let roomlessTotal = 0;
+  let releasedTotal = 0;
+  let keptFromRelease = 0;
+  let releaseMs = 0;
+  /** What stands and is left at the end of a step, and what the step cost in the services' time. */
+  const state = (): { laid: number; left: number; moved: number } => ({ laid: board.tally.laid, left: board.tally.left, moved: movedTotal });
+  let afterRounds: { laid: number; left: number; moved: number; proposeMs: number; applyMs: number } | null = null;
+  /** What the last proposal said was blocking each brick it left, by the brick's part: the list a person reads once (the dialog does not ask again after each hand action). */
+  const blockedOf = new Map<string, BlockedTime[]>();
+  const partOf = (brick: Pick<Brick, 'postId' | 'teacherId' | 'minutes'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}`;
   const row = (record: Record<string, unknown>): void => {
     if (out) appendFileSync(out, `${JSON.stringify({ label, ...record })}\n`);
   };
@@ -162,6 +207,7 @@ async function main(): Promise<void> {
     let round = run.rounds[run.at] ?? null;
     if (round === null) {
       // Föreslå det som blev över: what is left is planned in rounds of its own, while the last pass laid something.
+      if (afterRounds === null) afterRounds = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs };
       if (layable.length === 0 || pass >= maxPasses || (pass > 0 && laidThisPass === 0)) break;
       const more = plan();
       if (more.length === 0) break;
@@ -183,7 +229,13 @@ async function main(): Promise<void> {
     proposals += 1;
     totalProposeMs += proposeMs;
     const reasons: Record<string, number> = {};
-    for (const entry of proposal.left) reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1;
+    for (const entry of proposal.left) {
+      reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1;
+      const times = (entry as unknown as { inTheWay?: Array<{ dayOfWeek: number; startMinutes: number }> }).inTheWay;
+      const known = (list: Brick[]) => list.find((brick) => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}|${brick.nth}` === entry.key);
+      const left = known(list);
+      if (left && times && times.length > 0) blockedOf.set(partOf(left), times.map(({ dayOfWeek, startMinutes }) => ({ dayOfWeek, startMinutes })));
+    }
     for (const [reason, count] of Object.entries(reasons)) reasonsTotal[reason] = (reasonsTotal[reason] ?? 0) + count;
 
     let applyMs = 0;
@@ -213,8 +265,21 @@ async function main(): Promise<void> {
           user,
         );
         laid = applied.laid.length;
+        roomlessTotal += applied.laid.filter((entry) => entry.noRoom).length;
         moved = applied.moved.length;
+        movedTotal += moved;
         versionId = applied.versionId;
+        if (unlock) {
+          // Lås upp omgången, as the dialog does after a Ta in: the lessons it laid and the ones it moved are handed to the engine.
+          const handed = [...applied.laid.map((entry) => entry.lessonId), ...applied.moved];
+          if (handed.length > 0) {
+            const r0 = Date.now();
+            const result = await release.release({ academicYearId: yearId, lessonIds: [...new Set(handed)], versionName: 'Lås upp omgången' } as never, user);
+            releaseMs += Date.now() - r0;
+            releasedTotal += result.released;
+            keptFromRelease += result.kept.length;
+          }
+        }
       } catch (failure) {
         refused = failure instanceof Error ? `${failure.constructor.name}: ${failure.message}` : String(failure);
       }
@@ -233,6 +298,215 @@ async function main(): Promise<void> {
     const sameClass = run.rounds[run.at]?.groupIds[0] === run.rounds[run.at + 1]?.groupIds[0];
     run = { ...run, at: run.at + 1, passed: sameClass ? run.passed + unlaid : 0 };
   }
+
+  const afterChain = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs, passes: pass };
+
+  // GÖR PLATS på det som blev över, en bricka i taget som en person gör det (E17): under *I vägen* står de första tiderna som hålls av något; personen väljer en, trycker *Gör plats* och
+  // *Tillämpa*. Listan läses en gång (dialogen frågar inte om efter varje handling), men brickan, dess del och dess nyckel läses ur facket varje gång: en lagd bricka numrerar om resten.
+  // `proposed`: the proposals Gör plats made (one with a place for the brick); `applyRefused`: those the judge refused at Tillämpa (nothing written: the moves go with the lay), by the code the gateway gave.
+  const hand = {
+    parts: 0,
+    noTime: 0,
+    asked: 0,
+    noProposal: 0,
+    proposed: 0,
+    free: 0,
+    laid: 0,
+    /** Of the bricks laid, the ones laid with no room (`Utan sal`): the answer's `lay.roomId` is the brick's own room, and a brick has none. */
+    noRoom: 0,
+    moves: 0,
+    applyRefused: 0,
+    applyRefusedBy: {} as Record<string, number>,
+    suggestFailed: 0,
+    stuckBy: {} as Record<string, number>,
+    /** --pick-room: of the bricks laid at a time nothing stood in, those that were given a free room, and those where no room that the generator would choose was free. */
+    roomPicked: 0,
+    noRoomFree: 0,
+    /** --field-room: of the questions, those asked with the room the form's field shows (the best free room at the time), and those asked with none because no room was free then. */
+    askedWithRoom: 0,
+    askedNoFreeRoom: 0,
+    /** --field-room: of the proposals, those whose lay keeps the room asked with, those that give another, and those that give none though one was asked with. */
+    layKept: 0,
+    layChanged: 0,
+    layDropped: 0,
+    /** --diagnose: what the planner says of each brick Gör plats lays, asked just before: `PLACED` (it would have laid it), or its reason. */
+    plannerSaid: {} as Record<string, number>,
+    actions: 0,
+    suggestMs: 0,
+    applyMs: 0,
+    byDepth: {} as Record<string, number>,
+  };
+  const codeOf = (failure: unknown): string => {
+    const body = typeof (failure as { getResponse?: unknown }).getResponse === 'function' ? ((failure as { getResponse: () => unknown }).getResponse() as { code?: string; params?: { reason?: string } }) : null;
+    const code = body?.code ?? (failure instanceof Error ? failure.constructor.name : 'UNKNOWN');
+    return body?.params?.reason ? `${code}:${body.params.reason}` : code;
+  };
+  const slotBody = (slot: { dayOfWeek: number; startMinutes: number; endMinutes: number }) => ({ dayOfWeek: slot.dayOfWeek, startTime: clock(slot.startMinutes), endTime: clock(slot.endMinutes) });
+  const subjectOf = (brick: Brick) => ({
+    academicYearId: yearId,
+    studentGroupId: brick.studentGroupId,
+    subjectId: brick.subjectId,
+    minutes: brick.minutes,
+    ...(brick.teacherId !== null ? { teacherId: brick.teacherId } : {}),
+    ...(brick.coTeacherId !== null ? { coTeacherId: brick.coTeacherId } : {}),
+    recurrence: brick.recurrence,
+    ...(brick.startDate !== null ? { startDate: brick.startDate } : {}),
+    ...(brick.endDate !== null ? { endDate: brick.endDate } : {}),
+  });
+  if (makeRoom) {
+    board = await readTray();
+    const parts = [...new Set(board.bricks.filter((brick) => brick.cannotPlace === null).map(partOf))];
+    hand.parts = parts.length;
+    const load = uptime();
+    for (const part of parts) {
+      const times = (blockedOf.get(part) ?? []).slice(0, 2);
+      if (times.length === 0) {
+        hand.noTime += 1;
+        continue;
+      }
+      for (let more = 0; more < 40; more += 1) {
+        board = await readTray();
+        const brick = board.bricks.find((entry) => entry.cannotPlace === null && partOf(entry) === part);
+        if (!brick) break;
+        let laidHere = false;
+        for (const time of times) {
+          hand.asked += 1;
+          hand.actions += 2;
+          const s0 = Date.now();
+          let proposalFor: Awaited<ReturnType<SwapsService['suggest']>>['proposals'][number] | undefined;
+          try {
+            let askedRoom: string | null = null;
+            if (has('field-room')) {
+              // The form's field: the rooms for the time in the fields, and the best free one is what it shows (tray.tsx `best`), sent with the brick when Gör plats is pressed.
+              const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
+              askedRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
+              if (askedRoom !== null) hand.askedWithRoom += 1;
+              else hand.askedNoFreeRoom += 1;
+            }
+            const suggestion = await swaps.suggest(
+              has('field-room')
+                ? ({ brick: { ...subjectOf(brick), ...(askedRoom !== null ? { roomId: askedRoom } : {}) }, limit: 8, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), otherRooms: true } } as never)
+                : ({ brick: subjectOf(brick), limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never),
+              user,
+            );
+            proposalFor = suggestion.proposals[0];
+            if (has('field-room') && proposalFor?.lay && askedRoom !== null) {
+              if (proposalFor.lay.roomId === askedRoom) hand.layKept += 1;
+              else if (proposalFor.lay.roomId === null) hand.layDropped += 1;
+              else hand.layChanged += 1;
+            }
+            // One row per question, so that what Gör plats answered at each time can be read afterwards (a time the brick was said to be blocked at and that nothing holds any more, say).
+            row({ kind: 'make-room-ask', grade: String(gradeOfGroup.get(brick.studentGroupId) ?? '?'), asked: time, blockers: suggestion.makeRoom?.blockers.length ?? null, stuck: suggestion.makeRoom?.stuck ?? null, proposals: suggestion.proposals.length, moves: proposalFor ? proposalFor.moves.length : null, depth: proposalFor?.depth ?? null, lay: proposalFor?.lay ? { ...proposalFor.lay.slot, roomId: proposalFor.lay.roomId } : null, askedRoom });
+            const stuck = suggestion.makeRoom?.stuck;
+            if (!proposalFor && stuck) hand.stuckBy[stuck] = (hand.stuckBy[stuck] ?? 0) + 1;
+          } catch (failure) {
+            hand.suggestFailed += 1;
+            console.log(`# Gör plats nekades att svara: ${failure instanceof Error ? `${failure.constructor.name}: ${failure.message.slice(0, 160)}` : String(failure)}`);
+          }
+          hand.suggestMs += Date.now() - s0;
+          if (!proposalFor || !proposalFor.lay) {
+            hand.noProposal += 1;
+            continue;
+          }
+          hand.proposed += 1;
+          hand.actions += 1;
+          if (has('diagnose')) {
+            const one = await fill.propose({ academicYearId: yearId, scope: 'BRICKS', bricks: named([brick]), ...(moveCap > 0 ? { mayMove: { max: moveCap } } : {}) } as never, user);
+            const said = one.placed.length > 0 ? 'PLACED' : (one.left[0]?.reason ?? 'NOTHING');
+            hand.plannerSaid[`${proposalFor.moves.length === 0 ? 'free' : 'moves'}:${said}`] = (hand.plannerSaid[`${proposalFor.moves.length === 0 ? 'free' : 'moves'}:${said}`] ?? 0) + 1;
+          }
+          const a0 = Date.now();
+          try {
+            let pickedRoom: string | null = proposalFor.lay.roomId;
+            if (has('pick-room') && proposalFor.moves.length === 0 && pickedRoom === null) {
+              const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: proposalFor.lay.slot.dayOfWeek, startTime: clock(proposalFor.lay.slot.startMinutes) } as never, user);
+              const free = choices.rooms.find((room) => room.state === 'FREE' && room.allowed);
+              if (free) {
+                pickedRoom = free.roomId;
+                hand.roomPicked += 1;
+              } else hand.noRoomFree += 1;
+            }
+            const layBody = {
+              academicYearId: yearId,
+              postId: brick.postId,
+              teacherId: brick.teacherId,
+              minutes: brick.minutes,
+              partKey: brick.partKey,
+              ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}),
+              dayOfWeek: proposalFor.lay.slot.dayOfWeek,
+              startTime: clock(proposalFor.lay.slot.startMinutes),
+              roomId: pickedRoom,
+            };
+            if (proposalFor.moves.length === 0) {
+              // Nothing stands in the way (no lesson of the teacher's or the class's holds the time, and the search asks nothing of the room of a brick that has none): the answer has no move, and apply
+              // takes at least one (ArrayMinSize: a Tillämpa of this proposal is a 400 in the product), so the brick is laid as a person lays it on a free time, by Lägg, and this is not Gör plats's work.
+              // The time was held by an earlier Gör plats's lay or never held: --diagnose says NO_ROOM of the bricks that were never held (a time with no free room), and --field-room that the form's field has no room then.
+              hand.free += 1;
+              const layAnswer = await tray.lay(layBody as never, user);
+              if (layAnswer.noRoom) hand.noRoom += 1;
+            } else {
+            const applied = await swaps.apply(
+              {
+                forBrick: true,
+                moves: proposalFor.moves.map((move) => ({ lessonId: move.lessonId, from: slotBody(move.from), to: slotBody(move.to), ...(move.room ? { room: { from: move.room.from, to: move.room.to } } : {}) })),
+                lay: layBody,
+                versionName: 'Gör plats',
+              } as never,
+              user,
+            );
+            if (applied.laid?.noRoom) hand.noRoom += 1;
+            }
+            hand.laid += 1;
+            hand.moves += proposalFor.moves.length;
+            hand.byDepth[String(proposalFor.depth ?? 0)] = (hand.byDepth[String(proposalFor.depth ?? 0)] ?? 0) + 1;
+            laidHere = true;
+          } catch (failure) {
+            hand.applyRefused += 1;
+            const code = codeOf(failure);
+            hand.applyRefusedBy[code] = (hand.applyRefusedBy[code] ?? 0) + 1;
+            console.log(`# Tillämpa nekades: ${code}: ${failure instanceof Error ? failure.message.slice(0, 160) : String(failure)}`);
+          }
+          hand.applyMs += Date.now() - a0;
+          if (laidHere) break;
+        }
+        if (!laidHere) break;
+      }
+    }
+    board = await readTray();
+    console.log(`# Gör plats: ${hand.laid} lagda av ${hand.parts} delar med brickor kvar, ${hand.noTime} utan tid ur I vägen, ${hand.proposed} förslag (${hand.free} utan flytt: lagda med Lägg, inte med Tillämpa) och ${hand.applyRefused} nekade vid Tillämpa, ${hand.noProposal} frågor utan förslag, ${hand.moves} flyttade lektioner, ${hand.actions} handlingar (${load})`);
+    row({ kind: 'make-room', ...hand, load });
+  }
+
+  // SKÄLEN FÖR DET SOM ÄR KVAR (E17), per årskurs: ett förslag över det som blev över som inte tas in, så att varje bricka får sitt skäl som en person ser det under *Blev över*. En bricka som
+  // inte går att lägga alls (parallellt block, ingen lärare) har sitt skäl ur facket. Efter Gör plats om den är på, annars efter kedjan.
+  const leftBy: Record<string, Record<string, number>> = {};
+  const bump = (grade: string, reason: string): void => {
+    leftBy[grade] = leftBy[grade] ?? {};
+    leftBy[grade]![reason] = (leftBy[grade]![reason] ?? 0) + 1;
+  };
+  const placedAtTheEnd = { bricks: 0, asked: 0, proposeMs: 0 };
+  {
+    board = await readTray();
+    layable = layableOf(board.bricks);
+    // The year of the report below (a class's own, a teaching group's the lowest of its classes'), so that the rows add up to its `perGrade`.
+    const gradeOf = (studentGroupId: string): string => String(gradeOfGroup.get(studentGroupId) ?? '?');
+    for (const brick of board.bricks) if (!layable.includes(brick)) bump(gradeOf(brick.studentGroupId), brick.cannotPlace ?? 'NOT_LAYABLE');
+    const rounds = plan();
+    for (const round of rounds) {
+      const list = bricksOfRound(round, layable as never, FILL_MAX_BRICKS, 0) as unknown as Brick[];
+      if (list.length === 0) continue;
+      const q0 = Date.now();
+      const proposal = await fill.propose({ academicYearId: yearId, scope: 'BRICKS', bricks: named(list), ...(moveCap > 0 ? { mayMove: { max: moveCap } } : {}) } as never, user);
+      placedAtTheEnd.proposeMs += Date.now() - q0;
+      placedAtTheEnd.asked += list.length;
+      placedAtTheEnd.bricks += proposal.placed.length;
+      const byKey = new Map(list.map((entry) => [`${entry.postId}|${entry.teacherId ?? '-'}|${entry.minutes}|${entry.nth}`, entry]));
+      for (const entry of proposal.left) bump(gradeOf(byKey.get(entry.key)?.studentGroupId ?? ''), entry.reason);
+    }
+    console.log(`# Skälen för det som är kvar (${board.tally.left} brickor), per årskurs: ${JSON.stringify(leftBy)}; ${placedAtTheEnd.bricks} av ${placedAtTheEnd.asked} hade ändå gått att lägga (ej tagna in)`);
+    row({ kind: 'left-after', leftBy, placedAtTheEnd, afterMakeRoom: makeRoom });
+  }
+  const afterMakeRoom = makeRoom ? { ...state(), hand } : null;
 
   // The report: what stands on the board, and what is left, by year (a class's own, a teaching group's the lowest of its classes').
   const perGrade: Record<string, { lessons: number; left: number }> = {};
@@ -267,6 +541,17 @@ async function main(): Promise<void> {
     applyMsTotal: totalApplyMs,
     leftReasons: reasonsTotal,
     perGrade,
+    unlock,
+    makeRoom,
+    // E17: the state after each step (the last is the board's), and what the hand-over and Gör plats cost.
+    afterRounds,
+    afterChain,
+    afterMakeRoom,
+    leftBy,
+    placedAtTheEnd,
+    movedTotal,
+    roomlessTotal,
+    release: { released: releasedTotal, kept: keptFromRelease, ms: releaseMs },
     load: uptime(),
   };
   console.log(`# ${JSON.stringify(summary)}`);

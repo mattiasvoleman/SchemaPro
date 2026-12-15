@@ -19,7 +19,7 @@
     "start:prod": "node dist/main.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:test": "tsc --noEmit -p test/tsconfig.json",
-    "typecheck:scripts": "tsc --noEmit -p scripts/test/tsconfig.json",
+    "typecheck:scripts": "tsc --noEmit -p scripts/test/tsconfig.json && tsc --noEmit -p scripts/bench/tsconfig.json",
     "test": "TZ=UTC jest",
     "test:unit": "TZ=UTC jest --selectProjects unit",
     "test:watch": "TZ=UTC jest --selectProjects unit --watch",
