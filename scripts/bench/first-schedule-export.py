@@ -2,6 +2,11 @@
 """M10: korpusens veckor som JSON för vägarna till ett första grundschema (`first-schedule-fill.ts`, `first-schedule-engine.py`).
 
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-export.py <ut-katalog> [vecka ...]
+    ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-export.py --compact prisma/provskola-vecka.json <vecka>
+
+`--compact <fil>` skriver EN veckas dokument i den form `db:seed-provskola` läser (prisma/provskola.ts): begäran utan gruppkonflikterna (de räknas ur eleverna
+och jämförs med `conflictPairs` i provet), `cohorts`, `cohortSizes` och `labels`. Det är den filen som ligger i repot, med påhittade namn; provet i
+optimization-engine/tests/test_provskola_vecka.py håller den lika med vad generatorn ger.
 
 Skillnaden mot `fill-corpus-export.py` (E7a): där är veckan ett FULLSTÄNDIGT schema (ett vittne) med lektioner borttagna. Här är den en TOM vecka, som en
 skolas grundschema är innan någon lagt något: begäran som motorn tar den, grupperna och elevernas listor över dem, och inga lektioner. Veckor med
@@ -20,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -95,7 +101,21 @@ def witness_of(name: str, request_plain: dict) -> list[dict] | None:
 
 def export_week(name: str, out_dir: Path) -> str:
     shape = shape_named(name)
-    week = school_corpus.build_week(shape)
+    # The generator names everything by a label (`group-7A`, `subject-MA`, a teacher's name) and hands out the label's UUID. The labels are what a school's rows are named after
+    # (M12, `db:seed-provskola`), so they are kept here, for the ids the week uses.
+    labels: dict[str, str] = {}
+    made = school_corpus._uid
+
+    def recording(label: str) -> str:
+        labels[made(label)] = label
+        return labels_id(label)
+
+    labels_id = made
+    school_corpus._uid = recording
+    try:
+        week = school_corpus.build_week(shape)
+    finally:
+        school_corpus._uid = made
     plain = week.request.model_dump(mode="json", by_alias=True, exclude_none=True)
     for requirement in plain["requirements"]:
         requirement.pop("pinnedLessons", None)
@@ -110,13 +130,47 @@ def export_week(name: str, out_dir: Path) -> str:
         "lessons": [],
         "lunches": [],
         "cohorts": [sorted(str(group) for group in cohort) for cohort in week.cohorts],
+        # How many pupils have each list in `cohorts` (the same order), and what the generator called each id the week uses.
+        "cohortSizes": list(week.cohort_sizes),
+        "labels": {},
         "witness": witness_of(name, plain) if view == "year" else None,
     }
+    used = set(re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", json.dumps(document["request"])))
+    document["labels"] = {uid: label for uid, label in sorted(labels.items()) if uid in used}
     (out_dir / f"{name}.json").write_text(json.dumps(document, separators=(",", ":")))
     return f"{view}, {len(request['requirements'])} poster, {lessons} lektioner, {len(request['groupConflicts'])} gruppar, vittne {'ja' if document['witness'] else 'nej'}"
 
 
+def compact(document: dict) -> dict:
+    """The document a school is made from: what `prisma/provskola.ts` reads, and nothing it recomputes (the group pairs are the pupils', counted in `conflictPairs`)."""
+    request = document["request"]
+    return {
+        "name": document["name"],
+        "view": document["view"],
+        "corpusVersion": document["corpusVersion"],
+        "lessonCount": document["lessonCount"],
+        "conflictPairs": len(request["groupConflicts"]),
+        "request": {key: request[key] for key in ("requirements", "groups", "rooms", "constraints", "frameTimes", "rules")},
+        "cohorts": document["cohorts"],
+        "cohortSizes": document["cohortSizes"],
+        "labels": document["labels"],
+    }
+
+
 def main() -> int:
+    if len(sys.argv) >= 4 and sys.argv[1] == "--compact":
+        target = Path(sys.argv[2])
+        scratch = target.parent / f".{target.name}.export"
+        scratch.mkdir(parents=True, exist_ok=True)
+        try:
+            export_week(sys.argv[3], scratch)
+            document = json.loads((scratch / f"{sys.argv[3]}.json").read_text())
+            target.write_text(json.dumps(compact(document), separators=(",", ":"), sort_keys=True) + "\n")
+        finally:
+            for leftover in scratch.glob("*.json"):
+                leftover.unlink()
+            scratch.rmdir()
+        return 0
     if len(sys.argv) < 2:
         print(__doc__)
         return 2

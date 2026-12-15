@@ -327,6 +327,8 @@ class CorpusWeek:
     #: what the pairs were made from, kept for the measurements of M8 (benchmarks/m8_paths.py) that
     #: ask what a row per pupil list would be against a row per pair. Not part of the request.
     cohorts: tuple[frozenset[uuid.UUID], ...] = ()
+    #: How many pupils have each list in `cohorts`, in the same order (M12: a school's rows need pupils, and a group's size is how many of them stand in it).
+    cohort_sizes: tuple[int, ...] = ()
 
 
 def _order_pupils(pupils: int, per_class: int, mixing: float, rng: random.Random) -> list[int]:
@@ -648,11 +650,14 @@ def build_week(shape: SchoolShape) -> CorpusWeek:
         "termRequirements": sum(1 for r in request.requirements if getattr(r, "periods", None) is not None),
         "blockedRequirements": sum(1 for r in request.requirements if r.block_id is not None),
     }
-    cohorts = tuple(sorted(
-        {frozenset(uuid.UUID(group) for group in groups) for groups in memberships},
-        key=lambda cohort: sorted(str(group) for group in cohort),
-    ))
-    return CorpusWeek(name=shape.name(), shape=shape, request=request, facts=facts, cohorts=cohorts)
+    pupils_of: dict[frozenset[uuid.UUID], int] = defaultdict(int)
+    for groups in memberships:
+        pupils_of[frozenset(uuid.UUID(group) for group in groups)] += 1
+    cohorts = tuple(sorted(pupils_of, key=lambda cohort: sorted(str(group) for group in cohort)))
+    return CorpusWeek(
+        name=shape.name(), shape=shape, request=request, facts=facts, cohorts=cohorts,
+        cohort_sizes=tuple(pupils_of[cohort] for cohort in cohorts),
+    )
 
 
 def shared_teacher_ids_of(request: OptimizeScheduleRequest) -> set[uuid.UUID]:
