@@ -88,20 +88,30 @@ export function WeekCheckPanel({ outcome, pending, asking = false, onRunAnyway, 
 function YearLines({ years }: { years: WeekCheckYear[] }) {
   const t = useTranslations("weekCheck");
   if (years.length === 0) return null;
+  const saysMinutes = years.some((year) => (year.over ? (year.shortMinutes ?? 0) : (year.freeMinutes ?? 0)) > 0);
   return (
-    <ul className="space-y-0.5 text-sm">
-      {years.map((year) => (
-        <li key={year.year ?? "any"}>
-          {year.over
-            ? t("yearOver", {
-                grades: grades(year.year),
-                demandMinutes: year.demandMinutes,
-                capacityMinutes: year.capacityMinutes,
-              })
-            : t("yearTight", { grades: grades(year.year), percent: year.percent })}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="space-y-0.5 text-sm">
+        {years.map((year) => (
+          <li key={year.year ?? "any"}>
+            {year.over
+              ? t("yearOver", {
+                  grades: grades(year.year),
+                  demandMinutes: year.demandMinutes,
+                  capacityMinutes: year.capacityMinutes,
+                  shortMinutes: year.shortMinutes ?? 0,
+                })
+              : t("yearTight", {
+                  grades: grades(year.year),
+                  percent: year.percent,
+                  freeMinutes: year.freeMinutes ?? 0,
+                  widenMinutes: year.widenMinutes ?? 0,
+                })}
+          </li>
+        ))}
+      </ul>
+      {saysMinutes ? <p className="max-w-prose text-sm text-muted-foreground">{t("yearsBound")}</p> : null}
+    </>
   );
 }
 

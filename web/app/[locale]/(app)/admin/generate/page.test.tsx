@@ -696,7 +696,7 @@ describe("a run that hit the time limit", () => {
       });
       render(<GeneratePage />);
 
-      expect(await screen.findByText("generate.timeoutAccount.tightYear(8|93)")).toBeInTheDocument();
+      expect(await screen.findByText("generate.timeoutAccount.tightYear(8|93|0)")).toBeInTheDocument();
     });
 
     it("says the hint, as it always did, when the run carries no report: an older engine, a run from before the field", () => {

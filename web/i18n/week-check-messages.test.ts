@@ -33,13 +33,56 @@ describe("weekCheck", () => {
   });
 
   it("says a year's share of its frame time, and what a year over it needs", () => {
-    expect(swedish("yearTight", { grades: "9", percent: 97 })).toBe("Åk 9 ligger på minst 97 % av ramtiden.");
-    expect(swedish("yearTight", { grades: "any", percent: 88 })).toBe("Klasserna med okänd årskurs ligger på minst 88 % av ramtiden.");
-    expect(swedish("yearOver", { grades: "9", demandMinutes: 2365, capacityMinutes: 2275 })).toBe(
+    const none = { freeMinutes: 0, widenMinutes: 0 };
+    expect(swedish("yearTight", { grades: "9", percent: 97, ...none })).toBe("Åk 9 ligger på minst 97 % av ramtiden.");
+    expect(swedish("yearTight", { grades: "any", percent: 88, ...none })).toBe("Klasserna med okänd årskurs ligger på minst 88 % av ramtiden.");
+    expect(swedish("yearOver", { grades: "9", demandMinutes: 2365, capacityMinutes: 2275, shortMinutes: 0 })).toBe(
       "Åk 9 behöver mer än ramtiden ger: minst 2365 av 2275 minuter.",
     );
-    expect(english("yearTight", { grades: "9", percent: 97 })).toBe("Year 9 is at least 97 % of the frame time.");
-    expect(english("yearTight", { grades: "any", percent: 88 })).toBe("The classes of unknown year are at least 88 % of the frame time.");
+    expect(english("yearTight", { grades: "9", percent: 97, ...none })).toBe("Year 9 is at least 97 % of the frame time.");
+    expect(english("yearTight", { grades: "any", percent: 88, ...none })).toBe("The classes of unknown year are at least 88 % of the frame time.");
+  });
+
+  it("says how many minutes a year has to lose, or its frame times offer more, as lower limits, and what has no frame time to stand in", () => {
+    expect(swedish("yearTight", { grades: "8", percent: 85, freeMinutes: 13, widenMinutes: 15 })).toBe(
+      "Åk 8 ligger på minst 85 % av ramtiden: veckan måste minska med minst 13 minuter, eller ramtiderna ge minst 15 minuter mer, för att årskursen ska komma under gränsen för en trång vecka.",
+    );
+    expect(swedish("yearTight", { grades: "any", percent: 90, freeMinutes: 40, widenMinutes: 47 })).toContain("för att klasserna ska komma under gränsen");
+    expect(english("yearTight", { grades: "8", percent: 85, freeMinutes: 13, widenMinutes: 15 })).toBe(
+      "Year 8 is at least 85 % of the frame time: to get it under the limit for a tight week, the week has to lose at least 13 minutes, or the frame times offer at least 15 minutes more.",
+    );
+    expect(swedish("yearOver", { grades: "9", demandMinutes: 2365, capacityMinutes: 2275, shortMinutes: 90 })).toBe(
+      "Åk 9 behöver mer än ramtiden ger: minst 2365 av 2275 minuter, så minst 90 minuter saknar plats i ramtiden.",
+    );
+    expect(english("yearOver", { grades: "9", demandMinutes: 2365, capacityMinutes: 2275, shortMinutes: 90 })).toBe(
+      "Year 9 needs more than the frame time gives: at least 2365 of 2275 minutes, so at least 90 minutes have no frame time to stand in.",
+    );
+    // One minute is "1 minut" and "1 minute", never "1 minuter" (the engine can answer 1: a year at 1,871 of 2,200 minutes).
+    expect(swedish("yearTight", { grades: "8", percent: 86, freeMinutes: 1, widenMinutes: 1 })).toContain("minska med minst 1 minut, eller ramtiderna ge minst 1 minut mer");
+    expect(english("yearTight", { grades: "8", percent: 86, freeMinutes: 1, widenMinutes: 1 })).toContain("lose at least 1 minute, or the frame times offer at least 1 minute more");
+    expect(swedish("yearOver", { grades: "9", demandMinutes: 2276, capacityMinutes: 2275, shortMinutes: 1 })).toContain("minst 1 minut saknar plats");
+    expect(english("yearOver", { grades: "9", demandMinutes: 2276, capacityMinutes: 2275, shortMinutes: 1 })).toContain("at least 1 minute has no frame time");
+    const accountSv = createTranslator({ locale: "sv", messages: sv, namespace: "generate.timeoutAccount" });
+    const accountEn = createTranslator({ locale: "en", messages: en, namespace: "generate.timeoutAccount" });
+    expect(accountSv("tightYear", { grades: "8", percent: 86, freeMinutes: 1 })).toBe("Åk 8: minst 86 %, minst 1 minut att frigöra");
+    expect(accountEn("tightYear", { grades: "8", percent: 86, freeMinutes: 1 })).toBe("Year 8: at least 86 %, at least 1 minute to free");
+    expect(accountSv("tightYear", { grades: "8", percent: 86, freeMinutes: 13 })).toBe("Åk 8: minst 86 %, minst 13 minuter att frigöra");
+    const rowsSv = createTranslator({ locale: "sv", messages: sv, namespace: "engineMessages" });
+    const rowsEn = createTranslator({ locale: "en", messages: en, namespace: "engineMessages" });
+    const teacher = { requirements: 2, demandMinutes: 851, capacityMinutes: 1000, percent: 85, fullTeachers: 1, threshold: 85 };
+    expect(rowsSv("TIGHT_TEACHER_LOAD", { ...teacher, freeMinutes: 1 })).toContain("Minst 1 minut mindre i veckan skulle ta läraren under det.");
+    expect(rowsEn("TIGHT_TEACHER_LOAD", { ...teacher, freeMinutes: 1 })).toContain("At least 1 minute less a week would bring them under it.");
+    expect(rowsEn("TIGHT_TEACHER_LOAD", { ...teacher, freeMinutes: 161 })).toContain("At least 161 minutes less a week");
+    // The card says how many teachers the rows name: at most twelve, never "which" of twenty (MAX_FULL_TEACHERS_NAMED), and the one row of one.
+    expect(accountSv("fullTeachers", { count: 20, threshold: 85 })).toContain("tar upp högst tolv av dem");
+    expect(accountEn("fullTeachers", { count: 20, threshold: 85 })).toContain("name at most twelve of them");
+    expect(accountSv("fullTeachers", { count: 1, threshold: 85 })).toContain("Raden under Upptäckta konflikter tar upp läraren");
+    expect(accountEn("fullTeachers", { count: 1, threshold: 85 })).toContain("The row under Detected conflicts names the teacher");
+    // The note under them says that they are lower limits and not that the week can then be placed, in both languages.
+    expect(swedish("yearsBound")).toMatch(/minst-tal/);
+    expect(swedish("yearsBound")).toMatch(/inte att veckan då går att lägga/);
+    expect(english("yearsBound")).toMatch(/lower limits/);
+    expect(english("yearsBound")).toMatch(/not that the week can then be placed/);
   });
 
   it("never gives a year's percent without the word for what it is: the least its week needs, as the engine's own row says it", () => {
@@ -48,7 +91,7 @@ describe("weekCheck", () => {
     for (const [translate, word] of [[swedish, /minst/], [english, /at least/]] as const) {
       for (const key of ["yearTight", "ask.titleTight"] as const) {
         for (const grades of ["7", "any"]) {
-          expect(translate(key, { grades, percent: 91 }), `${key} ${grades}`).toMatch(word);
+          expect(translate(key, { grades, percent: 91, freeMinutes: 0, widenMinutes: 0 }), `${key} ${grades}`).toMatch(word);
         }
       }
     }

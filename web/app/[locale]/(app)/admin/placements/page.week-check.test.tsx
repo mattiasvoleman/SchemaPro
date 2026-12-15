@@ -199,7 +199,7 @@ describe("the button", () => {
     );
     const panel = await screen.findByRole("region", { name: "title" });
     expect(within(panel).getByText("verdict.TIGHT")).toBeInTheDocument();
-    expect(within(panel).getByText("yearTight(7|94)")).toBeInTheDocument();
+    expect(within(panel).getByText("yearTight(7|94|0|0)")).toBeInTheDocument();
     expect(within(panel).getByText("TIGHT_WEEK_LOAD(7|2068|2200|94)")).toBeInTheDocument();
     // A page of förläggningar writes through the dialog and the grid, never through this.
     expect(api.put).not.toHaveBeenCalled();

@@ -26,11 +26,11 @@ void MasterLessonsService;
  * deploys the engine.
  */
 const RESPONSE_FIELDS = ['conflicts', 'elapsedMs', 'requestId', 'skipped', 'verdict', 'years'];
-const YEAR_FIELDS = ['capacityMinutes', 'demandMinutes', 'over', 'percent', 'year'];
+const YEAR_FIELDS = ['capacityMinutes', 'demandMinutes', 'freeMinutes', 'over', 'percent', 'shortMinutes', 'widenMinutes', 'year'];
 /** What the ENGINE can leave out; the gateway adds `ENGINE` for a week it never asked about. */
 const ENGINE_SKIPPED = ['LUNCH_STAGE', 'PLACEMENTS_PROBE', 'WEEK_LOAD_DEADLINE'];
 
-const year = (): WeekCheckYear => ({ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false });
+const year = (): WeekCheckYear => ({ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false, freeMinutes: 186, widenMinutes: 219, shortMinutes: 0 });
 
 /** Every field the engine declares, so that a field added to the interface fails to compile here. */
 const reply = (): AiEngineWeekCheckResponse => ({

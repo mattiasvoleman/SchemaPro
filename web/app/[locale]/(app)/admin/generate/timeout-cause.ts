@@ -30,12 +30,20 @@ export interface TightYear {
   grades: string;
   /** Whole percent: a LOWER BOUND on the year's least week against its frame time. */
   percent: number;
+  /** The least minutes to take out of the week to bring the bound under the limit for a tight week: a lower bound too; 0 when the engine says none. */
+  freeMinutes: number;
+}
+
+/** The teachers whose week reaches the threshold of the room their lessons can take: how many, and the threshold the engine names. */
+export interface FullTeachers {
+  count: number;
+  threshold: number;
 }
 
 export type TimeoutCause =
   | { kind: "RULES_MEASURED"; count: number }
   | { kind: "PROBE_CHANGED_WEEK"; count: number }
-  | { kind: "TIGHT_WEEK"; years: TightYear[] }
+  | { kind: "TIGHT_WEEK"; years: TightYear[]; fullTeachers: FullTeachers | null }
   | { kind: "SHORT_CLOCK"; budgetSeconds: number; configuredBudgetSeconds: number; callerWaitSeconds: number | null }
   | { kind: "SLOW_SETUP"; setupSeconds: number; totalSeconds: number }
   | { kind: "NOTHING_FOUND" };
@@ -84,22 +92,42 @@ const numberOf = (value: string | number | undefined): number | null =>
 
 /** The years the arithmetic found tight, from the rows that say so, in grade order and each year once. */
 function tightYearsOf(conflicts: readonly ConflictDetail[]): TightYear[] {
-  const byGrades = new Map<string, number>();
+  const byGrades = new Map<string, { percent: number; freeMinutes: number }>();
   for (const row of conflicts) {
     if (row.code !== "TIGHT_WEEK_LOAD") continue;
     const grades = row.params?.grades;
     const percent = numberOf(row.params?.percent);
     if (typeof grades !== "string" || percent === null) continue;
+    const freeMinutes = numberOf(row.params?.freeMinutes) ?? 0;
     // A year counted in two weeks: the larger of two lower bounds is a lower bound too.
-    byGrades.set(grades, Math.max(byGrades.get(grades) ?? 0, percent));
+    const seen = byGrades.get(grades);
+    byGrades.set(grades, { percent: Math.max(seen?.percent ?? 0, percent), freeMinutes: Math.max(seen?.freeMinutes ?? 0, freeMinutes) });
   }
   const order = (grades: string): number => {
     const year = Number(grades);
     return grades === "any" || !Number.isFinite(year) ? Number.POSITIVE_INFINITY : year;
   };
   return [...byGrades.entries()]
-    .map(([grades, percent]) => ({ grades, percent }))
+    .map(([grades, bound]) => ({ grades, percent: bound.percent, freeMinutes: bound.freeMinutes }))
     .sort((a, b) => order(a.grades) - order(b.grades));
+}
+
+/**
+ * The teachers at or above the threshold of their room, from the rows that name the fullest of them: the count the rows say (the same on
+ * every row, and the larger if two weeks said it) and the threshold they name, or null when there is no such row or it says neither.
+ */
+export function fullTeachersOf(conflicts: readonly ConflictDetail[]): FullTeachers | null {
+  let count = 0;
+  let threshold = 0;
+  for (const row of conflicts) {
+    if (row.code !== "TIGHT_TEACHER_LOAD") continue;
+    const rowCount = numberOf(row.params?.fullTeachers);
+    const rowThreshold = numberOf(row.params?.threshold);
+    if (rowCount === null || rowThreshold === null || rowCount < 1) continue;
+    count = Math.max(count, rowCount);
+    threshold = rowThreshold;
+  }
+  return count > 0 ? { count, threshold } : null;
 }
 
 /**
@@ -147,7 +175,7 @@ export function timeoutAccountOf(report: TimeoutReport, conflicts: readonly Conf
   if (changed > 0) causes.push({ kind: "PROBE_CHANGED_WEEK", count: changed });
 
   const years = tightYearsOf(conflicts);
-  if (years.length > 0) causes.push({ kind: "TIGHT_WEEK", years });
+  if (years.length > 0) causes.push({ kind: "TIGHT_WEEK", years, fullTeachers: fullTeachersOf(conflicts) });
 
   if (report.configuredBudgetSeconds - report.budgetSeconds >= SHORT_CLOCK_MIN_SECONDS) {
     causes.push({

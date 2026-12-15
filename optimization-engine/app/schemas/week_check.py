@@ -51,6 +51,16 @@ class WeekCheckYear(CamelModel):
     percent: int = Field(ge=0)
     #: The bound is proved above the supply: no timetable exists.
     over: bool
+    #: The least number of minutes to take OUT of the year's week (fewer lessons) for its bound to fall to
+    #: SchedulerSolver.TIGHT_WEEK_LOAD of the supply: ceil(demand - threshold x capacity). A lower bound, like the
+    #: demand it comes from: it does not say that the week is then placed. 0 for a year at the threshold exactly.
+    free_minutes: int = Field(default=0, alias="freeMinutes", ge=0)
+    #: The least number of minutes the frame times would have to OFFER MORE for the same: ceil(demand / threshold -
+    #: capacity), which is more than `freeMinutes`, because capacity is the divisor of the load.
+    widen_minutes: int = Field(default=0, alias="widenMinutes", ge=0)
+    #: Only for a year the bound puts above the supply: how many minutes of it have no frame time
+    #: to stand in, so that many must go for the week to have a timetable at all. 0 otherwise.
+    short_minutes: int = Field(default=0, alias="shortMinutes", ge=0)
 
 
 class WeekCheckResponse(CamelModel):

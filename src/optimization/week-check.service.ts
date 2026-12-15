@@ -195,6 +195,11 @@ export class WeekCheckService {
   }
 }
 
+/** A figure of minutes the engine gave, or 0 for an engine that gives none (before M13) and for anything that is not a whole number of minutes. */
+function wholeMinutes(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
 function yearOf(year: WeekCheckYear): WeekCheckYear {
   return {
     year: year.year ?? null,
@@ -202,5 +207,8 @@ function yearOf(year: WeekCheckYear): WeekCheckYear {
     capacityMinutes: year.capacityMinutes,
     percent: year.percent,
     over: year.over === true,
+    freeMinutes: wholeMinutes(year.freeMinutes),
+    widenMinutes: wholeMinutes(year.widenMinutes),
+    shortMinutes: wholeMinutes(year.shortMinutes),
   };
 }
