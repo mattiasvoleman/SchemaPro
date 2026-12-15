@@ -69,3 +69,44 @@ def test_the_extension_asked_for_a_load_is_rounded_up_to_five_a_day_and_brings_t
     assert after["verdict"] == "OK" and after["years"] == []
     # Nothing to widen for a week already under the load asked for.
     assert module.extension_for(doc, 0.99)[0] == 0
+
+
+def test_a_teacher_of_their_own_is_given_to_the_shared_groups_with_a_block_or_without_one_or_to_every_group_post() -> None:
+    """The test week has five classes and five groups, three of the groups one teacher's (test_week_load._year): what each way of relaxing it changes."""
+    module = _module()
+    doc = _doc()
+    before = doc["request"]["requirements"]
+
+    def changed(relaxed: dict) -> int:
+        return sum(1 for was, now in zip(before, relaxed["requirements"]) if was.get("teacherId") != now.get("teacherId"))
+
+    with_block, what = module.relaxed_week(doc, "all", True)
+    assert with_block is not None
+    # The two groups a shared teacher stands on past the first get one of their own, and the year's groups that can then run together are declared one block.
+    assert (what["postsWithATeacherOfTheirOwn"], what["blocksMade"]) == (2, 1) and changed(with_block) == 2
+    assert 0 < what["lessonsInNewBlocksShare"] < 1
+    assert len({r.get("blockId") for r in with_block["requirements"] if r.get("blockId")}) == 1
+
+    without_block, what = module.relaxed_week(doc, "all", False)
+    assert without_block is not None and changed(without_block) == 2
+    assert (what["blocksMade"], what["lessonsInNewBlocksShare"]) == (0, 0.0)
+    assert not any(r.get("blockId") for r in without_block["requirements"])
+
+    # The diagnostic: every post of a teaching group in a tight year, shared teacher or not, and no block; the classes' posts keep their teachers.
+    every, what = module.relaxed_week(doc, "every", False)
+    assert every is not None and changed(every) == 5 and what["postsWithATeacherOfTheirOwnShare"] == 0.5
+    homes = {group["id"] for group in doc["request"]["groups"]}
+    assert all(now["teacherId"] == was["teacherId"] for was, now in zip(before, every["requirements"]) if was["studentGroupId"] in homes)
+    # A new teacher is a version-4 id of its own and the same each time, so the same week is the same question.
+    again, _ = module.relaxed_week(doc, "every", False)
+    assert again is not None and [r["teacherId"] for r in again["requirements"]] == [r["teacherId"] for r in every["requirements"]]
+
+
+def test_a_week_with_no_tight_year_has_nothing_to_relax_whichever_way() -> None:
+    module = _module()
+    doc = {"view": "year", "request": json.loads(tc._request(wl._year(class_lessons=20, shared=False)).model_dump_json(by_alias=True, exclude_none=True))}
+
+    for only in ("all", "tightest", "every", "every-tightest"):
+        relaxed, what = module.relaxed_week(doc, only, True)
+        assert relaxed is None, only
+        assert what["tightYears"] == 0
