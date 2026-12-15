@@ -66,6 +66,7 @@ describe('Byten och flyttar (e2e)', () => {
         { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', depth: 4 } },
         { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', depth: 0 } },
         { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', extra: 1 } },
+        { lessonId: A, makeRoom: { dayOfWeek: 1, startTime: '08:00', keepRoomless: 'yes' } },
         { lessonId: A, brick, makeRoom: { dayOfWeek: 1, startTime: '08:00' } },
         { brick },
         { brick: { ...brick, minutes: 2 }, makeRoom: { dayOfWeek: 1, startTime: '08:00' } },

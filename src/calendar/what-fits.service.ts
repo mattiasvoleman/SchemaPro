@@ -46,6 +46,8 @@ export interface FitAnswer {
   answer: FitAnswerKind;
   /** FREE and CHANGE: the lesson would stand with no room though the school's rooms are the question: none that the generator would choose is free at the time. Such a lesson comes after the ones with a room. Absent when it has one (E19). */
   roomless?: boolean;
+  /** FREE and CHANGE (E19, g765): no room was given and a room that several lessons may share is free as far as the prune can say; one may be chosen when it is laid, the judge counting the seats. Absent when not. */
+  sharedRoom?: boolean;
   /** 1 is the best of the lessons that fit; null for the others. */
   rank: number | null;
   /** FREE and CHANGE: the room each lesson of the unit would stand in, and the cost. A brick that has no room of its own is given the first free room the generator would choose (E19). */
@@ -211,7 +213,7 @@ export class WhatFitsService {
             Object.assign(answer, { answer: 'CROWDED', units: probe.units, locked: probe.locked });
             break;
           case 'CANDIDATE':
-            toJudge.push({ entry, subject, candidate: costOf(world, subject, { dayOfWeek: dto.dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless }) });
+            toJudge.push({ entry, subject, candidate: costOf(world, subject, { dayOfWeek: dto.dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless, sharedRoom: probe.sharedRoom }) });
             break;
         }
       }
@@ -255,6 +257,7 @@ export class WhatFitsService {
             })),
             roomChanged: candidate.roomChanged,
             ...(candidate.roomless ? { roomless: true } : {}),
+            ...(candidate.sharedRoom ? { sharedRoom: true } : {}),
             costs: candidate.costs,
             wishes: candidate.wishes,
             score: candidate.score,

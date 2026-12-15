@@ -95,6 +95,18 @@ describe("hela kedjan under I vägen", () => {
     expect(screen.getByText(/Det här ändrar inget/)).toBeInTheDocument();
   });
 
+  it("says one level in the singular when one lesson moves out of the way (the case Gör plats answers most often)", async () => {
+    const one = { ...PROPOSAL, moves: [PROPOSAL.moves[1]!], levels: { a: 1 }, depth: 1 };
+    post.mockResolvedValue(suggestion({ proposals: [one] }));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: /^Visa kedjan/ }));
+    expect(await screen.findByText("En lektion flyttas för att göra plats, på en nivå:")).toBeInTheDocument();
+    cleanup();
+    show("en");
+    fireEvent.click(screen.getByRole("button", { name: /^Show the chain/ }));
+    expect(await screen.findByText("One lesson moves to make room, on one level:")).toBeInTheDocument();
+  });
+
   it("says why when there is no chain: the sentence Gör plats has for a locked lesson in the way", async () => {
     post.mockResolvedValue(suggestion({ proposals: [], makeRoom: { target: slot(1, 540), blockers: [], stuck: "LOCKED_IN_THE_WAY", depth: 3, landingsCut: false } }));
     show();

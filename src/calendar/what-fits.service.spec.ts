@@ -82,13 +82,19 @@ describe('what can lie here: the bricks that fit an empty time', () => {
     expect(answer.stats).toMatchObject({ candidates: 3, judged: 2, refused: 0, truncated: false });
   });
 
-  it('gives a brick a room that no lesson holds then, and says in the answer when there is none to give, and puts such a brick after the ones that have a room (E19)', async () => {
+  it('gives a brick a room that no lesson holds then, says in the answer when there is none free, and puts such a brick after the ones that have a room (E19)', async () => {
     const slot = emptySlot();
-    const svc = service(txFor());
+    // The school's gymnasium is held then by a lesson of its own, so a brick of Gymnastik (sy, which demands that kind) has no free room; a brick of Nytt ämne has one.
+    const gym = { id: 'gym', name: 'Gym', capacity: 30, roomTypeId: 'gym', minGradeLevel: null, maxGradeLevel: null, building: null };
+    const holder = { ...world.data.lessons[0]!, id: 'holder', dayOfWeek: slot.day, startMinutes: slot.start, endMinutes: slot.start + 60, roomId: 'gym', studentGroupId: world.classIds.find((id) => !['c1', 'c2'].includes(id))!, teacherId: null };
+    const tx = txFor();
+    (tx as unknown as { room: { findMany: jest.Mock } }).room.findMany = jest.fn(async () => [...ROOMS, gym]);
+    const svc = service(tx);
+    (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [...world.data.lessons, holder] });
     const answer = await ask(svc, {
       dayOfWeek: slot.day,
       startTime: clockOf(slot.start),
-      // The first asked needs a kind of room the school has none of; the second needs none.
+      // The first asked needs the gymnasium; the second needs no kind.
       candidates: [{ brick: brick({ subjectId: 'sy', teacherId: 'tx1' }) }, { brick: brick({ studentGroupId: 'c2', teacherId: 'tx2' }) }],
     });
     expect(answer.answers.map((entry) => entry.answer)).toEqual(['FREE', 'FREE']);
@@ -102,6 +108,14 @@ describe('what can lie here: the bricks that fit an empty time', () => {
     expect(answer.fits).toEqual([1, 0]);
     expect(roomed!.rank).toBe(1);
     expect(roomless!.rank).toBe(2);
+  });
+
+  it('says nothing of a lack of rooms for a brick whose subject demands a kind of room that the school has none of (g765)', async () => {
+    const slot = emptySlot();
+    const answer = await ask(service(txFor()), { dayOfWeek: slot.day, startTime: clockOf(slot.start), candidates: [{ brick: brick({ subjectId: 'sy', teacherId: 'tx1' }) }] });
+    expect(answer.answers[0]).toMatchObject({ answer: 'FREE' });
+    expect(answer.answers[0]!.roomless).toBeUndefined();
+    expect(answer.answers[0]!.lessons![0]!.roomId).toBeNull();
   });
 
   it('is exactly the bricks a brute force lets through, whatever the class and teacher of each', async () => {

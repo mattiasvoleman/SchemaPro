@@ -513,6 +513,18 @@ describe('Gör plats lays a brick that has no room in a free room (E19)', () => 
     expect(none.proposals.every((proposal) => proposal.lay!.roomId === null)).toBe(true);
   }, 120_000);
 
+  it('gives a brick no room when the schemaläggare chose Utan sal (keepRoomless), where it would have been given one (g765)', async () => {
+    const { swaps } = service({ world: full });
+    const given = await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3 }, limit: 40 } as never, user);
+    expect(given.proposals.some((proposal) => proposal.lay!.roomId !== null)).toBe(true);
+    const kept = await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3, keepRoomless: true }, limit: 40 } as never, user);
+    expect(kept.proposals.length).toBeGreaterThan(0);
+    expect(kept.proposals.every((proposal) => proposal.lay!.roomId === null)).toBe(true);
+    // Said or not, a brick that asks for a room keeps asking for it.
+    const asked = await swaps.suggest({ brick: { ...brick, roomId: 'r1' }, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3, otherRooms: true, keepRoomless: true }, limit: 40 } as never, user);
+    expect(asked.proposals.every((proposal) => proposal.lay!.roomId !== null)).toBe(true);
+  }, 120_000);
+
   it('leaves a brick that asks for a room as it was: its own, or the one the search found for it', async () => {
     const { swaps } = service({ world: full });
     const asked = { ...brick, roomId: 'r1' };

@@ -33,6 +33,8 @@ export interface FitAnswer {
   roomChanged?: boolean;
   /** FREE and CHANGE: the subject uses rooms and no room that the generator would choose is free at the time, so the lesson would stand with none. Absent from a gateway that does not say. */
   roomless?: boolean;
+  /** FREE and CHANGE: no room was given and a room that several lessons may share is free as far as the gateway's prune can say, so one may be chosen when the brick is laid (the check counts the seats). Absent from a gateway that does not say. */
+  sharedRoom?: boolean;
   /** CLOSED: the rule and what it is about. */
   code?: ClosedCode;
   params?: Record<string, string | number>;

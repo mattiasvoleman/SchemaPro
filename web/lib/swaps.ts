@@ -233,7 +233,7 @@ export interface MakeRoomAsk {
   lessonId?: string;
   brick?: Record<string, unknown>;
   limit?: number;
-  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number; otherRooms?: boolean };
+  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number; otherRooms?: boolean; keepRoomless?: boolean };
 }
 
 export function useSwaps() {

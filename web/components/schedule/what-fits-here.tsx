@@ -144,11 +144,16 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
     const brick: TrayBrick | undefined = bricks[entry.index];
     return brick ? tTray("brick", { subject: subjectName(brick.subjectId), className: groupName(brick.studentGroupId) }) : `${entry.subjectName} ${entry.className}`;
   };
+  /** The room, in words: the room the answer gives (by name when the page has the school's rooms), none that is free, or a shared room that may be chosen; nothing for a school that has no rooms to say. */
   const roomText = (entry: FitAnswer): string => {
     const roomId = entry.lessons?.[0]?.roomId ?? null;
-    const named = roomId === null ? null : roomName(roomId);
-    if (named) return t("inRoom", { room: named });
-    return entry.roomless ? t("noFreeRoom") : t("noRoomNeeded");
+    if (roomId !== null) {
+      const named = roomName(roomId);
+      return named ? t("inRoom", { room: named }) : t("inRoomUnnamed");
+    }
+    if (entry.roomless) return t("noFreeRoom");
+    if (entry.sharedRoom) return t("sharedRoomLater");
+    return "";
   };
   const whyNot = (entry: FitAnswer): string => {
     switch (entry.answer) {
@@ -159,7 +164,8 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
         return blocker ? tPossible("inTheWay", { subject: blocker.subjectName, className: blocker.className }) : tPossible("inTheWayUnnamed");
       }
       case "CROWDED":
-        return entry.locked ? t("crowdedLocked") : t("crowded");
+        // `units` 0 is a time the prune let through and the check refused (a rule only it holds): no lesson is said to have to move.
+        return entry.locked ? t("crowdedLocked") : (entry.units ?? 1) > 0 ? t("crowded") : t("refused");
       case "PLACED":
         return t("placed");
       case "STANDS":
@@ -192,9 +198,14 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
                       <span className="min-w-0">
                         <span className="font-medium">{nameOf(entry)}</span>
                         <span className="ml-2 text-xs text-muted-foreground">{t("minutes", { minutes: entry.minutes })}</span>
-                        <span className={entry.roomless ? "ml-2 text-xs text-warning-foreground" : "ml-2 text-xs text-muted-foreground"} data-fit-room={entry.roomless ? "none" : "ok"}>
-                          {roomText(entry)}
-                        </span>
+                        {roomText(entry) !== "" ? (
+                          <span
+                            className={entry.roomless ? "ml-2 text-xs text-warning-foreground" : "ml-2 text-xs text-muted-foreground"}
+                            data-fit-room={entry.roomless ? "none" : entry.sharedRoom ? "shared" : "ok"}
+                          >
+                            {roomText(entry)}
+                          </span>
+                        ) : null}
                       </span>
                       <Button
                         type="button"

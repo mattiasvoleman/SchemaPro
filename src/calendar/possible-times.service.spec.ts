@@ -221,9 +221,21 @@ describe('possible times: what the service reads, asks and says', () => {
       const held = world.data.lessons.filter((lesson) => lesson.dayOfWeek === option.dayOfWeek && lesson.startMinutes < option.endMinutes && option.startMinutes < lesson.endMinutes).map((lesson) => lesson.roomId);
       expect(held).not.toContain(option.lessons[0]!.roomId);
     }
-    const roomless = await ask(service(tx), { brick: { ...brickDto, subjectId: 'sy' }, limit: 6 });
-    expect(roomless.options.length).toBeGreaterThan(0);
-    for (const option of roomless.options) {
+    // A subject that demands a kind of room the school has none of is given none, and is not said to lack a free room: there is none to lack (g765).
+    const noKind = await ask(service(tx), { brick: { ...brickDto, subjectId: 'sy' }, limit: 6 });
+    expect(noKind.options.length).toBeGreaterThan(0);
+    for (const option of noKind.options) {
+      expect(option.roomless).toBeUndefined();
+      expect(option.lessons[0]!.roomId).toBeNull();
+    }
+    // The same subject in a school that has the kind, in a room that is held for the whole week by lessons of its own: none is free, and the options say so.
+    const gym = [...['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null })), { id: 'gym', name: 'Gym', capacity: 30, roomTypeId: 'gym', minGradeLevel: null, maxGradeLevel: null, building: null }];
+    const holders = [1, 2, 3, 4, 5].flatMap((day) => Array.from({ length: 15 }, (_, hour) => ({ ...mover, id: `held-${day}-${hour}`, dayOfWeek: day, startMinutes: 420 + hour * 40, endMinutes: 420 + hour * 40 + 40, roomId: 'gym', studentGroupId: 'held', teacherId: null, extraGroupIds: [], studentIds: [] })));
+    const heldBase = txFor({ rooms: gym }) as unknown as { subject: Record<string, unknown> };
+    const heldTx = { ...heldBase, subject: { ...heldBase.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'gym' }]) } } as never;
+    const held = await ask(service(heldTx, undefined, { ...world.data, lessons: [...world.data.lessons, ...holders] }), { brick: { ...brickDto, subjectId: 'sy' }, limit: 6 });
+    expect(held.options.length).toBeGreaterThan(0);
+    for (const option of held.options) {
       expect(option.roomless).toBe(true);
       expect(option.lessons[0]!.roomId).toBeNull();
     }

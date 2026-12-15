@@ -2751,7 +2751,7 @@
     "asking": "Asking what has to move …",
     "failed": "The question of what has to move could not be asked.",
     "none": "No chain of up to {depth} levels frees the time without a double booking or a broken rule.",
-    "lead": "{count, plural, one {One lesson moves} other {# lessons move}} to make room, on up to {depth} levels:",
+    "lead": "{count, plural, one {One lesson moves} other {# lessons move}} to make room, on {depth, plural, one {one level} other {up to # levels}}:",
     "chainLabel": "The chain that makes room {when}",
     "level": "Level {level}:",
     "whereToApply": "This changes nothing. Lay the brick under To place: Make room for this time takes the chain in."
@@ -2772,7 +2772,8 @@
     "minutes": "{minutes} min",
     "inRoom": "room {room}",
     "noFreeRoom": "no free room: laid with no room",
-    "noRoomNeeded": "needs no room",
+    "inRoomUnnamed": "a free room",
+    "sharedRoomLater": "no room chosen: a shared room can be chosen afterwards",
     "layLabel": "Lay {lesson} {day} {time}",
     "lay": "Lay here",
     "showMore": "Show {count} more",
@@ -2783,6 +2784,7 @@
     "closed": "closed by a rule",
     "crowded": "the check says no: several lessons would have to move",
     "crowdedLocked": "the check says no, and a locked lesson is in the way",
+    "refused": "the check says no (a rule only the check holds)",
     "placed": "placed on the timplan: laid from there",
     "stands": "already stands here",
     "unjudged": "not checked in time"
@@ -2849,7 +2851,8 @@
         "wishMet": "meets a wish",
         "wishBroken": "breaks a wish",
         "roomChanged": "in another room",
-        "roomless": "no free room"
+        "roomless": "no free room",
+        "sharedRoom": "a shared room can be chosen afterwards"
       }
     }
   },
