@@ -2848,7 +2848,8 @@
         "dayWorse": "lärarens dag bryter en gräns",
         "wishMet": "uppfyller ett önskemål",
         "wishBroken": "bryter ett önskemål",
-        "roomChanged": "i en annan sal"
+        "roomChanged": "i en annan sal",
+        "roomless": "ingen ledig sal"
       }
     }
   },

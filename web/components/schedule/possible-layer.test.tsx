@@ -341,6 +341,13 @@ describe("the list of possible times", () => {
     expect(costWords({ ...base, costs: [cost("MOVED_LESSONS", 1)] })).toEqual([]);
   });
 
+  it("says in words that a brick would stand with no room (E19), after what the time does to the week", () => {
+    const base = { ...TIMES.options[0]!, wishes: { met: 0, avoided: 0 }, roomChanged: false };
+    const cost = (code: string, delta: number) => ({ code, unit: "MINUTES", before: 0, after: delta, delta });
+    expect(costWords({ ...base, costs: [cost("PUPIL_GAPS", -50)], roomless: true })).toEqual(["pupilsBetter", "roomless"]);
+    expect(costWords({ ...base, costs: [], roomless: false })).toEqual([]);
+  });
+
   it("says there is no time when there is none, and says every word in English too", () => {
     list("en");
     act(() => possibleStore.set({ lessonId: "a", status: "done", times: { ...TIMES, options: [] } }));

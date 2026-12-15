@@ -71,15 +71,15 @@ export function WhatFitsHere({ yearId, revision, dayOfWeek, startTime, subjectNa
   const settledDay = useSettled(dayOfWeek, DELAY_MS);
   const clockOk = CLOCK.test(settledTime);
   const asked = candidatesKey(bricks);
+  // What is shown is for the time that was asked, and not for the fields as they stand a moment later; and nothing is asked of a time the fields have left.
+  const typing = startTime !== settledTime || dayOfWeek !== settledDay;
   const fits = useQuery({
     queryKey: ["whatFits", yearId, revision, settledDay, settledTime, asked],
     queryFn: ({ signal }) => askWhatFits(yearId, settledDay, settledTime, bricks, signal),
     staleTime: 30_000,
     retry: false,
-    enabled: opened && clockOk && bricks.length > 0,
+    enabled: opened && clockOk && bricks.length > 0 && !typing,
   });
-  // What is shown is for the time that was asked, and not for the fields as they stand a moment later.
-  const typing = startTime !== settledTime || dayOfWeek !== settledDay;
   const answer: WhatFits | null = typing ? null : readWhatFits(fits.data);
 
   const lay = async (index: number) => {

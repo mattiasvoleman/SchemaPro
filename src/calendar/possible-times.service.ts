@@ -69,6 +69,8 @@ export interface PossibleOption {
   /** The room each lesson of the unit stands in at this time; another than its own when `roomChanged`. */
   lessons: Array<{ lessonId: string; roomId: string | null; startMinutes: number; endMinutes: number }>;
   roomChanged: boolean;
+  /** E19: a lesson that stands nowhere yet would stand here with no room, though the school's rooms are the question: no room that the generator would choose is free then. The times with a room come first. Absent when it has one. */
+  roomless?: boolean;
   /** The soft figures of laying it here, before and after (swap-soft.ts): what changes, in numbers. */
   costs: SoftCost[];
   /** The school's wishes the time meets (PREFERRED_BUSY) and breaks (PREFERRED_FREE). */
@@ -212,6 +214,12 @@ export class PossibleTimesService {
   judgeBudgetMs = JUDGE_BUDGET_MS;
 
   /**
+   * E19: a lesson that stands nowhere yet is given the first free room the generator would choose, and the times with no room come last (`probeAt`'s `giveRoom`). A field so that a measurement can ask the
+   * question as it was before (false: the brick has no room asked of it and no time is said to lack one), as `judgeBudgetMs` lets a probe give the judge its time. The service always has it on.
+   */
+  giveRoom = true;
+
+  /**
    * How long the question's transaction may run: the default 15 s, and never less than the judge's budget and ten seconds more. In the
    * service the budget is 1.2 s; a probe on a loaded host raises it to minutes, and a transaction that expired under the judge would be
    * a failure of the host and not an answer.
@@ -273,7 +281,7 @@ export class PossibleTimesService {
       const probing = Date.now();
 
       const world = await this.worldOf(tx, data, context, unit.members);
-      const probed = probeStarts(world, subject, window);
+      const probed = probeStarts(world, subject, window, { giveRoom: this.giveRoom });
       const judging = Date.now();
 
       const { settled, options, judged, refused, truncated } = await this.judge(tx, data, world, subject, probed, reads, dto.limit ?? DEFAULT_LIMIT);
@@ -531,7 +539,7 @@ export class PossibleTimesService {
           break;
         case 'CANDIDATE':
           set({ kind: 'UNJUDGED' });
-          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged }));
+          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless }));
           break;
       }
     }
@@ -580,6 +588,7 @@ export class PossibleTimesService {
           endMinutes: candidate.startMinutes + (member.endMinutes - member.startMinutes),
         })),
         roomChanged: candidate.roomChanged,
+        ...(candidate.roomless ? { roomless: true } : {}),
         costs: candidate.costs,
         wishes: candidate.wishes,
         score: candidate.score,

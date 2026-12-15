@@ -6,8 +6,11 @@ import type { SwapLesson } from '../swaps/swap-types';
 import {
   byScore,
   costOf,
+  freeRoomFor,
   lockLeavesNoRoom,
   POSSIBLE_SCORE,
+  prepare,
+  probeAt,
   probeStarts,
   roomAllowed,
   roomsByFit,
@@ -327,6 +330,72 @@ describe('another room', () => {
     const world = worldOf(data, [{ ...ROOMS[0]!, id: mover.roomId! }]);
     const probe = at(probeStarts(world, subjectOf(world, mover), { ...WINDOW, toMinutes: 1000 }), 2, 900);
     expect(probe).toEqual({ kind: 'IN_THE_WAY', blocker: expect.objectContaining({ id: 'taker' }) });
+  });
+});
+
+describe('a room for a lesson that stands nowhere yet (E19)', () => {
+  // A brick of class c1 with no room, asked about Tuesday 15:00, when another class's lesson holds the room the seeded lesson had.
+  const mover = base.data.lessons.find((lesson) => lesson.dayOfWeek === 1)!;
+  const taker: SwapLesson = { ...mover, id: 'taker', studentGroupId: 'c9', groupName: 'C9', teacherId: 'tx', dayOfWeek: 2, startMinutes: 900, endMinutes: 960, roomId: 'r1' };
+  const brick: SwapLesson = { ...mover, id: 'brick#0', roomId: null, isLocked: false, isGenerated: false };
+  const data = { lessons: [...base.data.lessons, taker] };
+  const probe = (rooms: RoomFact[], over: { unplaced?: boolean; giveRoom?: boolean } = {}) => {
+    const world = worldOf(data, rooms, [], [brick]);
+    const subject = subjectOf(world, brick, over.unplaced ?? true);
+    return probeAt(world, subject, prepare(world, subject), 2, 900, over.giveRoom === false ? {} : { giveRoom: true });
+  };
+
+  it('is given the first free room the generator would choose, and not one a lesson holds then', () => {
+    const found = probe(ROOMS);
+    expect(found).toMatchObject({ kind: 'CANDIDATE', roomChanged: false, roomless: false });
+    if (found.kind !== 'CANDIDATE') return;
+    const room = found.rooms.get(brick.id);
+    expect(room).not.toBeNull();
+    expect(room).not.toBe('r1');
+    expect(ROOMS.map((entry) => entry.id)).toContain(room);
+  });
+
+  it('is said to have none when every room that fits is held, and is still a candidate: the time is free, the rooms are not', () => {
+    const found = probe([ROOMS[0]!]);
+    expect(found).toMatchObject({ kind: 'CANDIDATE', roomless: true });
+    if (found.kind === 'CANDIDATE') expect(found.rooms.get(brick.id)).toBeNull();
+  });
+
+  it('is left as it was for the fill, which chooses the room itself: no room asked, none said to be missing', () => {
+    const found = probe([ROOMS[0]!], { giveRoom: false });
+    expect(found).toMatchObject({ kind: 'CANDIDATE', roomless: false });
+    if (found.kind === 'CANDIDATE') expect(found.rooms.get(brick.id)).toBeNull();
+  });
+
+  it('is not done for a lesson that stands: one with no room keeps none', () => {
+    const found = probe(ROOMS, { unplaced: false });
+    expect(found).toMatchObject({ kind: 'CANDIDATE', roomless: false });
+    if (found.kind === 'CANDIDATE') expect(found.rooms.get(brick.id)).toBeNull();
+  });
+
+  it('leaves a room the school lets several lessons share to the judge, and names the first room that nobody holds', () => {
+    const world = worldOf(data, ROOMS, [], [brick]);
+    const landing = { lesson: brick, to: { dayOfWeek: 2, startMinutes: 900, endMinutes: 960 } };
+    const first = freeRoomFor(world, landing, new Set([brick.id]), new Set([brick.id]));
+    expect(first).toBeDefined();
+    expect(first!.id).not.toBe('r1');
+    // Taken by a lesson that moves to the same time, the room is not offered either.
+    const next = freeRoomFor(world, landing, new Set([brick.id]), new Set([brick.id]), [{ roomId: first!.id, to: landing.to }]);
+    expect(next).toBeDefined();
+    expect(next!.id).not.toBe(first!.id);
+    // And it is the room's whole kind that is asked: none that fits, none given.
+    expect(freeRoomFor({ ...world, needsOf: () => ({ ...NEEDS, requiredRoomTypeId: 'gym' }) }, landing, new Set(), new Set())).toBeUndefined();
+  });
+
+  it('puts a start with no room after any start that has one, whatever else the start does to the week', () => {
+    const world = worldOf(data, ROOMS, [], [brick]);
+    const subject = subjectOf(world, brick, true);
+    const start = { dayOfWeek: 2, startMinutes: 900, rooms: new Map<string, string | null>([[brick.id, null]]), roomChanged: false };
+    const without = costOf(world, subject, { ...start, roomless: true });
+    const withRoom = costOf(world, subject, { ...start, rooms: new Map([[brick.id, 'r2']]), roomless: false });
+    expect(without.roomless).toBe(true);
+    expect(without.score - withRoom.score).toBe(POSSIBLE_SCORE.NO_ROOM);
+    expect([without, withRoom].sort(byScore)[0]).toBe(withRoom);
   });
 });
 

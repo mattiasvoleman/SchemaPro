@@ -263,7 +263,7 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
     });
 
     await check('(mt-f/g) what can lie here, and the room chooser, against the judge', async () => {
-      const fitsSeen = { lit: 0, dim: 0, changed: 0, free: 0, busy: 0, shut: 0 };
+      const fitsSeen = { lit: 0, dim: 0, changed: 0, free: 0, busy: 0, shut: 0, roomed: 0, roomless: 0 };
       for (const [offset, world] of worlds.slice(from, wanted).entries()) {
         const index = from + offset;
         const planted = await plant(owner, `${SLUG}-${index}`, world);
@@ -303,18 +303,38 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
               own = await masters.judgeMoves({ moves: [{ lessonId: entry.lessonId!, dayOfWeek: day, startTime: start, endTime: clockOf(startMinutes + minutes) }] }, caller);
             } else {
               const { key, teacher } = bricks[entry.index - world.lessons.length]!;
-              own = await api.withRls(caller, async (tx) => {
+              const judgeBrick = (roomId: string | null): Promise<{ ok: boolean }> => api.withRls(caller, async (tx) => {
                 const data = await readSwapData(tx, caller, planted.year);
                 const [verdict] = await judgeLessons(
                   tx,
                   masters,
                   { academicYearId: planted.year, schoolId: planted.school, basis: CURRENT, gradeNumbering: 'NIOARIG' },
-                  [{ lesson: { id: null, studentGroupId: planted.classId.get(key)!, subjectId: planted.subjectId.get(world.subjects[0]!)! }, candidate: { dayOfWeek: day, startMinutes, endMinutes: startMinutes + minutes, teacherId: planted.teacherId.get(teacher)!, roomId: null } }],
+                  [{ lesson: { id: null, studentGroupId: planted.classId.get(key)!, subjectId: planted.subjectId.get(world.subjects[0]!)! }, candidate: { dayOfWeek: day, startMinutes, endMinutes: startMinutes + minutes, teacherId: planted.teacherId.get(teacher)!, roomId } }],
                   { reads: new ConflictReads() },
                 );
                 void data;
                 return verdict!;
               }, PROBE_TX);
+              own = await judgeBrick(null);
+              // E19: the room a brick is given is one the judge lets it stand in, and a brick said to have none has no free room that the generator would choose.
+              if (entry.answer === 'FREE') {
+                const given = entry.lessons![0]!.roomId;
+                if (given !== null) {
+                  assert.ok((await judgeBrick(given)).ok, `${label}: the judge refuses the room the query gives the brick`);
+                  fitsSeen.roomed += 1;
+                }
+                const choices = await fitting.roomChoices({ brick: { academicYearId: planted.year, studentGroupId: planted.classId.get(key)!, subjectId: planted.subjectId.get(world.subjects[0]!)!, minutes, teacherId: planted.teacherId.get(teacher)! }, dayOfWeek: day, startTime: start }, caller);
+                const free = choices.rooms.filter((room) => room.state === 'FREE' && room.allowed && !room.shared);
+                if (entry.roomless === true) {
+                  fitsSeen.roomless += 1;
+                  assert.equal(free.length, 0, `${label}: the query says no room is free and the chooser has ${free.map((room) => room.name).join(', ')}`);
+                } else if (given === null) {
+                  // No room asked of it: the school's rooms are not the question for it.
+                  assert.equal(choices.rooms.length === 0 || free.length === 0, true, `${label}: the query gives no room and says none is missing, while the chooser has ${free.map((room) => room.name).join(', ')}`);
+                } else {
+                  assert.ok(free.some((room) => room.roomId === given), `${label}: the query gives a room the chooser does not call free`);
+                }
+              }
             }
             if (entry.answer === 'STANDS') continue;
             if (own.ok) assert.equal(entry.answer, 'FREE', `${label}: the judge lets it through and the query says ${entry.answer}`);
@@ -388,8 +408,9 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
       if (wanted >= worlds.length && from === 0) {
         assert.ok(fitsSeen.lit >= 100 && fitsSeen.dim >= 100, `${fitsSeen.lit} lit, ${fitsSeen.dim} dim`);
         assert.ok(fitsSeen.free >= 100 && fitsSeen.busy >= 50 && fitsSeen.shut >= 1, `${fitsSeen.free} free, ${fitsSeen.busy} busy, ${fitsSeen.shut} shut rooms`);
+        assert.ok(fitsSeen.roomed >= 50, `${fitsSeen.roomed} bricks given a room that the judge lets them stand in (E19)`);
       }
-      console.log(`     what fits: ${fitsSeen.lit} lit, ${fitsSeen.changed} lit in another room, ${fitsSeen.dim} dim; rooms: ${fitsSeen.free} free, ${fitsSeen.busy} busy, ${fitsSeen.shut} shut, each held against the judge`);
+      console.log(`     what fits: ${fitsSeen.lit} lit, ${fitsSeen.changed} lit in another room, ${fitsSeen.dim} dim; rooms: ${fitsSeen.free} free, ${fitsSeen.busy} busy, ${fitsSeen.shut} shut, each held against the judge; bricks: ${fitsSeen.roomed} given a room, ${fitsSeen.roomless} said to have none`);
     });
 
     // MOJLIGA_NO_HOGSTADIUM=1 leaves it to the other process when the worlds are asked in two (it plants a school of one fixed name).

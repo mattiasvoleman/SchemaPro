@@ -2848,7 +2848,8 @@
         "dayWorse": "breaks a limit of the teacher's day",
         "wishMet": "meets a wish",
         "wishBroken": "breaks a wish",
-        "roomChanged": "in another room"
+        "roomChanged": "in another room",
+        "roomless": "no free room"
       }
     }
   },
