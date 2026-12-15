@@ -284,7 +284,7 @@ export async function readSwapData(
       ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 ? { placedOnly: true as const } : {}),
       // What Lås upp would leave with the school (a parked lesson is not in this snapshot): the button that hands over the lessons in the way of Gör plats is offered only for the others (E20).
       ...(() => {
-        const kept = releaseKeptReason({ isParked: false, fromPlacement: row.fromPlacement, exemptFrom: row.exemptFrom ?? [], extraGroups: row.extraGroups ?? [], participants: row.participants ?? [] });
+        const kept = releaseKeptReason(row);
         return kept !== null && kept !== 'PARKED' ? { releaseKept: kept } : {};
       })(),
     }));

@@ -12,19 +12,20 @@
  */
 export type ReleaseKeptReason = 'PARKED' | 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS';
 
+/** A lesson row as the write reads it, or as a snapshot of the year holds it (which has no parked lessons, and whose rows of a test may leave out what a lesson has none of). */
 export interface ReleaseKeptRow {
-  isParked: boolean;
+  isParked?: boolean;
   fromPlacement: boolean;
-  exemptFrom: readonly unknown[];
-  extraGroups: readonly unknown[];
-  participants: readonly unknown[];
+  exemptFrom?: readonly unknown[];
+  extraGroups?: readonly unknown[];
+  participants?: readonly unknown[];
 }
 
 /** Why the hand-over leaves this lesson with the school, or null when it is handed over. */
 export function releaseKeptReason(row: ReleaseKeptRow): ReleaseKeptReason | null {
-  if (row.isParked) return 'PARKED';
+  if (row.isParked === true) return 'PARKED';
   if (row.fromPlacement) return 'FROM_PLACEMENT';
-  if (row.exemptFrom.length > 0) return 'EXEMPT';
-  if (row.extraGroups.length > 0 || row.participants.length > 0) return 'OTHERS';
+  if ((row.exemptFrom?.length ?? 0) > 0) return 'EXEMPT';
+  if ((row.extraGroups?.length ?? 0) > 0 || (row.participants?.length ?? 0) > 0) return 'OTHERS';
   return null;
 }
