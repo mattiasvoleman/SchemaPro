@@ -18,9 +18,9 @@ export interface RoomAsk {
 }
 
 /**
- * The asks go over as ISO text with an explicit cast, which is read the same in every session. What is not is an instant the caller READ and hands back (cancellation-core's reversePlan passes
- * `lesson.startsAt` of a lesson that moved nowhere): the adapter reads a timestamptz as if the session printed it in UTC, so in a session of another zone that instant is off by the zone's offset
- * and the comparison here is made against the wrong hours. The API assumes a UTC session and says so at boot when it is not (timeZoneWarning, pool-config.ts; g706 avsnitt 2, g736 F1).
+ * The asks go over as ISO text with an explicit cast, which is read the same in every session. An instant the caller READ and hands back (cancellation-core's reversePlan passes `lesson.startsAt` of a
+ * lesson that moved nowhere) is the instant in the row because every transaction runs in UTC (PrismaService sets it in its first statement), which the adapter's reading of a `timestamptz` needs: in a
+ * session of another zone it was off by the zone's offset and this asked about the wrong hours (g706 avsnitt 2, g736 F1; prisma-adapter-probe (tz)).
  */
 const columns = (asks: readonly RoomAsk[]) => ({
   index: asks.map((_, index) => index),

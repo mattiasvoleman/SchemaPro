@@ -7,7 +7,7 @@ import {
 import { PrismaClient } from '@prisma/client';
 import type { Prisma, PrismaPromise } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { createPgAdapter, timeZoneWarning } from './pool-config';
+import { createPgAdapter } from './pool-config';
 
 /**
  * How long a transaction may wait for one of the pool's connections before it
@@ -225,7 +225,6 @@ export class PrismaService
   async onModuleInit(): Promise<void> {
     await this.$connect();
     await this.assertRlsIsEnforceable();
-    await this.warnIfNotUtc();
     this.logger.log('Prisma connected.');
   }
 
@@ -289,20 +288,6 @@ export class PrismaService
           'policies do not apply to it. DATABASE_URL should use a role that ' +
           'owns nothing (see docs/DEPLOYMENT.md §3).',
       );
-    }
-  }
-
-  /**
-   * Says so in the log when the session this boot connected as is not in UTC (timeZoneWarning, pool-config.ts; g706 avsnitt 2). Never refuses to start, and a read that fails
-   * is a warning too: the zone is a thing the API assumes and does not set, and one connection of the pool is all that is asked.
-   */
-  private async warnIfNotUtc(): Promise<void> {
-    try {
-      const [row] = await this.$queryRaw<Array<{ timeZone: string }>>`SELECT current_setting('TimeZone') AS "timeZone"`;
-      const warning = timeZoneWarning(row?.timeZone);
-      if (warning !== null) this.logger.warn(warning);
-    } catch {
-      this.logger.warn("The database session's time zone could not be read, so it is not known to be UTC.");
     }
   }
 
@@ -394,7 +379,7 @@ export class PrismaService
   async withDeliveryService<T>(fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
     return this.interactive(
       async (tx) => {
-        await tx.$executeRaw`SET LOCAL statement_timeout = '5s'`;
+        await tx.$executeRaw`SELECT set_config('statement_timeout', '5s', true), set_config('TimeZone', 'UTC', true)`;
         return fn(tx as unknown as PrismaClient);
       },
       10_000,
@@ -424,6 +409,15 @@ export class PrismaService
    * with the transaction and does not follow the connection to the next one.
    * It costs no statement: it is one more column of this one.
    *
+   * The same statement, as every door's first one, sets the transaction's
+   * `TimeZone` to UTC. @prisma/adapter-pg reads a `timestamptz` as if the
+   * session had printed it in UTC (it replaces the offset) and writes a Date
+   * as UTC wall clock with no zone, so in a session of any other zone an
+   * instant read is off by the zone's offset, and one read and handed back as
+   * ISO text is compared with the wrong hours (g706 F-1, g736 F1). Set here,
+   * transaction-local, it holds through a pooler in transaction mode, which
+   * a startup parameter or a session `SET` would not.
+   *
    * Returned unexecuted, so it can open an interactive transaction's callback
    * or lead a batch.
    */
@@ -451,6 +445,7 @@ export class PrismaService
           set_config('request.jwt.claim.sub', ${authId}, true),
           set_config('request.jwt.claim.role', ${'authenticated'}, true),
           set_config('app.chosen_school_id', ${session.school ?? ''}, true),
+          set_config('TimeZone', 'UTC', true),
           set_config('statement_timeout',
             CASE WHEN gate.ms IS NULL THEN gate.shown
                  WHEN gate.ms = 0 THEN gate.own::text
@@ -468,7 +463,8 @@ export class PrismaService
         set_config('request.jwt.claims', ${claims}, true),
         set_config('request.jwt.claim.sub', ${authId}, true),
         set_config('request.jwt.claim.role', ${'authenticated'}, true),
-        set_config('app.chosen_school_id', ${session.school ?? ''}, true)
+        set_config('app.chosen_school_id', ${session.school ?? ''}, true),
+        set_config('TimeZone', 'UTC', true)
     `;
   }
 
@@ -562,7 +558,7 @@ export class PrismaService
     fn: (tx: PrismaClient) => Promise<T>,
   ): Promise<T> {
     return this.interactive(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.service_key_lookup', 'on', true)`;
+      await tx.$executeRaw`SELECT set_config('app.service_key_lookup', 'on', true), set_config('TimeZone', 'UTC', true)`;
       return fn(tx as unknown as PrismaClient);
     });
   }
@@ -595,12 +591,14 @@ export class PrismaService
       async (tx) => {
         if (keyId === undefined) {
           await tx.$executeRaw`
-          SELECT set_config('app.service_school_id', ${schoolId}, true)
+          SELECT set_config('app.service_school_id', ${schoolId}, true),
+                 set_config('TimeZone', 'UTC', true)
         `;
         } else {
           await tx.$executeRaw`
           SELECT set_config('app.service_school_id', ${schoolId}, true),
-                 set_config('app.service_key_id', ${keyId}, true)
+                 set_config('app.service_key_id', ${keyId}, true),
+                 set_config('TimeZone', 'UTC', true)
         `;
         }
         return fn(tx as unknown as PrismaClient);
@@ -629,7 +627,7 @@ export class PrismaService
   ): Promise<T> {
     return this.interactive(
       async (tx) => {
-        await tx.$executeRaw`SELECT app.huvudman_key_opens_school(${keyId}::uuid, ${schoolId}::uuid)`;
+        await tx.$executeRaw`SELECT app.huvudman_key_opens_school(${keyId}::uuid, ${schoolId}::uuid), set_config('TimeZone', 'UTC', true)`;
         return fn(tx as unknown as PrismaClient);
       },
       options?.timeoutMs ?? 30_000,
@@ -644,7 +642,7 @@ export class PrismaService
    */
   async withHuvudmanKey<T>(keyId: string, fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
     return this.interactive(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.service_huvudman_key_id', ${keyId}, true)`;
+      await tx.$executeRaw`SELECT set_config('app.service_huvudman_key_id', ${keyId}, true), set_config('TimeZone', 'UTC', true)`;
       return fn(tx as unknown as PrismaClient);
     });
   }
@@ -671,7 +669,8 @@ export class PrismaService
     return this.interactive(
       async (tx) => {
         await tx.$executeRaw`
-          SELECT set_config('app.sync_school_id', ${schoolId}, true)
+          SELECT set_config('app.sync_school_id', ${schoolId}, true),
+                 set_config('TimeZone', 'UTC', true)
         `;
         return fn(tx as unknown as PrismaClient);
       },
@@ -696,7 +695,7 @@ export class PrismaService
   async withPublicViewer<T>(fn: (tx: PrismaClient) => Promise<T>): Promise<T> {
     return this.interactive(
       async (tx) => {
-        await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
+        await tx.$executeRaw`SELECT set_config('statement_timeout', '2s', true), set_config('TimeZone', 'UTC', true)`;
         await tx.$executeRaw`SET LOCAL jit = off`;
         return fn(tx as unknown as PrismaClient);
       },

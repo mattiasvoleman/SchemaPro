@@ -501,6 +501,36 @@ async function main(): Promise<void> {
       }
     });
 
+    await check('(pr-g) i en session i Europe/Stockholm (g706 F-1): provets version läses som den i raden och skälet skrivs på varje prov, inte på inget', async () => {
+      const url = new URL(apiUrl);
+      url.searchParams.set('options', '-c TimeZone=Europe/Stockholm');
+      process.env['DATABASE_URL'] = url.toString();
+      const zoned = new PrismaService();
+      process.env['DATABASE_URL'] = apiUrl;
+      const planner = new ExamPlannerService(zoned, {} as never, {} as never) as unknown as Planner;
+      try {
+        // The precondition: the session is in Stockholm outside a transaction of the service's.
+        const [session] = await zoned.$queryRaw<Array<{ zone: string }>>`SELECT current_setting('TimeZone') AS zone`;
+        assert.equal(session!.zone, 'Europe/Stockholm');
+        const made = await world(3000 + SEED, 30, { settled: true });
+        const read = await zoned.withRls(made.user, (tx) => planner.readState(tx, made.S, made.dto), { timeoutMs: 120_000 });
+        const versions = new Map((await owner.$queryRawUnsafe<{ id: string; ms: string }[]>(`SELECT "id", (extract(epoch FROM "updatedAt") * 1000)::bigint::text AS ms FROM "Exams" WHERE "schoolId" = '${made.S}'`)).map((row) => [row.id, Number(row.ms)]));
+        for (const row of read.rows) assert.equal(row.updatedAt.getTime(), versions.get(row.id), `the version read of ${row.name} is the one in the row`);
+        const w: World = { ...made, read };
+        const plan = answer(w);
+        assert.ok(plan.unplaced.length > 0, 'the plan leaves some exam with a reason');
+        await planner.present(w.user, w.S, w.dto, w.read, plan);
+        const stored = new Map((await rowsOf(w.S)).map((row) => [row.id, row]));
+        for (const row of read.rows) {
+          const left = plan.unplaced.find((one) => one.examId === row.id);
+          assert.equal(stored.get(row.id)!.lastReason, left ? left.reason : null, `the reason of ${row.name}`);
+        }
+      } finally {
+        await zoned.$disconnect();
+      }
+      await sweep();
+    });
+
     await check(`(pr-d) inget dödläge med den som håller många provrader, båda startordningarna${old ? ' (main:s tjänst likaså)' : ''}`, async () => {
       const outcomes: string[] = [];
       for (const [name, service] of [['grenen', neu], ...(old ? ([['main', old]] as const) : [])] as const) {

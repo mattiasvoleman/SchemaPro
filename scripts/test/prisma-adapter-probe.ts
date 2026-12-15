@@ -48,6 +48,7 @@ import { throwError } from 'rxjs';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { createPgAdapter } from '../../src/database/pool-config';
+import { lessonsMeetingALesson } from '../../src/publication/room-taken';
 import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
@@ -682,6 +683,57 @@ async function runChecks(
       db.$queryRaw<Isolation>`SHOW transaction_isolation`,
     );
     assert.equal(batch.transaction_isolation, 'read committed');
+  });
+
+  // ---- (tz) the session's zone: the adapter reads a timestamptz as UTC whatever the session printed (g706 F-1, g736 F1)
+  await check('(tz) a session in Europe/Stockholm: every door runs in UTC, an instant read is the one in the row, and the reversal\'s room question is asked of those hours', async () => {
+    const url = new URL(appUrl);
+    url.searchParams.set('options', '-c TimeZone=Europe/Stockholm');
+    const zoned = open(url.toString());
+    await zoned.onModuleInit();
+    type Zone = { zone: string }[];
+    const zoneOf = (db: PrismaClient) => db.$queryRaw<Zone>`SELECT current_setting('TimeZone') AS zone`;
+    // The precondition: outside a transaction of the service's, the session is in Stockholm.
+    assert.equal((await zoned.$queryRaw<Zone>`SELECT current_setting('TimeZone') AS zone`)[0]!.zone, 'Europe/Stockholm');
+    const doors: Array<[string, () => Promise<Zone>]> = [
+      ['withRls', () => zoned.withRls(admin, zoneOf)],
+      ['queryWithRls', () => zoned.queryWithRls(admin, (db) => zoneOf(db) as never)],
+      ['withVerifiedSubject', () => zoned.withVerifiedSubject(admin.authId, (db) => zoneOf(db) as never)],
+      ['withServiceKeyLookup', () => zoned.withServiceKeyLookup(zoneOf)],
+      ['withServicePrincipal', () => zoned.withServicePrincipal(fixture.schoolId, zoneOf)],
+      ['withSyncPrincipal', () => zoned.withSyncPrincipal(fixture.schoolId, zoneOf)],
+      ['withHuvudmanKey', () => zoned.withHuvudmanKey(randomUUID(), zoneOf)],
+      ['withPublicViewer', () => zoned.withPublicViewer(zoneOf)],
+      ['withDeliveryService', () => zoned.withDeliveryService(zoneOf)],
+    ];
+    for (const [door, read] of doors) assert.equal((await read())[0]!.zone, 'UTC', `the zone inside ${door}`);
+
+    // Two lessons back to back in a room of the check's own, in the winter (Stockholm is an hour ahead). Read in a session an hour off, the first lesson's hours are the second's.
+    const room = await onlyRow<{ id: string }>(owner, `INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, $2, now()) RETURNING id`, [fixture.schoolId, `${MARKER}-tz`], 'the room of (tz)');
+    const subject = await onlyRow<{ id: string }>(owner, `SELECT id FROM "Subjects" WHERE "schoolId" = $1 ORDER BY name LIMIT 1`, [fixture.schoolId], 'a subject of the demo school');
+    const group = await onlyRow<{ id: string }>(owner, `SELECT id FROM "StudentGroups" WHERE "schoolId" = $1 ORDER BY name LIMIT 1`, [fixture.schoolId], 'a group of the demo school');
+    try {
+      const lesson = async (from: string, to: string) =>
+        (
+          await onlyRow<{ id: string }>(
+            owner,
+            `INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "updatedAt") VALUES ($1, $2, $3, $4, '2097-01-14', $5, $6, now()) RETURNING id`,
+            [fixture.schoolId, subject.id, group.id, room.id, from, to],
+            'a lesson of (tz)',
+          )
+        ).id;
+      const first = await lesson('2097-01-14T08:00:00Z', '2097-01-14T09:00:00Z');
+      await lesson('2097-01-14T09:00:00Z', '2097-01-14T10:00:00Z');
+      await zoned.withRls(admin, async (tx) => {
+        const read = await tx.calendarLesson.findUniqueOrThrow({ where: { id: first }, select: { startsAt: true, endsAt: true } });
+        assert.equal(read.startsAt.toISOString(), '2097-01-14T08:00:00.000Z', 'an instant read is the one in the row');
+        const taken = await lessonsMeetingALesson(tx, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
+        assert.deepEqual([...taken], [], 'the lesson\'s own hours meet no other lesson in its room: the one after it starts where it ends');
+      });
+    } finally {
+      await owner.query(`DELETE FROM "CalendarLessons" WHERE "roomId" = $1`, [room.id]);
+      await owner.query(`DELETE FROM "Rooms" WHERE id = $1`, [room.id]);
+    }
   });
 
   // ---- (e) a locking read holds until COMMIT

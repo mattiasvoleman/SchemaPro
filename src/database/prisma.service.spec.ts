@@ -448,7 +448,7 @@ describe('PrismaService', () => {
       await expect(service.withDeliveryService(fn)).resolves.toBe('done');
       expect(fn).toHaveBeenCalledWith(tx);
       expect(executeRaw).toHaveBeenCalledTimes(1);
-      expect(rawSql(executeRaw.mock.calls[0])).toBe("SET LOCAL statement_timeout = '5s'");
+      expect(rawSql(executeRaw.mock.calls[0])).toBe("SELECT set_config('statement_timeout', '5s', true), set_config('TimeZone', 'UTC', true)");
       expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 10_000 });
     });
   });
@@ -474,7 +474,7 @@ describe('PrismaService', () => {
       await expect(service.withPublicViewer(fn)).resolves.toBe('document');
       expect(fn).toHaveBeenCalledWith(tx);
       // In either order (nothing depends on it), and no third: a statement that names a principal is what this door must never send.
-      expect([...before].sort()).toEqual(["SET LOCAL jit = off", "SET LOCAL statement_timeout = '2s'"]);
+      expect([...before].sort()).toEqual(["SELECT set_config('statement_timeout', '2s', true), set_config('TimeZone', 'UTC', true)", "SET LOCAL jit = off"]);
       expect(executeRaw).toHaveBeenCalledTimes(2);
       expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 5_000, timeout: 5_000 });
     });
@@ -531,6 +531,26 @@ describe('PrismaService', () => {
 
       expect(pgWait).toBe(10_000);
       expect(CONNECTION_WAIT_MS).toBeLessThanOrEqual(pgWait as number);
+    });
+
+    // The adapter reads a timestamptz as if the session printed it in UTC and writes a Date as UTC wall clock (g706 F-1, g736 F1): each door's first statement puts the transaction in UTC, in the statement
+    // it already sends, so that no door costs a statement more. withSystemTransaction sends none and has no caller.
+    it.each(doors.filter(([name]) => name !== 'withSystemTransaction'))('%s sets the session\'s zone to UTC in its first statement, for the transaction only', async (_name, open) => {
+      await open(service);
+
+      expect(rawSql(executeRaw.mock.calls[0] as unknown[])).toContain(`set_config('TimeZone', 'UTC', true)`);
+    });
+
+    it('sets the zone in both forms of the claims, with the statement_timeout column and without it, and in the batch doors', async () => {
+      await service.withRls(testUser(), () => Promise.resolve(null), { timeoutMs: Number.NaN }).catch(() => undefined);
+      const batched = jest.fn().mockReturnValue('claims');
+      Object.assign(service, { $executeRaw: batched });
+      transaction.mockImplementation(() => Promise.resolve([0, 'row']));
+      await service.queryWithRls(testUser(), () => 'statement' as never);
+      await service.withVerifiedSubject(AUTH_ID, () => 'lookup' as never);
+
+      for (const call of [executeRaw.mock.calls[0], ...batched.mock.calls]) expect(rawSql(call as unknown[])).toContain(`set_config('TimeZone', 'UTC', true)`);
+      expect(batched).toHaveBeenCalledTimes(2);
     });
 
     it('has no door that is missing from the table above, and so is left with Prisma\'s 2 s', () => {
@@ -648,42 +668,6 @@ describe('PrismaService', () => {
     it('does not warn when the role owns nothing', async () => {
       await boot({});
       expect(logger.warn).not.toHaveBeenCalled();
-    });
-
-    // The API assumes a session in UTC and sets nothing (g706 avsnitt 2): a zone that is not UTC is said at boot, and never stops it.
-    describe('the session\'s time zone', () => {
-      const bootIn = (zone: string) => {
-        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege }]).mockResolvedValueOnce([{ timeZone: zone }]);
-        return service.onModuleInit();
-      };
-
-      it('boots without a word when the session is in UTC, under either name', async () => {
-        await bootIn('UTC');
-        await bootIn('Etc/UTC');
-        expect(logger.warn).not.toHaveBeenCalled();
-        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
-      });
-
-      it('boots with a warning that names the zone when it is not UTC, and goes on to say it is connected', async () => {
-        await bootIn('Asia/Tokyo');
-        expect(logger.warn).toHaveBeenCalledTimes(1);
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('"Asia/Tokyo", not UTC'));
-        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
-      });
-
-      it('asks the session after the role, so that a role that refuses the boot is refused before the zone is read', async () => {
-        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege, rolbypassrls: true }]);
-        await expect(service.onModuleInit()).rejects.toThrow(/BYPASSRLS/);
-        expect($queryRaw).toHaveBeenCalledTimes(1);
-      });
-
-      it('boots with a warning of its own when the zone cannot be read, and never refuses to start over it', async () => {
-        $queryRaw.mockReset().mockResolvedValueOnce([{ ...leastPrivilege }]).mockRejectedValueOnce(new Error('connection terminated'));
-        await expect(service.onModuleInit()).resolves.toBeUndefined();
-        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
-        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('connection terminated');
-        expect(logger.log).toHaveBeenCalledWith('Prisma connected.');
-      });
     });
   });
 
