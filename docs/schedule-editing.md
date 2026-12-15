@@ -825,6 +825,7 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   *Lås upp omgången* (`releaseFill`: isLocked false and isGenerated true, after a version, the gateway keeps what it does not hand over and says so), reads the board again and asks
   the same time again. Nothing is handed over until it is pressed, and the rule that what the hand lays is locked is unchanged. A Gör plats that laid a brick has *Föreslå det som blev
   över* on its toast (`markedBricks.askLeftOver`, `web/lib/marked-bricks.ts`), which opens the fill's dialog on the whole school (`openOn="SCHOOL"`), whatever is marked.
+  *Visa kedjan* under *I vägen* (`FillChain`) says the rooms too (g765 F9, E20): `moves[].room` as "sal A → B" ("byter sal" when the page cannot name them), and `lay.roomId` as "i C" or "utan sal"; the page's `roomName` reaches it through `FillHead` and `FillDialog`.
   The rules of a proposal, in `src/swaps/swap-make-room.ts`:
   - the picked unit lands at the time; every other unit that moves stood in the way of one that moves (nothing moves for no reason); nothing
     stands in the way at the end, and no two landings hold the same teacher, room or class;

@@ -64,6 +64,8 @@ export interface FillDialogProps {
   revision: number;
   groupById: ReadonlyMap<string, { name: string; gradeLevel?: number | null }>;
   subjectById: ReadonlyMap<string, { name: string }>;
+  /** The page's names of rooms, for the rooms the chain under *I vägen* changes and the room the brick is laid in (E20). Left out, the chain says "byter sal" of a change and names no room. */
+  roomName?: (roomId: string) => string | null | undefined;
   /**
    * The question before a change in Direkt that reaches families (P5, beslut 8; lib/use-direct-reach-ask.tsx `ask`): laying a lesson back from the
    * parking moves published lessons, and the gateway refuses it until the school has answered. Left out, Ta in is run as it is.
@@ -149,7 +151,7 @@ function layableAmong(bricks: readonly TrayBrick[], inScope: (brick: TrayBrick) 
   return bricks.filter((brick) => inScope(brick) && (brick.card !== undefined ? !cut.has(brick.blockId) : !brick.cannotPlace));
 }
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [], openOn = "CLASS" }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [], openOn = "CLASS", roomName }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -1098,7 +1100,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                               {entry.inTheWay ? <p className={cn("text-xs", movable && "pl-6")}>{t("inTheWay", { times: entry.inTheWay.map(blockedText).join("; ") })}</p> : null}
                               {/* The whole chain for each of the times (E19): what has to move, and where to, asked of Gör plats when the reader asks. */}
                               {entry.inTheWay && trayBrickOf(entry)
-                                ? entry.inTheWay.map((time) => <FillChain key={`${time.dayOfWeek}-${time.startMinutes}`} yearId={yearId} revision={revision} brick={trayBrickOf(entry)!} time={time} />)
+                                ? entry.inTheWay.map((time) => <FillChain key={`${time.dayOfWeek}-${time.startMinutes}`} yearId={yearId} revision={revision} brick={trayBrickOf(entry)!} time={time} roomName={roomName} />)
                                 : null}
                             </li>
                           ))}
