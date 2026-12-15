@@ -31,7 +31,11 @@ interface Slot {
   startMinutes: number;
 }
 
-export function FillChain({ yearId, revision, brick, time }: { yearId: string; revision: number; brick: TrayBrick; time: Slot }) {
+/**
+ * `roomName` names a room by its id in the page's own names (the swap lists' own, `SwapNames.roomName`): the rooms the chain changes and the room the brick is laid in (g765 F9, E20). A
+ * page that cannot name a room says "byter sal" of a change, and says "utan sal" of a brick only when the proposal gives it no room: one laid in a room the page cannot name is said as laid.
+ */
+export function FillChain({ yearId, revision, brick, time, roomName }: { yearId: string; revision: number; brick: TrayBrick; time: Slot; roomName?: (roomId: string) => string | null | undefined }) {
   const t = useTranslations("fillChain");
   const tSwaps = useTranslations("swaps");
   const tDays = useTranslations("days");
@@ -58,6 +62,18 @@ export function FillChain({ yearId, revision, brick, time }: { yearId: string; r
     return lesson ? `${lesson.subjectName} ${lesson.groupName}` : "?";
   };
   const levelOf = (lessonId: string) => proposal?.levels?.[lessonId] ?? 1;
+  /** A lesson that changes room in the chain: "sal A → B", or "byter sal" when the page cannot name them (as the swap lists say it). */
+  const roomLine = (room: { from: string; to: string }) => {
+    const [from, to] = [roomName?.(room.from), roomName?.(room.to)];
+    return from && to ? tSwaps("roomLine", { from, to }) : tSwaps("roomChanged");
+  };
+  /** Where the brick is laid, and in which room: the room Gör plats gives it (the one asked with, or another), or none. */
+  const layLine = (lay: NonNullable<SwapProposal["lay"]>) => {
+    const to = slotLabel(lay.slot);
+    if (lay.roomId === null) return tSwaps("layLineNoRoom", { to });
+    const room = roomName?.(lay.roomId);
+    return room ? tSwaps("layLineRoom", { to, room }) : tSwaps("layLine", { to });
+  };
   const moves = proposal ? [...proposal.moves].sort((a, b) => levelOf(a.lessonId) - levelOf(b.lessonId)) : [];
 
   return (
@@ -87,11 +103,17 @@ export function FillChain({ yearId, revision, brick, time }: { yearId: string; r
                   <li key={move.lessonId} data-fill-chain-level={levelOf(move.lessonId)}>
                     <span className="text-muted-foreground">{t("level", { level: levelOf(move.lessonId) })}</span> <span className="font-medium">{labelOf(move.lessonId)}</span>{" "}
                     {tSwaps("moveLine", { from: slotLabel(move.from), to: slotLabel(move.to) })}
+                    {move.room ? (
+                      <>
+                        {", "}
+                        <span data-fill-chain-room-change="">{roomLine(move.room)}</span>
+                      </>
+                    ) : null}
                   </li>
                 ))}
                 {proposal.lay ? (
                   <li data-fill-chain-lay="">
-                    <span className="font-medium">{`${proposal.lay.subjectName} ${proposal.lay.groupName}`}</span> {tSwaps("layLine", { to: slotLabel(proposal.lay.slot) })}
+                    <span className="font-medium">{`${proposal.lay.subjectName} ${proposal.lay.groupName}`}</span> {layLine(proposal.lay)}
                   </li>
                 ) : null}
               </ol>

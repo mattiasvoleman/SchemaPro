@@ -402,13 +402,14 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(onApplied).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledTimes(1);
     // One Ångra would send the moves alone, onto the time the laid lesson now holds: the toast says where the way back is instead.
-    const [text, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [string, { action?: unknown; description?: string }];
+    const [text, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [string, { action?: { label: string; onClick: () => void }; description?: string }];
     expect(text).toMatch(/^Lektionen är lagd och låst, och 1 lektion bytte tid för att göra plats\./);
     expect(text).toContain("återställer");
     // Where the way back is, as the stale-undo text says it (undoStale): the version's name and the place that lists it (g526).
     expect(text).toContain("”Före byte”");
     expect(text).toContain("under Versioner");
-    expect(options.action).toBeUndefined();
+    // The one action on it is not an Ångra: it asks for the fill's dialog again on the whole school, since the board has changed under what was left over (E20).
+    expect(options.action?.label).toBe("Föreslå det som blev över");
     // The lock the move put on the lesson is said without "Ångra tar låset av": there is no Ångra here to take it off.
     expect(options.description).toBe("Lektionen är låst, så nästa Generera lägger inte om den.");
   });

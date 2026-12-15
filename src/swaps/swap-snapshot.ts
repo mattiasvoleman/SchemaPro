@@ -7,6 +7,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
+import { releaseKeptReason } from '../board-fill/fill-release-kept';
 import { exemptFromLunch } from '../calendar/lesson-exemption';
 import type { SchoolDays } from '../calendar/school-weeks';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
@@ -281,6 +282,11 @@ export async function readSwapData(
       // Kept by nothing but the förläggning it was written from: a lesson handed over (isGenerated false), given a second class or named pupils is kept by those arms of PRESERVED_FROM_REGENERATION and
       // is a lock of its own beside its row (g568).
       ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 ? { placedOnly: true as const } : {}),
+      // What Lås upp would leave with the school (a parked lesson is not in this snapshot): the button that hands over the lessons in the way of Gör plats is offered only for the others (E20).
+      ...(() => {
+        const kept = releaseKeptReason(row);
+        return kept !== null && kept !== 'PARKED' ? { releaseKept: kept } : {};
+      })(),
     }));
 
   // The pupils behind the groups, through the year's basis as the clash rule reads them.
