@@ -8,8 +8,8 @@
 
 `<veckokatalog>` kommer ur first-schedule-export.py (eller form_week.py), `<läggningskatalog>` ur first-schedule-fill.ts --units --dump.
 
-ENHETERNA (som E14:s, src/board-fill/fill-units.ts, så långt motorns block går): ett ämnes undervisningsgrupper i en årskurs, med lika många lektioner av samma längd, olika lärare, inga gemensamma elever och elever ur
-minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. En enhet har aldrig fler grupper än skolan har salar de får använda (platser och salstyp): E14 ger varje grupp i en enhet en egen sal, och ett block
+ENHETERNA (som E14:s, src/board-fill/fill-units.ts, så långt motorns block går): ett ämnes undervisningsgrupper i en årskurs, med lika många lektioner av samma längd, ingen lärare gemensam (medläraren och
+varje ledare i ett delat uppdrag räknas), inga gemensamma elever och elever ur minst två klasser; krav som redan är i ett block eller har låsta dagar lämnas. En enhet har aldrig fler grupper än skolan har salar de får använda (platser, salstyp och salens årskurser): E14 ger varje grupp i en enhet en egen sal, och ett block
 som inte har salar för sina medlemmar är omöjligt vilken veckan än är. `units` är alla sådana grupper, `units3` och `units2` delar dem i enheter om högst tre respektive två grupper.
 
 ARMARNA: `base` är begäran som den är. Allt annat lika. Armarna VARVAS (för varje vecka och frö alla armar i tur och ordning), så att maskinens last slår lika på dem. Körningen stannar
@@ -17,7 +17,7 @@ om disken har mindre än 10 GB ledigt.
 
 `hold` är Håll resten (M10 (b)): påfyllningens lektioner i enheterna hålls som `fixedLessons` (arm `held-units`) mot lika många andra lagda lektioner, slumpade (`held-others`).
 
-Varje rad bär lasten (`uptime`). Skriptet läser korpusen och motorn och ändrar ingenting i optimization-engine/.
+Varje rad bär lasten (`loadBefore`, maskinens load average). Skriptet läser korpusen och motorn och ändrar ingenting i optimization-engine/.
 """
 
 from __future__ import annotations
@@ -43,6 +43,19 @@ os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
 ARMS = {"base": 0, "units": 99, "units3": 3, "units2": 2}
 
 
+def teachers_of(row: dict) -> set[str]:
+    """Alla som undervisar kravet, som motorns `_teachers_of` läser det: varje ledare i ett delat uppdrag och medläraren. Två medlemmar i ett block får inte dela någon (BLOCK_MEMBERS_SHARE_TEACHER)."""
+    return {teacher for teacher in (*(row.get("lessonTeacherIds") or [row.get("teacherId")]), row.get("coTeacherId")) if teacher}
+
+
+def room_grade_allowed(room: dict, row: dict) -> bool:
+    """Motorns `_grade_allowed`: en sal begränsad till ett stadium får bara ta en grupp vars hela årskursspann ryms i den."""
+    low, high = row.get("minGradeLevel"), row.get("maxGradeLevel")
+    if (room.get("minGradeLevel") is None and room.get("maxGradeLevel") is None) or low is None or high is None:
+        return True
+    return not ((room.get("minGradeLevel") is not None and low < room["minGradeLevel"]) or (room.get("maxGradeLevel") is not None and high > room["maxGradeLevel"]))
+
+
 def units_of(request: dict, max_size: int) -> list[list[dict]]:
     """Enheterna i en begäran, var och en högst `max_size` krav."""
     classes = {group["id"] for group in request.get("groups", [])}
@@ -55,22 +68,22 @@ def units_of(request: dict, max_size: int) -> list[list[dict]]:
         if row["studentGroupId"] in classes or row.get("blockId") or row.get("lockedDays") or not row.get("teacherId"):
             continue
         key = (row["subjectId"], row.get("minGradeLevel"), row.get("maxGradeLevel"), row["lessonsPerWeek"], row["minutesPerLesson"], row.get("recurrence", "ALL_WEEKS"),
-               row.get("minutesBefore", 0), row.get("minutesAfter", 0), json.dumps(row.get("periods")))
+               row.get("minutesBefore", 0), row.get("minutesAfter", 0), json.dumps(row.get("periods")), json.dumps(sorted(row.get("lessonLengths") or [])))
         families[key].append(row)
     units: list[list[dict]] = []
     for rows in families.values():
         left = sorted(rows, key=lambda row: row["id"])
-        # A room for each group of a unit: the rooms that hold the family's largest group and are of the subject's type (the engine's own `_room_allowed`, the grade limits aside).
+        # A room for each group of a unit: the rooms that hold the family's largest group, are of the subject's type and take its years (the engine's own `_room_allowed`).
         size = max(row["studentGroupSize"] for row in rows)
         kind = rows[0].get("requiredRoomType")
-        rooms = sum(1 for room in request.get("rooms", []) if (room.get("capacity") is None or room["capacity"] >= size) and (kind is None or room.get("type") == kind))
+        rooms = sum(1 for room in request.get("rooms", []) if (room.get("capacity") is None or room["capacity"] >= size) and (kind is None or room.get("type") == kind) and room_grade_allowed(room, rows[0]))
         cap = min(max_size, rooms)
         while len(left) >= 2 and cap >= 2:
             unit: list[dict] = []
             for row in list(left):
                 if len(unit) >= cap:
                     break
-                clash = any(row["teacherId"] == other["teacherId"] or row["studentGroupId"] == other["studentGroupId"] or other["studentGroupId"] in conflicts[row["studentGroupId"]] for other in unit)
+                clash = any(teachers_of(row) & teachers_of(other) or row["studentGroupId"] == other["studentGroupId"] or other["studentGroupId"] in conflicts[row["studentGroupId"]] for other in unit)
                 if not clash:
                     unit.append(row)
                     left.remove(row)
@@ -97,8 +110,8 @@ def weeks_of(weeks_dir: Path, only: str) -> list[tuple[str, dict]]:
     return [(file.stem, json.loads(file.read_text())) for file in sorted(weeks_dir.glob("*.json")) if not wanted or file.stem in wanted]
 
 
-def uptime() -> str:
-    return os.popen("uptime").read().split("load average", 1)[-1].lstrip("s: ").strip()
+def load_average() -> str:
+    return " ".join(f"{value:.2f}" for value in os.getloadavg())
 
 
 def guard_disk() -> None:
@@ -158,7 +171,7 @@ def run(args: argparse.Namespace) -> None:
                     emit({"week": name, "arm": arm, "seed": seed, "sameAs": same[arm]}, out)
                     continue
                 guard_disk()
-                load = uptime()
+                load = load_average()
                 row = {"week": name, "arm": arm, "units": len(units), "seed": seed, "mode": args.mode, "budget": args.budget if args.mode == "clock" else None, "detBudget": args.det_budget if args.mode == "count" else None, "loadBefore": load}
                 row.update(measured(variant["request"], args, seed))
                 if row.get("status") == "INFEASIBLE":
@@ -175,6 +188,7 @@ def hold(args: argparse.Namespace) -> None:
     for name, document in weeks_of(Path(args.weeks_dir), args.weeks):
         dump = Path(args.laid_dir) / f"{name}.{args.rounds}.json"
         if not dump.exists():
+            print(f"hold: {name} skipped, there is no {dump.name} in {args.laid_dir}", file=sys.stderr, flush=True)
             continue
         laid = json.loads(dump.read_text())["laid"]
         members = {row["id"] for unit in units_of(document["request"], ARMS["units"]) for row in unit}
@@ -186,7 +200,7 @@ def hold(args: argparse.Namespace) -> None:
             for arm, held in (("held-units", inside), ("held-others", random.Random(seed).sample(outside, min(len(inside), len(outside))))):
                 guard_disk()
                 request = ask.question(document, engine.standing_of(held), "FIXED", "free")
-                row = {"week": name, "arm": arm, "held": len(held), "seed": seed, "mode": args.mode, "budget": args.budget, "loadBefore": uptime()}
+                row = {"week": name, "arm": arm, "held": len(held), "seed": seed, "mode": args.mode, "budget": args.budget, "loadBefore": load_average()}
                 row.update(measured(request, args, seed))
                 emit(row, out)
 
