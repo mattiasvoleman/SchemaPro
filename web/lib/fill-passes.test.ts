@@ -100,6 +100,55 @@ describe("pass on pass until a pass lays nothing", () => {
     expect(left.calls.filter((call) => call.startsWith("ask"))).toEqual(["ask 1.1 passed=0", "ask 1.2 passed=2", "ask 1.3 passed=0"]);
   });
 
+  it("goes on without a round whose Ta in was refused when the door says nothing was written, and counts it; any other failure ends the run", async () => {
+    const { ports } = board([4, 4, 0]);
+    const take = ports.take;
+    let writes = 0;
+    ports.take = async (answer, at) => {
+      writes += 1;
+      if (writes === 1) throw new Error("the check refused");
+      return take(answer, at);
+    };
+    ports.recover = (failure) => (failure as Error).message === "the check refused";
+    const result = await runFillPasses(ports);
+    // The first pass laid nothing (its one write was refused), and a pass that lays nothing ends the run: the refusal is not asked over and over.
+    expect(result).toMatchObject({ passes: 1, tookIn: 0, refused: 1, laid: 0, stopped: "NOTHING" });
+    const other = board([4, 4]);
+    const takeOther = other.ports.take;
+    let n = 0;
+    other.ports.take = async (answer, at) => {
+      n += 1;
+      if (n === 2) throw new Error("down");
+      return takeOther(answer, at);
+    };
+    other.ports.recover = (failure) => (failure as Error).message === "the check refused";
+    expect(await runFillPasses(other.ports)).toMatchObject({ passes: 2, tookIn: 1, laid: 4, stopped: "FAILED" });
+  });
+
+  it("lays on with the rounds that were not refused, in the same pass", async () => {
+    const three = [round("a"), round("b", 6), round("c", 5)];
+    const calls: string[] = [];
+    let pass = 0;
+    const ports: FillPassPorts<{ round: string }> = {
+      plan: async () => {
+        pass += 1;
+        return pass === 1 ? three : [];
+      },
+      propose: async (r, _passed, at) => ({ proposal: { round: r.groupIds[0]! }, asked: 2, placed: 2 }),
+      take: async (answer) => {
+        calls.push(answer.proposal.round);
+        if (answer.proposal.round === "b") throw new Error("refused");
+        return { laid: 2, moved: 0 };
+      },
+      recover: () => true,
+      cancelled: () => false,
+    };
+    const result = await runFillPasses(ports);
+    expect(calls).toEqual(["a", "b", "c"]);
+    expect(result).toMatchObject({ tookIn: 2, refused: 1, laid: 4 });
+    expect(result.perPass[0]).toMatchObject({ asked: 3, tookIn: 2, refused: 1, laid: 4 });
+  });
+
   it("returns what was taken in, and why, when a question or a write is refused", async () => {
     const { ports } = board([4, 4]);
     const take = ports.take;

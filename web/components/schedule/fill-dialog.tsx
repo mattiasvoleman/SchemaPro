@@ -216,7 +216,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [roundMoved, setRoundMoved] = useState(0);
   /** Pass on pass in one press (E21): where the run has come, while it goes; what it did, when it has ended; and whether the reader has said stop (read between its steps). */
   const [passing, setPassing] = useState<{ pass: number; round: number; rounds: number; stage: "PLAN" | "ASK" | "TAKE"; laid: number } | null>(null);
-  const [passesDone, setPassesDone] = useState<{ passes: number; tookIn: number; laid: number; moved: number; stopped: "NOTHING" | "EMPTY" | "CAP" | "CANCELLED" | "FAILED" } | null>(null);
+  const [passesDone, setPassesDone] = useState<{ passes: number; tookIn: number; refused: number; laid: number; moved: number; stopped: "NOTHING" | "EMPTY" | "CAP" | "CANCELLED" | "FAILED" } | null>(null);
   const cancelPasses = useRef(false);
 
   // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
@@ -807,6 +807,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     let lastBody: FillRequest | null = null;
     const ports: FillPassPorts<FillProposal> = {
       cancelled: () => cancelPasses.current || !mounted.current,
+      // A write the check refused, or that the board had changed under, wrote nothing: the round is left as it was and the others go on (and a changed board is read again). Anything else ends the run.
+      recover: (failure) => {
+        const kind = fillFailureOf(failure).kind;
+        if (kind === "STALE") readBoardAgain();
+        return kind === "REFUSED" || kind === "STALE";
+      },
       step: (now) => setPassing(now),
       plan: async () => {
         const fresh = await readFresh();
@@ -867,7 +873,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         });
       }
       if (mounted.current) {
-        setPassesDone({ passes: result.passes, tookIn: result.tookIn, laid: result.laid, moved: result.moved, stopped: result.stopped });
+        setPassesDone({ passes: result.passes, tookIn: result.tookIn, refused: result.refused, laid: result.laid, moved: result.moved, stopped: result.stopped });
         if (result.stopped === "FAILED") {
           // The reader said no to the question before a change in Direkt: what was taken in stands, and nothing more is said of it.
           if (!declined?.(result.failure)) {
@@ -1073,7 +1079,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
               {passing !== null ? <p className="font-medium">{t("passesRunning", { ...passing, max: FILL_PASSES_MAX })}</p> : null}
               {passing === null && passesDone !== null ? (
                 <p data-fill-passes-done className="font-medium">
-                  {t("passesSummary", { laid: passesDone.laid, passes: passesDone.passes, tookIn: passesDone.tookIn, moved: passesDone.moved })} {t(`passesStopped.${passesDone.stopped}`, { max: FILL_PASSES_MAX })}
+                  {t("passesSummary", { laid: passesDone.laid, passes: passesDone.passes, tookIn: passesDone.tookIn, moved: passesDone.moved })} {passesDone.refused > 0 ? `${t("passesRefused", { refused: passesDone.refused })} ` : ""}{t(`passesStopped.${passesDone.stopped}`, { max: FILL_PASSES_MAX })}
                 </p>
               ) : null}
             </div>

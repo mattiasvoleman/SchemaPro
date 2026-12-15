@@ -34,6 +34,11 @@ export interface FillPassPorts<P> {
   propose(round: FillRound, passed: number, at: { pass: number; round: number }): Promise<FillPassAnswer<P> | null>;
   /** Ta in of the proposal, and the hand-over when it was asked for. Throws when the write is refused. */
   take(answer: FillPassAnswer<P>, at: { pass: number; round: number }): Promise<{ laid: number; moved: number }>;
+  /**
+   * Whether a write that threw wrote nothing and the run may go on without that round: the check refused the proposal (a class would be left with no lunch break) or the board had changed under it.
+   * The round is counted as refused and left as it was; the next step reads the tray afresh. Left out, every failure ends the run.
+   */
+  recover?(failure: unknown): boolean;
   /** Whether the person has said stop: asked between steps, and what is on its way finishes (a write is never cut). */
   cancelled(): boolean;
   /** Said as each step begins, for the line that tells how far it has come. */
@@ -42,9 +47,10 @@ export interface FillPassPorts<P> {
 
 export interface FillPassSummary {
   pass: number;
-  /** The rounds of the pass that were asked, and the ones among them that were taken in. */
+  /** The rounds of the pass that were asked, and the ones among them that were taken in; and those whose Ta in was refused and left (`recover`). */
   asked: number;
   tookIn: number;
+  refused: number;
   laid: number;
   moved: number;
 }
@@ -65,6 +71,8 @@ export interface FillPassesResult {
   passes: number;
   asked: number;
   tookIn: number;
+  /** The rounds whose Ta in the check refused (or the board had changed under), which the run went on without. */
+  refused: number;
   laid: number;
   moved: number;
   stopped: FillPassesStop;
@@ -76,14 +84,14 @@ export interface FillPassesResult {
  * Pass after pass, round after round. A pass that laid nothing ends the run (a pass asks the same of the same board, so another would say the same), and a pass that was cut short by `cancelled` counts for what it laid.
  */
 export async function runFillPasses<P>(ports: FillPassPorts<P>, cap: number = FILL_PASSES_MAX): Promise<FillPassesResult> {
-  const result: FillPassesResult = { passes: 0, asked: 0, tookIn: 0, laid: 0, moved: 0, stopped: "CAP", perPass: [] };
+  const result: FillPassesResult = { passes: 0, asked: 0, tookIn: 0, refused: 0, laid: 0, moved: 0, stopped: "CAP", perPass: [] };
   try {
     for (let pass = 1; pass <= cap; pass += 1) {
       if (ports.cancelled()) return { ...result, stopped: "CANCELLED" };
       ports.step?.({ pass, round: 0, rounds: 0, stage: "PLAN", laid: result.laid });
       const rounds = await ports.plan();
       if (rounds.length === 0) return { ...result, stopped: "EMPTY" };
-      const summary: FillPassSummary = { pass, asked: 0, tookIn: 0, laid: 0, moved: 0 };
+      const summary: FillPassSummary = { pass, asked: 0, tookIn: 0, refused: 0, laid: 0, moved: 0 };
       result.passes = pass;
       result.perPass.push(summary);
       let passed = 0;
@@ -100,14 +108,21 @@ export async function runFillPasses<P>(ports: FillPassPorts<P>, cap: number = FI
           if (answer.placed > 0) {
             // A write is not cut: the person's stop is read before the next step, and this one is finished and counted.
             ports.step?.({ ...at, rounds: rounds.length, stage: "TAKE", laid: result.laid });
-            const written = await ports.take(answer, at);
-            summary.tookIn += 1;
-            result.tookIn += 1;
-            summary.laid += written.laid;
-            summary.moved += written.moved;
-            result.laid += written.laid;
-            result.moved += written.moved;
-            unlaid = Math.max(0, answer.asked - written.laid);
+            try {
+              const written = await ports.take(answer, at);
+              summary.tookIn += 1;
+              result.tookIn += 1;
+              summary.laid += written.laid;
+              summary.moved += written.moved;
+              result.laid += written.laid;
+              result.moved += written.moved;
+              unlaid = Math.max(0, answer.asked - written.laid);
+            } catch (failure) {
+              // A refusal wrote nothing: the round stays as it was and the others go on (a pass that lays nothing still ends the run, so the same refusal is not asked over and over).
+              if (ports.recover?.(failure) !== true) throw failure;
+              summary.refused += 1;
+              result.refused += 1;
+            }
           }
         }
         // Two rounds of the same class follow each other, and only a class over the cap has two (the dialog's `onward`).

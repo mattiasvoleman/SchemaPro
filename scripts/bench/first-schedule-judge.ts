@@ -641,15 +641,21 @@ async function main(): Promise<void> {
   // the same, round after round, and `presses` counts those: a Föreslå and a Ta in for each round that laid, and a Föreslå for one that did not.
   /** The state when the hand is done, before the passes of one press: what Gör plats and Lägg laid. */
   const afterHand = makeRoom ? { ...state(), hand } : null;
-  let afterOnePress: (ReturnType<typeof state> & { laidBy: number; movedBy: number; passes: number; asked: number; tookIn: number; stopped: string; perPass: unknown; presses: number; proposeMs: number; applyMs: number; failure?: string }) | null = null;
+  let afterOnePress: (ReturnType<typeof state> & { laidBy: number; movedBy: number; passes: number; asked: number; tookIn: number; refused: number; refusals: string[]; stopped: string; perPass: unknown; presses: number; proposeMs: number; applyMs: number; failure?: string }) | null = null;
   if (onePress) {
     const before = state();
     const [proposeBefore, applyBefore, passBefore] = [totalProposeMs, totalApplyMs, pass];
     const cap = Number(flag('one-press-cap', String(FILL_PASSES_MAX)));
     const pressLog = { presses: 0 };
     type Held = Awaited<ReturnType<BoardFillService['propose']>>;
+    const refusals: string[] = [];
     const ports: FillPassPorts<{ proposal: Held; round: FillRound }> = {
       cancelled: () => false,
+      // A write the gateway refused wrote nothing (the whole Ta in is one transaction): the round is left as it was and the others go on, as the dialog does with a refusal of the check or a board that had changed.
+      recover: (failure) => {
+        refusals.push(failure instanceof Error ? `${failure.constructor.name}: ${failure.message.slice(0, 120)}` : String(failure));
+        return true;
+      },
       plan: async () => {
         board = await readTray();
         layable = layableOf(board.bricks);
@@ -719,6 +725,8 @@ async function main(): Promise<void> {
       passes: result.passes,
       asked: result.asked,
       tookIn: result.tookIn,
+      refused: result.refused,
+      refusals,
       stopped: result.stopped,
       perPass: result.perPass,
       // The one press that starts it is one, against a Föreslå and a Ta in for each round a person would press (`presses` is the proposals asked and the writes made).

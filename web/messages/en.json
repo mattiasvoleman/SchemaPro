@@ -2954,6 +2954,7 @@
     "layPassesHint": "Asks for and takes in what is left over, round by round and pass after pass, until a pass lays nothing (at most {max} passes). You see no proposal before each Ta in: every round is taken in as an ordinary Ta in, with a version of its own, the check and an Undo of its own, with the choices you made above. You can cancel.",
     "passesRunning": "{stage, select, PLAN {Pass {pass} of at most {max}: reading what is left …} ASK {Pass {pass} of at most {max}: asking round {round} of {rounds} …} other {Pass {pass} of at most {max}: taking in round {round} of {rounds} …}} So far it laid {laid, plural, one {# lesson} other {# lessons}}.",
     "passesSummary": "{laid, plural, =0 {It laid no lesson} one {It laid # lesson} other {It laid # lessons}} in {passes, plural, =0 {no pass} one {# pass} other {# passes}} ({tookIn, plural, =0 {no Ta in} one {# Ta in} other {# Ta in}}){moved, plural, =0 {} one {, and moved # lesson that stood} other {, and moved # lessons that stood}}.",
+    "passesRefused": "The check refused {refused, plural, one {one round, which was skipped} other {# rounds, which were skipped}}: the bricks are left to lay by hand.",
     "passesStopped": {
       "NOTHING": "The last pass laid nothing, so what is left is what the fill cannot lay.",
       "EMPTY": "There is nothing left to lay.",

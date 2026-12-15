@@ -194,7 +194,25 @@ describe("pass on pass in one press", () => {
     expect(propose).toHaveBeenCalledTimes(6);
   });
 
-  it("says a refused write, keeps what was taken in before it, and leaves the board to be read again", async () => {
+  it("goes on without a round the check refused, says how many, and keeps what was taken in", async () => {
+    view();
+    await toLeftOver();
+    // The first pass lays 10 and the second is refused: nothing is written and it is the whole of that pass, so the run ends on it, with what the first laid.
+    quota = [10, 10, 10];
+    apply.mockImplementationOnce(async (proposal: FillProposal) => {
+      const keys = new Set(proposal.placed.map((entry) => entry.key));
+      tray = tray.filter((entry) => !keys.has(`${entry.postId}.${entry.nth}`));
+      versions += 1;
+      return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
+    });
+    apply.mockRejectedValueOnce(new ApiError(409, "refused", "MASTER_LESSON_REFUSED"));
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Det lade 10 lektioner i 2 pass \(1 Ta in\)\. Kontrollen nekade en omgång, som hoppades över/);
+    expect(screen.queryByText(/Det stannade på ett fel/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
+  });
+
+  it("says a write whose answer did not come, keeps what was taken in before it, and leaves the board to be read again", async () => {
     view();
     await toLeftOver();
     quota = [10, 10, 10];
@@ -204,10 +222,10 @@ describe("pass on pass in one press", () => {
       versions += 1;
       return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
     });
-    apply.mockRejectedValueOnce(new ApiError(409, "stale", "BOARD_FILL_STALE"));
+    apply.mockRejectedValueOnce(new ApiError(502, "down"));
     pressed("Lägg det som blev över, pass för pass");
     await screen.findByText(/Det lade 10 lektioner i 2 pass \(1 Ta in\)\. Det stannade på ett fel/);
-    expect(screen.getByText(/Schemat har ändrats sedan förslaget gjordes/)).toBeTruthy();
+    expect(screen.getByText(/Svaret från servern kom inte fram/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
 
