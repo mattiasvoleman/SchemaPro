@@ -77,7 +77,16 @@ async function main(): Promise<void> {
   if (out) writeFileSync(out, '');
   if (has('reset')) {
     const names = flag('room-names', '');
-    execSync(`npm run --silent db:seed-provskola -- --reset${week ? ` --week ${JSON.stringify(week)}` : ''}${names ? ` --room-names ${names}` : ''}${has('group-years') ? ' --group-years' : ''}`, { stdio: 'ignore', env: { ...process.env, DATABASE_URL: ownerUrl, DIRECT_URL: ownerUrl } });
+    try {
+      execSync(`npm run --silent db:seed-provskola -- --reset${week ? ` --week ${JSON.stringify(week)}` : ''}${names ? ` --room-names ${names}` : ''}${has('group-years') ? ' --group-years' : ''}`, {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: { ...process.env, DATABASE_URL: ownerUrl, DIRECT_URL: ownerUrl },
+      });
+    } catch (error) {
+      // The reason the seed gave (a week it refuses, say) is the answer; the command line is not, since it names the week's file.
+      const stderr = String((error as { stderr?: Buffer | string }).stderr ?? '');
+      throw new Error(`The school was not made: ${stderr.split('\n').find((line) => line.startsWith('Seeding failed')) ?? (stderr.trim().slice(0, 400) || 'no reason given')}`);
+    }
   }
 
   const owner = new Client({ connectionString: ownerUrl });

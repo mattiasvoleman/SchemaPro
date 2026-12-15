@@ -12,6 +12,8 @@
  * the generator called each id). Names are made from the labels: they are the generator's, invented, and say a subject, a year and a
  * number. A document without labels gets numbered names. Nothing here reads a name, a number or a file of a real school: the document
  * does, and the path of one is the operator's (docs/DEPLOYMENT.md §35.15).
+ * A post may be a part of a parallel block (`TeachingBlock`) and may run on odd or even weeks only (`recurrence`): the generator's week with a language choice has the first,
+ * and M11's week built on a school's form has both. Terms (`periods`), pinned lessons, lesson lengths and locked days are still refused.
  *
  * The school's people are at the spec's domain (the guard of prisma/demo-reset.ts judges a school by it) and none has a login.
  *
@@ -35,6 +37,10 @@ export interface WeekRequirement {
   minutesBefore?: number;
   minutesAfter?: number;
   requiredRoomType?: string | null;
+  /** The parallel block the post is a part of (`TeachingBlock`): its posts are laid at one time. */
+  blockId?: string | null;
+  /** `ALL_WEEKS` (the default), `ODD_WEEKS` or `EVEN_WEEKS`. */
+  recurrence?: string | null;
   minGradeLevel?: number | null;
   maxGradeLevel?: number | null;
   /** Fields the builder does not read are refused when they would change the week: see `refuseWhatItWouldLose`. */
@@ -68,6 +74,7 @@ const ROOM_TYPE_NAME: Record<string, (typeof DEFAULT_ROOM_TYPES)[number]> = {
   WORKSHOP: 'Trä- och metallslöjd',
   ART: 'Bildsal',
   MUSIC: 'Musiksal',
+  OTHER: 'Övrigt',
 };
 
 /** What the generator's subject codes are called in a school. The others are named by their code. */
@@ -86,20 +93,45 @@ const SUBJECT_NAME: Record<string, string> = {
 };
 
 /** The reasons a week is refused: a field that the rows have no place for would be dropped, and the measurement would be of another week. */
-const UNSUPPORTED_REQUIREMENT_FIELDS = ['blockId', 'periods', 'pinnedLessons', 'lessonLengths', 'weekPattern', 'recurrence'] as const;
+const UNSUPPORTED_REQUIREMENT_FIELDS = [
+  'periods',
+  'pinnedLessons',
+  'lessonLengths',
+  'weekPattern',
+  // The engine reads these too and the rows have a place for two of them, but this builder carries none: made without them the week would be another one.
+  'maxLessonsPerDay',
+  'minDaysBetween',
+  'lessonTeacherIds',
+  'pupilGroupId',
+] as const;
+
+const RECURRENCES = ['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'] as const;
 
 export interface PlannedRows {
   school: { name: string; slug: string; timezone: string };
   lunch: { start: string; end: string; minutes: number; maxLessonsPerDayPerGroup: number };
   roomTypes: string[];
   subjects: Array<{ id: string; name: string; code: string; requiredRoomType: string | null }>;
+  /** The parallel blocks, by the name a school gives them (one for a year's choice of language, say). */
+  blocks: Array<{ id: string; name: string }>;
   rooms: Array<{ id: string; name: string; code: string; capacity: number | null; roomType: string }>;
   groups: Array<{ id: string; name: string; kind: 'CLASS' | 'TEACHING_GROUP'; gradeLevel: number | null }>;
   /** Pupils: the class they are in, and the teaching groups. The id is made here; a pupil has no id in the week. */
   pupils: Array<{ id: string; firstName: string; lastName: string; email: string; classId: string; groupIds: string[] }>;
   teachers: Array<{ id: string; firstName: string; lastName: string; email: string }>;
   admin: { firstName: string; lastName: string; email: string };
-  requirements: Array<{ subjectId: string; studentGroupId: string; teacherId: string | null; coTeacherId: string | null; lessonsPerWeek: number; minutesPerLesson: number; minutesBefore: number; minutesAfter: number }>;
+  requirements: Array<{
+    subjectId: string;
+    studentGroupId: string;
+    teacherId: string | null;
+    coTeacherId: string | null;
+    lessonsPerWeek: number;
+    minutesPerLesson: number;
+    minutesBefore: number;
+    minutesAfter: number;
+    blockId: string | null;
+    recurrence: (typeof RECURRENCES)[number];
+  }>;
   unavailable: Array<{ teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>;
   frames: Array<{ minGradeLevel: number; maxGradeLevel: number; dayOfWeek: number; startTime: string; endTime: string; changeoverMinutes: number }>;
   /** The id a row has, and the id the document gave it (a group's, a teacher's, a subject's, a room's). */
@@ -133,14 +165,18 @@ function refuseWhatItWouldLose(doc: WeekDocument): void {
         throw new Error(`The week ${doc.name} has a post with ${field}, which a school's rows are not made with here: it would be measured as another week.`);
       }
     }
+    if (requirement.recurrence !== undefined && requirement.recurrence !== null && !(RECURRENCES as readonly string[]).includes(requirement.recurrence)) {
+      throw new Error(`The week ${doc.name} has a post that recurs ${requirement.recurrence}, which a school's rows are not made with here.`);
+    }
     if ((requirement['lockedDays'] as unknown[] | undefined)?.length) {
       throw new Error(`The week ${doc.name} has a post with locked days, which a school's rows are not made with here.`);
     }
   }
-  for (const key of ['fixedLessons', 'previousLessons', 'rasts', 'lunchServings', 'lunchPlacements', 'teacherWorkRules', 'teacherDayLimits', 'roomPreferences', 'siteTravelTimes']) {
+  for (const key of ['fixedLessons', 'previousLessons', 'startLessons', 'rasts', 'lunchServings', 'lunchPlacements', 'teacherWorkRules', 'teacherDayLimits', 'roomPreferences', 'siteTravelTimes']) {
     const value = doc.request[key];
     if (Array.isArray(value) && value.length > 0) throw new Error(`The week ${doc.name} has ${key}, which a school's rows are not made with here.`);
   }
+  if (doc.request['placements'] !== undefined && doc.request['placements'] !== null) throw new Error(`The week ${doc.name} has placements, which a school's rows are not made with here.`);
   if (doc.request['lunchPerPeriod'] === true) throw new Error(`The week ${doc.name} has lunch per period, which a school's rows are not made with here.`);
 }
 
@@ -190,6 +226,12 @@ export function planProvskola(doc: WeekDocument, spec: DemoSpec, options: PlanOp
     const type = requirement.requiredRoomType ?? null;
     if (type !== null && ROOM_TYPE_NAME[type] === undefined) throw new Error(`A post asks for the room type ${type}, which a school has no name for here.`);
   }
+
+  // Parallel blocks: a block is a name, and the posts that name it are laid at one time. Named by the generator's label (`block-sprakval-7` is `Block sprakval 7`: the generator's labels are ASCII, and so are the names).
+  const blockIds = [...new Set(requirements.map((requirement) => requirement.blockId).filter((id): id is string => typeof id === 'string'))].sort((a, b) =>
+    (labels[a] ?? a).localeCompare(labels[b] ?? b, 'en', { numeric: true }),
+  );
+  const blocks = blockIds.map((docId, index) => ({ id: made(docId), name: labels[docId] ? `Block ${labels[docId]!.replace(/^block-/, '').replace(/-/g, ' ')}` : `Block ${pad(index + 1, 2)}` }));
 
   // Rooms, numbered by type.
   const perType = new Map<string, number>();
@@ -280,6 +322,7 @@ export function planProvskola(doc: WeekDocument, spec: DemoSpec, options: PlanOp
     lunch: { start: rules.lunchStartTime, end: rules.lunchEndTime, minutes: rules.lunchMinutes, maxLessonsPerDayPerGroup: rules.maxLessonsPerDayPerGroup ?? 7 },
     roomTypes: [...DEFAULT_ROOM_TYPES],
     subjects,
+    blocks,
     rooms,
     groups,
     pupils,
@@ -294,6 +337,8 @@ export function planProvskola(doc: WeekDocument, spec: DemoSpec, options: PlanOp
       minutesPerLesson: requirement.minutesPerLesson,
       minutesBefore: requirement.minutesBefore ?? 0,
       minutesAfter: requirement.minutesAfter ?? 0,
+      blockId: requirement.blockId ? made(requirement.blockId) : null,
+      recurrence: (requirement.recurrence ?? 'ALL_WEEKS') as (typeof RECURRENCES)[number],
     })),
     unavailable,
     frames: (doc.request.frameTimes ?? []).map((frame) => ({ ...frame, changeoverMinutes: frame.changeoverMinutes ?? 0 })),
@@ -349,6 +394,7 @@ export interface ProvskolaSummary {
   adminUserId: string;
   week: string;
   subjects: number;
+  blocks: number;
   rooms: number;
   classes: number;
   teachingGroups: number;
@@ -364,6 +410,7 @@ export function describeProvskola(summary: ProvskolaSummary): string {
     `Provskolan seeded: ${summary.schoolName} (${summary.schoolId})`,
     `  week:            ${summary.week}`,
     `  subjects:        ${summary.subjects}`,
+    `  blocks:          ${summary.blocks}`,
     `  rooms:           ${summary.rooms}`,
     `  classes:         ${summary.classes}`,
     `  teaching groups: ${summary.teachingGroups}`,
@@ -436,6 +483,9 @@ export async function createProvskola(tx: Db, doc: WeekDocument, spec: DemoSpec,
   const members = rows.pupils.flatMap((pupil) => pupil.groupIds.map((studentGroupId) => ({ schoolId, studentGroupId, studentId: pupil.id })));
   for (const part of chunks(members)) await tx.studentGroupMember.createMany({ data: part });
 
+  if (rows.blocks.length > 0) {
+    await tx.teachingBlock.createMany({ data: rows.blocks.map((block) => ({ id: block.id, schoolId, academicYearId: year.id, name: block.name })) });
+  }
   for (const part of chunks(rows.requirements)) {
     await tx.teachingRequirement.createMany({ data: part.map((requirement) => ({ schoolId, academicYearId: year.id, ...requirement })) });
   }
@@ -459,6 +509,7 @@ export async function createProvskola(tx: Db, doc: WeekDocument, spec: DemoSpec,
     adminUserId: admin.id,
     week: doc.name,
     subjects: rows.subjects.length,
+    blocks: rows.blocks.length,
     rooms: rows.rooms.length,
     classes: rows.groups.filter((group) => group.kind === 'CLASS').length,
     teachingGroups: rows.groups.filter((group) => group.kind === 'TEACHING_GROUP').length,
