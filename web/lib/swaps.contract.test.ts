@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(__dirname, "..", "..");
 const SERVICE = readFileSync(join(ROOT, "src", "swaps", "swaps.service.ts"), "utf8");
 const TYPES = readFileSync(join(ROOT, "src", "swaps", "swap-types.ts"), "utf8");
+const BLOCKERS = readFileSync(join(ROOT, "src", "swaps", "swap-blockers.ts"), "utf8");
 const DTO = readFileSync(join(ROOT, "src", "swaps", "dto", "swaps.dto.ts"), "utf8");
 const WEB = readFileSync(join(__dirname, "swaps.ts"), "utf8");
 
@@ -90,6 +91,17 @@ describe("the answers the web reads are the gateway's", () => {
     expect(inside(WEB, "SwapSuggestion", "makeRoom")).toHaveLength(5);
     expect(inside(WEB, "SwapProposal", "lay")).toEqual(inside(SERVICE, "SwapProposalView", "lay"));
     expect(inside(WEB, "SwapProposal", "lay")).toHaveLength(7);
+  });
+
+  it("a blocker in Gör plats says what the gateway's does, and the button that hands the locked lessons over reads two of the fields by name (E20, g768 M1, M2)", () => {
+    // `makeRoom.blockers` is a type of its own on the gateway (swap-blockers.ts). The web marks the two E20 fields optional (a gateway before E20 sends neither), so a field renamed on
+    // the gateway's side leaves the button hidden and no page test fails: the page tests write the names the web expects.
+    const names = (list: string[]) => list.map((field) => field.replace("?", "")).sort();
+    const web = /blockers: Array<\{([^}]*)\}>/.exec(WEB)?.[1] ?? "";
+    const webFields = [...web.matchAll(/(\w+)\??:/g)].map((found) => found[1]!).sort();
+    expect(webFields).toHaveLength(6);
+    expect(webFields).toEqual(names(fields(BLOCKERS, "SwapBlocker")));
+    expect(/blockers: SwapBlocker\[\];/.test(SERVICE)).toBe(true);
   });
 
   it("a pair, a refusal and a lesson have the fields the gateway's have", () => {

@@ -202,18 +202,26 @@ describe("Gör plats stops on a locked lesson: the hand may give it to the engin
     expect(fill.release).toHaveBeenCalledWith("y-1", ["b-2"]);
   });
 
-  it("is not offered for a lesson that the hand-over leaves with the school, and says so; it is offered for the others beside it (g768 M2)", async () => {
+  it("is not offered for a lesson that the hand-over leaves with the school, and says so (g768 M2)", async () => {
     const placed = { lessonIds: ["p-1"], subjectName: "Matematik", groupName: "7A", isLocked: true, lockedLessonIds: ["p-1"], releasableLessonIds: [] };
     swaps.suggest.mutateAsync.mockResolvedValue(stuck([placed]));
     const only = list();
-    await screen.findByText(/Lektioner som är förlagda, har ett undantag eller fler klasser kan inte lämnas över härifrån, och en sådan lektion står i vägen/);
+    await screen.findByText(/Lektioner som är förlagda, har ett undantag, fler klasser eller namngivna elever kan inte lämnas över härifrån, och en sådan lektion står i vägen/);
     expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
     only.unmount();
 
+    // A time where another locked lesson is kept stays stuck whatever is handed over: the lessons are said, and no button hands the hand's lesson over for nothing (g768b).
     swaps.suggest.mutateAsync.mockResolvedValue(stuck([placed, BLOCKERS[1]!, { ...placed, lessonIds: ["p-2"], lockedLessonIds: ["p-2"] }]));
     list();
-    await screen.findByRole("button", { name: "Lämna den låsta lektionen till motorn" });
-    expect(screen.getByText(/och 2 sådana lektioner står i vägen/)).toBeInTheDocument();
+    await screen.findByText(/och 2 sådana lektioner står i vägen/);
+    expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
+  });
+
+  it("is not offered for the lesson of a unit whose other locked lesson the hand-over keeps: the unit would stand locked still (g768b)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck([{ lessonIds: ["b-1", "b-2", "b-3"], subjectName: "Moderna språk", groupName: "7 språkval", isLocked: true, lockedLessonIds: ["b-1", "b-2"], releasableLessonIds: ["b-1"] }]));
+    list();
+    await screen.findByText(/och en sådan lektion står i vägen/);
+    expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
   });
 
   it("offers nothing on an answer that says nothing of which lessons are locked (a gateway before E20)", async () => {

@@ -706,7 +706,10 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
   // beside the locked one, a block's other parts say, and they are not the school's to lose by this button (g768 M1). A locked lesson that the hand-over leaves with the school (a förläggning's, one with an
   // exemption or another class) is counted and said, and the button is not offered for it (M2).
   const lockedThere = found?.none === "stuck.LOCKED_IN_THE_WAY" && found.yearId ? (found.blockers ?? []).filter((blocker) => blocker.isLocked) : [];
-  const inTheWay = [...new Set(lockedThere.flatMap((blocker) => blocker.releasableLessonIds ?? []))];
+  // Gör plats moves every unit that stands there, and a unit with one locked lesson that the hand-over keeps stays locked when its other lessons are handed over: the question is answered the same
+  // again. The button is for the time only when the hand-over frees every locked unit whole; else the lessons are said (below) and nothing is handed over for nothing (g768b).
+  const freesAll = lockedThere.every((blocker) => (blocker.lockedLessonIds ?? []).length > 0 && (blocker.lockedLessonIds ?? []).every((id) => (blocker.releasableLessonIds ?? []).includes(id)));
+  const inTheWay = freesAll ? [...new Set(lockedThere.flatMap((blocker) => blocker.releasableLessonIds ?? []))] : [];
   const keptThere = new Set(lockedThere.flatMap((blocker) => (blocker.lockedLessonIds ?? []).filter((id) => !(blocker.releasableLessonIds ?? []).includes(id)))).size;
   const [unlocking, setUnlocking] = useState(false);
   // What pressing it does is said under the button, and read with it (two lists can stand at once, so the id is this list's own).

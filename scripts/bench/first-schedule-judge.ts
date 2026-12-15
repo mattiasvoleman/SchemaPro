@@ -407,6 +407,8 @@ async function main(): Promise<void> {
     unlockKept: 0,
     unlockProposed: 0,
     unlockLaid: 0,
+    /** --unlock-in-the-way: the questions that stopped on a locked lesson where the web would not offer the button, since the hand-over keeps a lesson that holds the time (g768b M1). */
+    unlockNotOffered: 0,
     /** --hand-over: the lessons the hand laid or moved that were handed to the engine at once, and the ones the gateway kept. */
     handedOver: 0,
     handedKept: 0,
@@ -576,7 +578,11 @@ async function main(): Promise<void> {
             // same time is asked again, once. Nothing is handed over without the flag: the hand's lessons stay locked.
             if (unlockInTheWay && !suggestion.proposals[0] && suggestion.makeRoom?.stuck === 'LOCKED_IN_THE_WAY') {
               // The lessons the web names and sends: the locked ones of the units that stand there that the hand-over gives to the engine (`releasableLessonIds`, E20), not every member of a unit.
-              const inTheWay = [...new Set(suggestion.makeRoom.blockers.filter((blocker) => blocker.isLocked).flatMap((blocker) => blocker.releasableLessonIds))];
+              // And only when the hand-over frees every locked unit whole (`freesAll`, g768b M1): the web does not offer the button where the time stays locked by a lesson the hand-over keeps.
+              const lockedThere = suggestion.makeRoom.blockers.filter((blocker) => blocker.isLocked);
+              const freesAll = lockedThere.every((blocker) => blocker.lockedLessonIds.length > 0 && blocker.lockedLessonIds.every((id) => blocker.releasableLessonIds.includes(id)));
+              const inTheWay = freesAll ? [...new Set(lockedThere.flatMap((blocker) => blocker.releasableLessonIds))] : [];
+              if (!freesAll) hand.unlockNotOffered += 1;
               if (inTheWay.length > 0) {
                 hand.unlockAsked += 1;
                 hand.actions += 1;
