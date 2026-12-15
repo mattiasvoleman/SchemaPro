@@ -2881,6 +2881,43 @@ describe('MasterLessonsService', () => {
       });
     };
 
+    describe('ROOM_KIND_MISMATCH: a room of another kind than the subject demands is told, never refused (E18c)', () => {
+      const roomIs = (roomTypeId: string | null) => tx.room.findUnique.mockResolvedValue({ name: 'Sal 12', roomTypeId });
+      const subjectDemands = (requiredRoomTypeId: string | null) =>
+        tx.subject.findUnique.mockResolvedValue({ name: 'Idrott', requiredRoomTypeId, requiredRoomType: requiredRoomTypeId ? { name: 'Gymnastiksal' } : null });
+
+      it('saves the room and warns, naming the post, the room and the kind', async () => {
+        arrangeUpdate({}, { roomId: NEW_ROOM_ID });
+        roomIs('klass');
+        subjectDemands('gym');
+        tx.studentGroup.findUnique.mockResolvedValue({ name: '7A' });
+        const saved = await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser());
+        expect(tx.masterLesson.update).toHaveBeenCalled();
+        expect(saved.warnings).toEqual(expect.arrayContaining([{ code: 'ROOM_KIND_MISMATCH', params: { requirement: 'Idrott för 7A', room: 'Sal 12', kind: 'Gymnastiksal' } }]));
+        expect(tx.room.findUnique).toHaveBeenCalledWith({ where: { id: NEW_ROOM_ID }, select: { name: true, roomTypeId: true } });
+      });
+
+      it('says nothing for a room of the kind, for a subject that demands none, and for an edit that left the room as it was', async () => {
+        arrangeUpdate({}, { roomId: NEW_ROOM_ID });
+        roomIs('gym');
+        subjectDemands('gym');
+        expect((await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser())).warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
+        roomIs('klass');
+        subjectDemands(null);
+        expect((await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser())).warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
+        // An edit of the clock reads neither the room nor the subject for it.
+        tx.room.findUnique.mockClear();
+        tx.subject.findUnique.mockClear();
+        arrangeUpdate({}, { roomId: ROOM_ID });
+        subjectDemands('gym');
+        roomIs('klass');
+        tx.room.findUnique.mockClear();
+        const kept = await service.update(LESSON_ID, { startTime: '09:00', endTime: '10:00' }, testUser());
+        expect(kept.warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
+        expect(tx.room.findUnique).not.toHaveBeenCalled();
+      });
+    });
+
     it('takes the year’s edit lock after reading the lesson and before writing it', async () => {
       arrangeUpdate();
       await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());

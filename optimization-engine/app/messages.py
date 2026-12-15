@@ -1078,6 +1078,18 @@ MESSAGES: dict[str, str] = {
         "{time})."
     ),
 
+    # Sent by the GATEWAY beside a hand edit that gives a lesson a room of another
+    # kind than its subject demands (master-lessons.service.ts, room-kind-warning.ts):
+    # a warning, never a refusal, since a hand may choose the room on purpose. The
+    # generator keeps a locked lesson where it stands whatever the room is, and
+    # gives a lesson that is its own a room of the right kind. `requirement`, `room`
+    # and `kind` are names, as in the sentences above; no sentence names a person.
+    "ROOM_KIND_MISMATCH": (
+        "{requirement} stands in {room}, which is not the kind of room the subject needs "
+        "({kind}). It stays as you put it: Generera does not move a locked lesson, and gives "
+        "a lesson that is the engine's a room of the right kind."
+    ),
+
     # ---- Placeringsregler (G3) -------------------------------------------
     # The school's own placement rules, named when the week cannot keep one.
     # `requirement` and `room` are ids the gateway realises into names, as in

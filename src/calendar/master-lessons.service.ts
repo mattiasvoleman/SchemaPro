@@ -47,6 +47,7 @@ import {
   type DistributionWarning,
 } from '../common/subject-distribution';
 import { requirementName } from '../common/requirement-name';
+import { roomKindWarning, type RoomKindWarning } from './room-kind-warning';
 import { BLOCK_SPLIT, blockMoveOf, lessonMayHaveBlock, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { groupsOfPupils, halfPairs, type GroupHalf } from '../common/class-halves';
@@ -313,6 +314,7 @@ export type TeacherDayWarning =
  */
 export type LessonWarning =
   | ExemptionEndedWarning
+  | RoomKindWarning
   | StaffingWarning
   | DistributionWarning
   | ShareWarning
@@ -676,6 +678,8 @@ export class MasterLessonsService {
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
       warnings.push(...(await this.shareWarnings(tx, created, post, null)));
+      // A room of another kind than the subject demands is told (E18c): a hand may choose it, and is told that it did.
+      warnings.push(...(await this.roomKindWarnings(tx, created)));
       // Lärarens dag the same way, for the teachers the new lesson names. A
       // create reads no row the school's caps could be counted in — a year
       // has no relation to the work rules, and selecting its school would be
@@ -1318,6 +1322,8 @@ export class MasterLessonsService {
       // What the edit ended, said from the row as it is now (the trigger's say included), unless the request itself took it back.
       const lostRules = dto.exempt === undefined ? stored.filter((rule) => !exemptionsOf(updated.exemptFrom).includes(rule)) : [];
       if (lostRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: lostRules.join(',') } });
+      // A room of another kind than the subject demands is told (E18c), when the edit is what gave the lesson the room.
+      if (updated.roomId !== lesson.roomId) warnings.push(...(await this.roomKindWarnings(tx, updated)));
 
       // In DRAFT the edit is a draft: the calendar keeps what was published
       // until a publish carries the change over (src/publication).
@@ -2477,6 +2483,30 @@ export class MasterLessonsService {
    * caller's RLS like every other read here: a post the caller cannot see is
    * no post, and says nothing.
    */
+  /**
+   * ROOM_KIND_MISMATCH (E18c): the lesson's room, when the edit gave it one, against the kind its subject demands. One read of the room and one of the subject, and only when the edit
+   * set a room: an edit that left the room as it was, or took it off, reads nothing. A warning beside the saved lesson, never a refusal (room-kind-warning.ts).
+   */
+  private async roomKindWarnings(tx: PrismaClient, lesson: { roomId: string | null; subjectId: string; studentGroupId: string }): Promise<RoomKindWarning[]> {
+    if (lesson.roomId === null) return [];
+    const [room, subject] = await Promise.all([
+      tx.room.findUnique({ where: { id: lesson.roomId }, select: { name: true, roomTypeId: true } }),
+      tx.subject.findUnique({ where: { id: lesson.subjectId }, select: { name: true, requiredRoomTypeId: true, requiredRoomType: { select: { name: true } } } }),
+    ]);
+    if (!room || !subject || subject.requiredRoomTypeId === null || room.roomTypeId === subject.requiredRoomTypeId) return [];
+    // Only a lesson that has a warning to give is named by its class: the third read is the rare one.
+    const group = await tx.studentGroup.findUnique({ where: { id: lesson.studentGroupId }, select: { name: true } });
+    const warning = roomKindWarning({
+      subjectName: subject.name,
+      groupName: group?.name ?? null,
+      requiredRoomTypeId: subject.requiredRoomTypeId,
+      requiredKindName: subject.requiredRoomType?.name ?? null,
+      roomName: room.name,
+      roomTypeId: room.roomTypeId,
+    });
+    return warning ? [warning] : [];
+  }
+
   private async distributionWarnings(
     tx: PrismaClient,
     lesson: PostLesson,
