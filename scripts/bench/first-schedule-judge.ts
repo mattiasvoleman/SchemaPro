@@ -27,6 +27,8 @@
  *                       *Lägg* (`BoardTrayService.lay`), tills inget går
  *   --fits              E19: efter kedjan, dörren *Vad kan ligga här* (`WhatFitsService`): för varje tid på veckan (var halvtimme 08:00–16:00) frågas de brickor som blev över, och den första som får plats
  *                       läggs där, i den sal svaret anger eller den formuläret väljer; högst tre varv
+ *   --sample-times N    E19: på det tomma brädet (före omgångarna), för N delar av brickorna spridda över facket: *Möjliga tider* (`PossibleTimesService`, de nio bästa tiderna), och för varje tid om en sal är ledig
+ *                       då (`roomChoices`, första FREE). Ingenting läggs, och körningen slutar efter provet. Visar vad tidernas ordning gör med salarna där salarna inte är slut
  *   --no-give-room      E19: frågorna *Möjliga tider* och *Vad kan ligga här* som de var före E19 (en bricka utan sal frågas inte efter någon sal, och inga tider sägs sakna sal): `PossibleTimesService.giveRoom` av
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
@@ -181,6 +183,49 @@ async function main(): Promise<void> {
   const sent = new Map(first.groups.map((group) => [group.studentGroupId, group.gradeSpan]));
   const groupById = new Map(groupRows.map((row) => [row.id, { name: row.name, gradeLevel: spanOfGroup(sent.get(row.id), row.gradeLevel)?.max ?? null }]));
 
+  if (Number(flag('sample-times', '0')) > 0) {
+    // Möjliga tider for a sample of the bricks on the empty board (E19): is a room free at the best time, and at how many of the nine best? The bricks are laid by nobody.
+    possible.giveRoom = !has('no-give-room');
+    const sampleOf = (brick: Brick) => ({
+      academicYearId: yearId,
+      studentGroupId: brick.studentGroupId,
+      subjectId: brick.subjectId,
+      minutes: brick.minutes,
+      ...(brick.teacherId !== null ? { teacherId: brick.teacherId } : {}),
+      ...(brick.coTeacherId !== null ? { coTeacherId: brick.coTeacherId } : {}),
+      recurrence: brick.recurrence,
+      ...(brick.startDate !== null ? { startDate: brick.startDate } : {}),
+      ...(brick.endDate !== null ? { endDate: brick.endDate } : {}),
+    });
+    const parts: Brick[] = [];
+    for (const entry of first.bricks) if (entry.cannotPlace === null && !parts.some((other) => other.postId === entry.postId && other.teacherId === entry.teacherId && other.minutes === entry.minutes)) parts.push(entry);
+    const wanted = Number(flag('sample-times', '0'));
+    const stride = Math.max(1, Math.floor(parts.length / wanted));
+    const sampled = parts.filter((_, index) => index % stride === 0).slice(0, wanted);
+    const counts = { sampled: sampled.length, asked: 0, noOption: 0, firstHasRoom: 0, firstRoomless: 0, flaggedRoomless: 0, optionsWithRoom: 0, options: 0 };
+    for (const brick of sampled) {
+      const times = await possible.possibleTimes({ brick: sampleOf(brick), from: '07:00', to: '18:00', stepMinutes: 5, limit: 9 } as never, user);
+      counts.asked += 1;
+      if (times.options.length === 0) {
+        counts.noOption += 1;
+        continue;
+      }
+      for (const [index, option] of times.options.entries()) {
+        const choices = await whatFits.roomChoices({ brick: sampleOf(brick), dayOfWeek: option.dayOfWeek, startTime: clock(option.startMinutes) } as never, user);
+        const free = choices.rooms.some((room) => room.state === 'FREE' && room.rank === 1);
+        counts.options += 1;
+        if (free) counts.optionsWithRoom += 1;
+        if (index === 0) {
+          if (free) counts.firstHasRoom += 1;
+          else counts.firstRoomless += 1;
+          if (option.roomless) counts.flaggedRoomless += 1;
+        }
+      }
+    }
+    console.log(`# Möjliga tider på det tomma brädet (${possible.giveRoom ? 'efter' : 'före'} E19): ${JSON.stringify(counts)}`);
+    if (out) appendFileSync(out, `${JSON.stringify({ label, kind: 'sample-times', giveRoom: possible.giveRoom, ...counts })}\n`);
+    process.exit(0);
+  }
   let board = first;
   let layable = layableOf(board.bricks);
   const plan = () => planRounds(layable as never, groupById, FILL_MAX_BRICKS);
