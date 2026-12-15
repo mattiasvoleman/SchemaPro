@@ -185,7 +185,8 @@ export interface PlanOptions {
    * How the rooms are named. `MIXED` (the default): `Sal 01`, `Sal 02` … in the order of the document's ids, which has no relation to a room's type, so that a name says nothing of a
    * room's kind, as a number on a door often does not. `BY_TYPE`: `Bildsal 1`, `Gymnastiksal 1` … The board puts a lesson that asks for no kind of room in the first room by the
    * name among those that fit equally well (src/calendar/possible-times.ts, `roomsByFit`), and the corpus's rooms all hold 32: with the names by type, the first rooms are the
-   * art room, the gymnasium and the kitchen, and the lessons that do not need them fill them (DEPLOYMENT §35.15).
+   * art room, the gymnasium and the kitchen, and the lessons that do not need them fill them (DEPLOYMENT §35.15). Since E18 (§35.20) a room of a kind that some subject demands comes after the
+   * others for a lesson that asks for no kind, so the names no longer decide the share; the option stays as the arm of that measurement.
    */
   roomNames?: 'MIXED' | 'BY_TYPE';
   /**

@@ -69,7 +69,7 @@ export interface PossibleOption {
   /** The room each lesson of the unit stands in at this time; another than its own when `roomChanged`. */
   lessons: Array<{ lessonId: string; roomId: string | null; startMinutes: number; endMinutes: number }>;
   roomChanged: boolean;
-  /** E19: a lesson that stands nowhere yet would stand here with no room, though the school's rooms are the question: no room that the generator would choose is free then. The times with a room come first. Absent when it has one. */
+  /** E19: a lesson that stands nowhere yet would stand here with no room, though the school's rooms are the question: no room that the board's order (`roomsByFit`, E18; not the engine's) would choose is free then. The times with a room come first. Absent when it has one. */
   roomless?: boolean;
   /** E19 (g765): no room was given and a room that several lessons may share is free as far as the prune can say: one may be chosen when it is laid, the judge counting the seats. Absent when not. */
   sharedRoom?: boolean;
@@ -216,7 +216,7 @@ export class PossibleTimesService {
   judgeBudgetMs = JUDGE_BUDGET_MS;
 
   /**
-   * E19: a lesson that stands nowhere yet is given the first free room the generator would choose, and the times with no room come last (`probeAt`'s `giveRoom`). A field so that a measurement can ask the
+   * E19: a lesson that stands nowhere yet is given the first free room the board's order (`roomsByFit`, E18; not the engine's) would choose, and the times with no room come last (`probeAt`'s `giveRoom`). A field so that a measurement can ask the
    * question as it was before (false: the brick has no room asked of it and no time is said to lack one), as `judgeBudgetMs` lets a probe give the judge its time. The service always has it on.
    */
   giveRoom = true;
@@ -457,7 +457,7 @@ export class PossibleTimesService {
       }),
       // The subjects of the lessons, and every subject that demands a kind of room (E18): the rooms of those kinds are the ones an ordinary lesson should leave for the lesson that needs them. One
       // statement for both, so that a question costs no statement more than it did.
-      tx.subject.findMany({ where: { OR: [{ id: { in: subjectIds } }, { requiredRoomTypeId: { not: null } }] }, select: { id: true, requiredRoomTypeId: true } }),
+      tx.subject.findMany({ where: { schoolId: data.schoolId, OR: [{ id: { in: subjectIds } }, { requiredRoomTypeId: { not: null } }] }, select: { id: true, requiredRoomTypeId: true } }),
       tx.availabilityConstraint.findMany({
         where: { type: { in: ['PREFERRED_FREE', 'PREFERRED_BUSY'] }, date: null, dayOfWeek: { not: null }, AND: [constraintsOfYear(data.academicYearId)] },
         select: { resourceType: true, userId: true, roomId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, type: true },

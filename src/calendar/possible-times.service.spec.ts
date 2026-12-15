@@ -1,6 +1,7 @@
 import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from '../swaps/__fixtures__/swap-world';
+import { SwapContext } from '../swaps/swap-context';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import type { PossibleTimesDto } from './dto/possible-times.dto';
 import { judgeLessons, type JudgeItem, type LessonRefusal, type LessonVerdict } from './lesson-judge';
@@ -248,9 +249,14 @@ describe('possible times: what the service reads, asks and says', () => {
     // r1 is the school's art room and r2 to r6 are classrooms; sy (Bild) demands the art room's kind, sx demands none. By name and seats r1 would be the first room of every lesson.
     const rooms = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: id === 'r1' ? 'bild' : 'klass', minGradeLevel: null, maxGradeLevel: null, building: null }));
     const base = txFor({ rooms }) as unknown as { subject: Record<string, unknown> };
-    const tx = { ...base, subject: { ...base.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'bild' }]) } } as never;
+    const findMany = jest.fn(async (_args: unknown) => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'bild' }]);
+    const tx = { ...base, subject: { ...base.subject, findMany } } as never;
     const ordinary = await ask(service(tx), { brick: brickDto, limit: 8 });
     expect(ordinary.options.length).toBeGreaterThan(0);
+    // The mock answers the same whatever it is asked, so what is asked is held here: the lessons' own subjects and every subject that demands a kind, in one statement. Without the second
+    // branch the rooms of a kind would never be called demanded in a real database, and nothing else in this file would notice.
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(findMany.mock.calls[0]![0]).toMatchObject({ where: { OR: [{ id: { in: ['sx'] } }, { requiredRoomTypeId: { not: null } }] } });
     for (const option of ordinary.options) expect(option.lessons[0]!.roomId).not.toBe('r1');
     // The subject that demands the kind has only that room, and is given it where it is free.
     const demanding = await ask(service(tx), { brick: { ...brickDto, subjectId: 'sy' }, limit: 8 });
@@ -259,6 +265,18 @@ describe('possible times: what the service reads, asks and says', () => {
     // Where no subject demands a kind, the first room by seats and name is the first as before.
     const plain = await ask(service(txFor({ rooms })), { brick: brickDto, limit: 8 });
     expect(plain.options.some((option) => option.lessons[0]!.roomId === 'r1')).toBe(true);
+  });
+
+  it('knows what a lesson of another subject than the members\' demands of a room, now that every subject that demands a kind is read (E18)', async () => {
+    // The subjects read are the members' and every subject that demands a kind: a lesson that is not a member (one the chain of Gör plats moves out of the way) is asked what its subject needs of a room.
+    const rooms = ['r1', 'r2'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: id === 'r1' ? 'bild' : 'klass', minGradeLevel: null, maxGradeLevel: null, building: null }));
+    const base = txFor({ rooms }) as unknown as { subject: Record<string, unknown> };
+    const tx = { ...base, subject: { ...base.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'bild' }]) } } as never;
+    const members = [{ ...world.data.lessons[0]!, subjectId: 'sx' }];
+    const made = await service(tx).worldOf(tx, world.data, new SwapContext(world.data), members);
+    expect(made.needsOf({ ...world.data.lessons[1]!, subjectId: 'sy' })?.requiredRoomTypeId).toBe('bild');
+    expect(made.needsOf({ ...world.data.lessons[2]!, subjectId: 'sx' })?.requiredRoomTypeId).toBeNull();
+    expect(made.rooms.map((room) => [room.id, room.demanded])).toEqual([['r1', true], ['r2', false]]);
   });
 
   it('reads the day rules of a brick\'s teachers though none of their lessons stands, and of a lesson that stands as before (g567 L-9, g702 F10)', async () => {
