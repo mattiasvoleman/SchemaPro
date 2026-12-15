@@ -414,15 +414,29 @@ async function main(): Promise<void> {
     });
 
     await check('(12) the two doors are what the probe stands in for, and as the API role they answer the clock as it is', async () => {
+      // The doors are asked for what they say, whatever day the probe runs on: the whole text of each (comments out, white space as one), so that a door that is made to answer nothing, one row, or another clock
+      // while its text still holds the call this probe stands in for cannot pass. A change to a door is a change to this line, which is the point: the probe stands in for them.
       const source = async (name: string): Promise<string> =>
-        (await owner.$queryRaw<{ prosrc: string }[]>(Prisma.sql`SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname = ${name}`))[0]!.prosrc.replace(/\s+/g, ' ');
-      assert.ok((await source('fixed_cleanings_notify')).includes('app.fixed_cleanings_notice_at(p_school, clock_timestamp())'), 'the notify door is the notice for the school at clock_timestamp()');
-      assert.ok((await source('fixed_cleanings_notice_schools')).includes('app.fixed_cleanings_notice_schools_at(clock_timestamp())'), 'the list door is the list at clock_timestamp()');
+        (await owner.$queryRaw<{ prosrc: string }[]>(Prisma.sql`SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' AND p.proname = ${name}`))[0]!.prosrc
+          .replace(/--[^\n]*/g, ' ')
+          .replace(/\/\*[\s\S]*?\*\//g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+      assert.equal(await source('fixed_cleanings_notify'), 'SELECT * FROM app.fixed_cleanings_notice_at(p_school, clock_timestamp())', 'the notify door is the notice for the school at clock_timestamp(), and nothing else');
+      assert.equal(
+        await source('fixed_cleanings_notice_schools'),
+        `SELECT s."school_id", s."skipped" FROM app.fixed_cleanings_notice_schools_at(clock_timestamp()) s WHERE nullif(current_setting('request.jwt.claims', true), '') IS NULL AND nullif(current_setting('request.jwt.claim.sub', true), '') IS NULL`,
+        'the list door is the list at clock_timestamp() for a session with no login, and nothing else',
+      );
 
       // The doors as the job runs them (the API role, no claims), for whatever the day is: the answer is the phase's, counted by the owner at the database's clock.
       const phaseNow = async (key: string): Promise<string | null> =>
         (await owner.$queryRaw<{ phase: string | null }[]>(Prisma.sql`SELECT app.fixed_cleanings_notice_phase(${schools.get(key)!}::uuid, clock_timestamp()) AS phase`))[0]!.phase;
       const seasonNow = (await owner.$queryRaw<{ season: boolean }[]>(Prisma.sql`SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date BETWEEN DATE '2026-12-20' AND DATE '2027-01-16' AS season`))[0]!.season;
+      // A school of its own with two who decide and nobody told, so that the notify door has two people to write on the days it is allowed to write, whatever the earlier checks left told.
+      await school('h', 'Europe/Stockholm');
+      await person('h-rektor', 'h', 'SCHOOL_ADMIN', 'REKTOR');
+      await person('h-full', 'h', 'SCHOOL_ADMIN', 'FULL');
       const mine = [...schools.values()];
       await zoneOfE(NO_ZONE);
       const list = (
@@ -447,10 +461,12 @@ async function main(): Promise<void> {
           )
         )[0]!.n;
       };
-      for (const key of ['a', 'b', 'c', 'd', 'e', 'g']) {
+      assert.equal(listed('h', false), (await phaseNow('h')) !== null, 'H is on the job\'s list when the day says so');
+      for (const key of ['a', 'b', 'c', 'd', 'e', 'g', 'h']) {
         const expected = await waiting(key);
         assert.equal(await job.runSchool(schools.get(key)!), expected, `the notify door for ${key} writes what the day and the decision say: ${expected}`);
       }
+      assert.equal(await waiting('h'), 0, 'and a second night of it tells nobody again');
       handed.splice(0);
       await zoneOfE(A_ZONE);
     });
