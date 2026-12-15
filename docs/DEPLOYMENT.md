@@ -8118,6 +8118,39 @@ The round itself took 9 to 20 s for all the bricks left, at a load of 40 to 50, 
 
 **Not measured.** The web (the HTTP layer, the page's own waiting), a person's time, *Generera* on a board laid this way (§35.11 asks it of the engine with the lessons held, in memory), the week of §35.12 in a school's form (it has blocks and odd weeks, which `db:seed-provskola` refuses; a follow-up), the spring half of a year with terms, and a second corpus week.
 
+### 35.16 How much to free: the first check's minutes, and whether they are enough (M13, omgång 18)
+
+**What the check says now.** *Kontrollera veckan* and the card *Så gick tiden* said how tight a year is (a percent) and, for a teacher, only that the hours were over the room. They now say it in minutes, from the same count and with no new proof, so that nothing that was tight or impossible changes (`SchedulerSolver.check_week`, `_minutes_to_free`, `_full_teacher_details`):
+
+- **Per year:** `freeMinutes`, the least minutes to take out of the year's week for its bound to fall to `TIGHT_WEEK_LOAD` (85 %): `ceil(demand − 0.85 × capacity)`; `widenMinutes`, the least minutes the frame times would have to offer more for the same: `ceil(demand / 0.85 − capacity)`, which is more, because capacity is the divisor; and, for a year over its supply, `shortMinutes`, how many minutes of the bound have no frame time to stand in. **All three are lower bounds**, as the demand they come from is a proven minimum, rounded up, and 0 from an engine that does not say. The row `TIGHT_WEEK_LOAD` carries `freeMinutes` too.
+- **Full teachers:** rows `TIGHT_TEACHER_LOAD`, one for each of the twelve fullest teachers whose week minutes are at least 85 % of the room their lessons can take (the room of the hours verdict, `_teacher_rooms`), with `fullTeachers` (how many there are) and the threshold. A row names the teacher's requirements as the row of a teacher over the room does, and never an id. They come only with a tight year (a full teacher alone changes no verdict), in *Kontrollera veckan* and in the notice a TIMEOUT carries.
+
+The pages say it as "at least": *Åk 8 ligger på minst 85 % av ramtiden: minst 13 minuter mindre i veckan, eller minst 15 minuter mer i ramtiderna, tar årskursen under gränsen för en trång vecka*, with a note that the minutes are lower limits and not that the week can then be placed. *Så gick tiden* gives each tight year its minutes to free and how many teachers are full.
+
+**On the corpus's weeks** (`scripts/bench/first-schedule-free.py check`, the check alone, 0.1–1.2 s a week):
+
+| Week | Verdict | What it says |
+|---|---|---|
+| the whole school's, autumn view (`n30-g10-m0-s1-t5-y0.0.0.3.10.10-h`, 724 lessons) | TIGHT | years 8 and 9 at 85 % (2 010 of 2 350 minutes): **13 minutes to free**, or 15 more in the frames; one teacher of 135 is full, at 92 % of their time (184 minutes over the limit) |
+| `n9-g10-m0-s1-t5-h` (234 lessons) | TIGHT | years 7, 8 and 9 at 85 %: 13 minutes each; no teacher full |
+| `n9-g6-m0-s1`, `n9-g10-m0-s1`, `n12-g10-m0-s1`, `n18-g3-m0-s1`, `n24-g0-m0-s1` | OK | no year at 85 %, no row |
+| a week in the form of a real school (§35.12; shares only, decision 1 of the round) | TIGHT | two of the years, the highest, at 99 %: minutes to free **15 % of the year's frame time**; no teacher full |
+
+**Is it enough? No, on these weeks it is far from it.** The question the minutes invite is "free this and the week is laid". It was put to the two weeks that are tight: the frames widened, every year's day ending the same number of minutes later (rounded up to five), until the heaviest year stood at 85, 80 and 70 % (the check says OK, no row, after each), and *Generera* run once on each at the production clock (540 s, `corpus_measure.measure_request`):
+
+| Week | Heaviest year brought to | The frames widened by | Generera at 540 s |
+|---|---|---|---|
+| the whole school's (724 lessons) | 85 % | 5 minutes a day (1 % of the frame) | TIMEOUT |
+| | 80 % | 35 minutes a day (7 %) | TIMEOUT |
+| | 70 % | 105 minutes a day (22 %) | TIMEOUT |
+| the week in a real school's form | 85 % | 18 % of the year's frame | TIMEOUT |
+| | 80 % | 26 % | TIMEOUT |
+| | 70 % | 43 % | TIMEOUT |
+
+Six of six: **no schedule inside the clock, with the frames widened until the heaviest year stood at 70 % of them.** The load on the machine was 14 to 55 while they ran (other work on the Mac, §35.5), so none of them is the engine on every core, and a TIMEOUT here is not proof that an idle machine would not find one; both weeks were a TIMEOUT at 540 s with nothing widened (§35.11, §35.12; the second at a load under 5 when it began). What the six say is that **capacity is not what holds these weeks**: §35.2 and the TIGHT_WEEK_LOAD rows name the teachers who stand on groups that could run together, and the minutes cannot tell a school that. So the number the check gives, "at least 13 minutes", is a necessary one: below it the bound is under the limit, and above it the week is still not placed. The pages and the manual therefore say "at least", never "free N minutes to get a schedule", and the card's next step (*Frigör tid*: a teacher of its own for each parallel group and block, or wider frames) is the first thing to try and not a promise.
+
+**Not measured.** Whether a teacher of their own for each shared group (the school's fix of §35.2, `PARALLEL_GROUPS_PROBE`) lays these two weeks (E16 is where that is measured), a second run of each widening on an idle machine, other seeds, and what the teachers' closed afternoons do to the minutes (E16's finding on the teachers' unavailability is added to this section when E9 has it).
+
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
 A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind it, `GET /api/v1/intake`. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. It writes nothing and holds no migration.
