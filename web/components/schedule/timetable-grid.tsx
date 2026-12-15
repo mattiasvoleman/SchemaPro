@@ -935,13 +935,28 @@ function TimetableGridInner({
   const drags = editable && !narrow;
   /* A meal is moved without a drag by two taps (g464 M-6): the grip, then the time, on any day the day buttons show. A wider screen, or a band that is gone, lets the pick go. */
   const pickedBand = !drags && editable && onBandMove ? ((bands ?? []).find((band) => band.movable && band.id === pickedBandId) ?? null) : null;
+  // The pick is let go when it no longer stands: a wider screen, another class's meals, a meal that is gone. (Masked only, it came back with the next narrow screen.)
+  useEffect(() => {
+    if (pickedBandId !== null && pickedBand === null) setPickedBandId(null);
+  }, [pickedBandId, pickedBand]);
+  /** The board itself: its days' buttons and its times are where a picked meal can be taken and put. */
+  const boardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (pickedBandId === null) return;
-    const letGo = (event: KeyboardEvent) => {
+    const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setPickedBandId(null);
     };
-    window.addEventListener("keydown", letGo);
-    return () => window.removeEventListener("keydown", letGo);
+    // A tap outside the board, or on a lesson (which opens it), lets the pick go: a phone has no Escape (g760 F2).
+    const elsewhere = (event: MouseEvent) => {
+      const target = event.target as Element;
+      if (!boardRef.current?.contains(target) || target.closest("[data-lesson-id]")) setPickedBandId(null);
+    };
+    window.addEventListener("keydown", escape);
+    document.addEventListener("click", elsewhere, true);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      document.removeEventListener("click", elsewhere, true);
+    };
   }, [pickedBandId]);
 
   const { startHour, endHour } = useMemo(() => {
@@ -1474,11 +1489,12 @@ function TimetableGridInner({
     <>
     {/* Where nothing drags, what the next tap does with the meal that is picked up. The region is there before the words, so that a screen reader says them. */}
     {!drags && editable && onBandMove && bands?.some((band) => band.movable) ? (
-      <p role="status" className={pickedBand ? "mb-2 text-sm" : "sr-only"}>
+      <p role="status" className={pickedBand ? "fixed inset-x-2 bottom-2 z-40 rounded-md border bg-background p-2 text-sm shadow-md" : "sr-only"}>
         {pickedBand?.pickHint ?? ""}
       </p>
     ) : null}
     <div
+      ref={boardRef}
       data-lesson-grid
       tabIndex={drawnToMinutes !== undefined && !lessons.some((lesson) => !lesson.duty) ? 0 : undefined}
       className={cn(

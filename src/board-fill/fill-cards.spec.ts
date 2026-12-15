@@ -232,6 +232,14 @@ describe('the best time for a card, and the rooms it may have', () => {
     ]);
   });
 
+  it('takes the earlier day of two that cost the card the same', async () => {
+    const plan = await planCards(worldWith(), blockX(1), { ...WINDOW, days: [1, 2] }, options());
+    expect(plan.placed.map((entry) => [entry.dayOfWeek, entry.startMinutes])).toEqual([
+      [1, 480],
+      [1, 480],
+    ]);
+  });
+
   it('lays the next block around the ones already laid: two blocks with a teacher in common are never at one time', async () => {
     const plan = await planCards(worldWith(), [...blockX(1), { blockId: 'w', bricks: [brickOf('w1', 'c3', 't1')] }], WINDOW, options());
     expect(plan.left).toEqual([]);
@@ -254,5 +262,13 @@ describe('the best time for a card, and the rooms it may have', () => {
       ['x1.1', 600],
       ['x2.1', 600],
     ]);
+  });
+});
+
+describe('a shared room is asked as any other is whether it is open (g698 M-3, fc21)', () => {
+  it('gives no lesson of a card a shared room that is closed at the time, and waits for the hour it opens', async () => {
+    const hall = { ...ROOM('hall'), capacity: 60 };
+    const plan = await planCards(worldWith({ constraints: [closed('ROOM', 'hall', 1, 480, 600)] }, { rooms: [hall], sharedRooms: new Set(['hall']) }), [{ blockId: 'x', bricks: [brickOf('x1.1', 'c1', 't1')] }], WINDOW, options());
+    expect(at(plan.placed)).toEqual([['x1.1', 600]]);
   });
 });

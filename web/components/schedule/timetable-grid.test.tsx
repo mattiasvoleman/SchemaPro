@@ -1779,6 +1779,30 @@ describe("a meal on a phone is moved by two taps", () => {
     expect(moved).toHaveBeenCalledWith("meal-mon", 2, 12 * 60);
   });
 
+  it("lets the pick go when the meal is no longer there, and does not bring it back with the meal (a wider screen or another class)", () => {
+    const { rerender } = view();
+    fireEvent.click(grip());
+    expect(grip()).toHaveAttribute("aria-pressed", "true");
+    rerender(<TimetableGrid lessons={lessons} bands={[]} editable board onBandMove={moved} onSlotClick={slot} />);
+    rerender(<TimetableGrid lessons={lessons} bands={[meal]} editable board onBandMove={moved} onSlotClick={slot} />);
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    // A tap on a time is a new lesson's, not the old pick's.
+    fireEvent.click(column(), { clientX: 300, clientY: y(14 * 60) });
+    expect(moved).not.toHaveBeenCalled();
+    expect(slot).toHaveBeenCalledWith(1, 14 * 60);
+  });
+
+  it("lets the pick go at a tap outside the board and at a tap on a lesson, which a phone has instead of Escape (g760 F2)", () => {
+    view();
+    fireEvent.click(grip());
+    fireEvent.click(document.body);
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(grip());
+    fireEvent.click(screen.getByRole("button", { name: /, Math$/ }));
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    expect(moved).not.toHaveBeenCalled();
+  });
+
   it("lets it stand at a second tap on the meal and at Escape, and writes nothing for a tap on its own time", () => {
     view();
     fireEvent.click(grip());
