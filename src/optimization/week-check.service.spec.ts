@@ -51,7 +51,7 @@ const analysis = (overrides: Partial<AiEngineConflictAnalysis> = {}): AiEngineCo
 const answer = (overrides: Partial<AiEngineWeekCheckResponse> = {}): AiEngineWeekCheckResponse => ({
   requestId: 'r-1',
   verdict: 'TIGHT',
-  years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false }],
+  years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false, freeMinutes: 186, widenMinutes: 219, shortMinutes: 0 }],
   conflicts: analysis(),
   skipped: ['LUNCH_STAGE'],
   elapsedMs: 210,
@@ -147,7 +147,7 @@ describe('WeekCheckService', () => {
 
       expect(view).toEqual({
         verdict: 'TIGHT',
-        years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false }],
+        years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false, freeMinutes: 186, widenMinutes: 219, shortMinutes: 0 }],
         conflicts: {
           summary: '',
           summaryCode: '',
@@ -225,8 +225,22 @@ describe('WeekCheckService', () => {
       );
 
       expect((await service.check(YEAR_ID, user)).years).toEqual([
-        { year: null, demandMinutes: 1, capacityMinutes: 2, percent: 50, over: false },
+        { year: null, demandMinutes: 1, capacityMinutes: 2, percent: 50, over: false, freeMinutes: 0, widenMinutes: 0, shortMinutes: 0 },
       ]);
+    });
+
+    it('reads the minutes of an engine from before M13, which has none, as 0, and refuses to say a figure that is not whole minutes', async () => {
+      proxy.callAiEngine.mockResolvedValue(
+        answer({
+          years: [
+            { year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false },
+            { year: 8, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false, freeMinutes: -3, widenMinutes: 1.5, shortMinutes: '9' as never },
+          ],
+        }),
+      );
+
+      const years = (await service.check(YEAR_ID, user)).years;
+      expect(years.map((one) => [one.freeMinutes, one.widenMinutes, one.shortMinutes])).toEqual([[0, 0, 0], [0, 0, 0]]);
     });
 
     it('falls back to its own clock when the engine sends no time', async () => {

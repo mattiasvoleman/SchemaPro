@@ -313,7 +313,7 @@ describe("Kontrollera veckan: the button", () => {
     const region = await screen.findByRole("region", { name: "weekCheck.title" });
     expect(within(region).getByText("weekCheck.verdict.TIGHT")).toBeInTheDocument();
     // "Åk 7 ligger på minst 94 % av ramtiden", and the row a refused run would show under it.
-    expect(within(region).getByText("weekCheck.yearTight(7|94)")).toBeInTheDocument();
+    expect(within(region).getByText("weekCheck.yearTight(7|94|0|0)")).toBeInTheDocument();
     expect(within(region).getByText("engineMessages.TIGHT_WEEK_LOAD(7|2068|2200|94)")).toBeInTheDocument();
     // Not a question: nothing was asked to run.
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -429,7 +429,7 @@ describe("Kontrollera veckan: before a run", () => {
     expect(within(dialog).getByText("weekCheck.ask.titleTight(7|94)")).toBeInTheDocument();
     expect(within(dialog).getByText("weekCheck.ask.bodyTight")).toBeInTheDocument();
     // Every year it found, and the answer behind the dialog carries the rows.
-    expect(within(dialog).getByText("weekCheck.yearTight(8|90)")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.yearTight(8|90|0|0)")).toBeInTheDocument();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
     await userEvent.setup().click(within(dialog).getByRole("button", { name: "weekCheck.ask.confirm" }));
@@ -466,7 +466,7 @@ describe("Kontrollera veckan: before a run", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("weekCheck.ask.titleImpossible")).toBeInTheDocument();
     expect(within(dialog).getByText("weekCheck.ask.bodyImpossible")).toBeInTheDocument();
-    expect(within(dialog).getByText("weekCheck.yearOver(9|2365|2275)")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.yearOver(9|2365|2275|0)")).toBeInTheDocument();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 

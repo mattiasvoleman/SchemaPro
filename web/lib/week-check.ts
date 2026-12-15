@@ -34,6 +34,14 @@ export interface WeekCheckYear {
   percent: number;
   /** Proved above the supply: no timetable exists. */
   over: boolean;
+  /**
+   * LOWER BOUNDS in whole minutes (M13): what must go out of the year's week, or the frame times offer more, for the bound to fall under the
+   * limit for a tight week, and, for a year over its supply, how many minutes of it have no frame time to stand in. Absent or 0 from an
+   * engine that does not say: a page then says no figure.
+   */
+  freeMinutes?: number;
+  widenMinutes?: number;
+  shortMinutes?: number;
 }
 
 /** One cause, the way a refused run's rows have it: the same sentences, through the engine catalogue. */

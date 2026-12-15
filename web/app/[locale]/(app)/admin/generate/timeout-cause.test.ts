@@ -6,6 +6,7 @@ import {
   SLOW_SETUP_MIN_SECONDS,
   searchesOf,
   timeoutAccountOf,
+  fullTeachersOf,
   weekLoadThresholdOf,
 } from "./timeout-cause";
 
@@ -201,25 +202,55 @@ describe("a tight week: lower bounds that are never ranked", () => {
     const heaviestFirst = timeoutAccountOf(report(), [tight("9", 97), tight("7", 91), tight("8", 94)]);
     const lightestFirst = timeoutAccountOf(report(), [tight("7", 91), tight("8", 94), tight("9", 97)]);
 
-    const years = [{ grades: "7", percent: 91 }, { grades: "8", percent: 94 }, { grades: "9", percent: 97 }];
-    expect(heaviestFirst.causes).toEqual([{ kind: "TIGHT_WEEK", years }]);
-    expect(lightestFirst.causes).toEqual([{ kind: "TIGHT_WEEK", years }]);
+    const years = [{ grades: "7", percent: 91, freeMinutes: 0 }, { grades: "8", percent: 94, freeMinutes: 0 }, { grades: "9", percent: 97, freeMinutes: 0 }];
+    expect(heaviestFirst.causes).toEqual([{ kind: "TIGHT_WEEK", years, fullTeachers: null }]);
+    expect(lightestFirst.causes).toEqual([{ kind: "TIGHT_WEEK", years, fullTeachers: null }]);
     // And the order does not follow the figures: a lighter year can come after a heavier one.
     expect(timeoutAccountOf(report(), [tight("9", 86), tight("7", 99)]).causes).toEqual([
-      { kind: "TIGHT_WEEK", years: [{ grades: "7", percent: 99 }, { grades: "9", percent: 86 }] },
+      { kind: "TIGHT_WEEK", years: [{ grades: "7", percent: 99, freeMinutes: 0 }, { grades: "9", percent: 86, freeMinutes: 0 }], fullTeachers: null },
     ]);
   });
 
   it("puts the classes whose years are unknown last, as a year of their own", () => {
     expect(timeoutAccountOf(report(), [tight("any", 90), tight("4", 88)]).causes).toEqual([
-      { kind: "TIGHT_WEEK", years: [{ grades: "4", percent: 88 }, { grades: "any", percent: 90 }] },
+      { kind: "TIGHT_WEEK", years: [{ grades: "4", percent: 88, freeMinutes: 0 }, { grades: "any", percent: 90, freeMinutes: 0 }], fullTeachers: null },
     ]);
   });
 
   it("says a year once: counted in two weeks, the larger of two lower bounds is a lower bound too", () => {
     expect(timeoutAccountOf(report(), [tight("7", 88), tight("7", 93), tight("7", 90)]).causes).toEqual([
-      { kind: "TIGHT_WEEK", years: [{ grades: "7", percent: 93 }] },
+      { kind: "TIGHT_WEEK", years: [{ grades: "7", percent: 93, freeMinutes: 0 }], fullTeachers: null },
     ]);
+  });
+
+  it("carries the minutes to free of a year, the larger of two lower bounds, and 0 where the engine says none", () => {
+    const withFree = (grades: string, percent: number, freeMinutes?: number): ConflictDetail => ({
+      ...tight(grades, percent),
+      params: { grades, demandMinutes: 2010, capacityMinutes: 2350, percent, ...(freeMinutes === undefined ? {} : { freeMinutes }) },
+    });
+    expect(timeoutAccountOf(report(), [withFree("8", 85, 13), withFree("8", 86, 30), withFree("9", 85)]).causes).toEqual([
+      { kind: "TIGHT_WEEK", years: [{ grades: "8", percent: 86, freeMinutes: 30 }, { grades: "9", percent: 85, freeMinutes: 0 }], fullTeachers: null },
+    ]);
+  });
+
+  it("says how many teachers are full from the rows that name the fullest, and the threshold they name", () => {
+    const teacher = (fullTeachers: number | string | undefined, threshold = 85): ConflictDetail => ({
+      category: "REQUIREMENT_DEMAND",
+      code: "TIGHT_TEACHER_LOAD",
+      message: "One teacher gives …",
+      params: { requirements: 3, demandMinutes: 2160, capacityMinutes: 2325, percent: 92, freeMinutes: 184, threshold, ...(fullTeachers === undefined ? {} : { fullTeachers }) },
+      resourceNames: ["Matematik för 7B"],
+    });
+    expect(fullTeachersOf([teacher(5), teacher(5)])).toEqual({ count: 5, threshold: 85 });
+    expect(fullTeachersOf([teacher(3), teacher(5)])).toEqual({ count: 5, threshold: 85 });
+    // No count, a count that is not a number, or none at all: nothing is said, rather than a guess.
+    expect(fullTeachersOf([teacher(undefined), teacher("5"), teacher(0)])).toBeNull();
+    expect(fullTeachersOf([tight("7", 90)])).toBeNull();
+    // And it rides on the cause beside the years, and only there.
+    expect(timeoutAccountOf(report(), [tight("8", 90), teacher(2)]).causes).toEqual([
+      { kind: "TIGHT_WEEK", years: [{ grades: "8", percent: 90, freeMinutes: 0 }], fullTeachers: { count: 2, threshold: 85 } },
+    ]);
+    expect(timeoutAccountOf(report(), [teacher(2)]).causes.map((cause) => cause.kind)).toEqual(["NOTHING_FOUND"]);
   });
 
   it("skips a row that does not carry a year and a figure", () => {

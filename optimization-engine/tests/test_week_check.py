@@ -44,7 +44,7 @@ HEADERS = {"X-API-Key": API_KEY}
 #: Every name of the response, by hand: a field renamed on one side only is a
 #: 422 or a missing key in the other. The gateway's contract spec lists the same.
 RESPONSE_KEYS = {"requestId", "verdict", "years", "conflicts", "skipped", "elapsedMs"}
-YEAR_KEYS = {"year", "demandMinutes", "capacityMinutes", "percent", "over"}
+YEAR_KEYS = {"year", "demandMinutes", "capacityMinutes", "percent", "over", "freeMinutes", "widenMinutes", "shortMinutes"}
 
 
 def _request(payload: dict[str, object]) -> OptimizeScheduleRequest:
@@ -98,10 +98,12 @@ def test_a_tight_year_is_named_with_the_rows_a_timeout_carries() -> None:
     ]
     row = response.conflicts.conflicts[0]
     assert row.category == "REQUIREMENT_DEMAND"
-    assert row.params == {"grades": "8", "demandMinutes": 2100, "capacityMinutes": wl.WEEK, "percent": 95}
+    # 2,100 less 85 % of 2,200 (1,870) is 230 minutes out; 2,100 / 0.85 is 2,470.6, 271 more than the frame offers.
+    assert row.params == {"grades": "8", "demandMinutes": 2100, "capacityMinutes": wl.WEEK, "percent": 95, "freeMinutes": 230}
+    assert (year.free_minutes, year.widen_minutes, year.short_minutes) == (230, 271, 0)
     # Row for row what a TIMEOUT on the same week adds to its answer
     # (_with_tight_week), because it is the same function.
-    after_a_timeout = solver._with_tight_week(None, solver._week_loads(request))
+    after_a_timeout = solver._with_tight_week(None, solver._week_loads(request), request)
     assert after_a_timeout is not None
     assert response.conflicts.conflicts == after_a_timeout.conflicts
     assert response.skipped == ["LUNCH_STAGE"]
@@ -117,6 +119,8 @@ def test_a_year_above_its_frame_is_impossible_in_the_words_solve_uses() -> None:
     assert response.verdict == "IMPOSSIBLE"
     (year,) = response.years
     assert (year.demand_minutes, year.capacity_minutes, year.over) == (2210, wl.WEEK, True)
+    # Above the frame: 10 minutes have no frame time to stand in, and the threshold is further down.
+    assert (year.short_minutes, year.free_minutes, year.widen_minutes) == (10, 340, 400)
     assert solved.status == "INFEASIBLE" and solved.conflicts is not None
     assert response.conflicts == solved.conflicts
     assert response.conflicts is not None
@@ -606,3 +610,97 @@ def test_the_time_a_check_took_is_in_milliseconds(monkeypatch: pytest.MonkeyPatc
     response = _checker().check_week(_request(wl._year(class_lessons=20, shared=False)))
 
     assert 250 <= response.elapsed_ms < 2500
+
+
+# ---------------------------------------------------------------------------
+# How much to free, and who is full (M13)
+# ---------------------------------------------------------------------------
+
+
+def test_the_minutes_to_free_are_rounded_up_from_the_exact_threshold() -> None:
+    """85 % of 2,350 is 1,997.5: 2,010 is 13 minutes over it, not 12; at the threshold exactly it is 0."""
+    assert SchedulerSolver._minutes_to_free(2010, 2350) == (13, 15)
+    assert SchedulerSolver._minutes_to_free(1870, 2200) == (0, 0)
+    assert SchedulerSolver._minutes_to_free(1871, 2200) == (1, 2)
+    assert SchedulerSolver._minutes_to_free(100, 2200) == (0, 0)
+
+
+def _with_rooms(monkeypatch: pytest.MonkeyPatch, minutes_of: dict[int, int]) -> None:
+    """Every teacher's room, by the order the teachers come in: one day of that many minutes."""
+
+    def rooms(self: SchedulerSolver, request: object, requirements_of: dict[object, object]) -> dict[object, dict[int, int]]:
+        slot = self._grid.slot_minutes
+        return {
+            teacher: {0: minutes_of.get(position, 2200) // slot}
+            for position, teacher in enumerate(requirements_of)
+        }
+
+    monkeypatch.setattr(SchedulerSolver, "_teacher_rooms", rooms)
+
+
+def test_a_tight_week_names_the_fullest_teachers_by_their_requirements_and_says_how_many_there_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A teacher at 85 % or more of their room, the fullest first; under it is nobody's."""
+    solver = _checker()
+    request = _request(wl._year(class_lessons=27))
+    teachers = list(scheduler_solver._teacher_week(request.requirements)[2])
+    # A teacher's week is 27 x 50 = 1,350 minutes; their room, by position: 1,400 (96 %), 1,500 (90 %), 1,588
+    # (85 %), 1,620 (83 %: not full). A room under the week is the hours verdict's refusal and the check's IMPOSSIBLE.
+    _with_rooms(monkeypatch, {0: 1400, 1: 1500, 2: 1588, 3: 1620})
+    assert len(teachers) > 4
+
+    response = solver.check_week(request)
+
+    assert response.verdict == "TIGHT"
+    assert response.conflicts is not None
+    rows = [row for row in response.conflicts.conflicts if row.code == "TIGHT_TEACHER_LOAD"]
+    assert [row.params["percent"] for row in rows] == [96, 90, 85]
+    assert {row.params["fullTeachers"] for row in rows} == {3}
+    assert rows[0].params == {
+        "requirements": 1, "demandMinutes": 1350, "capacityMinutes": 1400, "percent": 96,
+        "freeMinutes": 160, "fullTeachers": 3, "threshold": 85, "days": 1, "weekDays": 5,
+    }
+    # Named by their requirements and never by an id: the gateway has no name for a teacher to give.
+    assert all(row.requirement_ids and row.resource_ids == row.requirement_ids for row in rows)
+    assert rows[0].category == "REQUIREMENT_DEMAND"
+    # The rows come after the years' and the shared teachers', and the TIMEOUT notice carries the same ones.
+    assert [row.code for row in response.conflicts.conflicts][-3:] == ["TIGHT_TEACHER_LOAD"] * 3
+    after_a_timeout = solver._with_tight_week(None, solver._week_loads(request), request)
+    assert after_a_timeout is not None and after_a_timeout.conflicts == response.conflicts.conflicts
+    # Without the request the notice is what it was.
+    assert not any(row.code == "TIGHT_TEACHER_LOAD" for row in solver._with_tight_week(None, solver._week_loads(request)).conflicts)  # type: ignore[union-attr]
+
+
+def test_only_the_fullest_teachers_are_named_and_the_count_is_all_of_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SchedulerSolver, "MAX_FULL_TEACHERS_NAMED", 2)
+    request = _request(wl._year(class_lessons=27))
+    _with_rooms(monkeypatch, {0: 1400, 1: 1500, 2: 1588})
+
+    response = _checker().check_week(request)
+
+    assert response.conflicts is not None
+    rows = [row for row in response.conflicts.conflicts if row.code == "TIGHT_TEACHER_LOAD"]
+    assert [row.params["percent"] for row in rows] == [96, 90]
+    assert {row.params["fullTeachers"] for row in rows} == {3}
+
+
+def test_a_full_teacher_alone_changes_no_verdict_and_a_week_that_is_ok_says_nothing_of_teachers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What is tight and what is impossible is as it was: the rows are more figures out of the same count."""
+    _with_rooms(monkeypatch, {0: 1400})
+    response = _checker().check_week(_request(wl._year(class_lessons=20, shared=False)))
+
+    assert response.verdict == "OK"
+    assert response.conflicts is None
+    assert response.years == []
+
+
+def test_an_old_gateways_row_still_reads_and_the_new_fields_default_to_nothing() -> None:
+    """The answer of an engine from before M13 has no minutes: they read as 0, and a gateway that does not know them ignores them."""
+    from app.schemas.week_check import WeekCheckYear
+
+    year = WeekCheckYear.model_validate({"year": 8, "demandMinutes": 2010, "capacityMinutes": 2350, "percent": 85, "over": False})
+    assert (year.free_minutes, year.widen_minutes, year.short_minutes) == (0, 0, 0)
+    assert set(year.model_dump(by_alias=True)) == YEAR_KEYS

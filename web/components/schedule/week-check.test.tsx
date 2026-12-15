@@ -114,12 +114,59 @@ describe("WeekCheckPanel", () => {
     );
 
     expect(screen.getByText("weekCheck.verdict.TIGHT")).toBeInTheDocument();
-    expect(screen.getByText("weekCheck.yearTight(9|93)")).toBeInTheDocument();
+    expect(screen.getByText("weekCheck.yearTight(9|93|0|0)")).toBeInTheDocument();
     expect(screen.getByText("weekCheck.tightBody")).toBeInTheDocument();
     expect(screen.getByText("engineMessages.TIGHT_WEEK_LOAD(9|2120|2275|93)")).toBeInTheDocument();
     expect(screen.getByText("conflictCategories.REQUIREMENT_DEMAND")).toBeInTheDocument();
     // No headline: a tight week has none, and an empty one must not be drawn. The one muted line is the body.
     expect(document.querySelectorAll("p.text-muted-foreground")).toHaveLength(1);
+  });
+
+  it("says the minutes a tight year has to lose as at least, with the note that they are lower limits, and no note where the engine gives none", () => {
+    const { rerender } = render(
+      <WeekCheckPanel
+        {...props(
+          result({
+            verdict: "TIGHT",
+            years: [{ year: 8, demandMinutes: 2010, capacityMinutes: 2350, percent: 85, over: false, freeMinutes: 13, widenMinutes: 15, shortMinutes: 0 }],
+            conflicts: { summary: "", summaryCode: "", summaryParams: {}, conflicts: [tightRow] },
+          }),
+        )}
+      />,
+    );
+    expect(screen.getByText("weekCheck.yearTight(8|85|13|15)")).toBeInTheDocument();
+    expect(screen.getByText("weekCheck.yearsBound")).toBeInTheDocument();
+
+    rerender(
+      <WeekCheckPanel
+        {...props(
+          result({
+            verdict: "TIGHT",
+            years: [{ year: 8, demandMinutes: 2010, capacityMinutes: 2350, percent: 85, over: false }],
+            conflicts: { summary: "", summaryCode: "", summaryParams: {}, conflicts: [tightRow] },
+          }),
+        )}
+      />,
+    );
+    // An engine from before M13 gives no minutes: the line says the share and nothing else, and no note about minutes.
+    expect(screen.getByText("weekCheck.yearTight(8|85|0|0)")).toBeInTheDocument();
+    expect(screen.queryByText("weekCheck.yearsBound")).toBeNull();
+  });
+
+  it("says how many minutes of a year over its frame have no frame time to stand in", () => {
+    render(
+      <WeekCheckPanel
+        {...props(
+          result({
+            verdict: "IMPOSSIBLE",
+            years: [{ year: 9, demandMinutes: 2365, capacityMinutes: 2275, percent: 103, over: true, freeMinutes: 366, widenMinutes: 507, shortMinutes: 90 }],
+            conflicts: { summary: "", summaryCode: "", summaryParams: {}, conflicts: [] },
+          }),
+        )}
+      />,
+    );
+    expect(screen.getByText("weekCheck.yearOver(9|2365|2275|90)")).toBeInTheDocument();
+    expect(screen.getByText("weekCheck.yearsBound")).toBeInTheDocument();
   });
 
   it("says an impossible year as what it needs against what it has, under the refusal's own summary", () => {
@@ -150,7 +197,7 @@ describe("WeekCheckPanel", () => {
 
     expect(screen.getByText("weekCheck.verdict.IMPOSSIBLE")).toBeInTheDocument();
     // "Any" year: the classes of unknown year, as the engine's own sentence says it.
-    expect(screen.getByText("weekCheck.yearOver(any|2365|2275)")).toBeInTheDocument();
+    expect(screen.getByText("weekCheck.yearOver(any|2365|2275|0)")).toBeInTheDocument();
     expect(screen.getByText("weekCheck.impossibleBody")).toBeInTheDocument();
     expect(screen.getByText("engineMessages.DEMAND_YEAR_WEEK_SHORT(any)")).toBeInTheDocument();
     expect(screen.getByText("Svenska 9a, Svenska 9b")).toBeInTheDocument();
@@ -216,8 +263,8 @@ describe("the question before a run", () => {
 
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("weekCheck.ask.titleTight(7|94)")).toBeInTheDocument();
-    expect(within(dialog).getByText("weekCheck.yearTight(7|94)")).toBeInTheDocument();
-    expect(within(dialog).getByText("weekCheck.yearTight(8|90)")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.yearTight(7|94|0|0)")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.yearTight(8|90|0|0)")).toBeInTheDocument();
   });
 
   describe("when the count did not finish", () => {
@@ -315,7 +362,7 @@ describe("the question before a run", () => {
     let dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("weekCheck.ask.titleImpossible")).toBeInTheDocument();
     expect(within(dialog).getByText("weekCheck.ask.bodyImpossible")).toBeInTheDocument();
-    expect(within(dialog).getByText("weekCheck.yearOver(9|2365|2275)")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.yearOver(9|2365|2275|0)")).toBeInTheDocument();
     unmount();
 
     render(

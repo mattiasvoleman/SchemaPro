@@ -41,6 +41,15 @@ export interface WeekCheckYear {
   percent: number;
   /** Proved above the supply: no timetable exists. */
   over: boolean;
+  /**
+   * The least minutes to take out of the year's week for its bound to fall to the engine's tight threshold (85 %), and the
+   * least the frame times would have to offer more for the same; both lower bounds, 0 at the threshold. An engine from
+   * before M13 answers none (the view reads them as 0, and a page does not say 0 as a figure).
+   */
+  freeMinutes?: number;
+  widenMinutes?: number;
+  /** Only for a year over its supply: how many minutes of the bound have no frame time to stand in. 0 otherwise. */
+  shortMinutes?: number;
 }
 
 /** POST /api/v1/check-week, as the engine answers it. */

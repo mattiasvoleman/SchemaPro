@@ -1168,6 +1168,17 @@ MESSAGES: dict[str, str] = {
         "at least {demandMinutes} of the {capacityMinutes} minutes the frame times leave "
         "({percent} %)."
     ),
+    # One of the fullest teachers (SchedulerSolver._full_teacher_details): their week against the room their
+    # lessons can take. Named by the requirements in requirementIds and resourceIds, as the hours verdict
+    # names a teacher, because the gateway has no name for a teacher to give. `fullTeachers` is how many
+    # teachers are at or above the threshold, and the rows name only the fullest.
+    "TIGHT_TEACHER_LOAD": (
+        "One teacher gives the lessons of {requirements, plural, one {# requirement} other {# "
+        "requirements}}, and they need at least {demandMinutes} of the {capacityMinutes} minutes "
+        "their lessons can take ({percent} %). {fullTeachers, plural, one {That is the one teacher} "
+        "other {That is one of the # teachers}} at {threshold} % or more of their time. At least "
+        "{freeMinutes} minutes less a week would bring them under it."
+    ),
     # The week load stopped at its own deadline (SchedulerSolver.WEEK_LOAD_SECONDS) before
     # it had counted every year, so a year without a line above is NOT counted:
     # that is not the same as being under the threshold. Beside a TIMEOUT only
