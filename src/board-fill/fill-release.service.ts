@@ -10,6 +10,7 @@ import { abandonedAt } from '../optimization/generate-runs';
 import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { stale } from './board-fill.service';
+import { releaseKeptReason, type ReleaseKeptReason } from './fill-release-kept';
 import type { FillReleaseDto } from './dto/fill-release.dto';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
@@ -34,7 +35,7 @@ import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 /** The code of a hand-over while a Generera of the year goes: its answer is for the grundschema it read, and a hand-over would change which of its lessons it replaces. */
 export const BOARD_RELEASE_GENERATE_RUNNING = 'BOARD_RELEASE_GENERATE_RUNNING';
 
-export type ReleaseKeptReason = 'PARKED' | 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS';
+export type { ReleaseKeptReason };
 
 export interface FillReleaseResult {
   academicYearId: string;
@@ -102,15 +103,8 @@ export class FillReleaseService {
       const handedOver: typeof rows = [];
       let already = 0;
       for (const row of rows) {
-        const reason: ReleaseKeptReason | null = row.isParked
-          ? 'PARKED'
-          : row.fromPlacement
-            ? 'FROM_PLACEMENT'
-            : row.exemptFrom.length > 0
-              ? 'EXEMPT'
-              : row.extraGroups.length > 0 || row.participants.length > 0
-                ? 'OTHERS'
-                : null;
+        // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
+        const reason = releaseKeptReason(row);
         if (reason !== null) kept.push({ lessonId: row.id, reason });
         else if (!row.isLocked && row.isGenerated) already += 1;
         else handedOver.push(row);

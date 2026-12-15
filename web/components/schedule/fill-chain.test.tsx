@@ -52,11 +52,11 @@ const suggestion = (over: Partial<SwapSuggestion> = {}): SwapSuggestion => ({
   ...over,
 });
 
-function show(locale: "sv" | "en" = "sv") {
+function show(locale: "sv" | "en" = "sv", roomName?: (id: string) => string | null) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <NextIntlClientProvider locale={locale} messages={(locale === "sv" ? sv : en) as never}>
-        <FillChain yearId="y1" revision={1} brick={BRICK} time={TIME} />
+        <FillChain yearId="y1" revision={1} brick={BRICK} time={TIME} roomName={roomName} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -93,6 +93,44 @@ describe("hela kedjan under I vägen", () => {
     expect(items[2]).toHaveTextContent("Matematik 7A läggs Måndag 09:00–10:00");
     expect(screen.getByText("2 lektioner flyttas för att göra plats, på upp till 2 nivåer:")).toBeInTheDocument();
     expect(screen.getByText(/Det här ändrar inget/)).toBeInTheDocument();
+  });
+
+  it("says the rooms the chain changes and the room the brick is laid in, by the page's names (g765 F9)", async () => {
+    const names: Record<string, string> = { r1: "A101", r2: "B202", r3: "C303" };
+    const withRooms: SwapProposal = {
+      ...PROPOSAL,
+      moves: [{ ...PROPOSAL.moves[0]! }, { ...PROPOSAL.moves[1]!, room: { from: "r1", to: "r2" } }],
+      lay: { ...PROPOSAL.lay!, roomId: "r3" },
+    };
+    post.mockResolvedValue(suggestion({ proposals: [withRooms] }));
+    show("sv", (id) => names[id] ?? null);
+    fireEvent.click(screen.getByRole("button", { name: /^Visa kedjan/ }));
+    const list = await screen.findByRole("list", { name: /Kedjan som gör plats/ });
+    const items = list.querySelectorAll("li");
+    expect(items[0]).toHaveTextContent("Nivå 1: Engelska 8C Måndag 09:00–10:00 → Tisdag 10:00–11:00, sal A101 → B202");
+    // A lesson that keeps its room says nothing of rooms.
+    expect(items[1]).not.toHaveTextContent("sal ");
+    expect(items[2]).toHaveTextContent("Matematik 7A läggs Måndag 09:00–10:00, i C303");
+    expect(list.querySelectorAll("[data-fill-chain-room-change]")).toHaveLength(1);
+  });
+
+  it("says a brick laid with no room, and a room change as a change when the page cannot name the rooms", async () => {
+    const changed: SwapProposal = { ...PROPOSAL, moves: [PROPOSAL.moves[0]!, { ...PROPOSAL.moves[1]!, room: { from: "r1", to: "r2" } }] };
+    post.mockResolvedValue(suggestion({ proposals: [changed] }));
+    show("sv", () => null);
+    fireEvent.click(screen.getByRole("button", { name: /^Visa kedjan/ }));
+    const list = await screen.findByRole("list", { name: /Kedjan som gör plats/ });
+    const items = list.querySelectorAll("li");
+    expect(items[0]).toHaveTextContent("Nivå 1: Engelska 8C Måndag 09:00–10:00 → Tisdag 10:00–11:00, byter sal");
+    // The brick has no room in the proposal (the school has none that it may stand in then): said, and not left out.
+    expect(items[2]).toHaveTextContent("Matematik 7A läggs Måndag 09:00–10:00, utan sal");
+    cleanup();
+    // A brick given a room the page cannot name is laid, and is not said to have none.
+    post.mockResolvedValue(suggestion({ proposals: [{ ...PROPOSAL, lay: { ...PROPOSAL.lay!, roomId: "r9" } }] }));
+    show("sv", () => null);
+    fireEvent.click(screen.getByRole("button", { name: /^Visa kedjan/ }));
+    const second = await screen.findByRole("list", { name: /Kedjan som gör plats/ });
+    expect(second.querySelectorAll("li")[2]).toHaveTextContent(/^Matematik 7A läggs Måndag 09:00–10:00$/);
   });
 
   it("says one level in the singular when one lesson moves out of the way (the case Gör plats answers most often)", async () => {

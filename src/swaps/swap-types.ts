@@ -40,6 +40,12 @@ export interface SwapLesson {
    * g568 M-5). It is still locked for the swaps: the next Generera puts it back or deletes it, and never moves it.
    */
   placedOnly?: boolean;
+  /**
+   * Why *Lås upp* (FillReleaseService) would leave this lesson with the school though it stands locked (E20, g768 M2): a förläggning keeps it, it has an exemption, or it has another class
+   * or named pupils. Absent when the hand-over would give it to the engine. Gör plats says it of the lessons that stand in the way, so that the button that hands them over is offered only
+   * for the ones it can.
+   */
+  releaseKept?: 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS';
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */

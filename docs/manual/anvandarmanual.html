@@ -8778,16 +8778,19 @@
     håller en tid, det första ledet. Under varje tid finns <span class="ui">Visa
     kedjan för Måndag 09:00</span>: den frågar <span class="ui">Gör plats</span> för
     brickan på den tiden (tre nivåer) och säger det första förslaget som den kedja det
-    är: varje lektion som flyttas med sin nivå, från var till var, och var brickan
-    läggs. Finns ingen kedja står varför, med samma meningar som
+    är: varje lektion som flyttas med sin nivå, från var till var, vilken sal en
+    lektion byter till om den gör det (<em>sal A101 → B202</em>), och var brickan
+    läggs och i vilken sal, eller <em>utan sal</em>. Finns ingen kedja står varför, med samma meningar som
     <span class="ui">Gör plats</span> har (<em>En låst lektion står i vägen …</em>).
     Frågan ändrar ingenting: brickan läggs under <span class="ui">Att lägga</span> med
     <span class="ui">Gör plats för den här tiden</span>. <span class="ui">Gör plats</span>
     låser det den lägger, för en lagd lektion är handlagd och låst: en ny fråga efter
     dina egna läggningar kan därför stanna på att en låst lektion står i vägen. Lås
     upp dem om kedjan ska få flytta dem, med reglaget <span class="ui">Lås
-    lektion</span> på lektionen eller med <span class="ui">Lås upp omgången</span> när
-    de ingår i en omgång.
+    lektion</span> på lektionen, med <span class="ui">Lås upp omgången</span> när
+    de ingår i en omgång, eller med <span class="ui">Lämna de låsta till
+    motorn</span> under <span class="ui">Gör plats för den här tiden</span> (5.3), som
+    lämnar just de låsta lektionerna som står på tiden.
   </p>
   <div class="note">
     <span class="label">Blev över betyder inte att det inte går</span>
@@ -9298,7 +9301,29 @@
     <strong>ingen Ångra</strong>, eftersom Ångra inte tar bort en lagd lektion.
     Vägen tillbaka är versionen <em>Före byte</em> under
     <span class="ui">Versioner</span> (5.5). Grundschemats ångra-historik töms,
-    som vid ett byte.
+    som vid ett byte. På meddelandet står <span class="ui">Föreslå det som blev
+    över</span>: den öppnar <em>Lägg det som går</em> på hela skolan, eftersom
+    schemat har ändrats under det som blev över, och ett nytt förslag kan lägga
+    några brickor till.
+  </p>
+  <p>
+    <strong>När en låst lektion står i vägen.</strong> Det du lägger och flyttar för
+    hand är låst, liksom en lektion du själv låst med <span class="ui">Lås
+    lektion</span>, och en låst lektion flyttas inte av <span class="ui">Gör
+    plats</span>. Står en sådan i vägen säger listan det, och under den står
+    <span class="ui">Lämna de låsta till motorn</span> med antalet. Knappen gör
+    ingenting förrän du trycker på den: då lämnas de låsta lektionerna som står på
+    tiden till motorn, som <span class="ui">Lås upp omgången</span> gör för en
+    omgång (<em>Lämna omgången till motorn</em>, ovan), de blir olåsta, och nästa
+    Generera får flytta dem. Det är bara de låsta som lämnas: lektionerna som står
+    bredvid en av dem i samma block eller halvklass blir som de var. En låst
+    lektion som är förlagd, har ett undantag, fler klasser eller namngivna elever kan
+    inte lämnas över härifrån. Listan säger det, och knappen finns inte för den, inte
+    heller när bara en del av det som står på tiden går att lämna över: tiden förblir
+    ju låst. Ändra förläggningen, undantaget eller lektionens klasser och elever i
+    stället. Schemat som det var före sparas som versionen
+    <em>Före överlämning till motorn</em> under <span class="ui">Versioner</span>
+    (5.5), och knappen har ingen Ångra. Sedan frågas samma tid om igen.
   </p>
   <p>
     Går salen inte står det <em>Salen passar inte</em> och varför: för få platser,
