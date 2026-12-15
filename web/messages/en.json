@@ -3476,6 +3476,8 @@
     "lunchDayTaken": "That day already has a lunch for this class. Move or remove it first.",
     "lunchRemove": "Remove the lunch you placed",
     "lunchMove": "Move the lunch (drag, or the arrow keys)",
+    "lunchPick": "Move the lunch (tap it, then tap a time)",
+    "lunchPicked": "The lunch is selected. Tap a time to move it, or tap the lunch again to leave it.",
     "placeLunchHint": "Click where the class's lunch should go. The meal is {minutes} minutes, the school's lunch length. A lunch you place yourself stays put when you generate again, and the engine places the lessons around it.",
     "placeLunchOn": "Done placing lunch",
     "placeLunch": "Place lunch",

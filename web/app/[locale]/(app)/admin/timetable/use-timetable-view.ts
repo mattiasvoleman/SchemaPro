@@ -100,6 +100,8 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
         movable: true,
         handPlaced: !sitting.isGenerated,
         moveLabel: t("lunchMove"),
+        pickLabel: t("lunchPick"),
+        pickHint: t("lunchPicked"),
         removeLabel: sitting.isGenerated ? undefined : t("lunchRemove"),
       }));
 
