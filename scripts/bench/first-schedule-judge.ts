@@ -29,6 +29,7 @@
  *                       läggs där, i den sal svaret anger eller den formuläret väljer; högst tre varv
  *   --sample-times N    E19: på det tomma brädet (före omgångarna), för N delar av brickorna spridda över facket: *Möjliga tider* (`PossibleTimesService`, de nio bästa tiderna), och för varje tid om en sal är ledig
  *                       då (`roomChoices`, första FREE). Ingenting läggs, och körningen slutar efter provet. Visar vad tidernas ordning gör med salarna där salarna inte är slut
+ *   --stop-after-rounds K   E18: efter K omgångar (en årskurs i taget, den högsta först) slutar körningen, och med --sample-times görs provet på det som då ligger kvar i facket: salarna har då tagit slut olika
  *   --no-give-room      E19: frågorna *Möjliga tider* och *Vad kan ligga här* som de var före E19 (en bricka utan sal frågas inte efter någon sal, och inga tider sägs sakna sal): `PossibleTimesService.giveRoom` av
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
@@ -183,8 +184,9 @@ async function main(): Promise<void> {
   const sent = new Map(first.groups.map((group) => [group.studentGroupId, group.gradeSpan]));
   const groupById = new Map(groupRows.map((row) => [row.id, { name: row.name, gradeLevel: spanOfGroup(sent.get(row.id), row.gradeLevel)?.max ?? null }]));
 
-  if (Number(flag('sample-times', '0')) > 0) {
-    // Möjliga tider for a sample of the bricks on the empty board (E19): is a room free at the best time, and at how many of the nine best? The bricks are laid by nobody.
+  /** Möjliga tider for a sample of the bricks left on the board (E19): is a room free at the best time, and at how many of the nine best? Nothing is laid, and the run ends. */
+  const sampleTimes = async (tray: Tray): Promise<never> => {
+    // Möjliga tider for a sample of the bricks on the board (E19): is a room free at the best time, and at how many of the nine best? The bricks are laid by nobody.
     possible.giveRoom = !has('no-give-room');
     const sampleOf = (brick: Brick) => ({
       academicYearId: yearId,
@@ -198,7 +200,7 @@ async function main(): Promise<void> {
       ...(brick.endDate !== null ? { endDate: brick.endDate } : {}),
     });
     const parts: Brick[] = [];
-    for (const entry of first.bricks) if (entry.cannotPlace === null && !parts.some((other) => other.postId === entry.postId && other.teacherId === entry.teacherId && other.minutes === entry.minutes)) parts.push(entry);
+    for (const entry of tray.bricks) if (entry.cannotPlace === null && !parts.some((other) => other.postId === entry.postId && other.teacherId === entry.teacherId && other.minutes === entry.minutes)) parts.push(entry);
     const wanted = Number(flag('sample-times', '0'));
     const stride = Math.max(1, Math.floor(parts.length / wanted));
     const sampled = parts.filter((_, index) => index % stride === 0).slice(0, wanted);
@@ -225,7 +227,9 @@ async function main(): Promise<void> {
     console.log(`# Möjliga tider på det tomma brädet (${possible.giveRoom ? 'efter' : 'före'} E19): ${JSON.stringify(counts)}`);
     if (out) appendFileSync(out, `${JSON.stringify({ label, kind: 'sample-times', giveRoom: possible.giveRoom, ...counts })}\n`);
     process.exit(0);
-  }
+  };
+  const stopAfterRounds = Number(flag('stop-after-rounds', '0'));
+  if (Number(flag('sample-times', '0')) > 0 && stopAfterRounds === 0) await sampleTimes(first);
   let board = first;
   let layable = layableOf(board.bricks);
   const plan = () => planRounds(layable as never, groupById, FILL_MAX_BRICKS);
@@ -254,6 +258,12 @@ async function main(): Promise<void> {
   };
 
   for (let guard = 0; guard < 200; guard += 1) {
+    if (stopAfterRounds > 0 && run.at >= stopAfterRounds) {
+      board = await readTray();
+      console.log(`# Stannar efter ${run.at} omgångar: ${board.tally.laid} lagda, ${board.tally.left} kvar`);
+      if (Number(flag('sample-times', '0')) > 0) await sampleTimes(board);
+      process.exit(0);
+    }
     let round = run.rounds[run.at] ?? null;
     if (round === null) {
       // Föreslå det som blev över: what is left is planned in rounds of its own, while the last pass laid something.
