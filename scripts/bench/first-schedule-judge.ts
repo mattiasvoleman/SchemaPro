@@ -18,6 +18,8 @@
  *                       och förslaget tas in med `apply` (`forBrick` och `lay`). Tre handlingar för en lyckad bricka (tid, Gör plats, Tillämpa), två för en som inte gick
  *   --diagnose          E17, med --make-room: innan Gör plats lägger en bricka frågas planeraren om just den brickan (ett förslag som inte tas in), så att `plannerSaid` i `hand` och i raderna
  *                       visar om planeraren hade lagt den eller vilket skäl den gav, där Gör plats fann en tid
+ *   --pick-room         E17, med --make-room: en bricka som läggs på en tid där inget står i vägen får en sal som en person väljer i fälten (`WhatFitsService.roomChoices`: den första lediga sal som
+ *                       generatorn skulle välja); finns ingen läggs den utan sal, som annars. Utan flaggan läggs brickan i den sal förslaget har, och brickan har ingen
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -41,6 +43,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
 import { FillReleaseService } from '../../src/board-fill/fill-release.service';
+import { WhatFitsService } from '../../src/calendar/what-fits.service';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
@@ -132,6 +135,7 @@ async function main(): Promise<void> {
   const fill = new BoardFillService(api, tray, masters, possible, versions);
   fill.budgetMs = budgetMs;
   const release = new FillReleaseService(api, masters, versions);
+  const whatFits = new WhatFitsService(api, possible);
   const swaps = new SwapsService(api, masters, versions, realtime, notifications);
 
   const admin = (await owner.query(`SELECT u.id, u."authId", u."schoolId" FROM "Users" u JOIN "Schools" s ON s.id = u."schoolId" WHERE s.slug = 'provskolan' AND u.role = 'SCHOOL_ADMIN'`)).rows[0];
@@ -312,6 +316,9 @@ async function main(): Promise<void> {
     applyRefusedBy: {} as Record<string, number>,
     suggestFailed: 0,
     stuckBy: {} as Record<string, number>,
+    /** --pick-room: of the bricks laid at a time nothing stood in, those that were given a free room, and those where no room that the generator would choose was free. */
+    roomPicked: 0,
+    noRoomFree: 0,
     /** --diagnose: what the planner says of each brick Gör plats lays, asked just before: `PLACED` (it would have laid it), or its reason. */
     plannerSaid: {} as Record<string, number>,
     actions: 0,
@@ -382,6 +389,15 @@ async function main(): Promise<void> {
           }
           const a0 = Date.now();
           try {
+            let pickedRoom: string | null = proposalFor.lay.roomId;
+            if (has('pick-room') && proposalFor.moves.length === 0 && pickedRoom === null) {
+              const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: proposalFor.lay.slot.dayOfWeek, startTime: clock(proposalFor.lay.slot.startMinutes) } as never, user);
+              const free = choices.rooms.find((room) => room.state === 'FREE' && room.allowed);
+              if (free) {
+                pickedRoom = free.roomId;
+                hand.roomPicked += 1;
+              } else hand.noRoomFree += 1;
+            }
             const layBody = {
               academicYearId: yearId,
               postId: brick.postId,
@@ -391,7 +407,7 @@ async function main(): Promise<void> {
               ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}),
               dayOfWeek: proposalFor.lay.slot.dayOfWeek,
               startTime: clock(proposalFor.lay.slot.startMinutes),
-              roomId: proposalFor.lay.roomId,
+              roomId: pickedRoom,
             };
             if (proposalFor.moves.length === 0) {
               // Nothing stands in the way any more (the time was held by a lesson an earlier Gör plats moved): the answer has no move, and apply takes at least one (ArrayMinSize), so the brick is laid as a
