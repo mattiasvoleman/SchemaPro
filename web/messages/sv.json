@@ -4180,8 +4180,10 @@
         "TOO_MANY": "Fler lektioner står i vägen än ett förslag får flytta."
       },
       "unlockInTheWay": "Lämna {count, plural, one {den låsta lektionen} other {de # låsta lektionerna}} till motorn",
-      "unlockInTheWayHint": "Det som läggs och flyttas för hand är låst och ligger fast. Lämnar du {count, plural, one {lektionen som står där} other {lektionerna som står där}} till motorn blir {count, plural, one {den} other {de}} olåsta, och nästa Generera får flytta {count, plural, one {den} other {dem}}. Det som ligger på facket, är förlagt, har ett undantag eller fler klasser lämnas kvar hos dig. Sedan frågas det om igen.",
+      "unlockInTheWayHint": "Det som läggs och flyttas för hand är låst och ligger fast, och det gör en lektion du själv låst. Lämnar du {count, plural, one {lektionen som står där} other {lektionerna som står där}} till motorn blir {count, plural, one {den} other {de}} olåsta, och nästa Generera får flytta {count, plural, one {den} other {dem}}. Schemat som det var före sparas som versionen ”Före överlämning till motorn” under Versioner, och Ångra finns inte. Sedan frågas det om igen.",
+      "unlockKeptNote": "Lektioner som är förlagda, har ett undantag eller fler klasser kan inte lämnas över härifrån, och {count, plural, one {en sådan lektion} other {# sådana lektioner}} står i vägen. Ändra förläggningen eller undantaget i stället.",
       "unlocking": "Lämnar till motorn…",
+      "unlockStale": "Schemat har ändrats sedan listan togs fram, så ingenting lämnades till motorn. Läs om brädet och fråga igen.",
       "pairImmovable": {
         "PARKED": "En av lektionerna ligger på Parkering och har ingen tid att byta. Lägg tillbaka den i schemat först.",
         "PLACED": "En av lektionerna är förlagd, och Generera skriver om den från förläggningen. Ändra förläggningen i stället.",

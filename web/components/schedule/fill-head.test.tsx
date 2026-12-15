@@ -120,7 +120,11 @@ describe("FillHead", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
     await screen.findByRole("dialog");
     expect(dialog.last).toEqual({ bricks: [brick], openOn: undefined });
-    act(() => markedBricks.askLeftOver());
+    // Asked for the left over of another year than the page shows (the toast stands for 15 seconds): let go.
+    act(() => markedBricks.askLeftOver("y9"));
+    expect(dialog.mounts).toBe(1);
+    expect(dialog.last).toEqual({ bricks: [brick], openOn: undefined });
+    act(() => markedBricks.askLeftOver("y1"));
     expect(dialog.mounts).toBe(2);
     expect(dialog.last).toEqual({ bricks: [], openOn: "SCHOOL" });
     // The marks the tray makes meanwhile do not turn the dialog back into the marked bricks' question.
@@ -130,6 +134,21 @@ describe("FillHead", () => {
     expect(dialog.mounts).toBe(3);
     expect(dialog.last?.bricks).toHaveLength(2);
     expect(dialog.last?.openOn).toBeUndefined();
+    act(() => markedBricks.set("", []));
+  });
+  it("opens on the marked bricks again by the toolbar's button after the toast's question for the whole school has been closed (E20)", async () => {
+    const brick = { key: "b1" } as never;
+    act(() => markedBricks.set("y1", [brick]));
+    render(head(true));
+    act(() => markedBricks.askLeftOver("y1"));
+    await screen.findByRole("dialog");
+    expect(dialog.last).toEqual({ bricks: [], openOn: "SCHOOL" });
+    fireEvent.click(screen.getByRole("button", { name: "stäng dialogen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The button of the toolbar is not the toast's question: it opens the dialog as it always has, on what is marked in Att lägga.
+    fireEvent.click(screen.getByRole("button", { name: "Lägg det som går" }));
+    await screen.findByRole("dialog");
+    expect(dialog.last).toEqual({ bricks: [brick], openOn: undefined });
     act(() => markedBricks.set("", []));
   });
 });

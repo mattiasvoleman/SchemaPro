@@ -210,7 +210,10 @@ describe("Lås upp omgången (E13): the web's mirror of the gateway's hand-over,
   });
 
   it("says the reasons a lesson is left as the gateway names them, and its two refusals have a sentence in both languages", () => {
-    const reasons = [...(/export type ReleaseKeptReason = ([^;]*);/.exec(RELEASE)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    // The type and the rule that reads it are fill-release-kept.ts since E20 (the lists that offer the hand-over read the same rule); the service names them still.
+    const KEPT = readFileSync(join(ROOT, "src", "board-fill", "fill-release-kept.ts"), "utf8");
+    const reasons = [...(/export type ReleaseKeptReason = ([^;]*);/.exec(KEPT)?.[1] ?? "").matchAll(/'([A-Z_]+)'/g)].map((found) => found[1]!);
+    expect(RELEASE).toContain("releaseKeptReason(row)");
     expect(sorted(reasons)).toEqual(["EXEMPT", "FROM_PLACEMENT", "OTHERS", "PARKED"]);
     // The one that has a sentence of the catalogue's; a lesson gone is said of the round by the dialog itself (handOverStale), since the Ta in's "proposal" is no word for it.
     for (const messages of [sv, en]) {

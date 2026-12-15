@@ -272,6 +272,7 @@ export function TrayPanel({
                     guard={guard}
                     declined={declined}
                     onSwapped={onSwapped}
+                    othersLeft={tray.tally.left > 1}
                     onCancel={() => {
                       setLaying(null);
                       layButtons.current.get(key)?.focus();
@@ -362,9 +363,12 @@ function BrickForm({
   guard,
   declined,
   onSwapped,
+  othersLeft,
   onCancel,
   onDone,
 }: {
+  /** Whether the tray holds more bricks than this one: the toast of a Gör plats that lays it offers *Föreslå det som blev över* only then (E20). */
+  othersLeft: boolean;
   brick: TrayBrick;
   yearId: string;
   names: TrayNames;
@@ -653,6 +657,7 @@ function BrickForm({
             }}
             guard={guard}
             onDone={onDone}
+            othersLeft={othersLeft}
           />
           <div>
             <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setMaking(null)}>

@@ -20,6 +20,7 @@ const swaps = vi.hoisted(() => ({
   suggest: { mutateAsync: vi.fn(), isPending: false },
   pair: { mutateAsync: vi.fn(), isPending: false },
   apply: { mutateAsync: vi.fn(), isPending: false },
+  refresh: vi.fn(),
 }));
 const fill = vi.hoisted(() => ({ release: vi.fn() }));
 
@@ -86,20 +87,21 @@ const found = (): SwapSuggestion => ({ ...stuck([]), proposals: [LAYS], makeRoom
 
 const onApplied = vi.fn();
 const onDone = vi.fn();
-const list = (ask: ProposalAsk = ASK) => render(<SwapProposals ask={ask} teacherName={() => null} roomName={() => null} onApplied={onApplied} onDone={onDone} />);
+const list = (ask: ProposalAsk = ASK, othersLeft?: boolean) => render(<SwapProposals ask={ask} teacherName={() => null} roomName={() => null} onApplied={onApplied} onDone={onDone} othersLeft={othersLeft} />);
 
 beforeEach(() => {
   vi.clearAllMocks();
   swapPreview.set(null);
   markedBricks.set("", []);
+  swaps.refresh.mockReset();
   fill.release.mockResolvedValue({ academicYearId: "y-1", versionId: "v-1", released: 3, already: 0, kept: [], after: "a" });
 });
 
 describe("Gör plats stops on a locked lesson: the hand may give it to the engine, and the question is asked again", () => {
   const BLOCKERS = [
-    { lessonIds: ["l-b", "l-c"], subjectName: "Kemi", groupName: "7B", isLocked: true },
-    { lessonIds: ["l-d"], subjectName: "Biologi", groupName: "7B", isLocked: true },
-    { lessonIds: ["l-e"], subjectName: "Musik", groupName: "7C", isLocked: false },
+    { lessonIds: ["l-b", "l-c"], subjectName: "Kemi", groupName: "7B", isLocked: true, lockedLessonIds: ["l-b", "l-c"], releasableLessonIds: ["l-b", "l-c"] },
+    { lessonIds: ["l-d"], subjectName: "Biologi", groupName: "7B", isLocked: true, lockedLessonIds: ["l-d"], releasableLessonIds: ["l-d"] },
+    { lessonIds: ["l-e"], subjectName: "Musik", groupName: "7C", isLocked: false, lockedLessonIds: [], releasableLessonIds: [] },
   ];
 
   it("names only the locked lessons at the time, hands nothing over before it is pressed, and says what it does", async () => {
@@ -109,6 +111,9 @@ describe("Gör plats stops on a locked lesson: the hand may give it to the engin
     expect(button.getAttribute("data-writes")).toBe("SCHEMALAGGNING DRIFT");
     expect(screen.getByText(/nästa Generera får flytta dem/)).toBeInTheDocument();
     expect(screen.getByText(/Sedan frågas det om igen/)).toBeInTheDocument();
+    // The consequences are read with the button, and the way back is named before it is pressed.
+    expect(button).toHaveAccessibleDescription(/nästa Generera får flytta dem/);
+    expect(button).toHaveAccessibleDescription(/versionen ”Före överlämning till motorn” under Versioner/);
     expect(fill.release).not.toHaveBeenCalled();
   });
 
@@ -124,10 +129,24 @@ describe("Gör plats stops on a locked lesson: the hand may give it to the engin
     expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("1 lämnades kvar"));
     // The board is read again (the locks changed), and the same time is asked again: it now has a proposal.
     expect(onApplied).toHaveBeenCalledWith(true);
+    // Every list that shows a lock or a version is read again, whoever hosts the list (g768 L3).
+    expect(swaps.refresh).toHaveBeenCalledTimes(1);
     await screen.findByText("1 förslag, de bästa först");
     expect(swaps.suggest.mutateAsync).toHaveBeenCalledTimes(2);
     expect(swaps.suggest.mutateAsync.mock.calls[1]![0]).toEqual(swaps.suggest.mutateAsync.mock.calls[0]![0]);
     expect(screen.queryByRole("button", { name: /Lämna de/ })).not.toBeInTheDocument();
+  });
+
+  it("does not ask again, and does not let go of the page's earlier steps, when the gateway kept every lesson (a förläggning counts as locked here, and is not handed over)", async () => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck(BLOCKERS));
+    fill.release.mockResolvedValue({ academicYearId: "y-1", versionId: null, released: 0, already: 0, kept: [{ lessonId: "l-b", reason: "FROM_PLACEMENT" }, { lessonId: "l-c", reason: "FROM_PLACEMENT" }, { lessonId: "l-d", reason: "EXEMPT" }], after: "a" });
+    list();
+    await user.click(await screen.findByRole("button", { name: "Lämna de 3 låsta lektionerna till motorn" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringContaining("3 lämnades kvar")));
+    expect(swaps.suggest.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Lämna de 3 låsta lektionerna till motorn" })).toBeEnabled();
   });
 
   it("is not there for a time that is shut, for blockers that are not locked, or for an answer with proposals", async () => {
@@ -152,14 +171,56 @@ describe("Gör plats stops on a locked lesson: the hand may give it to the engin
   it("says a hand-over that the gateway refused, and a school that changed under it, and leaves the question as it was", async () => {
     const user = userEvent.setup();
     swaps.suggest.mutateAsync.mockResolvedValue(stuck(BLOCKERS));
-    fill.release.mockRejectedValueOnce(new ApiError(404, "gone", "BOARD_FILL_STALE"));
+    fill.release.mockRejectedValueOnce(new ApiError(409, "gone", "BOARD_FILL_STALE"));
     list();
     await user.click(await screen.findByRole("button", { name: "Lämna de 3 låsta lektionerna till motorn" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Schemat har ändrats sedan omgången lades, så ingenting lämnades till motorn. Läs om brädet."));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Schemat har ändrats sedan listan togs fram, så ingenting lämnades till motorn. Läs om brädet och fråga igen."));
     expect(swaps.suggest.mutateAsync).toHaveBeenCalledTimes(1);
     expect(onApplied).not.toHaveBeenCalled();
     // The button is the reader's again.
     expect(screen.getByRole("button", { name: "Lämna de 3 låsta lektionerna till motorn" })).toBeEnabled();
+  });
+
+  it("says a hand-over that waits for a Generera in its own sentence, and asks nothing again", async () => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck(BLOCKERS));
+    fill.release.mockRejectedValueOnce(new ApiError(409, "running", "BOARD_RELEASE_GENERATE_RUNNING"));
+    list();
+    await user.click(await screen.findByRole("button", { name: "Lämna de 3 låsta lektionerna till motorn" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Generera pågår för läsåret")));
+    expect(swaps.suggest.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(swaps.refresh).not.toHaveBeenCalled();
+  });
+
+  it("hands over the locked lesson of a unit and not the ones that stand beside it: a block of three with one locked is one lesson (g768 M1)", async () => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValueOnce(stuck([{ lessonIds: ["b-1", "b-2", "b-3"], subjectName: "Moderna språk", groupName: "7 språkval", isLocked: true, lockedLessonIds: ["b-2"], releasableLessonIds: ["b-2"] }])).mockResolvedValueOnce(found());
+    list();
+    const button = await screen.findByRole("button", { name: "Lämna den låsta lektionen till motorn" });
+    await user.click(button);
+    await waitFor(() => expect(fill.release).toHaveBeenCalledTimes(1));
+    expect(fill.release).toHaveBeenCalledWith("y-1", ["b-2"]);
+  });
+
+  it("is not offered for a lesson that the hand-over leaves with the school, and says so; it is offered for the others beside it (g768 M2)", async () => {
+    const placed = { lessonIds: ["p-1"], subjectName: "Matematik", groupName: "7A", isLocked: true, lockedLessonIds: ["p-1"], releasableLessonIds: [] };
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck([placed]));
+    const only = list();
+    await screen.findByText(/Lektioner som är förlagda, har ett undantag eller fler klasser kan inte lämnas över härifrån, och en sådan lektion står i vägen/);
+    expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
+    only.unmount();
+
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck([placed, BLOCKERS[1]!, { ...placed, lessonIds: ["p-2"], lockedLessonIds: ["p-2"] }]));
+    list();
+    await screen.findByRole("button", { name: "Lämna den låsta lektionen till motorn" });
+    expect(screen.getByText(/och 2 sådana lektioner står i vägen/)).toBeInTheDocument();
+  });
+
+  it("offers nothing on an answer that says nothing of which lessons are locked (a gateway before E20)", async () => {
+    swaps.suggest.mutateAsync.mockResolvedValue(stuck([{ lessonIds: ["l-b"], subjectName: "Kemi", groupName: "7B", isLocked: true }]));
+    list();
+    await screen.findByText(/En låst lektion står i vägen/);
+    expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
   });
 });
 
@@ -183,7 +244,26 @@ describe("a Gör plats that laid a brick offers Föreslå det som blev över aga
     const before = markedBricks.get();
     expect(before.leftOver).toBe(false);
     act(() => options.action!.onClick());
-    expect(markedBricks.get()).toMatchObject({ asked: before.asked + 1, leftOver: true });
+    // Asked for the year the brick was laid in: the toast stands for 15 seconds, and the head lets go of a question about another year than the page shows.
+    expect(markedBricks.get()).toMatchObject({ asked: before.asked + 1, leftOver: true, leftOverYear: "y-1" });
+  });
+
+  it("has no such offer when the brick laid was the last one in the tray (g768 L7)", async () => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValue(found());
+    swaps.apply.mutateAsync.mockResolvedValue({
+      propagatedLessons: 0,
+      removedCalendarLessons: 0,
+      versionId: "v-1",
+      undo: [],
+      laid: { lesson: { id: "new-1", dayOfWeek: 2, startTime: "10:00", endTime: "11:00", roomId: null }, noRoom: false },
+    });
+    list(ASK, false);
+    await screen.findByText("1 förslag, de bästa först");
+    await user.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    const [, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [string, { action?: unknown }];
+    expect(options.action).toBeUndefined();
   });
 
   it("a swap of lessons has no such offer: it has its Ångra", async () => {

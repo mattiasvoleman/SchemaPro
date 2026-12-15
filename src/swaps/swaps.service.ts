@@ -33,6 +33,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
+import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
@@ -49,7 +50,6 @@ import type {
   SwapMove,
   SwapProposal,
   SwapSlot,
-  SwapUnit,
 } from './swap-types';
 import { LESSON_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
@@ -128,7 +128,12 @@ export interface SwapSuggestion {
    */
   makeRoom?: {
     target: SwapSlot;
-    blockers: Array<{ lessonIds: string[]; subjectName: string; groupName: string; isLocked: boolean }>;
+    /**
+     * What stands at the time, a unit at a time (a lesson and the ones that stand beside it: a block, a half class, a replacing group). `lessonIds` is every member. `isLocked` is whether any member is:
+     * `lockedLessonIds` are the members that are (Gör plats keeps a lesson from a förläggning as locked too), and `releasableLessonIds` the ones among them that *Lås upp* hands to the engine (E20,
+     * g768 M1, M2: the button that hands them over names and sends only those, and is not offered for a lesson that a förläggning, an exemption or another class keeps with the school).
+     */
+    blockers: SwapBlocker[];
     stuck?: 'CLOSED' | 'LOCKED_IN_THE_WAY' | 'TOO_MANY';
     depth: number;
     /** Landings were tried for the units that go among the ones that stand in the way of fewest others, and the rest were not asked. */
@@ -550,12 +555,6 @@ export class SwapsService {
       const proposals = viewed.map((proposal, index) => ({ ...proposal, removedCalendarLessons: removals[index] ?? 0 }));
       await this.recordPostReads(tx, data, proposals, user, alsoTeacherIds);
 
-      const nameOf = (blocking: SwapUnit) => ({
-        lessonIds: blocking.members.map((member) => member.id),
-        subjectName: blocking.members[0]!.subjectName,
-        groupName: blocking.members[0]!.groupName,
-        isLocked: blocking.locked,
-      });
       return {
         lessonId: isNewLesson(lesson.id) ? '' : lesson.id,
         academicYearId: found.academicYearId,
@@ -564,7 +563,7 @@ export class SwapsService {
         proposals,
         makeRoom: {
           target: at,
-          blockers: result.blockers.map(nameOf),
+          blockers: result.blockers.map(blockerOf),
           ...(result.stuck ? { stuck: result.stuck } : {}),
           depth,
           landingsCut: result.landingsCut,

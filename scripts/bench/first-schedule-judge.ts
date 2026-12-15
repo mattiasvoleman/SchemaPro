@@ -552,14 +552,17 @@ async function main(): Promise<void> {
           let afterUnlock = false;
           try {
             let askedRoom = null as string | null;
-            const askOnce = async () => {
+            /** `again`: the question after the button; it is not a new question of the form's field, so the field's figures count it once (g768 L9). */
+            const askOnce = async (again = false) => {
               askedRoom = null;
               if (has('field-room')) {
                 // The form's field: the rooms for the time in the fields, and the best free one is what it shows (tray.tsx `best`), sent with the brick when Gör plats is pressed.
                 const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
                 askedRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
-                if (askedRoom !== null) hand.askedWithRoom += 1;
-                else hand.askedNoFreeRoom += 1;
+                if (!again) {
+                  if (askedRoom !== null) hand.askedWithRoom += 1;
+                  else hand.askedNoFreeRoom += 1;
+                }
               }
               return swaps.suggest(
                 has('field-room')
@@ -572,14 +575,15 @@ async function main(): Promise<void> {
             // E20 (b): a locked lesson stands in the way and there is no proposal. The person presses *Lämna de låsta till motorn* (the lessons of the blockers that are locked, as the web names them) and the
             // same time is asked again, once. Nothing is handed over without the flag: the hand's lessons stay locked.
             if (unlockInTheWay && !suggestion.proposals[0] && suggestion.makeRoom?.stuck === 'LOCKED_IN_THE_WAY') {
-              const inTheWay = [...new Set(suggestion.makeRoom.blockers.filter((blocker) => blocker.isLocked).flatMap((blocker) => blocker.lessonIds))];
+              // The lessons the web names and sends: the locked ones of the units that stand there that the hand-over gives to the engine (`releasableLessonIds`, E20), not every member of a unit.
+              const inTheWay = [...new Set(suggestion.makeRoom.blockers.filter((blocker) => blocker.isLocked).flatMap((blocker) => blocker.releasableLessonIds))];
               if (inTheWay.length > 0) {
                 hand.unlockAsked += 1;
                 hand.actions += 1;
                 const handed = await handOverTo(inTheWay, 'Lås upp det som står i vägen');
                 hand.unlockedLessons += handed.released;
                 hand.unlockKept += handed.kept;
-                suggestion = await askOnce();
+                suggestion = await askOnce(true);
                 afterUnlock = true;
               }
             }

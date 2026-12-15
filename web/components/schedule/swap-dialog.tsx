@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2, Lock } from "lucide-react";
@@ -62,6 +62,8 @@ interface ApplyHow {
 }
 
 interface Applying {
+  /** Whether the tray holds more bricks than the one this apply lays (E20): the toast of a Gör plats that laid a brick offers *Föreslå det som blev över* only then. Absent: it is offered. */
+  othersLeft?: boolean;
   /** `moved`: lessons were moved under the page (an apply, or its undo). False: the host is only to read again, nothing moved (a brick's part that had changed). */
   onApplied: (moved: boolean) => void;
   /** The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx), asked around an apply and never around its undo. */
@@ -75,7 +77,7 @@ interface Applying {
  * for every 409, an Ångra on the toast that sends the same moves reversed, and what was said of the calendar. `done` runs when the apply went
  * through, before the toast, so that the list that asked can close.
  */
-function useApplyProposal({ onApplied, guard, again }: Applying) {
+function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
   const t = useTranslations("swaps");
   const tCommon = useTranslations("common");
   const tTray = useTranslations("boardTray");
@@ -146,7 +148,7 @@ function useApplyProposal({ onApplied, guard, again }: Applying) {
         toast.success(t(result.laid.noRoom ? "appliedAndLaidNoRoom" : "appliedAndLaid", { count: proposal.moves.length }), {
           ...(description ? { description } : {}),
           duration: UNDO_TOAST_MS,
-          action: { label: t("askLeftOver"), onClick: () => markedBricks.askLeftOver() },
+          ...(othersLeft !== false && how.brick ? { action: { label: t("askLeftOver"), onClick: () => markedBricks.askLeftOver(how.brick!.yearId) } } : {}),
         });
         return;
       }
@@ -576,6 +578,8 @@ export interface SwapProposalsProps extends SwapNames {
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** The apply went through: the host closes. */
   onDone: () => void;
+  /** Whether the tray holds more bricks than the one a Gör plats lays (E20): the toast offers *Föreslå det som blev över* only then. Absent: it does. */
+  othersLeft?: boolean;
 }
 
 /**
@@ -585,11 +589,11 @@ export interface SwapProposalsProps extends SwapNames {
  * It decides nothing: the gateway judges every proposal by the one judge of the hand edit as one move (src/swaps), and what is shown is what
  * it said, in its words. Nothing is applied by showing.
  */
-export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, guard, onDone }: SwapProposalsProps) {
+export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, guard, onDone, othersLeft }: SwapProposalsProps) {
   const t = useTranslations("swaps");
   const tFill = useTranslations("fillDialog");
   const tCommon = useTranslations("common");
-  const { suggest, pair } = useSwaps();
+  const { suggest, pair, refresh } = useSwaps();
   const [found, setFound] = useState<Found | null>(null);
   const [failed, setFailed] = useState(false);
   const [shownId, setShownId] = useState<string | null>(null);
@@ -692,24 +696,35 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
     swapPreview.set(redrawn);
   }, [roomNamesKey]);
 
-  const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search() });
+  const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search(), othersLeft });
 
   // A locked lesson stands in the way and no automat moves it (LOCKED_IN_THE_WAY): what a lay and a move have locked is the hand's, and the person may hand it to the engine, as *Lås upp omgången*
   // does for a round (E20, DEPLOYMENT §35.21). Nothing is handed over until the person presses it, and the question is asked again once it is. The gateway keeps what it does not hand over (the tray,
   // a förläggning, an exemption, other classes) and says so.
-  const inTheWay = found?.none === "stuck.LOCKED_IN_THE_WAY" && found.yearId ? [...new Set((found.blockers ?? []).filter((blocker) => blocker.isLocked).flatMap((blocker) => blocker.lessonIds))] : [];
+  //
+  // Only the lessons that are locked and that the hand-over gives to the engine are named and sent (the gateway says which, `releasableLessonIds`): a unit that stands there holds the lessons that stand
+  // beside the locked one, a block's other parts say, and they are not the school's to lose by this button (g768 M1). A locked lesson that the hand-over leaves with the school (a förläggning's, one with an
+  // exemption or another class) is counted and said, and the button is not offered for it (M2).
+  const lockedThere = found?.none === "stuck.LOCKED_IN_THE_WAY" && found.yearId ? (found.blockers ?? []).filter((blocker) => blocker.isLocked) : [];
+  const inTheWay = [...new Set(lockedThere.flatMap((blocker) => blocker.releasableLessonIds ?? []))];
+  const keptThere = new Set(lockedThere.flatMap((blocker) => (blocker.lockedLessonIds ?? []).filter((id) => !(blocker.releasableLessonIds ?? []).includes(id)))).size;
   const [unlocking, setUnlocking] = useState(false);
+  // What pressing it does is said under the button, and read with it (two lists can stand at once, so the id is this list's own).
+  const unlockHintId = useId();
   const unlock = async () => {
     if (!found?.yearId || inTheWay.length === 0 || unlocking) return;
     setUnlocking(true);
     try {
       const handed = await releaseFill(found.yearId, inTheWay);
       toast.success(tFill("handedOver", { released: handed.released, already: handed.already, kept: handed.kept.length }));
+      // The gateway kept every one of them (a förläggning, an exemption, the tray, other classes): nothing changed, so there is nothing to read again, and the question would be the same.
+      if (handed.released === 0 && handed.already === 0) return;
       // Nothing moved, but the locks of lessons did: the host reads the board again and lets go of its earlier steps, as after a hand-over in the fill dialog.
+      refresh();
       onApplied(true);
       await search();
     } catch (failure) {
-      toast.error(failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? tFill("handOverStale") : apiErrorText(failure, tCommon));
+      toast.error(failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("room.unlockStale") : apiErrorText(failure, tCommon));
     } finally {
       setUnlocking(false);
     }
@@ -752,12 +767,17 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         </Notice>
       ) : null}
 
-      {inTheWay.length > 0 ? (
+      {inTheWay.length > 0 || keptThere > 0 ? (
         <div className="space-y-1" data-swap-unlock>
-          <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" disabled={unlocking || pending} onClick={() => void unlock()} data-writes="SCHEMALAGGNING DRIFT">
-            {unlocking ? t("room.unlocking") : t("room.unlockInTheWay", { count: inTheWay.length })}
-          </Button>
-          <p className="text-xs text-muted-foreground">{t("room.unlockInTheWayHint", { count: inTheWay.length })}</p>
+          {inTheWay.length > 0 ? (
+            <>
+              <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" disabled={unlocking || pending} onClick={() => void unlock()} aria-describedby={unlockHintId} data-writes="SCHEMALAGGNING DRIFT">
+                {unlocking ? t("room.unlocking") : t("room.unlockInTheWay", { count: inTheWay.length })}
+              </Button>
+              <p id={unlockHintId} className="text-xs text-muted-foreground">{t("room.unlockInTheWayHint", { count: inTheWay.length })}</p>
+            </>
+          ) : null}
+          {keptThere > 0 ? <p className="text-xs text-muted-foreground" data-swap-unlock-kept>{t("room.unlockKeptNote", { count: keptThere })}</p> : null}
         </div>
       ) : null}
 

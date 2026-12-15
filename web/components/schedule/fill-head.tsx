@@ -23,7 +23,7 @@ let Dialog = lazyDialog();
 // The bricks marked in Att lägga, and the asking for the dialog, are lib/marked-bricks.ts (E20); this file still names the store for the tray and the tests that have it from here.
 export { markedBricks };
 
-export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askHandWork" | "bricks" | "onTaking"> & { writable: boolean }) {
+export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askHandWork" | "bricks" | "openOn" | "onTaking"> & { writable: boolean }) {
   const t = useTranslations("fillDialog");
   const [open, setOpen] = useState(false);
   const mark = useSyncExternalStore(markedBricks.subscribe, markedBricks.get, markedBricks.get);
@@ -32,11 +32,12 @@ export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askH
   const [seen, setSeen] = useState(mark.asked);
   const [drawn, setDrawn] = useState(mark.asked);
   /** What the dialog that is drawn was asked for: the whole school's left over (the toast of a Gör plats, E20), and not the marked bricks. */
-  const [leftOver, setLeftOver] = useState(mark.leftOver);
+  const [leftOver, setLeftOver] = useState(false);
   const [taking, setTaking] = useState(false);
   if (mark.asked !== seen) {
     setSeen(mark.asked);
-    if (!taking) {
+    // A question for the left over of another year than the page shows is let go (the toast of a Gör plats stands for 15 seconds, and the page may have been switched meanwhile).
+    if (!taking && (!mark.leftOver || mark.leftOverYear === props.yearId)) {
       setDrawn(mark.asked);
       setLeftOver(mark.leftOver);
       setOpen(true);
@@ -48,7 +49,11 @@ export function FillHead(props: Omit<FillDialogProps, "open" | "onClose" | "askH
   if (!writable) return null;
   return (
     <>
-      <Button size="sm" variant={open ? "default" : "outline"} aria-haspopup="dialog" onClick={() => setOpen(true)} data-writes="SCHEMALAGGNING DRIFT">
+      <Button size="sm" variant={open ? "default" : "outline"} aria-haspopup="dialog" onClick={() => {
+          // The toolbar's own button is not the toast's question (E20): a dialog it opens is on what is marked, also after the toast has asked for the whole school's left over.
+          if (!open) setLeftOver(false);
+          setOpen(true);
+        }} data-writes="SCHEMALAGGNING DRIFT">
         <ListPlus />
         {t("button")}
       </Button>
