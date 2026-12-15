@@ -17,7 +17,7 @@ import { ApiError } from "@/lib/api";
 import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
-import { bricksOfRound, planRounds, type FillRound } from "@/lib/fill-rounds";
+import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound } from "@/lib/fill-rounds";
 import { uuidV4 } from "@/lib/crisis-view";
 import { fillPreview } from "@/lib/fill-store";
 import { Link } from "@/i18n/navigation";
@@ -153,7 +153,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const tEngine = useTranslations("engineMessages");
   const queryClient = useQueryClient();
   const tTray = useTranslations("boardTray");
-  const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
+  // A read of its own, with each group's years: the tray panel's read carries none, and under the panel's key this one could be answered by it.
+  const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision, "grades"], queryFn: () => fetchTray(yearId, { withGrades: true }), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
   const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
   const [classId, setClassId] = useState("");
@@ -210,20 +211,25 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const roundLine = useRef<HTMLParagraphElement | null>(null);
   const [roundMoved, setRoundMoved] = useState(0);
 
+  // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
+  const spans = useMemo(() => new Map((tray?.groups ?? []).map((group) => [group.studentGroupId, spanOfGroup(group.gradeSpan, groupById.get(group.studentGroupId)?.gradeLevel)])), [tray, groupById]);
   // The classes that have a brick left, and the years they are in, with their counts: what the gateway counts for each, read from the tray.
   const classes = useMemo(
     () =>
       (tray?.groups ?? [])
         .filter((group) => group.left > 0)
-        .map((group) => ({ id: group.studentGroupId, name: groupById.get(group.studentGroupId)?.name ?? "", left: group.left, grade: groupById.get(group.studentGroupId)?.gradeLevel ?? null }))
+        .map((group) => ({ id: group.studentGroupId, name: groupById.get(group.studentGroupId)?.name ?? "", left: group.left }))
         .sort((a, b) => a.name.localeCompare(b.name, "sv")),
     [tray, groupById],
   );
   const grades = useMemo(() => {
     const byGrade = new Map<number, number>();
-    for (const entry of classes) if (entry.grade !== null) byGrade.set(entry.grade, (byGrade.get(entry.grade) ?? 0) + entry.left);
+    for (const entry of classes) {
+      const span = spans.get(entry.id);
+      if (span) for (let year = span.min; year <= span.max; year += 1) byGrade.set(year, (byGrade.get(year) ?? 0) + entry.left);
+    }
     return [...byGrade].sort((a, b) => a[0] - b[0]);
-  }, [classes]);
+  }, [classes, spans]);
   const chosenClass = classes.some((entry) => entry.id === classId) ? classId : (classes[0]?.id ?? "");
   const chosenGrade = grades.some(([value]) => String(value) === grade) ? grade : String(grades[0]?.[0] ?? "");
   const left = tray?.tally.left ?? 0;
@@ -235,13 +241,15 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const layable = useMemo(() => layableAmong(tray?.bricks ?? [], () => true), [tray]);
   // The marked bricks are the tray's of now (it lets a mark go with its brick). With none left, the scope of the marked bricks is gone, and the class's stands.
   const scope: FillScope = chosenScope === "BRICKS" && bricks.length === 0 ? "CLASS" : chosenScope;
-  const inGrade = (brick: TrayBrick) => (groupById.get(brick.studentGroupId)?.gradeLevel ?? null) === Number(chosenGrade);
+  const inGrade = (brick: TrayBrick) => holdsYear(spans.get(brick.studentGroupId), Number(chosenGrade));
+  // planRounds takes one year a group: the chosen year in a year's fill, and in the whole school's the highest of the years its pupils are in.
+  const roundGroups = new Map([...spans].map(([id, span]) => [id, { name: groupById.get(id)?.name ?? "", gradeLevel: scope === "GRADE" ? Number(chosenGrade) : (span?.max ?? null) }]));
   // A year or the school with more bricks than a proposal holds goes in rounds (lib/fill-rounds.ts), and stays in them while its run does.
   const scopeBricks = scope === "SCHOOL" ? layable : scope === "GRADE" ? layableAmong(tray?.bricks ?? [], inGrade) : [];
   const runKey = `${scope}|${scope === "GRADE" ? chosenGrade : ""}`;
   const running = run !== null && run.key === runKey ? run : null;
   const inRounds = running !== null || scopeBricks.length > FILL_MAX_BRICKS;
-  const rounds = running?.rounds ?? (inRounds ? planRounds(scopeBricks, groupById, FILL_MAX_BRICKS) : []);
+  const rounds = running?.rounds ?? (inRounds ? planRounds(scopeBricks, roundGroups, FILL_MAX_BRICKS) : []);
   const planned = running?.planned ?? rounds.length;
   const at = running?.at ?? 0;
   /** The round that is next; null when they are all done: what is left over is then planned in rounds of its own, so that every brick of it is asked. */
@@ -488,7 +496,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   const proposeLeftOver = () => {
     if (running === null) return;
-    const more = planRounds(scopeBricks, groupById, FILL_MAX_BRICKS);
+    const more = planRounds(scopeBricks, roundGroups, FILL_MAX_BRICKS);
     const among = [...running.rounds, ...more];
     setRun({ ...running, rounds: among, passAt: running.rounds.length, passed: 0 });
     void propose(more[0]!, among);

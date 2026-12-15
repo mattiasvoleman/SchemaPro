@@ -20,7 +20,7 @@ Demoskolan (`prisma/demo-school.ts`, påhittade personer) har:
 
 - ett aktivt läsår, åtta ämnen, sju salar, åtta lärare och åttio elever;
 - fyra klasser, **7A, 7B, 8A och 8B**, med tjugo elever var, och en nivågrupp, **Ma71**, med åtta elever från 7A och åtta från 7B (extra matematik, två lektioner i veckan);
-- **tjugoen lektioner i veckan för varje klass** (åtta poster: MA 4, SV 4, EN 3, NO 3, SO 3, IDH 2, MU 1 och SL 1, den sista på 90 minuter), och Ma71:s två. Det är **86 brickor** att lägga: 44 i årskurs 7 (7A 21, 7B 21 och Ma71 2) och 42 i årskurs 8. Ma71 har ingen årskurs av egen i databasen, så dialogen räknar den inte till årskurs 7 (där står *Årskurs 7 (42 kvar)*), men ett förslag för årskurs 7 tar med den och frågar om 44 brickor;
+- **tjugoen lektioner i veckan för varje klass** (åtta poster: MA 4, SV 4, EN 3, NO 3, SO 3, IDH 2, MU 1 och SL 1, den sista på 90 minuter), och Ma71:s två. Det är **86 brickor** att lägga: 44 i årskurs 7 (7A 21, 7B 21 och Ma71 2) och 42 i årskurs 8. Ma71 har ingen årskurs av egen i databasen, men räknas till årskurs 7 eftersom medlemmarna går där (dialogen visar *Årskurs 7 (44 kvar)*);
 - lunchinställningar och några tillgänglighetsregler för lärare.
 
 Den har **inte** en ramtid, en rast, en lokal timplan, en tjänst för någon lärare, ett grundschema (inga lektioner på brädet) eller en inloggning för någon person. Utan ramtid lägger brädet i skolans standarddag, och *Vad kom in* säger *2 årskurser med klasser saknar ramtid* under *Ger ett sämre schema*; det går att köra, men veckan blir inte som en skolas.
@@ -76,7 +76,7 @@ Den som driftar, med tabellägarens uppkoppling (`DIRECT_URL`):
 npm run db:seed-provskola -- --reset --group-years
 ```
 
-Det tar några sekunder och gör Provskolan (slug `provskolan`, alla personer på `provskolan.example.com`, ingen inloggning) bredvid demoskolan. Skriptet rör inte demoskolans rader och vägrar en databas som har en person på en riktig adress. `--group-years` ger undervisningsgrupperna en årskurs, som en skola som följt handbokens 3.9 har; **det är huvudfallet**. Utan flaggan läggs grupperna sist och mer blir över (omkring 86 % lagt i stället för 94 %, DEPLOYMENT §35.15): skriv det som en mening i protokollet, gör inte en egen körning.
+Det tar några sekunder och gör Provskolan (slug `provskolan`, alla personer på `provskolan.example.com`, ingen inloggning) bredvid demoskolan. Skriptet rör inte demoskolans rader och vägrar en databas som har en person på en riktig adress. `--group-years` ger undervisningsgrupperna ett eget värde i fältet Årskurs. Dialogen räknar en grupps årskurs ur medlemmarnas klasser, så flaggan ändrar inte längre hur mycket som läggs (omkring 94 % med och utan, DEPLOYMENT §35.15); kör med den, som förut.
 
 Skolan har 30 klasser i årskurs 4–9 och 724 lektioner att lägga (**Att lägga 724**), en ramtid 08:15–16:00 med fem minuters växling mellan lektioner, lunch 10:30–13:00 och en stängd eftermiddag för varje lärare. **Inget ligger på brädet**, och ingen ramtid eller rast ska läggas in: skolan är som den är.
 
@@ -96,7 +96,7 @@ Receptet är handbokens 3.9, *Ett utgångsläge på brädet: lägg det som går*
 | Steg | Gör | Skriv upp |
 | :-- | :-- | :-- |
 | A1 | Öppna **Schemaläggning › Grundschema**. Tryck **Lägg det som går**. | Tiden när dialogen öppnades |
-| A2 | Välj **En årskurs** och **Årskurs 7**. | Vad dialogen säger om antalet (*Årskurs 7 (42 kvar)*; Ma71 räknas inte dit, se 1.2). Dialogen säger inget om omgångar: de kommer först över 160 brickor |
+| A2 | Välj **En årskurs** och **Årskurs 7**. | Vad dialogen säger om antalet (*Årskurs 7 (44 kvar)*; Ma71 räknas dit, se 1.2). Dialogen säger inget om omgångar: de kommer först över 160 brickor |
 | A3 | Tryck **Föreslå**. Vänta (*Letar tider…*). | Hur lång tid förslaget tog (handbokens uppskattning: högst 20 sekunder; demoskolans tog en halv sekund i gatewayen); texten *Lade X av Y. Ingenting annat flyttades.* med båda talen (förväntat 38 av 44) |
 | A4 | Läs svaret: vad som läggs (*Visa de N lagda*), och under **Blev över** vad som inte går och varför. | Hur lång tid det tog att läsa, vad du förstod att göra av det, och antalet på varje rad under **Blev över** (förväntat: *6 fick ingen ledig tid med det som ligger.*) |
 | A5 | Tryck **Ta in i schemat**. | Hur lång tid det tog tills dialogen stängdes och en ruta sade *Lade och låste N lektioner …*, och N. Rutan har en knapp **Ångra**: tryck inte på den |
@@ -159,7 +159,7 @@ Gör **hela avsnitt 2 (i demoskolan, 1.3) och 3 (i Provskolan, 1.5)** med skärm
 | S3 | Gå till **Att lägga** | Knapp "Att lägga" följd av antalet, och texten "X av Y lektioner lagda" bredvid; sedan knapparna "Lägg det som går", "Veckor" och "Lektionstid" |
 | S4 | Tryck Retur på **Att lägga** (listan med brickorna) | *Skriv ner:* vad som öppnas, var fokus hamnar, hur varje bricka läses (ämne, klass? tid? skäl?), och om listan går att ta sig igenom med tangentbordet |
 | S5 | Gå till **Lägg det som går** och tryck Retur | *Skriv ner:* rollen "dialog" och dess namn, var fokus hamnar, och om en användare utan syn kan veta att en dialog har öppnats |
-| S6 | Välj **En årskurs** och årskurs 7 | *Skriv ner:* hur valet och dess läge sägs (valt, inte valt), och om antalet brickor (*Årskurs 7 (42 kvar)*) sägs när det ändras |
+| S6 | Välj **En årskurs** och årskurs 7 | *Skriv ner:* hur valet och dess läge sägs (valt, inte valt), och om antalet brickor (*Årskurs 7 (44 kvar)*) sägs när det ändras |
 | S7 | Tryck **Föreslå** och vänta | *Skriv ner:* om väntan sägs (att något pågår), när den slutar, och hur resultatet sägs; **om resultatet aldrig sägs och bara syns, är det en avvikelse** |
 | S8 | Tryck **Ta in i schemat** | *Skriv ner:* hur det sägs att lektionerna är lagda (rutan *Lade och låste N lektioner …*, som försvinner efter en stund), och vad fokus gör |
 | S9 | Dialogen stängs av **Ta in i schemat** (S8). Gör S5–S7 en gång till och tryck **Kasta** | Fokus går tillbaka till knappen **Lägg det som går**, i båda fallen. Skriv ner om den gör det, och annars var den hamnar. Skriv också ner hur **Blev över** (A4) sägs, och rutans knapp **Ångra** (tryck inte på den) |

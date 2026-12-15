@@ -14,6 +14,8 @@ const PART_KEY = "0123456789abcdef";
 const PARKED = MASTER_LESSONS.find((lesson) => lesson.isParked)!;
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+const yearsAsked = (context: GatewayContext, year: number) => (context.query.get("withGrades") === "1" ? { gradeSpan: { min: year, max: year } } : {});
+
 function tray(context: GatewayContext): unknown {
   if (!context.person) return new Reply(401, { message: "Unauthorized" });
   const yearId = context.query.get("academicYearId") ?? PARKED.academicYearId;
@@ -49,9 +51,10 @@ function tray(context: GatewayContext): unknown {
     academicYearId: yearId,
     bricks: [parked, brick],
     tally: { lessons: MASTER_LESSONS.length + 1, laid: MASTER_LESSONS.length - 1, placedByRow: 0, left: 2 },
+    // Each group's years, when the read asks for them (the fill's dialog does): 7B's pupils are in year 7, and the parked lesson's class, 8A, in year 8.
     groups: [
-      { studentGroupId: GROUPS.g7B.id, left: 1 },
-      { studentGroupId: PARKED.studentGroupId, left: 1 },
+      { studentGroupId: GROUPS.g7B.id, left: 1, ...yearsAsked(context, GROUPS.g7B.gradeLevel!) },
+      { studentGroupId: PARKED.studentGroupId, left: 1, ...yearsAsked(context, GROUPS.g8A.gradeLevel!) },
     ],
   };
 }
