@@ -54,18 +54,40 @@ export interface WhatFitsHereProps {
   onLaid: () => void;
 }
 
-export function WhatFitsHere({ yearId, revision, dayOfWeek, startTime, subjectName, groupName, roomName, guard, onLaid }: WhatFitsHereProps) {
+export function WhatFitsHere(props: WhatFitsHereProps) {
+  const t = useTranslations("whatFits");
+  const tDays = useTranslations("days");
+  const [opened, setOpened] = useState(false);
+  return (
+    <section className="col-span-2 space-y-2 rounded-md border p-3" aria-labelledby="what-fits-title" data-what-fits-here="">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p id="what-fits-title" className="text-sm font-medium">
+            {t("title")}
+          </p>
+          <p className="text-xs text-muted-foreground">{t("hint", { day: tDays(String(props.dayOfWeek)), time: props.startTime })}</p>
+        </div>
+        <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-expanded={opened} onClick={() => setOpened((open) => !open)}>
+          {opened ? t("hide") : t("show")}
+        </Button>
+      </div>
+      {/* The question is read only when the door is opened: the queries live in the body, which is not mounted before. */}
+      {opened ? <WhatFitsBody {...props} /> : null}
+    </section>
+  );
+}
+
+function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, groupName, roomName, guard, onLaid }: WhatFitsHereProps) {
   const t = useTranslations("whatFits");
   const tTray = useTranslations("boardTray");
   const tPossible = useTranslations("boardPossible");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
   const queryClient = useQueryClient();
-  const [opened, setOpened] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [laying, setLaying] = useState<number | null>(null);
 
-  const tray = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: opened });
+  const tray = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000 });
   const bricks = candidatesOf(tray.data);
   const settledTime = useSettled(startTime, DELAY_MS);
   const settledDay = useSettled(dayOfWeek, DELAY_MS);
@@ -78,7 +100,7 @@ export function WhatFitsHere({ yearId, revision, dayOfWeek, startTime, subjectNa
     queryFn: ({ signal }) => askWhatFits(yearId, settledDay, settledTime, bricks, signal),
     staleTime: 30_000,
     retry: false,
-    enabled: opened && clockOk && bricks.length > 0 && !typing,
+    enabled: clockOk && bricks.length > 0 && !typing,
   });
   const answer: WhatFits | null = typing ? null : readWhatFits(fits.data);
 
@@ -148,19 +170,6 @@ export function WhatFitsHere({ yearId, revision, dayOfWeek, startTime, subjectNa
   };
 
   return (
-    <section className="col-span-2 space-y-2 rounded-md border p-3" aria-labelledby="what-fits-title" data-what-fits-here="">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p id="what-fits-title" className="text-sm font-medium">
-            {t("title")}
-          </p>
-          <p className="text-xs text-muted-foreground">{t("hint", { day: tDays(String(dayOfWeek)), time: startTime })}</p>
-        </div>
-        <Button type="button" size="sm" variant="outline" className="min-h-11 sm:min-h-8" aria-expanded={opened} onClick={() => setOpened((open) => !open)}>
-          {opened ? t("hide") : t("show")}
-        </Button>
-      </div>
-      {opened ? (
         <div className="space-y-2 text-sm" aria-live="polite">
           {!clockOk ? <p className="text-muted-foreground">{t("noClock")}</p> : null}
           {clockOk && tray.isLoading ? <p className="text-muted-foreground">{t("loading")}</p> : null}
@@ -224,7 +233,5 @@ export function WhatFitsHere({ yearId, revision, dayOfWeek, startTime, subjectNa
             </>
           ) : null}
         </div>
-      ) : null}
-    </section>
   );
 }

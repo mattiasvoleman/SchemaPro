@@ -14,7 +14,7 @@ import { clashRefusedConflict } from '../calendar/clash-refusal';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
-import { POSSIBLE_SCORE } from '../calendar/possible-times';
+import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
 import { exemptionKey, exemptionsOf } from '../calendar/lesson-exemption';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -459,10 +459,10 @@ export class SwapsService {
       await reads.warm(tx, data);
       // The school's rooms and what each lesson needs of one (E3's reading of them), for the lesson that has to go to another room: read only
       // when the page asked for it. A page that does not send `otherRooms` gets what it got before the rooms, and reads nothing of them.
-      const roomWorld =
-        ask.otherRooms === true
-          ? makeRoomWorldOf(await this.possible.worldOf(tx, data, context, unplaced ? [...data.lessons, lesson] : data.lessons), { otherRooms: true })
-          : makeRoomWorldOf({ context, rooms: [], needsOf: () => null });
+      // E19: a brick (or a lesson on the tray) that has no room is given the first free room that the generator would choose at the time it is laid, which needs the rooms too.
+      const givesRoom = unplaced && lesson.roomId === null;
+      const rooms = ask.otherRooms === true || givesRoom ? await this.possible.worldOf(tx, data, context, unplaced ? [...data.lessons, lesson] : data.lessons) : null;
+      const roomWorld = ask.otherRooms === true && rooms !== null ? makeRoomWorldOf(rooms, { otherRooms: true }) : makeRoomWorldOf({ context, rooms: [], needsOf: () => null });
       const searching = Date.now();
 
       const length = unit.slot.endMinutes - unit.slot.startMinutes;
@@ -491,6 +491,23 @@ export class SwapsService {
         maxCandidates: ROOM_MAX_CANDIDATES,
       });
 
+      /**
+       * The room the brick is laid in (E19): the one the search found for it, or its own, or, when it has none, the first free room that fits at the time it is laid and once the lessons
+       * of the proposal have moved (the rooms they leave are free, the rooms they move into are not). None when no room is free then, as it was before; it is then laid with no room.
+       */
+      const roomOfLay = (proposal: (typeof result.proposals)[number]): string | null => {
+        const kept = proposal.moves.find((move) => move.lessonId === lesson.id)?.room?.to ?? lesson.roomId;
+        if (kept !== null || !givesRoom || rooms === null) return kept;
+        const moving = proposal.moves.filter((move) => !unplacedIds.has(move.lessonId));
+        const leaving = new Set(moving.map((move) => move.lessonId));
+        const landing = context.landingsOf(unit, at)[0];
+        if (landing === undefined) return null;
+        const taken = moving.flatMap((move) => {
+          const room = move.room?.to ?? context.lessonById.get(move.lessonId)?.roomId ?? null;
+          return room === null ? [] : [{ roomId: room, to: move.to }];
+        });
+        return freeRoomFor(rooms, landing, leaving, leaving, taken)?.id ?? null;
+      };
       const viewed = result.proposals.map((proposal) => {
         const standing = proposal.moves.filter((move) => !unplacedIds.has(move.lessonId));
         const view = this.viewOf(data, context, {
@@ -515,13 +532,15 @@ export class SwapsService {
                   teacherId: lesson.teacherId,
                   coTeacherId: lesson.coTeacherId,
                   // The room it is laid in: its own, or the one the search found for it (the brick is the first of the moves, which `standing` leaves out).
-                  roomId: proposal.moves.find((move) => move.lessonId === lesson.id)?.room?.to ?? lesson.roomId,
+                  roomId: roomOfLay(proposal),
                   slot: at,
                 },
               }
             : {}),
         };
       });
+      // The proposals that lay the brick in a room come before those that lay it with none, each group in the order the search gave (E19: a brick laid with no room is laid "utan sal").
+      if (givesRoom) viewed.sort((a, b) => Number(a.lay?.roomId == null) - Number(b.lay?.roomId == null));
       const timezone = viewed.length > 0 ? await this.timezoneOf(tx, data.schoolId) : null;
       const removals =
         timezone !== null && (await publishModeOf(tx, data.schoolId)) !== 'DRAFT'

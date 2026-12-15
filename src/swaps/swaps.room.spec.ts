@@ -476,6 +476,52 @@ describe('Gör plats: a displaced lesson may take another room that fits and is 
   }, 120_000);
 });
 
+describe('Gör plats lays a brick that has no room in a free room (E19)', () => {
+  const full = makeWorld({ seed: 7 });
+  const brick = { academicYearId: YEAR, studentGroupId: 'c1', subjectId: 'sx', minutes: 60, teacherId: 't1' };
+  const asks = [[1, '08:00'], [2, '09:00'], [3, '10:00'], [4, '11:00'], [5, '12:00']] as const;
+
+  it('names a room in the lay, one that no lesson holds then and no lesson that moves takes, so that the brick is double booked in no room', async () => {
+    const { swaps } = service({ world: full });
+    let roomed = 0;
+    for (const [dayOfWeek, startTime] of asks) {
+      const answer = await swaps.suggest({ brick, makeRoom: { dayOfWeek, startTime, depth: 3 }, limit: 40 } as never, user);
+      for (const proposal of answer.proposals) {
+        const room = proposal.lay!.roomId;
+        if (room === null) continue;
+        roomed += 1;
+        expect(['r1', 'r2', 'r3', 'r4', 'r5']).toContain(room);
+        const brickAt = { id: 'brick', subjectId: 'sx', subjectName: 'Nytt ämne', studentGroupId: 'c1', groupName: 'C1', teacherId: 't1', coTeacherId: null, roomId: room, dayOfWeek, startMinutes: Number(startTime.slice(0, 2)) * 60, endMinutes: Number(startTime.slice(0, 2)) * 60 + 60 } as SwapLesson;
+        expect(clashes(after(full, proposal.moves, [brickAt]))).toBe(false);
+      }
+    }
+    expect(roomed).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('puts the proposals that give the brick a room before those that give it none, and gives a brick of a kind of room the school has none of no room', async () => {
+    const { swaps, tx } = service({ world: full });
+    const answer = await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3 }, limit: 40 } as never, user);
+    const rooms = answer.proposals.map((proposal) => proposal.lay!.roomId);
+    expect(rooms.length).toBeGreaterThan(0);
+    // Once a proposal without a room has come, none with a room follows.
+    const firstNone = rooms.indexOf(null);
+    if (firstNone >= 0) expect(rooms.slice(firstNone).every((room) => room === null)).toBe(true);
+
+    (tx.subject.findMany as jest.Mock).mockResolvedValue([{ id: 'sx', requiredRoomTypeId: 'gym' }]);
+    const none = await swaps.suggest({ brick, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3 }, limit: 40 } as never, user);
+    expect(none.proposals.length).toBeGreaterThan(0);
+    expect(none.proposals.every((proposal) => proposal.lay!.roomId === null)).toBe(true);
+  }, 120_000);
+
+  it('leaves a brick that asks for a room as it was: its own, or the one the search found for it', async () => {
+    const { swaps } = service({ world: full });
+    const asked = { ...brick, roomId: 'r1' };
+    const answer = await swaps.suggest({ brick: asked, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 3, otherRooms: true }, limit: 40 } as never, user);
+    expect(answer.proposals.length).toBeGreaterThan(0);
+    expect(answer.proposals.every((proposal) => proposal.lay!.roomId !== null)).toBe(true);
+  }, 120_000);
+});
+
 describe('POST /swaps/pair: Byt plats, two marked lessons that each take the other’s start', () => {
   /** A school where some lessons are three quarters of an hour: the swap of two of different lengths is the case. */
   function shortWorld() {
