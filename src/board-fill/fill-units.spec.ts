@@ -270,6 +270,16 @@ describe('the rooms of a unit (g727)', () => {
     expect(plan.stats.refused).toEqual({ NO_ROOM: 1 });
   });
 
+  it('asks a shared room whether it is closed as it asks any other: a shared hall shut at 08:00 takes the unit at 09:00 (g698 M-3, fc21)', async () => {
+    const shut = { resourceType: 'ROOM', userId: null, roomId: 'hall', studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540 } as SwapData['constraints'][number];
+    const pair = [brickOf('a.1', 'ga', 't1'), brickOf('b.1', 'gb', 't2')];
+    const plan = await planUnits(worldWith({ constraints: [shut] }, { rooms: [ROOM('hall')], sharedRooms: new Set(['hall']) }), pair, WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['a.1', 540],
+      ['b.1', 540],
+    ]);
+  });
+
   it('does not count a room that is closed at the time: two rooms of which one is shut at 08:00 hold two groups at 09:00 and not at 08:00', async () => {
     const shut = { resourceType: 'ROOM', userId: null, roomId: 'r1', studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540 } as SwapData['constraints'][number];
     const pair = [brickOf('a.1', 'ga', 't1'), brickOf('b.1', 'gb', 't2')];

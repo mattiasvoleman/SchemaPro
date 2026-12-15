@@ -3478,6 +3478,8 @@
     "lunchDayTaken": "Den dagen har redan en lunch för klassen. Flytta eller ta bort den först.",
     "lunchRemove": "Ta bort lunchen du lagt in",
     "lunchMove": "Flytta lunchen (dra, eller piltangenterna)",
+    "lunchPick": "Flytta lunchen (tryck på den och sedan på en tid)",
+    "lunchPicked": "Lunchen är vald. Tryck på en tid för att flytta den, eller på lunchen igen för att låta den stå.",
     "placeLunchHint": "Klicka där klassens lunch ska ligga. Måltiden är {minutes} minuter, skolans lunchlängd. En lunch du lägger själv ligger kvar när du genererar om, och motorn lägger lektionerna runt den.",
     "placeLunchOn": "Klar med lunchen",
     "placeLunch": "Placera lunch",

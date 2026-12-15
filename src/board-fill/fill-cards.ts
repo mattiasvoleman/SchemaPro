@@ -161,7 +161,6 @@ async function layCard(world: FillWorld, card: FillCard, standing: readonly Swap
           ? [null]
           : member.allowed
               .filter((room) => {
-                if (possible.context.isSharedRoom(room.id)) return true;
                 const landing = { lesson: { ...member.brick.lesson, roomId: room.id }, to };
                 const way = possible.context.inTheWay(landing, new Set(), true);
                 return way.lessons.length === 0 && way.closures.length === 0 && possible.context.boardRefusal(landing) === null;
