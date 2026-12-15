@@ -93,7 +93,17 @@ const SUBJECT_NAME: Record<string, string> = {
 };
 
 /** The reasons a week is refused: a field that the rows have no place for would be dropped, and the measurement would be of another week. */
-const UNSUPPORTED_REQUIREMENT_FIELDS = ['periods', 'pinnedLessons', 'lessonLengths', 'weekPattern'] as const;
+const UNSUPPORTED_REQUIREMENT_FIELDS = [
+  'periods',
+  'pinnedLessons',
+  'lessonLengths',
+  'weekPattern',
+  // The engine reads these too and the rows have a place for two of them, but this builder carries none: made without them the week would be another one.
+  'maxLessonsPerDay',
+  'minDaysBetween',
+  'lessonTeacherIds',
+  'pupilGroupId',
+] as const;
 
 const RECURRENCES = ['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'] as const;
 
@@ -162,10 +172,11 @@ function refuseWhatItWouldLose(doc: WeekDocument): void {
       throw new Error(`The week ${doc.name} has a post with locked days, which a school's rows are not made with here.`);
     }
   }
-  for (const key of ['fixedLessons', 'previousLessons', 'rasts', 'lunchServings', 'lunchPlacements', 'teacherWorkRules', 'teacherDayLimits', 'roomPreferences', 'siteTravelTimes']) {
+  for (const key of ['fixedLessons', 'previousLessons', 'startLessons', 'rasts', 'lunchServings', 'lunchPlacements', 'teacherWorkRules', 'teacherDayLimits', 'roomPreferences', 'siteTravelTimes']) {
     const value = doc.request[key];
     if (Array.isArray(value) && value.length > 0) throw new Error(`The week ${doc.name} has ${key}, which a school's rows are not made with here.`);
   }
+  if (doc.request['placements'] !== undefined && doc.request['placements'] !== null) throw new Error(`The week ${doc.name} has placements, which a school's rows are not made with here.`);
   if (doc.request['lunchPerPeriod'] === true) throw new Error(`The week ${doc.name} has lunch per period, which a school's rows are not made with here.`);
 }
 
@@ -216,7 +227,7 @@ export function planProvskola(doc: WeekDocument, spec: DemoSpec, options: PlanOp
     if (type !== null && ROOM_TYPE_NAME[type] === undefined) throw new Error(`A post asks for the room type ${type}, which a school has no name for here.`);
   }
 
-  // Parallel blocks: a block is a name, and the posts that name it are laid at one time. Named by the generator's label (`block-sprakval-7` is `Block språkval 7`).
+  // Parallel blocks: a block is a name, and the posts that name it are laid at one time. Named by the generator's label (`block-sprakval-7` is `Block sprakval 7`: the generator's labels are ASCII, and so are the names).
   const blockIds = [...new Set(requirements.map((requirement) => requirement.blockId).filter((id): id is string => typeof id === 'string'))].sort((a, b) =>
     (labels[a] ?? a).localeCompare(labels[b] ?? b, 'en', { numeric: true }),
   );

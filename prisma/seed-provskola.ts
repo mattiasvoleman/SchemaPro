@@ -25,7 +25,7 @@ import { PrismaClient } from '@prisma/client';
 import { createPgAdapter } from '../src/database/pool-config';
 import { refusalText, type DemoSpec } from '../src/demo-school/demo-guard';
 import { deleteSeedSchool, describeSeedDeletion, judgeSeedDatabase } from './demo-reset';
-import { createProvskola, describeProvskola, type WeekDocument } from './provskola';
+import { createProvskola, describeProvskola, planProvskola, type WeekDocument } from './provskola';
 
 /** What `--reset` must find before it deletes: the slug, the name and every person at the seed's own reserved domain (demo-reset.ts). */
 export const PROVSKOLAN: DemoSpec = { slug: 'provskolan', name: 'Provskolan', domain: 'provskolan.example.com' };
@@ -58,6 +58,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const weekFile = weekArg ?? REPO_WEEK;
+  const options = { roomNames: roomNames === 'by-type' ? ('BY_TYPE' as const) : ('MIXED' as const), teachingGroupYears: args.includes('--group-years') };
+  // Read and planned before anything is deleted: a week this builder refuses (terms, pinned lessons, a field it does not carry) must leave the school that is there as it is, and `--reset` deletes it only for a week that can be made.
+  const doc = JSON.parse(readFileSync(weekFile, 'utf8')) as WeekDocument;
+  planProvskola(doc, PROVSKOLAN, options);
   const prisma = new PrismaClient({ adapter: createPgAdapter(databaseUrl) });
   try {
     const existing = await prisma.school.findUnique({ where: { slug: PROVSKOLAN.slug } });
@@ -89,9 +93,8 @@ async function main(): Promise<void> {
       }
     }
 
-    const doc = JSON.parse(readFileSync(weekFile, 'utf8')) as WeekDocument;
     // 660 pupils, 302 posts and 163 unavailable times are a few thousand rows in a dozen statements: a minute is plenty, and a hung lock is not waited for for ever.
-    const summary = await prisma.$transaction((tx) => createProvskola(tx, doc, PROVSKOLAN, { roomNames: roomNames === 'by-type' ? 'BY_TYPE' : 'MIXED', teachingGroupYears: args.includes('--group-years') }), { timeout: 120_000, maxWait: 30_000 });
+    const summary = await prisma.$transaction((tx) => createProvskola(tx, doc, PROVSKOLAN, options), { timeout: 120_000, maxWait: 30_000 });
     console.log(describeProvskola(summary));
   } finally {
     await prisma.$disconnect();

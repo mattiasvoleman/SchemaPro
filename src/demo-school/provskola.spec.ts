@@ -148,11 +148,19 @@ describe('a week without labels, or without the pupils counted', () => {
       doc.request.requirements[0] = { ...doc.request.requirements[0]!, [field]: value };
       return doc;
     };
-    for (const field of ['periods', 'pinnedLessons', 'lessonLengths']) expect(() => planProvskola(withField(field, 'x'), SPEC)).toThrow(field);
+    for (const field of ['periods', 'pinnedLessons', 'lessonLengths', 'maxLessonsPerDay', 'minDaysBetween', 'lessonTeacherIds', 'pupilGroupId']) {
+      expect(() => planProvskola(withField(field, 'x'), SPEC)).toThrow(field);
+    }
     expect(() => planProvskola(withField('lockedDays', [1]), SPEC)).toThrow('locked days');
     const rasts = small();
     rasts.request['rasts'] = [{}];
     expect(() => planProvskola(rasts, SPEC)).toThrow('rasts');
+    const started = small();
+    started.request['startLessons'] = [{}];
+    expect(() => planProvskola(started, SPEC)).toThrow('startLessons');
+    const placed = small();
+    placed.request['placements'] = { blocks: [] };
+    expect(() => planProvskola(placed, SPEC)).toThrow('placements');
     const other = small();
     other.request.constraints = [{ resourceKind: 'ROOM', resourceId: 'room', dayOfWeek: 1, startTime: '08:00:00', endTime: '09:00:00', kind: 'UNAVAILABLE' }];
     expect(() => planProvskola(other, SPEC)).toThrow('a ROOM');
@@ -165,6 +173,24 @@ describe('a week without labels, or without the pupils counted', () => {
     const odd = small();
     odd.request.requirements[1] = { ...odd.request.requirements[1]!, requiredRoomType: 'POOL' };
     expect(() => planProvskola(odd, SPEC)).toThrow('POOL');
+  });
+});
+
+describe('a room of the kind OTHER', () => {
+  it('is made as the school\u2019s Övrigt, for the room and for the subject that asks for it', () => {
+    const doc: WeekDocument = {
+      name: 'liten',
+      request: {
+        requirements: [{ id: 'r1', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, requiredRoomType: 'OTHER' }],
+        groups: [{ id: 'a', lunchHeadcount: 4, minGradeLevel: 7, maxGradeLevel: 7 }],
+        rooms: [{ id: 'room', capacity: 30, type: 'OTHER' }],
+      },
+      cohorts: [['a']],
+    };
+    const rows = planProvskola(doc, SPEC);
+    expect(rows.rooms.map((room) => room.roomType)).toEqual(['Övrigt']);
+    expect(rows.subjects.map((subject) => subject.requiredRoomType)).toEqual(['Övrigt']);
+    expect(rows.roomTypes).toContain('Övrigt');
   });
 });
 
@@ -196,8 +222,8 @@ describe('a week with parallel blocks, and posts on odd or even weeks', () => {
       request: {
         requirements: [
           { id: 'r1', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, recurrence: 'ODD_WEEKS' },
-          { id: 'r2', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, recurrence: 'EVEN_WEEKS' },
-          { id: 'r3', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 2, minutesPerLesson: 60 },
+          { id: 'r2', subjectId: 's2', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, recurrence: 'EVEN_WEEKS' },
+          { id: 'r3', subjectId: 's3', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 2, minutesPerLesson: 60 },
         ],
         groups: [{ id: 'a', lunchHeadcount: 4, minGradeLevel: 7, maxGradeLevel: 7 }],
         rooms: [{ id: 'room', capacity: 30, type: 'CLASSROOM' }],
