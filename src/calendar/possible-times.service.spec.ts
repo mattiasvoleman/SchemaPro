@@ -207,6 +207,43 @@ describe('possible times: what the service reads, asks and says', () => {
     expect(figure.before).toBeGreaterThanOrEqual(0);
   });
 
+  it('gives a brick a room that no lesson holds at the time, and says of a brick that no room fits that it would stand with none (E19)', async () => {
+    // sx needs no kind of room; sy needs a kind the school has none of, so that no room may take it.
+    const base = txFor() as unknown as { subject: Record<string, unknown> };
+    const tx = { ...base, subject: { ...base.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'gym' }]) } } as never;
+    const svc = service(tx);
+    const roomed = await ask(svc, { brick: brickDto, limit: 6 });
+    expect(roomed.options.length).toBeGreaterThan(0);
+    for (const option of roomed.options) {
+      expect(option.lessons[0]!.roomId).toMatch(/^r\d$/);
+      expect(option.roomless).toBeUndefined();
+      // The room it is given is one that no lesson holds then.
+      const held = world.data.lessons.filter((lesson) => lesson.dayOfWeek === option.dayOfWeek && lesson.startMinutes < option.endMinutes && option.startMinutes < lesson.endMinutes).map((lesson) => lesson.roomId);
+      expect(held).not.toContain(option.lessons[0]!.roomId);
+    }
+    // A subject that demands a kind of room the school has none of is given none, and is not said to lack a free room: there is none to lack (g765).
+    const noKind = await ask(service(tx), { brick: { ...brickDto, subjectId: 'sy' }, limit: 6 });
+    expect(noKind.options.length).toBeGreaterThan(0);
+    for (const option of noKind.options) {
+      expect(option.roomless).toBeUndefined();
+      expect(option.lessons[0]!.roomId).toBeNull();
+    }
+    // The same subject in a school that has the kind, in a room that is held for the whole week by lessons of its own: none is free, and the options say so.
+    const gym = [...['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null })), { id: 'gym', name: 'Gym', capacity: 30, roomTypeId: 'gym', minGradeLevel: null, maxGradeLevel: null, building: null }];
+    const holders = [1, 2, 3, 4, 5].flatMap((day) => Array.from({ length: 15 }, (_, hour) => ({ ...mover, id: `held-${day}-${hour}`, dayOfWeek: day, startMinutes: 420 + hour * 40, endMinutes: 420 + hour * 40 + 40, roomId: 'gym', studentGroupId: 'held', teacherId: null, extraGroupIds: [], studentIds: [] })));
+    const heldBase = txFor({ rooms: gym }) as unknown as { subject: Record<string, unknown> };
+    const heldTx = { ...heldBase, subject: { ...heldBase.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'gym' }]) } } as never;
+    const held = await ask(service(heldTx, undefined, { ...world.data, lessons: [...world.data.lessons, ...holders] }), { brick: { ...brickDto, subjectId: 'sy' }, limit: 6 });
+    expect(held.options.length).toBeGreaterThan(0);
+    for (const option of held.options) {
+      expect(option.roomless).toBe(true);
+      expect(option.lessons[0]!.roomId).toBeNull();
+    }
+    // A lesson that stands is not given a room it has not got: it keeps what it has, and is not said to have none.
+    const standing = await ask(service(tx), { lessonId: mover.id, limit: 3 });
+    for (const option of standing.options) expect(option.roomless).toBeUndefined();
+  });
+
   it('reads the day rules of a brick\'s teachers though none of their lessons stands, and of a lesson that stands as before (g567 L-9, g702 F10)', async () => {
     const svc = service(txFor());
     await ask(svc, { brick: brickDto, limit: 1 });

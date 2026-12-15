@@ -110,7 +110,11 @@ Optional: `days` (Monday to Friday), `from` and `to` (the board's visible day, 0
 - **The order is the written cost.** Each time the judge accepts is costed with the swap search's own soft measure (the pupils' and the
   teachers' idle minutes, the subject's distribution, the teacher's day), plus the school's wishes (`PREFERRED_FREE` breaks, `PREFERRED_BUSY`
   meets) and a small price for another room. `options` are the best `limit`, best first, with `rank`, the figures before and after, the
-  wishes and the room each lesson of the unit would stand in. A tie goes to the earlier time.
+  wishes and the room each lesson of the unit would stand in. A tie goes to the earlier time. A lesson that stands nowhere yet (a brick,
+  a lesson on the tray) and has no room is given the first room the generator would choose that is free then (`options[].lessons[].roomId`;
+  a room the school lets several lessons share is left to the judge and is not given), and a start at which none is free is said to have
+  none (`options[].roomless`, E19; a start at which only a shared room is free as far as the prune can say is not, and says `options[].sharedRoom`; nor is a start for a lesson that no room of the school may take): such starts come after every start that has a room, whatever else they do to the week, so that
+  `options` can leave out a start that the written cost alone would have put first. `what-fits-here` says the same in `answers[].roomless`.
 - **The judge has the last word.** The query prunes in memory (the swap search's snapshot, one read of the year) and asks `judgeLessons`
   about what survives, in the order of the cost, for 1.2 s at most; a time it had no time for is not painted (`stats.truncated`). A time is
   never called free that the judge refuses, and the prune never loses one the judge lets through.

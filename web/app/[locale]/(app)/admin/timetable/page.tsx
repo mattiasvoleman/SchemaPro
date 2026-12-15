@@ -2101,6 +2101,19 @@ export default function TimetablePage() {
               onCreate={() => void doCreate()}
               pending={createLesson.isPending}
               none={NONE}
+              whatFits={
+                !readOnly && shownYear
+                  ? {
+                      yearId: shownYear.id,
+                      revision: lessonsReadAt,
+                      guard: directReach.ask,
+                      onLaid: () => {
+                        setCreating(null);
+                        setSlotMatches(null);
+                      },
+                    }
+                  : undefined
+              }
             />
           </Suspense>
         )}

@@ -549,7 +549,7 @@ export type ProposalAsk =
    * What has to move for a brick (or a lesson on the tray) to be laid at a time, and the lay itself: applied, the moves and the lay are one
    * transaction. `roomId` is the room the brick would be laid in, which the search keeps if it can and changes if it must (null: none).
    */
-  | { kind: "brick"; brick: TrayBrick; yearId: string; roomId: string | null; target: { dayOfWeek: number; startMinutes: number } };
+  | { kind: "brick"; brick: TrayBrick; yearId: string; roomId: string | null; /** The schemaläggare chose *Utan sal* (E19): the brick is not given a room that is free. */ noRoom?: boolean; target: { dayOfWeek: number; startMinutes: number } };
 
 /** What the loader found, in the form the list shows: proposals to choose from, and the words for when there are none. */
 interface Found {
@@ -611,7 +611,7 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         const { brick, yearId } = current;
         const room = await suggest.mutateAsync({
           ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : { brick: { ...brickSubject(brick, yearId), ...(current.roomId ? { roomId: current.roomId } : {}) } }),
-          makeRoom: { dayOfWeek: current.target.dayOfWeek, startTime: clockOf(current.target.startMinutes), otherRooms: true },
+          makeRoom: { dayOfWeek: current.target.dayOfWeek, startTime: clockOf(current.target.startMinutes), otherRooms: true, ...(current.noRoom === true && current.roomId === null ? { keepRoomless: true } : {}) },
           limit: 8,
         });
         answer = roomFound(room, { lessonId: null, brick: { brick, yearId } });

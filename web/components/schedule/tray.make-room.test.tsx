@@ -215,6 +215,19 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(card!.textContent).toContain("Kemi 7B");
   });
 
+  it("says so when the schemaläggare chose Utan sal, so that the gateway gives the brick no room (E19), and says nothing of it when no room was chosen", async () => {
+    await refusedAt();
+    // Chosen *Utan sal*, and refused again: the question carries it, and the brick is asked with no room.
+    fireEvent.change(screen.getByRole("combobox", { name: "Sal" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    const asked = post.mock.calls.filter((call) => call[0] === "/api/v1/swaps/suggest").at(-1)![1] as Record<string, unknown>;
+    expect(asked["makeRoom"]).toEqual({ dayOfWeek: 2, startTime: "09:00", otherRooms: true, keepRoomless: true });
+    expect(asked["brick"]).not.toHaveProperty("roomId");
+  });
+
   it("applies the moves and the lay in one request, then reads the tray again and closes the form", async () => {
     const { invalidate } = await refusedAt();
     fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));

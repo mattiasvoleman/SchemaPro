@@ -73,6 +73,32 @@ async function main() {
     assert.equal(chosen.rooms[0]!.roomId, plain, 'the room that is free comes first');
     console.log('  ok  salväljaren: a shared room with no seats left is busy and unranked, as the judge says');
 
+    // E19 (g765): Vad kan ligga här with a room in mind, against the chooser, and the shared room. A brick of seven B (four pupils, teacher T2) asked at Tuesday 09:00, where seven A's four pupils hold four of
+    // the shared room's six seats.
+    const probeBrick = { academicYearId: year, studentGroupId: b, subjectId: subject, minutes: 60, teacherId: t2.id };
+    const fitsAt = async () => (await fitting.whatFits({ academicYearId: year, dayOfWeek: 2, startTime: '09:00', candidates: [{ brick: probeBrick }] }, caller)).answers[0]!;
+    // a. The plain room is free: it is given, and nothing is said to be lacking.
+    const given = await fitsAt();
+    assert.deepEqual([given.answer, given.lessons![0]!.roomId, given.roomless, given.sharedRoom], ['FREE', plain, undefined, undefined], 'the free room is given');
+    // b. Another class holds the plain room then, and the shared room is the only one the prune calls free (the judge counts the seats): the brick is not said to have no free room.
+    const third = await klass('7C');
+    const t3 = await person('T3', 'TEACHER');
+    const holder = await lesson(third, t3.id, plain, 2);
+    const onlyShared = await fitsAt();
+    assert.deepEqual([onlyShared.answer, onlyShared.lessons![0]!.roomId, onlyShared.roomless, onlyShared.sharedRoom], ['FREE', null, undefined, true], 'only a shared room is free as far as the prune can say: none is given, and none is said to be lacking');
+    // c. The shared room is not shared: it is held too, and no room is free. The answer says so, and the chooser has no free room either.
+    await owner.query(`UPDATE "Rooms" SET "canBeShared" = false WHERE id = $1`, [shared]);
+    const noneFree = await fitsAt();
+    assert.deepEqual([noneFree.answer, noneFree.lessons![0]!.roomId, noneFree.roomless, noneFree.sharedRoom], ['FREE', null, true, undefined], 'no room is free: the brick is said to have none');
+    const chooserAt = await fitting.roomChoices({ brick: probeBrick, dayOfWeek: 2, startTime: '09:00' }, caller);
+    assert.equal(chooserAt.rooms.filter((row) => row.state === 'FREE').length, 0, 'the chooser has no free room at the time where the answer says there is none');
+    // The judge refuses the plain room that is held then, as the chooser says.
+    const judged = await masters.judgeMoves({ moves: [{ lessonId: moved, dayOfWeek: 2, startTime: '09:00', endTime: '10:00', roomId: plain }] }, caller);
+    assert.ok(judged.moves[0]!.refusals.some((refusal) => refusal.reason === 'ROOM'), 'the judge refuses the room that the chooser calls busy');
+    await owner.query(`UPDATE "Rooms" SET "canBeShared" = true WHERE id = $1`, [shared]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [holder]);
+    console.log('  ok  vad kan ligga här: a free room is given, only a shared room is not said to be none, and no free room is said to be none, as the chooser and the judge say');
+
     // The school's LOCK rule for the subject is the other half of the generator's rule (g524 M-1): a free room with seats enough, in a lesson of a subject the school
     // has locked to other rooms, is not a room the lesson may have. Ma is locked to 'Vanlig 30'; 'Annan 30' is free and as big, and says it is locked out.
     const other = await room('Annan 30', 30, false);

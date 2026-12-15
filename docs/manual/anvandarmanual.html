@@ -7954,6 +7954,24 @@
     helst i fältet <span class="ui">Sal</span>, och kontrollen prövar den när du
     sparar.
   </p>
+  <p>
+    <strong>Vad kan ligga här?</strong> Klickar du på en tom tid på brädet öppnas
+    <span class="ui">Lägg till lektion</span> med dagen och klockslaget du klickade
+    på. Överst står <span class="ui">Vad kan ligga här?</span>, stängt tills du
+    trycker <span class="ui">Fråga</span> (frågan går över hela året, så den ställs
+    först då). Den frågar vilka av brickorna under <span class="ui">Att lägga</span>
+    som får plats på den tiden och listar dem, de bästa först och de som får en
+    ledig sal före de som inte får någon: för varje står vilken sal brickan får
+    (<em>sal Sal 102</em>), <em>ingen ledig sal: läggs utan sal</em> eller, när den enda
+    lediga salen är en som flera lektioner får dela, <em>ingen sal vald: en delad sal kan
+    väljas efteråt</em> (kontrollen räknar platserna när du lägger).
+    <span class="ui">Lägg här</span> lägger brickan som <span class="ui">Att lägga</span>
+    gör, i den sal som står där, och kontrollen prövar den som varje annan läggning.
+    Det som inte går står under <em>Går inte här</em> med skälet, till exempel
+    <em>Engelska 8C i vägen</em> eller <em>stängd: Ramtid</em>. Ändrar du dag eller
+    klockslag i fälten ställs frågan om efter en stund. Frågan ändrar inget förrän du
+    trycker <span class="ui">Lägg här</span>.
+  </p>
   <h4>Lägg ändå: en lektion som står mot ramtiden eller lunchen med flit</h4>
   <p>
     Kontrollen säger nej till en lektion utanför stadiets ramtid och över
@@ -8750,6 +8768,22 @@
     på annat sätt säger dialogen att en låst lektion aldrig flyttas: lås upp den på
     brädet.
   </p>
+  <p>
+    <strong>Hela kedjan.</strong> <em>I vägen</em> säger bara vilka lektioner som
+    håller en tid, det första ledet. Under varje tid finns <span class="ui">Visa
+    kedjan för Måndag 09:00</span>: den frågar <span class="ui">Gör plats</span> för
+    brickan på den tiden (tre nivåer) och säger det första förslaget som den kedja det
+    är: varje lektion som flyttas med sin nivå, från var till var, och var brickan
+    läggs. Finns ingen kedja står varför, med samma meningar som
+    <span class="ui">Gör plats</span> har (<em>En låst lektion står i vägen …</em>).
+    Frågan ändrar ingenting: brickan läggs under <span class="ui">Att lägga</span> med
+    <span class="ui">Gör plats för den här tiden</span>. <span class="ui">Gör plats</span>
+    låser det den lägger, för en lagd lektion är handlagd och låst: en ny fråga efter
+    dina egna läggningar kan därför stanna på att en låst lektion står i vägen. Lås
+    upp dem om kedjan ska få flytta dem, med reglaget <span class="ui">Lås
+    lektion</span> på lektionen eller med <span class="ui">Lås upp omgången</span> när
+    de ingår i en omgång.
+  </p>
   <div class="note">
     <span class="label">Blev över betyder inte att det inte går</span>
     <p>
@@ -9229,7 +9263,9 @@
     <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
     <em>Möjliga tider</em>, de bästa först, var och en med vad den gör med veckan
     i övrigt (till exempel <em>färre håltimmar för eleverna</em>), och ett tryck på
-    en tid fyller i dag och start. Du kan också skriva <span class="ui">Dag</span>
+    en tid fyller i dag och start. Tiderna där en sal är ledig kommer först: en tid
+    där ingen sal som generatorn skulle välja är ledig står efter dem och säger
+    <em>ingen ledig sal</em>. Du kan också skriva <span class="ui">Dag</span>
     och <span class="ui">Start</span> själv. <span class="ui">Sal</span> är
     förvald till den sal generatorn själv hade tagit först. Med
     <em>Utan sal</em> läggs lektionen utan sal. <span class="ui">Lägg</span>
@@ -9247,7 +9283,11 @@
     som står i vägen flyttar, och brickan läggs i samma stund. Du ser förslagen på
     schemat och vad de kostar innan något ändras. Flytten och läggningen är en och
     samma sparning: nekas läggningen tas flytten tillbaka, så ingen blir
-    kvar med ett flyttat schema för en bricka som inte lades. Meddelandet säger att
+    kvar med ett flyttat schema för en bricka som inte lades. Har brickan ingen sal i
+    fältet får den den första lediga sal som passar när den läggs, efter att
+    lektionerna flyttats, och förslag med sal står före förslag utan sal; finns
+    ingen ledig sal står det <em>utan sal</em>. Har du valt <em>Utan sal</em> i fältet
+    får brickan ingen. Meddelandet säger att
     lektionen är lagd och låst och hur många lektioner som bytte tid. Det har
     <strong>ingen Ångra</strong>, eftersom Ångra inte tar bort en lagd lektion.
     Vägen tillbaka är versionen <em>Före byte</em> under

@@ -20,6 +20,7 @@ import { Loader2, Lock, Sparkles } from "lucide-react";
 import type { OpenSlotMatch } from "@/lib/placement-search";
 import type { LessonRecurrence, Person, Room, StudentGroup, Subject } from "@/lib/types";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
+import { WhatFitsHere, type WhatFitsHereProps } from "@/components/schedule/what-fits-here";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -87,6 +88,11 @@ export interface CreateLessonDialogProps {
   pending: boolean;
   /** The page's "no room" / "no teacher" select value. */
   none: string;
+  /**
+   * The door for "Vad kan ligga här?" (E19): which of the bricks of Att lägga fit at the day and clock the fields say. Left out, the dialog has none (a reader who cannot write,
+   * a page that has no tray).
+   */
+  whatFits?: Pick<WhatFitsHereProps, "yearId" | "revision" | "guard" | "onLaid">;
 }
 
 export function CreateLessonDialog({
@@ -106,6 +112,7 @@ export function CreateLessonDialog({
   onCreate,
   pending,
   none,
+  whatFits,
 }: CreateLessonDialogProps) {
   const t = useTranslations("timetable");
   const tCommon = useTranslations("common");
@@ -148,6 +155,16 @@ export function CreateLessonDialog({
         </DialogHeader>
         {draft ? (
           <div className="grid grid-cols-2 gap-4">
+            {whatFits ? (
+              <WhatFitsHere
+                {...whatFits}
+                dayOfWeek={Number(draft.dayOfWeek)}
+                startTime={draft.startTime}
+                subjectName={(subjectId) => subjects.find((subject) => subject.id === subjectId)?.name ?? ""}
+                groupName={(groupId) => groupById.get(groupId)?.name ?? ""}
+                roomName={(roomId) => rooms.find((room) => room.id === roomId)?.name ?? null}
+              />
+            ) : null}
             {/* Every Label points at its control. A Label beside a Radix
                 trigger is not tied to it otherwise, and a screen reader
                 heard the value ("Måndag", "Ingen sal") but never the field. */}

@@ -39628,6 +39628,9 @@
           },
           "otherRooms": {
             "type": "boolean"
+          },
+          "keepRoomless": {
+            "type": "boolean"
           }
         },
         "required": [
