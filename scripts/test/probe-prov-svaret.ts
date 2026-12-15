@@ -23,6 +23,7 @@
  *          removal the other way round; that is as it was and is not shown here. The write tries once more after a deadlock (g612 L-4), so that a write that was the victim
  *          would read "går" here as well: a try that was made again counts as a deadlock, or the check could no longer see an order of the write's own;
  *   (pr-e) nothing but the probe's own schools is touched.
+ *   (pr-g) in a session in Europe/Stockholm the version read is the one in the row, and the reason is written on every exam that was left out (g706 F-1).
  *   (pr-f) a write that is the victim of a deadlock is made again once and gives what it gives with nobody in its way (g621): a second writer holds the last exam the write
  *          locks and then asks for the first, which the write holds, and the write has waited longest, so the database ends it; its second try waits for the second writer's
  *          row and goes through when it is let go.
@@ -499,6 +500,36 @@ async function main(): Promise<void> {
         proxy.close();
         await proxied.$disconnect().catch(() => undefined);
       }
+    });
+
+    await check('(pr-g) i en session i Europe/Stockholm (g706 F-1): provets version läses som den i raden och skälet skrivs på varje prov, inte på inget', async () => {
+      const url = new URL(apiUrl);
+      url.searchParams.set('options', '-c TimeZone=Europe/Stockholm');
+      process.env['DATABASE_URL'] = url.toString();
+      const zoned = new PrismaService();
+      process.env['DATABASE_URL'] = apiUrl;
+      const planner = new ExamPlannerService(zoned, {} as never, {} as never) as unknown as Planner;
+      try {
+        // The precondition: the session is in Stockholm outside a transaction of the service's.
+        const [session] = await zoned.$queryRaw<Array<{ zone: string }>>`SELECT current_setting('TimeZone') AS zone`;
+        assert.equal(session!.zone, 'Europe/Stockholm');
+        const made = await world(3000 + SEED, 30, { settled: true });
+        const read = await zoned.withRls(made.user, (tx) => planner.readState(tx, made.S, made.dto), { timeoutMs: 120_000 });
+        const versions = new Map((await owner.$queryRawUnsafe<{ id: string; ms: string }[]>(`SELECT "id", (extract(epoch FROM "updatedAt") * 1000)::bigint::text AS ms FROM "Exams" WHERE "schoolId" = '${made.S}'`)).map((row) => [row.id, Number(row.ms)]));
+        for (const row of read.rows) assert.equal(row.updatedAt.getTime(), versions.get(row.id), `the version read of ${row.name} is the one in the row`);
+        const w: World = { ...made, read };
+        const plan = answer(w);
+        assert.ok(plan.unplaced.length > 0, 'the plan leaves some exam with a reason');
+        await planner.present(w.user, w.S, w.dto, w.read, plan);
+        const stored = new Map((await rowsOf(w.S)).map((row) => [row.id, row]));
+        for (const row of read.rows) {
+          const left = plan.unplaced.find((one) => one.examId === row.id);
+          assert.equal(stored.get(row.id)!.lastReason, left ? left.reason : null, `the reason of ${row.name}`);
+        }
+      } finally {
+        await zoned.$disconnect();
+      }
+      await sweep();
     });
 
     await check(`(pr-d) inget dödläge med den som håller många provrader, båda startordningarna${old ? ' (main:s tjänst likaså)' : ''}`, async () => {
