@@ -7668,7 +7668,7 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
 | `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
-| `scripts/bench/unit-engine.py` | E16's measurement of a subject's groups at one time, written as parallel blocks in the engine's request (§35.16); run by hand. |
+| `scripts/bench/unit-engine.py` | E16's measurement of a subject's groups at one time, written as parallel blocks in the engine's request (§35.17); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
 fixed seed, so CP-SAT repeats the same search exactly, with the budget in CP-SAT's *deterministic* time (operations counted, not seconds: the same on every machine) and a wall-clock limit a thousand times
@@ -8119,7 +8119,7 @@ The round itself took 9 to 20 s for all the bricks left, at a load of 40 to 50, 
 
 **Not measured.** The web (the HTTP layer, the page's own waiting), a person's time, *Generera* on a board laid this way (§35.11 asks it of the engine with the lessons held, in memory), the week of §35.12 in a school's form (it has blocks and odd weeks, which `db:seed-provskola` refuses; a follow-up), the spring half of a year with terms, and a second corpus week.
 
-### 35.16 A subject's groups at one time, asked of the engine (E16, omgång 18)
+### 35.17 A subject's groups at one time, asked of the engine (E16, omgång 18)
 
 **The question.** *Lägg det som går* reaches nine tenths and over by laying a subject's groups as one unit (§35.13). Is a week the engine cannot lay, or lays slowly, one it lays when it is told the same thing? **No rule came of it: nothing changes in the engine or the gateway.**
 
