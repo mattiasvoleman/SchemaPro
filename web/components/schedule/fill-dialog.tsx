@@ -153,7 +153,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const tEngine = useTranslations("engineMessages");
   const queryClient = useQueryClient();
   const tTray = useTranslations("boardTray");
-  const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision], queryFn: () => fetchTray(yearId), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
+  // A read of its own, with each group's years: the tray panel's read carries none, and under the panel's key this one could be answered by it.
+  const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision, "grades"], queryFn: () => fetchTray(yearId, { withGrades: true }), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
   const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
   const [classId, setClassId] = useState("");

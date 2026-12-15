@@ -62,9 +62,16 @@ describe('Att lägga: grundschemats bricklåda (e2e)', () => {
     expect(response.body.academicYearId).toBe(YEAR_ID);
     expect(response.body.bricks).toHaveLength(3);
     expect(response.body.tally).toEqual({ lessons: 3, laid: 0, placedByRow: 0, left: 3 });
-    // `gradeSpan` is the years of the group's pupils (E15b); the mocked school has neither pupils nor a year on its groups.
-    expect(response.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2, gradeSpan: null }, { studentGroupId: OTHER_GROUP_ID, left: 1, gradeSpan: null }]);
+    expect(response.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2 }, { studentGroupId: OTHER_GROUP_ID, left: 1 }]);
     expect(JSON.stringify(response.body)).not.toMatch(/firstName|lastName|email/);
+  });
+
+  it('adds each group\'s years with withGrades=1 and only then (E15b)', async () => {
+    const asked = await tray(`academicYearId=${YEAR_ID}&withGrades=1`).set('x-test-user', asUser({})).expect(200);
+    // The mocked school has neither pupils nor a year on its groups.
+    expect(asked.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2, gradeSpan: null }, { studentGroupId: OTHER_GROUP_ID, left: 1, gradeSpan: null }]);
+    const other = await tray(`academicYearId=${YEAR_ID}&withGrades=0`).set('x-test-user', asUser({})).expect(200);
+    expect(other.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2 }, { studentGroupId: OTHER_GROUP_ID, left: 1 }]);
   });
 
   it('shows the bricks of one class when groupId is given, with the year\'s tally', async () => {

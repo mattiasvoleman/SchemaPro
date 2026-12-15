@@ -421,7 +421,6 @@ export const CONFLICT_ANSWERS: ReadonlySet<string> = new Set<string>([
   'BoardFillController_propose',
   'BoardFillController_releaseLessons',
   'BoardTrayController_lay',
-  'BoardTrayController_trayOfYear',
   'CalendarController_publish',
   'CalendarFeedsController_create',
   'CalendarLessonsController_assignSubstitute',

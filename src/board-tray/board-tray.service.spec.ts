@@ -140,7 +140,7 @@ describe('BoardTrayService: Att lägga', () => {
     expect(one.bricks.every((brick) => brick.studentGroupId === G7B)).toBe(true);
     expect(one.bricks).toHaveLength(2);
     expect(one.tally).toMatchObject({ lessons: 5, laid: 0, left: 5 });
-    expect(one.groups).toEqual(expect.arrayContaining([{ studentGroupId: G7A, left: 3, gradeSpan: null }, { studentGroupId: G7B, left: 2, gradeSpan: null }]));
+    expect(one.groups).toEqual(expect.arrayContaining([{ studentGroupId: G7A, left: 3 }, { studentGroupId: G7B, left: 2 }]));
   });
 
   it('is a 404 for a year that is not the school\'s', async () => {
@@ -179,7 +179,7 @@ describe('BoardTrayService: Att lägga', () => {
     posts = [post({ id: POST_KEM, studentGroupId: G7B, subjectId: KEM, lessonsPerWeek: 1 }), post()];
     lessons = [lesson({ id: 'kem', studentGroupId: G7B, subjectId: KEM, isLocked: true })];
     const tray = await service.trayOfYear(YEAR, undefined, testUser());
-    expect(tray.groups).toEqual([{ studentGroupId: G7A, left: 3, gradeSpan: null }, { studentGroupId: G7B, left: 0, gradeSpan: null }]);
+    expect(tray.groups).toEqual([{ studentGroupId: G7A, left: 3 }, { studentGroupId: G7B, left: 0 }]);
   });
 
   it('lets a lesson of a parallel block that is placed answer one lesson of each member, as the week of förläggningar does', async () => {
@@ -227,6 +227,7 @@ describe('BoardTrayService: Att lägga', () => {
       { id: PIA, studentGroupId: G7A },
       { id: OLLE, studentGroupId: G7B },
     ];
+    const ASKED = { withGrades: true };
     const ids = (filter: unknown): string[] => (typeof filter === 'string' ? [filter] : (filter as { in: string[] }).in);
     const school = (yearOfSecondClass: number, members: string[]): void => {
       posts = [post(), post({ id: POST_KEM, studentGroupId: MA71, subjectId: KEM, lessonsPerWeek: 2 })];
@@ -241,7 +242,18 @@ describe('BoardTrayService: Att lägga', () => {
       );
       tx['studentGroupMember']!['findMany']!.mockResolvedValue(members.map((studentId) => ({ studentId, studentGroupId: MA71 })));
     };
-    const spanOf = async (groupId: string) => (await service.trayOfYear(YEAR, undefined, testUser())).groups.find((group) => group.studentGroupId === groupId);
+    const spanOf = async (groupId: string) => (await service.trayOfYear(YEAR, undefined, testUser(), ASKED)).groups.find((group) => group.studentGroupId === groupId);
+
+    it('reads no class list, and sends no years, for a read that does not ask for them (the tray panel, after every brick laid)', async () => {
+      school(7, [PIA, OLLE]);
+      const basis = jest.spyOn(projectedRosters, 'rostersOfYear');
+      const tray = await service.trayOfYear(YEAR, undefined, testUser());
+      expect(tray.groups).toEqual([{ studentGroupId: MA71, left: 2 }, { studentGroupId: G7A, left: 3 }].sort((a, b) => (a.studentGroupId < b.studentGroupId ? -1 : 1)));
+      expect(basis).not.toHaveBeenCalled();
+      expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['studentGroupMember']!['findMany']).not.toHaveBeenCalled();
+      basis.mockRestore();
+    });
 
     it("counts a teaching group with no year in its members' classes' year", async () => {
       school(7, [PIA, OLLE]);
@@ -262,7 +274,7 @@ describe('BoardTrayService: Att lägga', () => {
     it('is not refused for a year whose class lists cannot be counted yet, and says no years', async () => {
       school(7, [PIA]);
       const refused = jest.spyOn(projectedRosters, 'rostersOfYear').mockRejectedValue(new ConflictException('inte aktiverat'));
-      const tray = await service.trayOfYear(YEAR, undefined, testUser());
+      const tray = await service.trayOfYear(YEAR, undefined, testUser(), ASKED);
       expect(tray.bricks).toHaveLength(5);
       expect(tray.groups.map((group) => group.gradeSpan)).toEqual([undefined, undefined]);
       refused.mockRestore();
@@ -271,7 +283,7 @@ describe('BoardTrayService: Att lägga', () => {
     it("passes on any other refusal of the class lists", async () => {
       school(7, [PIA]);
       const refused = jest.spyOn(projectedRosters, 'rostersOfYear').mockRejectedValue(new ForbiddenException('bara personal'));
-      await expect(service.trayOfYear(YEAR, undefined, testUser())).rejects.toThrow(ForbiddenException);
+      await expect(service.trayOfYear(YEAR, undefined, testUser(), ASKED)).rejects.toThrow(ForbiddenException);
       refused.mockRestore();
     });
   });

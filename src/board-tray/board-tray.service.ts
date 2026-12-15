@@ -95,7 +95,7 @@ export interface BoardTrayResponse {
   };
   /**
    * For each class with a post, the bricks it has left: the number beside the class in the picker. `gradeSpan` is the years the group's pupils are in, by the rule Lägg det som går asks a year by
-   * (bricksAsked in board-fill.service.ts: a teaching group has no year of its own, its members' classes have). Only the page's read gives it.
+   * (bricksAsked in board-fill.service.ts: a teaching group has no year of its own, its members' classes have). Only a read that asks for it (`withGrades`) gives it.
    */
   groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }>;
 }
@@ -123,11 +123,11 @@ export class BoardTrayService {
     private readonly masters: MasterLessonsService,
   ) {}
 
-  /** The year's tray, every administrator's read, with the bricks of one class when `groupId` is given. */
-  async trayOfYear(academicYearId: string, groupId: string | undefined, user: AuthenticatedUser): Promise<BoardTrayResponse> {
+  /** The year's tray, every administrator's read, with the bricks of one class when `groupId` is given, and each group's years when `withGrades` asks for them. */
+  async trayOfYear(academicYearId: string, groupId: string | undefined, user: AuthenticatedUser, { withGrades = false }: { withGrades?: boolean } = {}): Promise<BoardTrayResponse> {
     return this.prisma.withRls(user, async (tx) => {
       const tray = await this.trayIn(tx, academicYearId, groupId);
-      return { ...tray, groups: await this.withGradeSpans(tx, user, academicYearId, tray.groups) };
+      return withGrades ? { ...tray, groups: await this.withGradeSpans(tx, user, academicYearId, tray.groups) } : tray;
     });
   }
 

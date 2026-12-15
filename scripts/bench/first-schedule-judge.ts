@@ -11,8 +11,8 @@
  *   --passes 6          högst så många pass över det som blev över; ett pass som inte lägger något avslutar körningen
  *   --reset             gör om provskolan först (npm run db:seed-provskola -- --reset), så att brädet är tomt; utan den körs den på brädet som det står
  *   --room-names mixed|by-type   med --reset: namnen på salarna (`Sal 01` i id:ns ordning, standard, eller `Gymnastiksal 1`: se PlanOptions.roomNames i prisma/provskola.ts)
- *   --group-years       med --reset: undervisningsgrupperna får ett år (som en skola som fyllt i *Årskurs* för dem har), så att omgångarna tar årskurs för årskurs som M10:s;
- *                       utan den gör seeden dem som de är utan: en undervisningsgrupp har inget år och kommer sist
+ *   --group-years       med --reset: undervisningsgrupperna får ett eget värde i fältet *Årskurs* (som en skola som fyllt i det har). Sedan E15b räknar dialogen en grupps år ur medlemmarnas
+ *                       klasser, och fältet gäller bara en grupp utan medlemmar, så flaggan ändrar inte vad som läggs (utan den har en undervisningsgrupp inget eget år, och det spelar ingen roll)
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -129,7 +129,7 @@ async function main(): Promise<void> {
   const groupRows = (await owner.query(`SELECT id, name, "gradeLevel" FROM "StudentGroups" WHERE "schoolId" = $1`, [admin.schoolId])).rows as Array<{ id: string; name: string; gradeLevel: number | null }>;
 
   type Tray = { bricks: Brick[]; tally: { lessons: number; laid: number; left: number }; groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }> };
-  const readTray = async (): Promise<Tray> => (await tray.trayOfYear(yearId, undefined, user)) as unknown as Tray;
+  const readTray = async (): Promise<Tray> => (await tray.trayOfYear(yearId, undefined, user, { withGrades: true })) as unknown as Tray;
   const named = (list: readonly Brick[]) => list.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth }));
 
   const first = await readTray();

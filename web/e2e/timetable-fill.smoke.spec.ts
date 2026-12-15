@@ -141,13 +141,13 @@ test("Lägg det som går: the dialog with a proposal passes axe in both themes, 
 test("Lägg det som går in rounds: more bricks than a proposal holds go a year at a time, the dialog says so and stays, and it fits a phone with a wide font", async ({ page, baseURL }) => {
   await page.route("**/api/v1/board-tray?**", async (route) => {
     const response = await route.fetch();
-    const tray = (await response.json()) as { bricks: Array<Record<string, unknown>>; groups: Array<{ studentGroupId: string; left: number }>; tally: { left: number } };
+    const tray = (await response.json()) as { bricks: Array<Record<string, unknown>>; groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } }>; tally: { left: number } };
     const [parked, laid] = tray.bricks;
     const many = (brick: Record<string, unknown>, count: number) => Array.from({ length: count }, (_, index) => ({ ...brick, nth: index + 1 }));
     tray.bricks = [...many(laid!, 120), ...many({ ...parked!, teacherId: laid!.teacherId, cannotPlace: null, lessonId: null }, 80), parked!];
     tray.groups = [
-      { studentGroupId: laid!.studentGroupId as string, left: 120 },
-      { studentGroupId: parked!.studentGroupId as string, left: 81 },
+      { studentGroupId: laid!.studentGroupId as string, left: 120, gradeSpan: { min: 7, max: 7 } },
+      { studentGroupId: parked!.studentGroupId as string, left: 81, gradeSpan: { min: 8, max: 8 } },
     ];
     tray.tally.left = 201;
     await route.fulfill({ response, json: tray });

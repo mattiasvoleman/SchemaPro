@@ -111,7 +111,7 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       const only7B = await tray.trayOfYear(a.year, a.classId.get('7B'), a.caller);
       assert.equal(only7B.bricks.length, 0);
       assert.deepEqual(only7B.tally, after.tally);
-      assert.deepEqual(after.groups.find((entry) => entry.studentGroupId === a.classId.get('7A')), { studentGroupId: a.classId.get('7A'), left: 3, gradeSpan: { min: 7, max: 7 } });
+      assert.deepEqual(after.groups.find((entry) => entry.studentGroupId === a.classId.get('7A')), { studentGroupId: a.classId.get('7A'), left: 3 });
     });
 
     await check('(al-e) a lesson on the tray is a brick, namely itself; a lesson Generera wrote from a förläggning answers by its row, and by itself when the row is gone', async () => {
@@ -316,7 +316,9 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
           [c.school, c.year, c.subjectId.get('Matematik'), c.classId.get(group), c.teacherId.get('T1')],
         );
       }
-      const groups = (await tray.trayOfYear(c.year, undefined, c.caller)).groups;
+      // A read that does not ask sends none.
+      assert.ok((await tray.trayOfYear(c.year, undefined, c.caller)).groups.every((entry) => entry.gradeSpan === undefined));
+      const groups = (await tray.trayOfYear(c.year, undefined, c.caller, { withGrades: true })).groups;
       const spanOf = (key: string) => groups.find((entry) => entry.studentGroupId === c.classId.get(key))?.gradeSpan;
       assert.deepEqual(spanOf('Ma71'), { min: 7, max: 7 });
       assert.deepEqual(spanOf('Mix'), { min: 7, max: 8 });

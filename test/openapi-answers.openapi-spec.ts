@@ -29,6 +29,15 @@ const REPORTED_PER_ROW: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Routes that reach a ConflictException and catch it: the reading cannot see the catch, and the route answers 200 (or its other answers) in the place of the 409. Only the 409 is left
+ * out of the document; the 404 of such a route stays. An entry the reading no longer finds, or a route that is gone, fails below.
+ */
+const CONFLICT_CAUGHT: Readonly<Record<string, string>> = {
+  BoardTrayController_trayOfYear:
+    "the class lists of a year two steps ahead cannot be counted (R6's 409 from rostersOfYear) and the tray answers all the same, with no years for the groups' pupils (board-tray.service.ts, withGradeSpans)",
+};
+
+/**
  * Routes whose 404 the reading cannot see: an `update` or a `delete` of a row that is not there is a P2025, which the filter answers 404 (http-exception.filter.ts), and no
  * NotFoundException stands on the way. Listed one at a time with the line that gives it; an entry the reading finds by itself is redundant and fails below.
  */
@@ -67,7 +76,7 @@ const render = (notFound: readonly string[], conflict: readonly string[]): strin
 /** What the document lists: the reading, less the routes that answer with a report, and the routes the filter gives a 404 the reading cannot see. */
 const listed = (answers: ProblemAnswers, documented: ReadonlySet<string>) => ({
   notFound: [...new Set([...answers.notFound.filter((id) => !(id in REPORTED_PER_ROW)), ...Object.keys(FOUND_BY_THE_FILTER)])].filter((id) => documented.has(id)).sort(),
-  conflict: answers.conflict.filter((id) => !(id in REPORTED_PER_ROW) && documented.has(id)),
+  conflict: answers.conflict.filter((id) => !(id in REPORTED_PER_ROW) && !(id in CONFLICT_CAUGHT) && documented.has(id)),
 });
 
 describe('src/openapi/problem-answers.ts (openapi)', () => {
@@ -117,6 +126,10 @@ describe('src/openapi/problem-answers.ts (openapi)', () => {
     for (const id of Object.keys(REPORTED_PER_ROW)) {
       if (!documented.has(id)) wrong.push(`${id}: in REPORTED_PER_ROW but not a route of the document`);
       else if (!answers.notFound.includes(id) && !answers.conflict.includes(id)) wrong.push(`${id}: in REPORTED_PER_ROW but the reading does not list it any more, so the exception has no reason left`);
+    }
+    for (const id of Object.keys(CONFLICT_CAUGHT)) {
+      if (!documented.has(id)) wrong.push(`${id}: in CONFLICT_CAUGHT but not a route of the document`);
+      else if (!answers.conflict.includes(id)) wrong.push(`${id}: in CONFLICT_CAUGHT but the reading does not find a ConflictException on its way any more, so the exception has no reason left`);
     }
     for (const id of Object.keys(FOUND_BY_THE_FILTER)) {
       if (!documented.has(id)) wrong.push(`${id}: in FOUND_BY_THE_FILTER but not a route of the document`);
