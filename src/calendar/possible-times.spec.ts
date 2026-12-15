@@ -593,7 +593,7 @@ describe('the order is the written cost', () => {
   });
 
   it('puts the earlier time first when two cost the same', () => {
-    const tie = (day: number, start: number) => ({ dayOfWeek: day, startMinutes: start, endMinutes: start + 60, rooms: new Map(), roomChanged: false, roomless: false, costs: [], wishes: { met: 0, avoided: 0 }, score: 3 });
+    const tie = (day: number, start: number) => ({ dayOfWeek: day, startMinutes: start, endMinutes: start + 60, rooms: new Map(), roomChanged: false, roomless: false, sharedRoom: false, costs: [], wishes: { met: 0, avoided: 0 }, score: 3 });
     expect([tie(2, 480), tie(1, 540), tie(1, 480)].sort(byScore).map((entry) => [entry.dayOfWeek, entry.startMinutes])).toEqual([
       [1, 480],
       [1, 540],
