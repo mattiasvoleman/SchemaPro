@@ -659,7 +659,8 @@ def test_a_tight_week_names_the_fullest_teachers_by_their_requirements_and_says_
     assert {row.params["fullTeachers"] for row in rows} == {3}
     assert rows[0].params == {
         "requirements": 1, "demandMinutes": 1350, "capacityMinutes": 1400, "percent": 96,
-        "freeMinutes": 160, "fullTeachers": 3, "threshold": 85, "days": 1, "weekDays": 5,
+        # 1,350 less 85 % of 1,400 (1,190) is 160, and a teacher at 1,190 of 1,400 is at 85 % exactly: still full. One more brings them under.
+        "freeMinutes": 161, "fullTeachers": 3, "threshold": 85, "days": 1, "weekDays": 5,
     }
     # Named by their requirements and never by an id: the gateway has no name for a teacher to give.
     assert all(row.requirement_ids and row.resource_ids == row.requirement_ids for row in rows)
@@ -704,3 +705,51 @@ def test_an_old_gateways_row_still_reads_and_the_new_fields_default_to_nothing()
     year = WeekCheckYear.model_validate({"year": 8, "demandMinutes": 2010, "capacityMinutes": 2350, "percent": 85, "over": False})
     assert (year.free_minutes, year.widen_minutes, year.short_minutes) == (0, 0, 0)
     assert set(year.model_dump(by_alias=True)) == YEAR_KEYS
+
+
+def test_a_teacher_is_counted_in_each_real_week_and_never_in_the_sum_of_the_terms() -> None:
+    """Five posts of 400 minutes, one in each of five periods, are a teacher at 400 minutes a week, not at 2,000 (92 % of 2,175).
+
+    _weeks_and_requests keeps the autumn and the spring out of one count ("a teacher with 1,370 minutes of hemkunskap in each term is
+    counted with 1,370 in the autumn's request and 1,370 in the spring's, never with their sum"); the rows of the full teachers read
+    the week the same way, or a school with terms is told that a teacher is full who has a week of a fifth of the room.
+    """
+    payload = wl._year(class_lessons=24)
+    teacher = str(uuid4())
+    for period in range(5):
+        payload["requirements"].append({  # type: ignore[attr-defined]
+            "id": str(uuid4()), "subjectId": str(uuid4()), "studentGroupId": wl.GROUPS[4], "teacherId": teacher,
+            "lessonsPerWeek": 8, "minutesPerLesson": 50, "studentGroupSize": 20, "minGradeLevel": 8, "maxGradeLevel": 8,
+            "periods": [number == period for number in range(5)],
+        })
+    request = _request(payload)
+    assert len(scheduler_solver._weeks_and_requests(request)) == 5
+
+    response = _checker().check_week(request)
+
+    assert response.verdict == "TIGHT" and response.conflicts is not None
+    assert [row for row in response.conflicts.conflicts if row.code == "TIGHT_TEACHER_LOAD"] == []
+
+
+def test_a_teacher_full_in_every_term_is_named_by_one_terms_posts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sum of the four terms is past the room, which the old count took for the hours verdict's refusal and said nothing."""
+    request = _request(_cut_into_periods(wl._year(class_lessons=27), 4))
+    _with_rooms(monkeypatch, {0: 1400})
+
+    response = _checker().check_week(request)
+
+    assert response.verdict == "TIGHT" and response.conflicts is not None
+    (row,) = [row for row in response.conflicts.conflicts if row.code == "TIGHT_TEACHER_LOAD"]
+    assert (row.params["demandMinutes"], row.params["capacityMinutes"], row.params["percent"], row.params["requirements"]) == (1350, 1400, 96, 1)
+    assert len(row.requirement_ids) == 1
+
+
+def test_a_teacher_at_the_threshold_exactly_has_a_minute_to_lose_and_not_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A year is tight above 85 %; a teacher is full at 85 % or more. 850 of 1,000 is full, and 849 is the first week that is not."""
+    request = _request(wl._year(class_lessons=27))
+    (teacher, requirements), *_ = scheduler_solver._teacher_week(request.requirements)[2].items()
+    monkeypatch.setattr(scheduler_solver, "_teacher_week", lambda _requirements: ({teacher: 850}, {teacher: 50}, {teacher: requirements}))
+    _with_rooms(monkeypatch, {0: 1000})
+
+    (row,) = _checker()._full_teacher_details(request)  # the grid is the one the solver made for the week
+    assert (row.params["percent"], row.params["freeMinutes"]) == (85, 1)

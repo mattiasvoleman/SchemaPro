@@ -6869,6 +6869,67 @@ describe('OptimizationProxyService', () => {
       expect(sent).not.toContain(TEACHER_ID);
     });
 
+    it('names a full teacher (TIGHT_TEACHER_LOAD) by the timplan rows they give, and never the teacher', async () => {
+      /*
+       * M13: beside a tight year's row a TIMEOUT carries one row for each of the fullest teachers. The row is named as the hours
+       * verdict's is (the rows in resourceIds, as the engine's anonymous ids, come back as the Timplan page's rows), and the
+       * counts and minutes are numbers that leave as they came. No id of the teacher leaves in any field.
+       */
+      const SVENSKA = '99999999-9999-4999-8999-999999999999';
+      arrange({
+        requirements: [
+          requirement({ subject: { requiredRoomTypeId: null, name: 'Matematik' } }),
+          requirement({ id: SVENSKA, subjectId: 'svenska', subject: { requiredRoomTypeId: null, name: 'Svenska' } }),
+        ],
+        groups: [{ id: GROUP_ID, gradeLevel: 7, kind: 'CLASS', name: '7A' }],
+      });
+      const params = { requirements: 2, demandMinutes: 2160, capacityMinutes: 2325, percent: 92, freeMinutes: 184, fullTeachers: 3, threshold: 85, days: 5, weekDays: 5 };
+      let anonymousTeacher = '';
+      http.post.mockImplementation((_url: string, payload: any) => {
+        anonymousTeacher = payload.requirements[0].teacherId;
+        const rows = payload.requirements.map((row: any) => row.id);
+        return of({
+          data: {
+            requestId: payload.requestId,
+            status: 'TIMEOUT',
+            lessons: [],
+            conflicts: {
+              summary: 'No timetable was found within 180 s.',
+              summaryCode: 'TIGHT_WEEK_TIMEOUT',
+              summaryParams: { budget: 180, grades: '7', demandMinutes: 2115, capacityMinutes: 2200, percent: 96 },
+              conflicts: [
+                {
+                  category: 'REQUIREMENT_DEMAND',
+                  code: 'TIGHT_TEACHER_LOAD',
+                  params,
+                  message: 'One teacher gives the lessons of 2 requirements.',
+                  requirementIds: rows,
+                  roomIds: [],
+                  constraintIds: [],
+                  resourceIds: rows,
+                },
+              ],
+            },
+          },
+        });
+      });
+
+      const result = await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+
+      expect(result.conflicts?.conflicts).toEqual([
+        expect.objectContaining({
+          code: 'TIGHT_TEACHER_LOAD',
+          params,
+          resourceIds: [REQ_ID, SVENSKA],
+          resourceNames: ['Matematik för 7A', 'Svenska för 7A'],
+        }),
+      ]);
+      const sent = JSON.stringify(result.conflicts);
+      expect(anonymousTeacher).not.toBe('');
+      expect(sent).not.toContain(anonymousTeacher);
+      expect(sent).not.toContain(TEACHER_ID);
+    });
+
     it('quotes the API’s own wait in whole seconds, rounded up', () => {
       // 50 ms in this spec's configuration: a part of a second is a second,
       // never a zero the page would read as "no wait".

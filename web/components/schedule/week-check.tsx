@@ -110,7 +110,7 @@ function YearLines({ years }: { years: WeekCheckYear[] }) {
           </li>
         ))}
       </ul>
-      {saysMinutes ? <p className="max-w-prose text-xs text-muted-foreground">{t("yearsBound")}</p> : null}
+      {saysMinutes ? <p className="max-w-prose text-sm text-muted-foreground">{t("yearsBound")}</p> : null}
     </>
   );
 }

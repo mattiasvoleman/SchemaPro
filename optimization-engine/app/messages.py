@@ -1177,7 +1177,7 @@ MESSAGES: dict[str, str] = {
         "requirements}}, and they need at least {demandMinutes} of the {capacityMinutes} minutes "
         "their lessons can take ({percent} %). {fullTeachers, plural, one {That is the one teacher} "
         "other {That is one of the # teachers}} at {threshold} % or more of their time. At least "
-        "{freeMinutes} minutes less a week would bring them under it."
+        "{freeMinutes, plural, one {# minute} other {# minutes}} less a week would bring them under it."
     ),
     # The week load stopped at its own deadline (SchedulerSolver.WEEK_LOAD_SECONDS) before
     # it had counted every year, so a year without a line above is NOT counted:

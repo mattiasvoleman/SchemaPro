@@ -2473,8 +2473,8 @@
         "SLOW_SETUP": "Kontrollerna, läsningen av startschemat och förberedelserna tog {setup, number} s av körningens {total, number} s.",
         "NOTHING_FOUND": "Ingen orsak kunde mätas."
       },
-      "tightYear": "{grades, select, any {Klasser med okänd årskurs} other {Åk {grades}}}: minst {percent, number} %{freeMinutes, plural, =0 {} other {, minst {freeMinutes, number} minuter att frigöra}}",
-      "fullTeachers": "{count, plural, one {En lärare ligger} other {# lärare ligger}} på minst {threshold, number} % av sin tid. Raderna under Upptäckta konflikter säger vilka, med de poster var och en har.",
+      "tightYear": "{grades, select, any {Klasser med okänd årskurs} other {Åk {grades}}}: minst {percent, number} %{freeMinutes, plural, =0 {} other {, minst {freeMinutes, plural, one {# minut} other {# minuter}} att frigöra}}",
+      "fullTeachers": "{count, plural, one {En lärare ligger} other {# lärare ligger}} på minst {threshold, number} % av sin tid. {count, plural, one {Raden under Upptäckta konflikter tar upp läraren, med de poster hen har.} other {Raderna under Upptäckta konflikter tar upp högst tolv av dem, med de poster var och en har.}}",
       "tightYearsBound": "Siffrorna är minst-tal: en årskurs kan vara fullare än sin siffra säger, och två årskursers procent går inte att jämföra.",
       "weekLoadCut": "Räkningen av årskursernas minsta vecka hann inte med alla årskurser. En årskurs utan siffra här är inte räknad, vilket inte är detsamma som att den ligger under {percent, number} %.",
       "weekLoadCutPlain": "Räkningen av årskursernas minsta vecka hann inte med alla årskurser. En årskurs utan siffra här är inte räknad, vilket inte är detsamma som att den ligger under tröskeln som räkningen jämför med.",
@@ -2482,7 +2482,7 @@
       "next": {
         "RULES_MEASURED": "Lätta på regeln som raderna under Upptäckta konflikter pekar ut och kör igen.",
         "PROBE_CHANGED_WEEK": "Läs raderna under Upptäckta konflikter: de säger vad provet ändrade i veckan. Det är ingen regel att lätta, utan en ändring av underlaget.",
-        "TIGHT_WEEK": "Frigör tid i de årskurserna: egen lärare per parallell grupp och block, eller vidga ramtiderna. Ingen av dem är mätt räcka för att få ett schema. En körning till på samma underlag ger samma besked. Hur du ändå får ett första schema, med brädet, står i handboken, avsnitt 3.9 Ditt första schema.",
+        "TIGHT_WEEK": "Frigör tid i de årskurserna: egen lärare per parallell grupp och block, eller vidga ramtiderna. Ingen av dem har räckt i de körningar som gjorts. En körning till på samma underlag ger samma besked. Hur du ändå får ett första schema, med brädet, står i handboken, avsnitt 3.9 Ditt första schema.",
         "SHORT_CLOCK": "Den här körningen fick kortare tid än motorn brukar ha, och en körning till på samma vecka får oftast ungefär lika kort tid. Hör av dig till den som driver tjänsten.",
         "SLOW_SETUP": "Förberedelserna tar oftast ungefär lika lång tid vid nästa körning på samma vecka. Hör av dig till den som driver tjänsten.",
         "NOTHING_FOUND": "Kör igen. Kontrollera veckan säger om veckan redan är för full innan du kör."
@@ -2665,9 +2665,9 @@
     "atLeast": "Siffrorna är lägst så höga: räkningen hann inte klart.",
     "tightBody": "En så trång vecka är svår att lägga, och mer tid kanske inte räcker. Raderna nedan säger vad som tar tid.",
     "impossibleBody": "Generera skulle neka veckan inom några sekunder. Rätta orsakerna nedan först.",
-    "yearTight": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden{freeMinutes, plural, =0 {.} other {: minst {freeMinutes} minuter mindre i veckan, eller minst {widenMinutes} minuter mer i ramtiderna, tar {grades, select, any {dem} other {årskursen}} under gränsen för en trång vecka.}}",
+    "yearTight": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden{freeMinutes, plural, =0 {.} other {: veckan måste minska med minst {freeMinutes, plural, one {# minut} other {# minuter}}, eller ramtiderna ge minst {widenMinutes, plural, one {# minut} other {# minuter}} mer, för att {grades, select, any {klasserna} other {årskursen}} ska komma under gränsen för en trång vecka.}}",
     "yearsBound": "Minuterna är minst-tal, räknade ur veckans lektioner och ramtider: de säger hur mycket som minst måste bort för att komma under gränsen, inte att veckan då går att lägga.",
-    "yearOver": "{grades, select, any {Klasserna med okänd årskurs behöver} other {Åk {grades} behöver}} mer än ramtiden ger: minst {demandMinutes} av {capacityMinutes} minuter{shortMinutes, plural, =0 {.} other {, så minst {shortMinutes} minuter saknar plats i ramtiden.}}",
+    "yearOver": "{grades, select, any {Klasserna med okänd årskurs behöver} other {Åk {grades} behöver}} mer än ramtiden ger: minst {demandMinutes} av {capacityMinutes} minuter{shortMinutes, plural, =0 {.} other {, så minst {shortMinutes, plural, one {# minut} other {# minuter}} saknar plats i ramtiden.}}",
     "refusedTitle": "Veckan kan inte läggas som den är",
     "notRun": "Det här kördes inte",
     "skipped": {
@@ -7224,7 +7224,7 @@
     "PROBE_NOTHING_HELPED_WITH_TRAVEL": "Inget schema hittades inom {budget} s, och ingen av de {rules, plural, one {# regel} other {# regler}} som provades gjorde att ett dök upp. Restiden provades först, och de andra reglerna fick bara den tid som blev över. Veckan kan helt enkelt vara stor — prova med längre tid.",
     "TIGHT_WEEK_TIMEOUT": "Inget schema hittades inom {budget} s. Veckan för {grades, select, any {klasserna med okänd årskurs} other {åk {grades}}} är trång: lektionerna, växlingstiden mellan dem och lunchen behöver minst {demandMinutes} av de {capacityMinutes} minuter som ramtiderna lämnar ({percent} %). En så trång vecka är svår att lägga, och mer tid kanske inte räcker; frigör tid enligt orsakerna nedan.",
     "TIGHT_WEEK_LOAD": "{grades, select, any {Klasserna med okänd årskurs behöver} other {Åk {grades} behöver}} minst {demandMinutes} av de {capacityMinutes} minuter som ramtiderna lämnar ({percent} %).",
-    "TIGHT_TEACHER_LOAD": "En lärare ger lektionerna i {requirements, plural, one {# post} other {# poster}}, och de behöver minst {demandMinutes} av de {capacityMinutes} minuter som lärarens lektioner kan ta i anspråk ({percent} %). {fullTeachers, plural, one {Det är den enda läraren} other {Det är en av de # lärarna}} som ligger på {threshold} % eller mer av sin tid. Minst {freeMinutes} minuter mindre i veckan skulle ta läraren under det.",
+    "TIGHT_TEACHER_LOAD": "En lärare ger lektionerna i {requirements, plural, one {# post} other {# poster}}, och de behöver minst {demandMinutes} av de {capacityMinutes} minuter som lärarens lektioner kan ta i anspråk ({percent} %). {fullTeachers, plural, one {Det är den enda läraren} other {Det är en av de # lärarna}} som ligger på {threshold} % eller mer av sin tid. Minst {freeMinutes, plural, one {# minut} other {# minuter}} mindre i veckan skulle ta läraren under det.",
     "WEEK_LOAD_NOT_COUNTED": "Räkningen av årskursernas minsta vecka hann inte med alla årskurser inom sina {seconds} s. En årskurs utan rad här är inte räknad, vilket inte är detsamma som att den ligger under {percent} %.",
     "PROBE_ONE_RULE_HELPED": "Inget schema hittades inom {budget} s, men veckan gick att lösa när en enda regel lättades. {rules, plural, one {Regeln står nedan} other {De # reglerna står nedan}} — en mätning, inte ett bevis.",
     "PROBE_SOLVED_WITHOUT_CHANGEOVER": "Med marginalen mellan lektioner satt till 0 hittades ett schema på {seconds} s.",

@@ -3277,39 +3277,47 @@ class SchedulerSolver:
         a week that reaches here has none. Nothing is said of a week that no year makes tight, so no
         verdict changes because of these rows.
         """
-        week_minutes, _longest, requirements_of = _teacher_week(request.requirements)
-        if not week_minutes:
-            return []
-        rooms = self._teacher_rooms(request, requirements_of)
+        # A TEACHER'S WEEK IS A REAL WEEK'S, never the sum of the terms or of the odd and even weeks
+        # (_weeks_and_requests: 1,370 minutes in the autumn and 1,370 in the spring are two weeks of 1,370, as the
+        # hours verdict counts them). Each teacher is judged in the week where they are fullest.
         slot_minutes = self._grid.slot_minutes
-        full: list[tuple[float, str, UUID, int, int]] = []
-        for teacher_id, demand in week_minutes.items():
-            capacity = sum(rooms[teacher_id].values()) * slot_minutes
-            if capacity <= 0 or demand > capacity:
+        threshold = Fraction(self.TIGHT_WEEK_LOAD).limit_denominator(1000)
+        fullest: dict[UUID, tuple[float, int, int, dict[int, int], list[AnonymousRequirement]]] = {}
+        for _label, week in self._solved_weeks(_weeks_and_requests(request)):
+            week_minutes, _longest, requirements_of = _teacher_week(week.requirements)
+            if not week_minutes:
                 continue
-            load = demand / capacity
-            if load >= self.TIGHT_WEEK_LOAD:
-                full.append((load, str(teacher_id), teacher_id, demand, capacity))
-        full.sort(key=lambda row: (-row[0], row[1]))
+            rooms = self._teacher_rooms(week, requirements_of)
+            for teacher_id, demand in week_minutes.items():
+                capacity = sum(rooms[teacher_id].values()) * slot_minutes
+                if capacity <= 0 or demand > capacity:
+                    continue
+                load = demand / capacity
+                held = fullest.get(teacher_id)
+                if load >= self.TIGHT_WEEK_LOAD and (held is None or load > held[0]):
+                    fullest[teacher_id] = (load, demand, capacity, rooms[teacher_id], requirements_of[teacher_id])
+        full = sorted(fullest.items(), key=lambda item: (-item[1][0], str(item[0])))
         return [
             ConflictDetail(
                 category="REQUIREMENT_DEMAND",
                 code="TIGHT_TEACHER_LOAD",
                 params={
-                    "requirements": len(requirements_of[teacher_id]),
+                    "requirements": len(requirements),
                     "demandMinutes": demand,
                     "capacityMinutes": capacity,
                     "percent": int(load * 100),
-                    "freeMinutes": self._minutes_to_free(demand, capacity)[0],
+                    # A teacher AT the threshold is full (`>=`), so the least that brings them UNDER it is one more than the
+                    # years' (which are tight only above it): 850 of 1,000 minutes is 85 % and 1 minute to lose, not 0.
+                    "freeMinutes": math.floor(demand - threshold * capacity) + 1,
                     "fullTeachers": len(full),
                     "threshold": round(self.TIGHT_WEEK_LOAD * 100),
-                    "days": sum(1 for slots in rooms[teacher_id].values() if slots > 0),
+                    "days": sum(1 for slots in room.values() if slots > 0),
                     "weekDays": len(self._grid.schedule_days),
                 },
-                requirement_ids=[requirement.id for requirement in requirements_of[teacher_id]],
-                resource_ids=[requirement.id for requirement in requirements_of[teacher_id]],
+                requirement_ids=[requirement.id for requirement in requirements],
+                resource_ids=[requirement.id for requirement in requirements],
             )
-            for load, _key, teacher_id, demand, capacity in full[: self.MAX_FULL_TEACHERS_NAMED]
+            for _teacher_id, (load, demand, capacity, room, requirements) in full[: self.MAX_FULL_TEACHERS_NAMED]
         ]
 
     def _tight_week_details(

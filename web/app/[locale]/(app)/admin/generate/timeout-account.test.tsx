@@ -321,9 +321,10 @@ describe("the texts a school reads", () => {
     expect(say(sv, "sv", ["tightYear"], { grades: "8", percent: 85, freeMinutes: 13 })).toBe("Åk 8: minst 85 %, minst 13 minuter att frigöra");
     expect(say(en, "en", ["tightYear"], { grades: "8", percent: 85, freeMinutes: 13 })).toBe("Year 8: at least 85 %, at least 13 minutes to free");
     expect(say(sv, "sv", ["fullTeachers"], { count: 1, threshold: 85 })).toBe(
-      "En lärare ligger på minst 85 % av sin tid. Raderna under Upptäckta konflikter säger vilka, med de poster var och en har.",
+      "En lärare ligger på minst 85 % av sin tid. Raden under Upptäckta konflikter tar upp läraren, med de poster hen har.",
     );
     expect(say(sv, "sv", ["fullTeachers"], { count: 4, threshold: 85 })).toContain("4 lärare ligger på minst 85 %");
+    expect(say(sv, "sv", ["fullTeachers"], { count: 20, threshold: 85 })).toContain("tar upp högst tolv av dem");
     expect(say(en, "en", ["fullTeachers"], { count: 1, threshold: 85 })).toContain("One teacher is at 85 % or more of their time");
     expect(say(en, "en", ["fullTeachers"], { count: 4, threshold: 85 })).toContain("4 teachers are at 85 % or more");
   });
