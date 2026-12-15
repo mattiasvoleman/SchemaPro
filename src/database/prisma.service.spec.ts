@@ -352,7 +352,7 @@ describe('PrismaService', () => {
   });
 
   describe('withSystemTransaction', () => {
-    it('opens a plain transaction and sets NO session variables', async () => {
+    it('opens a plain transaction and sets no claim, only the zone', async () => {
       // Documented foot-gun: with no claims set, every RLS predicate is false
       // and queries return zero rows. The wrapper must not sneak any claim in.
       const fn = jest.fn().mockResolvedValue('rows');
@@ -360,7 +360,8 @@ describe('PrismaService', () => {
       await expect(service.withSystemTransaction(fn)).resolves.toBe('rows');
 
       expect(fn).toHaveBeenCalledWith(tx);
-      expect(executeRaw).not.toHaveBeenCalled();
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+      expect(rawSql(executeRaw.mock.calls[0] as unknown[])).toBe("SELECT set_config('TimeZone', 'UTC', true)");
       expect(transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000 });
     });
   });
@@ -534,8 +535,8 @@ describe('PrismaService', () => {
     });
 
     // The adapter reads a timestamptz as if the session printed it in UTC and writes a Date as UTC wall clock (g706 F-1, g736 F1): each door's first statement puts the transaction in UTC, in the statement
-    // it already sends, so that no door costs a statement more. withSystemTransaction sends none and has no caller.
-    it.each(doors.filter(([name]) => name !== 'withSystemTransaction'))('%s sets the session\'s zone to UTC in its first statement, for the transaction only', async (_name, open) => {
+    // it already sends, so that no door costs a statement more (withSystemTransaction has no caller and sends the zone alone).
+    it.each(doors)('%s sets the session\'s zone to UTC in its first statement, for the transaction only', async (_name, open) => {
       await open(service);
 
       expect(rawSql(executeRaw.mock.calls[0] as unknown[])).toContain(`set_config('TimeZone', 'UTC', true)`);
@@ -551,6 +552,15 @@ describe('PrismaService', () => {
 
       for (const call of [executeRaw.mock.calls[0], ...batched.mock.calls]) expect(rawSql(call as unknown[])).toContain(`set_config('TimeZone', 'UTC', true)`);
       expect(batched).toHaveBeenCalledTimes(2);
+    });
+
+    // The arm of withServicePrincipal that names a key (the SS12000 v2 provider's, and v1 with a key) is a statement of its own, and the table above reaches only the other one.
+    it('sets the zone in the statement of withServicePrincipal that names a key, too', async () => {
+      await service.withServicePrincipal(SCHOOL_ID, () => Promise.resolve(null), { keyId: AUTH_ID });
+
+      const sql = rawSql(executeRaw.mock.calls[0] as unknown[]);
+      expect(sql).toContain(`set_config('app.service_key_id'`);
+      expect(sql).toContain(`set_config('TimeZone', 'UTC', true)`);
     });
 
     it('has no door that is missing from the table above, and so is left with Prisma\'s 2 s', () => {

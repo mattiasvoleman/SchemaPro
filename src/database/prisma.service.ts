@@ -735,7 +735,11 @@ export class PrismaService
   async withSystemTransaction<T>(
     fn: (tx: PrismaClient) => Promise<T>,
   ): Promise<T> {
-    return this.interactive((tx) => fn(tx as unknown as PrismaClient));
+    return this.interactive(async (tx) => {
+      // No claim, but the zone like every other door's: the adapter's reading of a timestamptz needs UTC (claimsFor).
+      await tx.$executeRaw`SELECT set_config('TimeZone', 'UTC', true)`;
+      return fn(tx as unknown as PrismaClient);
+    });
   }
 
   /**

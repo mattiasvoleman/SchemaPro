@@ -23,6 +23,7 @@
  *          removal the other way round; that is as it was and is not shown here. The write tries once more after a deadlock (g612 L-4), so that a write that was the victim
  *          would read "går" here as well: a try that was made again counts as a deadlock, or the check could no longer see an order of the write's own;
  *   (pr-e) nothing but the probe's own schools is touched.
+ *   (pr-g) in a session in Europe/Stockholm the version read is the one in the row, and the reason is written on every exam that was left out (g706 F-1).
  *   (pr-f) a write that is the victim of a deadlock is made again once and gives what it gives with nobody in its way (g621): a second writer holds the last exam the write
  *          locks and then asks for the first, which the write holds, and the write has waited longest, so the database ends it; its second try waits for the second writer's
  *          row and goes through when it is let go.

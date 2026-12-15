@@ -689,6 +689,8 @@ async function runChecks(
   await check('(tz) a session in Europe/Stockholm: every door runs in UTC, an instant read is the one in the row, and the reversal\'s room question is asked of those hours', async () => {
     const url = new URL(appUrl);
     url.searchParams.set('options', '-c TimeZone=Europe/Stockholm');
+    // One connection, so that what a door leaves behind is met by the next statement.
+    url.searchParams.set('connection_limit', '1');
     const zoned = open(url.toString());
     await zoned.onModuleInit();
     type Zone = { zone: string }[];
@@ -701,12 +703,17 @@ async function runChecks(
       ['withVerifiedSubject', () => zoned.withVerifiedSubject(admin.authId, (db) => zoneOf(db) as never)],
       ['withServiceKeyLookup', () => zoned.withServiceKeyLookup(zoneOf)],
       ['withServicePrincipal', () => zoned.withServicePrincipal(fixture.schoolId, zoneOf)],
+      ['withServicePrincipal (a key)', () => zoned.withServicePrincipal(fixture.schoolId, zoneOf, { keyId: randomUUID() })],
       ['withSyncPrincipal', () => zoned.withSyncPrincipal(fixture.schoolId, zoneOf)],
       ['withHuvudmanKey', () => zoned.withHuvudmanKey(randomUUID(), zoneOf)],
       ['withPublicViewer', () => zoned.withPublicViewer(zoneOf)],
       ['withDeliveryService', () => zoned.withDeliveryService(zoneOf)],
     ];
-    for (const [door, read] of doors) assert.equal((await read())[0]!.zone, 'UTC', `the zone inside ${door}`);
+    for (const [door, read] of doors) {
+      assert.equal((await read())[0]!.zone, 'UTC', `the zone inside ${door}`);
+      // set_config(..., true) ends with the transaction: the connection the door gave back is in Stockholm again (what a pooler in transaction mode relies on).
+      assert.equal((await zoned.$queryRaw<Zone>`SELECT current_setting('TimeZone') AS zone`)[0]!.zone, 'Europe/Stockholm', `the zone after ${door}`);
+    }
 
     // Two lessons back to back in a room of the check's own, in the winter (Stockholm is an hour ahead). Read in a session an hour off, the first lesson's hours are the second's.
     const room = await onlyRow<{ id: string }>(owner, `INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, $2, now()) RETURNING id`, [fixture.schoolId, `${MARKER}-tz`], 'the room of (tz)');
@@ -730,6 +737,11 @@ async function runChecks(
         const taken = await lessonsMeetingALesson(tx, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
         assert.deepEqual([...taken], [], 'the lesson\'s own hours meet no other lesson in its room: the one after it starts where it ends');
       });
+      // The write half: a Date written through a door is the instant it says (the adapter writes it as UTC wall clock, which a session of Stockholm would take as its own).
+      const written = new Date('2097-01-14T07:30:00.000Z');
+      await zoned.withRls(admin, (tx) => tx.room.update({ where: { id: room.id }, data: { updatedAt: written } }));
+      const stored = await onlyRow<{ t: string }>(owner, `SELECT to_char("updatedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t FROM "Rooms" WHERE id = $1`, [room.id], 'the room of (tz) after the write');
+      assert.equal(stored.t, written.toISOString(), 'a Date written through a door is the instant in the row');
     } finally {
       await owner.query(`DELETE FROM "CalendarLessons" WHERE "roomId" = $1`, [room.id]);
       await owner.query(`DELETE FROM "Rooms" WHERE id = $1`, [room.id]);
