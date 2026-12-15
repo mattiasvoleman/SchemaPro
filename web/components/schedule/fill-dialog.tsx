@@ -52,6 +52,8 @@ let lastTakenToast: string | number | undefined;
 export interface FillDialogProps {
   /** The bricks marked in Att lägga (E5b): offered as a scope of their own, and the one the dialog opens on when there are any. */
   bricks?: readonly TrayBrick[];
+  /** The scope the dialog opens on when no bricks are marked: the toast of a Gör plats asks for the whole school's left over (E20). A class otherwise. */
+  openOn?: FillScope;
   open: boolean;
   onClose: () => void;
   /** Said while Ta in is writing, and when it is done: the toolbar does not draw the dialog anew meanwhile (g683 F12). */
@@ -146,7 +148,7 @@ function layableAmong(bricks: readonly TrayBrick[], inScope: (brick: TrayBrick) 
   return bricks.filter((brick) => inScope(brick) && (brick.card !== undefined ? !cut.has(brick.blockId) : !brick.cannotPlace));
 }
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [] }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [], openOn = "CLASS" }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -156,7 +158,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   // A read of its own, with each group's years: the tray panel's read carries none, and under the panel's key this one could be answered by it.
   const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision, "grades"], queryFn: () => fetchTray(yearId, { withGrades: true }), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
-  const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
+  const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : openOn);
   const [classId, setClassId] = useState("");
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.

@@ -4105,6 +4105,7 @@
     "layLineRoom": "läggs {to}, i {room}",
     "layLineNoRoom": "läggs {to}, utan sal",
     "appliedAndLaid": "Lektionen är lagd och låst, och {count, plural, =1 {1 lektion bytte tid} other {# lektioner bytte tid}} för att göra plats. Schemat som det var före sparades som versionen ”Före byte”, och det är den du återställer under Versioner om det ska tillbaka: Ångra tar inte bort en lagd lektion.",
+    "askLeftOver": "Föreslå det som blev över",
     "appliedAndLaidNoRoom": "Lektionen är lagd och låst, utan sal, och {count, plural, =1 {1 lektion bytte tid} other {# lektioner bytte tid}} för att göra plats. Schemat som det var före sparades som versionen ”Före byte”, och det är den du återställer under Versioner om det ska tillbaka: Ångra tar inte bort en lagd lektion.",
     "showOnBoard": "Visa på brädet",
     "shownOnBoard": "Visas på brädet",
@@ -4132,6 +4133,9 @@
         "LOCKED_IN_THE_WAY": "En låst lektion står i vägen och flyttas inte av en automat. Lås upp den, eller flytta den för hand, om platsen ska bli ledig.",
         "TOO_MANY": "Fler lektioner står i vägen än ett förslag får flytta."
       },
+      "unlockInTheWay": "Lämna {count, plural, one {den låsta lektionen} other {de # låsta lektionerna}} till motorn",
+      "unlockInTheWayHint": "Det som läggs och flyttas för hand är låst och ligger fast. Lämnar du {count, plural, one {lektionen som står där} other {lektionerna som står där}} till motorn blir {count, plural, one {den} other {de}} olåsta, och nästa Generera får flytta {count, plural, one {den} other {dem}}. Det som ligger på facket, är förlagt, har ett undantag eller fler klasser lämnas kvar hos dig. Sedan frågas det om igen.",
+      "unlocking": "Lämnar till motorn…",
       "pairImmovable": {
         "PARKED": "En av lektionerna ligger på Parkering och har ingen tid att byta. Lägg tillbaka den i schemat först.",
         "PLACED": "En av lektionerna är förlagd, och Generera skriver om den från förläggningen. Ändra förläggningen i stället.",

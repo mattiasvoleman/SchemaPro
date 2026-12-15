@@ -23,6 +23,13 @@
  *   --field-room        E17 (granskning g762), med --make-room: frågan om Gör plats ställs som läggformuläret ställer den (web/components/schedule/tray.tsx): först `WhatFitsService.roomChoices` för tiden, den bästa
  *                       lediga salen (state FREE, rank 1) skickas som brickans `roomId` in i `suggest` (som webben, med `otherRooms` och `limit` 8), och brickan läggs i förslagets sal. Finns ingen ledig sal
  *                       frågas brickan utan sal, som formuläret gör
+ *   --unlock-in-the-way E20 (b), med --make-room: när Gör plats svarar att en låst lektion står i vägen (`LOCKED_IN_THE_WAY`) trycker personen *Lämna de låsta till motorn* (webbens knapp i
+ *                       Gör plats-listan): de låsta lektionerna bland dem som står där lämnas över (`FillReleaseService.release`, samma väg som *Lås upp omgången*), och samma tid frågas
+ *                       om en gång. Utan flaggan frågas inte om, och en lektion handen lagt eller flyttat förblir låst
+ *   --hand-over         E20 (b), med --make-room: en övre gräns och ingen knapp i produkten: allt handen lägger och flyttar lämnas till motorn direkt efteråt, som *Lämna lektionerna till motorn
+ *                       när de är lagda* gör för *Ta in*. Det visar vad handens låsta lektioner kostar kedjan och Gör plats
+ *   --again             E20 (a), efter --make-room: *Föreslå det som blev över* igen, som toasten efter en Gör plats erbjuder det: kedjans pass över det som blev över, på brädet som handen lämnade det
+ *                       (med --move och --unlock som i första kedjan), tills ett pass inte lägger något
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -102,6 +109,9 @@ async function main(): Promise<void> {
   const maxPasses = Number(flag('passes', '6'));
   const unlock = has('unlock');
   const makeRoom = has('make-room');
+  const unlockInTheWay = has('unlock-in-the-way');
+  const handOver = has('hand-over');
+  const again = has('again');
   const label = flag('label', '');
   const out = flag('out', '');
   const week = flag('week', '');
@@ -203,12 +213,16 @@ async function main(): Promise<void> {
     if (out) appendFileSync(out, `${JSON.stringify({ label, ...record })}\n`);
   };
 
+  /** The most passes over what is left that may have been made: a run again (--again) is given as many as the first. */
+  let passCap = maxPasses;
+  /** Pass over pass, round over round, until what is left is laid or a pass lays nothing: the dialog's *Föreslå det som blev över*, pressed until it is no use. */
+  const chainPasses = async (): Promise<void> => {
   for (let guard = 0; guard < 200; guard += 1) {
     let round = run.rounds[run.at] ?? null;
     if (round === null) {
       // Föreslå det som blev över: what is left is planned in rounds of its own, while the last pass laid something.
       if (afterRounds === null) afterRounds = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs };
-      if (layable.length === 0 || pass >= maxPasses || (pass > 0 && laidThisPass === 0)) break;
+      if (layable.length === 0 || pass >= passCap || (pass > 0 && laidThisPass === 0)) break;
       const more = plan();
       if (more.length === 0) break;
       pass += 1;
@@ -298,6 +312,8 @@ async function main(): Promise<void> {
     const sameClass = run.rounds[run.at]?.groupIds[0] === run.rounds[run.at + 1]?.groupIds[0];
     run = { ...run, at: run.at + 1, passed: sameClass ? run.passed + unlaid : 0 };
   }
+  };
+  await chainPasses();
 
   const afterChain = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs, passes: pass };
 
@@ -335,6 +351,20 @@ async function main(): Promise<void> {
     suggestMs: 0,
     applyMs: 0,
     byDepth: {} as Record<string, number>,
+    /** --unlock-in-the-way: the questions that stopped on a locked lesson and were asked again after the button, the lessons it handed over and the gateway kept, and the bricks that were then laid. */
+    unlockAsked: 0,
+    unlockedLessons: 0,
+    unlockKept: 0,
+    unlockProposed: 0,
+    unlockLaid: 0,
+    /** --hand-over: the lessons the hand laid or moved that were handed to the engine at once, and the ones the gateway kept. */
+    handedOver: 0,
+    handedKept: 0,
+  };
+  /** What *Lås upp omgången* does for a list of lessons (the route the buttons call), counted into the hand's own figures. */
+  const handOverTo = async (ids: readonly string[], name: string): Promise<{ released: number; kept: number }> => {
+    const result = await release.release({ academicYearId: yearId, lessonIds: [...new Set(ids)], versionName: name } as never, user);
+    return { released: result.released, kept: result.kept.length };
   };
   const codeOf = (failure: unknown): string => {
     const body = typeof (failure as { getResponse?: unknown }).getResponse === 'function' ? ((failure as { getResponse: () => unknown }).getResponse() as { code?: string; params?: { reason?: string } }) : null;
@@ -374,21 +404,41 @@ async function main(): Promise<void> {
           hand.actions += 2;
           const s0 = Date.now();
           let proposalFor: Awaited<ReturnType<SwapsService['suggest']>>['proposals'][number] | undefined;
+          /** --unlock-in-the-way: the question was asked again after the lessons in the way were handed over. */
+          let afterUnlock = false;
           try {
-            let askedRoom: string | null = null;
-            if (has('field-room')) {
-              // The form's field: the rooms for the time in the fields, and the best free one is what it shows (tray.tsx `best`), sent with the brick when Gör plats is pressed.
-              const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
-              askedRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
-              if (askedRoom !== null) hand.askedWithRoom += 1;
-              else hand.askedNoFreeRoom += 1;
+            let askedRoom = null as string | null;
+            const askOnce = async () => {
+              askedRoom = null;
+              if (has('field-room')) {
+                // The form's field: the rooms for the time in the fields, and the best free one is what it shows (tray.tsx `best`), sent with the brick when Gör plats is pressed.
+                const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
+                askedRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
+                if (askedRoom !== null) hand.askedWithRoom += 1;
+                else hand.askedNoFreeRoom += 1;
+              }
+              return swaps.suggest(
+                has('field-room')
+                  ? ({ brick: { ...subjectOf(brick), ...(askedRoom !== null ? { roomId: askedRoom } : {}) }, limit: 8, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), otherRooms: true } } as never)
+                  : ({ brick: subjectOf(brick), limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never),
+                user,
+              );
+            };
+            let suggestion = await askOnce();
+            // E20 (b): a locked lesson stands in the way and there is no proposal. The person presses *Lämna de låsta till motorn* (the lessons of the blockers that are locked, as the web names them) and the
+            // same time is asked again, once. Nothing is handed over without the flag: the hand's lessons stay locked.
+            if (unlockInTheWay && !suggestion.proposals[0] && suggestion.makeRoom?.stuck === 'LOCKED_IN_THE_WAY') {
+              const inTheWay = [...new Set(suggestion.makeRoom.blockers.filter((blocker) => blocker.isLocked).flatMap((blocker) => blocker.lessonIds))];
+              if (inTheWay.length > 0) {
+                hand.unlockAsked += 1;
+                hand.actions += 1;
+                const handed = await handOverTo(inTheWay, 'Lås upp det som står i vägen');
+                hand.unlockedLessons += handed.released;
+                hand.unlockKept += handed.kept;
+                suggestion = await askOnce();
+                afterUnlock = true;
+              }
             }
-            const suggestion = await swaps.suggest(
-              has('field-room')
-                ? ({ brick: { ...subjectOf(brick), ...(askedRoom !== null ? { roomId: askedRoom } : {}) }, limit: 8, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), otherRooms: true } } as never)
-                : ({ brick: subjectOf(brick), limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never),
-              user,
-            );
             proposalFor = suggestion.proposals[0];
             if (has('field-room') && proposalFor?.lay && askedRoom !== null) {
               if (proposalFor.lay.roomId === askedRoom) hand.layKept += 1;
@@ -410,6 +460,7 @@ async function main(): Promise<void> {
           }
           hand.proposed += 1;
           hand.actions += 1;
+          if (afterUnlock) hand.unlockProposed += 1;
           if (has('diagnose')) {
             const one = await fill.propose({ academicYearId: yearId, scope: 'BRICKS', bricks: named([brick]), ...(moveCap > 0 ? { mayMove: { max: moveCap } } : {}) } as never, user);
             const said = one.placed.length > 0 ? 'PLACED' : (one.left[0]?.reason ?? 'NOTHING');
@@ -444,6 +495,11 @@ async function main(): Promise<void> {
               hand.free += 1;
               const layAnswer = await tray.lay(layBody as never, user);
               if (layAnswer.noRoom) hand.noRoom += 1;
+              if (handOver) {
+                const handed = await handOverTo([layAnswer.lesson.id], 'Lämnat till motorn');
+                hand.handedOver += handed.released;
+                hand.handedKept += handed.kept;
+              }
             } else {
             const applied = await swaps.apply(
               {
@@ -455,8 +511,15 @@ async function main(): Promise<void> {
               user,
             );
             if (applied.laid?.noRoom) hand.noRoom += 1;
+            if (handOver) {
+              // What the apply laid and the lessons it moved (and locked), handed over at once.
+              const handed = await handOverTo([...(applied.laid ? [applied.laid.lesson.id] : []), ...proposalFor.moves.map((move) => move.lessonId)], 'Lämnat till motorn');
+              hand.handedOver += handed.released;
+              hand.handedKept += handed.kept;
+            }
             }
             hand.laid += 1;
+            if (afterUnlock) hand.unlockLaid += 1;
             hand.moves += proposalFor.moves.length;
             hand.byDepth[String(proposalFor.depth ?? 0)] = (hand.byDepth[String(proposalFor.depth ?? 0)] ?? 0) + 1;
             laidHere = true;
@@ -475,6 +538,26 @@ async function main(): Promise<void> {
     board = await readTray();
     console.log(`# Gör plats: ${hand.laid} lagda av ${hand.parts} delar med brickor kvar, ${hand.noTime} utan tid ur I vägen, ${hand.proposed} förslag (${hand.free} utan flytt: lagda med Lägg, inte med Tillämpa) och ${hand.applyRefused} nekade vid Tillämpa, ${hand.noProposal} frågor utan förslag, ${hand.moves} flyttade lektioner, ${hand.actions} handlingar (${load})`);
     row({ kind: 'make-room', ...hand, load });
+  }
+  /** The state when the hand is done: what Gör plats and Lägg laid, before any new pass over what is left. */
+  const afterHand = makeRoom ? { ...state(), hand } : null;
+
+  // FÖRESLÅ DET SOM BLEV ÖVER IGEN (E20 a): the toast of a Gör plats that laid a brick offers it, and the dialog's own button does after a pass. The passes run as the first chain's did (with --move and --unlock),
+  // on the board as the hand left it, until a pass lays nothing. `laidBy` is what they laid and `movedBy` what they moved.
+  let afterAgain: { laid: number; left: number; moved: number; laidBy: number; movedBy: number; passes: number; proposeMs: number; applyMs: number } | null = null;
+  if (again) {
+    const before = state();
+    const [proposeBefore, applyBefore, passBefore] = [totalProposeMs, totalApplyMs, pass];
+    board = await readTray();
+    layable = layableOf(board.bricks);
+    laidThisPass = 1;
+    passCap = pass + maxPasses;
+    await chainPasses();
+    board = await readTray();
+    const after = state();
+    afterAgain = { ...after, laidBy: after.laid - before.laid, movedBy: after.moved - before.moved, passes: pass - passBefore, proposeMs: totalProposeMs - proposeBefore, applyMs: totalApplyMs - applyBefore };
+    console.log(`# Föreslå det som blev över igen: +${afterAgain.laidBy} lagda (${after.left} kvar) i ${afterAgain.passes} pass, ${afterAgain.movedBy} flyttade`);
+    row({ kind: 'again', ...afterAgain });
   }
 
   // SKÄLEN FÖR DET SOM ÄR KVAR (E17), per årskurs: ett förslag över det som blev över som inte tas in, så att varje bricka får sitt skäl som en person ser det under *Blev över*. En bricka som
@@ -506,7 +589,7 @@ async function main(): Promise<void> {
     console.log(`# Skälen för det som är kvar (${board.tally.left} brickor), per årskurs: ${JSON.stringify(leftBy)}; ${placedAtTheEnd.bricks} av ${placedAtTheEnd.asked} hade ändå gått att lägga (ej tagna in)`);
     row({ kind: 'left-after', leftBy, placedAtTheEnd, afterMakeRoom: makeRoom });
   }
-  const afterMakeRoom = makeRoom ? { ...state(), hand } : null;
+  const afterMakeRoom = afterHand;
 
   // The report: what stands on the board, and what is left, by year (a class's own, a teaching group's the lowest of its classes').
   const perGrade: Record<string, { lessons: number; left: number }> = {};
@@ -547,6 +630,10 @@ async function main(): Promise<void> {
     afterRounds,
     afterChain,
     afterMakeRoom,
+    unlockInTheWay,
+    handOver,
+    again,
+    afterAgain,
     leftBy,
     placedAtTheEnd,
     movedTotal,

@@ -815,6 +815,12 @@ both are applied by `POST /api/v1/swaps/apply` as above.
   way, 2 what stood in the way of that, at most `depth`, three when left out), the price before and after, and for a brick or a lesson on the
   tray `lay`, where it is laid once the others have gone (it is not among `moves`). `makeRoom.blockers` names what stands at the time and
   `makeRoom.stuck` says why there is nothing to offer when that is known beforehand (`CLOSED` by a rule, `LOCKED_IN_THE_WAY`, `TOO_MANY`).
+  **`LOCKED_IN_THE_WAY` and the hand (E20).** What the hand lays and moves is locked (E4, beslut 2) and Gör plats never moves a locked lesson, so a time that only the
+  hand's own lessons hold answers `LOCKED_IN_THE_WAY` (86 of the 351 answers with no proposal in DEPLOYMENT §35.18). The list of proposals (`SwapProposals`) then has a button,
+  *Lämna de låsta till motorn*, for the locked lessons among `makeRoom.blockers` (their `lessonIds`, in the year the answer names): it calls `POST /board-fill/release`, the route of
+  *Lås upp omgången* (`releaseFill`: isLocked false and isGenerated true, after a version, the gateway keeps what it does not hand over and says so), reads the board again and asks
+  the same time again. Nothing is handed over until it is pressed, and the rule that what the hand lays is locked is unchanged. A Gör plats that laid a brick has *Föreslå det som blev
+  över* on its toast (`markedBricks.askLeftOver`, `web/lib/marked-bricks.ts`), which opens the fill's dialog on the whole school (`openOn="SCHOOL"`), whatever is marked.
   The rules of a proposal, in `src/swaps/swap-make-room.ts`:
   - the picked unit lands at the time; every other unit that moves stood in the way of one that moves (nothing moves for no reason); nothing
     stands in the way at the end, and no two landings hold the same teacher, room or class;
