@@ -9,10 +9,11 @@
  *
  *   (sd-a) app.school_date_at: a school in Europe/Stockholm round the midnight of winter and of summer time, a zone that is not Stockholm's, and a school with a zone the database does not know
  *          and one that is not there: both answer as Stockholm and neither throws;
- *   (sd-b) app.class_teacher_room_is_lent_in: a loan that ended on the school's yesterday is not lent, one that ends on the school's today is, and the same loans asked of a school whose zone the
- *          database does not know do not throw;
+ *   (sd-b) app.class_teacher_room_is_lent_in: a loan that ended on the school's yesterday is not lent, one that ends on the school's today is, the same loans asked of the borrower's school
+ *          are lent as the borrower's own clock says, and the owner's school with a zone the database does not know does not throw;
  *   (sd-c) app.ss12000_year_is_emitted: in a school with no active year, a year that begins on the school's today is emitted and one that begins on its tomorrow is not;
- *   (sd-d) the trigger function app.ss12000_v_attendance_years and the two above no longer read `current_date`.
+ *   (sd-d) the trigger function app.ss12000_v_attendance_years and the two above no longer read `current_date`;
+ *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again.
  *
  * It works in two schools of its own and drops them.
  */
@@ -60,17 +61,24 @@ async function main(): Promise<void> {
       const room = async (schoolId: string, name: string) => (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, $2, now()) RETURNING id`, [schoolId, name])).id;
       const [ended, endsToday] = [await room(school, 'Slutade i går'), await room(school, 'Slutar i dag')];
       const borrower = await mk(`-b${at}`, 'Europe/Stockholm');
-      const loan = async (roomId: string, endOffset: number) =>
-        owner.query(
+      /** A loan of the school's room to the borrower, which ends `endOffset` days from the school's today; the room the borrower has for it is returned. */
+      const loan = async (roomId: string, endOffset: number): Promise<string> => {
+        const local = await room(borrower, `Lånad ${endOffset}`);
+        await owner.query(
           `INSERT INTO "RoomLoans" ("ownerSchoolId", "roomId", "borrowerSchoolId", "localRoomId", "localRoomName", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", status, "decidedAt")
            VALUES ($1, $2, $3, $6, 'Lånad sal', 1, '08:00', '09:00', $4::date - 60, $4::date + $5::int, 'APPROVED', now())`,
-          [school, roomId, borrower, today, endOffset, await room(borrower, `Lånad ${endOffset}`)],
+          [school, roomId, borrower, today, endOffset, local],
         );
-      await loan(ended, -1);
-      await loan(endsToday, 0);
+        return local;
+      };
+      const [localEnded, localEndsToday] = [await loan(ended, -1), await loan(endsToday, 0)];
       const lent = async (roomId: string, schoolId = school) => (await one<{ lent: boolean }>(`SELECT app.class_teacher_room_is_lent_in($1::uuid, $2::uuid) AS lent`, [schoolId, roomId])).lent;
       assert.equal(await lent(ended), false, 'a loan that ended on the school\'s yesterday is not lent');
       assert.equal(await lent(endsToday), true, 'a loan that ends on the school\'s today is');
+      // The borrower's side of the same loans is asked as the borrower's school, on the borrower's clock (Europe/Stockholm): lent while the loan has not ended on the borrower's today.
+      const stillOnBorrowersClock = async (offset: number) => (await one<{ e: boolean }>(`SELECT ($1::date + $2::int) >= app.school_today_of($3::uuid) AS e`, [today, offset, borrower])).e;
+      assert.equal(await lent(localEnded, borrower), await stillOnBorrowersClock(-1), 'the borrower\'s room of a loan that ended on the owner\'s yesterday is lent while the loan has not ended on the borrower\'s today');
+      assert.equal(await lent(localEndsToday, borrower), await stillOnBorrowersClock(0), 'and one that ends on the owner\'s today is lent as the borrower\'s clock says');
       await owner.query(`UPDATE "Schools" SET "timezone" = 'Not/AZone' WHERE id = $1`, [school]);
       await lent(endsToday);
       await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [school, inZone]);
@@ -92,6 +100,43 @@ async function main(): Promise<void> {
       assert.equal(await emitted(beginsTomorrow), false, 'one that begins on its tomorrow is not');
       if (at === 1)
       console.log('  ok  (sd-c) app.ss12000_year_is_emitted: today is in and tomorrow is out, on the school\'s clock');
+
+      // (sd-e) the trigger function: the school shares its attendance and has a year that begins on its tomorrow (not told); when the year's start moves to the school's today the year has
+      // begun, and the version of the attendance in it moves (a trigger that asks the session's date moves it a day late or a day early, in the school whose date is not the session's).
+      const person = async (role: string, tag: string) =>
+        (
+          await one<{ id: string }>(
+            `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+             VALUES ($1, $2, 'Probe', $3, $4::"UserRole", gen_random_uuid(), true, now()) RETURNING id`,
+            [school, `${SLUG}-${at}-${tag}@example.invalid`, tag, role],
+          )
+        ).id;
+      const [admin, pupil] = [await person('SCHOOL_ADMIN', 'admin'), await person('STUDENT', 'pupil')];
+      await owner.query(`INSERT INTO "AttendanceSharingDecisions" ("schoolId", shares, "decidedById") VALUES ($1, true, $2)`, [school, admin]);
+      const group = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Klass', now()) RETURNING id`, [school, beginsTomorrow])).id;
+      const subject = (await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'Ämne', now()) RETURNING id`, [school])).id;
+      const lesson = (
+        await one<{ id: string }>(
+          `INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+           VALUES ($1, $2, $3, $4::date + 5, now(), now(), now()) RETURNING id`,
+          [school, subject, group, today],
+        )
+      ).id;
+      await owner.query(
+        `INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "recordedById", "recordedAt", "updatedAt") VALUES ($1, $2, $3, 'PRESENT', $4, now(), now())`,
+        [school, lesson, pupil, admin],
+      );
+      const stamp = async () =>
+        (await one<{ x: string }>(`SELECT xid::text AS x FROM "Ss12000EntityVersions" WHERE "schoolId" = $1 AND resource = 'Attendance'`, [school])).x;
+      const before = await stamp();
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2::date WHERE id = $1`, [beginsTomorrow, today]);
+      assert.notEqual(await stamp(), before, 'a year that begins on the school\'s today has begun, and its attendance is told');
+      // And the converse: the year has begun and moves a day earlier, so nothing new has begun and nothing is told again. A trigger one day off the school's tells it again in a school that is ahead
+      // of the session's date (the first assertion is the one that fails in a school that is behind it), so the two together fail at any hour.
+      const begun = await stamp();
+      await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2::date - 1 WHERE id = $1`, [beginsTomorrow, today]);
+      assert.equal(await stamp(), begun, 'a year that has begun and begins a day earlier tells nothing again');
+      if (at === 1) console.log('  ok  (sd-e) app.ss12000_v_attendance_years: a year that begins on the school\'s today is told with its attendance, on the school\'s clock');
     }
 
     // (sd-d)

@@ -32,9 +32,20 @@ BEGIN
 END
 $$;
 
+-- Skolans dag nu. Ett eget plpgsql-steg och inte ett SQL-omslag runt app.school_date_at: ett omslag med SECURITY DEFINER och SET search_path kan inte infogas och kostar ett eget funktionsanrop (cirka 6 us),
+-- och app.ss12000_year_is_emitted anropas en gång per rad som en SS12000-trigger rör i en skola utan aktivt läsår (20 000 borttagna lektioner: 20 000 anrop). Skolan med den zon som alla skolor har
+-- (Europe/Stockholm) tas därför här utan ett andra anrop; en annan zon, en zon databasen inte känner och en skola som saknas går genom app.school_date_at, som är regeln för dem.
 CREATE FUNCTION app.school_today_of(p_school uuid) RETURNS date
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
-  SELECT app.school_date_at(p_school, now())
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+DECLARE
+  zone text;
+BEGIN
+  SELECT s."timezone" INTO zone FROM "Schools" s WHERE s."id" = p_school;
+  IF zone = 'Europe/Stockholm' THEN
+    RETURN (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  END IF;
+  RETURN app.school_date_at(p_school, now());
+END
 $$;
 
 COMMENT ON FUNCTION app.school_date_at(uuid, timestamptz) IS
@@ -63,7 +74,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
     SELECT 1 FROM "RoomLoans" l
      WHERE l."status" IN ('PENDING', 'APPROVED')
        AND l."endedAt" IS NULL
-       AND l."endDate" >= app.school_today_of(p_school)
+       AND l."endDate" >= (SELECT app.school_today_of(p_school))
        AND ((l."roomId" = p_room AND l."ownerSchoolId" = p_school)
          OR (l."localRoomId" = p_room AND l."borrowerSchoolId" = p_school))
   )
