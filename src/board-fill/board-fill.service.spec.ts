@@ -584,6 +584,48 @@ describe('BoardFillService', () => {
         await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).rejects.toThrow(BadRequestException);
       });
 
+      /** What `reads.add` was told of since it was last cleared: a lesson the judge is to see standing. */
+      const told = (): Array<[string, boolean]> => jest.mocked(FillReads.prototype.add).mock.calls.map(([lesson]) => [lesson.studentGroupId, lesson.isLocked]);
+
+      it('gives the move round the school with the cards standing where they were laid, locked, and tells the judge\'s reads of each (g698 M-3)', async () => {
+        jest.mocked(FillReads.prototype.add).mockClear();
+        await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, asAdmin);
+        const [given] = (fillByMoving as jest.Mock).mock.calls[0] as [{ data: { lessons: SwapLesson[] } }];
+        expect(given.data.lessons.map((lesson) => [lesson.studentGroupId, lesson.isLocked])).toEqual([['c1', true], ['c2', true]]);
+        expect(told()).toEqual([['c1', true], ['c2', true]]);
+      });
+
+      it('records the read of the post of a teacher a block\'s card was laid with: the card\'s times were ranked by it as a single brick\'s are (g698 M-3, EMPLOYMENT)', async () => {
+        const data = await (readSwapData as jest.Mock)();
+        (readSwapData as jest.Mock).mockResolvedValue({ ...data, postLimited: new Set([TEACHER_B]) });
+        const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue(undefined);
+        try {
+          await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+          expect(recorded).toHaveBeenCalledWith(tx, 'EMPLOYMENT', [TEACHER_B], asAdmin.channel);
+        } finally {
+          recorded.mockRestore();
+        }
+      });
+
+      it('takes in no card of a block whose other cards are not in the Ta in: a block is laid whole, or half a card of it (g698 M-3)', async () => {
+        // The block meets twice a week: two cards. The first card alone, whole and at one time, is still half the block.
+        bricks = [...card(), ...card().map((entry) => ({ ...entry, nth: 2, card: 1 }))];
+        await expect(service.apply({ academicYearId: YEAR, basis: await basisNow(), items: cardItems(['09:00', '09:00']) }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+        await expect(service.apply({ academicYearId: YEAR, basis: await basisNow(), items: cardItems(['09:00', '09:00']).slice(0, 1) }, asAdmin)).rejects.toMatchObject({ response: { code: BOARD_FILL_STALE } });
+        expect(tray.writeBrick).not.toHaveBeenCalled();
+      });
+
+      it('tells the judge a card stands beside the other lessons of it and the block\'s cards laid before on the same day, and no other day\'s (g698 M-3)', async () => {
+        const lessonOf = (id: string, studentGroupId: string): SwapLesson => ({ id, subjectId: SUBJECT, subjectName: 'Matematik', studentGroupId, groupName: studentGroupId, teacherId: TEACHER, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 0, endMinutes: 60, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: false, extraGroupIds: [], studentIds: [] });
+        const entry = (id: string, group: string, dayOfWeek: number, startMinutes: number) => ({ brick: { key: id, lesson: lessonOf(id, group) }, dayOfWeek, startMinutes, endMinutes: startMinutes + 60, roomId: null });
+        const card = [entry('now-1', 'c1', 2, 600), entry('now-2', 'c2', 2, 600)];
+        const before = [entry('same-day', 'c1', 2, 480), entry('other-day', 'c1', 3, 600)];
+        const judge = service as unknown as { judgeCard: (...args: unknown[]) => Promise<boolean> };
+        await judge.judgeCard(tx, { academicYearId: YEAR, schoolId: 's', basis: null, gradeNumbering: 'NIOARIG' }, card, before, new FillReads([]));
+        const items = (judgeLessons as jest.Mock).mock.calls.at(-1)![3] as Array<{ alongside: Array<{ id: string }> }>;
+        expect(items.map((item) => item.alongside.map((lesson) => lesson.id).sort())).toEqual([['now-2', 'same-day'], ['now-1', 'same-day']]);
+      });
+
       it('lays no block for one class: its bricks are left to the block', async () => {
         const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
         expect(proposal.placed).toEqual([]);
@@ -636,6 +678,12 @@ describe('BoardFillService', () => {
         expect(proposal.placed.every((entry) => entry.blockId === undefined)).toBe(true);
         const asked = (judgeLessons as jest.Mock).mock.calls.map((call) => call[3] as Array<{ alongside: unknown[] }>).find((items) => items.length === 2)!;
         expect(asked.map((item) => item.alongside.length)).toEqual([1, 1]);
+      });
+
+      it('tells the judge\'s reads of each lesson a unit laid, locked (g698 M-3)', async () => {
+        jest.mocked(FillReads.prototype.add).mockClear();
+        await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+        expect(jest.mocked(FillReads.prototype.add).mock.calls.map(([lesson]) => [lesson.studentGroupId, lesson.isLocked]).sort()).toEqual([['ga', true], ['gb', true]]);
       });
 
       it('asks the judge about the next time when it refuses one, and lays the groups where it lets them through', async () => {

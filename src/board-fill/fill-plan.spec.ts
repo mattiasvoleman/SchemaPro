@@ -881,3 +881,13 @@ describe('the starts asked about', () => {
     expect(windowOfFrames({ ...base.data, frames: [{ min: 7, max: 9, day: 2, start: 500, end: 800 }, { min: 7, max: 9, day: 4, start: 480, end: 900 }] })).toEqual({ days: [2, 4], fromMinutes: 480, toMinutes: 900 });
   });
 });
+
+describe('a shared room and whether it is open (g698 M-3, fc21)', () => {
+  it('is asked of a single brick as any other room is: a shared hall shut until 10:00 takes it at 10:00 and not before', async () => {
+    const hall: RoomFact = { id: 'hall', name: 'Hallen', capacity: 60, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
+    const shut = { resourceType: 'ROOM', userId: null, roomId: 'hall', studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 600 } as SwapData['constraints'][number];
+    const world: FillWorld = { ...worldWith({ constraints: [shut] }, [hall]), sharedRooms: new Set(['hall']) };
+    const plan = await planFill(world, [brickOf('a', 'c1', 'T1')], { days: [1], fromMinutes: 480, toMinutes: 660 }, options());
+    expect(plan.placed.map((entry) => [entry.startMinutes, entry.roomId])).toEqual([[600, 'hall']]);
+  });
+});

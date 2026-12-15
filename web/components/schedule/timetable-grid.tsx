@@ -237,6 +237,10 @@ export interface TimetableBand {
   label: string;
   /** Can be dragged to another time — a meal this screen may move. */
   movable?: boolean;
+  /** The grip's name where nothing drags (a phone): a tap picks the band up and a tap on a time puts it there (g464 M-6). Defaults to `moveLabel`. */
+  pickLabel?: string;
+  /** What is said while the band is picked up: what the next tap does. */
+  pickHint?: string;
   /** Placed by hand, and a run keeps it where it is: drawn with a padlock. */
   handPlaced?: boolean;
   /** The grip's accessible name. Defaults to the label. */
@@ -913,6 +917,8 @@ function TimetableGridInner({
     endMinutes: number;
   } | null>(null);
   const [bandDraggingId, setBandDraggingId] = useState<string | null>(null);
+  /** The meal picked up with a tap, where nothing drags (a phone): the next tap on a time puts it there. */
+  const [pickedBandId, setPickedBandId] = useState<string | null>(null);
 
   const includeWeekend = lessons.some((lesson) => lesson.dayOfWeek > 5);
   const dayCount = includeWeekend ? 7 : 5;
@@ -927,6 +933,31 @@ function TimetableGridInner({
   );
   /** A pointer drags a lesson, a meal or the edge of a lesson; on a phone it does not, and a tap opens the lesson. */
   const drags = editable && !narrow;
+  /* A meal is moved without a drag by two taps (g464 M-6): the grip, then the time, on any day the day buttons show. A wider screen, or a band that is gone, lets the pick go. */
+  const pickedBand = !drags && editable && onBandMove ? ((bands ?? []).find((band) => band.movable && band.id === pickedBandId) ?? null) : null;
+  // The pick is let go when it no longer stands: a wider screen, another class's meals, a meal that is gone. (Masked only, it came back with the next narrow screen.)
+  useEffect(() => {
+    if (pickedBandId !== null && pickedBand === null) setPickedBandId(null);
+  }, [pickedBandId, pickedBand]);
+  /** The board itself: its days' buttons and its times are where a picked meal can be taken and put. */
+  const boardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pickedBandId === null) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPickedBandId(null);
+    };
+    // A tap outside the board, or on a lesson (which opens it), lets the pick go: a phone has no Escape (g760 F2).
+    const elsewhere = (event: MouseEvent) => {
+      const target = event.target as Element;
+      if (!boardRef.current?.contains(target) || target.closest("[data-lesson-id]")) setPickedBandId(null);
+    };
+    window.addEventListener("keydown", escape);
+    document.addEventListener("click", elsewhere, true);
+    return () => {
+      window.removeEventListener("keydown", escape);
+      document.removeEventListener("click", elsewhere, true);
+    };
+  }, [pickedBandId]);
 
   const { startHour, endHour } = useMemo(() => {
     // The bands count towards the bounds. A lunch at 07:30 or 16:30 drawn on a
@@ -1391,7 +1422,7 @@ function TimetableGridInner({
   };
 
   const handleSlotClick = (event: React.MouseEvent, day: number) => {
-    if (!editable || !onSlotClick) return;
+    if (!editable || (!onSlotClick && !pickedBand)) return;
     // Only clicks on the column background (not on a lesson) create slots.
     if (event.target !== event.currentTarget) return;
     const located = locate(event.clientX, event.clientY);
@@ -1403,7 +1434,14 @@ function TimetableGridInner({
         Math.floor(located.minute / SLOT_CLICK_SNAP_MINUTES) * SLOT_CLICK_SNAP_MINUTES,
       ),
     );
-    onSlotClick(day, minute);
+    if (pickedBand) {
+      // The picked meal goes where the tap was, and no lesson is made of it.
+      const start = Math.min(minute, dayEndMinutes - (pickedBand.endMinutes - pickedBand.startMinutes));
+      setPickedBandId(null);
+      if (day !== pickedBand.dayOfWeek || start !== pickedBand.startMinutes) onBandMove!(pickedBand.id, day, start);
+      return;
+    }
+    onSlotClick!(day, minute);
   };
 
   /*
@@ -1449,7 +1487,14 @@ function TimetableGridInner({
 
   return (
     <>
+    {/* Where nothing drags, what the next tap does with the meal that is picked up. The region is there before the words, so that a screen reader says them. */}
+    {!drags && editable && onBandMove && bands?.some((band) => band.movable) ? (
+      <p role="status" className={pickedBand ? "fixed inset-x-2 bottom-2 z-40 rounded-md border bg-background p-2 text-sm shadow-md" : "sr-only"}>
+        {pickedBand?.pickHint ?? ""}
+      </p>
+    ) : null}
     <div
+      ref={boardRef}
       data-lesson-grid
       tabIndex={drawnToMinutes !== undefined && !lessons.some((lesson) => !lesson.duty) ? 0 : undefined}
       className={cn(
@@ -1587,15 +1632,22 @@ function TimetableGridInner({
                         <span className="pointer-events-auto flex items-center gap-0.5">
                           <button
                             type="button"
-                            aria-label={band.moveLabel ?? band.label}
-                            title={band.moveLabel ?? band.label}
+                            aria-label={(!drags && band.pickLabel) || (band.moveLabel ?? band.label)}
+                            title={(!drags && band.pickLabel) || (band.moveLabel ?? band.label)}
+                            aria-pressed={drags ? undefined : pickedBandId === band.id}
                             onPointerDown={(event) => startBandDrag(event, band)}
+                            onClick={drags ? undefined : () => setPickedBandId((current) => (current === band.id ? null : band.id))}
                             onKeyDown={(event) => handleBandKey(event, band)}
                             data-writes-inert="SCHEMALAGGNING"
                             // The focus outline in the ring colour (6.18 / 4.37
                             // against the card): the amber it had measured
                             // about 3:1, and the warning token 2.1:1 in light.
-                            className="flex cursor-grab items-center gap-0.5 rounded px-0.5 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing"
+                            className={cn(
+                              "flex items-center gap-0.5 rounded px-0.5 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring",
+                              // A finger's target where a tap picks it up: 24 px, the least WCAG 2.2 takes.
+                              drags ? "cursor-grab active:cursor-grabbing" : "min-h-6 px-1.5",
+                              !drags && pickedBandId === band.id && "bg-warning/30 ring-2 ring-ring",
+                            )}
                           >
                             {band.handPlaced ? <Lock aria-hidden className="size-2.5" /> : null}
                             {band.label}

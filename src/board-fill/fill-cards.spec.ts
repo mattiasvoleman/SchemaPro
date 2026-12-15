@@ -215,3 +215,60 @@ describe('a room for each member (g727)', () => {
     expect(roomsFor(alone, [['r0'], ['r0'], rooms(10)])).toBeNull();
   });
 });
+
+/*
+ * WHICH TIME A CARD TAKES, AND IN WHICH ROOMS (g698 M-3): mutants of these survived every spec of the fill.
+ */
+describe('the best time for a card, and the rooms it may have', () => {
+  const standingAt = (id: string, classId: string, teacherId: string, startMinutes: number): SwapLesson => ({ ...brickOf(id, classId, teacherId).lesson, id, startMinutes, endMinutes: startMinutes + 60, isLocked: true });
+  const two = [ROOM('r1'), ROOM('r2')];
+
+  it('takes the time that costs the card least as a whole, not the earliest, and not the one its first lesson costs least at', async () => {
+    // c2 has a lesson at 10:00: at 09:00 the card stands beside it, at 08:00 it leaves c2 an hour free between. c1 has nothing that day, so its lesson costs the same at both.
+    const plan = await planCards(worldWith({ lessons: [standingAt('s1', 'c2', 't9', 600)] }), blockX(1), WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['x1.1', 540],
+      ['x2.1', 540],
+    ]);
+  });
+
+  it('takes the earlier day of two that cost the card the same', async () => {
+    const plan = await planCards(worldWith(), blockX(1), { ...WINDOW, days: [1, 2] }, options());
+    expect(plan.placed.map((entry) => [entry.dayOfWeek, entry.startMinutes])).toEqual([
+      [1, 480],
+      [1, 480],
+    ]);
+  });
+
+  it('lays the next block around the ones already laid: two blocks with a teacher in common are never at one time', async () => {
+    const plan = await planCards(worldWith(), [...blockX(1), { blockId: 'w', bricks: [brickOf('w1', 'c3', 't1')] }], WINDOW, options());
+    expect(plan.left).toEqual([]);
+    const startOf = (key: string): number => plan.placed.find((entry) => entry.brick.key === key)!.startMinutes;
+    expect(startOf('w1')).not.toBe(startOf('x1.1'));
+  });
+
+  it('gives no lesson of a card a room that is closed at the time, and waits for one that is open', async () => {
+    const plan = await planCards(worldWith({ constraints: [closed('ROOM', 'r1', 1, 480, 600)] }, { rooms: two }), blockX(1), WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['x1.1', 600],
+      ['x2.1', 600],
+    ]);
+  });
+
+  it('gives no lesson of a card a room another school of the huvudman holds at the time', async () => {
+    const hold = { holdId: 'h1', kind: 'ROOM_LENT' as const, resourceKind: 'ROOM' as const, resourceId: 'r1', dayOfWeek: 1, startTime: '08:00:00', endTime: '10:00:00', schools: ['Grannskolan'] };
+    const plan = await planCards(worldWith({ holds: [hold] }, { rooms: two }), blockX(1), WINDOW, options());
+    expect(at(plan.placed)).toEqual([
+      ['x1.1', 600],
+      ['x2.1', 600],
+    ]);
+  });
+});
+
+describe('a shared room is asked as any other is whether it is open (g698 M-3, fc21)', () => {
+  it('gives no lesson of a card a shared room that is closed at the time, and waits for the hour it opens', async () => {
+    const hall = { ...ROOM('hall'), capacity: 60 };
+    const plan = await planCards(worldWith({ constraints: [closed('ROOM', 'hall', 1, 480, 600)] }, { rooms: [hall], sharedRooms: new Set(['hall']) }), [{ blockId: 'x', bricks: [brickOf('x1.1', 'c1', 't1')] }], WINDOW, options());
+    expect(at(plan.placed)).toEqual([['x1.1', 600]]);
+  });
+});

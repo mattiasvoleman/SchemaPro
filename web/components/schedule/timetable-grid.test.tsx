@@ -1724,3 +1724,97 @@ describe("TimetableGrid dayEndMinutes (Förlägg i veckan: a day that is 08:00 t
     expect(onLessonChange).not.toHaveBeenCalled();
   });
 });
+
+/*
+ * A MEAL ON A PHONE (g464 M-6): nothing drags there, and the grip did nothing. A tap picks the meal up, a tap on a time puts it there, on any day the day buttons show.
+ */
+describe("a meal on a phone is moved by two taps", () => {
+  // The same geometry as the movable bands above, with one day drawn: minute m sits at y = (m - 480) * 1.1.
+  const y = (minute: number) => (minute - 480) * 1.1;
+  const meal: TimetableBand = { id: "meal-mon", dayOfWeek: 1, startMinutes: 11 * 60, endMinutes: 11 * 60 + 30, label: "Lunch", movable: true, moveLabel: "Flytta lunchen", pickLabel: "Välj lunchen", pickHint: "Lunchen är vald" };
+  const lessons = [makeLesson(), makeLesson({ id: "math-tue", dayOfWeek: 2, title: "Math tisdag" })];
+  /** The day's column: the lesson's parent, as in the empty-slot tests. */
+  const column = (name: RegExp = /, Math$/) => screen.getByRole("button", { name }).parentElement as HTMLElement;
+  const grip = () => screen.getByRole("button", { name: "Välj lunchen" });
+  const moved = vi.fn();
+  const slot = vi.fn();
+  const view = () => render(<TimetableGrid lessons={lessons} bands={[meal]} editable board onBandMove={moved} onSlotClick={slot} />);
+
+  beforeEach(() => {
+    mockGridGeometry();
+    moved.mockReset();
+    slot.mockReset();
+    // A Monday: the narrow board opens on today's weekday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-14T10:00:00"));
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("picks the meal up at a tap, says what the next tap does, and puts it where that tap is, making no lesson there", () => {
+    view();
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("status")).toHaveTextContent("");
+    fireEvent.click(grip());
+    expect(grip()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Lunchen är vald");
+    fireEvent.click(column(), { clientX: 300, clientY: y(13 * 60) });
+    expect(moved).toHaveBeenCalledWith("meal-mon", 1, 13 * 60);
+    expect(slot).not.toHaveBeenCalled();
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    // Let go, a tap on a time is a new lesson's again.
+    fireEvent.click(column(), { clientX: 300, clientY: y(14 * 60) });
+    expect(slot).toHaveBeenCalledWith(1, 14 * 60);
+  });
+
+  it("moves it to another day: the day is chosen while the meal is up", async () => {
+    view();
+    fireEvent.click(grip());
+    fireEvent.click(await screen.findByRole("button", { name: /^dayTab 2 / }));
+    fireEvent.click(column(/Math tisdag/), { clientX: 300, clientY: y(12 * 60) });
+    expect(moved).toHaveBeenCalledWith("meal-mon", 2, 12 * 60);
+  });
+
+  it("lets the pick go when the meal is no longer there, and does not bring it back with the meal (a wider screen or another class)", () => {
+    const { rerender } = view();
+    fireEvent.click(grip());
+    expect(grip()).toHaveAttribute("aria-pressed", "true");
+    rerender(<TimetableGrid lessons={lessons} bands={[]} editable board onBandMove={moved} onSlotClick={slot} />);
+    rerender(<TimetableGrid lessons={lessons} bands={[meal]} editable board onBandMove={moved} onSlotClick={slot} />);
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    // A tap on a time is a new lesson's, not the old pick's.
+    fireEvent.click(column(), { clientX: 300, clientY: y(14 * 60) });
+    expect(moved).not.toHaveBeenCalled();
+    expect(slot).toHaveBeenCalledWith(1, 14 * 60);
+  });
+
+  it("lets the pick go at a tap outside the board and at a tap on a lesson, which a phone has instead of Escape (g760 F2)", () => {
+    view();
+    fireEvent.click(grip());
+    fireEvent.click(document.body);
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(grip());
+    fireEvent.click(screen.getByRole("button", { name: /, Math$/ }));
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  it("lets it stand at a second tap on the meal and at Escape, and writes nothing for a tap on its own time", () => {
+    view();
+    fireEvent.click(grip());
+    fireEvent.click(grip());
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(grip());
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(grip());
+    fireEvent.click(column(), { clientX: 300, clientY: y(11 * 60) });
+    expect(moved).not.toHaveBeenCalled();
+    expect(slot).not.toHaveBeenCalled();
+    expect(grip()).toHaveAttribute("aria-pressed", "false");
+  });
+});

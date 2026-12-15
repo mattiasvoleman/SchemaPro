@@ -15,6 +15,10 @@ import { cn } from "@/lib/utils";
  * nothing here (aria-hidden), and the words are in the outline and not only in its colour.
  */
 
+/** A label's line (leading-3) and what the outline's two borders take of its height at most, in pixels. */
+const LINE_PX = 12;
+const BORDERS_PX = 6;
+
 export interface SwapLayerProps {
   day: number;
   scale: { startMinutes: number; pxPerMinute: number };
@@ -62,29 +66,36 @@ export default function SwapLayer({ day, scale, proposal }: SwapLayerProps) {
   if (boxes.size === 0) return null;
   return (
     <div aria-hidden data-swap-layer={day} className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
-      {[...boxes.values()].map((box) => (
-        <div
-          key={box.key}
-          data-swap-box={box.arrives ? "arrives" : "leaves"}
-          data-swap-picked={box.picked ? "" : undefined}
-          className={cn(
-            "absolute inset-x-0.5 flex flex-col rounded-sm border-primary",
-            box.arrives ? "border-2 border-dashed bg-primary/10" : "border border-dotted bg-background/30",
-            box.picked && box.arrives && "border-[3px]",
-          )}
-          style={{ top: `${px(box.slot.startMinutes)}px`, height: `${Math.max(14, (box.slot.endMinutes - box.slot.startMinutes) * scale.pxPerMinute)}px` }}
-        >
-          {/* What arrives is named at the top and what leaves at the bottom, so that the two of one place can both be read. */}
-          {/* 11 px, not 10 (g516 L-7). The label is still cut where a box is narrow or short: this layer takes no pointer and is hidden from a reader (aria-hidden), so a title here would
-              never be shown; the proposal's own card in the list has the whole text. */}
-          <span
-            data-swap-label={box.arrives ? "top" : "bottom"}
-            className={cn("block max-w-full truncate bg-background/90 px-1 text-[11px] font-semibold leading-3 text-foreground", !box.arrives && "mt-auto")}
+      {[...boxes.values()].map((box) => {
+        const height = Math.max(14, (box.slot.endMinutes - box.slot.startMinutes) * scale.pxPerMinute);
+        // An outline of the other kind at the same place lies over this one: each label then has its half, from its own end.
+        const shared = boxes.has(`${box.arrives ? "from" : "to"}-${box.slot.startMinutes}-${box.slot.endMinutes}`);
+        const lines = Math.max(1, Math.floor((height - BORDERS_PX) / (shared ? 2 : 1) / LINE_PX));
+        return (
+          <div
+            key={box.key}
+            data-swap-box={box.arrives ? "arrives" : "leaves"}
+            data-swap-picked={box.picked ? "" : undefined}
+            className={cn(
+              "absolute inset-x-0.5 flex flex-col rounded-sm border-primary",
+              box.arrives ? "border-2 border-dashed bg-primary/10" : "border border-dotted bg-background/30",
+              box.picked && box.arrives && "border-[3px]",
+            )}
+            style={{ top: `${px(box.slot.startMinutes)}px`, height: `${height}px` }}
           >
-            {box.texts.join(" · ")}
-          </span>
-        </div>
-      ))}
+            {/* What arrives is named at the top and what leaves at the bottom, so that the two of one place can both be read. */}
+            {/* 11 px, not 10 (g516 L-7). This layer takes no pointer and is hidden from a reader (aria-hidden), so a title here would never be shown (g703 F1): the words wrap over as many lines as the
+                outline has room for instead, so that the time it names is not cut where the column is narrow. The proposal's own card in the list has the whole text. */}
+            <span
+              data-swap-label={box.arrives ? "top" : "bottom"}
+              className={cn("max-w-full shrink-0 overflow-hidden break-words bg-background/90 px-1 text-[11px] font-semibold leading-3 text-foreground", !box.arrives && "mt-auto")}
+              style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: lines }}
+            >
+              {box.texts.join(" · ")}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
