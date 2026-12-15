@@ -12,7 +12,9 @@
  *   (al-c) another school's year is no year of this school (404), and a school's tray names nobody;
  *   (al-d) the tray's figure for every post is what Generera's own pre-flight (prepareSchedule) sends for it: uniform, split, shared, odd weeks, a term,
  *          a medlärare, a lesson kept for a second class, a förläggning with a room (a lock) and one without (a pinned lesson, which takes nothing
- *          off what Generera sends), a parallel block with a lesson placed, and one lesson Generera laid and nobody locked (the one difference).
+ *          off what Generera sends), a parallel block with a lesson placed, and one lesson Generera laid and nobody locked (the one difference);
+ *   (al-h) the years the tray says each group's pupils are in are the gateway's for a year of Lägg det som går: a teaching group with no year of its own
+ *          in its members' classes' years, read under RLS as the administrator.
  *
  * It works in schools of its own (slug `probe-att-lagga-<n>`) and drops them.
  */
@@ -54,7 +56,7 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const tray = new BoardTrayService(api, masters);
   const week = new RequirementPlacementsService(api, masters);
-  const slugs = [`${SLUG}-0`, `${SLUG}-1`, `${SLUG}-2`];
+  const slugs = [`${SLUG}-0`, `${SLUG}-1`, `${SLUG}-2`, `${SLUG}-3`];
   const cleanup = async () => {
     for (const slug of slugs) await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [slug]);
   };
@@ -296,6 +298,30 @@ export async function attLaggaChecks(owner: Client, api: PrismaService, check: C
       }
       // 31 lessons: seven answered by a lesson that stands (the autumn's lesson answers none of the spring's), four by a förläggning (a lock, a pin and the block's two).
       assert.deepEqual(response.tally, { lessons: 31, laid: 7, placedByRow: 4, left: 20 });
+    });
+
+    await check('(al-h) a teaching group with no year of its own is in its members\' classes\' years, under RLS as the administrator', async () => {
+      const c = await plant(owner, slugs[3]!, {
+        ...WORLD,
+        classes: [{ key: '7A', grade: 7 }, { key: '7B', grade: 7 }, { key: '8A', grade: 8 }],
+        pupils: [{ key: '7A:1', class: '7A' }, { key: '7B:1', class: '7B' }, { key: '8A:1', class: '8A' }],
+        // Ma71 as the demo school has it (two classes of one year), and a group of pupils from two years.
+        groups: [{ key: 'Ma71', members: ['7A:1', '7B:1'] }, { key: 'Mix', members: ['7B:1', '8A:1'] }],
+        lessons: [],
+      });
+      for (const group of ['Ma71', 'Mix']) {
+        await owner.query(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`,
+          [c.school, c.year, c.subjectId.get('Matematik'), c.classId.get(group), c.teacherId.get('T1')],
+        );
+      }
+      // A read that does not ask sends none.
+      assert.ok((await tray.trayOfYear(c.year, undefined, c.caller)).groups.every((entry) => entry.gradeSpan === undefined));
+      const groups = (await tray.trayOfYear(c.year, undefined, c.caller, { withGrades: true })).groups;
+      const spanOf = (key: string) => groups.find((entry) => entry.studentGroupId === c.classId.get(key))?.gradeSpan;
+      assert.deepEqual(spanOf('Ma71'), { min: 7, max: 7 });
+      assert.deepEqual(spanOf('Mix'), { min: 7, max: 8 });
     });
   } finally {
     await cleanup();

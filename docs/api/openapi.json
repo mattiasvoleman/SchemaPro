@@ -4192,6 +4192,14 @@
             }
           },
           {
+            "name": "withGrades",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],

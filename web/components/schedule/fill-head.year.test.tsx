@@ -71,7 +71,7 @@ describe("Lägg det som går when the board is switched to another year", () => 
     expect(screen.queryByText(/Lade 1 av 3/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Ta in i schemat" })).toBeNull();
     expect(screen.getByRole("dialog", { name: "Lägg det som går" })).toBeTruthy();
-    await waitFor(() => expect(fetchTray).toHaveBeenCalledWith("y2"));
+    await waitFor(() => expect(fetchTray).toHaveBeenCalledWith("y2", { withGrades: true }));
     expect(apply).not.toHaveBeenCalled();
   });
 });

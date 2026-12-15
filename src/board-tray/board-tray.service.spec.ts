@@ -1,6 +1,7 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
+import * as projectedRosters from '../year-rollover/projected-rosters';
 import { BoardTrayService } from './board-tray.service';
 
 /*
@@ -216,5 +217,74 @@ describe('BoardTrayService: Att lägga', () => {
     ]);
     const ofClass = await service.trayOfYear(YEAR, G7A, testUser());
     expect(ofClass.bricks.map((brick) => brick.card)).toEqual([undefined, undefined]);
+  });
+
+  describe("the years of each group's pupils, by the rule a year of Lägg det som går is asked by (E15b)", () => {
+    const MA71 = '12121212-1212-4212-8212-121212121212';
+    const PIA = '13131313-1313-4313-8313-131313131313';
+    const OLLE = '14141414-1414-4414-8414-141414141414';
+    const homes = [
+      { id: PIA, studentGroupId: G7A },
+      { id: OLLE, studentGroupId: G7B },
+    ];
+    const ASKED = { withGrades: true };
+    const ids = (filter: unknown): string[] => (typeof filter === 'string' ? [filter] : (filter as { in: string[] }).in);
+    const school = (yearOfSecondClass: number, members: string[]): void => {
+      posts = [post(), post({ id: POST_KEM, studentGroupId: MA71, subjectId: KEM, lessonsPerWeek: 2 })];
+      tx['studentGroup']!['findMany']!.mockResolvedValue([
+        { id: G7A, gradeLevel: 7, halfOfId: null },
+        { id: G7B, gradeLevel: yearOfSecondClass, halfOfId: null },
+        // A teaching group has no year of its own (the demo school's Ma71).
+        { id: MA71, gradeLevel: null, halfOfId: null },
+      ]);
+      tx['user']!['findMany']!.mockImplementation(async ({ where }: { where: { id?: unknown; studentGroupId?: unknown } }) =>
+        homes.filter((row) => (where.id !== undefined ? ids(where.id).includes(row.id) : ids(where.studentGroupId).includes(row.studentGroupId))),
+      );
+      tx['studentGroupMember']!['findMany']!.mockResolvedValue(members.map((studentId) => ({ studentId, studentGroupId: MA71 })));
+    };
+    const spanOf = async (groupId: string) => (await service.trayOfYear(YEAR, undefined, testUser(), ASKED)).groups.find((group) => group.studentGroupId === groupId);
+
+    it('reads no class list, and sends no years, for a read that does not ask for them (the tray panel, after every brick laid)', async () => {
+      school(7, [PIA, OLLE]);
+      const basis = jest.spyOn(projectedRosters, 'rostersOfYear');
+      const tray = await service.trayOfYear(YEAR, undefined, testUser());
+      expect(tray.groups).toEqual([{ studentGroupId: MA71, left: 2 }, { studentGroupId: G7A, left: 3 }].sort((a, b) => (a.studentGroupId < b.studentGroupId ? -1 : 1)));
+      expect(basis).not.toHaveBeenCalled();
+      expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalled();
+      expect(tx['studentGroupMember']!['findMany']).not.toHaveBeenCalled();
+      basis.mockRestore();
+    });
+
+    it("counts a teaching group with no year in its members' classes' year", async () => {
+      school(7, [PIA, OLLE]);
+      expect(await spanOf(MA71)).toEqual({ studentGroupId: MA71, left: 2, gradeSpan: { min: 7, max: 7 } });
+      expect(await spanOf(G7A)).toEqual({ studentGroupId: G7A, left: 3, gradeSpan: { min: 7, max: 7 } });
+    });
+
+    it('counts a group with pupils from two years in both', async () => {
+      school(8, [PIA, OLLE]);
+      expect((await spanOf(MA71))!.gradeSpan).toEqual({ min: 7, max: 8 });
+    });
+
+    it('says no year for a group with neither members nor a year of its own', async () => {
+      school(7, []);
+      expect((await spanOf(MA71))!.gradeSpan).toBeNull();
+    });
+
+    it('is not refused for a year whose class lists cannot be counted yet, and says no years', async () => {
+      school(7, [PIA]);
+      const refused = jest.spyOn(projectedRosters, 'rostersOfYear').mockRejectedValue(new ConflictException('inte aktiverat'));
+      const tray = await service.trayOfYear(YEAR, undefined, testUser(), ASKED);
+      expect(tray.bricks).toHaveLength(5);
+      expect(tray.groups.map((group) => group.gradeSpan)).toEqual([undefined, undefined]);
+      refused.mockRestore();
+    });
+
+    it("passes on any other refusal of the class lists", async () => {
+      school(7, [PIA]);
+      const refused = jest.spyOn(projectedRosters, 'rostersOfYear').mockRejectedValue(new ForbiddenException('bara personal'));
+      await expect(service.trayOfYear(YEAR, undefined, testUser(), ASKED)).rejects.toThrow(ForbiddenException);
+      refused.mockRestore();
+    });
   });
 });

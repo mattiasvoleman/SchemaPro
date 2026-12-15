@@ -41,12 +41,16 @@ export interface BoardTray {
   academicYearId: string;
   bricks: TrayBrick[];
   tally: { lessons: number; laid: number; placedByRow: number; left: number };
-  groups: Array<{ studentGroupId: string; left: number }>;
+  /** `gradeSpan`: the years the group's pupils are in, as the gateway counts them for a year. Absent from a gateway that does not send it. */
+  groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }>;
 }
 
-/** The tray of the year, or null for an answer that is not the gateway's (a proxy's page, an older gateway's body). */
-export async function fetchTray(academicYearId: string): Promise<BoardTray | null> {
-  const tray = await api.get<BoardTray>(`/api/v1/board-tray?academicYearId=${encodeURIComponent(academicYearId)}`);
+/**
+ * The tray of the year, or null for an answer that is not the gateway's (a proxy's page, an older gateway's body). `withGrades` asks for each group's years (`gradeSpan`), which the fill's dialog counts
+ * a year by: the gateway reads the class lists for them, so the tray panel does not ask. An older gateway ignores it.
+ */
+export async function fetchTray(academicYearId: string, { withGrades = false }: { withGrades?: boolean } = {}): Promise<BoardTray | null> {
+  const tray = await api.get<BoardTray>(`/api/v1/board-tray?academicYearId=${encodeURIComponent(academicYearId)}${withGrades ? "&withGrades=1" : ""}`);
   return tray && Array.isArray(tray.bricks) && Array.isArray(tray.groups) && tray.tally && typeof tray.tally.lessons === "number" ? tray : null;
 }
 

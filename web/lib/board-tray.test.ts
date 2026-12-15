@@ -58,6 +58,13 @@ describe("Att lägga, the page's reading of the tray", () => {
     expect(get).toHaveBeenCalledWith("/api/v1/board-tray?academicYearId=y%201");
   });
 
+  it("asks for each group's years only when told to (the fill's dialog counts a year by them; the tray panel does not)", async () => {
+    get.mockResolvedValue(TRAY);
+    await fetchTray("y1", { withGrades: true });
+    await fetchTray("y1", { withGrades: false });
+    expect(get.mock.calls.map((call) => call[0])).toEqual(["/api/v1/board-tray?academicYearId=y1&withGrades=1", "/api/v1/board-tray?academicYearId=y1"]);
+  });
+
   it("takes an answer that is not the gateway's for no answer: a proxy's page, an older gateway's body", async () => {
     for (const body of [undefined, null, "<html>", {}, { bricks: [], groups: [] }, { bricks: [], groups: [], tally: {} }, { bricks: {}, groups: [], tally: TRAY.tally }]) {
       get.mockResolvedValue(body);
