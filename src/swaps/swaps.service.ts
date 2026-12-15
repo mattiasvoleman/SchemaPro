@@ -459,7 +459,7 @@ export class SwapsService {
       await reads.warm(tx, data);
       // The school's rooms and what each lesson needs of one (E3's reading of them), for the lesson that has to go to another room: read only
       // when the page asked for it. A page that does not send `otherRooms` gets what it got before the rooms, and reads nothing of them.
-      // E19: a brick (or a lesson on the tray) that has no room is given the first free room that the generator would choose at the time it is laid, which needs the rooms too, unless the schemaläggare chose
+      // E19: a brick (or a lesson on the tray) that has no room is given the first free room that the board's order (`roomsByFit`, E18; not the engine's) would choose at the time it is laid, which needs the rooms too, unless the schemaläggare chose
       // *Utan sal* (`keepRoomless`) or the unit is more than one lesson (a block's lessons keep the rooms they have, as `probeAt`'s `single` has it).
       const givesRoom = unplaced && lesson.roomId === null && ask.keepRoomless !== true && unit.members.length === 1;
       const rooms = ask.otherRooms === true || givesRoom ? await this.possible.worldOf(tx, data, context, unplaced ? [...data.lessons, lesson] : data.lessons) : null;

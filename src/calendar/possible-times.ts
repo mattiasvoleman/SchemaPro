@@ -39,8 +39,8 @@ export const POSSIBLE_SCORE = {
   /** Another room than the lesson has: small, so that a room change never beats a better time, only a tie. */
   ROOM_CHANGE: 4,
   /**
-   * A lesson that stands nowhere yet and would have no room at the time though the school's rooms are the question (no room that the generator would
-   * choose is free then): so large that no time without a room comes before one with a room (E19: "visar först de tider där en sal är ledig").
+   * A lesson that stands nowhere yet and would have no room at the time though the school's rooms are the question (no room that the board's order
+   * (`roomsByFit`, E18; not the engine's) would choose is free then): so large that no time without a room comes before one with a room (E19: "visar först de tider där en sal är ledig").
    */
   NO_ROOM: 1000,
 } as const;
@@ -72,6 +72,11 @@ export interface RoomFact {
   minGradeLevel: number | null;
   maxGradeLevel: number | null;
   building: string | null;
+  /**
+   * E18: the kind of room is one that some subject of the school demands (Idrott a gymnasium, Bild an art room): a lesson that demands none should not take it while another room
+   * will do, so that it is free for the lesson that does. Absent when the facts were made without the school's subjects.
+   */
+  demanded?: boolean;
 }
 
 /** What the generator holds a room to (optimization-engine scheduler_solver.py `_room_allowed`, `_grade_allowed`). */
@@ -99,15 +104,18 @@ export function lockLeavesNoRoom(rooms: readonly RoomFact[], needs: RoomNeeds, l
 }
 
 /**
- * The rooms that may take a lesson, the best to give it first: its own kind of room, the smallest that is big enough, its own building.
+ * The rooms that may take a lesson, the best to give it first: its own kind of room, then (E18) a room of a kind that no subject demands before one that some subject does, which
+ * the lesson of that subject needs and an ordinary lesson does not, then the smallest that is big enough, its own building.
  *
  * `locked` is what the school's LOCK rules leave the lesson (room-locks.ts, `PossibleWorld.lockedRoomsOf`): the generator puts a lesson in a room
  * `roomAllowed` lets through AND the rules leave it, so a room outside them is not among the rooms that may take it. null: no rule reaches the lesson.
  */
 export function roomsByFit(rooms: readonly RoomFact[], needs: RoomNeeds, own: RoomFact | undefined, locked: ReadonlySet<string> | null = null): RoomFact[] {
   const kept = rooms.filter((room) => roomAllowed(room, needs) && (locked === null || locked.has(room.id)));
-  const key = (room: RoomFact): [number, number, number] => [
+  const key = (room: RoomFact): [number, number, number, number] => [
     own !== undefined && room.roomTypeId === own.roomTypeId ? 0 : 1,
+    // Of the rooms that fit, the one that is not another subject's by kind comes first: a lesson that demands a kind of room has only rooms of it to choose among, so this is the ordinary lesson's order.
+    needs.requiredRoomTypeId === null && room.demanded === true ? 1 : 0,
     room.capacity === null ? Number.MAX_SAFE_INTEGER : room.capacity - needs.studentGroupSize,
     own !== undefined && room.building === own.building ? 0 : 1,
   ];
@@ -224,7 +232,7 @@ export function probeAt(
   dayOfWeek: number,
   startMinutes: number,
   /**
-   * `giveRoom` (E19): a lesson that stands nowhere yet and has no room is given the first free room the generator would choose at the start (`freeRoomFor`), or is
+   * `giveRoom` (E19): a lesson that stands nowhere yet and has no room is given the first free room the board's order (`roomsByFit`, E18; not the engine's) would choose at the start (`freeRoomFor`), or is
    * said to have none (`roomless`), where it was a candidate with no room asked after. Off for the fill, which chooses the room itself (`roomAt`) and asks this for
    * thousands of starts.
    */
@@ -276,7 +284,7 @@ export function probeAt(
       const given = options.giveRoom === true && subject.unplaced && single ? freeRoomFor(world, landing, vacating, leaving) : undefined;
       rooms.set(landing.lesson.id, given?.id ?? null);
       // No room could be given. The school has a room that may take the lesson (a school without rooms, or without the kind the subject demands, is not said to lack a free one) and none that the
-      // generator would choose is free then: the lesson is said to have none. A room that several lessons may share is free as far as the prune can say and the judge counts the seats, so
+      // the board's order (`roomsByFit`, E18; not the engine's) would choose is free then: the lesson is said to have none. A room that several lessons may share is free as far as the prune can say and the judge counts the seats, so
       // where only such a room is free the lesson is not said to have none free (the form's chooser calls it free and ranks it first: g765 F1), and `sharedRoom` says that one may be chosen.
       if (options.giveRoom === true && subject.unplaced && single && given === undefined && roomsThatMayTake(world, landing.lesson).length > 0) {
         if (sharedRoomFreeFor(world, landing, vacating, leaving)) sharedRoom = true;
@@ -331,7 +339,7 @@ export function sharedRoomFreeFor(world: PossibleWorld, landing: Landing, vacati
 }
 
 /**
- * The first room that the generator would choose for a lesson at a landing and that is free there (E19), or undefined: the rooms that may take it, the best first
+ * The first room that the board's order (`roomsByFit`, E18; not the engine's own) would choose for a lesson at a landing and that is free there (E19), or undefined: the rooms that may take it, the best first
  * (`roomsByFit`), the first that no lesson holds and no rule closes then. A room the school lets several lessons share is left out: whether its seats are full is the
  * judge's to say, and a room chosen here that the judge then refused would be a time called free that is not. `leaving` are the lessons that move away and no longer hold a room; `taken` are
  * the rooms that lessons moving to the same time take.
