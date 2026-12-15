@@ -84,7 +84,8 @@ def with_units(document: dict, max_size: int) -> tuple[dict, list[list[dict]]]:
     """Veckan med enheterna som block. `max_size` 0 lämnar den som den är."""
     request = json.loads(json.dumps(document["request"]))
     units = units_of(request, max_size) if max_size else []
-    ids = {row["id"]: str(uuid.UUID(bytes=hashlib.md5(f"e16-unit-{unit[0]['id']}".encode()).digest(), version=4)) for unit in units for row in unit}
+    # A fixed block id from the unit's first row, so that a week is the same request every time. It names a block and guards nothing: MD5 gives the 16 bytes a UUID has.
+    ids = {row["id"]: str(uuid.UUID(bytes=hashlib.md5(f"e16-unit-{unit[0]['id']}".encode(), usedforsecurity=False).digest(), version=4)) for unit in units for row in unit}
     for row in request["requirements"]:
         if row["id"] in ids:
             row["blockId"] = ids[row["id"]]
