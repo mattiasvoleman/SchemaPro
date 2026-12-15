@@ -16,10 +16,11 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
 import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
-import { fetchTray, type TrayBrick } from "@/lib/board-tray";
+import { fetchTray, type BoardTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound } from "@/lib/fill-rounds";
 import { uuidV4 } from "@/lib/crisis-view";
+import { FILL_PASSES_MAX, runFillPasses, type FillPassPorts } from "@/lib/fill-passes";
 import { fillPreview } from "@/lib/fill-store";
 import { Link } from "@/i18n/navigation";
 import { fillVersionName } from "@/lib/version-name";
@@ -37,6 +38,8 @@ import { fillVersionName } from "@/lib/version-name";
  */
 
 const TRAY_KEY = "boardTray";
+/** A proposal that the gateway answered with nothing, said in a run of passes as `errors.proposeFailed` (a refusal or a failure of the question throws its own). */
+class PassesProposeFailed extends Error {}
 /** How long the toast of a Ta in, and with it its Ångra, stays up (as after the room optimisation and a swap). */
 const UNDO_TOAST_MS = 15_000;
 /** How long a restore has gone on before its status line is put up: one that answers at once would flash it past (g536 L-2). */
@@ -211,6 +214,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /** The line that says which round is next: the focus goes there when a round is taken in or skipped, since the button the reader pressed is gone or off (a fieldset that is disabled while the write runs drops its focus). */
   const roundLine = useRef<HTMLParagraphElement | null>(null);
   const [roundMoved, setRoundMoved] = useState(0);
+  /** Pass on pass in one press (E21): where the run has come, while it goes; what it did, when it has ended; and whether the reader has said stop (read between its steps). */
+  const [passing, setPassing] = useState<{ pass: number; round: number; rounds: number; stage: "PLAN" | "ASK" | "TAKE"; laid: number } | null>(null);
+  const [passesDone, setPassesDone] = useState<{ passes: number; tookIn: number; laid: number; moved: number; stopped: "NOTHING" | "EMPTY" | "CAP" | "CANCELLED" | "FAILED" } | null>(null);
+  const cancelPasses = useRef(false);
 
   // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
   const spans = useMemo(() => new Map((tray?.groups ?? []).map((group) => [group.studentGroupId, spanOfGroup(group.gradeSpan, groupById.get(group.studentGroupId)?.gradeLevel)])), [tray, groupById]);
@@ -357,6 +364,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     // The box shows the number that is asked, not what was typed in it ("0" is asked as five, "99" as thirty): the page does not ask for one number and show another (g546 L-6).
     if (mayMove) setCap(String(capNumber));
     letGo();
+    setPassesDone(null);
     const controller = new AbortController();
     asking.current = controller;
     if (inRounds && running === null) setRun({ key: runKey, rounds, planned: rounds.length, passAt: 0, at: 0, passed: 0, taken: [] });
@@ -663,36 +671,31 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     if (all) show(null);
   };
 
-  const take = async () => {
-    if (!proposal || phase !== "idle") return;
-    // A proposal is a round of the run only while it was made for the round at hand: one made for a class, and left standing when the reader chose the school, is taken in as the
-    // single proposal it was, and is no round 1 (g689 F6).
-    const request_ = request();
-    const ofThisRound = request_ !== null && proposedFor === selectionOf(request_);
-    setPhase("taking");
-    onTaking?.(true);
-    setError(null);
+  /**
+   * The write of a proposal, as Ta in does it and as each round of a run of passes does it (E21): the apply (under the school's question in Direkt), the hand-over when it was asked for (a second
+   * write, after the first has committed, and no part of the Ta in: when it fails the lessons stand laid and locked, and the round says so and keeps its button), the toast with the Ångra of
+   * this Ta in (not made `quiet`), and the lists read again. What it returns is the round's entry for the run's history; it throws what the apply threw.
+   */
+  const writeProposal = async (target: FillProposal, name: string | null, place: { at: number; passed: number }, quiet = false) => {
     const write = () => {
       setWriting(true);
-      return applyFill(proposal, versionName ?? undefined);
+      return applyFill(target, name ?? undefined);
     };
-    try {
-      const answer = await (guard ? guard(write) : write());
-      if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
-      const movedNow = answer.moved?.length ?? 0;
-      const ids = [...answer.laid.map((laid) => laid.lessonId), ...(answer.moved ?? [])];
-      // Handed over as they are laid when the reader asked for it (E13): a second write, after the first has committed, and no part of the Ta in. When it fails the lessons stand
-      // laid and locked as before, and the round says so and keeps its button.
-      let handed: FillReleased | null = null;
-      if (handOver && ids.length > 0) {
-        try {
-          handed = await releaseFill(proposal.academicYearId, ids);
-        } catch (failure) {
-          toast.error(`${t("handOverFailed")} ${handOverReason(failure)}`);
-        }
+    const answer = await (guard ? guard(write) : write());
+    if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
+    const movedNow = answer.moved?.length ?? 0;
+    const ids = [...answer.laid.map((laid) => laid.lessonId), ...(answer.moved ?? [])];
+    let handed: FillReleased | null = null;
+    if (handOver && ids.length > 0) {
+      try {
+        handed = await releaseFill(target.academicYearId, ids);
+      } catch (failure) {
+        toast.error(`${t("handOverFailed")} ${handOverReason(failure)}`);
       }
-      const after = handed?.after ?? answer.after;
-      const entry = { at, passed, versionId: answer.versionId, laid: answer.laid.length, asked: proposal.asked, moved: movedNow, ...(after ? { after } : {}), ids, ...(handed !== null ? { released: true } : {}) };
+    }
+    const after = handed?.after ?? answer.after;
+    const entry = { at: place.at, passed: place.passed, versionId: answer.versionId, laid: answer.laid.length, asked: target.asked, moved: movedNow, ...(after ? { after } : {}), ids, ...(handed !== null ? { released: true } : {}) };
+    if (!quiet) {
       lastTakenToast = toast.success(
         handed !== null
           ? movedNow > 0
@@ -707,7 +710,43 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           action: { label: t("undo"), onClick: () => void takeBack(entry) },
         },
       );
-      for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
+    }
+    for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"]) void queryClient.invalidateQueries({ queryKey: [key] });
+    return { entry, handed };
+  };
+
+  /** What a refused or failed write is said as, and what it leaves stale: the proposal on the screen, and the board the page has read. */
+  const sayWriteFailure = (failure: unknown, ofRun: boolean) => {
+    const found = fillFailureOf(failure);
+    if (found.kind === "UNKNOWN") {
+      // No answer: what was written, if anything, is on the board, and the proposal is no picture of it. The board is read again, and the reader asks again.
+      show(null);
+      setAnswer(null);
+      readBoardAgain();
+      setError({ text: t(ofRun ? "errors.unknownRound" : "errors.unknown"), stale: true });
+    } else if (found.kind === "STALE" || found.kind === "REFUSED") {
+      // The schedule is not the one the proposal was made on: the board is read again too, or the next proposal is drawn over lessons it does not show.
+      show(null);
+      // What the engine said of that week goes with it: "Ta in tar in det" is no sentence to leave beside a proposal that is gone.
+      setAnswer(null);
+      readBoardAgain();
+      setError({ text: found.kind === "STALE" ? t("errors.stale") : t("errors.refused"), stale: true });
+    } else {
+      setError({ text: apiErrorText(failure, tCommon), stale: false });
+    }
+  };
+
+  const take = async () => {
+    if (!proposal || phase !== "idle") return;
+    // A proposal is a round of the run only while it was made for the round at hand: one made for a class, and left standing when the reader chose the school, is taken in as the
+    // single proposal it was, and is no round 1 (g689 F6).
+    const request_ = request();
+    const ofThisRound = request_ !== null && proposedFor === selectionOf(request_);
+    setPhase("taking");
+    onTaking?.(true);
+    setError(null);
+    try {
+      const { entry } = await writeProposal(proposal, versionName, { at, passed });
       show(null);
       setAnswer(null);
       onApplied?.();
@@ -723,28 +762,132 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     } catch (failure) {
       // The reader said no to the question before a change in Direkt: the proposal stands as it was, and nothing is said.
       if (declined?.(failure)) return;
-      const found = fillFailureOf(failure);
-      if (found.kind === "UNKNOWN") {
-        // No answer: what was written, if anything, is on the board, and the proposal is no picture of it. The board is read again, and the reader asks again.
-        show(null);
-        setAnswer(null);
-        readBoardAgain();
-        setError({ text: t(inRounds ? "errors.unknownRound" : "errors.unknown"), stale: true });
-      } else if (found.kind === "STALE" || found.kind === "REFUSED") {
-        // The schedule is not the one the proposal was made on: the board is read again too, or the next proposal is drawn over lessons it does not show.
-        show(null);
-        // What the engine said of that week goes with it: "Ta in tar in det" is no sentence to leave beside a proposal that is gone.
-        setAnswer(null);
-        readBoardAgain();
-        setError({ text: found.kind === "STALE" ? t("errors.stale") : t("errors.refused"), stale: true });
-      } else {
-        setError({ text: apiErrorText(failure, tCommon), stale: false });
-      }
+      sayWriteFailure(failure, inRounds);
     } finally {
       onTaking?.(false);
       setWriting(false);
       setPhase("idle");
     }
+  };
+
+  /**
+   * LÄGG DET SOM BLEV ÖVER, PASS FÖR PASS (E21). What *Föreslå det som blev över* does, round after round and pass after pass, until a pass lays nothing (lib/fill-passes.ts): each round is asked of
+   * the tray as it stands, shown to nobody, and taken in by the Ta in above, with a version of its own, the judge of the gateway, the question before a change in Direkt and an Ångra of its own, as the
+   * reader's choices stand (får flytta and its cap, and Lås upp omgången). The dialog stays while it goes, and a write is never cut: Avbryt is read between the steps, lets go of a question on its way,
+   * and leaves what was taken in laid. The scope is the run's own (the whole school or the year); the reader sees the sum, and the Ångra of the last round is the one the history offers, one at a time.
+   */
+  const layPasses = async () => {
+    if (running === null || phase !== "idle" || !leftOverNext) return;
+    cancelPasses.current = false;
+    letGo();
+    setPhase("taking");
+    onTaking?.(true);
+    setError(null);
+    setAnswer(null);
+    setPassesDone(null);
+    show(null);
+    if (mayMove) setCap(String(capNumber));
+    const moving = mayMove ? { mayMove: { max: capNumber } } : {};
+    const named = (list: readonly TrayBrick[]) => list.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth }));
+    // The tray as it stands now: a Ta in renumbers what is left, so every plan and every round reads it afresh. A tray that cannot be read ends the run, and says so as a question that failed.
+    const readFresh = async (): Promise<BoardTray> => {
+      const fresh = await queryClient.fetchQuery({ queryKey: [TRAY_KEY, yearId, revision, "grades"], queryFn: () => fetchTray(yearId, { withGrades: true }), staleTime: 0 });
+      if (fresh === null) throw new PassesProposeFailed();
+      return fresh;
+    };
+    const spansOf = (fresh: BoardTray) => new Map(fresh.groups.map((group) => [group.studentGroupId, spanOfGroup(group.gradeSpan, groupById.get(group.studentGroupId)?.gradeLevel)]));
+    const leftOf = (fresh: BoardTray) => {
+      const spans_ = spansOf(fresh);
+      return layableAmong(fresh.bricks, (brick) => scope !== "GRADE" || holdsYear(spans_.get(brick.studentGroupId), Number(chosenGrade)));
+    };
+    // The rounds of the run so far and of its passes, indexed as the history's `at` is, so that the Ångra of a round steps the run back to it.
+    const all: FillRound[] = [...running.rounds];
+    let passAt = all.length;
+    let lastPassed = 0;
+    let lastBody: FillRequest | null = null;
+    const ports: FillPassPorts<FillProposal> = {
+      cancelled: () => cancelPasses.current || !mounted.current,
+      step: (now) => setPassing(now),
+      plan: async () => {
+        const fresh = await readFresh();
+        const spans_ = spansOf(fresh);
+        const groups_ = new Map([...spans_].map(([id, span]) => [id, { name: groupById.get(id)?.name ?? "", gradeLevel: scope === "GRADE" ? Number(chosenGrade) : (span?.max ?? null) }]));
+        const planned = planRounds(leftOf(fresh), groups_, FILL_MAX_BRICKS);
+        passAt = all.length;
+        all.push(...planned);
+        return planned;
+      },
+      propose: async (round_, passed_) => {
+        const fresh = await readFresh();
+        const list = bricksOfRound(round_, leftOf(fresh), FILL_MAX_BRICKS, passed_);
+        if (list.length === 0) return null;
+        const controller = new AbortController();
+        asking.current = controller;
+        const body: FillRequest = { academicYearId: yearId, scope: "BRICKS", bricks: named(list), ...moving };
+        let answer_: FillProposal | null;
+        try {
+          answer_ = await proposeFill(body, controller.signal);
+        } catch (failure) {
+          // Let go by Avbryt: the question is no one's, and the run is over at its next step.
+          if (controller.signal.aborted) return null;
+          throw failure;
+        }
+        if (controller.signal.aborted) return null;
+        if (answer_ === null) throw new PassesProposeFailed();
+        lastBody = body;
+        lastPassed = passed_;
+        return { proposal: answer_, asked: answer_.asked, placed: answer_.placed.length };
+      },
+      take: async (answer_, place) => {
+        const index = passAt + place.round - 1;
+        const { entry } = await writeProposal(answer_.proposal, versionNameOf(lastBody ?? request()!, all[index] ?? null, all), { at: index, passed: lastPassed }, true);
+        entries.push(entry);
+        return { laid: entry.laid, moved: entry.moved };
+      },
+    };
+    const entries: FillRun["taken"] = [];
+    try {
+      const result = await runFillPasses(ports, FILL_PASSES_MAX);
+      // What was taken in stands, whatever ended the run: the history has each round, and the run is at its end.
+      if (entries.length > 0 || all.length > running.rounds.length) {
+        setRun((current) => {
+          const base = current?.key === runKey ? current : running;
+          return { ...base, rounds: all, at: all.length, passed: 0, passAt: Math.max(passAt, base.passAt), taken: [...base.taken, ...entries] };
+        });
+        setRoundMoved((count) => count + 1);
+      }
+      if (entries.length > 0) {
+        onApplied?.();
+        const last = entries[entries.length - 1]!;
+        if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
+        lastTakenToast = toast.success(t("passesToast", { laid: result.laid, passes: result.passes, tookIn: result.tookIn }), {
+          description: t("passesToastNote"),
+          duration: UNDO_TOAST_MS,
+          action: { label: t("undo"), onClick: () => void takeBack(last) },
+        });
+      }
+      if (mounted.current) {
+        setPassesDone({ passes: result.passes, tookIn: result.tookIn, laid: result.laid, moved: result.moved, stopped: result.stopped });
+        if (result.stopped === "FAILED") {
+          // The reader said no to the question before a change in Direkt: what was taken in stands, and nothing more is said of it.
+          if (!declined?.(result.failure)) {
+            if (result.failure instanceof PassesProposeFailed) setError({ text: t("errors.proposeFailed"), stale: false });
+            else sayWriteFailure(result.failure, true);
+          }
+        }
+      }
+    } finally {
+      onTaking?.(false);
+      setWriting(false);
+      setPassing(null);
+      setPhase("idle");
+    }
+  };
+
+  /** Avbryt on a run of passes: the question on its way is let go, a write that is on its way is finished, and the run ends at its next step. */
+  const stopPasses = () => {
+    cancelPasses.current = true;
+    asking.current?.abort();
   };
 
   const figures = proposal ? fillFigures(proposal) : null;
@@ -906,6 +1049,32 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                 <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={skipRound} disabled={phase !== "idle"}>
                   {roundBricks.length === 0 ? t("nextRound") : t("skipRound")}
                 </Button>
+              ) : null}
+              {/* Pass on pass in one press (E21): what the button above does, taken in as it goes, until a pass lays nothing. */}
+              {leftOverNext ? (
+                <Button type="button" size="sm" variant="outline" className="ml-2 min-h-11" onClick={() => void layPasses()} disabled={phase !== "idle" || trayFetching} aria-describedby="fill-passes-hint" data-writes="SCHEMALAGGNING DRIFT">
+                  {passing !== null ? <Loader2 className="animate-spin" /> : null}
+                  {t("layPasses")}
+                </Button>
+              ) : null}
+              {passing !== null ? (
+                <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={stopPasses}>
+                  {tCommon("cancel")}
+                </Button>
+              ) : null}
+            </div>
+            {leftOverNext ? (
+              <p id="fill-passes-hint" className="text-xs text-muted-foreground">
+                {t("layPassesHint", { max: FILL_PASSES_MAX })}
+              </p>
+            ) : null}
+            {/* A live region of its own that is on the page before it has anything to say, and no role: the dialog has a status line already, which other lines are read by. */}
+            <div aria-live="polite" className="empty:hidden">
+              {passing !== null ? <p className="font-medium">{t("passesRunning", { ...passing, max: FILL_PASSES_MAX })}</p> : null}
+              {passing === null && passesDone !== null ? (
+                <p data-fill-passes-done className="font-medium">
+                  {t("passesSummary", { laid: passesDone.laid, passes: passesDone.passes, tookIn: passesDone.tookIn, moved: passesDone.moved })} {t(`passesStopped.${passesDone.stopped}`, { max: FILL_PASSES_MAX })}
+                </p>
               ) : null}
             </div>
             <div className="grid gap-1">

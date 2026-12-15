@@ -1,0 +1,129 @@
+import { describe, expect, it, vi } from "vitest";
+import type { FillRound } from "@/lib/fill-rounds";
+import { FILL_PASSES_MAX, runFillPasses, type FillPassAnswer, type FillPassPorts } from "./fill-passes";
+
+/*
+ * PASS ON PASS IN ONE PRESS (E21): the order of the doors. A board is a number of bricks that a pass can lay some of; the doors are made of it, so that what is held is the run and not
+ * the dialog or the gateway: when it plans afresh, when it asks, when it writes, when it stops.
+ */
+
+const round = (group: string, grade: number | null = 7): FillRound => ({ grade, groupIds: [group], count: 1 });
+
+/** A board with `left` bricks in a number of rounds, of which each pass lays what `layPerPass` says (0 once they are out). */
+function board(layPerPass: number[], rounds: FillRound[] = [round("a"), round("b", 6)]) {
+  const calls: string[] = [];
+  let pass = 0;
+  let cancelled = false;
+  let left = layPerPass.reduce((sum, n) => sum + n, 0) + 3;
+  const ports: FillPassPorts<{ n: number }> = {
+    async plan() {
+      calls.push("plan");
+      pass += 1;
+      return left === 0 ? [] : rounds;
+    },
+    async propose(r, passed, at) {
+      calls.push(`ask ${at.pass}.${at.round} passed=${passed}`);
+      const wanted = at.round === 1 ? (layPerPass[pass - 1] ?? 0) : 0;
+      return { proposal: { n: wanted }, asked: 2, placed: wanted > 0 ? wanted : 0 } satisfies FillPassAnswer<{ n: number }>;
+    },
+    async take(answer, at) {
+      calls.push(`take ${at.pass}.${at.round}`);
+      left -= answer.proposal.n;
+      return { laid: answer.proposal.n, moved: 1 };
+    },
+    cancelled: () => cancelled,
+  };
+  return { ports, calls, cancel: () => { cancelled = true; } };
+}
+
+describe("pass on pass until a pass lays nothing", () => {
+  it("plans each pass afresh, asks each round, takes in what is placed, and ends at the first pass that lays nothing", async () => {
+    const { ports, calls } = board([4, 2, 0]);
+    const result = await runFillPasses(ports);
+    expect(result).toMatchObject({ passes: 3, tookIn: 2, laid: 6, moved: 2, stopped: "NOTHING" });
+    expect(result.perPass.map((entry) => [entry.pass, entry.asked, entry.tookIn, entry.laid])).toEqual([[1, 2, 1, 4], [2, 2, 1, 2], [3, 2, 0, 0]]);
+    expect(calls).toEqual([
+      "plan", "ask 1.1 passed=0", "take 1.1", "ask 1.2 passed=0",
+      "plan", "ask 2.1 passed=0", "take 2.1", "ask 2.2 passed=0",
+      "plan", "ask 3.1 passed=0", "ask 3.2 passed=0",
+    ]);
+  });
+
+  it("takes in nothing for a round that places nothing, and says so as a pass that laid nothing", async () => {
+    const { ports, calls } = board([0]);
+    const result = await runFillPasses(ports);
+    expect(result).toMatchObject({ passes: 1, tookIn: 0, laid: 0, stopped: "NOTHING" });
+    expect(calls.filter((call) => call.startsWith("take"))).toEqual([]);
+  });
+
+  it("ends when nothing is left that a fill can lay, before it asks anything", async () => {
+    const empty: FillPassPorts<unknown> = { plan: async () => [], propose: vi.fn(), take: vi.fn(), cancelled: () => false };
+    expect(await runFillPasses(empty)).toMatchObject({ passes: 0, stopped: "EMPTY", laid: 0 });
+    expect(empty.propose).not.toHaveBeenCalled();
+  });
+
+  it("makes at most the cap, and says it was the cap that ended it", async () => {
+    const { ports } = board([5, 5, 5, 5, 5, 5, 5, 5]);
+    const result = await runFillPasses(ports);
+    expect(FILL_PASSES_MAX).toBe(6);
+    expect(result).toMatchObject({ passes: 6, stopped: "CAP", laid: 30, tookIn: 6 });
+    expect((await runFillPasses(board([5, 5, 5, 5]).ports, 2))).toMatchObject({ passes: 2, stopped: "CAP", laid: 10 });
+  });
+
+  it("stops between steps when the person says stop, counts what was taken in, and cuts no write", async () => {
+    const { ports, calls, cancel } = board([4, 4, 4]);
+    const take = ports.take;
+    ports.take = async (answer, at) => {
+      cancel();
+      return take(answer, at);
+    };
+    const result = await runFillPasses(ports);
+    expect(result).toMatchObject({ passes: 1, tookIn: 1, laid: 4, stopped: "CANCELLED" });
+    expect(calls).toEqual(["plan", "ask 1.1 passed=0", "take 1.1"]);
+  });
+
+  it("stops before the first step when it was cancelled at once", async () => {
+    const { ports, calls, cancel } = board([4]);
+    cancel();
+    expect(await runFillPasses(ports)).toMatchObject({ passes: 0, stopped: "CANCELLED" });
+    expect(calls).toEqual([]);
+  });
+
+  it("goes on past what an earlier round of the same class asked and left, as a class over the cap does", async () => {
+    const same = [round("a"), round("a"), round("b", 6)];
+    const { ports, calls } = board([3, 0], same);
+    await runFillPasses(ports);
+    // The first round asked 2 and laid 3 (so left 0); the second is the same class and goes on past what the first left; the third is another class and passes nothing.
+    expect(calls.filter((call) => call.startsWith("ask 1."))).toEqual(["ask 1.1 passed=0", "ask 1.2 passed=0", "ask 1.3 passed=0"]);
+    const left = board([0], same);
+    await runFillPasses(left.ports);
+    expect(left.calls.filter((call) => call.startsWith("ask"))).toEqual(["ask 1.1 passed=0", "ask 1.2 passed=2", "ask 1.3 passed=0"]);
+  });
+
+  it("returns what was taken in, and why, when a question or a write is refused", async () => {
+    const { ports } = board([4, 4]);
+    const take = ports.take;
+    let writes = 0;
+    ports.take = async (answer, at) => {
+      writes += 1;
+      if (writes === 2) throw new Error("refused");
+      return take(answer, at);
+    };
+    const result = await runFillPasses(ports);
+    expect(result).toMatchObject({ passes: 2, tookIn: 1, laid: 4, stopped: "FAILED" });
+    expect((result.failure as Error).message).toBe("refused");
+    const asking = board([4]);
+    asking.ports.propose = async () => {
+      throw new Error("down");
+    };
+    expect(await runFillPasses(asking.ports)).toMatchObject({ passes: 1, tookIn: 0, stopped: "FAILED" });
+  });
+
+  it("says each step as it begins", async () => {
+    const { ports } = board([2, 0]);
+    const steps: string[] = [];
+    ports.step = (now) => steps.push(`${now.pass}.${now.round}.${now.stage}.${now.laid}`);
+    await runFillPasses(ports);
+    expect(steps).toEqual(["1.0.PLAN.0", "1.1.ASK.0", "1.1.TAKE.0", "1.2.ASK.2", "2.0.PLAN.2", "2.1.ASK.2", "2.2.ASK.2"]);
+  });
+});
