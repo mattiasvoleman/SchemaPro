@@ -232,6 +232,23 @@ describe('possible times: what the service reads, asks and says', () => {
     for (const option of standing.options) expect(option.roomless).toBeUndefined();
   });
 
+  it('leaves the rooms of a kind that some subject demands to the lesson that demands it: an ordinary brick is given another room while one will do, and the subject that demands the kind gets it (E18)', async () => {
+    // r1 is the school's art room and r2 to r6 are classrooms; sy (Bild) demands the art room's kind, sx demands none. By name and seats r1 would be the first room of every lesson.
+    const rooms = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => ({ id, name: id, capacity: 30, roomTypeId: id === 'r1' ? 'bild' : 'klass', minGradeLevel: null, maxGradeLevel: null, building: null }));
+    const base = txFor({ rooms }) as unknown as { subject: Record<string, unknown> };
+    const tx = { ...base, subject: { ...base.subject, findMany: jest.fn(async () => [{ id: 'sx', requiredRoomTypeId: null }, { id: 'sy', requiredRoomTypeId: 'bild' }]) } } as never;
+    const ordinary = await ask(service(tx), { brick: brickDto, limit: 8 });
+    expect(ordinary.options.length).toBeGreaterThan(0);
+    for (const option of ordinary.options) expect(option.lessons[0]!.roomId).not.toBe('r1');
+    // The subject that demands the kind has only that room, and is given it where it is free.
+    const demanding = await ask(service(tx), { brick: { ...brickDto, subjectId: 'sy' }, limit: 8 });
+    expect(demanding.options.length).toBeGreaterThan(0);
+    for (const option of demanding.options) expect(option.lessons[0]!.roomId).toBe('r1');
+    // Where no subject demands a kind, the first room by seats and name is the first as before.
+    const plain = await ask(service(txFor({ rooms })), { brick: brickDto, limit: 8 });
+    expect(plain.options.some((option) => option.lessons[0]!.roomId === 'r1')).toBe(true);
+  });
+
   it('reads the day rules of a brick\'s teachers though none of their lessons stands, and of a lesson that stands as before (g567 L-9, g702 F10)', async () => {
     const svc = service(txFor());
     await ask(svc, { brick: brickDto, limit: 1 });

@@ -469,6 +469,24 @@ describe('what a room must satisfy (the generator’s own rule)', () => {
     expect(ordered).toEqual(['snug-a', 'snug', 'big', 'other-kind']);
   });
 
+  it('leaves a kind of room that some subject demands to the lesson that demands it: a lesson that demands none has the other rooms first, whatever their names and seats (E18)', () => {
+    const rooms = [
+      room({ id: 'art', name: 'Bildsal 1', capacity: 30, roomTypeId: 'bild', demanded: true }),
+      room({ id: 'gym', name: 'Gymnastiksal 1', capacity: 26, roomTypeId: 'gymnastik', demanded: true }),
+      room({ id: 'sal-b', name: 'Sal 02', capacity: 40, roomTypeId: 'klass', demanded: false }),
+      room({ id: 'sal-a', name: 'Sal 01', capacity: 30, roomTypeId: 'klass', demanded: false }),
+    ];
+    // An ordinary lesson: the rooms of no subject's kind first (the smaller first among them), the demanded ones after (the smaller first).
+    expect(roomsByFit(rooms, needs(), undefined).map((candidate) => candidate.id)).toEqual(['sal-a', 'sal-b', 'gym', 'art']);
+    // A lesson that demands a kind has only rooms of it, and is not asked to avoid them.
+    expect(roomsByFit(rooms, needs({ requiredRoomTypeId: 'bild' }), undefined).map((candidate) => candidate.id)).toEqual(['art']);
+    // The facts made without the school's subjects (absent) order as before: the smallest that is big enough, then the name.
+    const plain = rooms.map(({ demanded, ...rest }) => { void demanded; return rest; });
+    expect(roomsByFit(plain, needs(), undefined).map((candidate) => candidate.id)).toEqual(['gym', 'art', 'sal-a', 'sal-b']);
+    // The lesson's own kind still comes first: a lesson that stands in the gymnasium and moves is offered a gymnasium before a classroom.
+    expect(roomsByFit(rooms, needs(), rooms[1]).map((candidate) => candidate.id)).toEqual(['gym', 'sal-a', 'sal-b', 'art']);
+  });
+
   it('keeps to the rooms the school\'s LOCK rules leave the lesson, besides the seats, the type and the years: a room outside them is no room that may take it', () => {
     const rooms = [room({ id: 'a', name: 'A' }), room({ id: 'b', name: 'B' }), room({ id: 'c', name: 'C', capacity: 5 }), room({ id: 'd', name: 'D' })];
     expect(roomsByFit(rooms, needs(), undefined).map((candidate) => candidate.id)).toEqual(['a', 'b', 'd']);

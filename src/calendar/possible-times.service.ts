@@ -448,7 +448,7 @@ export class PossibleTimesService {
 
   async worldOf(tx: PrismaClient, data: SwapData, context: SwapContext, members: readonly SwapLesson[]): Promise<PossibleWorld> {
     const subjectIds = [...new Set(members.map((member) => member.subjectId))];
-    const [roomRows, subjectRows, wishRows, lockRules] = await Promise.all([
+    const [roomRows, subjectRows, wishRows, lockRules, demandedRows] = await Promise.all([
       tx.room.findMany({
         where: { schoolId: data.schoolId },
         select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true },
@@ -460,8 +460,11 @@ export class PossibleTimesService {
       }),
       // The school's LOCK rules for rooms: half of the generator's rule for a room, with roomAllowed (room-locks.ts).
       roomLockRulesOf(tx, data.schoolId),
+      // The kinds of room that some subject of the school demands (E18): the rooms of them are the ones an ordinary lesson should leave for the lesson that needs them.
+      tx.subject.findMany({ where: { requiredRoomTypeId: { not: null } }, select: { requiredRoomTypeId: true } }),
     ]);
-    const rooms: RoomFact[] = roomRows;
+    const demandedTypes = new Set(demandedRows.flatMap((row) => (row.requiredRoomTypeId ? [row.requiredRoomTypeId] : [])));
+    const rooms: RoomFact[] = roomRows.map((room) => ({ ...room, demanded: room.roomTypeId !== null && demandedTypes.has(room.roomTypeId) }));
     const requiredRoomType = new Map(subjectRows.map((row) => [row.id, row.requiredRoomTypeId]));
     const needs = new Map<string, RoomNeeds>();
     const wishes: WishRow[] = wishRows.flatMap((row) =>

@@ -72,6 +72,11 @@ export interface RoomFact {
   minGradeLevel: number | null;
   maxGradeLevel: number | null;
   building: string | null;
+  /**
+   * E18: the kind of room is one that some subject of the school demands (Idrott a gymnasium, Bild an art room): a lesson that demands none should not take it while another room
+   * will do, so that it is free for the lesson that does. Absent when the facts were made without the school's subjects.
+   */
+  demanded?: boolean;
 }
 
 /** What the generator holds a room to (optimization-engine scheduler_solver.py `_room_allowed`, `_grade_allowed`). */
@@ -99,15 +104,18 @@ export function lockLeavesNoRoom(rooms: readonly RoomFact[], needs: RoomNeeds, l
 }
 
 /**
- * The rooms that may take a lesson, the best to give it first: its own kind of room, the smallest that is big enough, its own building.
+ * The rooms that may take a lesson, the best to give it first: its own kind of room, then (E18) a room of a kind that no subject demands before one that some subject does, which
+ * the lesson of that subject needs and an ordinary lesson does not, then the smallest that is big enough, its own building.
  *
  * `locked` is what the school's LOCK rules leave the lesson (room-locks.ts, `PossibleWorld.lockedRoomsOf`): the generator puts a lesson in a room
  * `roomAllowed` lets through AND the rules leave it, so a room outside them is not among the rooms that may take it. null: no rule reaches the lesson.
  */
 export function roomsByFit(rooms: readonly RoomFact[], needs: RoomNeeds, own: RoomFact | undefined, locked: ReadonlySet<string> | null = null): RoomFact[] {
   const kept = rooms.filter((room) => roomAllowed(room, needs) && (locked === null || locked.has(room.id)));
-  const key = (room: RoomFact): [number, number, number] => [
+  const key = (room: RoomFact): [number, number, number, number] => [
     own !== undefined && room.roomTypeId === own.roomTypeId ? 0 : 1,
+    // Of the rooms that fit, the one that is not another subject's by kind comes first: a lesson that demands a kind of room has only rooms of it to choose among, so this is the ordinary lesson's order.
+    needs.requiredRoomTypeId === null && room.demanded === true ? 1 : 0,
     room.capacity === null ? Number.MAX_SAFE_INTEGER : room.capacity - needs.studentGroupSize,
     own !== undefined && room.building === own.building ? 0 : 1,
   ];
