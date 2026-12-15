@@ -767,6 +767,22 @@ async function main(): Promise<void> {
     const grade = gradeOfPost.get(brick.postId) ?? '?';
     perGrade[grade] = { lessons: perGrade[grade]?.lessons ?? 0, left: (perGrade[grade]?.left ?? 0) + 1 };
   }
+  // THE ROOMS THE LESSONS STAND IN (E18b): what the judge does not check (it asks no kind of room), counted from the rows. `wrongKind`: a lesson of a subject that demands a kind of room that stands in a room
+  // of another kind (what `roomAllowed` refuses); `ordinaryInSpecial`: a lesson of a subject that demands none that stands in a room of a kind that some subject demands; `noRoom`: a lesson with no room.
+  const census = (
+    await owner.query(
+      `SELECT count(*)::int AS lessons,
+              count(*) FILTER (WHERE s."requiredRoomTypeId" IS NOT NULL AND ml."roomId" IS NOT NULL AND r."roomTypeId" IS DISTINCT FROM s."requiredRoomTypeId")::int AS "wrongKind",
+              count(*) FILTER (WHERE s."requiredRoomTypeId" IS NULL AND r."roomTypeId" IN (SELECT "requiredRoomTypeId" FROM "Subjects" WHERE "schoolId" = $1 AND "requiredRoomTypeId" IS NOT NULL))::int AS "ordinaryInSpecial",
+              count(*) FILTER (WHERE ml."roomId" IS NULL)::int AS "noRoom"
+         FROM "MasterLessons" ml
+         JOIN "Subjects" s ON s.id = ml."subjectId"
+         LEFT JOIN "Rooms" r ON r.id = ml."roomId"
+        WHERE ml."schoolId" = $1 AND NOT ml."isParked"`,
+      [admin.schoolId],
+    )
+  ).rows[0] as { lessons: number; wrongKind: number; ordinaryInSpecial: number; noRoom: number };
+  console.log(`# Salarna lektionerna står i: ${JSON.stringify(census)}`);
   const versionCount = Number((await owner.query(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [admin.schoolId])).rows[0].n);
   const summary = {
     label,
@@ -799,6 +815,7 @@ async function main(): Promise<void> {
     handOver,
     again,
     afterAgain,
+    census,
     leftBy,
     placedAtTheEnd,
     movedTotal,
