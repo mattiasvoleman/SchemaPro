@@ -321,3 +321,47 @@ describe("what no fill lays", () => {
     expect(screen.queryByText(/saknar lärare och läggs inte/)).toBeNull();
   });
 });
+
+/*
+ * THE YEARS ARE THE GATEWAY'S (E15b): the gateway asks a year by the pupils' classes, so a teaching group with no year of its own (the demo school's Ma71, and what an import makes) is in the year of
+ * its members. The tray sends each group's years, and the dialog counts and plans by them.
+ */
+describe("a teaching group with no year of its own", () => {
+  const withTeaching = new Map<string, { name: string; gradeLevel: number | null }>([...groups, ["ma", { name: "Ma81", gradeLevel: null }]]);
+  const sent = (spans: Record<string, { min: number; max: number } | null>) =>
+    fetchTray.mockImplementation(async () => {
+      const read = trayOf(tray);
+      return { ...read, groups: read.groups.map((group) => ({ ...group, gradeSpan: spans[group.studentGroupId] ?? null })) };
+    });
+  const year = (grade: number) => ({ min: grade, max: grade });
+  const chooseYear = async (name: string) => {
+    fireEvent.click(await screen.findByRole("radio", { name: "En årskurs" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: name } });
+  };
+
+  it("goes in the round of its pupils' year, not last among the groups with none", async () => {
+    tray = [...bricksOf("7a", 20), ...bricksOf("8a", 30), ...bricksOf("ma", 40)];
+    sent({ "7a": year(7), "8a": year(8), ma: year(8) });
+    view({ groupById: withTeaching });
+    await school();
+    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 70 brickor")).toBeTruthy();
+    await fillRound("Föreslå omgång 1 av 2");
+    expect(groupsAsked(0).sort()).toEqual(["8a", "ma"]);
+    expect(await screen.findByText("Omgång 2 av 2: årskurs 7, 20 brickor")).toBeTruthy();
+  });
+
+  it("counts in its pupils' year, and a group of pupils from two years in both", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("ma", 50)];
+    sent({ "7a": year(7), ma: { min: 7, max: 8 } });
+    view({ groupById: withTeaching });
+    await chooseYear("7");
+    expect(screen.getByRole("option", { name: "Årskurs 7 (90 kvar)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Årskurs 8 (50 kvar)" })).toBeTruthy();
+    // 90 bricks are over the cap: the chosen year's rounds, and every round is of that year.
+    expect(screen.getByText("Omgång 1 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: "8" } });
+    pressed("Föreslå");
+    await waitFor(() => expect(propose).toHaveBeenCalledTimes(1));
+    expect(asked(0)).toEqual({ academicYearId: "y1", scope: "GRADE", gradeLevel: 8 });
+  });
+});

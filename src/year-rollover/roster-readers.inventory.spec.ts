@@ -504,7 +504,8 @@ describe('the roster-reader inventory', () => {
       //
       // Att lägga (E4) lays a brick through the hand edit's own write (createIn and updateIn), so the lesson is judged as every hand edit is,
       // by findConflicts, which reads pupils through the year's basis: the laying (BoardTrayController.lay) answers R6's 409 for a year two
-      // steps ahead as the hand edit does. The tray's own read (the bricks) counts posts and lessons and asks for no basis.
+      // steps ahead as the hand edit does. The tray's own read (BoardTrayController.trayOfYear) counts posts and lessons, and reads the pupils through the year's basis for the years each group's pupils are in
+      // (E15b): it catches R6's 409 and says no years, as the week of förläggningar does for the classes a teaching group brings to school, so it is listed because the walk reaches the fetch and not because it refuses.
       //
       // Lägg det som går (E7a) reads the year as the swap search reads it (readSwapData, through rostersOfYear) and judges every start it chooses by
       // the judge's own word, so its proposal (BoardFillController.propose) answers R6's 409 for a year two steps ahead, and Ta in
@@ -554,6 +555,7 @@ describe('the roster-reader inventory', () => {
         'BoardFillController.askEngine',
         'BoardFillController.propose',
         'BoardTrayController.lay',
+        'BoardTrayController.trayOfYear',
         'CalendarController.publish',
         'CalendarLessonsController.assignSubstitute',
         'CalendarLessonsController.suggestSubstitutes',

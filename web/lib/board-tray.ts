@@ -41,7 +41,8 @@ export interface BoardTray {
   academicYearId: string;
   bricks: TrayBrick[];
   tally: { lessons: number; laid: number; placedByRow: number; left: number };
-  groups: Array<{ studentGroupId: string; left: number }>;
+  /** `gradeSpan`: the years the group's pupils are in, as the gateway counts them for a year. Absent from a gateway that does not send it. */
+  groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }>;
 }
 
 /** The tray of the year, or null for an answer that is not the gateway's (a proxy's page, an older gateway's body). */

@@ -19,8 +19,8 @@
  *
  * VAD SOM KÖRS. Det webbens dialog gör med *Hela skolan*: brickorna som går att lägga läses ur facket, `planRounds` (web/lib/fill-rounds.ts, E7c) delar dem i omgångar om
  * högst 160 brickor, en årskurs i taget med den högsta först, och varje omgång är ett förslag (`scope: BRICKS`), en version och ett *Ta in*. Efter omgångarna kommer *Föreslå det som
- * blev över*: det som finns kvar planeras i omgångar på nytt, tills ett pass inte lägger något. `onward` (fill-dialog.tsx) räknar vidare på samma sätt. Klassernas år är det
- * webbens grupplista ger (`gradeLevel`: en undervisningsgrupp har inget, och kommer sist), så en omgång är det en schemaläggare får.
+ * blev över*: det som finns kvar planeras i omgångar på nytt, tills ett pass inte lägger något. `onward` (fill-dialog.tsx) räknar vidare på samma sätt. Gruppernas år är de
+ * facket skickar, som dialogen räknar dem (E15b: en undervisningsgrupp i sina medlemmars klassers år), så en omgång är det en schemaläggare får.
  *
  * VAD SOM INTE KÖRS. Ingen webbläsare och inget HTTP-lager: tjänsterna anropas direkt, så tiderna är tjänsternas, inte nätets, och en fråga som webben ställer mellan två
  * omgångar (att läsa facket igen) är samma anrop. Notiser och realtid är tomma (provskolan har inga vårdnadshavare och inga som lyssnar). Lasten på maskinen skrivs vid varje rad.
@@ -37,7 +37,7 @@ import { MasterLessonsService } from '../../src/calendar/master-lessons.service'
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
-import { bricksOfRound, planRounds, type FillRound } from '../../web/lib/fill-rounds';
+import { bricksOfRound, planRounds, spanOfGroup, type FillRound } from '../../web/lib/fill-rounds';
 
 const flag = (name: string, fallback: string): string => {
   const at = process.argv.indexOf(`--${name}`);
@@ -125,14 +125,11 @@ async function main(): Promise<void> {
     )
   ).rows as Array<{ id: string; grade: number | null }>;
   const gradeOfGroup = new Map(spanRows.map((row) => [row.id, row.grade]));
-  // The groups as the web's list has them: a class has its year, a teaching group none (so planRounds puts it last, as the dialog does).
+  // The groups as the web's list has them: a class has its year, a teaching group none of its own.
   const groupRows = (await owner.query(`SELECT id, name, "gradeLevel" FROM "StudentGroups" WHERE "schoolId" = $1`, [admin.schoolId])).rows as Array<{ id: string; name: string; gradeLevel: number | null }>;
-  const groupById = new Map(groupRows.map((row) => [row.id, { name: row.name, gradeLevel: row.gradeLevel }]));
 
-  const readTray = async (): Promise<{ bricks: Brick[]; tally: { lessons: number; laid: number; left: number } }> => {
-    const answer = (await tray.trayOfYear(yearId, undefined, user)) as unknown as { bricks: Brick[]; tally: { lessons: number; laid: number; left: number } };
-    return answer;
-  };
+  type Tray = { bricks: Brick[]; tally: { lessons: number; laid: number; left: number }; groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }> };
+  const readTray = async (): Promise<Tray> => (await tray.trayOfYear(yearId, undefined, user)) as unknown as Tray;
   const named = (list: readonly Brick[]) => list.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth }));
 
   const first = await readTray();
@@ -141,6 +138,10 @@ async function main(): Promise<void> {
   console.log(['pass', 'omgång', 'år', 'bad_om', 'lagda', 'kvar', 'skäl', 'förslag_ms', 'taIn_ms', 'sammanlagt_lagda', 'last'].join('\t'));
 
   let run: { rounds: FillRound[]; planned: number; passAt: number; at: number; passed: number } = { rounds: [], planned: 0, passAt: 0, at: 0, passed: 0 };
+  // A round's year of a group, as the dialog gives planRounds it in the whole school's fill: the highest of the years its pupils are in, which the tray sends (fill-dialog.tsx, roundGroups).
+  const sent = new Map(first.groups.map((group) => [group.studentGroupId, group.gradeSpan]));
+  const groupById = new Map(groupRows.map((row) => [row.id, { name: row.name, gradeLevel: spanOfGroup(sent.get(row.id), row.gradeLevel)?.max ?? null }]));
+
   let board = first;
   let layable = layableOf(board.bricks);
   const plan = () => planRounds(layable as never, groupById, FILL_MAX_BRICKS);

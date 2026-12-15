@@ -10,9 +10,11 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockCoversDemand } from '../optimization/locked-coverage';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
 import { lockPostForShares } from '../resources/requirement-shares';
+import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { LayBrickDto } from './dto/lay-brick.dto';
 import { BOARD_ROOM_NOT_ALLOWED, layRoomRefusal } from './lay-room';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from './own-of-lesson';
@@ -91,8 +93,11 @@ export interface BoardTrayResponse {
     /** Still to lay: the lessons the posts are short of, counted as Generera counts them. The bricks are as many, except that a lesson cut in halves with halves on the tray has a brick for each half it takes (two or three). */
     left: number;
   };
-  /** For each class with a post, the bricks it has left: the number beside the class in the picker. */
-  groups: Array<{ studentGroupId: string; left: number }>;
+  /**
+   * For each class with a post, the bricks it has left: the number beside the class in the picker. `gradeSpan` is the years the group's pupils are in, by the rule Lägg det som går asks a year by
+   * (bricksAsked in board-fill.service.ts: a teaching group has no year of its own, its members' classes have). Only the page's read gives it.
+   */
+  groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }>;
 }
 
 /** Ids sort by their characters, whatever the locale. */
@@ -120,7 +125,28 @@ export class BoardTrayService {
 
   /** The year's tray, every administrator's read, with the bricks of one class when `groupId` is given. */
   async trayOfYear(academicYearId: string, groupId: string | undefined, user: AuthenticatedUser): Promise<BoardTrayResponse> {
-    return this.prisma.withRls(user, (tx) => this.trayIn(tx, academicYearId, groupId));
+    return this.prisma.withRls(user, async (tx) => {
+      const tray = await this.trayIn(tx, academicYearId, groupId);
+      return { ...tray, groups: await this.withGradeSpans(tx, user, academicYearId, tray.groups) };
+    });
+  }
+
+  /**
+   * The years each group's pupils are in, read as the fill reads them: through the year's class lists, a teaching group's from its members' home classes. A year two steps ahead has no class lists to
+   * count yet (R6's 409): the tray is not refused for it and says no years, as the week of förläggningar does without them.
+   */
+  private async withGradeSpans(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, groups: BoardTrayResponse['groups']): Promise<BoardTrayResponse['groups']> {
+    if (groups.length === 0) return groups;
+    let basis: RosterBasis;
+    try {
+      basis = await rostersOfYear(tx, user, academicYearId);
+    } catch (error) {
+      if (error instanceof ConflictException) return groups;
+      throw error;
+    }
+    const rows = await tx.studentGroup.findMany({ where: { academicYearId }, select: { id: true, gradeLevel: true, halfOfId: true } });
+    const rosters = await loadRosters(tx, basis, groups.map((group) => group.studentGroupId), rows);
+    return groups.map((group) => ({ ...group, gradeSpan: gradeSpanOf(rosters, [group.studentGroupId]) }));
   }
 
   /**

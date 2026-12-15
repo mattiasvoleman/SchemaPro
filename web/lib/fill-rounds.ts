@@ -19,6 +19,22 @@ export interface FillRound {
 
 type Groups = ReadonlyMap<string, { name: string; gradeLevel?: number | null }>;
 
+export interface GradeSpan {
+  min: number;
+  max: number;
+}
+
+/** The years a group's pupils are in: what the gateway sent with the tray (a teaching group's members' classes), or the group's own year from a gateway that sends none. */
+export function spanOfGroup(sent: GradeSpan | null | undefined, own: number | null | undefined): GradeSpan | null {
+  if (sent !== undefined) return sent;
+  return own === null || own === undefined ? null : { min: own, max: own };
+}
+
+/** Whether a fill of the year asks the group, as the gateway's GRADE does: its pupils' years hold the year. */
+export function holdsYear(span: GradeSpan | null | undefined, year: number): boolean {
+  return span !== null && span !== undefined && span.min <= year && year <= span.max;
+}
+
 /** The groups a parallel block's cards join, as one unit each (a block is never split between rounds: the gateway lays it whole or not at all). */
 function unitsOf(bricks: readonly TrayBrick[]): Map<string, string> {
   const root = new Map<string, string>();
