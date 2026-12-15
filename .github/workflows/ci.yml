@@ -1182,6 +1182,13 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-salvaljare-delade-salar.ts
 
+      # Skolans dag i tre funktioner (W-E9c): the three functions that asked `current_date` for the day answer on the school's own clock, tried in a school at another date than the session's
+      # (UTC+14 or UTC-11, whichever it is at the hour the probe runs) and at instants round midnight of winter and summer time. It drops its schools.
+      - name: Skolans datum probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-skolans-datum.ts
+
       # Undantag med flit (E1b): the table and its trigger (an exemption ends with the time, the lock and the tray, and stays across a room), the
       # PATCH over real Postgres (named, never otherwise; a clash is its own reason; another time asks again; the answer yes keeps it across the
       # changed time), a version restored, a draft discarded, and the schedule file in and out. It drops its schools.
