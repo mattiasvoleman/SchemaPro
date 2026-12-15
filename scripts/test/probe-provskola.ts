@@ -18,7 +18,9 @@
  *   (5) THE COMMAND: `prisma/seed-provskola.ts` as the operator runs it. Where a school has a person at a real address it says NOT SEEDED, exits 1 and makes nothing; where
  *       there is none it makes the school, says so a second time as already there, and `--reset` makes it again (another id); a school with the slug and a real person in it
  *       is refused by `--reset` and is the same row for row;
- *   (6) THE END: `deleteSeedSchool` of the probe's spec deletes it, and a real school of the demo's shape beside it is untouched.
+ *   (6) A WEEK WITH BLOCKS (M12b): the corpus's week with a language choice, made as a school of its own spec: the blocks (`TeachingBlocks`) go in, each post of a block
+ *       names one, and the pairs of groups are the week's, counted by the database as in (2);
+ *   (7) THE END: `deleteSeedSchool` of the probe's spec deletes it, and a real school of the demo's shape beside it is untouched.
  *
  * It needs a database with no school that has a person at a real address when it starts (the CI database holds made-up schools only), and no school with the slug
  * `provskolan`. It drops every school it made.
@@ -169,7 +171,30 @@ async function main(): Promise<void> {
       assert.equal(gone.kind, 'DELETED');
     });
 
-    await check('(6) the school of the probe’s spec is deleted by its own judgement, and a real school beside it is not touched', async () => {
+    await check('(6) a week with parallel blocks is made with its blocks, as the week says', async () => {
+      const blockWeek = JSON.parse(readFileSync(join(__dirname, '..', '..', 'prisma', 'provskola-vecka-block.json'), 'utf8')) as WeekDocument & { conflictPairs: number };
+      const blockSpec: DemoSpec = { slug: `probe-provskola-block-${tag}`, name: `Probe block ${tag}`, domain: `probe-provskola-block-${tag}.example.com` };
+      const summary = await owner.$transaction((tx) => createProvskola(tx, blockWeek, blockSpec), { timeout: 120_000, maxWait: 30_000 });
+      realSchools.push(summary.schoolId);
+      assert.equal(summary.blocks, 3);
+      assert.equal(await count(`SELECT count(*) AS n FROM "TeachingBlocks" WHERE "schoolId" = $1::uuid`, summary.schoolId), 3);
+      assert.equal(await count(`SELECT count(*) AS n FROM "TeachingRequirements" WHERE "schoolId" = $1::uuid AND "blockId" IS NOT NULL`, summary.schoolId), 9);
+      assert.equal(await count(`SELECT count(*) AS n FROM (SELECT "blockId" FROM "TeachingRequirements" WHERE "schoolId" = $1::uuid AND "blockId" IS NOT NULL GROUP BY 1 HAVING count(*) = 3) b`, summary.schoolId), 3);
+      const pairs = await count(
+        `WITH member AS (
+           SELECT u.id AS pupil, u."studentGroupId" AS grp FROM "Users" u WHERE u."schoolId" = $1::uuid AND u.role = 'STUDENT'
+           UNION ALL
+           SELECT m."studentId", m."studentGroupId" FROM "StudentGroupMembers" m WHERE m."schoolId" = $1::uuid)
+         SELECT count(*) AS n FROM (SELECT DISTINCT a.grp AS a, b.grp AS b FROM member a JOIN member b ON a.pupil = b.pupil AND a.grp < b.grp) pairs`,
+        summary.schoolId,
+      );
+      assert.equal(pairs, blockWeek.conflictPairs);
+      const gone = await deleteSeedSchool(owner, blockSpec);
+      assert.equal(gone.kind, 'DELETED');
+      realSchools.length = 0;
+    });
+
+    await check('(7) the school of the probe’s spec is deleted by its own judgement, and a real school beside it is not touched', async () => {
       const realSpec: DemoSpec = { slug: `probe-provskola-real2-${tag}`, name: `Probe real2 ${tag}`, domain: `probe-provskola-real2-${tag}.example.com` };
       const real = await owner.$transaction((tx) => createDemoSchool(tx, realSpec), { timeout: 120_000 });
       realSchools.push(real.schoolId);

@@ -12,6 +12,7 @@ import type { DemoSpec } from './demo-guard';
 
 const SPEC: DemoSpec = { slug: 'provskolan', name: 'Provskolan', domain: 'provskolan.example.com' };
 const week = JSON.parse(readFileSync(pristine(join(__dirname, '../../prisma/provskola-vecka.json')), 'utf8')) as WeekDocument & { conflictPairs: number };
+const blockWeek = JSON.parse(readFileSync(pristine(join(__dirname, '../../prisma/provskola-vecka-block.json')), 'utf8')) as WeekDocument & { conflictPairs: number };
 
 describe('the week the repo holds, as the rows of a school', () => {
   const rows = planProvskola(week, SPEC);
@@ -147,11 +148,19 @@ describe('a week without labels, or without the pupils counted', () => {
       doc.request.requirements[0] = { ...doc.request.requirements[0]!, [field]: value };
       return doc;
     };
-    for (const field of ['blockId', 'periods', 'pinnedLessons']) expect(() => planProvskola(withField(field, 'x'), SPEC)).toThrow(field);
+    for (const field of ['periods', 'pinnedLessons', 'lessonLengths', 'maxLessonsPerDay', 'minDaysBetween', 'lessonTeacherIds', 'pupilGroupId']) {
+      expect(() => planProvskola(withField(field, 'x'), SPEC)).toThrow(field);
+    }
     expect(() => planProvskola(withField('lockedDays', [1]), SPEC)).toThrow('locked days');
     const rasts = small();
     rasts.request['rasts'] = [{}];
     expect(() => planProvskola(rasts, SPEC)).toThrow('rasts');
+    const started = small();
+    started.request['startLessons'] = [{}];
+    expect(() => planProvskola(started, SPEC)).toThrow('startLessons');
+    const placed = small();
+    placed.request['placements'] = { blocks: [] };
+    expect(() => planProvskola(placed, SPEC)).toThrow('placements');
     const other = small();
     other.request.constraints = [{ resourceKind: 'ROOM', resourceId: 'room', dayOfWeek: 1, startTime: '08:00:00', endTime: '09:00:00', kind: 'UNAVAILABLE' }];
     expect(() => planProvskola(other, SPEC)).toThrow('a ROOM');
@@ -164,5 +173,65 @@ describe('a week without labels, or without the pupils counted', () => {
     const odd = small();
     odd.request.requirements[1] = { ...odd.request.requirements[1]!, requiredRoomType: 'POOL' };
     expect(() => planProvskola(odd, SPEC)).toThrow('POOL');
+  });
+});
+
+describe('a room of the kind OTHER', () => {
+  it('is made as the school\u2019s Övrigt, for the room and for the subject that asks for it', () => {
+    const doc: WeekDocument = {
+      name: 'liten',
+      request: {
+        requirements: [{ id: 'r1', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, requiredRoomType: 'OTHER' }],
+        groups: [{ id: 'a', lunchHeadcount: 4, minGradeLevel: 7, maxGradeLevel: 7 }],
+        rooms: [{ id: 'room', capacity: 30, type: 'OTHER' }],
+      },
+      cohorts: [['a']],
+    };
+    const rows = planProvskola(doc, SPEC);
+    expect(rows.rooms.map((room) => room.roomType)).toEqual(['Övrigt']);
+    expect(rows.subjects.map((subject) => subject.requiredRoomType)).toEqual(['Övrigt']);
+    expect(rows.roomTypes).toContain('Övrigt');
+  });
+});
+
+describe('a week with parallel blocks, and posts on odd or even weeks', () => {
+  const rows = planProvskola(blockWeek, SPEC);
+
+  it('makes a block of each year\u2019s language choice and gives its posts the block, and every other post none', () => {
+    expect(blockWeek.request.requirements.filter((requirement) => requirement.blockId).length).toBe(9);
+    expect(rows.blocks.map((block) => block.name)).toEqual(['Block sprakval 7', 'Block sprakval 8', 'Block sprakval 9']);
+    expect(new Set(rows.blocks.map((block) => block.id)).size).toBe(3);
+    const inBlock = rows.requirements.filter((requirement) => requirement.blockId !== null);
+    expect(inBlock).toHaveLength(9);
+    for (const block of rows.blocks) expect(inBlock.filter((requirement) => requirement.blockId === block.id)).toHaveLength(3);
+    expect(rows.requirements.every((requirement) => requirement.recurrence === 'ALL_WEEKS')).toBe(true);
+  });
+
+  it('is the week the engine was given: the lessons, the pairs of groups that share a pupil and every group as big as its post says', () => {
+    expect(rows.requirements.reduce((sum, row) => sum + row.lessonsPerWeek, 0)).toBe(blockWeek.lessonCount);
+    expect(conflictPairsOf(rows)).toHaveLength(blockWeek.conflictPairs);
+    const size = new Map<string, number>();
+    for (const pupil of rows.pupils) for (const id of [pupil.classId, ...pupil.groupIds]) size.set(id, (size.get(id) ?? 0) + 1);
+    const idOfDoc = new Map([...rows.docIdOf].map(([rowId, docId]) => [docId, rowId]));
+    for (const requirement of blockWeek.request.requirements) expect(size.get(idOfDoc.get(requirement.studentGroupId)!)).toBe(requirement['studentGroupSize']);
+  });
+
+  it('keeps a post on odd or even weeks as it is, and refuses a recurrence a school has no word for', () => {
+    const doc: WeekDocument = {
+      name: 'liten',
+      request: {
+        requirements: [
+          { id: 'r1', subjectId: 's1', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, recurrence: 'ODD_WEEKS' },
+          { id: 'r2', subjectId: 's2', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 1, minutesPerLesson: 60, recurrence: 'EVEN_WEEKS' },
+          { id: 'r3', subjectId: 's3', studentGroupId: 'a', teacherId: 't1', lessonsPerWeek: 2, minutesPerLesson: 60 },
+        ],
+        groups: [{ id: 'a', lunchHeadcount: 4, minGradeLevel: 7, maxGradeLevel: 7 }],
+        rooms: [{ id: 'room', capacity: 30, type: 'CLASSROOM' }],
+      },
+      cohorts: [['a']],
+    };
+    expect(planProvskola(doc, SPEC).requirements.map((requirement) => requirement.recurrence)).toEqual(['ODD_WEEKS', 'EVEN_WEEKS', 'ALL_WEEKS']);
+    doc.request.requirements[2] = { ...doc.request.requirements[2]!, recurrence: 'EVERY_THIRD_WEEK' };
+    expect(() => planProvskola(doc, SPEC)).toThrow('EVERY_THIRD_WEEK');
   });
 });
