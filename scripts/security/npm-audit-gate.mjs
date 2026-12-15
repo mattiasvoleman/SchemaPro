@@ -15,7 +15,11 @@
  *     justification, so it stays visible;
  *   - every allowlist entry carries an `expires` date. Past it, the entry
  *     stops working and the gate goes red again — suppression is a lease that
- *     forces re-review, never a permanent exemption.
+ *     forces re-review, never a permanent exemption;
+ *   - an entry counts only for the package it names (`id` and `package` must
+ *     both match), and an entry that no advisory uses any more is printed as
+ *     UNUSED on every run, so a fixed package's lease does not outlive it
+ *     (the verdicts are in audit-allowlist.mjs, which a test feeds).
  *
  * Usage:  node scripts/security/npm-audit-gate.mjs <api|web|mobile>
  * Allowlist: scripts/security/audit-allowlist.json, keyed by package dir.
@@ -25,6 +29,8 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { judgeAdvisories } from "./audit-allowlist.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..", "..");
@@ -66,34 +72,36 @@ const today = new Date().toISOString().slice(0, 10);
 
 // Collect the concrete advisories (via objects); string vias are transitive
 // pointers to another vulnerable package, not advisories themselves.
-const advisories = new Map();
+// One pair per id AND package: an advisory id reported for two packages is two findings, and a Map
+// keyed by id would keep only the one that came last (and an allowlist entry for it could hide the other).
+const advisories = [];
+const seen = new Set();
 for (const vuln of Object.values(report.vulnerabilities ?? {})) {
   for (const via of vuln.via ?? []) {
     if (typeof via !== "object") continue;
     const id = ghsaOf(via.url);
-    if (id && FAILING.has(via.severity)) {
-      advisories.set(id, via);
+    if (id && FAILING.has(via.severity) && !seen.has(`${id} ${via.name}`)) {
+      seen.add(`${id} ${via.name}`);
+      advisories.push([id, via]);
     }
   }
 }
 
-const failures = [];
-const suppressed = [];
-for (const [id, via] of advisories) {
-  const entry = entries.find((candidate) => candidate.id === id);
-  if (!entry) {
-    failures.push({ id, via, why: "not allowlisted" });
-  } else if (entry.expires < today) {
-    failures.push({ id, via, why: `allowlist entry expired ${entry.expires}` });
-  } else {
-    suppressed.push({ id, via, entry });
-  }
-}
+const { failures, suppressed, unused } = judgeAdvisories(advisories, entries, today);
 
 for (const { id, via, entry } of suppressed) {
   console.log(`SUPPRESSED ${id} [${via.severity}] ${via.title}`);
   console.log(`           reason: ${entry.reason}`);
   console.log(`           expires: ${entry.expires} — re-review before then\n`);
+}
+
+for (const entry of unused) {
+  const text =
+    `UNUSED ${entry.id} (${entry.package ?? "no package"}) in the ${packageDir} allowlist: ` +
+    "no advisory in this report uses it. Remove the entry.";
+  // On the runner a workflow command makes it an annotation on the run's summary, where a green step's log is not read.
+  if (process.env.GITHUB_ACTIONS) console.log(`::warning file=${path.relative(repoRoot, allowlistPath)}::${text}`);
+  else console.warn(text);
 }
 
 if (failures.length > 0) {
@@ -111,5 +119,5 @@ if (failures.length > 0) {
 
 console.log(
   `npm audit gate: ${packageDir} clean ` +
-    `(${suppressed.length} suppressed by allowlist, 0 failing)`,
+    `(${suppressed.length} suppressed by allowlist, ${unused.length} unused, 0 failing)`,
 );

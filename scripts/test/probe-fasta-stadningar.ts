@@ -18,6 +18,7 @@
  *   (6) THE HISTORY (g720 F1): each decision is a row naming who decided it (nobody for the owner, the person's id for a session that is one), the rows are kept as they were
  *       (not changed or removed even by the owner, but by a school's or a person's own deletion), and the person's deletion nulls the name and keeps the decision;
  *   (7) WHAT THE FIRST NIGHT WOULD TAKE (g720 F6): the counts the page shows are what the three cleanings then remove, kind by kind, and rows that are not old are counted by none.
+ *   (8) THE NOTICE THAT THEY ARE PAUSED (P4, g750 F3): two sessions asking at once for one school's notice write each administrator's notice once, the second waiting for the advisory lock.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
@@ -409,6 +410,51 @@ async function main(): Promise<void> {
       assert.equal(await waiting(), 1, 'the reminders on, the row is waiting');
       await clean(id);
       assert.equal(await held(), 0, 'and the night takes it');
+    });
+
+    // (8) The notice that the cleanings are paused (P4, 20270407090100): two API instances can be alive during a deploy and both ask for one school's notice. The advisory lock per school
+    // (fixed-cleanings-notice:<school>) makes the second wait for the first and then find each administrator told: two sessions, never four rows (g750 F3). A moment inside the first window is given,
+    // so the check holds on any day.
+    await check('(8) two sessions asking for one school\'s notice at once write each administrator\'s notice once: the second waits for the first, and writes nothing', async () => {
+      const id = await school('besked');
+      const AT = '2026-12-22T09:00:00+01:00';
+      for (const profile of ['REKTOR', 'FULL']) {
+        await owner.$executeRaw(
+          Prisma.sql`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+                     VALUES (${id}::uuid, ${`besked-${profile.toLowerCase()}-${tag}@example.invalid`}, 'Besked', ${profile}, 'SCHOOL_ADMIN', ${profile}::"AdminProfile", gen_random_uuid(), true, now())`,
+        );
+      }
+      const ask = (client: Prisma.TransactionClient) => client.$queryRaw<{ user_id: string }[]>(Prisma.sql`SELECT user_id FROM app.fixed_cleanings_notice_at(${id}::uuid, ${AT}::timestamptz)`);
+      let mayCommit!: () => void;
+      const firstMayCommit = new Promise<void>((resolve) => (mayCommit = resolve));
+      let hasWritten!: () => void;
+      const firstHasWritten = new Promise<void>((resolve) => (hasWritten = resolve));
+      const first = owner.$transaction(
+        async (client) => {
+          const rows = await ask(client);
+          hasWritten();
+          await firstMayCommit;
+          return rows.length;
+        },
+        { timeout: 30_000 },
+      );
+      await firstHasWritten;
+      let secondDone = false;
+      const second = owner.$transaction(
+        async (client) => {
+          const rows = await ask(client);
+          secondDone = true;
+          return rows.length;
+        },
+        { timeout: 30_000 },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.equal(secondDone, false, 'the second session waits while the first holds the school\'s lock');
+      mayCommit();
+      assert.equal(await first, 2, 'the first writes one notice for the rektor and one for the full administrator');
+      assert.equal(await second, 0, 'the second, let in when the first has committed, finds both told and writes nothing');
+      const [rows] = await owner.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM "Notifications" WHERE "schoolId" = ${id}::uuid AND "type" = 'FIXED_CLEANINGS_PAUSE'`);
+      assert.equal(Number(rows!.n), 2, 'two rows in the school\'s inbox, not four');
     });
   } finally {
     const dropped = made.splice(0);

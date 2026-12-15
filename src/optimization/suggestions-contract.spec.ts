@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { SuggestionChange as WebChange, Suggestions as WebSuggestions } from '../../web/lib/suggestion-types';
 import { SUGGESTION_PROOFS, SUGGESTION_RULES, SUGGEST_VERDICTS, type AiEngineSuggestChangesResponse } from './interfaces/suggest-changes.interface';
 import { SUGGESTION_FAILURES, SUGGESTION_STATES, type SuggestionChangeView, type SuggestionsView } from './suggestions';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * Åtgärdsförslag vid vägran's wire contract, pinned from the gateway's side.
@@ -63,7 +64,7 @@ const typesAgree: [
 ] = [true, true, true, true];
 
 describe('Åtgärdsförslag vid vägran: the page\'s copy of the view', () => {
-  const ROOT = join(__dirname, '..', '..');
+  const ROOT = pristine(join(__dirname, '..', '..'));
   const web = readFileSync(join(ROOT, 'web/lib/suggestion-types.ts'), 'utf8');
   const gateway = readFileSync(join(ROOT, 'src/optimization/suggestions.ts'), 'utf8');
 

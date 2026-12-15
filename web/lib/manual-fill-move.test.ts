@@ -30,8 +30,9 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(MANUAL).toContain(sv.fillDialog.mayMoveMax);
     expect(MANUAL).toContain(`${FILL_MAY_MOVE_DEFAULT} från början, ett heltal från 1 till ${FILL_MAY_MOVE_MAX}`);
     expect(DTO).toContain(`export const FILL_MAX_MOVED = ${FILL_MAY_MOVE_MAX};`);
-    expect(DTO).toContain("export const FILL_MAX_MOVED_PER_BRICK = 3;");
-    expect(MANUAL).toContain("och för en bricka flyttas högst tre lektioner");
+    expect(MOVE).toContain("export const FILL_CHAIN_MOVES = 2;");
+    expect(MANUAL).toContain("och för en bricka flyttas högst två lektioner");
+    expect(MANUAL).toContain("i en kedja av högst två lektioner");
   });
 
   it("says that it is off at the start, and that nothing that stands is moved without it, as the dialog's own line does", () => {
@@ -56,9 +57,12 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(SERVICE).toContain("row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0");
     expect(SERVICE).toMatch(/updateIn\([^;]*isLocked: true, \.\.\.\(move\.roomId/);
     expect(MOVE).toContain("moving.members.length === 1");
-    expect(MOVE).toContain("depth: 1,");
+    expect(MOVE).toContain("export const FILL_CHAIN_DEPTH = 2;");
+    expect(MOVE).toContain("depth: FILL_CHAIN_DEPTH,");
     expect(MANUAL).toContain("en låst lektion flyttas aldrig, inte heller en som Generera lagt från en förläggning (4.2), en med undantag (Lägg ändå, nedan) eller en som ligger tillsammans med andra");
-    expect(MANUAL).toContain("flyttas en gång, till en ledig plats, aldrig till en plats som en annan flyttad lektion står på");
+    // A chain lands on a place the other moved lesson leaves, and is written after it; a ring has no order and is never proposed.
+    expect(MOVE).toContain("const order = writeOrder(proposal, lesson.id, roomWorld.landingsClash);");
+    expect(MANUAL).toContain("En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra flyttade lektionen lämnar, och då skrivs den andra lektionens flytt först. Två lektioner byter aldrig plats med varandra.");
     expect(MANUAL).toContain("och en lektion som flyttas blir låst, som när du flyttar den själv");
   });
 
@@ -84,6 +88,16 @@ describe("anvandarmanual 5.3, Lägg det som går: what the dialog says when less
     expect(MANUAL).toContain(dialog("taken", { count: 31 }));
     expect(MANUAL).toContain(dialog("takenMoved", { count: 31, moved: 2 }));
     expect(MANUAL).toContain(dialog("undoneWithMoves", { count: 31, moved: 2 }).split(" Schemat är som före")[0]!);
+  });
+
+  it("says what stands in the way of a left brick, and quotes the sentence that offers to unlock the rounds (E15)", () => {
+    expect(MANUAL).toContain("I vägen:");
+    expect(dialog("inTheWay", { times: "x" })).toBe("I vägen: x");
+    expect(MANUAL).toContain(dialog("lockedAllInTheWay", { rounds: 1 }));
+    expect(MANUAL).toContain("Tider som en regel stänger, till exempel ramtiden eller lärarens spärrade tid, står inte med.");
+    expect(read("src", "board-fill", "fill-blockers.ts")).toContain("if (way.closed || way.lessons.length === 0) continue;");
+    expect(read("src", "board-fill", "fill-blockers.ts")).toContain("export const FILL_BLOCKED_TIMES = 2;");
+    expect(MANUAL).toContain("de två tider där färst står i vägen");
   });
 
   it("quotes the row for a brick that was tried and cut off by the time, with N for the count, and says what the row before it says of a brick not begun", () => {

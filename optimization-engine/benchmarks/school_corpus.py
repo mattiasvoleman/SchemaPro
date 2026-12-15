@@ -274,7 +274,10 @@ class SchoolShape:
             if self.shared_teachers and self.groups_per_shared_teacher != 3 else "",
         ))
         # A day that ends otherwise than at 16:00 is another week (the cliff weeks, CLIFF_WEEKS). The start and the
-        # changeover are still not in the name (g386-L-1's other fields: nothing varies them yet).
+        # changeover are still not in the name, and nor are mixing, group_factor, pupils_per_class, languages, years and lunch (g386-L-1): the
+        # corpus's two forms, BASE and PRODUCTION, differ in the day's start, its changeover and the lunch, so naming them would rename every week
+        # built from PRODUCTION, and the nightly gate compares rows by name. No profile varies them; tests/test_school_corpus.py fails the day one
+        # does and two of its shapes share a name (a name is a key), and that is the day to name the axis, for the weeks that vary it.
         end = "" if self.day[1] == "16:00:00" else f"-e{self.day[1][:2]}{self.day[1][3:5]}"
         return f"n{self.classes}-g{self.group_subjects}-m{self.shared_teachers}-s{self.seed}{extras}{end}"
 
@@ -324,6 +327,8 @@ class CorpusWeek:
     #: what the pairs were made from, kept for the measurements of M8 (benchmarks/m8_paths.py) that
     #: ask what a row per pupil list would be against a row per pair. Not part of the request.
     cohorts: tuple[frozenset[uuid.UUID], ...] = ()
+    #: How many pupils have each list in `cohorts`, in the same order (M12: a school's rows need pupils, and a group's size is how many of them stand in it).
+    cohort_sizes: tuple[int, ...] = ()
 
 
 def _order_pupils(pupils: int, per_class: int, mixing: float, rng: random.Random) -> list[int]:
@@ -645,11 +650,14 @@ def build_week(shape: SchoolShape) -> CorpusWeek:
         "termRequirements": sum(1 for r in request.requirements if getattr(r, "periods", None) is not None),
         "blockedRequirements": sum(1 for r in request.requirements if r.block_id is not None),
     }
-    cohorts = tuple(sorted(
-        {frozenset(uuid.UUID(group) for group in groups) for groups in memberships},
-        key=lambda cohort: sorted(str(group) for group in cohort),
-    ))
-    return CorpusWeek(name=shape.name(), shape=shape, request=request, facts=facts, cohorts=cohorts)
+    pupils_of: dict[frozenset[uuid.UUID], int] = defaultdict(int)
+    for groups in memberships:
+        pupils_of[frozenset(uuid.UUID(group) for group in groups)] += 1
+    cohorts = tuple(sorted(pupils_of, key=lambda cohort: sorted(str(group) for group in cohort)))
+    return CorpusWeek(
+        name=shape.name(), shape=shape, request=request, facts=facts, cohorts=cohorts,
+        cohort_sizes=tuple(pupils_of[cohort] for cohort in cohorts),
+    )
 
 
 def shared_teacher_ids_of(request: OptimizeScheduleRequest) -> set[uuid.UUID]:

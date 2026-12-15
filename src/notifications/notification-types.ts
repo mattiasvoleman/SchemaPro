@@ -68,6 +68,11 @@ import type { NotificationKind } from './notifications.service';
  * (LEAVE_CONSENT_REMINDER); whoever applied is told when a guardian did not consent
  * (LEAVE_CONSENT_REFUSED). All three are choices for a guardian, and the in-app row
  * is always written. None of them says who applied or who refused.
+ *
+ * Fasta städningar (P4): rektor and the full administrators of a school that has not decided about the fixed cleanings are told a week before they are
+ * paused (2027-01-01) and when they are (FIXED_CLEANINGS_PAUSE, written by app.fixed_cleanings_notice_at). It is delivered whatever the person chose and is offered
+ * no switch, as the alarm is: a notice about a deletion that stops, which an administrator who had switched it off would never hear of. It says which of the two it is
+ * and the date, never a figure or a person.
  */
 
 export const NOTIFICATION_TYPES: readonly NotificationKind[] = [
@@ -102,6 +107,7 @@ export const NOTIFICATION_TYPES: readonly NotificationKind[] = [
   'LEAVE_CONSENT_REQUESTED',
   'LEAVE_CONSENT_REMINDER',
   'LEAVE_CONSENT_REFUSED',
+  'FIXED_CLEANINGS_PAUSE',
 ];
 
 type ChoosingRole = 'GUARDIAN' | 'STUDENT' | 'TEACHER' | 'SCHOOL_ADMIN';
@@ -178,13 +184,14 @@ export const REQUIRED_BY_ROLE: Record<ChoosingRole, ReadonlySet<NotificationKind
  * absence, a substitute's own booking (LESSON_SUBSTITUTE with meta.cover ===
  * true — the type also carries the class's "has a substitute") and its
  * withdrawal, a rastvaktspass booked and withdrawn (20261210090000), and an
- * alarm and its end (Krisläge, 20270113090000).
+ * alarm and its end (Krisläge, 20270113090000), and the notice that the fixed cleanings are paused (P4, 20270407090000).
  */
 export function deliveredRegardless(type: NotificationKind, meta: Record<string, unknown>): boolean {
   return (
     type === 'ABSENCE_UNREPORTED' ||
     type === 'CRISIS_ALARM' ||
     type === 'CRISIS_ENDED' ||
+    type === 'FIXED_CLEANINGS_PAUSE' ||
     type === 'LESSON_COVER_WITHDRAWN' ||
     type === 'SUPERVISION_COVER' ||
     type === 'SUPERVISION_COVER_WITHDRAWN' ||

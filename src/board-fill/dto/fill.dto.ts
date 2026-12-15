@@ -27,7 +27,7 @@ export const FILL_MAX_MOVED = 30;
  */
 export const FILL_MAX_WRITES = 160;
 
-/** The most lessons moved for one brick (fill-move.ts): Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. */
+/** The most lessons Ta in moves for one brick: Gör plats's own cap on a set of moves is six, and a brick that needs more than three is a question for a person. The move round asks for two at most (FILL_CHAIN_MOVES). */
 export const FILL_MAX_MOVED_PER_BRICK = 3;
 
 /** One brick of the tray as the page holds it: the part (post, teacher, length) and its place among the part's bricks (`nth`, the tray's). */

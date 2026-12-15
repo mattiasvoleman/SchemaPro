@@ -72,7 +72,8 @@ export type PushKind =
   | 'COVER_REQUEST_NOT_NEEDED'
   | 'COVER_REQUEST_UNANSWERED'
   | 'CRISIS_ALARM_DRILL'
-  | 'CRISIS_ENDED_DRILL';
+  | 'CRISIS_ENDED_DRILL'
+  | 'FIXED_CLEANINGS_PAUSE_STARTED';
 
 export interface PushText {
   title: string;
@@ -304,6 +305,18 @@ const SV: Record<PushKind, Template> = {
     bare: 'En ledighetsansökan har avslutats. Öppna appen för att läsa mer.',
     many: 'Ledighetsansökningar har avslutats. Öppna appen för att läsa mer.',
   },
+  FIXED_CLEANINGS_PAUSE: {
+    title: 'Fasta städningar',
+    one: 'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat. Öppna appen för att läsa mer.',
+    bare: 'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat. Öppna appen för att läsa mer.',
+    many: 'De fasta städningarna pausas från 1 januari 2027 om skolan inte har beslutat. Öppna appen för att läsa mer.',
+  },
+  FIXED_CLEANINGS_PAUSE_STARTED: {
+    title: 'Fasta städningar',
+    one: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
+    bare: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
+    many: 'De fasta städningarna är pausade sedan 1 januari 2027 för en skola som inte har beslutat. Öppna appen för att läsa mer.',
+  },
   REPORTING_RATE_DIGEST: {
     title: 'Rapporteringsgrad',
     one: 'Du har ett nytt veckobesked om rapporteringsgraden. Öppna appen för att se mer.',
@@ -532,6 +545,18 @@ const EN: Record<PushKind, Template> = {
     bare: 'A leave request has ended. Open the app to read more.',
     many: 'Leave requests have ended. Open the app to read more.',
   },
+  FIXED_CLEANINGS_PAUSE: {
+    title: 'Fixed cleanings',
+    one: 'The fixed cleanings are paused from 1 January 2027 if the school has not decided. Open the app to read more.',
+    bare: 'The fixed cleanings are paused from 1 January 2027 if the school has not decided. Open the app to read more.',
+    many: 'The fixed cleanings are paused from 1 January 2027 if the school has not decided. Open the app to read more.',
+  },
+  FIXED_CLEANINGS_PAUSE_STARTED: {
+    title: 'Fixed cleanings',
+    one: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
+    bare: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
+    many: 'The fixed cleanings have been paused since 1 January 2027 for a school that has not decided. Open the app to read more.',
+  },
   REPORTING_RATE_DIGEST: {
     title: 'Reporting rate',
     one: 'You have a new weekly summary of the reporting rate. Open the app to see more.',
@@ -558,6 +583,7 @@ export function pushKindOf(type: NotificationKind, meta: Record<string, unknown>
   if (type === 'CANCELLATION_DIGEST' && meta['reversed'] === true) return 'CANCELLATION_DIGEST_REVERSED';
   if (type === 'CRISIS_ALARM' && meta['mode'] === 'DRILL') return 'CRISIS_ALARM_DRILL';
   if (type === 'CRISIS_ENDED' && meta['mode'] === 'DRILL') return 'CRISIS_ENDED_DRILL';
+  if (type === 'FIXED_CLEANINGS_PAUSE' && meta['phase'] === 'STARTED') return 'FIXED_CLEANINGS_PAUSE_STARTED';
   if (type === 'COVER_REQUEST_CLOSED') {
     const reason = meta['reason'];
     if (reason === 'WITHDRAWN') return 'COVER_REQUEST_WITHDRAWN';

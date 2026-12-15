@@ -40074,6 +40074,7 @@
                 "CRISIS_ENDED",
                 "CRISIS_GUARDIAN_AFTER",
                 "EXTERNAL_BOOKING_CLASH",
+                "FIXED_CLEANINGS_PAUSE",
                 "LEAVE_CONSENT_REFUSED",
                 "LEAVE_CONSENT_REMINDER",
                 "LEAVE_CONSENT_REQUESTED",

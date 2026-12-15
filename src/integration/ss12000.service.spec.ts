@@ -1216,7 +1216,7 @@ describe('Ss12000Service', () => {
       expect(tx.user.findFirst).toHaveBeenCalledWith({
         where: {
           schoolId: SCHOOL_ID,
-          email: { equals: 'karin.andersson@example.test', mode: 'insensitive' },
+          email: { in: ['karin.andersson@example.test'], mode: 'insensitive' },
         },
         select: { id: true, role: true },
       });
@@ -1574,7 +1574,7 @@ describe('Ss12000Service', () => {
           schoolId: SCHOOL_ID,
           role: 'GUARDIAN',
           email: {
-            equals: 'mor.andersson@example.test',
+            in: ['mor.andersson@example.test'],
             mode: 'insensitive',
           },
         },

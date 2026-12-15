@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pristine } from '../../test/utils/pristine-source';
 import type { AiEngineSuggestChangesResponse, AiEngineSuggestedChange } from './interfaces/suggest-changes.interface';
 import { STAFF_UNSTAFFED_REQUIREMENTS } from '../staffing/staffing-checks';
 import { GROUP_CONFLICTS_OVER_ENGINE_LIMIT } from './optimization-proxy.service';
@@ -596,7 +597,7 @@ describe('a run the gateway refused before the engine was asked (g393-L-4)', () 
     // the engine takes, and two blocks on the same times that do not fit. The first four are PREFLIGHT_REFUSAL_CODES. The fifth has several codes (BLOCK_SAME_TIMES_*) and is not on the list on purpose:
     // the analysis asked about such a run is answered at once by the same pre-flight (suggestions.service.ts: `!prepared.ready` is refusedSuggestions), without the engine, so offering it costs nothing.
     // A sixth place fails here, and whoever adds it decides which of the two it is.
-    const source = readFileSync(join(__dirname, 'optimization-proxy.service.ts'), 'utf8');
+    const source = readFileSync(pristine(join(__dirname, 'optimization-proxy.service.ts')), 'utf8');
     expect(source.match(/^\s+refusalCode: (?!string;).+,$/gm)).toHaveLength(5);
   });
 

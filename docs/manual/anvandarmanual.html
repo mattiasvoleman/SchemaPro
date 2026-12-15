@@ -1485,7 +1485,10 @@
     listan står <em>Ingen adress</em> där adressen skulle stå och <em>Ingen
     inloggning</em> i kolumnen <span class="ui">Inbjudan</span>. När du får
     adressen öppnar du personen, skriver in den och kan bjuda in direkt, eller
-    läser in en fil med adresserna (3.6). En adress ändras inte på någon som
+    läser in en fil med adresserna (3.6). Filen lägger adressen på den aktiva
+    elev i klassen som har samma namn och saknar adress. Finns det flera med
+    det namnet, eller står namnet på flera rader i filen, väljer den ingen av
+    dem: lägg då adressen under Personer. En adress ändras inte på någon som
     redan är inbjuden: hens inloggning har den adress den har. Lärare och
     administratörer behöver alltid en adress.
   </p>
@@ -2323,6 +2326,28 @@
     årskurser och det som blev över är det sju till åtta omgångar: räkna med
     ungefär en halv timme, mest väntan. Tiden är uppskattad och inget löfte.
   </p>
+  <p>
+    <strong>Mätt genom brädets egna tjänster.</strong> Samma vecka lades som en
+    skola i en databas, på det sätt dialogen lägger den: med kontrollen av varje
+    plats och en version före varje <span class="ui">Ta in i schemat</span>. Den
+    lade 94 % (678–688 av 724 lektioner i fem körningar), lika mycket som talen
+    ovan, och allt som förslagen lade togs in. Två saker som du själv råder över
+    avgjorde ändå ungefär åtta procentenheter var. <em>Ge undervisningsgrupperna
+    en årskurs</em> (fältet <em>Årskurs</em> under
+    <span class="path">Grunddata › Klasser</span>): en grupp utan årskurs läggs
+    sist, och en skola vars grupper saknar den fick omkring 86 % (83–87 %) i
+    stället för 94 %; ramtider och raster gäller då också dem (5.2).
+    <em>Ange salarnas kapacitet</em>: en lektion som inte ber om någon särskild
+    sal läggs i den minsta sal som rymmer klassen, och när alla salar rymmer lika
+    många blir det den första med namn som passar, så vanliga lektioner kan fylla
+    gymnastiksalen och bildsalen före dem som behöver dem (87–89 % i stället för
+    94 % där det hände). Det som blev över, 36 till 46 brickor, mest i årskurs 8
+    och 9 och sju till elva i årskurs 4, lades inte av <span class="ui">Föreslå det som blev över</span>, med eller
+    utan valet att flytta lektioner som redan ligger (tabellen nedan): allt som
+    brickorna lagt är låst, och en kedja flyttar aldrig en låst lektion. Vill du
+    pröva kedjan på resten behöver omgångarna lämnas till motorn först (5.3); i en
+    körning lades då omkring en tredjedel av det som blev över.
+  </p>
   <h4>Det som blev över</h4>
   <p>
     Under <em>Blev över</em> står skälet för varje bricka (tabellen i 5.3). Det
@@ -2337,7 +2362,7 @@
     <thead><tr><th style="width:22%">Sätt</th><th style="width:34%">Vad det gör</th><th>Vad mätningen visar</th></tr></thead>
     <tbody>
       <tr><td class="k"><span class="ui">Fråga motorn</span></td><td>Frågar motorn om det som blev över går att lägga när allt annat står kvar. Högst 80 brickor i en fråga: fråga en årskurs eller en klass i taget (5.3).</td><td>Bevisat omöjligt i alla 16 frågor, på 2 till 26 sekunder, och ingen bricka lades. Motorn lägger inte det påfyllningen inte lade. Svaret är ett <em>bevis</em> för just det här. Lektionerna brickorna har lagt är låsta, och för låsta lektioner kommer beviset på en bråkdel av en sekund och motorn namnger ingen lektion i vägen; de 26–33 lektioner som nämndes i mätningen gällde olåsta lektioner på mindre veckor.</td></tr>
-      <tr><td class="k"><em>Får lektioner som redan ligger flyttas?</em></td><td>Valet i förslagets dialog (5.3) lägger en bricka genom att flytta en lektion som står i vägen, högst 30 i allt.</td><td>Det flyttar aldrig en låst lektion, och allt som läggs med brickor är låst. Har du lagt allt med brickor flyttades inget: 0 av 64 brickor. Var lektionerna olåsta lades 17 av 64, med 22 flyttade lektioner; det är ett övre mått.</td></tr>
+      <tr><td class="k"><em>Får lektioner som redan ligger flyttas?</em></td><td>Valet i förslagets dialog (5.3) lägger en bricka genom att flytta det som står i vägen, i en kedja av högst två lektioner, högst 30 i allt.</td><td>Det flyttar aldrig en låst lektion, och allt som läggs med brickor är låst: lämna först omgångarna till motorn (5.3), annars flyttas inget. Var lektionerna olåsta lades 13 av de 50, med 17 flyttade lektioner. En kedja av högst två flyttar lägger som mest 27–37 % av det som blir över: ett tak, mätt utan kontrollen av varje plats.</td></tr>
       <tr><td class="k">För hand</td><td><em>Möjliga tider</em> visar var en bricka kan stå, och <span class="ui">Gör plats</span> på en upptagen tid erbjuder att flytta det som står där (5.3).</td><td>Inte mätt. Räknat: tre handlingar för varje bricka, så 85–88 brickor blir ungefär 260 handlingar. Ingen tid är utlovad.</td></tr>
     </tbody>
   </table>
@@ -4348,8 +4373,8 @@
     egen. Därför gäller:
   </p>
   <ul>
-    <li>Låst: byten och bytkedjor, Salsoptimering, klasslärarens schema och dra
-      och släpp lämnar den.</li>
+    <li>Låst: byten och bytkedjor, <span class="ui">Optimera salar</span>,
+      klasslärarens schema och dra och släpp lämnar den.</li>
     <li>Ändrar du en förläggning flyttar nästa Generera lektionen dit raden
       säger.</li>
     <li>Tar du bort en förläggning lägger nästa Generera lektionen fritt, som
@@ -6816,7 +6841,7 @@
     Skolområdet och dess restid är en egen regel. Lika salar av samma typ,
     storlek och årskurser räknas som en sal, och genereringen låter en klass
     eller lärare behålla sin sal i gruppen när den är ledig. Vill du jämna ut
-    resten kör du <span class="ui">Salsoptimering</span> efteråt (5.4). Klassen
+    resten kör du <span class="ui">Optimera salar</span> efteråt (5.4). Klassen
     räknas på den grupps egna lektioner, inte på undervisningsgrupperna eleverna
     också går i.
   </p>
@@ -8572,22 +8597,24 @@
   <p>
     <strong>Får lektioner som redan ligger flyttas?</strong> Rutan under valen är
     avslagen från början. Sätter du på den kan förslaget lägga en bricka som annars
-    inte får plats genom att flytta lektionen som står i vägen till en ledig plats.
+    inte får plats genom att flytta det som står i vägen, i en kedja av högst två
+    lektioner.
     Det gäller de brickor som blev över av skälen <em>ingen ledig tid</em>,
     <em>ingen ledig sal</em> och <em>inga tider som kontrollen släppte igenom</em>
     (tabellen nedan), och det prövas sist, med den tid förslaget har kvar sedan det
     lagt det som går utan att flytta något. Fältet
     <span class="ui">Högst så många lektioner flyttas</span> är taket: 5 från
     början, ett heltal från 1 till 30. Det gäller hela förslaget och inte varje
-    bricka, och för en bricka flyttas högst tre lektioner. En lektion flyttas bara
+    bricka, och för en bricka flyttas högst två lektioner. En lektion flyttas bara
     om den står ensam och inte är låst: en låst lektion flyttas aldrig, inte
     heller en som Generera lagt från en förläggning (4.2), en med
     undantag (<em>Lägg ändå</em>, nedan) eller en som ligger tillsammans med andra
     (ett parallellt block, halvor av en klass eller en ersättande grupp). Det en
     tidigare <em>Ta in</em> lagt är låst och flyttas därför inte, om du inte
     lämnat omgången till motorn så att lektionerna är olåsta (<em>Lämna omgången
-    till motorn</em> ovan). Lektionen flyttas en gång, till en ledig plats, aldrig till en plats som en annan
-    flyttad lektion står på. Varje flytt prövas av samma kontroll som en flytt för
+    till motorn</em> ovan). En lektion flyttas en gång: till en ledig plats, eller till platsen som den andra
+    flyttade lektionen lämnar, och då skrivs den andra lektionens flytt först. Två lektioner byter
+    aldrig plats med varandra. Varje flytt prövas av samma kontroll som en flytt för
     hand, och en lektion som flyttas blir <strong>låst</strong>, som när du
     flyttar den själv.
   </p>
@@ -8671,6 +8698,20 @@
     <em>Det som blev över prövades också med att flytta högst 5 lektioner, och ingen
     väg hittades.</em> eller, när taket är nått, <em>Taket på 5 flyttade lektioner
     är nått: höj det och föreslå igen för resten.</em>
+  </p>
+  <p>
+    <strong>Vad som står i vägen.</strong> Under en bricka som blev över av brist på
+    tid eller sal står <em>I vägen:</em> med de två tider där färst står i vägen, och
+    för varje lektion vad den håller (läraren, salen eller klassen) och om den är
+    låst eller ligger i förslaget. Tider som en regel stänger, till exempel ramtiden
+    eller lärarens spärrade tid, står inte med. Håller bara låsta lektioner från
+    omgångarna en tid säger dialogen det, till exempel
+    <em>Inget av det här går att lägga med lektionerna låsta. Lås upp omgången, så
+    kan kedjan flytta dem.</em> Knappen under meningen lämnar omgångarnas lektioner
+    till motorn, olåsta, och slår på <em>Får lektioner som redan ligger
+    flyttas?</em>; föreslå sedan det som blev över igen. Låstes en lektion i vägen
+    på annat sätt säger dialogen att en låst lektion aldrig flyttas: lås upp den på
+    brädet.
   </p>
   <div class="note">
     <span class="label">Blev över betyder inte att det inte går</span>
@@ -13261,7 +13302,12 @@
     inte att få tillbaka. De tre är därför pausade för varje skola från och
     med den dagen, tills skolan har bestämt något under
     <span class="ui">Fasta städningar</span> på
-    <span class="path">Dataskydd</span>.
+    <span class="path">Dataskydd</span>. En skola som inte har bestämt något får
+    ett besked i inkorgen: rektor och fullständiga administratörer får det
+    först måndagen 21 december 2026, före pausen, och sedan måndagen
+    4 januari 2027, när pausen har slagit på. Beskedet säger bara att städningarna pausas och leder
+    till <span class="path">Dataskydd</span>, där skolan bestämmer; en skola som
+    redan har bestämt får inget.
   </p>
   <p>
     Klicka på <span class="ui">Ändra</span> vid

@@ -141,7 +141,7 @@ describe('UsersService', () => {
         const refusal = await service.create(createDto({ role: UserRole.TEACHER, email: 'ANNA@School.se' }), testUser()).catch((error: unknown) => error);
 
         expect(refusal).toBeInstanceOf(ConflictException);
-        expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID, email: { equals: 'ANNA@School.se', mode: 'insensitive' } }, select: { id: true } });
+        expect(tx.user.findFirst).toHaveBeenCalledWith({ where: { schoolId: SCHOOL_ID, email: { in: ['ANNA@School.se'], mode: 'insensitive' } }, select: { id: true } });
         expect(tx.user.create).not.toHaveBeenCalled();
         expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
       });
@@ -563,6 +563,19 @@ describe('UsersService', () => {
       const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: { id: string; email: string | null }[] }).data;
       expect(written.map((row) => row.email)).toEqual(['a@school.se', 'b@school.se', 'c@school.se', null]);
       expect(outcomes.map((outcome) => outcome.outcome)).toEqual(['CREATED', 'CREATED', 'CREATED', 'KNOWN']);
+    });
+
+    it('gives the statement the people in the order of the LOWER-CASED address, as the unique index on lower(email) holds them: `Bob@x` and `anna@x` are not written before `Anna@x` and `bob@x`', async () => {
+      writesAllBut(() => false);
+
+      await service.createUninvitedMany(
+        [person(1, { email: 'Bob@school.se' }), person(2, { email: 'anna@school.se' }), person(3, { email: 'Carl@school.se' }), person(4, { email: 'ALMA@school.se' })],
+        testUser(),
+      );
+
+      const written = (tx.user.createManyAndReturn.mock.calls[0]![0] as { data: { id: string; email: string | null }[] }).data;
+      // By raw bytes 'ALMA' < 'Bob' < 'Carl' < 'anna'; by the index's own key alma < anna < bob < carl.
+      expect(written.map((row) => row.email)).toEqual(['ALMA@school.se', 'anna@school.se', 'Bob@school.se', 'Carl@school.se']);
     });
 
     it('refuses what `create` refuses before it writes, with the same errors, and writes the rest', async () => {
@@ -1485,7 +1498,7 @@ describe('UsersService', () => {
         expect(refusal).toBeInstanceOf(ConflictException);
         // Asked in the person's school, without case, and not of the person themself.
         expect(tx.user.findFirst).toHaveBeenCalledWith({
-          where: { schoolId: SCHOOL_ID, email: { equals: 'Anna@School.se', mode: 'insensitive' }, id: { not: USER_ID } },
+          where: { schoolId: SCHOOL_ID, email: { in: ['Anna@School.se'], mode: 'insensitive' }, id: { not: USER_ID } },
           select: { id: true },
         });
         expect(tx.user.update).not.toHaveBeenCalled();

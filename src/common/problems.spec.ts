@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
 import * as problems from './problems';
+import { pristine } from '../../test/utils/pristine-source';
 
 /**
  * The K2 codes (src/common/problems.ts) at the places that throw them, read as source (granskning av #724).
@@ -11,7 +12,7 @@ import * as problems from './problems';
  * and K2 has two such rows for 121 sites. This holds the shape at every site: the params of each code are what the web's PROBLEM_CODES table says the sentence takes (PARAMS_OF, and nothing for
  * the rest), flat: plain literals, names and expressions, never an object or a list, and the reason of REQUEST_NOT_VALID is a short upper-case token.
  */
-const SRC = join(__dirname, '..');
+const SRC = pristine(join(__dirname, '..'));
 const SAFE_PARAM_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const REASON_TOKEN = /^[A-Z][A-Z0-9_]{2,39}$/;
 const PARAMS_OF: Readonly<Record<string, readonly string[]>> = {
@@ -81,7 +82,7 @@ const AT_LEAST: Readonly<Record<string, number>> = {
   ADDRESS_CHANGED_WHILE_INVITING: 1, ADDRESS_OF_AN_INVITED_PERSON: 1, ADDRESS_REQUIRED: 1, ADULT_DATE_OUT_OF_RANGE: 1, BLOCK_HAS_NO_POSTS: 1, BOARD_FILL_TIMED_OUT: 1,
   BOARD_FILL_TOO_MANY: 2, CREDIT_NAME_INVALID: 1, DECISION_NOT_YOURS: 1, EXTERNAL_BOOKING_RULE_NO_DAYS: 1, HALF_HAS_SUBJECT: 1, HALF_NAMES_NOT_TWO: 1, IMPORT_NO_ROW_FITS_THE_YEAR: 1, IMPORT_PERIODS_UNREADABLE: 1,
   IMPORT_UNREADABLE: 1, IMPORT_XLSX_UNREADABLE: 1, INVITATION_RATE_LIMITED: 1, MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR: 1, MERGE_NOT_THE_SAME: 2, PERSON_HAS_NO_ADDRESS: 1,
-  RESOURCE_IS_LET_OUT: 1, ROOM_GRADES_ORDER: 1, SCHOOL_PART_OVERLAPS: 1, SPLIT_BLOCK: 1, SPLIT_PARKED: 1, TEACHER_TWICE_ON_POST: 4, TERM_ADJUSTED_POST_INVALID: 1,
+  RESOURCE_IS_LET_OUT: 1, ROOM_GRADES_ORDER: 1, SCHOOL_PART_OVERLAPS: 1, SPLIT_BLOCK: 1, SPLIT_PARKED: 1, TEACHER_TWICE_ON_POST: 4, TERM_ADJUSTED_POST_INVALID: 1, TEXT_HAS_NUL_CHARACTER: 1,
   TIMPLAN_NO_GRADE_0_IN_TEN_YEAR_YEAR: 1, WORK_RULES_TEACHERS_ONLY: 1,
 };
 

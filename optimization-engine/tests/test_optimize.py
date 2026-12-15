@@ -3729,6 +3729,47 @@ def test_phase2_failure_returns_the_phase1_schedule_not_nothing(
         assert lesson.room_id is not None
 
 
+@pytest.mark.parametrize("phase_two", ["proves the optimum", "runs out of time"])
+def test_a_timetable_answer_carries_no_conflicts_in_the_engine_and_over_http(
+    monkeypatch: pytest.MonkeyPatch, phase_two: str,
+) -> None:
+    """OPTIMAL and FEASIBLE answer with `conflicts` None: the gateway reads that as "nothing in the way" (g635b F5).
+
+    The gateway turns a solved answer's conflicts into `[]` and never reads the engine's field for it
+    (optimization-proxy.service.ts, realiseConflicts: no analysis is null). An answer that were solved AND carried
+    conflicts would be silently dropped there; the contract is held here, on the two ways to a timetable, and over
+    HTTP, where the field is null or absent and never a list.
+    """
+    from app.schemas.schedule import OptimizeScheduleRequest
+    from app.solver import scheduler_solver as solver_module
+    from app.solver.scheduler_solver import SchedulerSolver
+
+    if phase_two == "runs out of time":
+        real_solve = solver_module.cp_model.CpSolver.Solve
+        calls = {"count": 0}
+
+        def flaky_solve(self, model, solution_callback=None):  # noqa: ANN001, ANN202
+            calls["count"] += 1
+            # Every second solve is the optimising phase: the answer is asked for twice, in the engine and over HTTP.
+            return solver_module.cp_model.UNKNOWN if calls["count"] % 2 == 0 else real_solve(self, model)
+
+        monkeypatch.setattr(solver_module.cp_model.CpSolver, "Solve", flaky_solve)
+    expected = "OPTIMAL" if phase_two == "proves the optimum" else "FEASIBLE"
+
+    response = SchedulerSolver(_settings(SOLVER_MAX_TIME_SECONDS=10.0)).solve(
+        OptimizeScheduleRequest.model_validate(_sample_payload()),
+    )
+    assert response.status == expected
+    assert response.conflicts is None
+
+    answered = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=10.0))).post(
+        "/api/v1/optimize", json=_sample_payload(), headers={"X-API-Key": API_KEY},
+    )
+    assert answered.status_code == 200
+    assert answered.json()["status"] == expected
+    assert answered.json().get("conflicts") is None
+
+
 def test_clone_satisfaction_rescues_a_failed_clean_phase(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

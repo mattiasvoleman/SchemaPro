@@ -32,6 +32,8 @@ jobs:
   api:
     name: API — typecheck, tests & coverage
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 31 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 60
     env:
       # Neither placeholder is needed any more: schema.prisma names no env(),
       # and prisma.config.ts reads DIRECT_URL with a '' fallback, so `prisma
@@ -196,20 +198,32 @@ jobs:
 
       # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
       # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
-      # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together).
+      # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together). The entrypoint is
+      # printed and not compared: the runtime stage inherits the node image's (docker-entrypoint.sh, which runs the command), so what it should be is the base image's, and the
+      # spec holds the Dockerfile to naming none of its own. Railway's own start command, set in the service's settings, is not in the repository and is not seen here.
       - name: Check what the image declares
         run: |
           user="$(docker image inspect --format '{{.Config.User}}' schemapro-api:ci)"
           cmd="$(docker image inspect --format '{{json .Config.Cmd}}' schemapro-api:ci)"
-          echo "user: ${user:-none}, command: $cmd"
-          case "$user" in
-            ''|root|0|root:*|0:*) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+          entrypoint="$(docker image inspect --format '{{json .Config.Entrypoint}}' schemapro-api:ci)"
+          echo "user: ${user:-none}, entrypoint: $entrypoint, command: $cmd"
+          # Root by any spelling: no user, the name root, or a uid of nothing but zeros (0, 00, 0000), each with or without a group, and with a sign (Docker reads +0 and -0 as uid 0).
+          uid="${user%%:*}"
+          uid="${uid#[+-]}"
+          case "$uid" in
+            ''|root) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+            *[!0]*) ;;
+            *) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
           esac
           if [ "$cmd" != '["node","dist/main.js"]' ]; then echo "::error::the image starts with $cmd, not [\"node\",\"dist/main.js\"]"; exit 1; fi
+          # The node image's own, which runs the command (the runtime stage names none). A FROM that moves to an image with another entrypoint is a change somebody makes on purpose, here as well.
+          if [ "$entrypoint" != '["docker-entrypoint.sh"]' ]; then echo "::error::the image's entrypoint is $entrypoint, not [\"docker-entrypoint.sh\"], the node image's"; exit 1; fi
 
   web:
     name: Web — typecheck, build, bundle & browser gates
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 45 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 90
     env:
       # Placeholder values so `next build` can prerender; real values are
       # injected at deploy time. Never commit real keys.
@@ -325,6 +339,8 @@ jobs:
   solver:
     name: Solver — pytest & coverage
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 42 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: optimization-engine
@@ -763,6 +779,14 @@ jobs:
         env:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-demo-reset.ts
+
+      # M12: Provskolan, a week of the corpus (30 classes, 724 lessons) as the rows of a school made beside the demo school by `db:seed-provskola`. The rows go in
+      # against the real schema, the database counts the pairs of groups that share a pupil and each group's pupils as the week says, the command refuses a database
+      # with a real school and makes, remakes and deletes only its own school. A school of its own spec and the slug `provskolan`, both dropped; owner credentials only.
+      - name: Provskolan probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-provskola.ts
 
       # P3b: the three fixed cleanings that touch records about people (absence statistics, the export's order row, the reporting reminders'
       # ledger) do nothing for a school that has paused them, and a school with no decision is paused from 2027-01-01 (the rule is given a day,
@@ -1539,6 +1563,8 @@ jobs:
   security:
     name: Security — dependency audit & SAST
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 5 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -1573,6 +1599,12 @@ jobs:
       # justifications. Until 2026-10-06 the API and web steps ran bare
       # `npm audit`; the braces advisory, which no release fixes, made the
       # bare form permanently red for every branch.
+      # The gate's verdict on an allowlist, on advisories typed in by hand: an
+      # entry counts only for the package it names, and an entry nothing uses
+      # is printed as UNUSED (scripts/security/npm-audit-gate.test.mjs).
+      - name: npm audit gate verdict (node:test)
+        run: node --test scripts/security/npm-audit-gate.test.mjs scripts/security/npm-audit-gate.cli.test.mjs
+
       - name: npm audit (API)
         run: node scripts/security/npm-audit-gate.mjs api
 
@@ -1630,6 +1662,8 @@ jobs:
   mobile:
     name: Mobile — typecheck & tests
     runs-on: ubuntu-latest
+    # A hung step holds the runner for GitHub's 360 minutes. About twice the slowest of the last 40 successful runs (2026-12-14: the slowest of the last 40 successful runs took 2 minutes): a limit for a hang, not for a slow night.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile

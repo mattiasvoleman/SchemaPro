@@ -731,7 +731,7 @@ export class Ss12000Service {
         const email = person.email?.trim().toLowerCase();
         if (!email) continue;
         const user = await tx.user.findFirst({
-          where: { schoolId, email: { equals: email, mode: 'insensitive' } },
+          where: { schoolId, email: { in: [email], mode: 'insensitive' } }, // `in`: ILIKE (`equals`) reads `_` and `%` in an address as wildcards
           select: { id: true, role: true },
         });
         if (!user) {
@@ -827,7 +827,7 @@ export class Ss12000Service {
             where: {
               schoolId,
               role: 'GUARDIAN',
-              email: { equals: guardianEmail.trim().toLowerCase(), mode: 'insensitive' },
+              email: { in: [guardianEmail.trim().toLowerCase()], mode: 'insensitive' },
             },
             select: { id: true },
           });

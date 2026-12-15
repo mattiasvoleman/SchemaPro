@@ -7,6 +7,8 @@ De automatiska testerna gör redan två saker vid varje ändring:
 - **axe** granskar varje sida, för varje roll, i ljust och mörkt tema och i dator- och mobilbredd (`web/e2e/a11y-app.spec.ts`).
 - **Tillgänglighetsträdet**, alltså det skärmläsaren får veta, jämförs för skärmarna nedan med sparade versioner i `web/e2e/aria-baselines/`.
 
+Att lägga brickor på brädet (*Att lägga*, *Lägg det som går*, *Blev över*, *Gör plats*) har inget sparat träd och inget manus här; det har sitt eget, tillsammans med en schemaläggares prov, i [provplan-forsta-schemat.md](provplan-forsta-schemat.md) (avsnitt 4).
+
 Tre saker kan bara en människa avgöra: om det skärmläsaren faktiskt säger går att förstå, om ordningen känns rimlig och om uppgiften går att slutföra.
 
 ## Förberedelser
