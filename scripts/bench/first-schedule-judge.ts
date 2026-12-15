@@ -20,6 +20,8 @@
  *                       visar om planeraren hade lagt den eller vilket skäl den gav, där Gör plats fann en tid
  *   --pick-room         E17, med --make-room: en bricka som läggs på en tid där inget står i vägen får en sal som en person väljer i fälten (`WhatFitsService.roomChoices`: den första lediga sal som
  *                       generatorn skulle välja); finns ingen läggs den utan sal, som annars. Utan flaggan läggs brickan i den sal förslaget har, och brickan har ingen
+ *   --room-first        E19, med --make-room: som läggformuläret (tray.tsx): för varje tid frågas `roomChoices` först, den bästa lediga salen (första FREE) följer med brickan in i *Gör plats*
+ *                       (`brick.roomId`), och brickan läggs i den sal förslaget har; finns ingen ledig sal frågas *Gör plats* utan sal, som formuläret gör. Utan flaggan frågas *Gör plats* utan sal
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -318,6 +320,8 @@ async function main(): Promise<void> {
     stuckBy: {} as Record<string, number>,
     /** --pick-room: of the bricks laid at a time nothing stood in, those that were given a free room, and those where no room that the generator would choose was free. */
     roomPicked: 0,
+    /** --room-first: the times Gör plats was asked about when no room was free at them (the form then asks with no room). */
+    noFreeRoomAsked: 0,
     noRoomFree: 0,
     /** --diagnose: what the planner says of each brick Gör plats lays, asked just before: `PLACED` (it would have laid it), or its reason. */
     plannerSaid: {} as Record<string, number>,
@@ -365,7 +369,14 @@ async function main(): Promise<void> {
           const s0 = Date.now();
           let proposalFor: Awaited<ReturnType<SwapsService['suggest']>>['proposals'][number] | undefined;
           try {
-            const suggestion = await swaps.suggest({ brick: subjectOf(brick), limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never, user);
+            let formRoom: string | null = null;
+            if (has('room-first')) {
+              hand.actions += 1;
+              const choices = await whatFits.roomChoices({ brick: subjectOf(brick), dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes) } as never, user);
+              formRoom = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
+              if (formRoom === null) hand.noFreeRoomAsked += 1;
+            }
+            const suggestion = await swaps.suggest({ brick: { ...subjectOf(brick), ...(formRoom !== null ? { roomId: formRoom } : {}) }, limit: 1, makeRoom: { dayOfWeek: time.dayOfWeek, startTime: clock(time.startMinutes), depth: 3, otherRooms: true } } as never, user);
             proposalFor = suggestion.proposals[0];
             // One row per question, so that what Gör plats answered at each time can be read afterwards (a time the brick was said to be blocked at and that nothing holds any more, say).
             row({ kind: 'make-room-ask', grade: String(gradeOfGroup.get(brick.studentGroupId) ?? '?'), asked: time, blockers: suggestion.makeRoom?.blockers.length ?? null, stuck: suggestion.makeRoom?.stuck ?? null, proposals: suggestion.proposals.length, moves: proposalFor ? proposalFor.moves.length : null, depth: proposalFor?.depth ?? null, lay: proposalFor?.lay ? { ...proposalFor.lay.slot, roomId: proposalFor.lay.roomId } : null });
