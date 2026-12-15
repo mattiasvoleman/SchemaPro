@@ -16,6 +16,8 @@
  *   --unlock            E17: *Lås upp omgången* (E13, `FillReleaseService`) efter varje *Ta in*: lektionerna som lades och flyttades lämnas till motorn, olåsta och maskinens, så att kedjan har något att flytta
  *   --make-room         E17: *Gör plats* på det som blev över, en bricka i taget som en person gör det: första tiden *I vägen* nämner, `SwapsService.suggest` med `makeRoom` (tre nivåer, annan ledig sal),
  *                       och förslaget tas in med `apply` (`forBrick` och `lay`). Tre handlingar för en lyckad bricka (tid, Gör plats, Tillämpa), två för en som inte gick
+ *   --diagnose          E17, med --make-room: innan Gör plats lägger en bricka frågas planeraren om just den brickan (ett förslag som inte tas in), så att `plannerSaid` i `hand` och i raderna
+ *                       visar om planeraren hade lagt den eller vilket skäl den gav, där Gör plats fann en tid
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -310,6 +312,8 @@ async function main(): Promise<void> {
     applyRefusedBy: {} as Record<string, number>,
     suggestFailed: 0,
     stuckBy: {} as Record<string, number>,
+    /** --diagnose: what the planner says of each brick Gör plats lays, asked just before: `PLACED` (it would have laid it), or its reason. */
+    plannerSaid: {} as Record<string, number>,
     actions: 0,
     suggestMs: 0,
     applyMs: 0,
@@ -371,6 +375,11 @@ async function main(): Promise<void> {
           }
           hand.proposed += 1;
           hand.actions += 1;
+          if (has('diagnose')) {
+            const one = await fill.propose({ academicYearId: yearId, scope: 'BRICKS', bricks: named([brick]), ...(moveCap > 0 ? { mayMove: { max: moveCap } } : {}) } as never, user);
+            const said = one.placed.length > 0 ? 'PLACED' : (one.left[0]?.reason ?? 'NOTHING');
+            hand.plannerSaid[`${proposalFor.moves.length === 0 ? 'free' : 'moves'}:${said}`] = (hand.plannerSaid[`${proposalFor.moves.length === 0 ? 'free' : 'moves'}:${said}`] ?? 0) + 1;
+          }
           const a0 = Date.now();
           try {
             const layBody = {
