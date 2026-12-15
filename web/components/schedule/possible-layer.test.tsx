@@ -346,6 +346,7 @@ describe("the list of possible times", () => {
     const cost = (code: string, delta: number) => ({ code, unit: "MINUTES", before: 0, after: delta, delta });
     expect(costWords({ ...base, costs: [cost("PUPIL_GAPS", -50)], roomless: true })).toEqual(["pupilsBetter", "roomless"]);
     expect(costWords({ ...base, costs: [], roomless: false })).toEqual([]);
+    expect(costWords({ ...base, costs: [], sharedRoom: true })).toEqual(["sharedRoom"]);
   });
 
   it("says there is no time when there is none, and says every word in English too", () => {

@@ -2751,7 +2751,7 @@
     "asking": "Frågar vad som behöver flytta …",
     "failed": "Det gick inte att fråga vad som behöver flytta.",
     "none": "Ingen kedja på upp till {depth} nivåer gör tiden ledig utan att något dubbelbokas eller bryter en regel.",
-    "lead": "{count, plural, one {En lektion flyttas} other {# lektioner flyttas}} för att göra plats, på upp till {depth} nivåer:",
+    "lead": "{count, plural, one {En lektion flyttas} other {# lektioner flyttas}} för att göra plats, på {depth, plural, one {en nivå} other {upp till # nivåer}}:",
     "chainLabel": "Kedjan som gör plats {when}",
     "level": "Nivå {level}:",
     "whereToApply": "Det här ändrar inget. Lägg brickan under Att lägga: Gör plats för den här tiden tar in kedjan."
@@ -2772,7 +2772,8 @@
     "minutes": "{minutes} min",
     "inRoom": "sal {room}",
     "noFreeRoom": "ingen ledig sal: läggs utan sal",
-    "noRoomNeeded": "behöver ingen sal",
+    "inRoomUnnamed": "en ledig sal",
+    "sharedRoomLater": "ingen sal vald: en delad sal kan väljas efteråt",
     "layLabel": "Lägg {lesson} {day} {time}",
     "lay": "Lägg här",
     "showMore": "Visa {count} till",
@@ -2783,6 +2784,7 @@
     "closed": "stängd av en regel",
     "crowded": "kontrollen säger nej: flera lektioner skulle behöva flytta",
     "crowdedLocked": "kontrollen säger nej, och en låst lektion står i vägen",
+    "refused": "kontrollen säger nej (en regel som bara kontrollen håller)",
     "placed": "förlagd på timplanen: läggs därifrån",
     "stands": "ligger redan här",
     "unjudged": "hann inte prövas"
@@ -2849,7 +2851,8 @@
         "wishMet": "uppfyller ett önskemål",
         "wishBroken": "bryter ett önskemål",
         "roomChanged": "i en annan sal",
-        "roomless": "ingen ledig sal"
+        "roomless": "ingen ledig sal",
+        "sharedRoom": "en delad sal kan väljas efteråt"
       }
     }
   },

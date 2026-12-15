@@ -147,7 +147,7 @@ export interface PossibleWindow {
 export type Probe =
   | { kind: 'STANDS' }
   | { kind: 'CLOSED'; code: ClosedCode; params: Record<string, string | number> }
-  | { kind: 'CANDIDATE'; /** The room each member would stand in, by lesson id. */ rooms: ReadonlyMap<string, string | null>; roomChanged: boolean; /** `giveRoom` and no room is free (E19). */ roomless: boolean }
+  | { kind: 'CANDIDATE'; /** The room each member would stand in, by lesson id. */ rooms: ReadonlyMap<string, string | null>; roomChanged: boolean; /** `giveRoom` and no room is free (E19). */ roomless: boolean; /** `giveRoom`, no room could be given, and a room that several lessons may share is free as far as the prune can say (E19, g765). */ sharedRoom: boolean }
   | { kind: 'IN_THE_WAY'; blocker: SwapLesson }
   | { kind: 'CROWDED'; units: number; locked: boolean };
 
@@ -276,14 +276,20 @@ export function probeAt(
   const rooms = new Map<string, string | null>();
   let roomChanged = false;
   let roomless = false;
+  let sharedRoom = false;
   let roomBlockers = new Map<string, SwapLesson>();
   for (const landing of landings) {
     const room = landing.lesson.roomId;
     if (room === null) {
       const given = options.giveRoom === true && subject.unplaced && single ? freeRoomFor(world, landing, vacating, leaving) : undefined;
       rooms.set(landing.lesson.id, given?.id ?? null);
-      // The school's rooms are the question for the lesson (`needsOf` answers), and none that the generator would choose is free then.
-      if (options.giveRoom === true && subject.unplaced && single && given === undefined && world.needsOf(landing.lesson) !== null) roomless = true;
+      // No room could be given. The school has a room that may take the lesson (a school without rooms, or without the kind the subject demands, is not said to lack a free one) and none that the
+      // generator would choose is free then: the lesson is said to have none. A room that several lessons may share is free as far as the prune can say and the judge counts the seats, so
+      // where only such a room is free the lesson is not said to have none free (the form's chooser calls it free and ranks it first: g765 F1), and `sharedRoom` says that one may be chosen.
+      if (options.giveRoom === true && subject.unplaced && single && given === undefined && roomsThatMayTake(world, landing.lesson).length > 0) {
+        if (sharedRoomFreeFor(world, landing, vacating, leaving)) sharedRoom = true;
+        else roomless = true;
+      }
       continue;
     }
     const way = context.inTheWay(landing, vacating);
@@ -310,7 +316,26 @@ export function probeAt(
     rooms.set(landing.lesson.id, alternative.id);
     roomChanged = true;
   }
-  return { kind: 'CANDIDATE', rooms, roomChanged, roomless };
+  return { kind: 'CANDIDATE', rooms, roomChanged, roomless, sharedRoom };
+}
+
+/** The rooms of the school that may take the lesson (the generator's rule: seats, kind, years, the LOCK rules), the best first; none when the school has no rooms or none of the kind the subject demands. */
+function roomsThatMayTake(world: PossibleWorld, lesson: SwapLesson): RoomFact[] {
+  const needs = world.needsOf(lesson);
+  return needs === null ? [] : roomsByFit(world.rooms, needs, undefined, world.lockedRoomsOf?.(lesson, needs) ?? null);
+}
+
+/**
+ * Whether a room that the school lets several lessons share (`isSharedRoom`) may take the lesson at the landing and no rule closes it then (g765). The prune does not call such a room taken, so it
+ * is free as far as it can say, and the judge counts the seats: `freeRoomFor` gives none, and a lesson that has no other room is not said to have no free room.
+ */
+export function sharedRoomFreeFor(world: PossibleWorld, landing: Landing, vacating: ReadonlySet<string>, leaving: ReadonlySet<string>): boolean {
+  return roomsThatMayTake(world, landing.lesson).some((room) => {
+    if (!world.context.isSharedRoom(room.id)) return false;
+    const moved: Landing = { lesson: { ...landing.lesson, roomId: room.id }, to: landing.to };
+    const way = world.context.inTheWay(moved, vacating);
+    return way.lessons.length === 0 && way.closures.length === 0 && world.context.boardRefusal(moved, leaving) === null;
+  });
 }
 
 /**
@@ -389,6 +414,8 @@ export interface CostedStart {
   roomChanged: boolean;
   /** E19: a lesson with no room would stand here with none, though the school's rooms are the question. */
   roomless: boolean;
+  /** E19 (g765): no room was given, and a room that several lessons may share is free as far as the prune can say (the judge counts the seats when it is laid). No penalty: it is the form's own first choice. */
+  sharedRoom: boolean;
   costs: SoftCost[];
   wishes: { met: number; avoided: number };
   /** Lower is better. */
@@ -399,7 +426,7 @@ export interface CostedStart {
 export function costOf(
   world: PossibleWorld,
   subject: PossibleSubject,
-  start: { dayOfWeek: number; startMinutes: number; rooms: ReadonlyMap<string, string | null>; roomChanged: boolean; roomless?: boolean },
+  start: { dayOfWeek: number; startMinutes: number; rooms: ReadonlyMap<string, string | null>; roomChanged: boolean; roomless?: boolean; sharedRoom?: boolean },
 ): CostedStart {
   const moves: SwapMove[] = subject.unit.members.map((member) => ({
     lessonId: member.id,
@@ -423,6 +450,7 @@ export function costOf(
     rooms: start.rooms,
     roomChanged: start.roomChanged,
     roomless: start.roomless === true,
+    sharedRoom: start.sharedRoom === true,
     costs,
     wishes: { met, avoided },
     score,

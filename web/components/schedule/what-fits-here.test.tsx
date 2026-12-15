@@ -136,6 +136,40 @@ describe("Vad kan ligga här?", () => {
     expect(rows[0].querySelector("[data-fit-room]")).toHaveAttribute("data-fit-room", "ok");
   });
 
+  it("does not say that lessons would have to move for a time the check refused though the prune let it through (units 0)", async () => {
+    const refused: WhatFits = { ...ANSWER, answers: [fit({ index: 0, answer: "CROWDED", units: 0, locked: false }), ANSWER.answers[1]!, fit({ index: 2, answer: "CROWDED", units: 2, locked: false })], fits: [1] };
+    gateway({ answer: refused });
+    show();
+    ask();
+    const summary = await screen.findByText("Går inte här (2)");
+    fireEvent.click(summary);
+    const details = summary.closest("details")!;
+    expect(details).toHaveTextContent("Matematik 7A: kontrollen säger nej (en regel som bara kontrollen håller)");
+    expect(details).toHaveTextContent("flera lektioner skulle behöva flytta");
+    expect(details.textContent!.match(/flera lektioner skulle behöva flytta/g)).toHaveLength(1);
+  });
+
+  it("says that a shared room may be chosen afterwards where only such a room is free, says nothing of a room for a school that has none to say, and names an unnamed room (g765)", async () => {
+    const shared: WhatFits = {
+      ...ANSWER,
+      answers: [
+        fit({ index: 0, answer: "FREE", rank: 1, lessons: [{ lessonId: "", roomId: null, startMinutes: 570, endMinutes: 630 }], sharedRoom: true }),
+        fit({ index: 1, answer: "FREE", rank: 2, lessons: [{ lessonId: "", roomId: null, startMinutes: 570, endMinutes: 630 }] }),
+        fit({ index: 2, answer: "FREE", rank: 3, lessons: [{ lessonId: "", roomId: "r9", startMinutes: 570, endMinutes: 630 }] }),
+      ],
+      fits: [0, 1, 2],
+    };
+    gateway({ answer: shared });
+    show();
+    ask();
+    const rows = within(await screen.findByRole("list", { name: "3 brickor får plats" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("ingen sal vald: en delad sal kan väljas efteråt");
+    expect(rows[0]!.querySelector("[data-fit-room]")).toHaveAttribute("data-fit-room", "shared");
+    expect(rows[1]!.querySelector("[data-fit-room]")).toBeNull();
+    expect(rows[1]).not.toHaveTextContent("sal");
+    expect(rows[2]).toHaveTextContent("en ledig sal");
+  });
+
   it("says why a brick does not fit, in a list that is closed until it is opened", async () => {
     show();
     ask();

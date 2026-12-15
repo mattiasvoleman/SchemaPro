@@ -71,6 +71,8 @@ export interface PossibleOption {
   roomChanged: boolean;
   /** E19: a lesson that stands nowhere yet would stand here with no room, though the school's rooms are the question: no room that the generator would choose is free then. The times with a room come first. Absent when it has one. */
   roomless?: boolean;
+  /** E19 (g765): no room was given and a room that several lessons may share is free as far as the prune can say: one may be chosen when it is laid, the judge counting the seats. Absent when not. */
+  sharedRoom?: boolean;
   /** The soft figures of laying it here, before and after (swap-soft.ts): what changes, in numbers. */
   costs: SoftCost[];
   /** The school's wishes the time meets (PREFERRED_BUSY) and breaks (PREFERRED_FREE). */
@@ -542,7 +544,7 @@ export class PossibleTimesService {
           break;
         case 'CANDIDATE':
           set({ kind: 'UNJUDGED' });
-          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless }));
+          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless, sharedRoom: probe.sharedRoom }));
           break;
       }
     }
@@ -592,6 +594,7 @@ export class PossibleTimesService {
         })),
         roomChanged: candidate.roomChanged,
         ...(candidate.roomless ? { roomless: true } : {}),
+        ...(candidate.sharedRoom ? { sharedRoom: true } : {}),
         costs: candidate.costs,
         wishes: candidate.wishes,
         score: candidate.score,
