@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FillChain } from "@/components/schedule/fill-chain";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -769,6 +770,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       time: clockOf(time.startMinutes),
       by: time.by.map((blocker) => t("blocker", { lesson: labelOf(blocker.subjectId, blocker.studentGroupId), what: blocker.what, state: blocker.lessonId === null ? "PROPOSED" : blocker.locked ? "LOCKED" : "FREE" })).join(", "),
     });
+  /** The brick of Att lägga that a left brick is, for the question of its chain: the part (the post, the teacher and the length) is what a brick is told by. */
+  const trayBrickOf = (entry: { postId: string; teacherId: string | null; minutes: number }): TrayBrick | undefined =>
+    tray?.bricks.find((brick) => brick.cannotPlace === null && brick.postId === entry.postId && brick.teacherId === entry.teacherId && brick.minutes === entry.minutes);
   const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
   /** What the judge said of a place the engine laid, in the sentence the page has for a refused hand edit. */
@@ -1090,6 +1094,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                                 t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
                               )}
                               {entry.inTheWay ? <p className={cn("text-xs", movable && "pl-6")}>{t("inTheWay", { times: entry.inTheWay.map(blockedText).join("; ") })}</p> : null}
+                              {/* The whole chain for each of the times (E19): what has to move, and where to, asked of Gör plats when the reader asks. */}
+                              {entry.inTheWay && trayBrickOf(entry)
+                                ? entry.inTheWay.map((time) => <FillChain key={`${time.dayOfWeek}-${time.startMinutes}`} yearId={yearId} revision={revision} brick={trayBrickOf(entry)!} time={time} />)
+                                : null}
                             </li>
                           ))}
                         </ul>

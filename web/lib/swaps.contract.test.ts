@@ -120,8 +120,8 @@ describe("the bodies the web sends are the gateway's DTOs", () => {
   const dtoFields = (name: string) => [...dto(name).matchAll(/^ {2}(\w+)[?!]:/gm)].map((found) => found[1]!).sort();
 
   it("Gör plats: makeRoom has the day, the clock, a depth and whether another room may be given, and the day is a school day", () => {
-    expect(dtoFields("MakeRoomDto")).toEqual(["dayOfWeek", "depth", "otherRooms", "startTime"]);
-    expect(/makeRoom\?: \{ dayOfWeek: number; startTime: string; depth\?: number; otherRooms\?: boolean \}/.test(WEB)).toBe(true);
+    expect(dtoFields("MakeRoomDto")).toEqual(["dayOfWeek", "depth", "keepRoomless", "otherRooms", "startTime"]);
+    expect(/makeRoom\?: \{ dayOfWeek: number; startTime: string; depth\?: number; otherRooms\?: boolean; keepRoomless\?: boolean \}/.test(WEB)).toBe(true);
     // The page offers Gör plats for days 1 to 5 only (placement-dialogs.tsx), because the gateway answers 400 for another.
     expect(/@Max\(5\)\n\s+dayOfWeek/.test(dto("MakeRoomDto"))).toBe(true);
   });
