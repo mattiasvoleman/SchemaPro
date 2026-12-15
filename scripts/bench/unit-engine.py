@@ -178,7 +178,9 @@ def hold(args: argparse.Namespace) -> None:
         laid = json.loads(dump.read_text())["laid"]
         members = {row["id"] for unit in units_of(document["request"], ARMS["units"]) for row in unit}
         inside = [row for row in laid if row["requirementId"] in members]
-        outside = [row for row in laid if row["requirementId"] not in members]
+        # The others are drawn from lessons of no parallel block: the engine refuses a held lesson of one member of a block without the same lesson of the rest.
+        blocked = {row["id"] for row in document["request"]["requirements"] if row.get("blockId")}
+        outside = [row for row in laid if row["requirementId"] not in members and row["requirementId"] not in blocked]
         for seed in range(1, args.seeds + 1):
             for arm, held in (("held-units", inside), ("held-others", random.Random(seed).sample(outside, min(len(inside), len(outside))))):
                 guard_disk()
