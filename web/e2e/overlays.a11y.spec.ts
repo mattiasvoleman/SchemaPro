@@ -105,6 +105,9 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
   return result;
 }
 
+/** The paths of a file a button asks for. */
+const FILES = /\/(csv|export|pdf|ics|xlsx|download)(\/|$)|\.(csv|ics|pdf|xlsx)$/i;
+
 /**
  * A button that is no overlay's is a button that does something: it writes, or starts a download. The crawl presses every button, so a write is answered here with a refusal
  * the page handles as it handles the gateway's (the stub is never asked): nothing is changed, and the stub is not left with a request it has no answer for.
@@ -112,7 +115,11 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
 async function refuseWrites(page: Page) {
   await page.route(`${STUB_ORIGIN}/**`, (route) => {
     // Only while the buttons are pressed: the page's own reads that are POSTs (a plan's preview) are answered as they are when it loads.
-    if (!PRESSING.has(page) || ["GET", "HEAD", "OPTIONS"].includes(route.request().method())) return route.fallback();
+    if (!PRESSING.has(page)) return route.fallback();
+    if (["GET", "HEAD", "OPTIONS"].includes(route.request().method())) {
+      // A file a button asks for (a CSV, a calendar file, a PDF) is a read the stub has no fixture for, and the crawl does not read the file: it is answered with an empty one.
+      return FILES.test(new URL(route.request().url()).pathname) ? route.fulfill({ status: 200, contentType: "text/plain", body: "" }) : route.fallback();
+    }
     return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ statusCode: 409, message: "The crawl writes nothing.", code: "CRAWL_WRITES_NOTHING" }) });
   });
 }

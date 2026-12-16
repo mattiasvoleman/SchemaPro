@@ -138,16 +138,24 @@ export async function checkOverlay(
   } else {
     // The focus goes back to what opened it (or to something the page chose); never to the top of the page, where a keyboard user starts over. The control is the one that was pressed,
     // found by its mark: a control the page has drawn again meanwhile (a list that was read again) is gone, and its place is no one's.
+    // Radix hands the focus back a tick after the dialog is gone, and a slow machine takes longer: it is waited for, up to a second and a half, before it is called lost.
     const marked = page.locator("[data-overlay-trigger]").first();
-    const back = (await marked.count()) > 0 ? await marked.evaluate(() => ({ onBody: document.activeElement === document.body || document.activeElement === null })).catch(() => null) : null;
-    if (back?.onBody) problems.push(`${where}: after Escape the focus is on the page's top, not on the control that opened the ${facts.role}`);
+    const lost = async (): Promise<boolean | null> => ((await marked.count()) > 0 ? await marked.evaluate(() => document.activeElement === document.body || document.activeElement === null).catch(() => null) : null);
+    let back = await lost();
+    for (let waited = 0; back === true && waited < 1_500; waited += 100) {
+      await page.waitForTimeout(100);
+      back = await lost();
+    }
+    if (back === true) problems.push(`${where}: after Escape the focus is on the page's top, not on the control that opened the ${facts.role}`);
   }
   return problems;
 }
 
 /** The axe violations of the page as it stands, as a report line per scheme; the page is left in the scheme it was in. */
 export async function axeReport(page: Page, label: string, keep: (violations: Violation[]) => Violation[] = (violations) => violations): Promise<string[]> {
-  const violations = keep((await scan(page)).violations);
+  // Not the toasts: one that a press brings up fades in while axe reads the page, and a colour half way to its own is read as too weak (4.3 for the error toast, which is 4.9 at rest; `lib/toast-colors.test.ts` holds the
+  // colours at rest). A toast is no overlay of the page, and its life is not the dialog's.
+  const violations = keep((await scan(page, { exclude: ["[data-sonner-toaster]"] })).violations);
   return violations.length > 0 ? [`--- ${label}\n${format(violations)}`] : [];
 }
 
