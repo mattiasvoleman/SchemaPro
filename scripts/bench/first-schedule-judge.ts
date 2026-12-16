@@ -280,8 +280,8 @@ async function main(): Promise<void> {
            FROM "MasterLessons" ml
            JOIN "Subjects" s ON s.id = ml."subjectId"
            LEFT JOIN "Rooms" r ON r.id = ml."roomId"
-          WHERE ml."schoolId" = $1 AND NOT ml."isParked"`,
-        [admin.schoolId],
+          WHERE ml."schoolId" = $1 AND ml."academicYearId" = $2 AND NOT ml."isParked"`,
+        [admin.schoolId, yearId],
       )
     ).rows[0] as Census;
   /** The census after each step (the rounds, the chain, the hand), so that what each step put in a room of another kind can be told (DEPLOYMENT §35.23). */
@@ -735,6 +735,8 @@ async function main(): Promise<void> {
   }
   /** The state when the hand is done: what Gör plats and Lägg laid, before any new pass over what is left. */
   const afterHand = makeRoom ? { ...state(), hand } : null;
+  // The census of the hand alone, before `again` and the one press (E18b): taken at the end of the run it would count their lessons too, and be the same as `census`.
+  censusAt['hand'] = await censusOf();
 
   // FÖRESLÅ DET SOM BLEV ÖVER IGEN (E20 a): the toast of a Gör plats that laid a brick offers it, and the dialog's own button does after a pass. The passes run as the first chain's did (with --move and --unlock),
   // on the board as the hand left it, until a pass lays nothing. `laidBy` is what they laid and `movedBy` what they moved.
@@ -886,7 +888,6 @@ async function main(): Promise<void> {
     row({ kind: 'left-after', leftBy, placedAtTheEnd, afterMakeRoom: makeRoom });
   }
   const afterMakeRoom = afterHand;
-  censusAt['hand'] = await censusOf();
 
   // The report: what stands on the board, and what is left, by year (a class's own, a teaching group's the lowest of its classes').
   const perGrade: Record<string, { lessons: number; left: number }> = {};

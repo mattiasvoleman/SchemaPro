@@ -72,7 +72,8 @@ const lessons = (): SwapLesson[] => [
 ];
 const brick: FillBrick = { key: 'k1', lesson: lessonOf('fill:k1', 'c3', 0, 'idrott', 'TB', null, { isGenerated: false }) };
 const left: FillLeft = { brick, reason: 'NO_FREE_START', freeStarts: 0 };
-const options = (over: Partial<FillMoveOptions> = {}): FillMoveOptions => ({ maxMoved: 5, deadline: Number.POSITIVE_INFINITY, stepMinutes: 60, judge: async (sets) => sets.map(() => true), ...over });
+// `searchMs` too: the search of a way is given 400 ms by default, and a load (or Stryker's instrumented code) that cuts it leaves the third test with no move to read.
+const options = (over: Partial<FillMoveOptions> = {}): FillMoveOptions => ({ maxMoved: 5, deadline: Number.POSITIVE_INFINITY, searchMs: Number.POSITIVE_INFINITY, stepMinutes: 60, judge: async (sets) => sets.map(() => true), ...over });
 
 /** The world the service makes for the bricks it asks about, as board-fill.service.ts hands it to the chain. */
 async function worldOfService(): Promise<FillWorld> {
