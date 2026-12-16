@@ -296,6 +296,31 @@ describe('the project guard: the environment starts, stops and deletes under its
     expect(code).not.toMatch(/supabase\(\['stop'\]\)/);
   });
 
+  it('asks Docker and Supabase for nothing outside a short list, in whatever form the command is written: no prune in an argument list, no --all, no shell', () => {
+    // The check above reads `network prune` in one string; the script writes its commands as argument lists (`['network', 'prune', '-f']`), which that pattern does not see.
+    const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const text = readFileSync(join(ROOT, 'docs', 'provmiljo.md'), 'utf8');
+    for (const source of [code, text]) {
+      expect(source).not.toMatch(/prune/i);
+    }
+    expect(code).not.toMatch(/'--all'|'-a'|'--force'|--volumes|--no-backup|shell\s*:\s*true|'(?:ba|z|da)?sh'|\$\(|\bexec(?:Sync)?\(/);
+
+    const words = (list: string): string[] => [...list.matchAll(/'([^']*)'/g)].map((word) => word[1]!);
+    const calls = (pattern: RegExp): Array<{ list: string; head: string }> => [...code.matchAll(pattern)].map((match) => ({ list: match[1]!.trim(), head: words(match[1]!).slice(0, 2).join(' ') }));
+    const docker = calls(/run\(\s*'docker'\s*,\s*\[([^\]]*)\]/g);
+    const supabase = calls(/(?:\bsupabase\(|run\(\s*'supabase'\s*,)\s*\[(?!\s*\.\.\.)([^\]]*)\]/g);
+
+    expect(docker.length).toBeGreaterThanOrEqual(8);
+    expect(supabase.length).toBeGreaterThanOrEqual(4);
+    expect(docker.map((call) => call.head).filter((head) => !['info', 'ps -q', 'image inspect', 'build -q', 'rm -f', 'run -d', 'volume ls', 'volume rm'].includes(head))).toEqual([]);
+    expect(supabase.map((call) => call.head).filter((head) => !['status -o', 'start', 'stop --project-id', '--version'].includes(head))).toEqual([]);
+    // The three that remove something name what: the engine's container, a volume that `ownVolumeNames` has passed, and the project's own id.
+    const exact = (calls: Array<{ list: string; head: string }>, head: string): string[] => [...new Set(calls.filter((call) => call.head === head).map((call) => call.list))];
+    expect(exact(docker, 'rm -f')).toEqual(["'rm', '-f', PROVMILJO.solverContainer"]);
+    expect(exact(docker, 'volume rm')).toEqual(["'volume', 'rm', volume"]);
+    expect(exact(supabase, 'stop --project-id')).toEqual(["'stop', '--project-id', PROVMILJO.supabaseProject"]);
+  });
+
   it('runs no command that tidies Docker as a whole, in the script or in the text: only what it made, by name', () => {
     const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     const text = readFileSync(join(ROOT, 'docs', 'provmiljo.md'), 'utf8');
