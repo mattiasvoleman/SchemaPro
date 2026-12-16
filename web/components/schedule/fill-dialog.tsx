@@ -114,7 +114,7 @@ interface FillRun {
   /** Of a class over the cap: how many of its bricks, first in the tray's order, its earlier rounds asked and left. The next round goes on past them. */
   passed: number;
   /** `after` is what the Ta in left the year as: the Ångra restores only while it still is that (absent from an older gateway, and then no Ångra is offered here). */
-  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean; /** Set when the button (not the Ta in) handed the round over: how many rounds were taken then. A later round's Ångra puts back a version older than this hand-over, and with it the lock. */ releasedAt?: number }>;
+  taken: Array<{ at: number; passed: number; versionId: string; laid: number; asked: number; moved: number; after?: string; /** The lessons the Ta in laid and moved: what Lås upp omgången hands to the engine. */ ids: string[]; /** Handed to the engine: no longer the school's, and no longer locked. */ released?: boolean; /** Set when the button (not the Ta in) handed the round over: how many rounds were taken then. A later round's Ångra puts back a version older than this hand-over, and with it the lock. */ releasedAt?: number; /** Of a round of a run of passes (E21): where its pass begins among the run's rounds, and how many rounds the pass had. The Ångra of the round puts the run back in that pass, and the line of the next round counts from there. */ passAt?: number; passOf?: number }>;
 }
 
 /** The run one round on, when the round at hand left `unlaid` of what it asked. */
@@ -220,8 +220,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const [roundMoved, setRoundMoved] = useState(0);
   /** Pass on pass in one press (E21): where the run has come, while it goes; what it did, when it has ended; and whether the reader has said stop (read between its steps). */
   const [passing, setPassing] = useState<{ pass: number; round: number; rounds: number; stage: "PLAN" | "ASK" | "TAKE"; laid: number } | null>(null);
-  const [passesDone, setPassesDone] = useState<{ passes: number; tookIn: number; refused: number; laid: number; moved: number; stopped: "NOTHING" | "EMPTY" | "CAP" | "CANCELLED" | "FAILED" } | null>(null);
+  const [passesDone, setPassesDone] = useState<{ passes: number; tookIn: number; refused: number; changed: number; laid: number; moved: number; stopped: "NOTHING" | "EMPTY" | "CAP" | "CANCELLED" | "FAILED"; /** The first round the check refused or the board had changed under: where it was, and the sentence for why, as a refused Ta in says it. */ firstRefusal?: { pass: number; round: number; reason: string } } | null>(null);
   const cancelPasses = useRef(false);
+  /** Avbryt of a run and the line that says how it ended: drawn outside the fieldset, which is disabled while a run goes (a button in a disabled fieldset can be neither pressed nor reached by Tab), and given the focus when the run begins and when it ends. */
+  const stopButton = useRef<HTMLButtonElement | null>(null);
+  const cancelAskButton = useRef<HTMLButtonElement | null>(null);
+  const passesLine = useRef<HTMLParagraphElement | null>(null);
 
   // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
   const spans = useMemo(() => new Map((tray?.groups ?? []).map((group) => [group.studentGroupId, spanOfGroup(group.gradeSpan, groupById.get(group.studentGroupId)?.gradeLevel)])), [tray, groupById]);
@@ -299,6 +303,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   useEffect(() => {
     if (roundMoved > 0) roundLine.current?.focus();
   }, [roundMoved]);
+  const askingEngineNow = phase === "engine";
+  useEffect(() => {
+    if (askingEngineNow) cancelAskButton.current?.focus();
+  }, [askingEngineNow]);
+  const passesGoing = passing !== null;
+  useEffect(() => {
+    if (passesGoing) stopButton.current?.focus();
+  }, [passesGoing]);
+  useEffect(() => {
+    if (passesDone !== null) passesLine.current?.focus();
+  }, [passesDone]);
 
   const labelOf = (subjectId: string, groupId: string) => `${subjectById.get(subjectId)?.name ?? ""} ${groupById.get(groupId)?.name ?? ""}`.trim();
 
@@ -626,7 +641,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       const outcome = await undo(entry.versionId, entry.laid, entry.moved, entry.after);
       if (outcome === "CHANGED") setChanged(entry.versionId);
       if (outcome === "DONE") {
-        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, taken: current.taken.slice(0, -1).map((one, _, rest) => (one.releasedAt !== undefined && one.releasedAt > rest.length ? { ...one, released: false, releasedAt: undefined } : one)) } : current));
+        setRun((current) => (current?.taken.at(-1)?.versionId === entry.versionId ? { ...current, at: entry.at, passed: entry.passed, ...(entry.passAt !== undefined ? { passAt: entry.passAt, rounds: current.rounds.slice(0, entry.passAt + (entry.passOf ?? 0)) } : {}), taken: current.taken.slice(0, -1).map((one, _, rest) => (one.releasedAt !== undefined && one.releasedAt > rest.length ? { ...one, released: false, releasedAt: undefined } : one)) } : current));
         // What the dialog proposed was made on the schedule before the restore: Ta in would be refused, and its outlines are drawn on a board that is gone.
         if (mounted.current) discard();
       }
@@ -807,15 +822,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     // The rounds of the run so far and of its passes, indexed as the history's `at` is, so that the Ångra of a round steps the run back to it.
     const all: FillRound[] = [...running.rounds];
     let passAt = all.length;
+    let passOf = 0;
     let lastPassed = 0;
+    let firstRefusal: { pass: number; round: number; reason: string } | null = null;
     let lastBody: FillRequest | null = null;
     const ports: FillPassPorts<FillProposal> = {
       cancelled: () => cancelPasses.current || !mounted.current,
-      // A write the check refused, or that the board had changed under, wrote nothing: the round is left as it was and the others go on (and a changed board is read again). Anything else ends the run.
+      // A write the check refused, or that the board had changed under, wrote nothing: the round is left as it was and the others go on (a changed board is read again). The check's no and a changed board
+      // are two things and are told as two. Anything else ends the run.
       recover: (failure) => {
         const kind = fillFailureOf(failure).kind;
         if (kind === "STALE") readBoardAgain();
-        return kind === "REFUSED" || kind === "STALE";
+        return kind === "REFUSED" ? "REFUSED" : kind === "STALE" ? "CHANGED" : null;
       },
       step: (now) => setPassing(now),
       plan: async () => {
@@ -824,11 +842,14 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         const groups_ = new Map([...spans_].map(([id, span]) => [id, { name: groupById.get(id)?.name ?? "", gradeLevel: scope === "GRADE" ? Number(chosenGrade) : (span?.max ?? null) }]));
         const planned = planRounds(leftOf(fresh), groups_, FILL_MAX_BRICKS);
         passAt = all.length;
+        passOf = planned.length;
         all.push(...planned);
         return planned;
       },
       propose: async (round_, passed_) => {
         const fresh = await readFresh();
+        // Avbryt pressed while the tray was read: no question is asked (`asking` held the one before, which its abort did not reach).
+        if (cancelPasses.current || !mounted.current) return null;
         const list = bricksOfRound(round_, leftOf(fresh), FILL_MAX_BRICKS, passed_);
         if (list.length === 0) return null;
         const controller = new AbortController();
@@ -850,9 +871,16 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       },
       take: async (answer_, place) => {
         const index = passAt + place.round - 1;
-        const { entry } = await writeProposal(answer_.proposal, versionNameOf(lastBody ?? request()!, all[index] ?? null, all), { at: index, passed: lastPassed }, true);
-        entries.push(entry);
-        return { laid: entry.laid, moved: entry.moved };
+        try {
+          const { entry } = await writeProposal(answer_.proposal, versionNameOf(lastBody ?? request()!, all[index] ?? null, all), { at: index, passed: lastPassed }, true);
+          entries.push({ ...entry, passAt, passOf });
+          return { laid: entry.laid, moved: entry.moved };
+        } catch (failure) {
+          // A round the check refused (or the board changed under) is counted by the run; what the person is told is which one it was, and why, as a refused Ta in says it.
+          const kind = fillFailureOf(failure).kind;
+          if (firstRefusal === null && kind === "REFUSED") firstRefusal = { pass: place.pass, round: place.round, reason: apiErrorText(failure, tCommon) };
+          throw failure;
+        }
       },
     };
     const entries: FillRun["taken"] = [];
@@ -870,20 +898,24 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         onApplied?.();
         const last = entries[entries.length - 1]!;
         if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
-        lastTakenToast = toast.success(t("passesToast", { laid: result.laid, passes: result.passes, tookIn: result.tookIn }), {
+        // Handed over as they were laid (the box was ticked, and every round's hand-over went through): not "låste", which is what they are not.
+        const handedOver = entries.every((one) => one.released === true);
+        lastTakenToast = toast.success(t(handedOver ? "passesToastHandedOver" : "passesToast", { laid: result.laid, passes: result.passes, tookIn: result.tookIn }), {
           description: t("passesToastNote"),
           duration: UNDO_TOAST_MS,
           action: { label: t("undo"), onClick: () => void takeBack(last) },
         });
       }
       if (mounted.current) {
-        setPassesDone({ passes: result.passes, tookIn: result.tookIn, refused: result.refused, laid: result.laid, moved: result.moved, stopped: result.stopped });
-        if (result.stopped === "FAILED") {
-          // The reader said no to the question before a change in Direkt: what was taken in stands, and nothing more is said of it.
-          if (!declined?.(result.failure)) {
-            if (result.failure instanceof PassesProposeFailed) setError({ text: t("errors.proposeFailed"), stale: false });
-            else sayWriteFailure(result.failure, true);
-          }
+        // The reader said no to the question before a change in Direkt: what was taken in stands, nothing more is said of an error (there is none), and the run is said to have been stopped.
+        const said = result.stopped === "FAILED" && declined?.(result.failure) ? "CANCELLED" : result.stopped;
+        setPassesDone({ passes: result.passes, tookIn: result.tookIn, refused: result.refused, changed: result.changed, laid: result.laid, moved: result.moved, stopped: said, ...(firstRefusal !== null ? { firstRefusal } : {}) });
+        if (said === "FAILED") {
+          if (result.failure instanceof PassesProposeFailed) setError({ text: t("errors.proposeFailed"), stale: false });
+          // A write whose answer did not come may have written (the board is read again, and the version before is in Versioner); a question or a reading of the tray that failed wrote nothing, and is said as
+          // what it is.
+          else if (result.failedAt === "TAKE") sayWriteFailure(result.failure, true);
+          else setError({ text: apiErrorText(result.failure, tCommon), stale: false });
         }
       }
     } finally {
@@ -968,6 +1000,33 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             {tTray("failed")}
           </Notice>
         ) : null}
+
+        {/* Fråga motorn's Avbryt (g572 L-6; here since E21, g769 L9): the question takes 20 to 45 seconds and has no other way out than the dialog's own X, and the fieldset below is disabled while it goes, which would
+            disable a button in it with it: it could be neither pressed nor reached by Tab. Outside it, and given the focus when the question is asked. */}
+        {phase === "engine" ? (
+          <div className="flex items-center gap-2 text-sm">
+            <Button ref={cancelAskButton} type="button" size="sm" variant="outline" className="min-h-11" onClick={cancelAsking}>
+              {tCommon("cancel")}
+            </Button>
+          </div>
+        ) : null}
+        {/* A run of passes (E21): Avbryt and the line of how far it has come, and then of how it ended. Outside the fieldset below, which is disabled while the run goes and would disable the button with it, and drawn also when the run laid the last brick (the fieldset is gone then). */}
+        {passing !== null ? (
+          <div className="flex items-center gap-2 text-sm">
+            <Button ref={stopButton} type="button" size="sm" variant="outline" className="min-h-11" onClick={stopPasses}>
+              {tCommon("cancel")}
+            </Button>
+          </div>
+        ) : null}
+        {/* A live region of its own that is on the page before it has anything to say, and no role: the dialog has a status line already, which other lines are read by. */}
+        <div aria-live="polite" className="text-sm empty:hidden">
+          {passing !== null ? <p className="font-medium">{t("passesRunning", { ...passing, max: FILL_PASSES_MAX })}</p> : null}
+          {passing === null && passesDone !== null ? (
+            <p ref={passesLine} tabIndex={-1} data-fill-passes-done className="font-medium outline-none">
+              {t("passesSummary", { laid: passesDone.laid, passes: passesDone.passes, tookIn: passesDone.tookIn, moved: passesDone.moved })} {passesDone.refused > 0 ? `${t("passesRefused", { refused: passesDone.refused })} ` : ""}{passesDone.changed > 0 ? `${t("passesChanged", { changed: passesDone.changed })} ` : ""}{passesDone.firstRefusal ? `${t("passesRefusedFirst", passesDone.firstRefusal)} ` : ""}{t(`passesStopped.${passesDone.stopped}`, { max: FILL_PASSES_MAX })}
+            </p>
+          ) : null}
+        </div>
 
         {left > 0 ? (
           <fieldset className="grid gap-1 text-sm" disabled={phase !== "idle"}>
@@ -1067,38 +1126,18 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {t("layPasses")}
                 </Button>
               ) : null}
-              {passing !== null ? (
-                <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={stopPasses}>
-                  {tCommon("cancel")}
-                </Button>
-              ) : null}
             </div>
             {leftOverNext ? (
               <p id="fill-passes-hint" className="text-xs text-muted-foreground">
                 {t("layPassesHint", { max: FILL_PASSES_MAX })}
               </p>
             ) : null}
-            {/* A live region of its own that is on the page before it has anything to say, and no role: the dialog has a status line already, which other lines are read by. */}
-            <div aria-live="polite" className="empty:hidden">
-              {passing !== null ? <p className="font-medium">{t("passesRunning", { ...passing, max: FILL_PASSES_MAX })}</p> : null}
-              {passing === null && passesDone !== null ? (
-                <p data-fill-passes-done className="font-medium">
-                  {t("passesSummary", { laid: passesDone.laid, passes: passesDone.passes, tookIn: passesDone.tookIn, moved: passesDone.moved })} {passesDone.refused > 0 ? `${t("passesRefused", { refused: passesDone.refused })} ` : ""}{t(`passesStopped.${passesDone.stopped}`, { max: FILL_PASSES_MAX })}
-                </p>
-              ) : null}
-            </div>
             <div className="grid gap-1">
               <div>
                 <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || askLeft > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
                   {phase === "engine" ? <Loader2 className="animate-spin" /> : null}
                   {phase === "engine" ? t("askingEngine") : t("ask")}
                 </Button>
-                {/* The question takes 20 to 45 seconds and has no other way out than the dialog's own X (g572 L-6): Avbryt lets it go and gives the button back. */}
-                {phase === "engine" ? (
-                  <Button type="button" size="sm" variant="ghost" className="ml-2 min-h-11" onClick={cancelAsking}>
-                    {tCommon("cancel")}
-                  </Button>
-                ) : null}
               </div>
               <p id="fill-ask-hint" className="text-xs text-muted-foreground">
                 {phase === "engine" ? t("askingHint") : askLeft > ASK_MAX_BRICKS ? t("askTooMany", { count: askLeft, max: ASK_MAX_BRICKS }) : askLeft > ASK_WARN_BRICKS ? t("askSlow", { count: askLeft, seconds: ASK_SECONDS }) : t("askHint", { seconds: ASK_SECONDS })}

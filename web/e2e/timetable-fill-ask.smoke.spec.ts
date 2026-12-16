@@ -75,3 +75,22 @@ test("Fråga motorn: a question the gateway refuses because the kept lessons wou
   expect(asked[0]).toMatchObject({ scope: "CLASS" });
   expect(misses, MISSES).toEqual([]);
 });
+
+test("Fråga motorn: Avbryt can be pressed with the mouse and reached with the keyboard while the question is on its way, and gives the button back (g769 H1, L9)", async ({ page, baseURL }) => {
+  const { misses } = await open(page, baseURL!);
+  // The question is held: the engine does not answer, as it does not for the 20 to 45 seconds a real question takes.
+  await page.route((url) => url.pathname === "/api/v1/board-fill/ask-engine", () => undefined);
+  await page.getByRole("button", { name: "Lägg det som går", exact: true }).click();
+  await dialog(page).getByRole("radio", { name: "Hela skolan (2 kvar)" }).check();
+  await dialog(page).getByRole("button", { name: "Fråga motorn", exact: true }).click();
+  // A button in a disabled fieldset is disabled, whatever a test that fires its click event says: Avbryt stands outside it, is enabled and has the focus, and a real click reaches it.
+  const stop = dialog(page).getByRole("button", { name: "Avbryt" });
+  await expect(stop).toBeVisible();
+  await expect(stop).toBeEnabled();
+  expect(await stop.evaluate((element) => element.closest("fieldset[disabled]") === null && !element.matches(":disabled"))).toBe(true);
+  await expect(stop).toBeFocused();
+  await stop.click();
+  await expect(dialog(page).getByRole("button", { name: "Fråga motorn", exact: true })).toBeEnabled();
+  await expect(dialog(page).getByRole("button", { name: "Avbryt" })).toHaveCount(0);
+  expect(misses, MISSES).toEqual([]);
+});

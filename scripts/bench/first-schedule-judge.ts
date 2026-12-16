@@ -745,7 +745,8 @@ async function main(): Promise<void> {
       // A write the gateway refused wrote nothing (the whole Ta in is one transaction): the round is left as it was and the others go on, as the dialog does with a refusal of the check or a board that had changed.
       recover: (failure) => {
         refusals.push(failure instanceof Error ? `${failure.constructor.name}: ${failure.message.slice(0, 120)}` : String(failure));
-        return true;
+        // Every failure of the apply is let through here (the dialog lets only the check's no and a changed board through), and is a refusal: the round is not asked again in the press.
+        return 'REFUSED';
       },
       plan: async () => {
         board = await readTray();

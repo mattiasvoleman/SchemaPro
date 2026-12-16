@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
@@ -136,7 +137,7 @@ describe("pass on pass in one press", () => {
     // The second Ta in of the school's left over lays 60 asked as one round of year 8: 25, then 10, then nothing.
     quota = [25, 10, 0];
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 35 lektioner i 3 pass \(2 Ta in\)\. Det sista passet lade ingenting/);
+    await screen.findByText(/Lade 35 lektioner i 3 pass \(2 Ta in\)\. Det sista passet lade ingenting/);
     expect(propose).toHaveBeenCalledTimes(3);
     // What is asked is the left over as the tray stands then: 60, then the 35 that were left, then the 25.
     expect(asked(0).bricks).toHaveLength(60);
@@ -160,7 +161,7 @@ describe("pass on pass in one press", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Lämna lektionerna till motorn när de är lagda/ }));
     quota = [12, 0];
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 12 lektioner i 2 pass \(1 Ta in\)/);
+    await screen.findByText(/Lade 12 lektioner i 2 pass \(1 Ta in\)/);
     expect(asked(0).mayMove).toEqual({ max: 5 });
     expect(release).toHaveBeenCalledTimes(1);
     expect(release.mock.calls[0]![0]).toBe("y1");
@@ -172,14 +173,15 @@ describe("pass on pass in one press", () => {
     quota = [10, 10, 10, 10];
     // The reader says stop while the first write is on its way: it is finished and counted, and nothing more is asked.
     apply.mockImplementationOnce(async (proposal: FillProposal) => {
-      pressed("Avbryt");
+      // userEvent and not fireEvent: a button in a disabled fieldset cannot be pressed in a browser, and fireEvent does not see that (g769 H1).
+      await userEvent.click(screen.getByRole("button", { name: "Avbryt" }));
       const keys = new Set(proposal.placed.map((entry) => entry.key));
       tray = tray.filter((entry) => !keys.has(`${entry.postId}.${entry.nth}`));
       versions += 1;
       return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
     });
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 10 lektioner i 1 pass \(1 Ta in\)\. Det avbröts\. Det som togs in ligger kvar och kan ångras\./);
+    await screen.findByText(/Lade 10 lektioner i 1 pass \(1 Ta in\)\. Det avbröts\. Det som togs in ligger kvar och kan ångras\./);
     expect(propose).toHaveBeenCalledTimes(1);
     expect(apply).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
@@ -190,7 +192,7 @@ describe("pass on pass in one press", () => {
     await toLeftOver();
     quota = [1, 1, 1, 1, 1, 1, 1, 1];
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 6 lektioner i 6 pass \(6 Ta in\)\. Taket på 6 pass är nått/);
+    await screen.findByText(/Lade 6 lektioner i 6 pass \(6 Ta in\)\. Taket på 6 pass är nått/);
     expect(propose).toHaveBeenCalledTimes(6);
   });
 
@@ -207,7 +209,7 @@ describe("pass on pass in one press", () => {
     });
     apply.mockRejectedValueOnce(new ApiError(409, "refused", "MASTER_LESSON_REFUSED"));
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 10 lektioner i 2 pass \(1 Ta in\)\. Kontrollen nekade en omgång, som hoppades över/);
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Kontrollen nekade en omgång, som hoppades över/);
     expect(screen.queryByText(/Det stannade på ett fel/)).toBeNull();
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
@@ -224,7 +226,7 @@ describe("pass on pass in one press", () => {
     });
     apply.mockRejectedValueOnce(new ApiError(502, "down"));
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 10 lektioner i 2 pass \(1 Ta in\)\. Det stannade på ett fel/);
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Det stannade på ett fel/);
     expect(screen.getByText(/Svaret från servern kom inte fram/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
@@ -234,7 +236,7 @@ describe("pass on pass in one press", () => {
     await toLeftOver();
     quota = [25, 10, 0];
     pressed("Lägg det som blev över, pass för pass");
-    await screen.findByText(/Det lade 35 lektioner/);
+    await screen.findByText(/Lade 35 lektioner/);
     pressed("Ångra det som blev över");
     pressed("Ja, ångra");
     await waitFor(() => expect(undo).toHaveBeenCalledTimes(1));
@@ -251,5 +253,208 @@ describe("pass on pass in one press", () => {
     view();
     fireEvent.click(await screen.findByRole("radio", { name: /^Hela skolan/ }));
     expect(screen.queryByRole("button", { name: "Lägg det som blev över, pass för pass" })).toBeNull();
+  });
+});
+
+/** What an apply that is let through does to the tray, as the mock above does it. */
+const applied = async (proposal: FillProposal) => {
+  const keys = new Set(proposal.placed.map((entry) => entry.key));
+  tray = tray.filter((entry) => !keys.has(`${entry.postId}.${entry.nth}`));
+  versions += 1;
+  return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
+};
+
+describe("pass on pass in one press: Avbryt and the focus (granskning g769)", () => {
+  it("has Avbryt outside the fieldset that is disabled while the run goes: it can be pressed and reached by Tab, and it has the focus; the line of how the run ended takes the focus back", async () => {
+    view();
+    await toLeftOver();
+    quota = [10, 10, 0];
+    let go: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => (go = resolve));
+    apply.mockImplementationOnce(async (proposal: FillProposal) => {
+      await hold;
+      return applied(proposal);
+    });
+    pressed("Lägg det som blev över, pass för pass");
+    const stop = await screen.findByRole("button", { name: "Avbryt" });
+    // A button in a disabled fieldset is disabled (and is not in the tab order); fireEvent.click does not see that, so it is asked for.
+    expect(stop.closest("fieldset")).toBeNull();
+    expect(stop).toBeEnabled();
+    expect(document.activeElement).toBe(stop);
+    go();
+    const line = await screen.findByText(/Lade 20 lektioner i 3 pass/);
+    await waitFor(() => expect(document.activeElement).toBe(line));
+  });
+
+  it("says the sum and why it stopped also when the run laid the last brick (the fieldset is gone then)", async () => {
+    view();
+    await toLeftOver();
+    quota = [60];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 60 lektioner i 1 pass \(1 Ta in\)\. Det finns inget kvar att lägga/);
+  });
+
+  it("asks nothing and writes nothing when Avbryt is pressed while the tray of a round is read", async () => {
+    view();
+    await toLeftOver();
+    quota = [10, 10];
+    // The reads of a run: the first plans the pass, the second is the tray of round 1, which is held.
+    let reads = 0;
+    let free: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (free = resolve));
+    const base = fetchTray.getMockImplementation()!;
+    fetchTray.mockImplementation(async (...args: unknown[]) => {
+      reads += 1;
+      if (reads === 2) await gate;
+      return base(...args);
+    });
+    pressed("Lägg det som blev över, pass för pass");
+    await waitFor(() => expect(reads).toBe(2));
+    await userEvent.click(screen.getByRole("button", { name: "Avbryt" }));
+    free();
+    await screen.findByText(/Det avbröts/);
+    expect(propose).not.toHaveBeenCalled();
+    expect(apply).not.toHaveBeenCalled();
+  });
+});
+
+describe("pass on pass in one press: Ångra puts the run back in the pass of the round (granskning g769)", () => {
+  it("counts the round of the line that says which is next from the start of its own pass, however far back the Ångra goes", async () => {
+    view();
+    // The school in two rounds, both skipped: what is left over is year 8's 60 and year 7's 40, two rounds a pass.
+    fireEvent.click(await screen.findByRole("radio", { name: /^Hela skolan/ }));
+    pressed("Föreslå omgång 1 av 2");
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    pressed("Hoppa över omgången");
+    pressed("Föreslå omgång 2 av 2");
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    pressed("Hoppa över omgången");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Lägg det som blev över, pass för pass" })).toBeEnabled());
+    propose.mockClear();
+    apply.mockClear();
+    quota = [10, 10, 5, 5, 0, 0];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 30 lektioner i 3 pass \(4 Ta in\)/);
+    const lineOfNext = () => screen.getByText(/^Det som blev över, omgång \d+ av \d+: /).textContent;
+    // Each Ångra takes back the last round, and the line then says the round that was taken back: the second and the first round of the second pass, then of the first.
+    for (const [n, expected] of [[1, "omgång 2 av 2"], [2, "omgång 1 av 2"], [3, "omgång 2 av 2"], [4, "omgång 1 av 2"]] as const) {
+      pressed("Ångra det som blev över");
+      pressed("Ja, ångra");
+      await waitFor(() => expect(undo).toHaveBeenCalledTimes(n));
+      await waitFor(() => expect(screen.queryAllByText(/^Det som blev över: lade/)).toHaveLength(4 - n));
+      expect(lineOfNext()).toContain(expected);
+    }
+  });
+});
+
+describe("pass on pass in one press: what is said (granskning g769)", () => {
+  it("says the toast of a run whose rounds were handed over as handed over, and not as locked", async () => {
+    view();
+    await toLeftOver();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Lämna lektionerna till motorn när de är lagda/ }));
+    release.mockResolvedValue({ academicYearId: "y1", versionId: null, released: 10, already: 0, kept: [], after: afterOf(99) });
+    quota = [10, 0];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)/);
+    expect(toast.success).toHaveBeenLastCalledWith(expect.stringContaining("och lämnade dem till motorn, olåsta"), expect.anything());
+    expect(String(toast.success.mock.calls.at(-1)![0])).not.toContain("låste");
+  });
+
+  it("says that the school's no to the question in Direkt stopped the run, and not that there was an error that stands below", async () => {
+    class No extends Error {}
+    let asked_ = 0;
+    const guard = (async (run: () => Promise<unknown>) => {
+      asked_ += 1;
+      // The first is the Ta in of the round that sets the scene, the second is the first round of the run, and the school says no to the third.
+      if (asked_ > 2) throw new No();
+      return run();
+    }) as unknown as NonNullable<FillDialogProps["guard"]>;
+    view({ guard, declined: (failure) => failure instanceof No });
+    await toLeftOver();
+    quota = [10, 10];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Det avbröts\./);
+    expect(screen.queryByText(/Det stannade på ett fel/)).toBeNull();
+  });
+
+  it("tells where the first refusal came and why, and does not say that what is left is what the fill cannot lay", async () => {
+    view();
+    await toLeftOver();
+    quota = [10, 10, 10];
+    apply.mockImplementationOnce(applied);
+    apply.mockRejectedValueOnce(new ApiError(409, "refused", "MASTER_LESSON_REFUSED"));
+    pressed("Lägg det som blev över, pass för pass");
+    const line = await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Kontrollen nekade en omgång/);
+    expect(line.textContent).toMatch(/Det första nejet kom i pass 2, omgång 1: /);
+    expect(line.textContent).not.toMatch(/inte kan lägga/);
+    expect(line.textContent).toMatch(/inget bevis för att det inte går/);
+  });
+});
+
+describe("pass on pass in one press: the dialog gone, and the page's undo steps (granskning g769)", () => {
+  it("ends at the step after the write that is on its way when the dialog is gone, and leaves what was taken in with its Ångra on the toast", async () => {
+    const page = view();
+    await toLeftOver();
+    quota = [10, 10, 10, 10];
+    let go: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => (go = resolve));
+    apply.mockImplementationOnce(async (proposal: FillProposal) => {
+      await hold;
+      return applied(proposal);
+    });
+    pressed("Lägg det som blev över, pass för pass");
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    page.unmount();
+    go();
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith(expect.stringContaining("Lade och låste 10 lektioner i 1 pass"), expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) })));
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the page go of its undo steps when the run has taken in, once", async () => {
+    view();
+    await toLeftOver();
+    onApplied.mockClear();
+    quota = [10, 0];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 10 lektioner i 2 pass/);
+    expect(onApplied).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pass on pass in one press: a refusal is said by what it is (g769 M4, L2)", () => {
+  it("does not ask a round again that the check refused, in a later pass of the same press, and says the board changing under a round as that and not as the check's no", async () => {
+    view();
+    await toLeftOver();
+    // Pass 1: the round (all of year 8) lays 10 and is taken in. Pass 2: it lays 10, and its write is refused by the check; nothing is written. Pass 3 would ask the same round again: it is not asked.
+    quota = [10, 10, 10, 10];
+    apply.mockImplementationOnce((proposal: FillProposal) => applied(proposal));
+    apply.mockRejectedValueOnce(new ApiError(409, "refused", "MASTER_LESSON_REFUSED"));
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Kontrollen nekade en omgång, som hoppades över/);
+    expect(propose).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Brädet ändrades/)).toBeNull();
+  });
+
+  it("says a changed board as that, and not as the check's no (the unit tests of the run hold that such a round is asked again)", async () => {
+    view();
+    await toLeftOver();
+    quota = [10, 10, 10, 0];
+    apply.mockImplementationOnce((proposal: FillProposal) => applied(proposal));
+    apply.mockRejectedValueOnce(new ApiError(409, "stale", "BOARD_FILL_STALE"));
+    pressed("Lägg det som blev över, pass för pass");
+    // The second pass lays nothing (its one write found the board changed), and a pass that lays nothing ends the run.
+    await screen.findByText(/Lade 10 lektioner i 2 pass \(1 Ta in\)\. Brädet ändrades under en omgång, som hoppades över/);
+    expect(screen.queryByText(/Kontrollen nekade/)).toBeNull();
+  });
+
+  it("says a question that failed to answer as what it is, and not as a write that may have been taken in", async () => {
+    view();
+    await toLeftOver();
+    propose.mockRejectedValueOnce(new ApiError(502, "down"));
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade ingen lektion i 1 pass \(ingen Ta in\)\. Det stannade på ett fel/);
+    expect(screen.queryByText(/inte säkert att omgången togs in/)).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
   });
 });

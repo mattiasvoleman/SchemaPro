@@ -91,4 +91,6 @@ export const boardFillRoutes: GatewayRoute[] = [
   route("POST", "/api/v1/board-fill/propose", propose),
   route("POST", "/api/v1/board-fill/apply", apply),
   route("POST", "/api/v1/board-fill/ask-engine", askEngine),
+  // Avbryt names the question it lets go of (g747): 204 whether the gateway found one or not.
+  route("DELETE", "/api/v1/board-fill/ask-engine/:askId", () => undefined),
 ];

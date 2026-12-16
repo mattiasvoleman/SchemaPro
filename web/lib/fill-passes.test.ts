@@ -82,6 +82,19 @@ describe("pass on pass until a pass lays nothing", () => {
     expect(calls).toEqual(["plan", "ask 1.1 passed=0", "take 1.1"]);
   });
 
+  it("writes nothing for a question that was answered after the person said stop (the step before a write is a step too)", async () => {
+    const { ports, calls, cancel } = board([4, 4]);
+    const propose = ports.propose;
+    ports.propose = async (round, passed, at) => {
+      const answer = await propose(round, passed, at);
+      cancel();
+      return answer;
+    };
+    const result = await runFillPasses(ports);
+    expect(result).toMatchObject({ passes: 1, tookIn: 0, laid: 0, stopped: "CANCELLED" });
+    expect(calls).toEqual(["plan", "ask 1.1 passed=0"]);
+  });
+
   it("stops before the first step when it was cancelled at once", async () => {
     const { ports, calls, cancel } = board([4]);
     cancel();
@@ -109,7 +122,7 @@ describe("pass on pass until a pass lays nothing", () => {
       if (writes === 1) throw new Error("the check refused");
       return take(answer, at);
     };
-    ports.recover = (failure) => (failure as Error).message === "the check refused";
+    ports.recover = (failure) => ((failure as Error).message === "the check refused" ? "REFUSED" : null);
     const result = await runFillPasses(ports);
     // The first pass laid nothing (its one write was refused), and a pass that lays nothing ends the run: the refusal is not asked over and over.
     expect(result).toMatchObject({ passes: 1, tookIn: 0, refused: 1, laid: 0, stopped: "NOTHING" });
@@ -121,7 +134,7 @@ describe("pass on pass until a pass lays nothing", () => {
       if (n === 2) throw new Error("down");
       return takeOther(answer, at);
     };
-    other.ports.recover = (failure) => (failure as Error).message === "the check refused";
+    other.ports.recover = (failure) => ((failure as Error).message === "the check refused" ? "REFUSED" : null);
     expect(await runFillPasses(other.ports)).toMatchObject({ passes: 2, tookIn: 1, laid: 4, stopped: "FAILED" });
   });
 
@@ -140,13 +153,59 @@ describe("pass on pass until a pass lays nothing", () => {
         if (answer.proposal.round === "b") throw new Error("refused");
         return { laid: 2, moved: 0 };
       },
-      recover: () => true,
+      recover: () => "REFUSED",
       cancelled: () => false,
     };
     const result = await runFillPasses(ports);
     expect(calls).toEqual(["a", "b", "c"]);
     expect(result).toMatchObject({ tookIn: 2, refused: 1, laid: 4 });
     expect(result.perPass[0]).toMatchObject({ asked: 3, tookIn: 2, refused: 1, laid: 4 });
+  });
+
+  it("does not ask a round again that the check has refused, in a later pass of the same run, and asks again one that the board had changed under (g769 M4)", async () => {
+    const calls: string[] = [];
+    let pass = 0;
+    const two = [round("a"), round("b", 6)];
+    const ports: FillPassPorts<{ round: string }> = {
+      plan: async () => {
+        pass += 1;
+        return pass <= 3 ? two : [];
+      },
+      propose: async (r, _passed, at) => {
+        calls.push(`ask ${at.pass}.${r.groupIds[0]}`);
+        return { proposal: { round: r.groupIds[0]! }, asked: 2, placed: 2 };
+      },
+      take: async (answer, at) => {
+        // Round a is always refused; round b lays in the first two passes, and is found changed under in the third.
+        if (answer.proposal.round === "a") throw new Error("refused");
+        if (at.pass === 3) throw new Error("changed");
+        return { laid: at.pass === 1 ? 2 : 1, moved: 0 };
+      },
+      recover: (failure) => ((failure as Error).message === "refused" ? "REFUSED" : (failure as Error).message === "changed" ? "CHANGED" : null),
+      cancelled: () => false,
+    };
+    const result = await runFillPasses(ports);
+    // Round a is asked in pass 1 only; round b in every pass.
+    expect(calls).toEqual(["ask 1.a", "ask 1.b", "ask 2.b", "ask 3.b"]);
+    expect(result).toMatchObject({ passes: 3, refused: 1, changed: 1, laid: 3, stopped: "NOTHING" });
+  });
+
+  it("says which step threw when the run ends on a failure: a question, the reading of the tray, or a write", async () => {
+    const asked = board([4]);
+    asked.ports.propose = async () => {
+      throw new Error("down");
+    };
+    expect(await runFillPasses(asked.ports)).toMatchObject({ stopped: "FAILED", failedAt: "ASK" });
+    const planned = board([4]);
+    planned.ports.plan = async () => {
+      throw new Error("down");
+    };
+    expect(await runFillPasses(planned.ports)).toMatchObject({ stopped: "FAILED", failedAt: "PLAN" });
+    const written = board([4]);
+    written.ports.take = async () => {
+      throw new Error("down");
+    };
+    expect(await runFillPasses(written.ports)).toMatchObject({ stopped: "FAILED", failedAt: "TAKE" });
   });
 
   it("returns what was taken in, and why, when a question or a write is refused", async () => {
