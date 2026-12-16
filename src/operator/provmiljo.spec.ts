@@ -1,7 +1,10 @@
+import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pristine } from '../../test/utils/pristine-source';
+import { loadConfiguration } from '../config/configuration';
+import { validateEnv } from '../config/env.validation';
 import { DEMO, isDemoAddress } from '../demo-school/demo-guard';
 import {
   BACKGROUND_SWITCHES,
@@ -123,6 +126,17 @@ describe('the gateway and the web', () => {
     const configuration = readFileSync(join(ROOT, 'src', 'config', 'env.validation.ts'), 'utf8');
     const read = [...configuration.matchAll(/^\s+([A-Z0-9_]+_BACKGROUND)\b/gm)].map((match) => match[1]);
     expect([...BACKGROUND_SWITCHES].sort()).toEqual([...new Set(read)].sort());
+  });
+
+  it('blanks every variable that could send anything out of the computer, whatever the shell or the repository\'s .env holds', () => {
+    for (const name of ['RESEND_API_KEY', 'REDIS_URL', 'EXPO_ACCESS_TOKEN', 'EXPO_PUSH_API_URL']) expect(api[name]).toBe('');
+  });
+
+  it('is an environment the gateway itself accepts, and reads as: no mail, no push, no Redis, the engine and the sign-in of the local Supabase', () => {
+    const validated = validateEnv({ ...api });
+    expect(validated.PUSH_NOTIFICATIONS).toBe('off');
+    expect(loadConfiguration(validated).throttle.redisUrl).toBeUndefined();
+    expect(loadConfiguration(validated).jwt.jwksUri).toBe('http://127.0.0.1:54421/auth/v1/.well-known/jwks.json');
   });
 
   it('trusts the local sign-in, talks to the engine with the key the engine is started with, and allows the web and nothing else', () => {

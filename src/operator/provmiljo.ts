@@ -180,6 +180,12 @@ export function apiEnvironment(status: SupabaseStatus): Record<string, string> {
     AI_ENGINE_URL: `http://127.0.0.1:${PROVMILJO.ports.engine}`,
     AI_ENGINE_API_KEY: PROVMILJO.engineKey,
     PUSH_NOTIFICATIONS: 'off',
+    // What would send anything out of the computer or to a service of someone's: left unset these come from the shell, and from a `.env` in the repository's root, which Nest reads for every
+    // variable that is not set (the gateway is started from there). A blank reads as unset in every one of them: the mailer asks `Boolean(process.env.RESEND_API_KEY)`, and configuration.ts and env.validation.ts take a blank REDIS_URL and Expo value as none.
+    RESEND_API_KEY: '',
+    REDIS_URL: '',
+    EXPO_ACCESS_TOKEN: '',
+    EXPO_PUSH_API_URL: '',
     ...Object.fromEntries(BACKGROUND_SWITCHES.map((name) => [name, 'off'])),
   };
 }
