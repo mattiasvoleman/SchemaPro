@@ -669,6 +669,23 @@ describe('MasterLessonsService', () => {
       ).rejects.toMatchObject({ code: 'P2003' });
     });
 
+    it('warns ROOM_KIND_MISMATCH for a lesson created in a room of another kind than its subject demands, and saves it (E18c)', async () => {
+      arrangeCreate();
+      tx.subject.findUnique.mockResolvedValue({ name: 'Idrott', requiredRoomTypeId: 'gym' });
+      tx.room.findUnique.mockResolvedValue({ name: 'Sal 12', roomTypeId: 'klass' });
+      tx.studentGroup.findUnique.mockResolvedValue({ name: '7A' });
+      tx.roomType.findUnique.mockResolvedValue({ name: 'Gymnastiksal' });
+      const saved = await service.create(createDto(), testUser());
+      expect(tx.masterLesson.create).toHaveBeenCalled();
+      expect(saved.warnings).toEqual(expect.arrayContaining([{ code: 'ROOM_KIND_MISMATCH', params: { requirement: 'Idrott för 7A', room: 'Sal 12', kind: 'Gymnastiksal' } }]));
+      // A lesson without a room reads nothing for it.
+      tx.subject.findUnique.mockClear();
+      tx.masterLesson.create.mockResolvedValue(lessonRecord({ roomId: null }));
+      const parked = await service.create(createDto({ roomId: undefined }), testUser());
+      expect(parked.warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
+      expect(tx.subject.findUnique).not.toHaveBeenCalled();
+    });
+
     it('persists the tenant from the academic-year row, not from the payload', async () => {
       arrangeCreate();
 
@@ -2884,13 +2901,14 @@ describe('MasterLessonsService', () => {
     describe('ROOM_KIND_MISMATCH: a room of another kind than the subject demands is told, never refused (E18c)', () => {
       const roomIs = (roomTypeId: string | null) => tx.room.findUnique.mockResolvedValue({ name: 'Sal 12', roomTypeId });
       const subjectDemands = (requiredRoomTypeId: string | null) =>
-        tx.subject.findUnique.mockResolvedValue({ name: 'Idrott', requiredRoomTypeId, requiredRoomType: requiredRoomTypeId ? { name: 'Gymnastiksal' } : null });
+        tx.subject.findUnique.mockResolvedValue({ name: 'Idrott', requiredRoomTypeId });
 
       it('saves the room and warns, naming the post, the room and the kind', async () => {
         arrangeUpdate({}, { roomId: NEW_ROOM_ID });
         roomIs('klass');
         subjectDemands('gym');
         tx.studentGroup.findUnique.mockResolvedValue({ name: '7A' });
+        tx.roomType.findUnique.mockResolvedValue({ name: 'Gymnastiksal' });
         const saved = await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser());
         expect(tx.masterLesson.update).toHaveBeenCalled();
         expect(saved.warnings).toEqual(expect.arrayContaining([{ code: 'ROOM_KIND_MISMATCH', params: { requirement: 'Idrott för 7A', room: 'Sal 12', kind: 'Gymnastiksal' } }]));
@@ -2904,7 +2922,10 @@ describe('MasterLessonsService', () => {
         expect((await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser())).warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
         roomIs('klass');
         subjectDemands(null);
+        tx.room.findUnique.mockClear();
         expect((await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser())).warnings.filter((warning) => warning.code === 'ROOM_KIND_MISMATCH')).toEqual([]);
+        // A subject that demands no kind costs the one read of the subject: the room is not read for it.
+        expect(tx.room.findUnique).not.toHaveBeenCalled();
         // An edit of the clock reads neither the room nor the subject for it.
         tx.room.findUnique.mockClear();
         tx.subject.findUnique.mockClear();

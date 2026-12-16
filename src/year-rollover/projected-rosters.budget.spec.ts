@@ -342,9 +342,11 @@ describe('the active year’s statement budget', () => {
     // Skolområden och restid: a lesson in a room asks whether the school has
     // a travel figure, one indexed statement that ends it where none is
     // (readSiteMap reads the pairs first). A lesson without a room walks
-    // nowhere and asks nothing, so the two above are unchanged.
+    // nowhere and asks nothing, so the two above are unchanged. ROOM_KIND_MISMATCH (E18c): a hand that sets a room reads the subject, one statement, which asks no more of a subject
+    // that demands no kind of room (most do not); a Ta in's writes ask nothing of it (the adapter probe's (fp-o) pins that).
     expect(await statementsOfCreate(IDS.anna, ROOM)).toEqual([
       ...withoutTeacher,
+      'subject.findUnique',
       'teacherWorkRule.findMany',
       'siteTravelTime.findMany',
     ]);
