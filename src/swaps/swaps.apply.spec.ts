@@ -1218,6 +1218,24 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     expect(refusal).toHaveBeenCalledWith(expect.anything(), user, expect.objectContaining({ roomId: 'r6', subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId }), []);
   });
 
+  it('asks the room what the lesson is for: its other classes and the pupils named on it, so that a room that holds the class alone is not enough (g771b F4)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, moves } = await aRoomChange(world);
+    // A class of the school that has no lesson at the time, and a pupil: the lesson stands in a room for two classes and one more.
+    const other = world.data.lessons.find((entry) => entry.studentGroupId !== lesson.studentGroupId)!.studentGroupId;
+    const mutated = { ...lesson, extraGroupIds: [other], studentIds: ['pupil-1', 'pupil-2'] };
+    const changed = { ...world, data: { ...world.data, lessons: world.data.lessons.map((entry) => (entry.id === lesson.id ? mutated : entry)) } } as World;
+    refusal.mockResolvedValue(null);
+    const fine = withRooms(changed);
+    await build(changed, fine.tx).swaps.apply(requestOf(lesson.id, moves) as never, user).catch(() => undefined);
+    expect(refusal).toHaveBeenCalledWith(
+      expect.anything(),
+      user,
+      expect.objectContaining({ roomId: 'r6', studentGroupId: lesson.studentGroupId, extraGroupIds: [other], studentIds: ['pupil-1', 'pupil-2'] }),
+      [],
+    );
+  });
+
   it('asks the room of a move that changes it and no other: a swap that gives no room asks nothing of one', async () => {
     const world = makeWorld({ seed: 7 });
     const { lesson, swap } = await aGoodSwap(world);

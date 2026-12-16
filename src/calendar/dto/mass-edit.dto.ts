@@ -39,7 +39,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
  *
  *   kind     measured at              the question / the write / the undo   per lesson   fixed   at the cap
  *   shift    14 lessons               552 / 570 / 548                        38           39     570
- *   room     18, 20, 22 lessons       509 / 527 / 545 at 18                  29           23     574   
+ *   room     18, 20, 22 lessons       509 / 527 / 545 at 18                  29           23     574
  *   teacher  16 lessons               517 / 535 / 551                        33           23     584
  *   park     16, 18, 20 lessons       245 / 254 / 595 at 16                  37            5     562
  *   lock     20, 30, 40 lessons       451 / 460 / 314 at 20 (13 and 14 before #557)   22   20     570
@@ -57,7 +57,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
  * in the lunch window, with dated lessons and in the school above (probe-mangd, mg-am and mg-ao).
  *
  * Before #558 a lesson that was moved cost 76 statements, one with a new teacher 156, and the caps were 16, 8 and 18 at 10 ms; the same school with #558 in is half that, and the round trip is twice.
- * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
+ * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`; one that says more than one thing of a lesson is `mixed`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
  * these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. Raise the caps when E7a's way A (the shared reading of
  * `updateIn`) is in main, with `scripts/test/probe-mangd.ts` (mg-am) and the measure in `e5a-tidsgranser.md`.
  */
@@ -67,6 +67,20 @@ export const MASS_EDIT_COMPUTE_MS = 1_800;
 export const MASS_EDIT_STATEMENT_BUDGET = (MASS_EDIT_BUDGET_MS - MASS_EDIT_COMPUTE_MS) / MASS_EDIT_ROUND_TRIP_MS;
 export const MASS_EDIT_CAPS = { shift: 12, room: 15, teacher: 14, park: 14 } as const;
 export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
+/**
+ * The most lessons a request takes when a patch says MORE THAN ONE of a teacher, a day or a time, a room and a lesson set aside (g771b F6): `capKindOf` gives it the kind `mixed`. The page sends one thing at a time, and
+ * the caps above were measured for one at a time; a request made by hand that says two costs what both do, and more: a room alongside the rest is judged (g771: 1 to 3 statements a lesson), and a lesson that is moved
+ * or given a room and then set aside is put back by an undo that holds all of it. Before, such a request got the cap of the dearest thing in it: a teacher with a room at 14 lessons cost 576 / 595 / 566, and a teacher
+ * with a move at 14 cost 645 / 664 / 652 (that one before g771 too). Statements counted at pg in the school with pupils named on every lesson (the dearest of the schools measured: a school with a sibling school is cheaper
+ * for all of them), the question / the write / the undo, budget 585. At 11 lessons:
+ *
+ *   teacher+room 459 / 478 / 452     teacher+shift 512 / 531 / 521     shift+room 505 / 524 / 477     teacher+shift+room 549 / 568 / 521
+ *   park+room 244 / 263 / 488        park+shift 208 / 227 / 488        teacher+park 251 / 270 / 532   park+shift+room 245 / 264 / 488     all four 289 / 308 / 532
+ *
+ * The dearest is 568 (569 with a sibling school: 16 to spare; a change of room alone has 11 at its cap of 15). 12 is too many for a teacher with a move and a room (598 / 617 / 560), and 12 of a teacher with a move are 559 / 578 / 560, 7 to spare. One
+ * number for every combination, since it is a request made by hand; `scripts/test/probe-mangd.ts` (mg-ao) holds each of the eleven combinations of the four to it.
+ */
+export const MASS_EDIT_MIXED_CAP = 11;
 /** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */
 export const MASS_EDIT_REQUEST_GUARD = 100;
 
@@ -97,13 +111,17 @@ export function isLockOnly(patch: object): boolean {
 }
 
 /**
- * Which kind a patch costs as, for the cap (MASS_EDIT_CAPS): the dearest thing it says. A teacher (or a co-teacher) first, then a lesson set aside or put back (the undo of a parking says the place it
+ * Which kind a patch costs as, for the cap (MASS_EDIT_CAPS): the dearest thing it says, or `mixed` (MASS_EDIT_MIXED_CAP) when it says more than one. A teacher (or a co-teacher) first, then a lesson set aside or put back (the undo of a parking says the place it
  * is put back at, which is no shift), then a day or a clock, then a room, and a lock together with anything else costs as the park it is nearest to. A patch that changes the lock alone is `lock` and has
  * units of its own.
  */
-export function capKindOf(patch: object): MassEditCapKind | 'lock' {
+export function capKindOf(patch: object): MassEditCapKind | 'mixed' | 'lock' {
   if (isLockOnly(patch)) return 'lock';
   const says = (field: string): boolean => (patch as Record<string, unknown>)[field] !== undefined;
+  // What it changes in the lesson, by what it costs: the lock is none of them (it is written with the rest). A lesson put back (`isParked: false`: the undo of a parking says it with the place it goes back to, a day, a
+  // time and a room) is never mixed: it is the park row of the table above, which is measured with its place.
+  const parts = [says('teacherId') || says('coTeacherId'), says('dayOfWeek') || says('startTime') || says('endTime'), says('roomId'), (patch as Record<string, unknown>)['isParked'] === true].filter(Boolean).length;
+  if (parts > 1 && (patch as Record<string, unknown>)['isParked'] !== false) return 'mixed';
   if (says('teacherId') || says('coTeacherId')) return 'teacher';
   if (says('isParked')) return 'park';
   if (says('dayOfWeek') || says('startTime') || says('endTime')) return 'shift';
@@ -119,8 +137,11 @@ export function tooManyLessonsSentence(count: number): string {
   return `items: högst ${Math.max(...Object.values(MASS_EDIT_CAPS))} lektioner åt gången (${kinds}), och högst ${MASS_EDIT_MAX_LOCK_ITEMS} när bara låset ändras (${count} är för många).`;
 }
 
+/** The most lessons a kind of patch takes (`capKindOf`), the cap of the lock's own units aside. */
+export const capOfKind = (kind: MassEditCapKind | 'mixed'): number => (kind === 'mixed' ? MASS_EDIT_MIXED_CAP : MASS_EDIT_CAPS[kind]);
+
 /** What a kind is called in the sentence that says how many lessons a request of it takes. */
-export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind, string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering' };
+export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind | 'mixed', string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering', mixed: 'flera ändringar av samma lektion (lärare, tid, sal eller parkering tillsammans)' };
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is

@@ -31,6 +31,8 @@ describe('a hand edit that gives a lesson a room the generator would not use is 
     const open = roomWarning(refusal('YEARS', { room: { id: 'r1', name: 'Sal 12', capacity: null, roomTypeId: null, minGradeLevel: null, maxGradeLevel: 6 }, minGradeLevel: 8, maxGradeLevel: 8 }), null);
     expect((open.params as { roomYears: string; lessonYears: string }).roomYears).toBe('0–6');
     expect((open.params as { roomYears: string; lessonYears: string }).lessonYears).toBe('8');
+    const openAbove = roomWarning(refusal('YEARS', { room: { id: 'r1', name: 'Sal 12', capacity: null, roomTypeId: null, minGradeLevel: 8, maxGradeLevel: null }, minGradeLevel: 4, maxGradeLevel: 6 }), null);
+    expect((openAbove.params as { roomYears: string }).roomYears).toBe('8–9');
   });
 
   it('LOCK: names the post and the room only', () => {

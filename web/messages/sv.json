@@ -10572,7 +10572,7 @@
         "REQ_CO_TEACHERS_DIFFER": "{post}: medlärare finns inte på alla lektioner. Posten fick ingen medlärare.",
         "BLOCK_MEMBERS_DIFFER": "Blocket {block}: posternas lektioner och veckor stämmer inte överens, så posterna lades utan block.",
         "TEACHER_NO_LONGER_ACTIVE": "Läraren {teacher} är inte längre aktiv men har kvar lektionen på {ref}. Den lämnas som den är.",
-        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {En lektion i filen står} other {# lektioner i filen står}} i en sal som generatorn inte skulle välja: {kind, plural, one {# av fel sort} other {# av fel sort}}, {seats, plural, one {# med för få platser} other {# med för få platser}}, {years, plural, one {# för andra årskurser} other {# för andra årskurser}} och {lock, plural, one {# mot skolans regler för salar} other {# mot skolans regler för salar}}. De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig."
+        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {En lektion i filen står} other {# lektioner i filen står}} i en sal som generatorn inte skulle välja. {kind, plural, =0 {} other {# av fel sort. }}{seats, plural, =0 {} other {# med för få platser. }}{years, plural, =0 {} other {# för andra årskurser. }}{lock, plural, =0 {} other {# mot skolans regler för salar. }}De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig."
       },
       "posts": "{count, plural, one {# timplanspost skapas} other {# timplansposter skapas}}",
       "postsHint": "Härledda ur lektionerna. En timplanspost som redan finns ändras inte.",

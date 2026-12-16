@@ -16,7 +16,7 @@ import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mod
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { beginReadMemo } from './read-memo';
-import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
+import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
 import { frameRowsOf } from './lesson-judge';
@@ -284,7 +284,7 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
 /** The most lessons a request of these patches may hold: the cap of its dearest kind (MASS_EDIT_CAPS), or the lock's when it changes nothing but the lock. What `MASS_EDIT_TOO_MANY` says as `max`. */
 function capOfItems(items: ReadonlyArray<{ patch: object }>): number {
   const judged = items.map((item) => capKindOf(item.patch)).filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
-  return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map((kind) => MASS_EDIT_CAPS[kind]));
+  return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map(capOfKind));
 }
 
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
@@ -496,12 +496,12 @@ export class MassEditService {
     const judged = kinds.filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
     if (judged.length > 0) {
       // The cap of the dearest kind in the request: a lesson that is judged costs what its kind costs (`MASS_EDIT_CAPS`), and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
-      const limiting = judged.reduce((least, kind) => (MASS_EDIT_CAPS[kind] < MASS_EDIT_CAPS[least] ? kind : least));
-      if (dto.items.length > MASS_EDIT_CAPS[limiting]) {
+      const limiting = judged.reduce((least, kind) => (capOfKind(kind) < capOfKind(least) ? kind : least));
+      if (dto.items.length > capOfKind(limiting)) {
         throw new BadRequestException({
-          message: `items: högst ${MASS_EDIT_CAPS[limiting]} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
+          message: `items: högst ${capOfKind(limiting)} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
           code: MASS_EDIT_TOO_MANY,
-          params: { max: MASS_EDIT_CAPS[limiting] },
+          params: { max: capOfKind(limiting) },
         });
       }
     }

@@ -1326,7 +1326,7 @@ export class MasterLessonsService {
       const lostRules = dto.exempt === undefined ? stored.filter((rule) => !exemptionsOf(updated.exemptFrom).includes(rule)) : [];
       if (lostRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: lostRules.join(',') } });
       // A room of another kind than the subject demands is told (E18c), when the edit is what gave the lesson the room.
-      if (!batch && updated.roomId !== lesson.roomId) {
+      if (!batch && updated.roomId !== null && updated.roomId !== lesson.roomId) {
         const year = { id: lesson.academicYearId, schoolId: lesson.school.id, gradeNumbering: await gradeNumberingOf(tx, lesson.academicYearId) };
         warnings.push(...(await this.roomWarnings(tx, user, updated, { year, basis: rosters })));
       }

@@ -26,7 +26,11 @@ export type LayRoomReason = 'SEATS' | 'TYPE' | 'YEARS' | 'LOCK';
  */
 export function roomNotAllowed(roomId: string, reason: LayRoomReason, lessonId?: string, status: 400 | 409 = 400): BadRequestException | ConflictException {
   const body = {
-    message: 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet): välj en annan sal eller lägg den utan sal.',
+    // A lay is told its way out (the page offers "Utan sal"); a moved lesson has none, and a request that names such a room is no one's to advise: it is not the proposal's.
+    message:
+      status === 409
+        ? 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet): välj en annan sal eller lägg den utan sal.'
+        : 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet).',
     code: BOARD_ROOM_NOT_ALLOWED,
     params: { roomId, reason, ...(lessonId !== undefined ? { lessonId } : {}) },
   };

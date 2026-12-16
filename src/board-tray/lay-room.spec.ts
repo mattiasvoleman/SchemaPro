@@ -226,6 +226,8 @@ describe('roomReasonOf: the generator\'s rule for a room as a pure question', ()
     expect(roomReasonOf({ ...base, roomTypeId: 'klass', minGradeLevel: 8 }, needs, [rule(['x'])], 'kem')).toBe('TYPE');
     expect(roomReasonOf({ ...base, minGradeLevel: 8 }, needs, [rule(['x'])], 'kem')).toBe('YEARS');
     expect(roomReasonOf(base, needs, [rule(['x'])], 'kem')).toBe('LOCK');
+    // A room with exactly as many seats as pupils has enough of them: the kind is what it lacks.
+    expect(roomReasonOf({ ...base, capacity: 30, roomTypeId: 'klass' }, needs, [], 'kem')).toBe('TYPE');
     expect(roomReasonOf(base, needs, [rule(['r'])], 'kem')).toBeNull();
     expect(roomReasonOf(base, needs, [], 'kem')).toBeNull();
   });
@@ -236,9 +238,11 @@ describe('roomNotAllowed: the refusal of a request that names a room the generat
     const moved = roomNotAllowed('r1', 'YEARS', 'l1');
     expect(moved.getStatus()).toBe(400);
     expect(moved.getResponse()).toMatchObject({ code: 'BOARD_ROOM_NOT_ALLOWED', params: { roomId: 'r1', reason: 'YEARS', lessonId: 'l1' } });
+    // The advice to lay it without a room is a lay's alone (g771b F8).
+    expect(JSON.stringify(moved.getResponse())).not.toContain('lägg den utan sal');
     const laid = roomNotAllowed('r1', 'LOCK', undefined, 409);
     expect(laid.getStatus()).toBe(409);
+    expect(JSON.stringify(laid.getResponse())).toContain('lägg den utan sal');
     expect((laid.getResponse() as { params: object }).params).toEqual({ roomId: 'r1', reason: 'LOCK' });
   });
 });
-

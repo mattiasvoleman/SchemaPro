@@ -195,6 +195,7 @@ async function main() {
       // What a hand edit that sets a room pays, counted at pg in a school that has one LOCK rule (two statements to read it): the room, the subject, the year's groups, the pupils of the class (three
       // statements) and the rules. A school with no rule pays one statement less. A warning that stops at the kind (the seats, the kind and the years are asked before the rules) reads the kind's name
       // instead of the rules. The year and the rosters the judge read are not read again.
+      // A PATCH reads the numbering of the year's grades once itself, outside `roomWarnings`, which this A/B stubs out, so that a PATCH pays one more than its numbers say (rk-j counts it); a POST has the year from its own read.
       assert.deepEqual([e1, e2, e3, e4, e6, e7], [8, 8, 7, 0, 8, 7], 'the statements the warning adds: PATCH ok, right kind, warning, room taken off, POST ok, POST warning');
       // An edit of the clock, with the room kept, asks nothing of it.
       let asked = 0;
@@ -208,6 +209,33 @@ async function main() {
       await masters.update(lessonA, { roomId: hallen } as never, a.caller);
       assert.equal(asked, 1);
       proto2.roomWarnings = realWarn;
+    });
+    await check('(rk-j) a PATCH that takes the room off, or sets only the clock, reads nothing of the year for the warning, and one that sets a room reads its numbering once (g771b)', async () => {
+      // The A/B above stubs the whole of `roomWarnings`, and the read of the year's numbering that the PATCH makes before it asks is outside the stub: this counts the reads themselves.
+      const roomSql = (id: string, room: string | null) => q(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [id, room]);
+      const numbering: string[] = [];
+      const seen = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
+      const wrapped = seen.query;
+      seen.query = function (this: { user?: string }, ...args: unknown[]) {
+        const text = typeof args[0] === 'string' ? args[0] : ((args[0] as { text?: string })?.text ?? '');
+        if (this.user === 'app_authenticated' && /FROM "public"\."AcademicYears"/.test(text) && /"gradeNumbering"/.test(text)) numbering.push(text);
+        return wrapped.apply(this, args);
+      };
+      try {
+        const readsOf = async (reset: () => Promise<unknown>, op: () => Promise<unknown>): Promise<number> => {
+          await reset();
+          numbering.length = 0;
+          await op();
+          return numbering.length;
+        };
+        assert.equal(await readsOf(() => roomSql(lessonA, hallen), () => masters.update(lessonA, { roomId: null } as never, a.caller)), 0, 'a room taken off reads nothing of the year');
+        assert.equal(await readsOf(() => roomSql(lessonA, hallen), () => masters.update(lessonA, { startTime: '14:00', endTime: '15:00' } as never, a.caller)), 0, 'a clock edit with the room kept reads nothing of the year');
+        assert.equal(await readsOf(() => roomSql(lessonA, utan), () => masters.update(lessonA, { roomId: hallen } as never, a.caller)), 1, 'a room set reads the year\'s numbering once');
+        await roomSql(lessonA, hallen);
+        await masters.update(lessonA, { startTime: '09:00', endTime: '10:00' } as never, a.caller);
+      } finally {
+        seen.query = wrapped;
+      }
     });
   } finally {
     proto.query = real;

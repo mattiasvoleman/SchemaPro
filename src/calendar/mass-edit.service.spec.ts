@@ -1304,6 +1304,7 @@ describe('MassEditService', () => {
       ['a change of room', { roomId: 'r9' }, 15, 'ett byte av sal'],
       ['a change of teacher', { teacherId: 't9' }, 14, 'ett byte av lärare'],
       ['a parking', { isParked: true }, 14, 'en parkering'],
+      ['a teacher and a room in one patch (g771b F6)', { teacherId: 't9', roomId: 'r9' }, 11, 'flera ändringar av samma lektion (lärare, tid, sal eller parkering tillsammans)'],
     ])('takes as many lessons of %s as its cap says and not one more, and says the cap and the kind in a 400', async (_name, patch, cap, words) => {
       const rowsOf = (count: number) => ids(count).map((id) => row(id, 8));
       const itemsOf = (count: number) => ids(count).map((lessonId) => ({ lessonId, patch }));

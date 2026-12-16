@@ -10572,7 +10572,7 @@
         "REQ_CO_TEACHERS_DIFFER": "{post}: a co-teacher is not on every lesson. The post got no co-teacher.",
         "BLOCK_MEMBERS_DIFFER": "Block {block}: the posts' lessons and weeks do not agree, so the posts were made without the block.",
         "TEACHER_NO_LONGER_ACTIVE": "{teacher} is no longer active but still has the lesson at {ref}. It is left as it is.",
-        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {One lesson in the file stands} other {# lessons in the file stand}} in a room the generator would not choose: {kind} of the wrong kind, {seats} with too few seats, {years} for other years and {lock} against the school's rules for rooms. They are imported as the file has them and are locked, so Generera does not move them, and a room that another post can only get can make the next Generera impossible."
+        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {One lesson in the file stands} other {# lessons in the file stand}} in a room the generator would not choose. {kind, plural, =0 {} other {# of the wrong kind. }}{seats, plural, =0 {} other {# with too few seats. }}{years, plural, =0 {} other {# for other years. }}{lock, plural, =0 {} other {# against the school's rules for rooms. }}They are imported as the file has them and are locked, so Generera does not move them, and a room that another post can only get can make the next Generera impossible."
       },
       "posts": "{count, plural, one {# timplan post is created} other {# timplan posts are created}}",
       "postsHint": "Derived from the lessons. A timplan post that already exists is not changed.",

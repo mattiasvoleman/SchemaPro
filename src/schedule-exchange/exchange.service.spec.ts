@@ -345,6 +345,21 @@ describe('ScheduleExchangeService.preview', () => {
     expect(said).toHaveLength(1);
     expect(said[0]!.params).toEqual({ lessons: 5, kind: 1, seats: 1, years: 1, lock: 2 });
     expect(said[0]!.detail).toContain('5 av lektionerna');
+    expect(said[0]!.detail).toContain('1 av fel sort, 1 med för få platser, 1 för andra årskurser, 2 mot skolans regler för salar');
+  });
+
+  it('names only the reasons that are not nought: a file with one kind of room that fails says that kind alone (g771b F8)', async () => {
+    const rooms = [{ id: 'r-101', name: 'A101', code: null, capacity: null, roomTypeId: 'klass', minGradeLevel: null, maxGradeLevel: null, building: null }];
+    const subjects = [
+      { id: 's-ma', name: 'Matematik', code: 'MA', requiredRoomTypeId: 'gym' },
+      { id: 's-sv', name: 'Svenska', code: 'SV', requiredRoomTypeId: null },
+    ];
+    const w = world({ rooms, subjects });
+    const plan = await preview(w.service, [base({ day: 1, room: 'A101' })]);
+    const said = plan.warnings.filter((warning) => warning.code === 'ROOMS_NOT_ALLOWED');
+    expect(said[0]!.params).toEqual({ lessons: 1, kind: 1, seats: 0, years: 0, lock: 0 });
+    expect(said[0]!.detail).toContain('1 av lektionerna i filen står i en sal som generatorn inte skulle välja: 1 av fel sort. ');
+    expect(said[0]!.detail).not.toContain('0 ');
   });
 
   it('says nothing of rooms when every lesson of the file stands in a room the generator would choose', async () => {

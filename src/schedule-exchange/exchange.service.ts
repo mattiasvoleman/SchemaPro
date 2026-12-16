@@ -705,8 +705,12 @@ export class ScheduleExchangeService {
       code: 'ROOMS_NOT_ALLOWED',
       params: { lessons, kind: count.TYPE, seats: count.SEATS, years: count.YEARS, lock: count.LOCK },
       detail:
-        `${lessons} av lektionerna i filen står i en sal som generatorn inte skulle välja: ${count.TYPE} av fel sort, ${count.SEATS} med för få platser, ${count.YEARS} för andra årskurser och ${count.LOCK} mot skolans regler för salar. ` +
-        'De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig.',
+        `${lessons} av lektionerna i filen står i en sal som generatorn inte skulle välja: ` +
+        [[count.TYPE, 'av fel sort'], [count.SEATS, 'med för få platser'], [count.YEARS, 'för andra årskurser'], [count.LOCK, 'mot skolans regler för salar']]
+          .filter(([n]) => (n as number) > 0)
+          .map(([n, what]) => `${n} ${what}`)
+          .join(', ') +
+        '. De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig.',
     };
   }
 

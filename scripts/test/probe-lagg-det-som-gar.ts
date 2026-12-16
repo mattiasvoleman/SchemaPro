@@ -905,6 +905,25 @@ async function main(): Promise<void> {
         roomId: entry.roomId,
         moves: proposal_.moved.filter((move) => move.forBrick === entry.key).map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock_(move.to.startMinutes), ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}) })),
       }));
+      // g771b (reviewer): a forged `moves[].roomId` the generator would not use is a 400 BOARD_ROOM_NOT_ALLOWED before anything is written, version included.
+      {
+        const [stand] = await q<{ roomId: string | null; schoolId: string }>(`SELECT "roomId", "schoolId" FROM "MasterLessons" WHERE id = $1`, [blocker.id]);
+        const [other] = await q<{ id: string }>(`SELECT id FROM "Rooms" WHERE "schoolId" = $1 AND id IS DISTINCT FROM $2 ORDER BY id LIMIT 1`, [stand!.schoolId, stand!.roomId]);
+        assert.ok(other, 'the school has another room');
+        await owner.query(`UPDATE "Rooms" SET capacity = 0 WHERE id = $1`, [other!.id]);
+        try {
+          const forgedItems = items_.map((entry) => ({ ...entry, moves: entry.moves.map((move) => ({ ...move, roomId: other!.id })) }));
+          const standingBefore = await standingNow();
+          const versionsNow = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n);
+          const refused_ = await refusal(fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: forgedItems }, admin_));
+          assert.deepEqual([refused_.status, refused_.code, refused_.reason], [400, 'BOARD_ROOM_NOT_ALLOWED', 'SEATS']);
+          assert.deepEqual(await standingNow(), standingBefore, 'a refused Ta in moves nothing');
+          assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), versionsNow, 'and keeps no version');
+        } finally {
+          await owner.query(`UPDATE "Rooms" SET capacity = NULL WHERE id = $1`, [other!.id]);
+        }
+        console.log(`        (g771b) forged moves[].roomId: refused 400 BOARD_ROOM_NOT_ALLOWED SEATS, nothing written, no version; blocker room ${stand!.roomId}`);
+      }
       const applied_ = await fill.apply({ academicYearId: seeded_.year, basis: proposal_.basis, items: items_ }, admin_);
       assert.deepEqual(applied_.moved, [blocker.id]);
       assert.equal(applied_.laid.length, 1);

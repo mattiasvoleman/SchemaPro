@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
-import { capKindOf, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MASS_DELETE_CAP, MassDeleteDto, MassEditDto, MassRestoreDto, tooManyLessonsSentence } from './mass-edit.dto';
+import { capKindOf, capOfKind, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MIXED_CAP, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MASS_DELETE_CAP, MassDeleteDto, MassEditDto, MassRestoreDto, tooManyLessonsSentence } from './mass-edit.dto';
 
 const A = '55555555-5555-4555-8555-555555555555';
 const B = '66666666-6666-4666-8666-666666666666';
@@ -47,7 +47,6 @@ describe('MassEditDto (E5b)', () => {
   it('says what a patch costs as: a teacher first, then a lesson set aside or put back, then a day or a clock, then a room, and the lock alone by its own units', () => {
     expect(capKindOf({ teacherId: A })).toBe('teacher');
     expect(capKindOf({ coTeacherId: null })).toBe('teacher');
-    expect(capKindOf({ teacherId: A, roomId: B, dayOfWeek: 2 })).toBe('teacher');
     expect(capKindOf({ dayOfWeek: 2 })).toBe('shift');
     expect(capKindOf({ startTime: '09:00', endTime: '10:00', isLocked: true, expected: { dayOfWeek: 2 } })).toBe('shift');
     expect(capKindOf({ roomId: B })).toBe('room');
@@ -58,6 +57,24 @@ describe('MassEditDto (E5b)', () => {
     expect(capKindOf({ isLocked: true, propagate: false })).toBe('lock');
     expect(capKindOf({ isLocked: true, exempt: ['FRAME'], expected: { isLocked: false } })).toBe('lock');
     expect(capKindOf({ propagate: false })).toBe('park');
+  });
+
+  it('says a patch that changes more than one thing of a lesson is mixed, and costs more than any of them (g771b F6): a teacher with a room, a move with a room, a parking with a place', () => {
+    expect(capKindOf({ teacherId: A, roomId: B })).toBe('mixed');
+    expect(capKindOf({ teacherId: A, dayOfWeek: 2, startTime: '09:00', endTime: '10:00' })).toBe('mixed');
+    expect(capKindOf({ teacherId: A, roomId: B, dayOfWeek: 2 })).toBe('mixed');
+    expect(capKindOf({ dayOfWeek: 2, roomId: B })).toBe('mixed');
+    expect(capKindOf({ isParked: true, roomId: B })).toBe('mixed');
+    expect(capKindOf({ isParked: true, startTime: '09:00' })).toBe('mixed');
+    expect(capKindOf({ teacherId: A, coTeacherId: null })).toBe('teacher');
+    expect(capKindOf({ startTime: '09:00', endTime: '10:00', dayOfWeek: 2 })).toBe('shift');
+    // The lock is written with the rest and is no part of it, and a lesson put back is no parking: what the undo of one says is measured as the park row is.
+    expect(capKindOf({ roomId: B, isLocked: true })).toBe('room');
+    expect(capKindOf({ isParked: false, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: B, isLocked: true })).toBe('park');
+    expect(capOfKind('mixed')).toBe(MASS_EDIT_MIXED_CAP);
+    expect(capOfKind('room')).toBe(MASS_EDIT_CAPS.room);
+    // It is held lower than every kind it is made of, since it costs what both do.
+    expect(MASS_EDIT_MIXED_CAP).toBeLessThan(Math.min(...Object.values(MASS_EDIT_CAPS)));
   });
 
   it('knows a patch that changes the lock and nothing else: the lock, and how and what the page saw (propagate, expected) and the exemption the undo says again', () => {
