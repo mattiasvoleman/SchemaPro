@@ -52,6 +52,8 @@
  *
  * STEGEN, KUMULATIVA I EN KÖRNING (E17): omgångarna (med `--unlock` släpps varje omgång efter sitt *Ta in*), *Föreslå det som blev över* (med `--move` är det kedjan, *Får flytta*), och sist `--make-room`.
  * Sammanfattningen ger tillståndet efter var och en (`afterRounds`, `afterChain`, `afterMakeRoom`: lagda, kvar, flyttade lektioner och tjänstetid), så en körning ger alla tre.
+ * SALARNA LEKTIONERNA STÅR I (E18b): `census` räknar ur raderna när körningen är slut, och `censusAt` efter omgångarna, kedjan och handen, hur många lektioner vars ämne kräver en sort sal som står i
+ * en sal av annan sort (`wrongKind`; domaren frågar ingen sort), hur många vanliga lektioner som står i en sal av en sort som något ämne kräver (`ordinaryInSpecial`) och hur många som saknar sal (`noRoom`).
  *
  * VAD SOM INTE KÖRS. Ingen webbläsare och inget HTTP-lager: tjänsterna anropas direkt, så tiderna är tjänsternas, inte nätets, och en fråga som webben ställer mellan två
  * omgångar (att läsa facket igen) är samma anrop. Notiser och realtid är tomma (provskolan har inga vårdnadshavare och inga som lyssnar). Lasten på maskinen skrivs vid varje rad.

@@ -12,8 +12,8 @@ import type { FillBrick, FillLeft, FillWorld } from './fill-plan';
  *
  * The judge asks no kind of room (lesson-judge.ts), so what keeps a lesson out of a room of the wrong kind is the proposal: the rooms a lesson may be given are those `roomAllowed` lets through
  * for what its subject demands. The fill's world is made by `PossibleTimesService.worldOf` for the BRICKS it asks about (board-fill.service.ts), and a lesson the chain moves is none of them: what
- * its subject demands is known only if the world reads every subject that demands a kind of room, and before E18 it did not. DEPLOYMENT §35.23 counted 9 of 708 lessons in a room of the wrong kind
- * at the end of a first schedule, and 86 ordinary lessons in the special rooms.
+ * its subject demands is known only if the world reads every subject that demands a kind of room, and before E18 it did not. DEPLOYMENT §35.23 counted 10.7 of 706.7 lessons on average (1 to 22, in all ten runs)
+ * in a room of the wrong kind at the end of a first schedule, and 88.5 ordinary lessons in the special rooms.
  *
  * The world here is the one the service makes, from rooms and subjects read the way the service reads them (the `where` of the subject query decides which come back, so a query that leaves the
  * demanding subjects out of it is a test that fails), and the chain is the real one. The school is made so that the brick can be laid only by moving a lesson of ANOTHER demanding subject, and
