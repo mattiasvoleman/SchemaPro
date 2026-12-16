@@ -52,6 +52,8 @@
  *
  * STEGEN, KUMULATIVA I EN KÖRNING (E17): omgångarna (med `--unlock` släpps varje omgång efter sitt *Ta in*), *Föreslå det som blev över* (med `--move` är det kedjan, *Får flytta*), och sist `--make-room`.
  * Sammanfattningen ger tillståndet efter var och en (`afterRounds`, `afterChain`, `afterMakeRoom`: lagda, kvar, flyttade lektioner och tjänstetid), så en körning ger alla tre.
+ * SALARNA LEKTIONERNA STÅR I (E18b): `census` räknar ur raderna när körningen är slut, och `censusAt` efter omgångarna, kedjan och handen, hur många lektioner vars ämne kräver en sort sal som står i
+ * en sal av annan sort (`wrongKind`; domaren frågar ingen sort), hur många vanliga lektioner som står i en sal av en sort som något ämne kräver (`ordinaryInSpecial`) och hur många som saknar sal (`noRoom`).
  *
  * VAD SOM INTE KÖRS. Ingen webbläsare och inget HTTP-lager: tjänsterna anropas direkt, så tiderna är tjänsternas, inte nätets, och en fråga som webben ställer mellan två
  * omgångar (att läsa facket igen) är samma anrop. Notiser och realtid är tomma (provskolan har inga vårdnadshavare och inga som lyssnar). Lasten på maskinen skrivs vid varje rad.
@@ -265,6 +267,25 @@ async function main(): Promise<void> {
   /** What stands and is left at the end of a step, and what the step cost in the services' time. */
   const state = (): { laid: number; left: number; moved: number } => ({ laid: board.tally.laid, left: board.tally.left, moved: movedTotal });
   let afterRounds: { laid: number; left: number; moved: number; proposeMs: number; applyMs: number } | null = null;
+  // THE ROOMS THE LESSONS STAND IN (E18b): what the judge does not check (it asks no kind of room), counted from the rows. `wrongKind`: a lesson of a subject that demands a kind of room that stands in a room
+  // of another kind (what `roomAllowed` refuses); `ordinaryInSpecial`: a lesson of a subject that demands none that stands in a room of a kind that some subject demands; `noRoom`: a lesson with no room.
+  type Census = { lessons: number; wrongKind: number; ordinaryInSpecial: number; noRoom: number };
+  const censusOf = async (): Promise<Census> =>
+    (
+      await owner.query(
+        `SELECT count(*)::int AS lessons,
+                count(*) FILTER (WHERE s."requiredRoomTypeId" IS NOT NULL AND ml."roomId" IS NOT NULL AND r."roomTypeId" IS DISTINCT FROM s."requiredRoomTypeId")::int AS "wrongKind",
+                count(*) FILTER (WHERE s."requiredRoomTypeId" IS NULL AND r."roomTypeId" IN (SELECT "requiredRoomTypeId" FROM "Subjects" WHERE "schoolId" = $1 AND "requiredRoomTypeId" IS NOT NULL))::int AS "ordinaryInSpecial",
+                count(*) FILTER (WHERE ml."roomId" IS NULL)::int AS "noRoom"
+           FROM "MasterLessons" ml
+           JOIN "Subjects" s ON s.id = ml."subjectId"
+           LEFT JOIN "Rooms" r ON r.id = ml."roomId"
+          WHERE ml."schoolId" = $1 AND ml."academicYearId" = $2 AND NOT ml."isParked"`,
+        [admin.schoolId, yearId],
+      )
+    ).rows[0] as Census;
+  /** The census after each step (the rounds, the chain, the hand), so that what each step put in a room of another kind can be told (DEPLOYMENT §35.23). */
+  const censusAt: Record<string, Census> = {};
   /** What the last proposal said was blocking each brick it left, by the brick's part: the list a person reads once (the dialog does not ask again after each hand action). */
   const blockedOf = new Map<string, BlockedTime[]>();
   const partOf = (brick: Pick<Brick, 'postId' | 'teacherId' | 'minutes'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}`;
@@ -286,7 +307,10 @@ async function main(): Promise<void> {
     let round = run.rounds[run.at] ?? null;
     if (round === null) {
       // Föreslå det som blev över: what is left is planned in rounds of its own, while the last pass laid something.
-      if (afterRounds === null) afterRounds = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs };
+      if (afterRounds === null) {
+        afterRounds = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs };
+        censusAt['rounds'] = await censusOf();
+      }
       if (layable.length === 0 || pass >= passCap || (pass > 0 && laidThisPass === 0)) break;
       const more = plan();
       if (more.length === 0) break;
@@ -381,6 +405,7 @@ async function main(): Promise<void> {
   await chainPasses();
 
   const afterChain = { ...state(), proposeMs: totalProposeMs, applyMs: totalApplyMs, passes: pass };
+  censusAt['chain'] = await censusOf();
 
   // GÖR PLATS på det som blev över, en bricka i taget som en person gör det (E17): under *I vägen* står de första tiderna som hålls av något; personen väljer en, trycker *Gör plats* och
   // *Tillämpa*. Listan läses en gång (dialogen frågar inte om efter varje handling), men brickan, dess del och dess nyckel läses ur facket varje gång: en lagd bricka numrerar om resten.
@@ -710,6 +735,8 @@ async function main(): Promise<void> {
   }
   /** The state when the hand is done: what Gör plats and Lägg laid, before any new pass over what is left. */
   const afterHand = makeRoom ? { ...state(), hand } : null;
+  // The census of the hand alone, before `again` and the one press (E18b): taken at the end of the run it would count their lessons too, and be the same as `census`.
+  censusAt['hand'] = await censusOf();
 
   // FÖRESLÅ DET SOM BLEV ÖVER IGEN (E20 a): the toast of a Gör plats that laid a brick offers it, and the dialog's own button does after a pass. The passes run as the first chain's did (with --move and --unlock),
   // on the board as the hand left it, until a pass lays nothing. `laidBy` is what they laid and `movedBy` what they moved.
@@ -874,6 +901,8 @@ async function main(): Promise<void> {
     const grade = gradeOfPost.get(brick.postId) ?? '?';
     perGrade[grade] = { lessons: perGrade[grade]?.lessons ?? 0, left: (perGrade[grade]?.left ?? 0) + 1 };
   }
+  const census = await censusOf();
+  console.log(`# Salarna lektionerna står i: ${JSON.stringify(census)}`);
   const versionCount = Number((await owner.query(`SELECT count(*) AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [admin.schoolId])).rows[0].n);
   const summary = {
     label,
@@ -906,6 +935,8 @@ async function main(): Promise<void> {
     handOver,
     again,
     afterAgain,
+    census,
+    censusAt,
     onePress,
     afterOnePress,
     leftBy,
