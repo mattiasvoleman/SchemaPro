@@ -40,8 +40,8 @@ export const DIGG_REPORT_URL =
 
 /** When the self-assessment below was made. */
 export const ASSESSED = "14 oktober 2026";
-/** The statement's own last change: the public page Pseudonymisera en fil, in its scope and in how it is tested, 2026-11-24. */
-export const UPDATED = "24 november 2026";
+/** The statement's own last change: what is tested on the board and its dialogs, and what is not, 2026-12-16 (before it, the public page Pseudonymisera en fil, in its scope and in how it is tested, 2026-11-24). */
+export const UPDATED = "16 december 2026";
 
 export const TITLE = "Tillgänglighetsredogörelse för Rastra Schema";
 
@@ -168,7 +168,7 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
       blocks: [
         ul(
           [
-            "Tjänsten har inte testats av en person som använder skärmläsare. Den automatiska granskningen och ett manus för testet finns, men själva testet med VoiceOver och NVDA återstår. Tills det är gjort kan det finnas brister för den som använder skärmläsare som de automatiska testerna inte hittar (WCAG 1.3.1 Information och relationer, 2.4.3 Fokusordning, 4.1.2 Namn, roll, värde).",
+            "Tjänsten har inte testats av en person som använder skärmläsare. Den automatiska granskningen och ett manus för testet finns, men själva testet med VoiceOver och NVDA återstår. Tills det är gjort kan det finnas brister för den som använder skärmläsare som de automatiska testerna inte hittar (WCAG 1.3.1 Information och relationer, 2.4.3 Fokusordning, 4.1.2 Namn, roll, värde). Det gäller särskilt schemabrädet och det som tillkom där efter bedömningen: listan Att lägga och dialogerna Lägg det som går, Gör plats och Vad kan ligga här, som granskas automatiskt men saknar sparad jämförelse av vad hjälpmedel får veta.",
           ],
           [
             "Schemat som administratören exporterar som PDF är inte taggat, så en skärmläsare kan inte läsa ut dess tabell (WCAG 1.3.1 Information och relationer). Samma schema går att läsa på webben och att exportera som kalenderfil.",
@@ -188,17 +188,19 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
         p("Vi har gjort en självskattning (intern testning) av Rastra Schema:"),
         ul(
           [
-            "Automatisk granskning med verktyget axe mot WCAG 2.1 nivå A och AA av varje sida i tjänsten: inloggningen, alla sidor för administratörer, lärare, elever och vårdnadshavare (som var och en av rollerna), Schemavisaren, sidan Pseudonymisera en fil (tom, med en fil tillagd och med ett resultat på skärmen) och den här redogörelsen, i dator- och mobilbredd och i ljust och mörkt tema (Schemavisaren har bara det ljusa). Granskningen körs vid varje ändring av tjänsten. Den granskar sidorna som de ser ut när de har laddats, och dessutom huvudmenyn på mobil och notismenyn öppna. Andra dialogrutor och menyer som öppnas med ett klick granskas inte automatiskt; de ingår i skärmläsartestet, som återstår.",
+            "Automatisk granskning med verktyget axe mot WCAG 2.1 nivå A och AA av varje sida i tjänsten: inloggningen, alla sidor för administratörer, lärare, elever och vårdnadshavare (som var och en av rollerna), Schemavisaren, sidan Pseudonymisera en fil (tom, med en fil tillagd och med ett resultat på skärmen) och den här redogörelsen, i dator- och mobilbredd och i ljust och mörkt tema (Schemavisaren har bara det ljusa). Granskningen körs vid varje ändring av tjänsten. Den granskar sidorna som de ser ut när de har laddats, och dessutom huvudmenyn på mobil och notismenyn öppna. Schemabrädet och några av dess dialoger och listor granskas dessutom i särskilda webbläsarprov, mot svar som provet själv ger och inte en skolas uppgifter, i ljust och mörkt tema: listan Att lägga med ett läggformulär öppet, Lägg det som går med ett förslag och i omgångar, Byt plats, Vad kan ligga här, de markerade lektionerna och frågan före Ta bort, dialogerna Flytta och Skriv in förläggningarna, och dialogen för ett schemaförslag. Andra dialogrutor och menyer som öppnas med ett klick granskas inte automatiskt; de ingår i skärmläsartestet, som återstår.",
           ],
           [
-            "Granskning av vad hjälpmedel får veta om de viktigaste sidorna (namn, roller, rubriker och meddelanden), med sparade jämförelser som visar varje ändring. Sidan Pseudonymisera en fil har ingen sådan sparad jämförelse.",
+            "Granskning av vad hjälpmedel får veta om de viktigaste sidorna (namn, roller, rubriker och meddelanden), med sparade jämförelser som visar varje ändring. Sidan Pseudonymisera en fil har ingen sådan sparad jämförelse, och inte heller schemabrädets dialoger och listor: sparad jämförelse finns för själva brädet (Grundschema).",
           ],
           ["Tester av tangentbordsanvändning, synligt fokus och kontrast för inloggningen och schemaläggningen."],
-          ["Ett manus för testet med skärmläsare, med vad som ska höras i varje steg för de fyra rollerna. Själva testet återstår (se ovan)."],
+          ["Ett manus för testet med skärmläsare, med vad som ska höras i varje steg för de fyra rollerna, och ett för schemabrädet, listan Att lägga och dialogerna. Själva testen återstår (se ovan)."],
         ),
         p(`Senaste bedömningen gjordes den ${ASSESSED}.`),
         // The review of #430, L-1: the page was added on 2026-11-22 and the date above is of 2026-10-14, so a reader would take it to be in the assessment.
         p("Sidan Pseudonymisera en fil lades till efter det datumet och ingår inte i den bedömningen: för den finns bara den automatiska granskningen ovan, och inget test med skärmläsare."),
+        // D3: the tray, the fill dialog and the rest of the board came on 2026-11-26 and later, after the assessment; the page above and these are the two things it does not hold.
+        p("Det som tillkom på schemabrädet efter det datumet (listan Att lägga, påfyllningsdialogen, dialogerna för att skriva in förläggningar och lämna över till motorn, Byt plats och Gör plats, och Vad kan ligga här) ingår inte heller i bedömningen: för det finns bara den automatiska granskningen ovan, och inget test med skärmläsare."),
         p(`Redogörelsen uppdaterades senast den ${UPDATED}.`),
       ],
     },
