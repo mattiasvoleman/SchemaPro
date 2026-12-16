@@ -3252,12 +3252,83 @@ class SchedulerSolver:
             ],
         )
 
-    def _tight_week_details(self, tight: Sequence[StageLoad]) -> list[ConflictDetail]:
-        """One row per tight year, then the teachers who stand on groups that could run together.
+    @classmethod
+    def _minutes_to_free(cls, demand_minutes: int, capacity_minutes: int) -> tuple[int, int]:
+        """The minutes to take out of a week, and the minutes a frame would have to offer more, for it to be at TIGHT_WEEK_LOAD.
+
+        Both are lower bounds (the demand is a proven minimum) and whole minutes, rounded UP; 0 for a week that
+        is at the threshold or under it. Exact arithmetic on the threshold as a fraction, so 85 % of 2,350 minutes
+        is 1,997.5 and not 1,997.4999.
+        """
+        threshold = Fraction(cls.TIGHT_WEEK_LOAD).limit_denominator(1000)
+        free = max(0, math.ceil(demand_minutes - threshold * capacity_minutes))
+        widen = max(0, math.ceil(Fraction(demand_minutes) / threshold - capacity_minutes))
+        return free, widen
+
+    def _full_teacher_details(self, request: OptimizeScheduleRequest) -> list[ConflictDetail]:
+        """One row for each of the fullest teachers: whose week reaches TIGHT_WEEK_LOAD of the room their lessons can take.
+
+        The same reading as the hours verdict (_teacher_hours_verdict), which refuses a teacher whose minutes
+        pass the room, taken one step further down: a teacher at 85 % of it has no slack for a week that is
+        otherwise placed. Named as that verdict names a teacher, by their requirements in requirementIds and
+        resourceIds and never by an id, because the gateway has no name for a teacher to give. `fullTeachers`
+        on every row is how many teachers there are at or above the threshold, the rows only the fullest
+        MAX_FULL_TEACHERS_NAMED. A teacher past the room is the hours verdict's refusal and not this row's:
+        a week that reaches here has none. Nothing is said of a week that no year makes tight, so no
+        verdict changes because of these rows.
+        """
+        # A TEACHER'S WEEK IS A REAL WEEK'S, never the sum of the terms or of the odd and even weeks
+        # (_weeks_and_requests: 1,370 minutes in the autumn and 1,370 in the spring are two weeks of 1,370, as the
+        # hours verdict counts them). Each teacher is judged in the week where they are fullest.
+        slot_minutes = self._grid.slot_minutes
+        threshold = Fraction(self.TIGHT_WEEK_LOAD).limit_denominator(1000)
+        fullest: dict[UUID, tuple[float, int, int, dict[int, int], list[AnonymousRequirement]]] = {}
+        for _label, week in self._solved_weeks(_weeks_and_requests(request)):
+            week_minutes, _longest, requirements_of = _teacher_week(week.requirements)
+            if not week_minutes:
+                continue
+            rooms = self._teacher_rooms(week, requirements_of)
+            for teacher_id, demand in week_minutes.items():
+                capacity = sum(rooms[teacher_id].values()) * slot_minutes
+                if capacity <= 0 or demand > capacity:
+                    continue
+                load = demand / capacity
+                held = fullest.get(teacher_id)
+                if load >= self.TIGHT_WEEK_LOAD and (held is None or load > held[0]):
+                    fullest[teacher_id] = (load, demand, capacity, rooms[teacher_id], requirements_of[teacher_id])
+        full = sorted(fullest.items(), key=lambda item: (-item[1][0], str(item[0])))
+        return [
+            ConflictDetail(
+                category="REQUIREMENT_DEMAND",
+                code="TIGHT_TEACHER_LOAD",
+                params={
+                    "requirements": len(requirements),
+                    "demandMinutes": demand,
+                    "capacityMinutes": capacity,
+                    "percent": int(load * 100),
+                    # A teacher AT the threshold is full (`>=`), so the least that brings them UNDER it is one more than the
+                    # years' (which are tight only above it): 850 of 1,000 minutes is 85 % and 1 minute to lose, not 0.
+                    "freeMinutes": math.floor(demand - threshold * capacity) + 1,
+                    "fullTeachers": len(full),
+                    "threshold": round(self.TIGHT_WEEK_LOAD * 100),
+                    "days": sum(1 for slots in room.values() if slots > 0),
+                    "weekDays": len(self._grid.schedule_days),
+                },
+                requirement_ids=[requirement.id for requirement in requirements],
+                resource_ids=[requirement.id for requirement in requirements],
+            )
+            for _teacher_id, (load, demand, capacity, room, requirements) in full[: self.MAX_FULL_TEACHERS_NAMED]
+        ]
+
+    def _tight_week_details(
+        self, tight: Sequence[StageLoad], request: OptimizeScheduleRequest | None = None,
+    ) -> list[ConflictDetail]:
+        """One row per tight year, then the teachers who stand on groups that could run together, then the fullest teachers.
 
         The rows a TIMEOUT carries (_with_tight_week) and the rows Kontrollera
         veckan answers TIGHT with (check_week): one function, so that a school
-        reads the same sentence before a run as after one.
+        reads the same sentence before a run as after one. `request` is what the
+        fullest teachers are counted from; without it the rows stop before them.
         """
         return [
             ConflictDetail(
@@ -3268,14 +3339,20 @@ class SchedulerSolver:
                     "demandMinutes": load.demand_minutes,
                     "capacityMinutes": load.capacity_minutes,
                     "percent": int(load.load * 100),
+                    "freeMinutes": self._minutes_to_free(load.demand_minutes, load.capacity_minutes)[0],
                 },
                 requirement_ids=list(load.requirement_ids),
             )
             for load in tight
-        ] + self._shared_teacher_details(tight, MAX_SHARED_TEACHERS_NAMED)
+        ] + self._shared_teacher_details(tight, MAX_SHARED_TEACHERS_NAMED) + (
+            self._full_teacher_details(request) if request is not None else []
+        )
 
     def _with_tight_week(
-        self, analysis: ConflictAnalysis | None, tight: Sequence[StageLoad],
+        self,
+        analysis: ConflictAnalysis | None,
+        tight: Sequence[StageLoad],
+        request: OptimizeScheduleRequest | None = None,
     ) -> ConflictAnalysis | None:
         """A TIMEOUT's probe result, carrying the years the arithmetic found tight.
 
@@ -3289,7 +3366,7 @@ class SchedulerSolver:
         """
         if not tight:
             return analysis
-        details = self._tight_week_details(tight)
+        details = self._tight_week_details(tight, request)
         if analysis is not None and analysis.summary_code == "PROBE_ONE_RULE_HELPED":
             return analysis.model_copy(update={"conflicts": [*analysis.conflicts, *details]})
         worst = tight[0]
@@ -5362,6 +5439,9 @@ class SchedulerSolver:
     # block solves in ten seconds. The table is in docs/verification-baseline.md.
     WEEK_LOAD_SECONDS = 4.0
     TIGHT_WEEK_LOAD = 0.85
+    #: How many of the teachers at or above TIGHT_WEEK_LOAD of their room a tight week's rows name, the fullest first
+    #: (`fullTeachers` on each row says how many there are).
+    MAX_FULL_TEACHERS_NAMED = 12
     # The probe that gives a tight year's shared groups a teacher each
     # and runs them as a block, and its share of the probe budget.
     PARALLEL_GROUPS_PROBE = "PROBE_SOLVED_WITH_OWN_TEACHERS_AND_BLOCK"
@@ -5859,7 +5939,7 @@ class SchedulerSolver:
                 skipped.append("PLACEMENTS_PROBE")
         elif loads:
             verdict = "TIGHT"
-            conflicts = ConflictAnalysis(conflicts=self._tight_week_details(loads))
+            conflicts = ConflictAnalysis(conflicts=self._tight_week_details(loads, request))
         else:
             verdict = "OK"
             conflicts = None
@@ -5875,6 +5955,9 @@ class SchedulerSolver:
                     capacity_minutes=load.capacity_minutes,
                     percent=int(load.load * 100),
                     over=load.over,
+                    free_minutes=self._minutes_to_free(load.demand_minutes, load.capacity_minutes)[0],
+                    widen_minutes=self._minutes_to_free(load.demand_minutes, load.capacity_minutes)[1],
+                    short_minutes=max(0, load.demand_minutes - load.capacity_minutes) if load.over else 0,
                 )
                 for load in loads
             ],
@@ -6457,6 +6540,7 @@ class SchedulerSolver:
             return self._with_tight_week(
                 self._probe_timeout(request, deadline=self._probe_deadline()),
                 tight,
+                request,
             )
 
         # Warm start: the previous schedule's slots seed the existence search.
@@ -6830,7 +6914,7 @@ class SchedulerSolver:
             return self._timeout_answer(
                 request,
                 self._with_tight_week(
-                    self._probe_timeout(hard, deadline=self._probe_deadline()), tight,
+                    self._probe_timeout(hard, deadline=self._probe_deadline()), tight, request,
                 ),
                 week_load_cut=bool(week_load_cut),
             )

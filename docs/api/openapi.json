@@ -4192,6 +4192,14 @@
             }
           },
           {
+            "name": "withGrades",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
@@ -39619,6 +39627,9 @@
             "maximum": 3
           },
           "otherRooms": {
+            "type": "boolean"
+          },
+          "keepRoomless": {
             "type": "boolean"
           }
         },

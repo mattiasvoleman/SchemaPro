@@ -69,6 +69,10 @@ export interface PossibleOption {
   /** The room each lesson of the unit stands in at this time; another than its own when `roomChanged`. */
   lessons: Array<{ lessonId: string; roomId: string | null; startMinutes: number; endMinutes: number }>;
   roomChanged: boolean;
+  /** E19: a lesson that stands nowhere yet would stand here with no room, though the school's rooms are the question: no room that the board's order (`roomsByFit`, E18; not the engine's) would choose is free then. The times with a room come first. Absent when it has one. */
+  roomless?: boolean;
+  /** E19 (g765): no room was given and a room that several lessons may share is free as far as the prune can say: one may be chosen when it is laid, the judge counting the seats. Absent when not. */
+  sharedRoom?: boolean;
   /** The soft figures of laying it here, before and after (swap-soft.ts): what changes, in numbers. */
   costs: SoftCost[];
   /** The school's wishes the time meets (PREFERRED_BUSY) and breaks (PREFERRED_FREE). */
@@ -212,6 +216,12 @@ export class PossibleTimesService {
   judgeBudgetMs = JUDGE_BUDGET_MS;
 
   /**
+   * E19: a lesson that stands nowhere yet is given the first free room the board's order (`roomsByFit`, E18; not the engine's) would choose, and the times with no room come last (`probeAt`'s `giveRoom`). A field so that a measurement can ask the
+   * question as it was before (false: the brick has no room asked of it and no time is said to lack one), as `judgeBudgetMs` lets a probe give the judge its time. The service always has it on.
+   */
+  giveRoom = true;
+
+  /**
    * How long the question's transaction may run: the default 15 s, and never less than the judge's budget and ten seconds more. In the
    * service the budget is 1.2 s; a probe on a loaded host raises it to minutes, and a transaction that expired under the judge would be
    * a failure of the host and not an answer.
@@ -273,7 +283,7 @@ export class PossibleTimesService {
       const probing = Date.now();
 
       const world = await this.worldOf(tx, data, context, unit.members);
-      const probed = probeStarts(world, subject, window);
+      const probed = probeStarts(world, subject, window, { giveRoom: this.giveRoom });
       const judging = Date.now();
 
       const { settled, options, judged, refused, truncated } = await this.judge(tx, data, world, subject, probed, reads, dto.limit ?? DEFAULT_LIMIT);
@@ -445,7 +455,9 @@ export class PossibleTimesService {
         where: { schoolId: data.schoolId },
         select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true },
       }),
-      tx.subject.findMany({ where: { id: { in: subjectIds } }, select: { id: true, requiredRoomTypeId: true } }),
+      // The subjects of the lessons, and every subject that demands a kind of room (E18): the rooms of those kinds are the ones an ordinary lesson should leave for the lesson that needs them. One
+      // statement for both, so that a question costs no statement more than it did.
+      tx.subject.findMany({ where: { schoolId: data.schoolId, OR: [{ id: { in: subjectIds } }, { requiredRoomTypeId: { not: null } }] }, select: { id: true, requiredRoomTypeId: true } }),
       tx.availabilityConstraint.findMany({
         where: { type: { in: ['PREFERRED_FREE', 'PREFERRED_BUSY'] }, date: null, dayOfWeek: { not: null }, AND: [constraintsOfYear(data.academicYearId)] },
         select: { resourceType: true, userId: true, roomId: true, studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, type: true },
@@ -453,7 +465,8 @@ export class PossibleTimesService {
       // The school's LOCK rules for rooms: half of the generator's rule for a room, with roomAllowed (room-locks.ts).
       roomLockRulesOf(tx, data.schoolId),
     ]);
-    const rooms: RoomFact[] = roomRows;
+    const demandedTypes = new Set(subjectRows.flatMap((row) => (row.requiredRoomTypeId ? [row.requiredRoomTypeId] : [])));
+    const rooms: RoomFact[] = roomRows.map((room) => ({ ...room, demanded: room.roomTypeId !== null && demandedTypes.has(room.roomTypeId) }));
     const requiredRoomType = new Map(subjectRows.map((row) => [row.id, row.requiredRoomTypeId]));
     const needs = new Map<string, RoomNeeds>();
     const wishes: WishRow[] = wishRows.flatMap((row) =>
@@ -531,7 +544,7 @@ export class PossibleTimesService {
           break;
         case 'CANDIDATE':
           set({ kind: 'UNJUDGED' });
-          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged }));
+          candidates.push(costOf(world, subject, { dayOfWeek, startMinutes, rooms: probe.rooms, roomChanged: probe.roomChanged, roomless: probe.roomless, sharedRoom: probe.sharedRoom }));
           break;
       }
     }
@@ -580,6 +593,8 @@ export class PossibleTimesService {
           endMinutes: candidate.startMinutes + (member.endMinutes - member.startMinutes),
         })),
         roomChanged: candidate.roomChanged,
+        ...(candidate.roomless ? { roomless: true } : {}),
+        ...(candidate.sharedRoom ? { sharedRoom: true } : {}),
         costs: candidate.costs,
         wishes: candidate.wishes,
         score: candidate.score,

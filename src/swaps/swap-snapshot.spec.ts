@@ -152,8 +152,24 @@ describe('readSwapData', () => {
         isGenerated: false,
         extraGroupIds: ['7B', '7C'],
         studentIds: ['p1', 'p2'],
+        // Lås upp would leave it with the school: it has other classes (E20: the button that hands over the lessons in the way of Gör plats is not offered for it).
+        releaseKept: 'OTHERS',
       },
     ]);
+  });
+
+  it('says of each lesson why the hand-over would leave it with the school, by the rule the hand-over itself reads (E20, g768 M2)', async () => {
+    const plain = (over: Record<string, unknown>) => lessonRow({ id: 'x', isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [], extraGroups: [], participants: [], ...over });
+    const read = async (rows: unknown[]) => (await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => rows) } }) as never, user, YEAR)).lessons.map((l) => [l.id, l.releaseKept]);
+    expect(
+      await read([
+        plain({ id: 'a' }),
+        plain({ id: 'b', fromPlacement: true, isGenerated: true }),
+        plain({ id: 'c', exemptFrom: ['LUNCH'] }),
+        plain({ id: 'd', participants: [{ studentId: 'p1' }] }),
+        plain({ id: 'e', extraGroups: [{ studentGroupId: '7B' }] }),
+      ]),
+    ).toEqual([['a', undefined], ['b', 'FROM_PLACEMENT'], ['c', 'EXEMPT'], ['d', 'OTHERS'], ['e', 'OTHERS']]);
   });
 
   it('reads the pupils through the year’s basis, for every group the lessons name and every pupil they name', async () => {

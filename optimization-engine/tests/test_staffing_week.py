@@ -238,10 +238,10 @@ def test_a_refusal_in_one_year_stops_the_count_for_the_others_so_their_rows_are_
     answer = _check(client, _years_8_and_9(nine, year_8))
 
     assert answer["verdict"] == "IMPOSSIBLE"
-    assert _year(answer, 8) == {"year": 8, "demandMinutes": 2370, "capacityMinutes": 2200, "percent": 107, "over": True}
-    assert _year(answer, 9) == {"year": 9, "demandMinutes": 2010, "capacityMinutes": 2200, "percent": 91, "over": False}
+    assert _year(answer, 8) == {"year": 8, "demandMinutes": 2370, "capacityMinutes": 2200, "percent": 107, "over": True, "freeMinutes": 500, "widenMinutes": 589, "shortMinutes": 170}
+    assert _year(answer, 9) == {"year": 9, "demandMinutes": 2010, "capacityMinutes": 2200, "percent": 91, "over": False, "freeMinutes": 140, "widenMinutes": 165, "shortMinutes": 0}
 
     over_in_the_spring = _with_lessons(cases["base"], autumn=5, spring=12)  # year 9 alone: the spring is 144 %, over
     assert _year(_check(client, over_in_the_spring), 9)["over"] is True
     hidden = _check(client, _years_8_and_9(over_in_the_spring, year_8))
-    assert _year(hidden, 9) == {"year": 9, "demandMinutes": 2010, "capacityMinutes": 2200, "percent": 91, "over": False}
+    assert _year(hidden, 9) == {"year": 9, "demandMinutes": 2010, "capacityMinutes": 2200, "percent": 91, "over": False, "freeMinutes": 140, "widenMinutes": 165, "shortMinutes": 0}

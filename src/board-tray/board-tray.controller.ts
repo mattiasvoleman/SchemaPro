@@ -20,14 +20,18 @@ import { BoardTrayService, type BoardTrayResponse, type LayBrickResult } from '.
 export class BoardTrayController {
   constructor(private readonly tray: BoardTrayService) {}
 
-  /** The year's bricks (one per lesson a post has left), of one class when `groupId` is given, with the year's tally. */
+  /**
+   * The year's bricks (one per lesson a post has left), of one class when `groupId` is given, with the year's tally. `withGrades=1` adds the years each group's pupils are in (`gradeSpan`), which the
+   * fill's dialog counts a year by: it reads the year's class lists, so the tray panel, which is read after every brick laid, does not ask.
+   */
   @Get()
   trayOfYear(
     @Query('academicYearId', new ParseUUIDPipe({ version: '4' })) academicYearId: string,
     @CurrentUser() user: AuthenticatedUser,
     @Query('groupId', new ParseUUIDPipe({ version: '4', optional: true })) groupId?: string,
+    @Query('withGrades') withGrades?: string,
   ): Promise<BoardTrayResponse> {
-    return this.tray.trayOfYear(academicYearId, groupId, user);
+    return this.tray.trayOfYear(academicYearId, groupId, user, { withGrades: withGrades === '1' });
   }
 
   /**

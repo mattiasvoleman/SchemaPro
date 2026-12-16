@@ -174,7 +174,9 @@ export function worldOfWeek(doc: WeekDocument): { world: FillWorld; lessons: Swa
     teacherRules: new Map(),
     postLimited: new Set(),
   };
-  const rooms: RoomFact[] = request.rooms.map((room) => ({ id: room.id, name: room.id.slice(0, 8), capacity: room.capacity, roomTypeId: room.type, minGradeLevel: null, maxGradeLevel: null, building: null }));
+  // The kinds of room that some requirement of the corpus demands: a room of such a kind comes after the others for a lesson that asks for none (E18, `roomsByFit`), as it does on the board.
+  const demandedKinds = new Set([...requirementOf.values()].flatMap((requirement) => (requirement.requiredRoomType ? [requirement.requiredRoomType] : [])));
+  const rooms: RoomFact[] = request.rooms.map((room) => ({ id: room.id, name: room.id.slice(0, 8), capacity: room.capacity, roomTypeId: room.type, minGradeLevel: null, maxGradeLevel: null, building: null, demanded: room.type !== null && demandedKinds.has(room.type) }));
   const world: FillWorld = {
     data,
     rooms,

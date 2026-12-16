@@ -66,6 +66,14 @@ describe('Att lägga: grundschemats bricklåda (e2e)', () => {
     expect(JSON.stringify(response.body)).not.toMatch(/firstName|lastName|email/);
   });
 
+  it('adds each group\'s years with withGrades=1 and only then (E15b)', async () => {
+    const asked = await tray(`academicYearId=${YEAR_ID}&withGrades=1`).set('x-test-user', asUser({})).expect(200);
+    // The mocked school has neither pupils nor a year on its groups.
+    expect(asked.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2, gradeSpan: null }, { studentGroupId: OTHER_GROUP_ID, left: 1, gradeSpan: null }]);
+    const other = await tray(`academicYearId=${YEAR_ID}&withGrades=0`).set('x-test-user', asUser({})).expect(200);
+    expect(other.body.groups).toEqual([{ studentGroupId: GROUP_ID, left: 2 }, { studentGroupId: OTHER_GROUP_ID, left: 1 }]);
+  });
+
   it('shows the bricks of one class when groupId is given, with the year\'s tally', async () => {
     const response = await tray(`academicYearId=${YEAR_ID}&groupId=${OTHER_GROUP_ID}`).set('x-test-user', asUser({})).expect(200);
     expect(response.body.bricks).toHaveLength(1);

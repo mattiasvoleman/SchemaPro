@@ -249,7 +249,8 @@ describe("Lägg det som går about the marked bricks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (160)" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByText(/ett förslag rymmer högst 160/)).toBeNull();
-    fireEvent.click(within(dialog).getByRole("button", { name: /^Föreslå$/ }));
+    // The dialog reads the tray itself, with each group's years (E15b): its button is there when that answer is.
+    fireEvent.click(await within(dialog).findByRole("button", { name: /^Föreslå$/ }));
     await waitFor(() => expect(proposed()).toHaveLength(1));
     expect(proposed()[0]!["bricks"] as unknown[]).toHaveLength(160);
   });
@@ -260,7 +261,7 @@ describe("Lägg det som går about the marked bricks", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Markera alla (161)" }));
     fireEvent.click(screen.getByRole("button", { name: "Lägg det som går för de markerade (161)" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Du har markerat 161 brickor, och ett förslag rymmer högst 160. Avmarkera några, eller ta en klass eller en årskurs i taget.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("Du har markerat 161 brickor, och ett förslag rymmer högst 160. Avmarkera några, eller ta en klass eller en årskurs i taget.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /^Föreslå$/ })).toBeDisabled();
     expect(proposed()).toHaveLength(0);
     // 161 bricks drawn in jsdom take 3.7 s on a Mac at a load of 19, so a heavier load passes Vitest's 5 s: the time is the draw's, not a wait for something (K3).

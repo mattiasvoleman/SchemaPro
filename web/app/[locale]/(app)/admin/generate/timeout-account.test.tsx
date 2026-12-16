@@ -189,8 +189,26 @@ describe("TimeoutAccount", () => {
     render(<TimeoutAccount report={report()} conflicts={[tight("9", 97), tight("7", 91), tight("any", 88)]} />);
 
     const years = screen.getAllByText(new RegExp(`^${NS.replace(".", "\\.")}\\.tightYear\\(`)).map((node) => node.textContent);
-    expect(years).toEqual([`${NS}.tightYear(7|91)`, `${NS}.tightYear(9|97)`, `${NS}.tightYear(any|88)`]);
+    expect(years).toEqual([`${NS}.tightYear(7|91|0)`, `${NS}.tightYear(9|97|0)`, `${NS}.tightYear(any|88|0)`]);
     expect(screen.getByText(`${NS}.tightYearsBound`)).toBeInTheDocument();
+  });
+
+  it("says the minutes to free of a tight year, and how many teachers are full, and nothing of teachers when the engine named none", () => {
+    const row: ConflictDetail = { ...tight("8", 85), params: { grades: "8", demandMinutes: 2010, capacityMinutes: 2350, percent: 85, freeMinutes: 13 } };
+    const teacher: ConflictDetail = {
+      category: "REQUIREMENT_DEMAND",
+      code: "TIGHT_TEACHER_LOAD",
+      message: "…",
+      params: { requirements: 12, demandMinutes: 2160, capacityMinutes: 2325, percent: 92, freeMinutes: 184, fullTeachers: 1, threshold: 85 },
+      resourceNames: ["Matematik för 7B"],
+    };
+    const { rerender } = render(<TimeoutAccount report={report()} conflicts={[row, teacher]} />);
+    expect(screen.getByText(`${NS}.tightYear(8|85|13)`)).toBeInTheDocument();
+    expect(screen.getByText(`${NS}.fullTeachers(1|85)`)).toBeInTheDocument();
+
+    rerender(<TimeoutAccount report={report()} conflicts={[row]} />);
+    expect(screen.getByText(`${NS}.tightYear(8|85|13)`)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(`${NS.replace(".", "\\.")}\\.fullTeachers`))).toBeNull();
   });
 
   const notCounted = (percent?: number): ConflictDetail => ({
@@ -294,9 +312,21 @@ describe("the texts a school reads", () => {
   };
 
   it("says a tight year as at least, in both languages", () => {
-    expect(say(sv, "sv", ["tightYear"], { grades: "7", percent: 94 })).toBe("Åk 7: minst 94 %");
-    expect(say(sv, "sv", ["tightYear"], { grades: "any", percent: 88 })).toBe("Klasser med okänd årskurs: minst 88 %");
-    expect(say(en, "en", ["tightYear"], { grades: "7", percent: 94 })).toBe("Year 7: at least 94 %");
+    expect(say(sv, "sv", ["tightYear"], { grades: "7", percent: 94, freeMinutes: 0 })).toBe("Åk 7: minst 94 %");
+    expect(say(sv, "sv", ["tightYear"], { grades: "any", percent: 88, freeMinutes: 0 })).toBe("Klasser med okänd årskurs: minst 88 %");
+    expect(say(en, "en", ["tightYear"], { grades: "7", percent: 94, freeMinutes: 0 })).toBe("Year 7: at least 94 %");
+  });
+
+  it("says the minutes to free as at least, and how many teachers are full, in both languages", () => {
+    expect(say(sv, "sv", ["tightYear"], { grades: "8", percent: 85, freeMinutes: 13 })).toBe("Åk 8: minst 85 %, minst 13 minuter att frigöra");
+    expect(say(en, "en", ["tightYear"], { grades: "8", percent: 85, freeMinutes: 13 })).toBe("Year 8: at least 85 %, at least 13 minutes to free");
+    expect(say(sv, "sv", ["fullTeachers"], { count: 1, threshold: 85 })).toBe(
+      "En lärare ligger på minst 85 % av sin tid. Raden under Upptäckta konflikter tar upp läraren, med de poster hen har.",
+    );
+    expect(say(sv, "sv", ["fullTeachers"], { count: 4, threshold: 85 })).toContain("4 lärare ligger på minst 85 %");
+    expect(say(sv, "sv", ["fullTeachers"], { count: 20, threshold: 85 })).toContain("tar upp högst tolv av dem");
+    expect(say(en, "en", ["fullTeachers"], { count: 1, threshold: 85 })).toContain("One teacher is at 85 % or more of their time");
+    expect(say(en, "en", ["fullTeachers"], { count: 4, threshold: 85 })).toContain("4 teachers are at 85 % or more");
   });
 
   it("says the lower-bound caveat and the cut count, in words a school can read", () => {

@@ -684,6 +684,20 @@ describe('the room', () => {
     expect(plan.placed[0]).toMatchObject({ startMinutes: 480, roomId: 'big' });
   });
 
+  it('is a room of a kind that no subject demands before one that some subject does, and the demanded one when the others are taken (E18)', async () => {
+    const special: RoomFact[] = [
+      { id: 'art', name: 'Bildsal 1', capacity: 30, roomTypeId: 'bild', minGradeLevel: null, maxGradeLevel: null, building: null, demanded: true },
+      { id: 'klass', name: 'Sal 02', capacity: 40, roomTypeId: 'klass', minGradeLevel: null, maxGradeLevel: null, building: null, demanded: false },
+    ];
+    // The art room is the smaller and the first by name, and is left to the lesson that demands it.
+    const plan = await planFill(worldWith({}, special), [brickOf('a', 'c1', 'T')], WINDOW, options());
+    expect(plan.placed[0]!.roomId).toBe('klass');
+    // With the classroom taken at the only start, the brick is given the art room and not left without a room.
+    const taken = lessonOf('stands', 'c3', 1, 480, { roomId: 'klass', teacherId: 'Other' });
+    const held = await planFill(worldWith({ lessons: [taken] }, special), [brickOf('a', 'c1', 'T')], { days: [1], fromMinutes: 480, toMinutes: 540 }, options());
+    expect(held.placed[0]).toMatchObject({ startMinutes: 480, roomId: 'art' });
+  });
+
   it('is none when the school has no room the rule allows, and the brick is laid all the same', async () => {
     const plan = await planFill(worldWith({}, rooms, { ...NEEDS, studentGroupSize: 60 }), [brickOf('a', 'c1', 'T')], WINDOW, options());
     expect(plan.placed[0]!.roomId).toBeNull();
@@ -879,5 +893,15 @@ describe('the starts asked about', () => {
   it('are the days and the hours the frames give: a school with no frame asks the weekdays, seven to eighteen', () => {
     expect(windowOfFrames({ ...base.data, frames: [] })).toEqual({ days: [1, 2, 3, 4, 5], fromMinutes: 420, toMinutes: 1080 });
     expect(windowOfFrames({ ...base.data, frames: [{ min: 7, max: 9, day: 2, start: 500, end: 800 }, { min: 7, max: 9, day: 4, start: 480, end: 900 }] })).toEqual({ days: [2, 4], fromMinutes: 480, toMinutes: 900 });
+  });
+});
+
+describe('a shared room and whether it is open (g698 M-3, fc21)', () => {
+  it('is asked of a single brick as any other room is: a shared hall shut until 10:00 takes it at 10:00 and not before', async () => {
+    const hall: RoomFact = { id: 'hall', name: 'Hallen', capacity: 60, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
+    const shut = { resourceType: 'ROOM', userId: null, roomId: 'hall', studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 600 } as SwapData['constraints'][number];
+    const world: FillWorld = { ...worldWith({ constraints: [shut] }, [hall]), sharedRooms: new Set(['hall']) };
+    const plan = await planFill(world, [brickOf('a', 'c1', 'T1')], { days: [1], fromMinutes: 480, toMinutes: 660 }, options());
+    expect(plan.placed.map((entry) => [entry.startMinutes, entry.roomId])).toEqual([[600, 'hall']]);
   });
 });

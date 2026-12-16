@@ -169,7 +169,7 @@ describe("Lås upp omgången: the round's button", () => {
     await fillRound("Föreslå omgång 1 av 2");
     await screen.findByText("Omgång 1: lade 60 av 60.");
     pressed("Lås upp omgång 1");
-    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith("58 lektioner lämnades till motorn och 2 lämnades kvar: på facket, förlagda, med undantag eller med fler klasser."));
+    await waitFor(() => expect(toast.success).toHaveBeenLastCalledWith("58 lektioner lämnades till motorn och 2 lämnades kvar: på facket, förlagda, med undantag, med fler klasser eller med namngivna elever."));
   });
 
   it("holds the Ångra of the last round to the year as the hand-over left it, so that the round can still be taken back", async () => {

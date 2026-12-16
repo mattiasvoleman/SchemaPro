@@ -18,9 +18,11 @@ const withoutFinalStop = (sentence: string) => sentence.replace(/\.$/, "");
 
 describe("anvandarmanual: the sentences of Kontrollera veckan", () => {
   it("quotes the line under the answer as the app says it, in both places that quote it", () => {
-    const line = withoutFinalStop(swedish("yearTight", { grades: "9", percent: 97 }));
+    const line = withoutFinalStop(swedish("yearTight", { grades: "9", percent: 97, freeMinutes: 0, widenMinutes: 0 }));
     expect(line).toBe("Åk 9 ligger på minst 97 % av ramtiden");
     expect(MANUAL.split(`”${line}”`)).toHaveLength(3);
+    // With the minutes (M13) the sentence goes on from the same words, so the quotation is still the start of what the app says.
+    expect(swedish("yearTight", { grades: "9", percent: 97, freeMinutes: 70, widenMinutes: 82 }).startsWith(line)).toBe(true);
   });
 
   it("quotes the question before a run as the app asks it", () => {

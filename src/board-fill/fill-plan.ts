@@ -228,7 +228,6 @@ function roomAt(possible: PossibleWorld, allowed: readonly RoomFact[], lesson: S
   const { context } = possible;
   for (const room of allowed) {
     const landing = { lesson: { ...lesson, roomId: room.id }, to };
-    if (context.isSharedRoom(room.id)) return { roomId: room.id };
     const way = context.inTheWay(landing, new Set(), true);
     if (way.lessons.length === 0 && way.closures.length === 0 && context.boardRefusal(landing) === null) return { roomId: room.id };
   }

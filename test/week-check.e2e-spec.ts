@@ -123,7 +123,7 @@ describe('Kontrollera veckan (e2e)', () => {
 
       expect(response.body).toEqual({
         verdict: 'TIGHT',
-        years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false }],
+        years: [{ year: 9, demandMinutes: 2120, capacityMinutes: 2275, percent: 93, over: false, freeMinutes: 0, widenMinutes: 0, shortMinutes: 0 }],
         conflicts: {
           summary: '',
           summaryCode: '',

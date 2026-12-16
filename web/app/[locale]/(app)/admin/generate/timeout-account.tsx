@@ -168,10 +168,13 @@ function CauseText({ cause }: { cause: TimeoutCause }) {
           {/* In grade order, each a lower bound: the list is never sorted by weight and no year is called the tightest. */}
           <ul className="mt-1 list-none space-y-0.5 pl-0">
             {cause.years.map((year) => (
-              <li key={year.grades}>{t("tightYear", { grades: year.grades, percent: year.percent })}</li>
+              <li key={year.grades}>{t("tightYear", { grades: year.grades, percent: year.percent, freeMinutes: year.freeMinutes })}</li>
             ))}
           </ul>
           <span className="mt-1 block text-muted-foreground">{t("tightYearsBound")}</span>
+          {cause.fullTeachers ? (
+            <span className="mt-1 block">{t("fullTeachers", { count: cause.fullTeachers.count, threshold: cause.fullTeachers.threshold })}</span>
+          ) : null}
         </>
       );
     case "SHORT_CLOCK":

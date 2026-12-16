@@ -88,8 +88,10 @@ jobs:
       # The probes and the RLS runner's scripts in scripts/test import the gateway's own
       # services and are run with `ts-node --transpile-only`, which checks no types: a
       # renamed export (readActiveStaffIds, #340) was a TypeError first seen in the Database
-      # job, after the whole RLS suite. Here it is a compile error in a minute.
-      - name: Typecheck (scripts/test)
+      # job, after the whole RLS suite. Here it is a compile error in a minute. The first-schedule
+      # bench (scripts/bench/first-schedule-judge.ts, E17) imports the same services and is held to
+      # the same check with its own tsconfig: a changed signature was found only at the next run.
+      - name: Typecheck (scripts/test and the first-schedule bench)
         run: npm run typecheck:scripts
 
       # Unit + e2e in one run so the reported coverage is the combined figure
@@ -797,6 +799,16 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-fasta-stadningar.ts
 
+      # P4b: the notice that the pause begins (2026-12-21 07:00 and 2027-01-04 07:00, the school's own time) through the whole chain, which no run has had the clock inside the windows for: the real
+      # job and JobRunner (the claim on the API role, the 07:00 gate, one night for each school and day), the notices as the adapter reads them back and the delivery that gets them after the commit.
+      # The two statements of the job that ask the database's clock ask the same function with the moment given (a CI database has no clock to move); the probe refuses a statement it does not
+      # know and reads the doors' source. Six schools of its own (slug probe-besked-*), dropped.
+      - name: Pause notice probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-besked-om-pausen.ts
+
       # P3 Personer utan e-postadress: a pupil and a guardian the school has no address for are in the register, the class, the roster of
       # a lesson (and marked there), and the register extract, through the real services under row security, and have no login by any
       # road: the invitation is 409, the mass invitation counts them apart, the database refuses an invitedAt on their row, a teacher
@@ -1169,6 +1181,13 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-salvaljare-delade-salar.ts
+
+      # Skolans dag i tre funktioner (W-E9c): the three functions that asked `current_date` for the day answer on the school's own clock, tried in a school at another date than the session's
+      # (UTC+14 or UTC-11, whichever it is at the hour the probe runs) and at instants round midnight of winter and summer time. It drops its schools.
+      - name: Skolans datum probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-skolans-datum.ts
 
       # Undantag med flit (E1b): the table and its trigger (an exemption ends with the time, the lock and the tray, and stays across a room), the
       # PATCH over real Postgres (named, never otherwise; a clash is its own reason; another time asks again; the answer yes keeps it across the

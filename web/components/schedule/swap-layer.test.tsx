@@ -117,6 +117,22 @@ describe("SwapLayer: where one lesson arrives and another leaves, the words of b
     }
   });
 
+  it("wraps a label over as many lines as its outline has room for, half of them each where the two kinds share a place, so that the time it names is not cut after one line (g703 F1)", () => {
+    const linesOf = (box: Element) => (box.querySelector("[data-swap-label]") as HTMLElement).style.getPropertyValue("-webkit-line-clamp");
+    // One lesson alone at its place: 60 minutes at 1 px a minute is room for four lines of 12 px inside the borders, 45 minutes for three.
+    const alone = render(<SwapLayer day={4} scale={scale} proposal={PROPOSAL} />).container;
+    expect(linesOf(alone.querySelector('[data-swap-box="arrives"]')!)).toBe("3");
+    // Byt plats: every place holds one of each kind, and each has half.
+    const { container } = render(<SwapLayer day={1} scale={scale} proposal={TRADE} />);
+    for (const box of container.querySelectorAll<HTMLElement>("[data-swap-box]")) {
+      expect(linesOf(box)).toBe("2");
+      expect((box.querySelector("[data-swap-label]") as HTMLElement).className).not.toContain("truncate");
+    }
+    // An outline too short for two lines says its one.
+    const short = render(<SwapLayer day={1} scale={{ startMinutes: 480, pxPerMinute: 0.2 }} proposal={TRADE} />).container;
+    for (const box of short.querySelectorAll("[data-swap-box]")) expect(linesOf(box)).toBe("1");
+  });
+
   it("sets the labels in 11 px, not 10 (g516 L-7); it gives them no title, since the layer takes no pointer and is hidden from a reader", () => {
     const { container } = render(<SwapLayer day={1} scale={scale} proposal={TRADE} />);
     for (const label of container.querySelectorAll<HTMLElement>("[data-swap-label]")) {

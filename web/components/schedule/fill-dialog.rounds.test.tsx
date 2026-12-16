@@ -321,3 +321,93 @@ describe("what no fill lays", () => {
     expect(screen.queryByText(/saknar lärare och läggs inte/)).toBeNull();
   });
 });
+
+/*
+ * THE YEARS ARE THE GATEWAY'S (E15b): the gateway asks a year by the pupils' classes, so a teaching group with no year of its own (the demo school's Ma71, and what an import makes) is in the year of
+ * its members. The tray sends each group's years, and the dialog counts and plans by them.
+ */
+describe("a teaching group with no year of its own", () => {
+  const withTeaching = new Map<string, { name: string; gradeLevel: number | null }>([...groups, ["ma", { name: "Ma81", gradeLevel: null }]]);
+  const sent = (spans: Record<string, { min: number; max: number } | null>) =>
+    fetchTray.mockImplementation(async () => {
+      const read = trayOf(tray);
+      return { ...read, groups: read.groups.map((group) => ({ ...group, gradeSpan: spans[group.studentGroupId] ?? null })) };
+    });
+  const year = (grade: number) => ({ min: grade, max: grade });
+  const chooseYear = async (name: string) => {
+    fireEvent.click(await screen.findByRole("radio", { name: "En årskurs" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: name } });
+  };
+
+  it("is read with each group's years, under a key of its own that the tray panel's read cannot answer", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // What the panel has read, without years, stands in the cache under its key.
+    client.setQueryData(["boardTray", "y1", 1], trayOf(tray));
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <FillDialog open onClose={onClose} yearId="y1" revision={1} groupById={groups} subjectById={subjects} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("radio", { name: /^Hela skolan/ });
+    await waitFor(() => expect(fetchTray).toHaveBeenCalledWith("y1", { withGrades: true }));
+  });
+
+  it("goes in the round of its pupils' year, not last among the groups with none", async () => {
+    tray = [...bricksOf("7a", 20), ...bricksOf("8a", 30), ...bricksOf("ma", 40)];
+    sent({ "7a": year(7), "8a": year(8), ma: year(8) });
+    view({ groupById: withTeaching });
+    await school();
+    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 70 brickor")).toBeTruthy();
+    await fillRound("Föreslå omgång 1 av 2");
+    expect(groupsAsked(0).sort()).toEqual(["8a", "ma"]);
+    expect(await screen.findByText("Omgång 2 av 2: årskurs 7, 20 brickor")).toBeTruthy();
+  });
+
+  it("counts in its pupils' year, and a group of pupils from two years in both", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("ma", 50)];
+    sent({ "7a": year(7), ma: { min: 7, max: 8 } });
+    view({ groupById: withTeaching });
+    await chooseYear("7");
+    expect(screen.getByRole("option", { name: "Årskurs 7 (90 kvar)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Årskurs 8 (50 kvar)" })).toBeTruthy();
+    // 90 bricks are over the cap: the chosen year's rounds, and every round is of that year.
+    expect(screen.getByText("Omgång 1 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Årskurs" }), { target: { value: "8" } });
+    pressed("Föreslå");
+    await waitFor(() => expect(propose).toHaveBeenCalledTimes(1));
+    expect(asked(0)).toEqual({ academicYearId: "y1", scope: "GRADE", gradeLevel: 8 });
+  });
+
+  it("goes, in the whole school, in the round of the highest of its pupils' years, and each brick is asked once", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("8a", 30), ...bricksOf("ma", 20)];
+    sent({ "7a": year(7), "8a": year(8), ma: { min: 7, max: 8 } });
+    view({ groupById: withTeaching });
+    await school();
+    expect(screen.getByText("Omgång 1 av 2: årskurs 8, 50 brickor")).toBeTruthy();
+    await fillRound("Föreslå omgång 1 av 2");
+    expect(groupsAsked(0).sort()).toEqual(["8a", "ma"]);
+    expect(await screen.findByText("Omgång 2 av 2: årskurs 7, 40 brickor")).toBeTruthy();
+    await fillRound("Föreslå omgång 2 av 2");
+    expect(groupsAsked(1)).toEqual(["7a"]);
+    const refs = [...asked(0).bricks!, ...asked(1).bricks!].map((ref) => `${ref.postId}.${ref.nth}`);
+    expect(refs).toHaveLength(90);
+    expect(new Set(refs).size).toBe(90);
+  });
+
+  it("plans what is left over by the same years, so that the group and its pupils' classes are one round", async () => {
+    tray = [...bricksOf("7a", 40), ...bricksOf("8a", 30), ...bricksOf("ma", 20)];
+    sent({ "7a": year(7), "8a": year(8), ma: year(8) });
+    view({ groupById: withTeaching });
+    await school();
+    pressed("Föreslå omgång 1 av 2");
+    await screen.findByRole("button", { name: "Ta in i schemat" });
+    pressed("Hoppa över omgången");
+    await fillRound("Föreslå omgång 2 av 2");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Föreslå det som blev över" })).toBeEnabled());
+    pressed("Föreslå det som blev över");
+    await waitFor(() => expect(propose).toHaveBeenCalledTimes(3));
+    expect(groupsAsked(2).sort()).toEqual(["8a", "ma"]);
+  });
+});

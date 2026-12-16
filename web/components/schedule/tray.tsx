@@ -272,6 +272,7 @@ export function TrayPanel({
                     guard={guard}
                     declined={declined}
                     onSwapped={onSwapped}
+                    othersLeft={tray.tally.left > 1}
                     onCancel={() => {
                       setLaying(null);
                       layButtons.current.get(key)?.focus();
@@ -362,9 +363,12 @@ function BrickForm({
   guard,
   declined,
   onSwapped,
+  othersLeft,
   onCancel,
   onDone,
 }: {
+  /** Whether the tray holds more bricks than this one: the toast of a Gör plats that lays it offers *Föreslå det som blev över* only then (E20). */
+  othersLeft: boolean;
   brick: TrayBrick;
   yearId: string;
   names: TrayNames;
@@ -390,7 +394,8 @@ function BrickForm({
   const [rooms, setRooms] = useState<{ key: string; rooms: RoomChoice[] | null } | null>(null);
   const [failure, setFailure] = useState<{ failure: LayFailure; text: string } | null>(null);
   // Gör plats for this brick (E5a): the time and the room the fields said when the reader asked, for what has to move to lay it there.
-  const [making, setMaking] = useState<{ dayOfWeek: number; startMinutes: number; roomId: string | null } | null>(null);
+  // `noRoom`: the field says *Utan sal* because the schemaläggare chose it, and not because no room was free (E19: the gateway gives a brick with no room a free one unless it is told).
+  const [making, setMaking] = useState<{ dayOfWeek: number; startMinutes: number; roomId: string | null; noRoom: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const tSwaps = useTranslations("swaps");
   /*
@@ -622,7 +627,7 @@ function BrickForm({
                 aria-expanded={making !== null}
                 onClick={() => {
                   const [hours, minutes] = start.split(":").map(Number);
-                  setMaking({ dayOfWeek: Number(day), startMinutes: (hours ?? 0) * 60 + (minutes ?? 0), roomId: shownRoom === "" ? null : shownRoom });
+                  setMaking({ dayOfWeek: Number(day), startMinutes: (hours ?? 0) * 60 + (minutes ?? 0), roomId: shownRoom === "" ? null : shownRoom, noRoom: roomTouched && roomId === "" });
                 }}
               >
                 {t("makeRoom")}
@@ -642,7 +647,7 @@ function BrickForm({
           <p className="font-medium">{t("makeRoomTitle", { lesson })}</p>
           <p className="text-xs text-muted-foreground">{t("makeRoomBody")}</p>
           <lists.SwapProposals
-            ask={{ kind: "brick", brick, yearId, roomId: making.roomId, target: { dayOfWeek: making.dayOfWeek, startMinutes: making.startMinutes } }}
+            ask={{ kind: "brick", brick, yearId, roomId: making.roomId, noRoom: making.noRoom, target: { dayOfWeek: making.dayOfWeek, startMinutes: making.startMinutes } }}
             teacherName={names.teacher}
             roomName={(id) => roomList?.find((room) => room.roomId === id)?.name ?? null}
             onApplied={(moved) => {
@@ -652,6 +657,7 @@ function BrickForm({
             }}
             guard={guard}
             onDone={onDone}
+            othersLeft={othersLeft}
           />
           <div>
             <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setMaking(null)}>

@@ -77,6 +77,7 @@ def test_the_base_week_is_tight_in_the_spring_and_names_the_spring_s_posts(
     assert answer["verdict"] == "TIGHT"
     assert _year(answer, 9) == {
         "year": 9, "demandMinutes": 2100, "capacityMinutes": 2200, "percent": 95, "over": False,
+        "freeMinutes": 230, "widenMinutes": 271, "shortMinutes": 0,
     }
     (row,) = [c for c in answer["conflicts"]["conflicts"] if c["code"] == "TIGHT_WEEK_LOAD"]
     assert row["params"]["grades"] == "9"
