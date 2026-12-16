@@ -141,6 +141,7 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Ta in i schemat": "fillDialog.take",
   "Ångra omgång": "fillDialog.undoRound",
   "Föreslå det som blev över": "fillDialog.proposeLeftOver",
+  "Lägg det som blev över, pass för pass": "fillDialog.layPasses",
   "Fråga motorn": "fillDialog.ask",
   "Gör plats": "swaps.dropOffers.room",
   "Utgå från ett schema": "generate.startTitle",

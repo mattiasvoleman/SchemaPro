@@ -38,6 +38,9 @@
  *                       när de är lagda* gör för *Ta in*. Det visar vad handens låsta lektioner kostar kedjan och Gör plats
  *   --again             E20 (a), efter --make-room: *Föreslå det som blev över* igen, som toasten efter en Gör plats erbjuder det: kedjans pass över det som blev över, på brädet som handen lämnade det
  *                       (med --move och --unlock som i första kedjan), tills ett pass inte lägger något
+ *   --one-press         E21: efter handen (--make-room), *Lägg det som blev över, pass för pass* som dialogen kör det (web/lib/fill-passes.ts, samma kod): pass efter pass över det som blev kvar, varje
+ *                       omgång frågad ur facket som det står och tagen in med `apply` (och `release` med --unlock), tills ett pass inte lägger något eller högst `--one-press-cap` pass (6). Ett tryck
+ *   --one-press-cap N   E21: taket på antalet pass i ett tryck (standard 6, dialogens FILL_PASSES_MAX)
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
@@ -68,6 +71,7 @@ import { PossibleTimesService } from '../../src/calendar/possible-times.service'
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import { SwapsService } from '../../src/swaps/swaps.service';
+import { FILL_PASSES_MAX, runFillPasses, type FillPassPorts } from '../../web/lib/fill-passes';
 import { bricksOfRound, planRounds, spanOfGroup, type FillRound } from '../../web/lib/fill-rounds';
 
 const flag = (name: string, fallback: string): string => {
@@ -120,6 +124,7 @@ async function main(): Promise<void> {
   const unlockInTheWay = has('unlock-in-the-way');
   const handOver = has('hand-over');
   const again = has('again');
+  const onePress = has('one-press');
   const label = flag('label', '');
   const out = flag('out', '');
   const week = flag('week', '');
@@ -724,6 +729,108 @@ async function main(): Promise<void> {
     row({ kind: 'again', ...afterAgain });
   }
 
+  // LÄGG DET SOM BLEV ÖVER, PASS FÖR PASS (E21): what the dialog's button runs in one press, by the same code (web/lib/fill-passes.ts) with the services behind its four doors. Each round is asked of the
+  // tray as it stands and taken in by the apply (and the hand-over with --unlock), as the dialog's Ta in is; the judge is the gateway's own at each apply. A person who presses once a round does
+  // the same, round after round, and `presses` counts those: a Föreslå and a Ta in for each round that laid, and a Föreslå for one that did not.
+  let afterOnePress: (ReturnType<typeof state> & { laidBy: number; movedBy: number; passes: number; asked: number; tookIn: number; refused: number; refusals: string[]; stopped: string; perPass: unknown; presses: number; proposeMs: number; applyMs: number; failure?: string }) | null = null;
+  if (onePress) {
+    const before = state();
+    const [proposeBefore, applyBefore, passBefore] = [totalProposeMs, totalApplyMs, pass];
+    const cap = Number(flag('one-press-cap', String(FILL_PASSES_MAX)));
+    const pressLog = { presses: 0 };
+    type Held = Awaited<ReturnType<BoardFillService['propose']>>;
+    const refusals: string[] = [];
+    const ports: FillPassPorts<{ proposal: Held; round: FillRound }> = {
+      cancelled: () => false,
+      // A write the gateway refused wrote nothing (the whole Ta in is one transaction): the round is left as it was and the others go on, as the dialog does with a refusal of the check or a board that had changed.
+      recover: (failure) => {
+        refusals.push(failure instanceof Error ? `${failure.constructor.name}: ${failure.message.slice(0, 120)}` : String(failure));
+        // Every failure of the apply is let through here (the dialog lets only the check's no and a changed board through), and is a refusal: the round is not asked again in the press.
+        return 'REFUSED';
+      },
+      plan: async () => {
+        board = await readTray();
+        layable = layableOf(board.bricks);
+        return planRounds(layable as never, groupById, FILL_MAX_BRICKS);
+      },
+      propose: async (round, passed, at) => {
+        board = await readTray();
+        layable = layableOf(board.bricks);
+        const list = bricksOfRound(round, layable as never, FILL_MAX_BRICKS, passed) as unknown as Brick[];
+        if (list.length === 0) return null;
+        const q0 = Date.now();
+        const proposal = await fill.propose({ academicYearId: yearId, scope: 'BRICKS', bricks: named(list), ...(moveCap > 0 ? { mayMove: { max: moveCap } } : {}) } as never, user);
+        const ms = Date.now() - q0;
+        totalProposeMs += ms;
+        proposals += 1;
+        pressLog.presses += 1;
+        row({ kind: 'one-press-round', pass: passBefore + at.pass, round: at.round, asked: proposal.asked, placed: proposal.placed.length, left: proposal.left.length, proposeMs: ms, load: uptime() });
+        return { proposal: { proposal, round }, asked: proposal.asked, placed: proposal.placed.length };
+      },
+      take: async (answer, at) => {
+        const { proposal, round } = answer.proposal;
+        const t0 = Date.now();
+        const applied = await fill.apply(
+          {
+            academicYearId: yearId,
+            basis: proposal.basis,
+            items: proposal.placed.map((entry) => {
+              const moves = (proposal.moved ?? []).filter((move) => move.forBrick === entry.key);
+              return {
+                key: entry.key,
+                dayOfWeek: entry.dayOfWeek,
+                startTime: clock(entry.startMinutes),
+                roomId: entry.roomId,
+                ...(moves.length > 0 ? { moves: moves.map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock(move.to.startMinutes), ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}) })) } : {}),
+              };
+            }),
+            versionName: `Före påfyllning: ${round.grade === null ? 'grupper' : `åk ${round.grade}`}`,
+          } as never,
+          user,
+        );
+        totalApplyMs += Date.now() - t0;
+        pressLog.presses += 1;
+        roomlessTotal += applied.laid.filter((entry) => entry.noRoom).length;
+        movedTotal += applied.moved.length;
+        if (unlock) {
+          const handed = [...applied.laid.map((entry) => entry.lessonId), ...applied.moved];
+          if (handed.length > 0) {
+            const result = await release.release({ academicYearId: yearId, lessonIds: [...new Set(handed)], versionName: 'Lås upp omgången' } as never, user);
+            releasedTotal += result.released;
+            keptFromRelease += result.kept.length;
+          }
+        }
+        row({ kind: 'one-press-take', pass: passBefore + at.pass, round: at.round, laid: applied.laid.length, moved: applied.moved.length });
+        return { laid: applied.laid.length, moved: applied.moved.length };
+      },
+    };
+    const result = await runFillPasses(ports, cap);
+    board = await readTray();
+    layable = layableOf(board.bricks);
+    pass = passBefore + result.passes;
+    laidTotal += result.laid;
+    const after = state();
+    afterOnePress = {
+      ...after,
+      laidBy: after.laid - before.laid,
+      movedBy: after.moved - before.moved,
+      passes: result.passes,
+      asked: result.asked,
+      tookIn: result.tookIn,
+      refused: result.refused,
+      refusals,
+      stopped: result.stopped,
+      perPass: result.perPass,
+      // The one press that starts it is one, against a Föreslå and a Ta in for each round a person would press (`presses` is the proposals asked and the writes made).
+      presses: pressLog.presses,
+      proposeMs: totalProposeMs - proposeBefore,
+      applyMs: totalApplyMs - applyBefore,
+      ...(result.failure !== undefined ? { failure: result.failure instanceof Error ? result.failure.message : String(result.failure) } : {}),
+    };
+    console.log(`# Ett tryck: +${afterOnePress.laidBy} lagda (${after.left} kvar) i ${result.passes} pass, ${result.tookIn} Ta in av ${result.asked} frågade omgångar, ${pressLog.presses} tryck för hand, stoppade av ${result.stopped}`);
+    row({ kind: 'one-press', ...afterOnePress });
+  }
+
   // SKÄLEN FÖR DET SOM ÄR KVAR (E17), per årskurs: ett förslag över det som blev över som inte tas in, så att varje bricka får sitt skäl som en person ser det under *Blev över*. En bricka som
   // inte går att lägga alls (parallellt block, ingen lärare) har sitt skäl ur facket. Efter Gör plats om den är på, annars efter kedjan.
   const leftBy: Record<string, Record<string, number>> = {};
@@ -799,6 +906,8 @@ async function main(): Promise<void> {
     handOver,
     again,
     afterAgain,
+    onePress,
+    afterOnePress,
     leftBy,
     placedAtTheEnd,
     movedTotal,
