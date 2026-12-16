@@ -68,7 +68,10 @@ describe("anvandarmanual 5.3, Fråga motorn", () => {
   });
 
   it("says that Avbryt, or closing the dialog, lets the question go and stops the engine, as the dialog, the gateway and the engine do (g711 M1)", () => {
-    expect(DIALOG).toContain('next || phase === "taking" ? undefined : (discard(), onClose())');
+    // Closing the dialog while no write is on its way discards (and so lets the question go); while one is, it stays, and Escape during a run of passes is Avbryt (g769b L4).
+    expect(DIALOG).toContain('if (phase === "taking") {');
+    expect(DIALOG).toContain("if (passing !== null) stopPasses();");
+    expect(DIALOG).toMatch(/discard\(\);\s+onClose\(\);/);
     expect(DIALOG).toContain("asking.current?.abort();");
     // The gateway: the caller's close is a signal, Avbryt's own call names the question, either lets go of the school's question, and the call to the engine carries the signal.
     const controller = read("src", "board-fill", "board-fill.controller.ts");

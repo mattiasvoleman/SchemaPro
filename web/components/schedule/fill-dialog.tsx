@@ -225,6 +225,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   /** Avbryt of a run and the line that says how it ended: drawn outside the fieldset, which is disabled while a run goes (a button in a disabled fieldset can be neither pressed nor reached by Tab), and given the focus when the run begins and when it ends. */
   const stopButton = useRef<HTMLButtonElement | null>(null);
   const cancelAskButton = useRef<HTMLButtonElement | null>(null);
+  const askButton = useRef<HTMLButtonElement | null>(null);
+  const refocusAsk = useRef(false);
   const passesLine = useRef<HTMLParagraphElement | null>(null);
 
   // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
@@ -303,6 +305,12 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   useEffect(() => {
     if (roundMoved > 0) roundLine.current?.focus();
   }, [roundMoved]);
+  useEffect(() => {
+    if (phase === "idle" && refocusAsk.current) {
+      refocusAsk.current = false;
+      askButton.current?.focus();
+    }
+  }, [phase]);
   const askingEngineNow = phase === "engine";
   useEffect(() => {
     if (askingEngineNow) cancelAskButton.current?.focus();
@@ -503,6 +511,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const cancelAsking = () => {
     letGo();
     asking.current = null;
+    // Avbryt, which had the focus, goes with the question: the button that asked is where the focus goes (g769b L1), when the button is the reader's again.
+    refocusAsk.current = true;
     setPhase("idle");
     setError(null);
   };
@@ -980,8 +990,21 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const leftOverCount = proposal !== null && proposal.answeredBy === "FILL" ? proposal.left.filter((entry) => entry.reason !== "BLOCK" && entry.reason !== "NO_TEACHER").length : 0;
 
   return (
-    // While Ta in is on its way the dialog stays (Escape, the X): closing it would not take the write back, and a failure would be said to nobody.
-    <Dialog open={open} modal={false} onOpenChange={(next) => (next || phase === "taking" ? undefined : (discard(), onClose()))}>
+    // While Ta in is on its way the dialog stays (Escape, the X): closing it would not take the write back, and a failure would be said to nobody. Escape while a run of passes goes is Avbryt (g769b L4):
+    // the run ends at its next step, and a write on its way is finished.
+    <Dialog
+      open={open}
+      modal={false}
+      onOpenChange={(next) => {
+        if (next) return;
+        if (phase === "taking") {
+          if (passing !== null) stopPasses();
+          return;
+        }
+        discard();
+        onClose();
+      }}
+    >
       <DialogContent
         className="bottom-4 left-4 right-4 top-auto max-h-[55dvh] w-auto max-w-none translate-x-0 translate-y-0 sm:left-auto sm:max-h-[calc(100dvh-2rem)] sm:w-96"
         closeDisabled={phase === "taking"}
@@ -1134,7 +1157,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
             ) : null}
             <div className="grid gap-1">
               <div>
-                <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || askLeft > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
+                <Button ref={askButton} type="button" size="sm" variant="outline" className="min-h-11" onClick={() => void askTheEngine(false)} disabled={phase !== "idle" || request() === null || askLeft > ASK_MAX_BRICKS} aria-describedby="fill-ask-hint" data-writes="SCHEMALAGGNING DRIFT">
                   {phase === "engine" ? <Loader2 className="animate-spin" /> : null}
                   {phase === "engine" ? t("askingEngine") : t("ask")}
                 </Button>

@@ -36,8 +36,8 @@ export interface FillPassPorts<P> {
   take(answer: FillPassAnswer<P>, at: { pass: number; round: number }): Promise<{ laid: number; moved: number }>;
   /**
    * Whether a write that threw wrote nothing and the run may go on without that round, and which of the two it was: `REFUSED`, the check refused the proposal (a class would be left with no
-   * lunch break), or `CHANGED`, the board had changed under it. A refused round is left as it was and not asked again in this run (the same board asks the same, and the same refusal is
-   * not worth another pass); a changed one is asked again, since the next step reads the tray afresh. Neither is the other: only the first is a no of the check. Null (or left out) is a failure
+   * lunch break), or `CHANGED`, the board had changed under it. A refused round is left as it was and not asked again in this run (a choice that saves questions: the board is another after a pass that laid something, so a new press may lay what
+   * the run left); a changed one is asked again in the next pass, since the next step reads the tray afresh. Neither is the other: only the first is a no of the check. Null (or left out) is a failure
    * that ends the run.
    */
   recover?(failure: unknown): "REFUSED" | "CHANGED" | null;
@@ -91,9 +91,9 @@ export interface FillPassesResult {
  */
 export async function runFillPasses<P>(ports: FillPassPorts<P>, cap: number = FILL_PASSES_MAX): Promise<FillPassesResult> {
   const result: FillPassesResult = { passes: 0, asked: 0, tookIn: 0, refused: 0, changed: 0, laid: 0, moved: 0, stopped: "CAP", perPass: [] };
-  /** The rounds the check refused, by the classes they hold: a round that was refused is not asked again in this run. */
+  /** The rounds the check refused, by the classes they hold and how far into them they go (`passed`): a round that was refused is not asked again in this run, and the next round of a class over the cap is another round. */
   const refusedRounds = new Set<string>();
-  const keyOf = (round: FillRound) => `${round.grade ?? "-"}|${[...round.groupIds].sort().join(",")}`;
+  const keyOf = (round: FillRound, passed: number) => `${round.grade ?? "-"}|${[...round.groupIds].sort().join(",")}|${passed}`;
   let stage: "PLAN" | "ASK" | "TAKE" = "PLAN";
   try {
     for (let pass = 1; pass <= cap; pass += 1) {
@@ -110,7 +110,7 @@ export async function runFillPasses<P>(ports: FillPassPorts<P>, cap: number = FI
         if (ports.cancelled()) return { ...result, stopped: "CANCELLED" };
         const at = { pass, round: index + 1 };
         // A round the check has refused in this run is left alone: its bricks are still there, and a later round of the same class goes on past them as if it had been asked.
-        if (refusedRounds.has(keyOf(round))) {
+        if (refusedRounds.has(keyOf(round, passed))) {
           passed = round.groupIds[0] === rounds[index + 1]?.groupIds[0] ? passed + round.count : 0;
           continue;
         }
@@ -143,7 +143,7 @@ export async function runFillPasses<P>(ports: FillPassPorts<P>, cap: number = FI
               const kind = ports.recover?.(failure) ?? null;
               if (kind === null) throw failure;
               if (kind === "REFUSED") {
-                refusedRounds.add(keyOf(round));
+                refusedRounds.add(keyOf(round, passed));
                 summary.refused += 1;
                 result.refused += 1;
               } else {

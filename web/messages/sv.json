@@ -2954,7 +2954,7 @@
     "layPassesHint": "Frågar och tar in det som blev över, omgång för omgång och pass efter pass, tills ett pass inte lägger något (högst {max} pass). Du ser inget förslag före varje Ta in: varje omgång tas in som en vanlig Ta in, med en egen version, kontrollen och en egen Ångra, med de val du gjort ovan. Du kan avbryta.",
     "passesRunning": "{stage, select, PLAN {Pass {pass} av högst {max}: läser vad som är kvar …} ASK {Pass {pass} av högst {max}: frågar omgång {round} av {rounds} …} other {Pass {pass} av högst {max}: tar in omgång {round} av {rounds} …}} Hittills lagt: {laid, plural, one {# lektion} other {# lektioner}}.",
     "passesSummary": "{laid, plural, =0 {Lade ingen lektion} one {Lade # lektion} other {Lade # lektioner}} i {passes, plural, =0 {inget pass} one {# pass} other {# pass}} ({tookIn, plural, =0 {ingen Ta in} one {# Ta in} other {# Ta in}}){moved, plural, =0 {} one {, och flyttade # lektion som låg} other {, och flyttade # lektioner som låg}}.",
-    "passesRefused": "Kontrollen nekade {refused, plural, one {en omgång, som hoppades över} other {# omgångar, som hoppades över}}: brickorna ligger kvar att lägga för hand.",
+    "passesRefused": "Kontrollen nekade {refused, plural, one {en omgång, som hoppades över} other {# omgångar, som hoppades över}}: brickorna ligger kvar att lägga för hand. Körningen frågar inte om dem, så det kan finnas lektioner kvar som ett nytt tryck lägger.",
     "passesStopped": {
       "NOTHING": "Det sista passet lade ingenting, så det som ligger kvar är det påfyllningen inte la. Att den inte la det är inget bevis för att det inte går.",
       "EMPTY": "Det finns inget kvar att lägga.",
@@ -2964,7 +2964,7 @@
     },
     "passesToast": "{laid, plural, =0 {Lade ingenting} one {Lade och låste # lektion} other {Lade och låste # lektioner}} i {passes, plural, one {# pass} other {# pass}}, {tookIn, plural, one {en Ta in} other {# Ta in}}.",
     "passesToastHandedOver": "{laid, plural, =0 {Lade ingenting} one {Lade # lektion} other {Lade # lektioner}} i {passes, plural, one {# pass} other {# pass}}, {tookIn, plural, one {en Ta in} other {# Ta in}}, och lämnade dem till motorn, olåsta.",
-    "passesChanged": "Brädet ändrades under {changed, plural, one {en omgång, som hoppades över} other {# omgångar, som hoppades över}} medan körningen gick: läs om brädet och lägg om det behövs om.",
+    "passesChanged": "Brädet ändrades under {changed, plural, one {en omgång, som hoppades över} other {# omgångar, som hoppades över}} medan körningen gick: läs om brädet och lägg dem igen om det behövs.",
     "passesRefusedFirst": "Det första nejet kom i pass {pass}, omgång {round}: {reason}",
     "passesToastNote": "Ångra sätter tillbaka hela schemat som det var före den senaste Ta in. De före den ångrar du i dialogen, en i taget, och versionerna före finns i Versioner.",
     "proposeLeftOver": "Föreslå det som blev över",

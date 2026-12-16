@@ -190,6 +190,34 @@ describe("pass on pass until a pass lays nothing", () => {
     expect(result).toMatchObject({ passes: 3, refused: 1, changed: 1, laid: 3, stopped: "NOTHING" });
   });
 
+  it("asks the next round of a class over the cap when the check refused its first: it holds other bricks (g769b)", async () => {
+    const calls: string[] = [];
+    const two: FillRound[] = [
+      { grade: 7, groupIds: ["x"], count: 30 },
+      { grade: 7, groupIds: ["x"], count: 30 },
+    ];
+    let pass = 0;
+    const ports: FillPassPorts<{ at: number }> = {
+      plan: async () => {
+        pass += 1;
+        return pass === 1 ? two : [];
+      },
+      propose: async (_r, passed, at) => {
+        calls.push(`ask ${at.pass}.${at.round} passed=${passed}`);
+        return { proposal: { at: at.round }, asked: 30, placed: 5 };
+      },
+      take: async (answer) => {
+        if (answer.proposal.at === 1) throw new Error("refused");
+        return { laid: 5, moved: 0 };
+      },
+      recover: (failure) => ((failure as Error).message === "refused" ? "REFUSED" : null),
+      cancelled: () => false,
+    };
+    const result = await runFillPasses(ports);
+    expect(calls).toEqual(["ask 1.1 passed=0", "ask 1.2 passed=30"]);
+    expect(result).toMatchObject({ passes: 1, refused: 1, tookIn: 1, laid: 5 });
+  });
+
   it("says which step threw when the run ends on a failure: a question, the reading of the tray, or a write", async () => {
     const asked = board([4]);
     asked.ports.propose = async () => {

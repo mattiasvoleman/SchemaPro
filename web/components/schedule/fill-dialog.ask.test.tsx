@@ -497,6 +497,8 @@ describe("what the page holds to while a question is on its way and after it (g5
     expect(screen.queryByText(/Avbryt släpper frågan/)).toBeNull();
     const again = await screen.findByRole("button", { name: /^Fråga motorn$/ });
     expect((again as HTMLButtonElement).disabled).toBe(false);
+    // Avbryt, which had the focus, is gone: the button that asked has it (g769b L1), and not the page behind.
+    await waitFor(() => expect(document.activeElement).toBe(again));
     expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
     answerNow(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1 }));
     await new Promise((resolve) => setTimeout(resolve, 20));

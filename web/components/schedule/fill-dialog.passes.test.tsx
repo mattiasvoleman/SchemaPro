@@ -187,6 +187,26 @@ describe("pass on pass in one press", () => {
     expect(screen.getByRole("button", { name: "Ångra det som blev över" })).toBeTruthy();
   });
 
+  it("is stopped by Escape as by Avbryt while a run goes: the dialog stays, and what was taken in stays (g769b L4)", async () => {
+    view();
+    await toLeftOver();
+    quota = [10, 10, 10, 10];
+    apply.mockImplementationOnce(async (proposal: FillProposal) => {
+      await userEvent.keyboard("{Escape}");
+      const keys = new Set(proposal.placed.map((entry) => entry.key));
+      tray = tray.filter((entry) => !keys.has(`${entry.postId}.${entry.nth}`));
+      versions += 1;
+      return { academicYearId: "y1", versionId: `v${versions}`, after: afterOf(versions), laid: proposal.placed.map((entry) => ({ key: entry.key, lessonId: `l-${entry.key}`, created: true, noRoom: false })) };
+    });
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 10 lektioner i 1 pass \(1 Ta in\)\. Det avbröts\./);
+    expect(propose).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    // Escape did not close the dialog, which a write was on its way in.
+    expect(screen.getByRole("dialog", { name: "Lägg det som går" })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("stops at the cap, and says that it was the cap", async () => {
     view();
     await toLeftOver();

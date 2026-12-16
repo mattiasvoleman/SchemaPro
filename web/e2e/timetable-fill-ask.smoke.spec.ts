@@ -92,5 +92,7 @@ test("Fråga motorn: Avbryt can be pressed with the mouse and reached with the k
   await stop.click();
   await expect(dialog(page).getByRole("button", { name: "Fråga motorn", exact: true })).toBeEnabled();
   await expect(dialog(page).getByRole("button", { name: "Avbryt" })).toHaveCount(0);
+  // The focus goes where the question was asked from, and not to the page behind (g769b L1).
+  await expect(dialog(page).getByRole("button", { name: "Fråga motorn", exact: true })).toBeFocused();
   expect(misses, MISSES).toEqual([]);
 });
