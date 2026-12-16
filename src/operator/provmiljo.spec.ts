@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pristine } from '../../test/utils/pristine-source';
 import { DEMO, isDemoAddress } from '../demo-school/demo-guard';
 import {
   BACKGROUND_SWITCHES,
@@ -30,7 +31,9 @@ import {
  * där Supabases konfiguration säger, och att ett svar som saknar en nyckel säger vilken.
  */
 
-const ROOT = join(__dirname, '..', '..');
+// The repository's own files, also when a mutation slice runs this spec in Stryker's sandbox: the sandbox's list (stryker.conf.json) holds neither scripts/provmiljo, docs/provmiljo.md,
+// .gitignore nor prisma/seed-provskola.ts, and a read of them there ends in ENOENT before the first mutant (the slice that mutates src/operator/provmiljo.ts or src/demo-school/demo-guard.ts).
+const ROOT = pristine(join(__dirname, '..', '..'));
 
 const STATUS_JSON = JSON.stringify({
   API_URL: 'http://127.0.0.1:54421',
