@@ -1,7 +1,8 @@
 import { lockAnswers } from '../../test/utils/room-lock-rows';
 import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { RoomLockRule } from '../calendar/room-locks';
-import { layRoomRefusal } from './lay-room';
+import { beginReadMemo } from '../calendar/read-memo';
+import { layRoomRefusal, roomNotAllowed, roomReasonOf, roomRefusalOf, roomWasAllowed } from './lay-room';
 
 /*
  * EN LAGD BRICKA HAR EN SAL SOM GENERATORNS REGLER GODKÄNNER, ELLER INGEN (E4 Klart (e), granskaren g490).
@@ -166,4 +167,78 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
     tx['room']!['findUnique']!.mockResolvedValue(null);
     expect(await ask()).toBeNull();
   });
+  describe('the reason with what it needs to say (roomRefusalOf), and what a caller may hand it (g771)', () => {
+    const brick = { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM };
+    beforeEach(() => {
+      tx['subject']!['findUnique']!.mockImplementation(async () => ({ name: 'Kemi', requiredRoomTypeId }));
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, name: '7A', gradeLevel: 7, halfOfId: null }]);
+    });
+
+    it('names the post, the room and the figures: the seats against the headcount, the years of the room against the lesson\'s', async () => {
+      rooms = room({ name: 'Liten', capacity: 2 });
+      expect(await roomRefusalOf(tx as never, testUser(), brick)).toMatchObject({ reason: 'SEATS', room: { name: 'Liten', capacity: 2 }, subjectName: 'Kemi', groupName: '7A', size: 3, minGradeLevel: 7, maxGradeLevel: 7 });
+      rooms = room({ name: 'Åk 8-9', minGradeLevel: 8, maxGradeLevel: 9 });
+      expect(await roomRefusalOf(tx as never, testUser(), brick)).toMatchObject({ reason: 'YEARS', room: { minGradeLevel: 8, maxGradeLevel: 9 } });
+      rooms = room();
+      expect(await roomRefusalOf(tx as never, testUser(), brick)).toBeNull();
+    });
+
+    it('reads neither the year nor the rosters when the caller has them (a hand edit has read both for the judge)', async () => {
+      rooms = room({ capacity: 2 });
+      const basis = { kind: 'CURRENT', viewer: undefined } as never;
+      await roomRefusalOf(tx as never, testUser(), brick, { year: { id: YEAR, schoolId: SCHOOL, gradeNumbering: 'NIOARIG' }, basis });
+      expect(tx['academicYear']!['findUnique']).not.toHaveBeenCalled();
+    });
+
+    it('reads each fact once for a transaction that says it asks of many lessons, and as before for one that does not', async () => {
+      rooms = room();
+      await layRoomRefusal(tx as never, testUser(), brick);
+      await layRoomRefusal(tx as never, testUser(), brick);
+      expect(tx['room']!['findUnique']).toHaveBeenCalledTimes(2);
+      tx['room']!['findUnique']!.mockClear();
+      beginReadMemo(tx);
+      await layRoomRefusal(tx as never, testUser(), brick);
+      await layRoomRefusal(tx as never, testUser(), brick);
+      expect(tx['room']!['findUnique']).toHaveBeenCalledTimes(1);
+    });
+
+    it('remembers a room the lay let through for the write it opens, and no room it refused, and nothing for another transaction', async () => {
+      expect(roomWasAllowed(tx, brick)).toBe(false);
+      rooms = room({ capacity: 2 });
+      expect(await layRoomRefusal(tx as never, testUser(), brick)).toBe('SEATS');
+      expect(roomWasAllowed(tx, brick)).toBe(false);
+      rooms = room();
+      expect(await layRoomRefusal(tx as never, testUser(), brick)).toBeNull();
+      expect(roomWasAllowed(tx, brick)).toBe(true);
+      expect(roomWasAllowed(tx, { ...brick, roomId: 'other' })).toBe(false);
+      expect(roomWasAllowed(createTxMock(), brick)).toBe(false);
+    });
+  });
 });
+
+describe('roomReasonOf: the generator\'s rule for a room as a pure question', () => {
+  const needs = { studentGroupSize: 30, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: 'gym' as string | null };
+  const base = { id: 'r', name: 'Sal', capacity: null, roomTypeId: 'gym', minGradeLevel: null, maxGradeLevel: null, building: null };
+  const rule = (roomIds: string[]): RoomLockRule => ({ subjectId: 'kem', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null, roomIds });
+
+  it('says the seats before the kind, the kind before the years, and the school\'s rules last', () => {
+    expect(roomReasonOf({ ...base, capacity: 10, roomTypeId: 'klass', minGradeLevel: 8 }, needs, [rule(['x'])], 'kem')).toBe('SEATS');
+    expect(roomReasonOf({ ...base, roomTypeId: 'klass', minGradeLevel: 8 }, needs, [rule(['x'])], 'kem')).toBe('TYPE');
+    expect(roomReasonOf({ ...base, minGradeLevel: 8 }, needs, [rule(['x'])], 'kem')).toBe('YEARS');
+    expect(roomReasonOf(base, needs, [rule(['x'])], 'kem')).toBe('LOCK');
+    expect(roomReasonOf(base, needs, [rule(['r'])], 'kem')).toBeNull();
+    expect(roomReasonOf(base, needs, [], 'kem')).toBeNull();
+  });
+});
+
+describe('roomNotAllowed: the refusal of a request that names a room the generator would not use', () => {
+  it('is a 400 for a moved lesson and a 409 for a lay, with the same code, the room, the reason, and the lesson when it is one', () => {
+    const moved = roomNotAllowed('r1', 'YEARS', 'l1');
+    expect(moved.getStatus()).toBe(400);
+    expect(moved.getResponse()).toMatchObject({ code: 'BOARD_ROOM_NOT_ALLOWED', params: { roomId: 'r1', reason: 'YEARS', lessonId: 'l1' } });
+    const laid = roomNotAllowed('r1', 'LOCK', undefined, 409);
+    expect(laid.getStatus()).toBe(409);
+    expect((laid.getResponse() as { params: object }).params).toEqual({ roomId: 'r1', reason: 'LOCK' });
+  });
+});
+

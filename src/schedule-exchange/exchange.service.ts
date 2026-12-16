@@ -11,7 +11,9 @@ import { MasterLessonsService, type DayLesson } from '../calendar/master-lessons
 import type { VersionLesson } from '../calendar/schedule-versions.service';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { exemptionsOf } from '../calendar/lesson-exemption';
-import { loadRosters, gradeSpanOf } from '../optimization/room-eligibility';
+import { loadRosters, gradeSpanOf, roomNeedsOf } from '../optimization/room-eligibility';
+import { roomReasonOf, type LayRoomReason } from '../board-tray/lay-room';
+import { roomLockRulesOf } from '../calendar/room-locks';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import { toNioarigSpan } from '../common/grade-numbering';
 import { windowKeysOf } from '../common/lunch-window';
@@ -579,6 +581,9 @@ export class ScheduleExchangeService {
           block: l.block,
         })),
       );
+    // The lessons the file would put in a room the generator would not: said once, with how many and why. The school's file is the school's, so they are written as the file has them (g771 L4).
+    const roomsWarning = await this.roomsNotAllowed(tx, loaded, basis, stays);
+    if (roomsWarning !== null) warnings.push(roomsWarning);
     const derived = deriveRequirements(final, ctx, touched);
     warnings.push(...derived.warnings);
     const { plans: requirements, newBlocks } = settleBlocks(derived.plans, ctx, warnings);
@@ -663,6 +668,46 @@ export class ScheduleExchangeService {
         });
       }
     }
+  }
+
+  /**
+   * How many of the lessons a file would write stand in a room the generator would not put them in (the seats, the kind of room, the years, the school's LOCK rules for the subject:
+   * `roomReasonOf`, the one question every road that chooses a room asks), and why, as one warning of the plan; null when none does. The judge asks none of it of a lesson and a hand
+   * is free to choose, so an import does not refuse it either: the school's file is the school's. The lessons are locked, so Generera keeps them where they stand, and a room kept
+   * that is the only one another post can use can make the next Generera impossible: the sentence says so. One read of the rooms, the subjects and the rules, and one of the pupils.
+   */
+  private async roomsNotAllowed(tx: PrismaClient, loaded: Loaded, basis: RosterBasis, stays: readonly ResolvedLesson[]): Promise<PlanWarning | null> {
+    const roomed = stays.filter((lesson) => lesson.roomId !== null);
+    if (roomed.length === 0) return null;
+    const { ctx } = loaded;
+    const [rooms, subjects, rules, rosters] = await Promise.all([
+      tx.room.findMany({
+        where: { id: { in: [...new Set(roomed.map((lesson) => lesson.roomId!))] } },
+        select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true },
+      }),
+      tx.subject.findMany({ where: { id: { in: [...new Set(roomed.map((lesson) => lesson.subject.id))] } }, select: { id: true, requiredRoomTypeId: true } }),
+      roomLockRulesOf(tx, loaded.schoolId),
+      loadRosters(tx, basis, [...new Set(roomed.flatMap((lesson) => [lesson.group.id, ...lesson.extraGroups.map((group) => group.id)]))], ctx.groups),
+    ]);
+    const roomById = new Map(rooms.map((room) => [room.id, room]));
+    const kindOf = new Map(subjects.map((subject) => [subject.id, subject.requiredRoomTypeId]));
+    const count: Record<LayRoomReason, number> = { TYPE: 0, SEATS: 0, YEARS: 0, LOCK: 0 };
+    for (const lesson of roomed) {
+      const room = roomById.get(lesson.roomId!);
+      if (!room) continue;
+      const needs = roomNeedsOf(rosters, { groupIds: [lesson.group.id, ...lesson.extraGroups.map((group) => group.id)] }, { requiredRoomTypeId: kindOf.get(lesson.subject.id) ?? null }, ctx.year.numbering);
+      const reason = roomReasonOf(room, needs, rules, lesson.subject.id);
+      if (reason !== null) count[reason] += 1;
+    }
+    const lessons = count.TYPE + count.SEATS + count.YEARS + count.LOCK;
+    if (lessons === 0) return null;
+    return {
+      code: 'ROOMS_NOT_ALLOWED',
+      params: { lessons, kind: count.TYPE, seats: count.SEATS, years: count.YEARS, lock: count.LOCK },
+      detail:
+        `${lessons} av lektionerna i filen står i en sal som generatorn inte skulle välja: ${count.TYPE} av fel sort, ${count.SEATS} med för få platser, ${count.YEARS} för andra årskurser och ${count.LOCK} mot skolans regler för salar. ` +
+        'De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig.',
+    };
   }
 
   // -------------------------------------------------------------------------

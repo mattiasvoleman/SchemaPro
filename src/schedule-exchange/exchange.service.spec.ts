@@ -17,6 +17,8 @@ jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn(
 jest.mock('../optimization/room-eligibility', () => ({
   loadRosters: jest.fn().mockResolvedValue({}),
   gradeSpanOf: jest.fn((_rosters: unknown, ids: string[]) => ({ 'g-7a': { min: 7, max: 7 }, 'g-7b': { min: 7, max: 7 } })[ids[0]!] ?? null),
+  // What a lesson asks of its room: one pupil, the years of the classes (both are in year 7), and the kind the subject demands.
+  roomNeedsOf: jest.fn((_rosters: unknown, _attendance: unknown, subject: { requiredRoomTypeId: string | null }) => ({ studentGroupSize: 1, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: subject.requiredRoomTypeId })),
 }));
 jest.mock('../publication/publish-mode', () => ({
   ...jest.requireActual('../publication/publish-mode'),
@@ -67,7 +69,7 @@ function masterRow(over: Record<string, unknown> = {}) {
   };
 }
 
-function world(over: { lessons?: unknown[]; requirements?: unknown[]; blocks?: unknown[]; frames?: unknown[]; rasts?: unknown[]; lunch?: unknown; sittings?: unknown[]; conflicts?: unknown[] } = {}) {
+function world(over: { lessons?: unknown[]; requirements?: unknown[]; blocks?: unknown[]; frames?: unknown[]; rasts?: unknown[]; lunch?: unknown; sittings?: unknown[]; conflicts?: unknown[]; rooms?: unknown[]; subjects?: unknown[]; roomRules?: unknown[] } = {}) {
   const tx = {
     // lockYearForImport: the setting it puts back, and the statements that set it and take the lock.
     $queryRaw: jest.fn().mockResolvedValue([{ previous: '0' }]),
@@ -92,12 +94,17 @@ function world(over: { lessons?: unknown[]; requirements?: unknown[]; blocks?: u
       ]),
     },
     subject: {
-      findMany: jest.fn().mockResolvedValue([
-        { id: 's-ma', name: 'Matematik', code: 'MA' },
-        { id: 's-sv', name: 'Svenska', code: 'SV' },
-      ]),
+      findMany: jest.fn().mockResolvedValue(
+        over.subjects ?? [
+          { id: 's-ma', name: 'Matematik', code: 'MA' },
+          { id: 's-sv', name: 'Svenska', code: 'SV' },
+        ],
+      ),
     },
-    room: { findMany: jest.fn().mockResolvedValue([{ id: 'r-101', name: 'A101', code: null }, { id: 'r-102', name: 'A102', code: null }]) },
+    room: { findMany: jest.fn().mockResolvedValue(over.rooms ?? [{ id: 'r-101', name: 'A101', code: null }, { id: 'r-102', name: 'A102', code: null }]) },
+    // The school's LOCK rules for rooms (roomLockRulesOf): none unless a test gives some.
+    roomPreference: { findMany: jest.fn().mockResolvedValue(over.roomRules ?? []) },
+    roomPreferenceRoom: { findMany: jest.fn().mockResolvedValue([]) },
     user: {
       findMany: jest.fn().mockResolvedValue([
         { id: 't-abe', firstName: 'Anna', lastName: 'Berg', email: 'anna@skolan.example', isActive: true },
@@ -308,6 +315,42 @@ describe('ScheduleExchangeService.preview', () => {
     expect(tx.teachingRequirement.create).not.toHaveBeenCalled();
     // The teachers it matched are read about other people, so the read is recorded.
     expect(recordRead).toHaveBeenCalledWith(tx, 'PEOPLE', new Set(['t-abe']), 'WEB');
+  });
+
+  it('says once how many of the lessons the file would write stand in a room the generator would not choose, and why, and refuses none of them (g771 L4)', async () => {
+    const rooms = [
+      { id: 'r-101', name: 'A101', code: null, capacity: null, roomTypeId: 'klass', minGradeLevel: null, maxGradeLevel: null, building: null },
+      { id: 'r-102', name: 'A102', code: null, capacity: null, roomTypeId: null, minGradeLevel: 8, maxGradeLevel: 9, building: null },
+      { id: 'r-103', name: 'A103', code: null, capacity: 0, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null },
+      { id: 'r-104', name: 'A104', code: null, capacity: null, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null },
+    ];
+    const subjects = [
+      { id: 's-ma', name: 'Matematik', code: 'MA', requiredRoomTypeId: 'gym' },
+      { id: 's-sv', name: 'Svenska', code: 'SV', requiredRoomTypeId: null },
+    ];
+    // Svenska is the school's rule for r-102 alone (a rule that names rooms: `roomPreferenceRoom`).
+    const roomRules = [{ id: 'rule-1', subjectId: 's-sv', minGradeLevel: null, maxGradeLevel: null, roomTypeId: null }];
+    const w = world({ rooms, subjects, roomRules });
+    w.tx.roomPreferenceRoom.findMany.mockResolvedValue([{ preferenceId: 'rule-1', roomId: 'r-102' }]);
+    const plan = await preview(w.service, [
+      base({ day: 1, room: 'A101' }), // Matematik needs a gymnasium: the kind
+      base({ subject: 'Svenska', day: 2, room: 'A102' }), // a room for years 8–9, for 7A
+      base({ subject: 'Svenska', day: 3, room: 'A103' }), // no seat at all
+      base({ group: '7B', subject: 'Svenska', day: 4, room: 'A104' }), // the school's rule names another room for Svenska
+      base({ group: '7B', subject: 'Svenska', day: 5, room: 'A101' }), // the same rule, in a room that is of no kind that the subject needs: the rule is the reason
+    ]);
+    expect(plan.canApply).toBe(true);
+    expect(plan.summary).toMatchObject({ create: 5, refused: 0 });
+    const said = plan.warnings.filter((warning) => warning.code === 'ROOMS_NOT_ALLOWED');
+    expect(said).toHaveLength(1);
+    expect(said[0]!.params).toEqual({ lessons: 5, kind: 1, seats: 1, years: 1, lock: 2 });
+    expect(said[0]!.detail).toContain('5 av lektionerna');
+  });
+
+  it('says nothing of rooms when every lesson of the file stands in a room the generator would choose', async () => {
+    const { service } = world();
+    const plan = await preview(service, [base(), base({ day: 3 })]);
+    expect(plan.warnings.filter((warning) => warning.code === 'ROOMS_NOT_ALLOWED')).toEqual([]);
   });
 
   it('gives the same fingerprint for the same file and another when the file differs', async () => {

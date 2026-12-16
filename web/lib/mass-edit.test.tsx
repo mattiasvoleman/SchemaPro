@@ -125,7 +125,7 @@ describe("shiftPlan: the patches of a shift, computed by the page", () => {
   });
 
   it("takes as many lessons of each kind as the gateway does (a lesson costs what its published lessons cost: 38 statements to move, 29 for a room, 33 for a teacher)", () => {
-    expect(MASS_EDIT_CAPS).toEqual({ shift: 12, room: 16, teacher: 14, park: 14 });
+    expect(MASS_EDIT_CAPS).toEqual({ shift: 12, room: 15, teacher: 14, park: 14 });
   });
 });
 

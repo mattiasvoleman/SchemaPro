@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { BoardTrayService } from '../board-tray/board-tray.service';
+import * as layRoom from '../board-tray/lay-room';
+import * as roomLocks from '../calendar/room-locks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
@@ -1088,10 +1090,15 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
   const clock = (slot: { startMinutes: number; endMinutes: number }) => ({ startTime: clockOf(slot.startMinutes), endTime: clockOf(slot.endMinutes) });
   /** The school's rooms: the world's five, and r6, which nothing stands in. */
   const ROOM_IDS = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'];
+  // A room a move gives is asked of `layRoomRefusal` (its own spec and the database probe say what a room is refused for); here it is let through unless a test says no.
+  let refusal: jest.SpyInstance;
   beforeEach(() => {
     (propagateTemplateChange as jest.Mock).mockClear();
     directReach.facts = [];
+    refusal = jest.spyOn(layRoom, 'layRoomRefusal').mockResolvedValue(null);
+    jest.spyOn(roomLocks, 'roomLockRulesOf').mockResolvedValue([]);
   });
+  afterEach(() => jest.restoreAllMocks());
 
   /** The tx of an apply that knows the school's rooms: the check that a room a move gives exists reads them. */
   function withRooms(world: World, lessons: () => SwapLesson[] = () => world.data.lessons, known: readonly string[] = ROOM_IDS) {
@@ -1196,6 +1203,27 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     const nothing = moves.map((move) => (move.room ? { ...move, room: { from: move.room.from, to: move.room.from } } : move));
     await expect(build(world, same.tx).swaps.apply(requestOf(lesson.id, nothing) as never, user)).rejects.toBeInstanceOf(BadRequestException);
     expect(same.written).toHaveLength(0);
+  });
+
+  it('refuses a room the generator would not put the lesson in, 400 BOARD_ROOM_NOT_ALLOWED with the room, the reason and the lesson, before anything is written (g771 L3)', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, moves } = await aRoomChange(world);
+    refusal.mockResolvedValue('YEARS');
+    const refused = withRooms(world);
+    await expect(build(world, refused.tx).swaps.apply(requestOf(lesson.id, moves) as never, user)).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'BOARD_ROOM_NOT_ALLOWED', params: { roomId: 'r6', reason: 'YEARS', lessonId: lesson.id } },
+    });
+    expect(refused.written).toHaveLength(0);
+    expect(refusal).toHaveBeenCalledWith(expect.anything(), user, expect.objectContaining({ roomId: 'r6', subjectId: lesson.subjectId, studentGroupId: lesson.studentGroupId }), []);
+  });
+
+  it('asks the room of a move that changes it and no other: a swap that gives no room asks nothing of one', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, swap } = await aGoodSwap(world);
+    const plain = withRooms(world);
+    await build(world, plain.tx).swaps.apply(requestOf(lesson.id, swap.moves) as never, user);
+    expect(refusal).not.toHaveBeenCalled();
   });
 
   it('holds the lesson to the board’s rules in the room it is given: a room another school holds then is SWAP_BREAKS_BOARD_RULE, and the room it left is no matter', async () => {

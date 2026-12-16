@@ -20,7 +20,7 @@ import type { MasterLesson, StaffingWarning } from "@/lib/types";
  * production database, #569) plus 1.8 s of computing, so the budget is 585 statements. Measured in a heavy school (four classes, lessons Generera laid, a lunch rule, guardians to tell, a year wholly ahead; main with
  * #557, #558 and #560): a lesson costs 38 statements to move, 29 to change the room of (the undo), 33 to change the teacher of, and 37 to put back from the tray (the undo); with pupils named on the lesson, or a sibling school in the huvudman, or #576 and #568 in, 1 to 4 more, which the numbers allow for (mass-edit.dto.ts says how). Raised when E7a's way A is in main.
  */
-export const MASS_EDIT_CAPS = { shift: 12, room: 16, teacher: 14, park: 14 } as const;
+export const MASS_EDIT_CAPS = { shift: 12, room: 15, teacher: 14, park: 14 } as const;
 /** Byt lärare from a week takes fewer: each lesson is cut besides being changed (the gateway's MASS_EDIT_FROM_CAP). */
 export const MASS_EDIT_FROM_CAP = 7;
 /** Ta bort in one transaction takes as many as Parkera (the gateway's MASS_DELETE_CAP). */

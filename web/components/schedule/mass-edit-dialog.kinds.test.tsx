@@ -107,7 +107,7 @@ beforeEach(() => {
 describe("what each kind takes at most", () => {
   it.each([
     ["shift", "Flytta gäller högst 12 lektioner åt gången."],
-    ["room", "Byt sal gäller högst 16 lektioner åt gången."],
+    ["room", "Byt sal gäller högst 15 lektioner åt gången."],
     ["teacher", "Byt lärare gäller högst 14 lektioner åt gången."],
     ["park", "Parkera gäller högst 14 lektioner åt gången."],
   ] as const)("says the number %s takes, the one that holds for the kind that was chosen", async (kind, sentence) => {

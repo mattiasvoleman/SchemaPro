@@ -39,7 +39,7 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
  *
  *   kind     measured at              the question / the write / the undo   per lesson   fixed   at the cap
  *   shift    14 lessons               552 / 570 / 548                        38           39     570
- *   room     18, 20, 22 lessons       509 / 527 / 545 at 18                  29           23     574
+ *   room     18, 20, 22 lessons       509 / 527 / 545 at 18                  29           23     574   
  *   teacher  16 lessons               517 / 535 / 551                        33           23     584
  *   park     16, 18, 20 lessons       245 / 254 / 595 at 16                  37            5     562
  *   lock     20, 30, 40 lessons       451 / 460 / 314 at 20 (13 and 14 before #557)   22   20     570
@@ -52,6 +52,10 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
  * H4 (g576 L-1) holds the published rows of all the request's lessons before the first write: one statement more in the write and in the undo, once for the request and not per lesson, and one read more in a
  * request that moves a card (the lessons its move takes along). The caps are not changed by it (g692 measured the dearest at 523 of 585).
  *
+ * g771 (the warning of a room the generator would not use, which every lesson whose room changes asks): the cap of a change of room is 15 and was 16. 16 lessons cost 590 / 609 / 594 in the school with pupils named
+ * on every lesson (543 / 562 / 578 without the warning, 585 allowed), 3 statements a lesson since the pupils of each lesson are read; 15 cost 555 / 574 / 559 there, 525 / 543 / 528 with a sibling school, 495 / 513 / 498
+ * in the lunch window, with dated lessons and in the school above (probe-mangd, mg-am and mg-ao).
+ *
  * Before #558 a lesson that was moved cost 76 statements, one with a new teacher 156, and the caps were 16, 8 and 18 at 10 ms; the same school with #558 in is half that, and the round trip is twice.
  * A request that changes more than the lock is held to the cap of the dearest kind in it (`capKindOf`), and the page's selection holds the same numbers (`web/lib/mass-edit.ts`, `MASS_EDIT_CAPS`, held equal to
  * these by a test that reads this file). A request with more is a 400 at once, and not a 409 MASS_EDIT_TIMED_OUT after fifteen seconds of holding the lock. Raise the caps when E7a's way A (the shared reading of
@@ -61,7 +65,7 @@ export const MASS_EDIT_ROUND_TRIP_MS = 20;
 export const MASS_EDIT_BUDGET_MS = 13_500;
 export const MASS_EDIT_COMPUTE_MS = 1_800;
 export const MASS_EDIT_STATEMENT_BUDGET = (MASS_EDIT_BUDGET_MS - MASS_EDIT_COMPUTE_MS) / MASS_EDIT_ROUND_TRIP_MS;
-export const MASS_EDIT_CAPS = { shift: 12, room: 16, teacher: 14, park: 14 } as const;
+export const MASS_EDIT_CAPS = { shift: 12, room: 15, teacher: 14, park: 14 } as const;
 export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
 /** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */
 export const MASS_EDIT_REQUEST_GUARD = 100;

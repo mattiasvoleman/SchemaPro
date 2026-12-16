@@ -15,6 +15,7 @@ import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
+import { beginReadMemo } from './read-memo';
 import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
@@ -114,7 +115,7 @@ export interface MassEditLessonOutcome {
   params?: Record<string, string | number>;
   /**
    * What a PATCH of the lesson alone says beside the saved lesson, said only when there is something: the staffing policy's WARN (STAFF_TEACHER_NOT_QUALIFIED), the
-   * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT) and an exemption ended (EXEMPTION_ENDED). A mass edit
+   * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT), an exemption ended (EXEMPTION_ENDED) and a room the generator would not put the lesson in (ROOM_KIND_MISMATCH, ROOM_TOO_SMALL, ROOM_YEARS_NOT_ALLOWED, ROOM_LOCKED_BY_RULE: what the rooms ask is read once for the request, `beginReadMemo`, see MASS_EDIT_CAPS). A mass edit
    * writes through the same write and says the same things; a selection is where they matter most.
    */
   warnings?: LessonWarning[];
@@ -593,7 +594,9 @@ export class MassEditService {
   /** One transaction held to the mass edit's time, with its answers to a write conflict and to time running out. */
   private async inOneTransaction<T>(user: AuthenticatedUser, lessons: number, work: (tx: PrismaClient) => Promise<T>): Promise<T> {
     try {
-      return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
+      // The lessons are written one by one through the hand edit's write and the transaction has no batch: what each of them asks of its room (the room, the subject, the year's groups, the pupils of
+      // the classes, the school's rules) is the same answer for all of them, and is read once (read-memo.ts; g771 L2).
+      return await this.prisma.withRls(user, (tx) => (beginReadMemo(tx), work(tx)), { timeoutMs: massEditTimeoutMs() });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the
