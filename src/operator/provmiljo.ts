@@ -80,6 +80,26 @@ export function envFilesIn(names: readonly string[]): string[] {
   return names.filter((name) => /^\.env(\..+)?$/.test(name) && name !== '.env.example');
 }
 
+/**
+ * Det en pid-fil håller: processens id och när den startade. Ett id ensamt säger inget efter en omstart av datorn, eller när som helst efter att processen gått: det kan vara någon annans
+ * process nu, och `down` (eller ett nytt `up`) skickade den SIGTERM.
+ */
+export function pidRecord(pid: number, startedAt: string): string {
+  return `${pid} ${startedAt.trim()}`;
+}
+
+export function parsePidRecord(text: string): { pid: number; startedAt: string } | null {
+  const match = /^(\d+)\s+(\S.*)$/.exec(text.trim());
+  if (!match) return null;
+  const pid = Number(match[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { pid, startedAt: match[2]!.trim() } : null;
+}
+
+/** Den process vi startade, och ingen annan som fått samma id: den startade när pid-filen skrevs (`ps -o lstart=`). */
+export function isSameProcess(record: { startedAt: string }, startedNow: string | null): boolean {
+  return startedNow !== null && startedNow.trim() === record.startedAt;
+}
+
 /** Lägsta Node som repot kräver (`engines` i package.json). */
 export const NODE_MINIMUM = [22, 12] as const;
 

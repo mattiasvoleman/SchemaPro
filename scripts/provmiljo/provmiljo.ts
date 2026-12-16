@@ -31,11 +31,14 @@ import {
   assertOwnProject,
   describeEnvironment,
   envFilesIn,
+  isSameProcess,
   loginsWithPasswords,
   nodeVersionOk,
   ownVolumeNames,
   ownerUrl,
+  parsePidRecord,
   parseSupabaseStatus,
+  pidRecord,
   supabaseCliEnvironment,
   webBuildKey,
   webEnvironment,
@@ -138,18 +141,26 @@ function pidFile(name: string): string {
   return join(STATE, `${name}.pid`);
 }
 
+/** När processen startade, eller null om den inte finns. */
+function startTimeOf(pid: number): string | null {
+  const text = run('ps', ['-o', 'lstart=', '-p', String(pid)], { capture: true });
+  return text.status === 0 && text.stdout.trim() !== '' ? text.stdout.trim() : null;
+}
+
+/** Processen vi startade, och ingen annan: ett id i en fil från före en omstart kan vara någon annans process nu (pidRecord). */
 function pidOf(name: string): number | null {
   try {
-    const pid = Number(readFileSync(pidFile(name), 'utf8').trim());
-    if (!Number.isInteger(pid) || pid <= 0) return null;
-    process.kill(pid, 0);
-    return pid;
+    const record = parsePidRecord(readFileSync(pidFile(name), 'utf8'));
+    if (record === null) return null;
+    process.kill(record.pid, 0);
+    return isSameProcess(record, startTimeOf(record.pid)) ? record.pid : null;
   } catch {
     return null;
   }
 }
 
-function stopProcess(name: string): boolean {
+/** Stänger processen och väntar tills den är borta: gatewayen stänger i ordning på SIGTERM, och en ny som startades genast fann porten upptagen medan den gamla ännu svarade. */
+async function stopProcess(name: string): Promise<boolean> {
   const pid = pidOf(name);
   rmSync(pidFile(name), { force: true });
   if (pid === null) return false;
@@ -157,6 +168,20 @@ function stopProcess(name: string): boolean {
     process.kill(pid, 'SIGTERM');
   } catch {
     return false;
+  }
+  const until = Date.now() + 15_000;
+  while (Date.now() < until) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((resume) => setTimeout(resume, 100));
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // borta under tiden
   }
   return true;
 }
@@ -350,11 +375,13 @@ function spawnDetached(name: string, command: string, args: readonly string[], c
   child.unref();
   closeSync(log);
   if (child.pid === undefined) fail(`${name} startade inte.`);
-  writeFileSync(pidFile(name), String(child.pid));
+  const startedAt = startTimeOf(child.pid);
+  if (startedAt === null) fail(`${name} startade inte.`);
+  writeFileSync(pidFile(name), pidRecord(child.pid, startedAt));
 }
 
 async function startApi(status: SupabaseStatus, rebuild: boolean): Promise<void> {
-  stopProcess('api');
+  await stopProcess('api');
   const entry = join(ROOT, 'dist', 'main.js');
   const sources = Math.max(newestModification(join(ROOT, 'src')), statSync(join(ROOT, 'prisma', 'schema.prisma')).mtimeMs);
   if (rebuild || !existsSync(entry) || statSync(entry).mtimeMs < sources) {
@@ -373,7 +400,7 @@ async function startApi(status: SupabaseStatus, rebuild: boolean): Promise<void>
 }
 
 async function startWeb(status: SupabaseStatus, rebuild: boolean): Promise<void> {
-  stopProcess('web');
+  await stopProcess('web');
   const environment = webEnvironment(status);
   const key = webBuildKey(environment);
   const built = existsSync(join(ROOT, 'web', '.next', 'BUILD_ID')) && existsSync(WEB_BUILD_FILE) && readFileSync(WEB_BUILD_FILE, 'utf8') === key;
@@ -446,10 +473,10 @@ async function statusCommand(): Promise<void> {
   else if (!lines.every(([, running]) => running)) say('\nStarta det som inte körs med `npm run provmiljo -- up`.');
 }
 
-function down(flags: ReadonlySet<string>): void {
+async function down(flags: ReadonlySet<string>): Promise<void> {
   const wipe = flags.has('--rensa');
-  say(`Webben ${stopProcess('web') ? 'stängdes' : 'körde inte'}.`);
-  say(`Gatewayen ${stopProcess('api') ? 'stängdes' : 'körde inte'}.`);
+  say(`Webben ${(await stopProcess('web')) ? 'stängdes' : 'körde inte'}.`);
+  say(`Gatewayen ${(await stopProcess('api')) ? 'stängdes' : 'körde inte'}.`);
   run('docker', ['rm', '-f', PROVMILJO.solverContainer], { capture: true });
   say('Motorn stängdes.');
   const stopped = supabase(['stop', '--project-id', PROVMILJO.supabaseProject]);

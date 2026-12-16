@@ -26,6 +26,9 @@ import {
   webBuildKey,
   webEnvironment,
   envFilesIn,
+  isSameProcess,
+  parsePidRecord,
+  pidRecord,
 } from './provmiljo';
 
 /*
@@ -250,6 +253,25 @@ describe('describeEnvironment', () => {
 
   it('names no key of Supabase and no address of the database', () => {
     expect(text).not.toMatch(/sb_(secret|publishable)|postgres:|54422/);
+  });
+});
+
+describe('the pid files', () => {
+  it('hold the process id and when the process started, and are read back as they were written', () => {
+    expect(pidRecord(4242, 'Wed Dec 16 10:04:05 2026\n')).toBe('4242 Wed Dec 16 10:04:05 2026');
+    expect(parsePidRecord('4242 Wed Dec 16 10:04:05 2026\n')).toEqual({ pid: 4242, startedAt: 'Wed Dec 16 10:04:05 2026' });
+    expect(parsePidRecord(pidRecord(7, 'x y z'))).toEqual({ pid: 7, startedAt: 'x y z' });
+  });
+
+  it('read an old file with only an id, an empty one and a bad id as no process of ours', () => {
+    for (const text of ['4242', '4242\n', '', 'abc def', '0 Wed', '-5 Wed', '1.5 Wed']) expect(parsePidRecord(text)).toBeNull();
+  });
+
+  it('count a process as ours only when it started when the file was written: an id that has gone to another process after a restart is not', () => {
+    const record = { startedAt: 'Wed Dec 16 10:04:05 2026' };
+    expect(isSameProcess(record, ' Wed Dec 16 10:04:05 2026  ')).toBe(true);
+    expect(isSameProcess(record, 'Thu Dec 17 08:00:00 2026')).toBe(false);
+    expect(isSameProcess(record, null)).toBe(false);
   });
 });
 
