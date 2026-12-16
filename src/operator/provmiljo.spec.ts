@@ -275,7 +275,7 @@ describe('the project guard: the environment starts, stops and deletes under its
   it('deletes the volumes of its own project by name and nothing else: one name that is not its own stops the deletion for all', () => {
     expect(ownVolumeNames(['supabase_db_rastra-provmiljo\n', '', 'supabase_config_rastra-provmiljo'])).toEqual(['supabase_db_rastra-provmiljo', 'supabase_config_rastra-provmiljo']);
     expect(ownVolumeNames([])).toEqual([]);
-    for (const foreign of ['supabase_db_schemapro-lokal', 'supabase_db_rastra-provmiljo-2', 'rastra-provmiljo', 'supabase_db_xrastra-provmiljo', 'supabase_db_visitrack']) {
+    for (const foreign of ['supabase_db_schemapro-lokal', 'supabase_db_rastra-provmiljo-2', 'rastra-provmiljo', 'supabase_db_xrastra-provmiljo', 'supabase_db_annat-projekt']) {
       expect(() => ownVolumeNames(['supabase_db_rastra-provmiljo', foreign])).toThrow(/Ingenting raderas/);
     }
   });
