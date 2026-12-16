@@ -163,6 +163,12 @@ lockfile is written by npm 11, which CI pins. Internal and store builds,
 credentials and push on a device: [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 §15.
 
+### The whole thing on one computer, for the first-schedule test
+
+`npm run provmiljo -- up` starts a local Supabase, the engine, the gateway and the web with the demo school, Provskolan and a login for a schedule
+administrator in each, for the test of [`docs/provplan-forsta-schemat.md`](docs/provplan-forsta-schemat.md). It needs Docker, the Supabase CLI and
+Node, and no account anywhere: [`docs/provmiljo.md`](docs/provmiljo.md).
+
 ### Docker (Postgres + API + engine)
 
 ```bash
