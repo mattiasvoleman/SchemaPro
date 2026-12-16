@@ -1,0 +1,58 @@
+- dialog "Lägg till lektion":
+  - heading "Lägg till lektion" [level=2]
+  - paragraph: Placera en lektion manuellt på grundschemat. Den kontrolleras mot resten av schemat innan den sparas.
+  - region "Vad kan ligga här?":
+    - paragraph: Vad kan ligga här?
+    - paragraph: Frågar vilka av brickorna under Att lägga som får plats Måndag 15:00, de med en ledig sal först. Inget ändras förrän du lägger en.
+    - button "Dölj" [expanded]
+    - list "1 bricka får plats":
+      - listitem:
+        - text: Engelska 7B60 minsal Sal 101
+        - button "Lägg Engelska 7B Måndag 15:00": Lägg här
+  - text: Ämne
+  - combobox "Ämne"
+  - text: Klass
+  - combobox "Klass"
+  - text: Hitta en ledig tid
+  - paragraph: Söker veckan efter tider när valda klasser är lediga — matchas i första hand med klassens ämneslärare, annars en ledig reservlärare i ämnet.
+  - text: "Måste också vara ledig för:"
+  - button "7A"
+  - button "7A:1"
+  - button "7A:2"
+  - button "7B"
+  - button "8A"
+  - button "9A"
+  - button "Ma7 fördjupning"
+  - button "Moderna språk franska 7"
+  - button "Moderna språk spanska 7–9"
+  - text: "Enskilda elever (valfri klass):"
+  - textbox "Enskilda elever (valfri klass):":
+    - /placeholder: Sök elever att lägga till…
+  - button "Sök lediga tider" [disabled]
+  - text: Dag
+  - combobox "Dag": Måndag
+  - text: Start
+  - textbox "Start": 15:00
+  - text: Slut
+  - textbox "Slut": 09:00
+  - text: Sal
+  - combobox "Sal": Ingen sal
+  - text: Lärare
+  - combobox "Lärare": Ingen lärare
+  - text: Veckor
+  - combobox "Veckor": Varje vecka
+  - paragraph: Udda och jämna följer veckonumret i kalendern, alltså det du säger till eleverna. Två ämnen kan dela samma tid om det ena ligger udda och det andra jämna veckor.
+  - text: Från och med
+  - textbox "Från och med":
+    - /placeholder: åååå-mm-dd
+  - button "Öppna kalender för Från och med"
+  - text: Till och med
+  - textbox "Till och med":
+    - /placeholder: åååå-mm-dd
+  - button "Öppna kalender för Till och med"
+  - paragraph: Lämna tomt för hela läsåret. Fyll i för ett ämne som bara läses en del av året, till exempel en halv termin.
+  - text: Lås lektion Låsta lektioner överlever omgenerering — optimeraren planerar runt dem.
+  - switch "Lås lektion" [checked]
+  - button "Avbryt"
+  - button "Lägg till lektion" [disabled]
+  - button "Stäng"

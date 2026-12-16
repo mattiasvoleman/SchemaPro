@@ -28,13 +28,14 @@ async function stillness(page: Page) {
   );
 }
 
-export const scan = async (page: Page) => {
+export const scan = async (page: Page, options: { exclude?: string[] } = {}) => {
   await stillness(page);
-  return new AxeBuilder({ page })
+  const builder = new AxeBuilder({ page })
     .withTags(WCAG_AA_TAGS)
     // Next's route announcer is an empty live region, not part of the UI.
-    .exclude("next-route-announcer")
-    .analyze();
+    .exclude("next-route-announcer");
+  for (const selector of options.exclude ?? []) builder.exclude(selector);
+  return builder.analyze();
 };
 
 export type Violation = Awaited<ReturnType<typeof scan>>["violations"][number];

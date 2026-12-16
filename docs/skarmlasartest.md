@@ -2,10 +2,14 @@
 
 Det här är manuset för det inspelade skärmläsartestet som tillgänglighetsredogörelsen ([tillganglighetsredogorelse.md](tillganglighetsredogorelse.md)) säger återstår. Testet görs av en person med en riktig skärmläsare. Manuset ska göra testet snabbt och möjligt att upprepa. Det täcker de viktigaste uppgifterna för de fyra rollerna: administratör, lärare, elev och vårdnadshavare. För varje steg står vad skärmläsaren ska säga.
 
-De automatiska testerna gör redan två saker vid varje ändring:
+De automatiska testerna gör redan fyra saker vid varje ändring:
 
-- **axe** granskar varje sida, för varje roll, i ljust och mörkt tema och i dator- och mobilbredd (`web/e2e/a11y-app.spec.ts`).
+- **axe** granskar varje sida, för varje roll, i ljust och mörkt tema och i dator- och mobilbredd, och sidorna efter inloggningen också på engelska (`web/e2e/a11y-app.spec.ts`).
 - **Tillgänglighetsträdet**, alltså det skärmläsaren får veta, jämförs för skärmarna nedan med sparade versioner i `web/e2e/aria-baselines/`.
+- **Dialoger, menyer och listor** prövas med tangentbordet (A11y-1): varje knapp i huvuddelen av varje sida efter inloggningen (högst trettio per sida) tas med fokus och trycks med Enter, och det som öppnas ska ha ett namn, ta fokus, stängas av Escape och ge tillbaka fokus till knappen, hålla Tab om den är modal och godkännas av axe öppen, på svenska och engelska och i ljust och mörkt tema (`web/e2e/overlays.a11y.spec.ts`).
+- **Sex dialoger och paneler på schemabrädet** som kräver ett läge för att nås (Lägg det som går med och utan förslag, Fråga motorn medan frågan pågår, Lägg till lektion med Vad kan ligga här, Flytta och Skriv in förläggningarna) prövas på samma sätt och har sparade träd, `web/e2e/aria-baselines/dialog-*.yml` (`web/e2e/surfaces.a11y.spec.ts`).
+
+Inget av detta är en manuell bedömning eller ett skärmläsartest: det är vad en webbläsare kan säga om roller, namn, fokus och kontrast. Dialogerna och menyerna är därför också med i skärmläsartestet nedan, där ordningen och förståeligheten bedöms av en människa.
 
 Att lägga brickor på brädet (*Att lägga*, *Lägg det som går*, *Blev över*, *Gör plats*) har inget sparat träd och inget manus här; det har sitt eget, tillsammans med en schemaläggares prov, i [provplan-forsta-schemat.md](provplan-forsta-schemat.md) (avsnitt 4).
 

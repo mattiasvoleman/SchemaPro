@@ -1,0 +1,14 @@
+- dialog "Flytta 2 lektioner":
+  - heading "Flytta 2 lektioner" [level=2]
+  - paragraph: Alla markerade lektioner flyttas lika mycket. Du ser vad som går och vad som krockar innan något ändras.
+  - paragraph: Flytta gäller högst 12 lektioner åt gången.
+  - text: Dagar
+  - spinbutton "Dagar": "0"
+  - text: Minuter
+  - spinbutton "Minuter": "0"
+  - paragraph: "Plus flyttar framåt, minus bakåt: dagar i veckan, minuter på dagen. Lektionernas längd ändras inte."
+  - status:
+    - paragraph: Välj en förskjutning, minst en dag eller några minuter, och pröva den.
+  - button "Avbryt"
+  - button "Pröva" [disabled]
+  - button "Stäng"

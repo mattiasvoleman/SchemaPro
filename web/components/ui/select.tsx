@@ -4,8 +4,27 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useInertBehind } from "./use-inert-behind";
 
-const Select = SelectPrimitive.Root;
+/**
+ * Radix's Select, with the page behind an open list put out of reach (`inert`) while it is open (use-inert-behind.ts). It keeps the open state Radix keeps, a controlled `open` or its own,
+ * and tells the callers' `onOpenChange` as before.
+ */
+const Select = ({ open: controlled, defaultOpen, onOpenChange, ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) => {
+  const [own, setOwn] = React.useState(defaultOpen ?? false);
+  const open = controlled ?? own;
+  useInertBehind(open);
+  return (
+    <SelectPrimitive.Root
+      {...props}
+      open={open}
+      onOpenChange={(next) => {
+        setOwn(next);
+        onOpenChange?.(next);
+      }}
+    />
+  );
+};
 const SelectGroup = SelectPrimitive.Group;
 const SelectValue = SelectPrimitive.Value;
 

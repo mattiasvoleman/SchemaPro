@@ -116,7 +116,12 @@ export function FilterPicker({
           <ChevronDown className="size-4 shrink-0 opacity-50" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="max-h-96 w-64 overflow-y-auto" align="start">
+      {/*
+       * A menu owns menu items and nothing else (aria-required-children: a search box and a plain button are no menu item's), and this one holds a search box, a button that
+       * clears the choice and the checkable options. It is a group of those, named as the control is: the options are still menuitemcheckbox, which a group may hold, and the keys
+       * are Radix's own (A11y-1). A group has no orientation.
+       */}
+      <DropdownMenuContent className="max-h-96 w-64 overflow-y-auto" align="start" role="group" aria-label={label} aria-orientation={undefined}>
         <div className="p-1">
           <Input
             value={search}

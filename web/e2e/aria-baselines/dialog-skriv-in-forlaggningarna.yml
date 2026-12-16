@@ -1,0 +1,15 @@
+- dialog "Skriv in förläggningarna":
+  - heading "Skriv in förläggningarna" [level=2]
+  - paragraph: "Det här skriver in förläggningarna för läsåret <läsår> som lektioner i grundschemat, utan att fråga motorn: de som veckan håller och som anger en sal. Lektionerna blir låsta, och Generera skriver om dem ur raderna nästa gång. Det du har förlagt utan sal, och blockens förläggningar, lämnas till Generera."
+  - paragraph: 1 lektion skrivs in, för 1 post.
+  - paragraph: 1 lektion som en tidigare körning skrev ur förläggningar ersätts. En rad som du har flyttat skrivs alltså inte bredvid sin gamla lektion.
+  - paragraph: Först tas en version av schemat som det är nu, så att det går att ta tillbaka i Versioner.
+  - region "2 förläggningar skrivs inte in":
+    - heading "2 förläggningar skrivs inte in" [level=3]
+    - paragraph: 2 som veckan inte håller
+    - list "2 förläggningar skrivs inte in":
+      - listitem: "Matematik 7A Torsdag 13:15–14:15: Läraren har redan en lektion som Generera behåller: Matematik med 7B, torsdag 13:00–14:00."
+      - listitem: "Idrott och hälsa 7A Fredag 17:00–18:00: Motorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal."
+  - button "Avbryt"
+  - button "Skriv in"
+  - button "Stäng"
