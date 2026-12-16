@@ -27,6 +27,9 @@ import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regenerati
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { BoardTrayService, type LayBrickResult } from '../board-tray/board-tray.service';
+import { layRoomRefusal, roomNotAllowed } from '../board-tray/lay-room';
+import { roomLockRulesOf } from '../calendar/room-locks';
+import { beginReadMemo } from '../calendar/read-memo';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -938,6 +941,31 @@ export class SwapsService {
       if (givenRooms.length > 0) {
         const found = await tx.room.findMany({ where: { id: { in: givenRooms } }, select: { id: true } });
         if (found.length !== givenRooms.length) throw new BadRequestException({ message: 'moves: no such room.', code: REQUEST_NOT_VALID, params: { reason: 'NO_SUCH_ROOM' } });
+      }
+      // A room a move GIVES a lesson is one the generator would put it in, as every room the search chooses is (`roomsByFit`): a request that names another is not the search's, and is
+      // refused as a lay in such a room is (BOARD_ROOM_NOT_ALLOWED), whoever wrote it. Nothing is written yet (g771 L3). The year's groups, the pupils and the school's rules are read
+      // once for all the moves.
+      if (givenRooms.length > 0) {
+        beginReadMemo(tx);
+        const locks = await roomLockRulesOf(tx, leader.school.id);
+        for (const move of moves) {
+          if (move.room === undefined) continue;
+          const row = byId.get(move.lessonId)!;
+          const refused = await layRoomRefusal(
+            tx,
+            user,
+            {
+              academicYearId: leader.academicYearId,
+              studentGroupId: row.studentGroupId,
+              subjectId: row.subjectId,
+              roomId: move.room.to,
+              extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId),
+              studentIds: row.participants.map((entry) => entry.studentId),
+            },
+            locks,
+          );
+          if (refused !== null) throw roomNotAllowed(move.room.to, refused, move.lessonId);
+        }
       }
 
       // The weekdays the lessons land on: their lunch locks before the world is read (a class's one break is asked of that world, and two writes that read it side by side take it

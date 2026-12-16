@@ -15,7 +15,8 @@ import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
-import { capKindOf, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
+import { beginReadMemo } from './read-memo';
+import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
 import { frameRowsOf } from './lesson-judge';
@@ -114,7 +115,7 @@ export interface MassEditLessonOutcome {
   params?: Record<string, string | number>;
   /**
    * What a PATCH of the lesson alone says beside the saved lesson, said only when there is something: the staffing policy's WARN (STAFF_TEACHER_NOT_QUALIFIED), the
-   * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT) and an exemption ended (EXEMPTION_ENDED). A mass edit
+   * ämnesfördelning, the teachers' days and weeks, the walks between sites, a parallel block split (BLOCK_SPLIT), an exemption ended (EXEMPTION_ENDED) and a room the generator would not put the lesson in (ROOM_KIND_MISMATCH, ROOM_TOO_SMALL, ROOM_YEARS_NOT_ALLOWED, ROOM_LOCKED_BY_RULE: what the rooms ask is read once for the request, `beginReadMemo`, see MASS_EDIT_CAPS). A mass edit
    * writes through the same write and says the same things; a selection is where they matter most.
    */
   warnings?: LessonWarning[];
@@ -283,7 +284,7 @@ function valuesOf(source: Row | MasterLessonResult): Record<Restored, unknown> {
 /** The most lessons a request of these patches may hold: the cap of its dearest kind (MASS_EDIT_CAPS), or the lock's when it changes nothing but the lock. What `MASS_EDIT_TOO_MANY` says as `max`. */
 function capOfItems(items: ReadonlyArray<{ patch: object }>): number {
   const judged = items.map((item) => capKindOf(item.patch)).filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
-  return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map((kind) => MASS_EDIT_CAPS[kind]));
+  return judged.length === 0 ? MASS_EDIT_MAX_LOCK_ITEMS : Math.min(...judged.map(capOfKind));
 }
 
 /** The refusal a hand edit's write answers a lesson with, or null for any other error (which ends the request). */
@@ -495,12 +496,12 @@ export class MassEditService {
     const judged = kinds.filter((kind): kind is Exclude<typeof kind, 'lock'> => kind !== 'lock');
     if (judged.length > 0) {
       // The cap of the dearest kind in the request: a lesson that is judged costs what its kind costs (`MASS_EDIT_CAPS`), and the request holds the year for 15 s (mass-edit.dto.ts says the measure).
-      const limiting = judged.reduce((least, kind) => (MASS_EDIT_CAPS[kind] < MASS_EDIT_CAPS[least] ? kind : least));
-      if (dto.items.length > MASS_EDIT_CAPS[limiting]) {
+      const limiting = judged.reduce((least, kind) => (capOfKind(kind) < capOfKind(least) ? kind : least));
+      if (dto.items.length > capOfKind(limiting)) {
         throw new BadRequestException({
-          message: `items: högst ${MASS_EDIT_CAPS[limiting]} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
+          message: `items: högst ${capOfKind(limiting)} lektioner åt gången för ${MASS_EDIT_CAP_WORDS[limiting]} (${dto.items.length} är för många). En ändring som bara gäller låset får vara fler, högst ${MASS_EDIT_MAX_LOCK_UNITS}.`,
           code: MASS_EDIT_TOO_MANY,
-          params: { max: MASS_EDIT_CAPS[limiting] },
+          params: { max: capOfKind(limiting) },
         });
       }
     }
@@ -593,7 +594,9 @@ export class MassEditService {
   /** One transaction held to the mass edit's time, with its answers to a write conflict and to time running out. */
   private async inOneTransaction<T>(user: AuthenticatedUser, lessons: number, work: (tx: PrismaClient) => Promise<T>): Promise<T> {
     try {
-      return await this.prisma.withRls(user, work, { timeoutMs: massEditTimeoutMs() });
+      // The lessons are written one by one through the hand edit's write and the transaction has no batch: what each of them asks of its room (the room, the subject, the year's groups, the pupils of
+      // the classes, the school's rules) is the same answer for all of them, and is read once (read-memo.ts; g771 L2).
+      return await this.prisma.withRls(user, (tx) => (beginReadMemo(tx), work(tx)), { timeoutMs: massEditTimeoutMs() });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       // The year's lock's 5 s hold to the COMMIT too, where the rule against a double booking takes the year's lesson lock (ML409): a wait past them ends the transaction with a 55P03 from the

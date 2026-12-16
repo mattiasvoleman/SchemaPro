@@ -1078,6 +1078,45 @@ MESSAGES: dict[str, str] = {
         "{time})."
     ),
 
+    # Sent by the GATEWAY beside a hand edit that gives a lesson a room the generator would
+    # not put it in (master-lessons.service.ts, room-warning.ts): a warning, never a
+    # refusal, since a hand may choose the room on purpose. One code for each reason
+    # `roomAllowed` and the school's LOCK rules give: the kind of room the subject
+    # demands, the seats the class needs, the years the room is for, and the rooms the
+    # school's own rules name. The generator keeps a lesson that is locked or laid by
+    # hand where it stands whatever the room is, and gives a lesson that is its own a
+    # room that is allowed; a room kept that is the only one another post can use makes
+    # the next run impossible, and the refusal names that post. `requirement` and `room`
+    # are names, as in the sentences above; no sentence names a person.
+    "ROOM_KIND_MISMATCH": (
+        "{requirement} stands in {room}, which is not the kind of room the subject needs "
+        "({kind}). "
+        "It stays as you put it: Generera does not move a lesson you have laid or locked, "
+        "and gives a lesson that is the engine's a room that is allowed. A room that is the "
+        "only one another post can use can make the next Generera impossible."
+    ),
+    "ROOM_TOO_SMALL": (
+        "{requirement} stands in {room}, which has {seats, plural, one {# seat} other {# seats}} "
+        "for {size, plural, one {# pupil} other {# pupils}}. "
+        "It stays as you put it: Generera does not move a lesson you have laid or locked, "
+        "and gives a lesson that is the engine's a room that is allowed. A room that is the "
+        "only one another post can use can make the next Generera impossible."
+    ),
+    "ROOM_YEARS_NOT_ALLOWED": (
+        "{requirement} stands in {room}, which is for years {roomYears}, and the lesson is for "
+        "years {lessonYears}. "
+        "It stays as you put it: Generera does not move a lesson you have laid or locked, "
+        "and gives a lesson that is the engine's a room that is allowed. A room that is the "
+        "only one another post can use can make the next Generera impossible."
+    ),
+    "ROOM_LOCKED_BY_RULE": (
+        "{requirement} stands in {room}, but the school's rules for rooms name other rooms for "
+        "this subject and these years. "
+        "It stays as you put it: Generera does not move a lesson you have laid or locked, "
+        "and gives a lesson that is the engine's a room that is allowed. A room that is the "
+        "only one another post can use can make the next Generera impossible."
+    ),
+
     # ---- Placeringsregler (G3) -------------------------------------------
     # The school's own placement rules, named when the week cannot keep one.
     # `requirement` and `room` are ids the gateway realises into names, as in

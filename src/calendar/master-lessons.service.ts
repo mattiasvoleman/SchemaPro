@@ -47,6 +47,8 @@ import {
   type DistributionWarning,
 } from '../common/subject-distribution';
 import { requirementName } from '../common/requirement-name';
+import { roomWarning, type RoomWarning } from './room-warning';
+import { roomRefusalOf, roomWasAllowed, type RoomRefusalKnown } from '../board-tray/lay-room';
 import { BLOCK_SPLIT, blockMoveOf, lessonMayHaveBlock, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { groupsOfPupils, halfPairs, type GroupHalf } from '../common/class-halves';
@@ -76,7 +78,7 @@ import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/
 import { travelWarningsOf, type TravelDayLesson, type TravelWarning } from './travel-warnings';
 import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings';
 import { storedSharesOf } from '../resources/requirement-shares';
-import { judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
+import { gradeNumberingOf, judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
@@ -313,6 +315,7 @@ export type TeacherDayWarning =
  */
 export type LessonWarning =
   | ExemptionEndedWarning
+  | RoomWarning
   | StaffingWarning
   | DistributionWarning
   | ShareWarning
@@ -676,6 +679,10 @@ export class MasterLessonsService {
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
       warnings.push(...(await this.shareWarnings(tx, created, post, null)));
+      // A room the generator would not put the lesson in is told (E18c, g771): a hand may choose it, and is told that it did. A Ta in's rooms are none of a hand's: a brick's room is asked
+      // `roomAllowed` and the school's LOCK rules by the lay, and a moved lesson's by the Ta in itself (BOARD_ROOM_NOT_ALLOWED), so it asks nothing here and pays no statement for it
+      // (the budget spec and the adapter probe pin it).
+      if (!batch) warnings.push(...(await this.roomWarnings(tx, user, created, { year, basis: rosters })));
       // Lärarens dag the same way, for the teachers the new lesson names. A
       // create reads no row the school's caps could be counted in — a year
       // has no relation to the work rules, and selecting its school would be
@@ -1318,6 +1325,11 @@ export class MasterLessonsService {
       // What the edit ended, said from the row as it is now (the trigger's say included), unless the request itself took it back.
       const lostRules = dto.exempt === undefined ? stored.filter((rule) => !exemptionsOf(updated.exemptFrom).includes(rule)) : [];
       if (lostRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: lostRules.join(',') } });
+      // A room of another kind than the subject demands is told (E18c), when the edit is what gave the lesson the room.
+      if (!batch && updated.roomId !== null && updated.roomId !== lesson.roomId) {
+        const year = { id: lesson.academicYearId, schoolId: lesson.school.id, gradeNumbering: await gradeNumberingOf(tx, lesson.academicYearId) };
+        warnings.push(...(await this.roomWarnings(tx, user, updated, { year, basis: rosters })));
+      }
 
       // In DRAFT the edit is a draft: the calendar keeps what was published
       // until a publish carries the change over (src/publication).
@@ -2451,6 +2463,37 @@ export class MasterLessonsService {
         ...(previousTeacherId !== lesson.teacherId ? [{ role: 'PREVIOUS' as const, teacherId: previousTeacherId }] : []),
       ],
     ).map((breach) => shareWarning(breach, name));
+  }
+
+  /**
+   * A room the generator would not put the lesson in, as warnings (E18c, widened by g771): the lesson's room, when the edit gave it one, against what `roomAllowed` and the school's LOCK
+   * rules ask of it (lay-room.ts `roomRefusalOf`, the one question every road that chooses a room asks), one sentence for the reason it fails (room-warning.ts). A hand edit that sets no
+   * room, or takes it off, reads nothing; one that sets a room reads the room, the subject, the year's groups, the pupils of the lesson's classes and the school's LOCK rules, and the year
+   * and the rosters it read for the judge are not read again. A transaction that writes many lessons one by one and has no batch says so (read-memo.ts) and reads each fact once. A warning
+   * beside the saved lesson, never a refusal.
+   */
+  private async roomWarnings(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    lesson: { roomId: string | null; subjectId: string; studentGroupId: string; academicYearId: string; extraGroups: Array<{ studentGroupId: string }>; participants: Array<{ studentId: string }> },
+    known: RoomRefusalKnown,
+  ): Promise<RoomWarning[]> {
+    if (lesson.roomId === null) return [];
+    const brick = {
+      academicYearId: lesson.academicYearId,
+      studentGroupId: lesson.studentGroupId,
+      subjectId: lesson.subjectId,
+      roomId: lesson.roomId,
+      extraGroupIds: lesson.extraGroups.map((entry) => entry.studentGroupId),
+      studentIds: lesson.participants.map((entry) => entry.studentId),
+    };
+    // A lay has asked this room of this lesson already, and let it through (g771 L7).
+    if (roomWasAllowed(tx, brick)) return [];
+    const refusal = await roomRefusalOf(tx, user, brick, known);
+    if (refusal === null) return [];
+    // The kind's name is read only for the sentence that names it, and only when there is a sentence.
+    const kind = refusal.reason === 'TYPE' && refusal.requiredRoomTypeId !== null ? await tx.roomType.findUnique({ where: { id: refusal.requiredRoomTypeId }, select: { name: true } }) : null;
+    return [roomWarning(refusal, kind?.name ?? null)];
   }
 
   /**
