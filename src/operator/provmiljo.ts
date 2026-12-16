@@ -64,7 +64,8 @@ export function ownVolumeNames(listed: readonly string[]): string[] {
 /**
  * Miljön för varje `supabase`-anrop: processens egen, men utan en enda `SUPABASE_*`, och utan användningsstatistik (DO_NOT_TRACK).
  *
- * Supabase CLI (2.115, prövat) låter `SUPABASE_PROJECT_ID` i miljön gå före `project_id` i config.toml, och läser en `.env` i den katalog den körs från och i projektmappen.
+ * Supabase CLI (2.115, prövat) låter `SUPABASE_PROJECT_ID` i miljön gå före `project_id` i config.toml, och läser `.env*` i projektmappen (`--workdir`) och i `supabase/` under den (läst i CLI:ns egen källa; inte i
+ * den katalog den körs från, men en annan version kan göra det, och därför körs den därifrån också).
  * Vakten (`assertOwnProject`) läser bara filen: utan det här kunde den godkänna `rastra-provmiljo` medan CLI:n startade, stoppade och pekade `status` mot en annan lokal Supabase på datorn.
  */
 export function supabaseCliEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -75,9 +76,9 @@ export function supabaseCliEnvironment(env: Readonly<Record<string, string | und
   return { ...kept, DO_NOT_TRACK: '1' };
 }
 
-/** De filer i en katalog som Supabase CLI läser miljövariabler ur (`.env`, `.env.local` …; inte exempelfilen). Projektmappen ska inte ha någon: de kan byta projekt-id under vakten. */
+/** De filer i en katalog som Supabase CLI läser miljövariabler ur (`.env`, `.env.local` …; inte exempelfilen; utan hänsyn till skiftläge, för macOS och Windows öppnar `.ENV` som `.env`). Projektmappen ska inte ha någon: de kan byta projekt-id under vakten. */
 export function envFilesIn(names: readonly string[]): string[] {
-  return names.filter((name) => /^\.env(\..+)?$/.test(name) && name !== '.env.example');
+  return names.filter((name) => /^\.env(\..+)?$/i.test(name) && name.toLowerCase() !== '.env.example');
 }
 
 /**

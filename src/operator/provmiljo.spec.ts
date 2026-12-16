@@ -14,6 +14,7 @@ import {
   LOGINS,
   PROVMILJO,
   SCHOOLS,
+  SUPABASE_PROJECT_LABEL,
   apiEnvironment,
   apiRoleUrl,
   describeEnvironment,
@@ -323,38 +324,86 @@ describe('the project guard: the environment starts, stops and deletes under its
 
   it('names the .env files the CLI reads, and not the example', () => {
     expect(envFilesIn(['config.toml', '.env', '.env.local', '.env.production', '.env.example', 'environment.ts', '.envrc', '.temp'])).toEqual(['.env', '.env.local', '.env.production']);
+    // macOS and Windows are case-insensitive: the CLI's open of `.env` reads a file that is called `.ENV`.
+    expect(envFilesIn(['.ENV', '.Env.Local', '.ENV.EXAMPLE', '.Env.example'])).toEqual(['.ENV', '.Env.Local']);
   });
 
   it('runs the CLI from its own folder with that environment, so the repository\'s .env is not read, and stops by the project id', () => {
     const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    expect(code).toContain('cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env)');
+    // The wrapper in one piece: the caller's options go first, so none of them can change the folder or the environment the CLI is run with.
+    expect(code).toContain("run('supabase', [...args, '--workdir', SUPABASE_DIR], { ...options, cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env) })");
     expect(code).toContain("supabase(['stop', '--project-id', PROVMILJO.supabaseProject])");
     expect(code).not.toMatch(/supabase\(\['stop'\]\)/);
   });
 
-  it('asks Docker and Supabase for nothing outside a short list, in whatever form the command is written: no prune in an argument list, no --all, no shell', () => {
-    // The check above reads `network prune` in one string; the script writes its commands as argument lists (`['network', 'prune', '-f']`), which that pattern does not see.
+  it('refuses a project id other than its own, and an .env in either folder the CLI reads, before every command that calls Docker or Supabase', () => {
+    const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    // The guard is run in main(), once, before the switch that starts each of the four commands.
+    expect(code).toContain("if (['up', 'startlage', 'status', 'down'].includes(command)) guardProject();");
+    expect(code.indexOf('guardProject();')).toBeLessThan(code.indexOf('switch (command)'));
+    expect(code).toContain("assertOwnProject(readFileSync(join(SUPABASE_DIR, 'supabase', 'config.toml'), 'utf8'));");
+    // Supabase CLI 2.115 reads .env* in the project folder (--workdir) and in supabase/ under it, and nowhere else: both are looked in, and one found stops the command.
+    expect(code).toContain("for (const directory of [SUPABASE_DIR, join(SUPABASE_DIR, 'supabase')])");
+    expect(code).toContain('envFilesIn(readdirSync(directory))');
+    expect(code).toContain('if (found.length > 0) throw new Error(');
+    expect(code).toContain('fail((error as Error).message);');
+  });
+
+  it('asks Docker and Supabase for nothing outside a short list, in whatever form the command is written: no prune in an argument list, no --all, no shell, no other way to start a process', () => {
+    // The check below it reads `network prune` in one string; the script writes its commands as argument lists (`['network', 'prune', '-f']`), which that pattern does not see.
     const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     const text = readFileSync(join(ROOT, 'docs', 'provmiljo.md'), 'utf8');
     for (const source of [code, text]) {
       expect(source).not.toMatch(/prune/i);
     }
-    expect(code).not.toMatch(/'--all'|'-a'|'--force'|--volumes|--no-backup|shell\s*:\s*true|'(?:ba|z|da)?sh'|\$\(|\bexec(?:Sync)?\(/);
+    const flag = '(?:--all|-a|--force|--volumes|--volume|-v|--mount|--network|--net|--volumes-from|--privileged|--pid|--no-backup)';
+    expect(code).not.toMatch(new RegExp(`['"\`]${flag}['"\`]|--volumes|--no-backup|shell\\s*:\\s*true|['"\`](?:ba|z|da)?sh['"\`]|\\$\\(|\\bexec(?:File)?(?:Sync)?\\(|\\bfork\\(`));
 
-    const words = (list: string): string[] => [...list.matchAll(/'([^']*)'/g)].map((word) => word[1]!);
-    const calls = (pattern: RegExp): Array<{ list: string; head: string }> => [...code.matchAll(pattern)].map((match) => ({ list: match[1]!.trim(), head: words(match[1]!).slice(0, 2).join(' ') }));
-    const docker = calls(/run\(\s*'docker'\s*,\s*\[([^\]]*)\]/g);
-    const supabase = calls(/(?:\bsupabase\(|run\(\s*'supabase'\s*,)\s*\[(?!\s*\.\.\.)([^\]]*)\]/g);
+    // A process starts in four places and nowhere else: `run` (which spawns `command`), `spawnDetached` (`command` again), and two builds with NODE. What `run` and `spawnDetached` are given is named below.
+    expect(readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8')).toContain("import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';");
+    const first = (pattern: RegExp): string[] => [...new Set([...code.matchAll(pattern)].map((match) => match[1]!.trim()))].sort();
+    expect(first(/\b(?:spawn|spawnSync)\(\s*([^,]+),/g)).toEqual(['NODE', 'command']);
+    expect(first(/(?<!function )\brun\(\s*([^,]+),/g)).toEqual(["'docker'", "'ps'", "'supabase'", 'NODE']);
+    expect(first(/(?<!function )\bspawnDetached\(\s*[^,]+,\s*([^,]+),/g)).toEqual(['NODE']);
 
-    expect(docker.length).toBeGreaterThanOrEqual(8);
-    expect(supabase.length).toBeGreaterThanOrEqual(4);
-    expect(docker.map((call) => call.head).filter((head) => !['info', 'ps -q', 'image inspect', 'build -q', 'rm -f', 'run -d', 'volume ls', 'volume rm'].includes(head))).toEqual([]);
-    expect(supabase.map((call) => call.head).filter((head) => !['status -o', 'start', 'stop --project-id', '--version'].includes(head))).toEqual([]);
-    // The three that remove something name what: the engine's container, a volume that `ownVolumeNames` has passed, and the project's own id.
-    const exact = (calls: Array<{ list: string; head: string }>, head: string): string[] => [...new Set(calls.filter((call) => call.head === head).map((call) => call.list))];
-    expect(exact(docker, 'rm -f')).toEqual(["'rm', '-f', PROVMILJO.solverContainer"]);
-    expect(exact(docker, 'volume rm')).toEqual(["'volume', 'rm', volume"]);
-    expect(exact(supabase, 'stop --project-id')).toEqual(["'stop', '--project-id', PROVMILJO.supabaseProject"]);
+    const norm = (list: string): string => list.replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
+    const lists = (pattern: RegExp): string[] => [...code.matchAll(pattern)].map((match) => norm(match[1]!));
+    // Every `docker` in the script is a call with a list written out in the call, and the list is one of these: nothing is added without this test being read.
+    const docker = lists(/\brun\(\s*'docker'\s*,\s*\[([^\]]*)\]/g);
+    expect([...code.matchAll(/['"`]docker['"`]/g)]).toHaveLength(docker.length);
+    expect(docker.sort()).toEqual(
+      [
+        "'info'",
+        "'ps', '-q', '--filter', `name=^${PROVMILJO.solverContainer}$`",
+        "'ps', '-q', '--filter', `name=^${PROVMILJO.solverContainer}$`",
+        "'image', 'inspect', PROVMILJO.solverImage",
+        "'build', '-q', '-t', PROVMILJO.solverImage, join(ROOT, 'optimization-engine')",
+        "'rm', '-f', PROVMILJO.solverContainer",
+        "'rm', '-f', PROVMILJO.solverContainer",
+        "'run', '-d', '--name', PROVMILJO.solverContainer, '-p', `127.0.0.1:${PROVMILJO.ports.engine}:8000`, '-e', 'APP_ENV=production', '-e', `API_KEY=${PROVMILJO.engineKey}`, '-e', `ALLOWED_ORIGINS=http://localhost:${PROVMILJO.ports.api}`, '-e', `SOLVER_MAX_TIME_SECONDS=${PROVMILJO.solverMaxSeconds}`, PROVMILJO.solverImage",
+        "'volume', 'ls', '-q', '--filter', `label=${SUPABASE_PROJECT_LABEL}=${PROVMILJO.supabaseProject}`",
+        "'volume', 'rm', volume",
+      ].sort(),
+    );
+    // `supabase(...)` is the wrapper (its own folder and environment, `--workdir`); `run('supabase', ...)` is its definition and the preflight's `--version`. Each has its list written out in the call.
+    const supabase = lists(/(?<![\w.])supabase\(\s*\[([^\]]*)\]/g);
+    expect([...code.matchAll(/(?<![\w.])supabase\(/g)]).toHaveLength(supabase.length);
+    expect(supabase.sort()).toEqual(["'start'", "'status', '-o', 'json'", "'stop', '--project-id', PROVMILJO.supabaseProject"]);
+    expect([...code.matchAll(/\brun\(\s*'supabase'/g)]).toHaveLength(2);
+    expect(lists(/\brun\(\s*'supabase'\s*,\s*\[(?!\s*\.\.\.)([^\]]*)\]/g)).toEqual(["'--version'"]);
+    expect(code).toContain("run('supabase', [...args, '--workdir', SUPABASE_DIR]");
+  });
+
+  it('names what it removes and what it starts as its own, and the volumes it removes are the ones Docker lists for its own project label, passed by name', () => {
+    const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    // `docker rm -f` takes the engine's container by `PROVMILJO.solverContainer`, `docker build -t` tags `solverImage`: neither may be a name that is someone else's.
+    expect(PROVMILJO.solverContainer).toBe('rastra-provmiljo-solver');
+    expect(PROVMILJO.solverImage).toBe('rastra-provmiljo-solver');
+    expect(SUPABASE_PROJECT_LABEL).toBe('com.supabase.cli.project');
+    // The only list of volumes that is removed is the one that has been through `ownVolumeNames`.
+    expect(code).toContain("volumes = ownVolumeNames(listed.stdout.split('\\n'));");
+    expect(code).toContain('for (const volume of volumes) {');
+    expect([...code.matchAll(/['"`]volume['"`]\s*,\s*['"`]rm['"`]/g)]).toHaveLength(1);
   });
 
   it('runs no command that tidies Docker as a whole, in the script or in the text: only what it made, by name', () => {

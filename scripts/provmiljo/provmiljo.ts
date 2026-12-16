@@ -83,10 +83,10 @@ function run(command: string, args: readonly string[], options: RunOptions = {})
 
 /**
  * Utan användningsstatistik (DO_NOT_TRACK): ingenting härifrån ska skickas av oss, och inte heller av verktygen vi kör. Körs från Supabase-mappen och utan någon `SUPABASE_*` i miljön:
- * CLI:n läser `.env` i den katalog den körs från (här repots rot, där utvecklarens egen `.env` ligger) och låter `SUPABASE_PROJECT_ID` gå före `project_id` i config.toml (`supabaseCliEnvironment`).
+ * CLI:n (2.115) läser `.env*` i projektmappen och i `supabase/` under den, och låter `SUPABASE_PROJECT_ID` därifrån och ur miljön gå före `project_id` i config.toml (`supabaseCliEnvironment`). Anropets egna val går först i objektet, så att inget anrop kan ändra mapp eller miljö.
  */
 const supabase = (args: readonly string[], options: RunOptions = {}) =>
-  run('supabase', [...args, '--workdir', SUPABASE_DIR], { cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env), ...options });
+  run('supabase', [...args, '--workdir', SUPABASE_DIR], { ...options, cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env) });
 
 /**
  * Före varje kommando: konfigurationen som Supabase startas, stoppas och raderas med har miljöns eget projekt-id och inget annat. Datorn kan ha någons egna lokala Supabase med egna
