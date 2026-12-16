@@ -30,11 +30,13 @@ import {
   apiEnvironment,
   assertOwnProject,
   describeEnvironment,
+  envFilesIn,
   loginsWithPasswords,
   nodeVersionOk,
   ownVolumeNames,
   ownerUrl,
   parseSupabaseStatus,
+  supabaseCliEnvironment,
   webBuildKey,
   webEnvironment,
   type SavedLogin,
@@ -76,8 +78,12 @@ function run(command: string, args: readonly string[], options: RunOptions = {})
   return { status: result.status ?? 1, stdout: String(result.stdout ?? ''), stderr: String(result.stderr ?? '') };
 }
 
-/** Utan användningsstatistik (DO_NOT_TRACK): ingenting härifrån ska skickas av oss, och inte heller av verktygen vi kör. */
-const supabase = (args: readonly string[], options: RunOptions = {}) => run('supabase', [...args, '--workdir', SUPABASE_DIR], { env: { ...process.env, DO_NOT_TRACK: '1' }, ...options });
+/**
+ * Utan användningsstatistik (DO_NOT_TRACK): ingenting härifrån ska skickas av oss, och inte heller av verktygen vi kör. Körs från Supabase-mappen och utan någon `SUPABASE_*` i miljön:
+ * CLI:n läser `.env` i den katalog den körs från (här repots rot, där utvecklarens egen `.env` ligger) och låter `SUPABASE_PROJECT_ID` gå före `project_id` i config.toml (`supabaseCliEnvironment`).
+ */
+const supabase = (args: readonly string[], options: RunOptions = {}) =>
+  run('supabase', [...args, '--workdir', SUPABASE_DIR], { cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env), ...options });
 
 /**
  * Före varje kommando: konfigurationen som Supabase startas, stoppas och raderas med har miljöns eget projekt-id och inget annat. Datorn kan ha någons egna lokala Supabase med egna
@@ -86,6 +92,11 @@ const supabase = (args: readonly string[], options: RunOptions = {}) => run('sup
 function guardProject(): void {
   try {
     assertOwnProject(readFileSync(join(SUPABASE_DIR, 'supabase', 'config.toml'), 'utf8'));
+    // En `.env` i de mappar CLI:n läser kan byta projekt-id under vakten (`SUPABASE_PROJECT_ID`): inga får finnas.
+    for (const directory of [SUPABASE_DIR, join(SUPABASE_DIR, 'supabase')]) {
+      const found = envFilesIn(readdirSync(directory));
+      if (found.length > 0) throw new Error(`${join(directory, found[0]!)} finns, och Supabase CLI läser den. Ta bort den: miljön startas bara med projekt-id i config.toml.`);
+    }
   } catch (error) {
     fail((error as Error).message);
   }
@@ -441,7 +452,7 @@ function down(flags: ReadonlySet<string>): void {
   say(`Gatewayen ${stopProcess('api') ? 'stängdes' : 'körde inte'}.`);
   run('docker', ['rm', '-f', PROVMILJO.solverContainer], { capture: true });
   say('Motorn stängdes.');
-  const stopped = supabase(['stop']);
+  const stopped = supabase(['stop', '--project-id', PROVMILJO.supabaseProject]);
   if (stopped.status !== 0) say('Supabase gick inte att stänga (körde det inte?).');
   if (wipe) {
     // Bara miljöns egna volymer, vid namn: de med projektets etikett, och bara om varje namn är projektets (ownVolumeNames). Inget globalt kommando.

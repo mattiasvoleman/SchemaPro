@@ -18,8 +18,10 @@ import {
   nodeVersionOk,
   ownerUrl,
   parseSupabaseStatus,
+  supabaseCliEnvironment,
   webBuildKey,
   webEnvironment,
+  envFilesIn,
 } from './provmiljo';
 
 /*
@@ -273,6 +275,22 @@ describe('the project guard: the environment starts, stops and deletes under its
     for (const foreign of ['supabase_db_schemapro-lokal', 'supabase_db_rastra-provmiljo-2', 'rastra-provmiljo', 'supabase_db_xrastra-provmiljo', 'supabase_db_visitrack']) {
       expect(() => ownVolumeNames(['supabase_db_rastra-provmiljo', foreign])).toThrow(/Ingenting raderas/);
     }
+  });
+
+  it('keeps every SUPABASE_* variable out of the CLI\'s environment, because the CLI lets SUPABASE_PROJECT_ID go before the project_id the guard has read', () => {
+    const env = supabaseCliEnvironment({ PATH: '/usr/bin', SUPABASE_PROJECT_ID: 'schemapro-lokal', supabase_db_password: 'x', SUPABASE_ACCESS_TOKEN: 'y', HOME: '/home/x', LEFT_OUT: undefined });
+    expect(env).toEqual({ PATH: '/usr/bin', HOME: '/home/x', DO_NOT_TRACK: '1' });
+  });
+
+  it('names the .env files the CLI reads, and not the example', () => {
+    expect(envFilesIn(['config.toml', '.env', '.env.local', '.env.production', '.env.example', 'environment.ts', '.envrc', '.temp'])).toEqual(['.env', '.env.local', '.env.production']);
+  });
+
+  it('runs the CLI from its own folder with that environment, so the repository\'s .env is not read, and stops by the project id', () => {
+    const code = readFileSync(join(ROOT, 'scripts', 'provmiljo', 'provmiljo.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(code).toContain('cwd: SUPABASE_DIR, env: supabaseCliEnvironment(process.env)');
+    expect(code).toContain("supabase(['stop', '--project-id', PROVMILJO.supabaseProject])");
+    expect(code).not.toMatch(/supabase\(\['stop'\]\)/);
   });
 
   it('runs no command that tidies Docker as a whole, in the script or in the text: only what it made, by name', () => {
