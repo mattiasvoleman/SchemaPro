@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { ApiError } from "@/lib/api";
@@ -456,7 +457,8 @@ describe("what the page holds to while a question is on its way and after it (g5
     const asked = (ask.mock.calls[0]![0] as { askId: string }).askId;
     expect(asked).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(cancel).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    // userEvent and not fireEvent: a button in a disabled fieldset cannot be pressed in a browser, and fireEvent does not see that (g769 H1, L9). Avbryt of the question stands outside the fieldset.
+    await userEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
     expect(cancel.mock.calls).toEqual([[asked]]);
     first.unmount();
     // The one that was let go of is not named again.
@@ -488,13 +490,15 @@ describe("what the page holds to while a question is on its way and after it (g5
     expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
     expect(screen.queryByText(/Avbryt släpper frågan/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Fråga motorn$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Avbryt" }));
     // g711 M1: what Avbryt does is the request's own abort (the browser closes the connection, which is all the gateway and the engine go by), and the hint says what it does only while the question is on its way.
     const given = ask.mock.calls[0]![1] as AbortSignal;
     expect(given.aborted).toBe(true);
     expect(screen.queryByText(/Avbryt släpper frågan/)).toBeNull();
     const again = await screen.findByRole("button", { name: /^Fråga motorn$/ });
     expect((again as HTMLButtonElement).disabled).toBe(false);
+    // Avbryt, which had the focus, is gone: the button that asked has it (g769b L1), and not the page behind.
+    await waitFor(() => expect(document.activeElement).toBe(again));
     expect(screen.queryByRole("button", { name: "Avbryt" })).toBeNull();
     answerNow(answerOf({ outcome: "IMPOSSIBLE", status: "INFEASIBLE", placed: [], asked: 1 }));
     await new Promise((resolve) => setTimeout(resolve, 20));
