@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FillChain } from "@/components/schedule/fill-chain";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -52,6 +53,8 @@ let lastTakenToast: string | number | undefined;
 export interface FillDialogProps {
   /** The bricks marked in Att lägga (E5b): offered as a scope of their own, and the one the dialog opens on when there are any. */
   bricks?: readonly TrayBrick[];
+  /** The scope the dialog opens on when no bricks are marked: the toast of a Gör plats asks for the whole school's left over (E20). A class otherwise. */
+  openOn?: FillScope;
   open: boolean;
   onClose: () => void;
   /** Said while Ta in is writing, and when it is done: the toolbar does not draw the dialog anew meanwhile (g683 F12). */
@@ -61,6 +64,8 @@ export interface FillDialogProps {
   revision: number;
   groupById: ReadonlyMap<string, { name: string; gradeLevel?: number | null }>;
   subjectById: ReadonlyMap<string, { name: string }>;
+  /** The page's names of rooms, for the rooms the chain under *I vägen* changes and the room the brick is laid in (E20). Left out, the chain says "byter sal" of a change and names no room. */
+  roomName?: (roomId: string) => string | null | undefined;
   /**
    * The question before a change in Direkt that reaches families (P5, beslut 8; lib/use-direct-reach-ask.tsx `ask`): laying a lesson back from the
    * parking moves published lessons, and the gateway refuses it until the school has answered. Left out, Ta in is run as it is.
@@ -146,7 +151,7 @@ function layableAmong(bricks: readonly TrayBrick[], inScope: (brick: TrayBrick) 
   return bricks.filter((brick) => inScope(brick) && (brick.card !== undefined ? !cut.has(brick.blockId) : !brick.cannotPlace));
 }
 
-export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [] }: FillDialogProps) {
+export function FillDialog({ open, onClose, yearId, revision, groupById, subjectById, guard, declined, onApplied, onRestored, askHandWork, onTaking, bricks = [], openOn = "CLASS", roomName }: FillDialogProps) {
   const t = useTranslations("fillDialog");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
@@ -156,7 +161,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   // A read of its own, with each group's years: the tray panel's read carries none, and under the panel's key this one could be answered by it.
   const { data: tray, isLoading: trayLoading, isFetching: trayFetching, isError: trayFailed, refetch: readTrayAgain } = useQuery({ queryKey: [TRAY_KEY, yearId, revision, "grades"], queryFn: () => fetchTray(yearId, { withGrades: true }), staleTime: 30_000, enabled: open, placeholderData: (previous) => previous });
 
-  const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : "CLASS");
+  const [chosenScope, setScope] = useState<FillScope>(bricks.length > 0 ? "BRICKS" : openOn);
   const [classId, setClassId] = useState("");
   const [grade, setGrade] = useState("");
   // The choice "får flytta" and its cap (E7a PR 2): off, and nothing that stands is moved. What the proposal was asked with is kept with it, since the words under it depend on that.
@@ -769,6 +774,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       time: clockOf(time.startMinutes),
       by: time.by.map((blocker) => t("blocker", { lesson: labelOf(blocker.subjectId, blocker.studentGroupId), what: blocker.what, state: blocker.lessonId === null ? "PROPOSED" : blocker.locked ? "LOCKED" : "FREE" })).join(", "),
     });
+  /** The brick of Att lägga that a left brick is, for the question of its chain: the part (the post, the teacher and the length) is what a brick is told by. */
+  const trayBrickOf = (entry: { postId: string; teacherId: string | null; minutes: number }): TrayBrick | undefined =>
+    tray?.bricks.find((brick) => brick.cannotPlace === null && brick.postId === entry.postId && brick.teacherId === entry.teacherId && brick.minutes === entry.minutes);
   const movedNoWay = askedToMove !== null && proposal !== null && proposal.left.some((entry) => entry.reason === "NO_FREE_START" || entry.reason === "NO_ROOM" || entry.reason === "JUDGE");
   const reasonCounts = figures ? REASONS.flatMap((reason) => (figures.byReason[reason] ? [[reason, figures.byReason[reason]!] as const] : [])) : [];
   /** What the judge said of a place the engine laid, in the sentence the page has for a refused hand edit. */
@@ -1090,6 +1098,10 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                                 t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
                               )}
                               {entry.inTheWay ? <p className={cn("text-xs", movable && "pl-6")}>{t("inTheWay", { times: entry.inTheWay.map(blockedText).join("; ") })}</p> : null}
+                              {/* The whole chain for each of the times (E19): what has to move, and where to, asked of Gör plats when the reader asks. */}
+                              {entry.inTheWay && trayBrickOf(entry)
+                                ? entry.inTheWay.map((time) => <FillChain key={`${time.dayOfWeek}-${time.startMinutes}`} yearId={yearId} revision={revision} brick={trayBrickOf(entry)!} time={time} roomName={roomName} />)
+                                : null}
                             </li>
                           ))}
                         </ul>

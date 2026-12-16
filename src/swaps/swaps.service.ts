@@ -14,7 +14,7 @@ import { clashRefusedConflict } from '../calendar/clash-refusal';
 import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
-import { POSSIBLE_SCORE } from '../calendar/possible-times';
+import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
 import { exemptionKey, exemptionsOf } from '../calendar/lesson-exemption';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -33,6 +33,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
+import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
@@ -49,7 +50,6 @@ import type {
   SwapMove,
   SwapProposal,
   SwapSlot,
-  SwapUnit,
 } from './swap-types';
 import { LESSON_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
@@ -128,7 +128,12 @@ export interface SwapSuggestion {
    */
   makeRoom?: {
     target: SwapSlot;
-    blockers: Array<{ lessonIds: string[]; subjectName: string; groupName: string; isLocked: boolean }>;
+    /**
+     * What stands at the time, a unit at a time (a lesson and the ones that stand beside it: a block, a half class, a replacing group). `lessonIds` is every member. `isLocked` is whether any member is:
+     * `lockedLessonIds` are the members that are (Gör plats keeps a lesson from a förläggning as locked too), and `releasableLessonIds` the ones among them that *Lås upp* hands to the engine (E20,
+     * g768 M1, M2: the button that hands them over names and sends only those, and is not offered for a lesson that a förläggning, an exemption or another class keeps with the school).
+     */
+    blockers: SwapBlocker[];
     stuck?: 'CLOSED' | 'LOCKED_IN_THE_WAY' | 'TOO_MANY';
     depth: number;
     /** Landings were tried for the units that go among the ones that stand in the way of fewest others, and the rest were not asked. */
@@ -459,10 +464,11 @@ export class SwapsService {
       await reads.warm(tx, data);
       // The school's rooms and what each lesson needs of one (E3's reading of them), for the lesson that has to go to another room: read only
       // when the page asked for it. A page that does not send `otherRooms` gets what it got before the rooms, and reads nothing of them.
-      const roomWorld =
-        ask.otherRooms === true
-          ? makeRoomWorldOf(await this.possible.worldOf(tx, data, context, unplaced ? [...data.lessons, lesson] : data.lessons), { otherRooms: true })
-          : makeRoomWorldOf({ context, rooms: [], needsOf: () => null });
+      // E19: a brick (or a lesson on the tray) that has no room is given the first free room that the board's order (`roomsByFit`, E18; not the engine's) would choose at the time it is laid, which needs the rooms too, unless the schemaläggare chose
+      // *Utan sal* (`keepRoomless`) or the unit is more than one lesson (a block's lessons keep the rooms they have, as `probeAt`'s `single` has it).
+      const givesRoom = unplaced && lesson.roomId === null && ask.keepRoomless !== true && unit.members.length === 1;
+      const rooms = ask.otherRooms === true || givesRoom ? await this.possible.worldOf(tx, data, context, unplaced ? [...data.lessons, lesson] : data.lessons) : null;
+      const roomWorld = ask.otherRooms === true && rooms !== null ? makeRoomWorldOf(rooms, { otherRooms: true }) : makeRoomWorldOf({ context, rooms: [], needsOf: () => null });
       const searching = Date.now();
 
       const length = unit.slot.endMinutes - unit.slot.startMinutes;
@@ -491,6 +497,23 @@ export class SwapsService {
         maxCandidates: ROOM_MAX_CANDIDATES,
       });
 
+      /**
+       * The room the brick is laid in (E19): the one the search found for it, or its own, or, when it has none, the first free room that fits at the time it is laid and once the lessons
+       * of the proposal have moved (the rooms they leave are free, the rooms they move into are not). None when no room is free then, as it was before; it is then laid with no room.
+       */
+      const roomOfLay = (proposal: (typeof result.proposals)[number]): string | null => {
+        const kept = proposal.moves.find((move) => move.lessonId === lesson.id)?.room?.to ?? lesson.roomId;
+        if (kept !== null || !givesRoom || rooms === null) return kept;
+        const moving = proposal.moves.filter((move) => !unplacedIds.has(move.lessonId));
+        const leaving = new Set(moving.map((move) => move.lessonId));
+        const landing = context.landingsOf(unit, at)[0];
+        if (landing === undefined) return null;
+        const taken = moving.flatMap((move) => {
+          const room = move.room?.to ?? context.lessonById.get(move.lessonId)?.roomId ?? null;
+          return room === null ? [] : [{ roomId: room, to: move.to }];
+        });
+        return freeRoomFor(rooms, landing, leaving, leaving, taken)?.id ?? null;
+      };
       const viewed = result.proposals.map((proposal) => {
         const standing = proposal.moves.filter((move) => !unplacedIds.has(move.lessonId));
         const view = this.viewOf(data, context, {
@@ -515,13 +538,15 @@ export class SwapsService {
                   teacherId: lesson.teacherId,
                   coTeacherId: lesson.coTeacherId,
                   // The room it is laid in: its own, or the one the search found for it (the brick is the first of the moves, which `standing` leaves out).
-                  roomId: proposal.moves.find((move) => move.lessonId === lesson.id)?.room?.to ?? lesson.roomId,
+                  roomId: roomOfLay(proposal),
                   slot: at,
                 },
               }
             : {}),
         };
       });
+      // The proposals that lay the brick in a room come before those that lay it with none, each group in the order the search gave (E19: a brick laid with no room is laid "utan sal").
+      if (givesRoom) viewed.sort((a, b) => Number(a.lay?.roomId == null) - Number(b.lay?.roomId == null));
       const timezone = viewed.length > 0 ? await this.timezoneOf(tx, data.schoolId) : null;
       const removals =
         timezone !== null && (await publishModeOf(tx, data.schoolId)) !== 'DRAFT'
@@ -530,12 +555,6 @@ export class SwapsService {
       const proposals = viewed.map((proposal, index) => ({ ...proposal, removedCalendarLessons: removals[index] ?? 0 }));
       await this.recordPostReads(tx, data, proposals, user, alsoTeacherIds);
 
-      const nameOf = (blocking: SwapUnit) => ({
-        lessonIds: blocking.members.map((member) => member.id),
-        subjectName: blocking.members[0]!.subjectName,
-        groupName: blocking.members[0]!.groupName,
-        isLocked: blocking.locked,
-      });
       return {
         lessonId: isNewLesson(lesson.id) ? '' : lesson.id,
         academicYearId: found.academicYearId,
@@ -544,7 +563,7 @@ export class SwapsService {
         proposals,
         makeRoom: {
           target: at,
-          blockers: result.blockers.map(nameOf),
+          blockers: result.blockers.map(blockerOf),
           ...(result.stuck ? { stuck: result.stuck } : {}),
           depth,
           landingsCut: result.landingsCut,

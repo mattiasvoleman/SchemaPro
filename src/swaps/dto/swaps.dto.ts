@@ -58,6 +58,14 @@ export class MakeRoomDto {
   @IsOptional()
   @IsBoolean()
   otherRooms?: boolean;
+
+  /**
+   * E19 (g765): a brick that has no room is laid in the first free room that fits when it is laid (the form's field shows the same), unless the schemaläggare chose *Utan sal*, which is said
+   * with this. A page that does not know the field leaves it out, and a brick with no room is given one if one is free. False when left out.
+   */
+  @IsOptional()
+  @IsBoolean()
+  keepRoomless?: boolean;
 }
 
 /**

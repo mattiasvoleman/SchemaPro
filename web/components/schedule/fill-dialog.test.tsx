@@ -121,6 +121,15 @@ describe("what it asks for", () => {
     expect(propose.mock.calls[2]![0]).toEqual({ academicYearId: "y1", scope: "SCHOOL" });
   });
 
+  it("opens on the whole school when it is asked to (the toast of a Gör plats, E20), and asks for the school", async () => {
+    view({ openOn: "SCHOOL" });
+    const school = await screen.findByRole("radio", { name: "Hela skolan (5 kvar)" });
+    expect((school as HTMLInputElement).checked).toBe(true);
+    pressed(/^Föreslå$/);
+    await waitFor(() => expect(propose).toHaveBeenCalledTimes(1));
+    expect(propose.mock.calls[0]![0]).toEqual({ academicYearId: "y1", scope: "SCHOOL" });
+  });
+
   it("says there is nothing to lay when the tray is empty, and offers no proposal", async () => {
     fetchTray.mockResolvedValue({ ...TRAY, bricks: [], tally: { ...TRAY.tally, left: 0 }, groups: [] });
     view();

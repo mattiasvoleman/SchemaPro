@@ -125,7 +125,8 @@ export interface SwapSuggestion {
   /** Gör plats: what the asked time holds, and why nothing could be offered when that is known beforehand. */
   makeRoom?: {
     target: SwapSlot;
-    blockers: Array<{ lessonIds: string[]; subjectName: string; groupName: string; isLocked: boolean }>;
+    /** What stands at the time, a unit at a time: `lockedLessonIds` the members that are locked, and `releasableLessonIds` those among them that *Lås upp* hands to the engine (E20). Absent from a gateway before E20. */
+    blockers: Array<{ lessonIds: string[]; subjectName: string; groupName: string; isLocked: boolean; lockedLessonIds?: string[]; releasableLessonIds?: string[] }>;
     stuck?: "CLOSED" | "LOCKED_IN_THE_WAY" | "TOO_MANY";
     depth: number;
     landingsCut: boolean;
@@ -233,11 +234,18 @@ export interface MakeRoomAsk {
   lessonId?: string;
   brick?: Record<string, unknown>;
   limit?: number;
-  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number; otherRooms?: boolean };
+  makeRoom?: { dayOfWeek: number; startTime: string; depth?: number; otherRooms?: boolean; keepRoomless?: boolean };
 }
+
+/** What every list that shows where a lesson stands, or whether it is locked, reads from: out of date after an apply and after a hand-over of locks (E20). */
+const LESSON_LISTS = ["masterLessons", "scheduleVersions", "calendarLessons", "teacherLessons", "dayLessons", "teacherAbsenceLessons", "lesson"] as const;
 
 export function useSwaps() {
   const queryClient = useQueryClient();
+  /** The lists are read again: after an apply, and after *Lämna de låsta till motorn*, which writes the locks and a version and moves nothing. */
+  const refresh = () => {
+    for (const key of LESSON_LISTS) void queryClient.invalidateQueries({ queryKey: [key] });
+  };
 
   /*
    * A mutation, not a query, although nothing is written: the answer is about
@@ -264,20 +272,8 @@ export function useSwaps() {
   const apply = useMutation({
     mutationFn: (body: ReturnType<typeof applyBody>) =>
       api.post<SwapApplyResult>("/api/v1/swaps/apply", body),
-    onSuccess: () => {
-      for (const key of [
-        "masterLessons",
-        "scheduleVersions",
-        "calendarLessons",
-        "teacherLessons",
-        "dayLessons",
-        "teacherAbsenceLessons",
-        "lesson",
-      ]) {
-        void queryClient.invalidateQueries({ queryKey: [key] });
-      }
-    },
+    onSuccess: refresh,
   });
 
-  return { suggest, pair, apply };
+  return { suggest, pair, apply, refresh };
 }

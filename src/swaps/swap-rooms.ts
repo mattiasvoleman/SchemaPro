@@ -22,7 +22,7 @@ import type { SwapSlot, SwapUnit } from './swap-types';
  *      not help. A lesson that stands in the way for the teacher or the class is still in the way: it is named and has to move, as it
  *      did (the landing is offered with those, `bare.lessons`). What the room saves is the holder of the own room, when that holder is not
  *      in the way for another reason too, or the own room's weekly row or another school's hold on it.
- *   3. The room is the BEST that fits and is free, in the generator's order (its own kind, the smallest that is big enough, its own building), and one
+ *   3. The room is the BEST that fits and is free, in the board's order (its own kind, then a kind of room that no subject demands before one that some subject does (E18), the smallest that is big enough, its own building), and one
  *      the school's LOCK rules for the lesson's subject and years allow (calendar/room-locks.ts):
  *      one room per landing and not every room that would do, so that a landing is two ways at most, and the list a person reads is not
  *      the same times over again in every room of the school. Free is as the school stood: no lesson of the school is in it then, no row

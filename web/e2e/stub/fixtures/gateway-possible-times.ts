@@ -68,6 +68,27 @@ function subjectOf(body: Pick<Body, "lessonId" | "brick">) {
   return lesson ? { ...lesson, unplaced: false } : null;
 }
 
+/** The stub judge's answer for a lesson (or brick) that would start at `start` on `day` and last `length` minutes: the clash rule's three arms and the class's meal. */
+function answerFor(lesson: NonNullable<ReturnType<typeof subjectOf>>, length: number, day: number, start: number): Answer {
+  const own = { day: lesson.dayOfWeek, start: minutes(lesson.startTime) };
+  if (!lesson.unplaced && day === own.day && start === own.start) return { kind: "STANDS" };
+  const end = start + length;
+  if (LUNCH_SITTINGS.some((sitting) => sitting.studentGroupId === lesson.studentGroupId && sitting.dayOfWeek === day && overlaps(start, end, minutes(sitting.startTime), minutes(sitting.endTime)))) {
+    return { kind: "CLOSED", code: "LUNCH", params: {} };
+  }
+  const holding = MASTER_LESSONS.filter(
+    (other) =>
+      other.id !== lesson.id &&
+      !other.isParked &&
+      other.dayOfWeek === day &&
+      overlaps(start, end, minutes(other.startTime), minutes(other.endTime)) &&
+      (other.studentGroupId === lesson.studentGroupId || (lesson.teacherId !== null && (other.teacherId === lesson.teacherId || other.coTeacherId === lesson.teacherId)) || (lesson.roomId !== null && other.roomId === lesson.roomId)),
+  );
+  if (holding.length === 0) return { kind: "FREE" };
+  if (holding.length === 1 && !holding[0]!.isLocked) return { kind: "IN_THE_WAY", blockerId: holding[0]!.id };
+  return { kind: "CROWDED", units: holding.length, locked: holding.some((other) => other.isLocked) };
+}
+
 function possibleTimes(context: GatewayContext): unknown {
   if (!context.person) return new Reply(401, { message: "Unauthorized" });
   const body = (context.body ?? {}) as Body;
@@ -80,24 +101,7 @@ function possibleTimes(context: GatewayContext): unknown {
   const length = minutes(lesson.endTime) - minutes(lesson.startTime);
   const own = { day: lesson.dayOfWeek, start: minutes(lesson.startTime) };
 
-  const answerAt = (day: number, start: number): Answer => {
-    if (!lesson.unplaced && day === own.day && start === own.start) return { kind: "STANDS" };
-    const end = start + length;
-    if (LUNCH_SITTINGS.some((sitting) => sitting.studentGroupId === lesson.studentGroupId && sitting.dayOfWeek === day && overlaps(start, end, minutes(sitting.startTime), minutes(sitting.endTime)))) {
-      return { kind: "CLOSED", code: "LUNCH", params: {} };
-    }
-    const holding = MASTER_LESSONS.filter(
-      (other) =>
-        other.id !== lesson.id &&
-        !other.isParked &&
-        other.dayOfWeek === day &&
-        overlaps(start, end, minutes(other.startTime), minutes(other.endTime)) &&
-        (other.studentGroupId === lesson.studentGroupId || (lesson.teacherId !== null && (other.teacherId === lesson.teacherId || other.coTeacherId === lesson.teacherId)) || (lesson.roomId !== null && other.roomId === lesson.roomId)),
-    );
-    if (holding.length === 0) return { kind: "FREE" };
-    if (holding.length === 1 && !holding[0]!.isLocked) return { kind: "IN_THE_WAY", blockerId: holding[0]!.id };
-    return { kind: "CROWDED", units: holding.length, locked: holding.some((other) => other.isLocked) };
-  };
+  const answerAt = (day: number, start: number): Answer => answerFor(lesson, length, day, start);
 
   const days = [1, 2, 3, 4, 5].map((dayOfWeek) => {
     const runs: Array<Record<string, unknown>> = [];
@@ -212,7 +216,46 @@ function roomChoices(context: GatewayContext): unknown {
   return { academicYearId: lesson.academicYearId, lessonId: lesson.unplaced ? null : lesson.id, className: className(lesson.studentGroupId), subjectName: subjectName(lesson.subjectId), dayOfWeek: day, startMinutes: start, endMinutes: end, rooms };
 }
 
+/**
+ * "Vad kan ligga här?" (POST /master-lessons/what-fits-here): each candidate is judged by the same stub judge as the possible times, at the day and clock asked.
+ * The ones that are free fit, best first, with the first room of the fixture school that nobody stands in at that time (a brick has none of its own), and
+ * `roomless` when there is none; the rest say what holds the time. A stand-in for the answer's SHAPE (src/calendar/what-fits.service.ts).
+ */
+function whatFitsHere(context: GatewayContext): unknown {
+  if (!context.person) return new Reply(401, { message: "Unauthorized" });
+  const body = (context.body ?? {}) as { academicYearId?: string; dayOfWeek?: number; startTime?: string; candidates?: Array<Pick<Body, "lessonId" | "brick">> };
+  const day = body.dayOfWeek ?? 1;
+  const start = minutes(body.startTime ?? "08:00");
+  const blockers: Record<string, unknown> = {};
+  const answers = (body.candidates ?? []).map((candidate, index) => {
+    const lesson = subjectOf(candidate);
+    if (!lesson) return { index, lessonId: null, className: "", subjectName: "", minutes: 0, answer: "UNJUDGED", rank: null };
+    const length = minutes(lesson.endTime) - minutes(lesson.startTime);
+    const base = { index, lessonId: lesson.unplaced ? null : lesson.id, className: className(lesson.studentGroupId), subjectName: subjectName(lesson.subjectId), minutes: length, rank: null as number | null };
+    const answer = answerFor(lesson, length, day, start);
+    if (answer.kind === "FREE") {
+      const taken = new Set(MASTER_LESSONS.filter((other) => !other.isParked && other.dayOfWeek === day && overlaps(start, start + length, minutes(other.startTime), minutes(other.endTime))).map((other) => other.roomId));
+      const room = ROOM_LIST.find((candidateRoom) => !taken.has(candidateRoom.id));
+      return { ...base, answer: "FREE", lessons: [{ lessonId: "", roomId: room?.id ?? null, startMinutes: start, endMinutes: start + length }], roomChanged: false, roomless: room === undefined };
+    }
+    if (answer.kind === "IN_THE_WAY") {
+      const other = MASTER_LESSONS.find((entry) => entry.id === answer.blockerId)!;
+      blockers[other.id] = { lessonId: other.id, className: className(other.studentGroupId), subjectName: subjectName(other.subjectId), dayOfWeek: other.dayOfWeek, startMinutes: minutes(other.startTime), endMinutes: minutes(other.endTime), isLocked: other.isLocked };
+      return { ...base, answer: "IN_THE_WAY", blockerId: other.id };
+    }
+    if (answer.kind === "CLOSED") return { ...base, answer: "CLOSED", code: answer.code, params: answer.params };
+    if (answer.kind === "CROWDED") return { ...base, answer: "CROWDED", units: answer.units, locked: answer.locked };
+    return { ...base, answer: "STANDS" };
+  });
+  const fitting = answers.filter((entry) => entry.answer === "FREE").sort((a, b) => Number((a as { roomless?: boolean }).roomless === true) - Number((b as { roomless?: boolean }).roomless === true) || a.index - b.index);
+  fitting.forEach((entry, rank) => {
+    entry.rank = rank + 1;
+  });
+  return { academicYearId: body.academicYearId ?? "", dayOfWeek: day, startMinutes: start, answers, fits: fitting.map((entry) => entry.index), blockers, stats: { candidates: answers.length, judged: fitting.length, refused: 0, truncated: false, elapsedMs: 0 } };
+}
+
 export const possibleTimesRoutes: GatewayRoute[] = [
   route("POST", "/api/v1/master-lessons/possible-times", possibleTimes),
   route("POST", "/api/v1/master-lessons/room-choices", roomChoices),
+  route("POST", "/api/v1/master-lessons/what-fits-here", whatFitsHere),
 ];

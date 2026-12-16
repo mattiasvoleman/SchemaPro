@@ -46,6 +46,10 @@ export interface PossibleOption {
   endMinutes: number;
   lessons: Array<{ lessonId: string; roomId: string | null; startMinutes: number; endMinutes: number }>;
   roomChanged: boolean;
+  /** E19: a lesson that stands nowhere yet would stand there with no room, though the school's rooms are the question: no room the generator would choose is free then. The times with a room come first. Absent from a gateway that does not say. */
+  roomless?: boolean;
+  /** E19: no room was given, and a room that several lessons may share is free as far as the prune can say: one may be chosen when it is laid. Absent from a gateway that does not say. */
+  sharedRoom?: boolean;
   costs: PossibleCost[];
   wishes: { met: number; avoided: number };
   score: number;
@@ -199,6 +203,8 @@ export function costWords(option: PossibleOption): string[] {
   if (option.wishes.met > 0) words.push("wishMet");
   if (option.wishes.avoided > 0) words.push("wishBroken");
   if (option.roomChanged) words.push("roomChanged");
+  if (option.roomless) words.push("roomless");
+  if (option.sharedRoom) words.push("sharedRoom");
   return words;
 }
 

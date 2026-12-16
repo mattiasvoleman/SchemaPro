@@ -1460,7 +1460,7 @@ export default function TimetablePage() {
           <DialogLoadBoundary onError={() => setTrayFailed(true)}>
             <Suspense fallback={null}>
               <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
-              <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
+              <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
@@ -2101,6 +2101,19 @@ export default function TimetablePage() {
               onCreate={() => void doCreate()}
               pending={createLesson.isPending}
               none={NONE}
+              whatFits={
+                !readOnly && shownYear
+                  ? {
+                      yearId: shownYear.id,
+                      revision: lessonsReadAt,
+                      guard: directReach.ask,
+                      onLaid: () => {
+                        setCreating(null);
+                        setSlotMatches(null);
+                      },
+                    }
+                  : undefined
+              }
             />
           </Suspense>
         )}
