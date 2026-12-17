@@ -16,7 +16,7 @@ import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placemen
 import { lockPostForShares } from '../resources/requirement-shares';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { LayBrickDto } from './dto/lay-brick.dto';
-import { BOARD_ROOM_NOT_ALLOWED, layRoomRefusal } from './lay-room';
+import { layRoomRefusal, roomNotAllowed } from './lay-room';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from './own-of-lesson';
 import { boardPostOf, boardPostShape, coveringLocksOf, type BoardPartView, type BoardPost, type BoardPostView, type KeptForCount } from '../requirement-placements/placement-board';
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
@@ -260,13 +260,7 @@ export class BoardTrayService {
     const own = roomId === null || at.lessonId === undefined || !at.ownLessonIds.has(at.lessonId) ? at.own : (at.own ?? (await readOwnOfLessons(tx, [at.lessonId])).get(at.lessonId));
     const refusedRoom =
       roomId === null ? null : await layRoomRefusal(tx, user, { academicYearId: at.academicYearId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, roomId, ...attendanceOf(brick.studentGroupId, own) }, at.roomLocks);
-    if (refusedRoom !== null) {
-      throw new ConflictException({
-        message: 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet): välj en annan sal eller lägg den utan sal.',
-        code: BOARD_ROOM_NOT_ALLOWED,
-        params: { roomId: roomId!, reason: refusedRoom },
-      });
-    }
+    if (refusedRoom !== null) throw roomNotAllowed(roomId!, refusedRoom, undefined, 409);
     const endTime = clockOf(Number(at.startTime.slice(0, 2)) * 60 + Number(at.startTime.slice(3, 5)) + brick.minutes);
     if (at.lessonId !== undefined) {
       // The brick that is a lesson on the tray: only one of the part's own (the tray names them, and no other), moved back where it was put.

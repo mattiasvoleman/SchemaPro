@@ -170,6 +170,27 @@ async function main() {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [`${SLUG}-andra`]);
     });
 
+    await check('(as-j) a room the generator would not put the lesson in is a 400 BOARD_ROOM_NOT_ALLOWED with the room, the reason and the lesson, and nothing is written, however the request was made (g771 L3)', async () => {
+      assert.ok(proposal);
+      const given = proposal.moves.find((m) => m.room)!;
+      // R3 has no seat at all: `roomAllowed` says no to it for any class.
+      await owner.query(`UPDATE "Rooms" SET capacity = 0 WHERE id = $1`, [r3]);
+      try {
+        const versions = await count('ScheduleVersions');
+        const body = bodyOf(proposal.moves);
+        type Thrown = { getStatus?: () => number; getResponse?: () => { code?: string; params?: Record<string, string> } };
+        const thrown = await swaps.apply(body as never, a.caller).then(() => null, (error: unknown) => error as Thrown);
+        assert.ok(thrown, 'the apply was refused');
+        assert.equal(thrown.getStatus?.(), 400);
+        assert.deepEqual(thrown.getResponse?.().code, 'BOARD_ROOM_NOT_ALLOWED');
+        assert.deepEqual(thrown.getResponse?.().params, { roomId: given.room!.to, reason: 'SEATS', lessonId: given.lessonId });
+        assert.equal(await count('ScheduleVersions'), versions, 'a refused apply keeps no version');
+        assert.deepEqual(await state(), original);
+      } finally {
+        await owner.query(`UPDATE "Rooms" SET capacity = NULL WHERE id = $1`, [r3]);
+      }
+    });
+
     await check('(as-f) the room is what is judged: R2 kept (X holds it then) and R3 given while another lesson stands in it are double bookings, nothing is written', async () => {
       assert.ok(proposal);
       const versions = await count('ScheduleVersions');

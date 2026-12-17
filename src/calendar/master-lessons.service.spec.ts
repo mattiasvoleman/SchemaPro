@@ -19,6 +19,8 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
+import * as layRoom from '../board-tray/lay-room';
+import type { RoomRefusal } from '../board-tray/lay-room';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -667,6 +669,33 @@ describe('MasterLessonsService', () => {
       await expect(
         service.create(createDto(), testUser()),
       ).rejects.toMatchObject({ code: 'P2003' });
+    });
+
+    it('warns of a room the generator would not use for a lesson created in it, and saves it (E18c, g771)', async () => {
+      arrangeCreate();
+      const asked = jest.spyOn(layRoom, 'roomRefusalOf').mockResolvedValue({
+        reason: 'SEATS',
+        room: { id: ROOM_ID, name: 'Sal 12', capacity: 24, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null },
+        subjectName: 'Idrott',
+        groupName: '7A',
+        requiredRoomTypeId: null,
+        size: 30,
+        minGradeLevel: null,
+        maxGradeLevel: null,
+      });
+      const saved = await service.create(createDto(), testUser());
+      expect(tx.masterLesson.create).toHaveBeenCalled();
+      expect(saved.warnings).toEqual(expect.arrayContaining([{ code: 'ROOM_TOO_SMALL', params: { requirement: 'Idrott för 7A', room: 'Sal 12', seats: 24, size: 30 } }]));
+      const [, , brick, known] = asked.mock.calls[0]!;
+      expect(brick).toMatchObject({ academicYearId: YEAR_ID, roomId: ROOM_ID, subjectId: SUBJECT_ID, studentGroupId: GROUP_ID, extraGroupIds: [EXTRA_GROUP_ID], studentIds: [STUDENT_ID] });
+      expect(known).toMatchObject({ year: { id: YEAR_ID, schoolId: SCHOOL_ID } });
+      // A lesson without a room reads nothing for it.
+      asked.mockClear();
+      tx.masterLesson.create.mockResolvedValue(lessonRecord({ roomId: null }));
+      const parked = await service.create(createDto({ roomId: undefined }), testUser());
+      expect(parked.warnings.filter((warning) => warning.code.startsWith('ROOM_'))).toEqual([]);
+      expect(asked).not.toHaveBeenCalled();
+      jest.restoreAllMocks();
     });
 
     it('persists the tenant from the academic-year row, not from the payload', async () => {
@@ -2880,6 +2909,64 @@ describe('MasterLessonsService', () => {
         return earlier ? earlier(...args) : [];
       });
     };
+
+    describe('a room the generator would not use is told, never refused (E18c, g771)', () => {
+      // What is a room's to say (seats, kind, years, the school's LOCK rules) is lay-room.spec's and the database probe's: here, what the service asks it, when, and how it says what it answers.
+      const refusal = (reason: RoomRefusal['reason']): RoomRefusal => ({
+        reason,
+        room: { id: NEW_ROOM_ID, name: 'Sal 12', capacity: 24, roomTypeId: 'klass', minGradeLevel: 7, maxGradeLevel: 9 },
+        subjectName: 'Idrott',
+        groupName: '7A',
+        requiredRoomTypeId: 'gym',
+        size: 30,
+        minGradeLevel: 4,
+        maxGradeLevel: 6,
+      });
+      const refusedWith = (reason: RoomRefusal['reason'] | null) => jest.spyOn(layRoom, 'roomRefusalOf').mockResolvedValue(reason === null ? null : refusal(reason));
+      const told = (r: { warnings?: Array<{ code: string }> }) => (r.warnings ?? []).filter((warning) => /^ROOM_(KIND|TOO|YEARS|LOCKED)/.test(warning.code));
+      afterEach(() => jest.restoreAllMocks());
+
+      it('saves the room and warns, naming the post, the room and the kind', async () => {
+        arrangeUpdate({}, { roomId: NEW_ROOM_ID });
+        const asked = refusedWith('TYPE');
+        tx.roomType.findUnique.mockResolvedValue({ name: 'Gymnastiksal' });
+        const saved = await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser());
+        expect(tx.masterLesson.update).toHaveBeenCalled();
+        expect(told(saved)).toEqual([{ code: 'ROOM_KIND_MISMATCH', params: { requirement: 'Idrott för 7A', room: 'Sal 12', kind: 'Gymnastiksal' } }]);
+        // Asked of the lesson as it was saved (its room, its classes, its named pupils), with the year and the rosters the judge read: not read again.
+        expect(asked).toHaveBeenCalledTimes(1);
+        const [, , brick, known] = asked.mock.calls[0]!;
+        expect(brick).toMatchObject({ academicYearId: YEAR_ID, roomId: NEW_ROOM_ID, studentGroupId: GROUP_ID });
+        expect(known).toMatchObject({ year: { id: YEAR_ID, schoolId: SCHOOL_ID } });
+        expect(known?.basis).toBeDefined();
+      });
+
+      it('says one sentence for each reason: the seats, the years and the school’s rules, each by its own code', async () => {
+        arrangeUpdate({}, { roomId: NEW_ROOM_ID });
+        refusedWith('SEATS');
+        expect(told(await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser()))).toEqual([{ code: 'ROOM_TOO_SMALL', params: { requirement: 'Idrott för 7A', room: 'Sal 12', seats: 24, size: 30 } }]);
+        refusedWith('YEARS');
+        expect(told(await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser()))).toEqual([{ code: 'ROOM_YEARS_NOT_ALLOWED', params: { requirement: 'Idrott för 7A', room: 'Sal 12', roomYears: '7–9', lessonYears: '4–6' } }]);
+        refusedWith('LOCK');
+        expect(told(await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser()))).toEqual([{ code: 'ROOM_LOCKED_BY_RULE', params: { requirement: 'Idrott för 7A', room: 'Sal 12' } }]);
+      });
+
+      it('says nothing for a room the generator would use, and asks nothing for an edit that left the room as it was or took it off', async () => {
+        arrangeUpdate({}, { roomId: NEW_ROOM_ID });
+        const asked = refusedWith(null);
+        expect(told(await service.update(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser()))).toEqual([]);
+        expect(asked).toHaveBeenCalledTimes(1);
+        // An edit of the clock leaves the room: nothing is read for it, though the room it stands in is a wrong one.
+        asked.mockClear().mockResolvedValue(refusal('TYPE'));
+        arrangeUpdate({}, { roomId: ROOM_ID });
+        expect(told(await service.update(LESSON_ID, { startTime: '09:00', endTime: '10:00' }, testUser()))).toEqual([]);
+        expect(asked).not.toHaveBeenCalled();
+        // A room taken off is no room to ask of.
+        arrangeUpdate({}, { roomId: null });
+        expect(told(await service.update(LESSON_ID, { roomId: null }, testUser()))).toEqual([]);
+        expect(asked).not.toHaveBeenCalled();
+      });
+    });
 
     it('takes the year’s edit lock after reading the lesson and before writing it', async () => {
       arrangeUpdate();

@@ -201,8 +201,9 @@ jobs:
       # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
       # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
       # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together). The entrypoint is
-      # printed and not compared: the runtime stage inherits the node image's (docker-entrypoint.sh, which runs the command), so what it should be is the base image's, and the
-      # spec holds the Dockerfile to naming none of its own. Railway's own start command, set in the service's settings, is not in the repository and is not seen here.
+      # printed and compared with the node image's own (docker-entrypoint.sh, which runs the command): the runtime stage inherits it and names none, and the spec holds the
+      # Dockerfile to naming none of its own, so a FROM that moves to an image with another entrypoint fails here and is a change somebody makes on purpose. Railway's own
+      # start command, set in the service's settings, is not in the repository and is not seen here.
       - name: Check what the image declares
         run: |
           user="$(docker image inspect --format '{{.Config.User}}' schemapro-api:ci)"
@@ -1142,6 +1143,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-annan-sal.ts
+
+      # Salens sort, platser, årskurser och regler vid en handändring (E18c, g771): a hand that gives a lesson a room the generator would not put it in is told, by the reason (the kind of
+      # room, the seats, the years, the school's LOCK rule), as the API role under RLS: on a PATCH and a POST, on Flera på en gång in one transaction, and not again for a room a lay has let
+      # through. It counts the statements the warning adds (A/B against a stub) and drops its school.
+      - name: Salens sort vid en handändring probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-salssort.ts
 
       # Gör plats för en bricka (E5a, g514 L-7): a swap that makes room for a brick and lays it in ONE transaction. The moves and the lay are written
       # together or not at all (a lay refused for a part that has changed, or by the judge, takes the moves back: nothing moved, no lesson, no version, no log

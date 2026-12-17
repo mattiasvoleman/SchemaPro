@@ -12,7 +12,15 @@ Planen lovar ingenting om hur det går. Demoskolans vecka är påhittad och lite
 
 ### 1.1 Miljö
 
-Gör provet i en testmiljö, aldrig i produktion, med demoskolan (del A), Provskolan (del B) och inga riktiga uppgifter. Testmiljön ska ha webben, gatewayen, motorn och en databas, och ett konto med profilen schemaläggare eller full administratör (handbokens 2.2) för demoskolan. Konton läggs upp enligt DEPLOYMENT §7; en person som är inbjuden med en egen adress hindrar en återställning (§37), så använd kontot som seeden gör och länka inloggningen till det (§7).
+Gör provet i **provmiljön**, som beskrivs i [provmiljo.md](provmiljo.md): hela Rastra på en dator, med demoskolan (del A), Provskolan (del B) och en inloggning för schemaläggaren (profilen schemaläggare, handbokens 2.2) i var och en, startad med ett kommando:
+
+```bash
+npm run provmiljo -- up
+```
+
+Kommandot skriver adressen och lösenorden. Det behövs ingen Supabase-användare att göra för hand och ingen databas att sätta upp, och miljön är aldrig produktionen och har inga riktiga uppgifter. Det som behövs på datorn (Docker, Supabase CLI, Node) och hur den stängs står i provmiljo.md.
+
+*I en annan testmiljö* (en egen Supabase och ett eget gateway, aldrig produktion) ska webben, gatewayen, motorn och en databas finnas, och ett konto med profilen schemaläggare eller full administratör för demoskolan. Konton läggs upp enligt DEPLOYMENT §7; en person som är inbjuden med en egen adress hindrar en återställning (§37), så använd kontot som seeden gör och länka inloggningen till det (§7). Resten av planen säger *i provmiljön* där det är något annat än i en annan testmiljö.
 
 ### 1.2 Det demoskolan har, och det den inte har
 
@@ -31,7 +39,15 @@ Den har **inte** en ramtid, en rast, en lokal timplan, en tjänst för någon l�
 
 ### 1.3 Gör demoskolan till startläget
 
-Den som driftar, med tabellägarens uppkoppling (`DIRECT_URL`):
+**I provmiljön**, den som driftar, före varje prov:
+
+```bash
+npm run provmiljo -- startlage
+```
+
+Det ställer både demoskolan och Provskolan i startläget (inga lektioner, ramtider eller raster, och inloggningarna kvar med samma lösenord) och loggar ut den som är inloggad i webben: logga in igen som schemaläggare i demoskolan.
+
+*I en annan testmiljö*, den som driftar, med tabellägarens uppkoppling (`DIRECT_URL`):
 
 ```bash
 npm run db:reset-demo
@@ -48,7 +64,7 @@ Sedan, som en människa i webben, **i den här ordningen** (handbokens 3.7, steg
 4. Öppna **Schemaläggning › Grundschema**. Brädet ska vara tomt, med knappen **Att lägga 86** och texten *0 av 86 lektioner lagda*. Står där ett annat tal, stanna och skriv upp det: demoskolan är då inte i startläget.
 5. **Förkontroll, som inte skriver något.** Tryck **Lägg det som går**, välj **En årskurs** och **Årskurs 7**, tryck **Föreslå** och läs svaret, och tryck sedan **Kasta**. Förväntat med ramtiden ovan (mätt tre gånger, med nya id:n varje gång): *Lade 38 av 44. Ingenting annat flyttades.* och under **Blev över** *6 fick ingen ledig tid med det som ligger.* Står där *Lade 44 av 44*, och ingen **Blev över**, är ramtiden för rymlig: smalna den (08:00–13:00 gav talen ovan), återställ demoskolan och börja om. Talen kan skilja något om koden har ändrats sedan dess; det som ska stämma är att **något** blir över.
 
-Före provet, som tabellägare (läser bara), går det att se att startläget är det väntade:
+Före provet, som tabellägare (läser bara; i provmiljön `docker exec -i supabase_db_rastra-provmiljo psql -U postgres`), går det att se att startläget är det väntade:
 
 ```sql
 SELECT g."name", count(r."id") AS poster, sum(r."lessonsPerWeek") AS lektioner
@@ -70,7 +86,7 @@ Schemaläggaren får handbokens **3.9, *Ditt första schema***, och **5.3, *Din 
 
 ### 1.5 Provskolan, startläget för del B
 
-Den som driftar, med tabellägarens uppkoppling (`DIRECT_URL`):
+**I provmiljön** gör `up` Provskolan och `startlage` gör om den; ingenting mer behövs (inloggningen i nästa stycke finns också). *I en annan testmiljö*, den som driftar, med tabellägarens uppkoppling (`DIRECT_URL`):
 
 ```bash
 npm run db:seed-provskola -- --reset --group-years
@@ -80,7 +96,7 @@ Det tar några sekunder och gör Provskolan (slug `provskolan`, alla personer p�
 
 Skolan har 30 klasser i årskurs 4–9 och 724 lektioner att lägga (**Att lägga 724**), en ramtid 08:15–16:00 med fem minuters växling mellan lektioner, lunch 10:30–13:00 och en stängd eftermiddag för varje lärare. **Inget ligger på brädet**, och ingen ramtid eller rast ska läggas in: skolan är som den är.
 
-**Öppna den i webben.** Provskolans administratör, `admin@provskolan.example.com`, har ingen inloggning. Skapa en Supabase-användare (en som inte redan hör till demoskolan: en inloggning går in i en andra skola bara genom skolans egen inbjudan, DEPLOYMENT §37) och länka raden som tabellägaren (DEPLOYMENT §7: `"authId"` är den enda länken, och ett fel id ger *No active user profile is linked to this account.*):
+**Öppna den i webben.** I provmiljön: logga in som `schemalaggare@provskolan.example.com`; lösenordet skrivs av `up` och av `npm run provmiljo -- status`. *I en annan testmiljö*: Provskolans administratör, `admin@provskolan.example.com`, har ingen inloggning. Skapa en Supabase-användare (en som inte redan hör till demoskolan: en inloggning går in i en andra skola bara genom skolans egen inbjudan, DEPLOYMENT §37) och länka raden som tabellägaren (DEPLOYMENT §7: `"authId"` är den enda länken, och ett fel id ger *No active user profile is linked to this account.*):
 
 ```sql
 UPDATE "Users" SET "authId" = '<Supabase-användarens id>', "invitedAt" = now(), "updatedAt" = now()
