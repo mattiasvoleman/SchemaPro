@@ -1,7 +1,7 @@
 """M14: scripts/bench/first-schedule-own.py, the weeks of "a teacher of their own for each group post" that the measurement runs.
 
 Only the parts that are arithmetic are held here: which posts get a teacher of their own and in which order, what happens to the old teacher's closed times, that nothing else in the week moves, and
-the rows' table. The runs in count mode that the script ends in are a measurement (DEPLOYMENT §35.22), not a test.
+the rows' table. The runs in count mode that the script ends in are a measurement (DEPLOYMENT §35.24), not a test.
 """
 
 from __future__ import annotations

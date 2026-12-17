@@ -2,8 +2,8 @@
 """M14: Frigör tid skarpare. Hjälper en egen lärare för varje gruppost i de trånga årskurserna, och är det lärarna eller deras stängda tider som gör det?
 
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py plan <veckofil>...
-    ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py run  <veckofil>... [--variants a,b] [--seeds 1,2,3] [--budget 60]
-        [--jobs 4] --out raderna.jsonl
+    ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py run  <veckofil>... [--variants a,b] [--seeds 1,2,3] [--mode count|clock]
+        [--budget 60] [--jobs 4] --out raderna.jsonl
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py table raderna.jsonl
 
 En `<veckofil>` är en vecka ur `first-schedule-export.py` (eller `optimization-engine/benchmarks/form_week.py`, för en vecka byggd på en skolas form som ligger utanför repot): en JSON
@@ -13,8 +13,10 @@ VAD DET SVARAR PÅ (omgång 19, M14, efter M13, DEPLOYMENT §35.16). M13 lade en
 inte M10:s vecka. Den körningen tog också bort lärarnas stängda tider (en ny lärare har ingen), den gjordes en gång, i klocktid på en belastad dator. Här mäts det om, så att svaret
 inte hänger på det:
 
-  * **Räkneläge** (`corpus_measure`, mode `count`): en tråd, ett fast frö, och en budget i CP-SAT:s DETERMINISTISKA tid (operationer som räknas, inte sekunder). Talet är detsamma på
-    varje dator och vid varje last, så belastningen avgör ingenting. Sekunderna skrivs ändå, och lasten, som övre gränser.
+  * **Räkneläge** (`--mode count`, förval; `corpus_measure`, mode `count`): en tråd, ett fast frö, och en budget i CP-SAT:s DETERMINISTISKA tid (operationer som räknas, inte sekunder; `--budget`
+    är då deterministiska sekunder per sökning). Talet är detsamma på varje dator och vid varje last, så belastningen avgör ingenting. Sekunderna skrivs ändå, och lasten, som övre gränser.
+  * **Klocktid** (`--mode clock`): alla kärnor, som produktionen, och `--budget` är klocksekunder (540 som produktionen). En körning använder hela datorn, så `--jobs` är 1; sekunderna och lasten
+    skrivs vid varje rad, och ett TIMEOUT på en belastad dator bevisar inget om en ledig. Behövs för de två stora veckorna: i räkneläge kostade en sökning av dem timmar (se DEPLOYMENT §35.24).
   * **Flera frön**: ett frö är ett kast med sökningens tärning. Varje variant körs vid varje frö, och svaret är hur många av fröna som lade en vecka, inte ett frö.
   * **Stängda tider åtskilda från lärarna**: varje variant med egna lärare finns i två skepnader, `keep` (den nya läraren får den gamla lärarens stängda tider, så att det enda som
     skiljer är att lärarens poster inte längre delar lärare) och `drop` (som M13: den nya läraren har inga). Dessutom `open`: veckan som den är men utan en enda stängd tid, för att se om
@@ -139,16 +141,20 @@ def variant_request(doc: dict, variant: str) -> tuple[dict, dict]:
     return relaxed, what
 
 
-def one(job: tuple[str, str, str, int, float]) -> dict:
+def one(job: tuple[str, str, str, int, float, str]) -> dict:
     """One run: a week, a variant, a seed, in count mode. A fresh process for each (the pool never reuses one), so that the memory goes back."""
-    path, name, variant, seed, budget = job
+    path, name, variant, seed, budget, mode = job
     doc = json.loads(Path(path).read_text())
     started = time.monotonic()
-    row: dict = {"week": name, "variant": variant, "seed": seed, "budgetDeterministic": budget, "loadAtStart": uptime()}
+    row: dict = {"week": name, "variant": variant, "seed": seed, "mode": mode, "budget": budget, "loadAtStart": uptime()}
     try:
         request_doc, what = variant_request(doc, variant)
         row.update(what)
-        result = corpus_measure.measure_request(OptimizeScheduleRequest.model_validate(request_doc), mode="count", deterministic_budget=budget, seed=seed)
+        request = OptimizeScheduleRequest.model_validate(request_doc)
+        if mode == "count":
+            result = corpus_measure.measure_request(request, mode="count", deterministic_budget=budget, seed=seed)
+        else:
+            result = corpus_measure.measure_request(request, mode="clock", budget=budget, deterministic_budget=4.0, seed=seed)
         row.update({key: result[key] for key in ("status", "conflictCodes", "firstScheduleDeterministic", "deterministicSeconds", "firstScheduleSeconds", "totalSeconds", "notes") if key in result})
     except Exception as failure:  # a week the engine refuses is an answer too
         row.update({"status": "REFUSED", "error": f"{type(failure).__name__}: {failure}"[:300]})
@@ -185,7 +191,7 @@ def run(args: argparse.Namespace) -> None:
         for line in out.read_text().splitlines():
             if line.strip():
                 r = json.loads(line)
-                done.add((r["week"], r["variant"], r["seed"]))
+                done.add((r["week"], r["variant"], r["seed"], r.get("mode", "count"), r.get("budget", r.get("budgetDeterministic"))))
     jobs = []
     for path in args.weeks:
         name = week_name(path)
@@ -195,9 +201,12 @@ def run(args: argparse.Namespace) -> None:
                 # Without a single closed time `keep`, `drop` and `open` are one and the same week: only `drop` is run, and `open` is not.
                 if not has_closed_times and (variant == "open" or variant.endswith("-keep")):
                     continue
-                if (name, variant, seed) not in done:
-                    jobs.append((path, name, variant, seed, args.budget))
-    print(f"{len(jobs)} runs, {args.jobs} at a time, budget {args.budget} deterministic seconds each; load {uptime()}", flush=True)
+                if (name, variant, seed, args.mode, args.budget) not in done:
+                    jobs.append((path, name, variant, seed, args.budget, args.mode))
+    if args.mode == "clock" and args.jobs != 1:
+        sys.exit("--mode clock uses every core for each run: --jobs 1")
+    unit = "deterministic seconds a search" if args.mode == "count" else "clock seconds"
+    print(f"{len(jobs)} runs, {args.jobs} at a time, {args.mode} mode, budget {args.budget} {unit}; load {uptime()}", flush=True)
     context = multiprocessing.get_context("spawn")
     with concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs, mp_context=context, max_tasks_per_child=1) as pool, out.open("a") as sink:
         futures = [pool.submit(one, job) for job in jobs]
@@ -205,7 +214,8 @@ def run(args: argparse.Namespace) -> None:
             row = future.result()
             sink.write(json.dumps(row) + "\n")
             sink.flush()
-            print(f"{row['week']} {row['variant']} seed {row['seed']}: {row.get('status')} {row.get('firstScheduleDeterministic')} ({row['wallSeconds']} s, {row['maxRssMB']} MB, load {row['loadAtEnd']})", flush=True)
+            work = row.get("firstScheduleDeterministic") if row["mode"] == "count" else row.get("firstScheduleSeconds")
+            print(f"{row['week']} {row['variant']} seed {row['seed']}: {row.get('status')} {work} ({row['wallSeconds']} s, {row['maxRssMB']} MB, load {row['loadAtEnd']})", flush=True)
 
 
 def table(args: argparse.Namespace) -> None:
@@ -229,7 +239,7 @@ def table(args: argparse.Namespace) -> None:
                 share = f"{round(100 * r['postsWithATeacherOfTheirOwnShare'])} %" if "postsWithATeacherOfTheirOwnShare" in r else ""
                 if r.get("status") == "FIRST_SCHEDULE":
                     laid += 1
-                    cells.append(f"{r['firstScheduleDeterministic']}")
+                    cells.append(f"{r['firstScheduleDeterministic'] if r.get('mode', 'count') == 'count' else r['firstScheduleSeconds']}")
                 else:
                     cells.append({"TIMEOUT": "–", "INFEASIBLE": "omöjlig"}.get(str(r.get("status")), str(r.get("status"))))
             print(f"| {variant} | {share} | " + " | ".join(cells) + f" | {laid} of {total} |")
@@ -245,7 +255,8 @@ def main() -> int:
     one_run.add_argument("weeks", nargs="+")
     one_run.add_argument("--variants", default="", help=f"a comma list of {', '.join(VARIANTS)}; all by default")
     one_run.add_argument("--seeds", default="1,2,3")
-    one_run.add_argument("--budget", type=float, default=60.0, help="deterministic seconds a run may use")
+    one_run.add_argument("--mode", choices=("count", "clock"), default="count")
+    one_run.add_argument("--budget", type=float, default=60.0, help="count: deterministic seconds a search may use; clock: seconds on the clock (540 is production's)")
     one_run.add_argument("--jobs", type=int, default=4)
     one_run.add_argument("--out", required=True)
     one_run.set_defaults(handler=run)
