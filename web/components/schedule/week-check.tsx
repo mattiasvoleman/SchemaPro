@@ -16,6 +16,7 @@ import {
 import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import type { WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
@@ -84,8 +85,8 @@ export function WeekCheckPanel({ outcome, pending, asking = false, onRunAnyway, 
   );
 }
 
-/** The year lines: "Åk 9 ligger på minst 97 % av ramtiden." and, for a year the bound puts above it, what it needs. */
-function YearLines({ years }: { years: WeekCheckYear[] }) {
+/** The year lines: "Åk 9 ligger på minst 97 % av ramtiden." and, for a year the bound puts above it, what it needs. `ownTeachers` adds, under each year, where a teacher of their own is needed (the answer; not the question before a run). */
+function YearLines({ years, ownTeachers = false, academicYearId }: { years: WeekCheckYear[]; ownTeachers?: boolean; academicYearId?: string }) {
   const t = useTranslations("weekCheck");
   if (years.length === 0) return null;
   const saysMinutes = years.some((year) => (year.over ? (year.shortMinutes ?? 0) : (year.freeMinutes ?? 0)) > 0);
@@ -107,6 +108,7 @@ function YearLines({ years }: { years: WeekCheckYear[] }) {
                   freeMinutes: year.freeMinutes ?? 0,
                   widenMinutes: year.widenMinutes ?? 0,
                 })}
+            {ownTeachers && year.ownTeacher ? <OwnTeachers year={year.year} ownTeacher={year.ownTeacher} academicYearId={academicYearId} /> : null}
           </li>
         ))}
       </ul>
@@ -177,7 +179,7 @@ function Result({
           )}
           {ok && cut ? t("okCutTitle") : t(`verdict.${result.verdict}`)}
         </p>
-        <YearLines years={result.years} />
+        <YearLines years={result.years} ownTeachers academicYearId={academicYearId} />
         {cut && result.years.length > 0 ? <AtLeastNote /> : null}
         <p className="max-w-prose text-sm text-muted-foreground">
           {ok ? (cut ? t("okCutBody") : t("okBody")) : result.verdict === "TIGHT" ? t("tightBody") : t("impossibleBody")}

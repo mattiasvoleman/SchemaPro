@@ -2688,6 +2688,19 @@
       "confirm": "Kör ändå"
     }
   },
+  "ownTeachers": {
+    "title": "Var behövs en egen lärare?",
+    "hint": "Kontrollerar veckan och visar för varje trång årskurs vilka poster som delar lärare med en annan post i årskursen.",
+    "button": "Visa var",
+    "summary": "Delade lärare i {grades, select, any {klasserna med okänd årskurs} other {åk {grades}}}: {needed, plural, one {# post} other {# poster}} skulle behöva en egen lärare",
+    "explain": "Varje rad är en lärares poster i årskursen. För att varje undervisningsgrupps post ska ha en lärare som ingen annan post i årskursen har skulle de markerade behöva en annan lärare.",
+    "needsOwn": "behöver en egen lärare",
+    "noPromise": "Det säger inte att veckan sedan går att lägga, och lärarna måste finnas.",
+    "year": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden.",
+    "noTightYear": "Kontrollen hittar ingen trång årskurs.",
+    "noneShared": "Ingen lärare i den årskursen står på två poster varav en är en undervisningsgrupps.",
+    "refused": "Veckan kan inte kontrolleras som den är. Kontrollera veckan under Generera för att se varför."
+  },
   "weekCheckChoice": {
     "title": "Om lärare kunde väljas",
     "hint": "Räknar om veckan som om lärarna i de ämnen där flera är behöriga kunde väljas fritt, och som om ett ämne fick en andra lärare. Det kan ta upp till en halv minut. Inget ändras i schemat.",

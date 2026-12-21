@@ -17,6 +17,10 @@ vi.mock("next-intl", () => ({
   },
 }));
 
+vi.mock("@/i18n/navigation", () => ({
+  Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
+}));
+
 afterEach(() => {
   cleanup();
   untranslated.length = 0;
@@ -240,6 +244,37 @@ describe("WeekCheckPanel", () => {
 
     expect(screen.getByText(text)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("where a teacher of their own is needed", () => {
+  const year = {
+    year: 9,
+    demandMinutes: 2120,
+    capacityMinutes: 2275,
+    percent: 93,
+    over: false,
+    ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true }] }] },
+  };
+
+  const draw = (outcome: WeekCheckOutcome, over: Partial<Parameters<typeof WeekCheckPanel>[0]> = {}) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <WeekCheckPanel {...props(outcome, over)} />
+      </QueryClientProvider>,
+    );
+
+  it("is under the tight year in the answer, with a link to each post of the checked läsår", () => {
+    draw({ kind: "result", result: { ...base, verdict: "TIGHT", years: [year] }, academicYearId: "y1" });
+    expect(screen.getByText("ownTeachers.summary(9|1)")).toBeInTheDocument();
+    expect(document.querySelector('a[href*="post=b2"]')).not.toBeNull();
+    expect(document.querySelector('a[href*="year=y1"]')).not.toBeNull();
+  });
+
+  it("is not in the question before a run, which must be answered and not read through", () => {
+    draw({ kind: "result", result: { ...base, verdict: "TIGHT", years: [year] } }, { asking: true });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText(/ownTeachers\./)).toBeNull();
   });
 });
 

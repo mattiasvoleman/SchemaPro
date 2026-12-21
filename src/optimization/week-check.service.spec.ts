@@ -250,6 +250,48 @@ describe('WeekCheckService', () => {
     });
   });
 
+  describe('where a teacher of their own is needed', () => {
+    const sharing = (sharedTeachers: string[][], ownTeacherNeeded: string[]) =>
+      answer({ years: [{ ...answer().years[0]!, sharedTeachers, ownTeacherNeeded }] });
+
+    beforeEach(() => {
+      (proxy as unknown as { postsOf: jest.Mock }).postsOf = jest.fn((ids: string[]) =>
+        new Map(ids.filter((id) => id !== 'anon-gone').map((id) => [id, { id: `real-${id}`, name: `Post ${id}` }])),
+      );
+    });
+
+    it("says the year's shared teachers as the school's posts, and how many would need another, with no id of the engine's left", async () => {
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-b', 'anon-c']], ['anon-b', 'anon-c']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher).toEqual({
+        needed: 2,
+        teachers: [
+          {
+            posts: [
+              { id: 'real-anon-a', name: 'Post anon-a', needsOwn: false },
+              { id: 'real-anon-b', name: 'Post anon-b', needsOwn: true },
+              { id: 'real-anon-c', name: 'Post anon-c', needsOwn: true },
+            ],
+          },
+        ],
+      });
+      expect(Object.keys(view.years[0]!)).not.toContain('sharedTeachers');
+      expect(Object.keys(view.years[0]!)).not.toContain('ownTeacherNeeded');
+    });
+
+    it('leaves out an entry the school has no post for, a teacher then on one post, and the whole of a year with nothing left', async () => {
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-gone']], ['anon-gone']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]).not.toHaveProperty('ownTeacher');
+    });
+
+    it('says nothing for a year with nothing shared, and asks the maps nothing', async () => {
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]).not.toHaveProperty('ownTeacher');
+      expect((proxy as unknown as { postsOf: jest.Mock }).postsOf).not.toHaveBeenCalled();
+    });
+  });
+
   describe("the gateway's own pre-flight", () => {
     const refusal = (summaryCode: string) =>
       ({
