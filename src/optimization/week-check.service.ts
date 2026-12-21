@@ -10,11 +10,13 @@ import {
   WEEK_CHECK_SKIPPED,
   WEEK_CHECK_VERDICTS,
   type AiEngineWeekCheckResponse,
+  type AiEngineWeekCheckYear,
+  type OwnTeacherView,
   type WeekCheckSkipped,
   type WeekCheckView,
   type WeekCheckYear,
 } from './interfaces/week-check.interface';
-import { OptimizationProxyService } from './optimization-proxy.service';
+import { OptimizationProxyService, type AnonMaps } from './optimization-proxy.service';
 import { conflictView, storedOf } from './stored-conflicts';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
@@ -161,7 +163,7 @@ export class WeekCheckService {
 
     const view: WeekCheckView = {
       verdict: response.verdict,
-      years: (response.years ?? []).map(yearOf),
+      years: (response.years ?? []).map((year) => ({ ...yearOf(year), ...this.ownTeacherOf(year, prepared.anonMaps) })),
       conflicts: this.view(this.proxy.realiseConflicts(response.conflicts, prepared.anonMaps)),
       // Only what the web has a sentence for: a name a newer engine adds is
       // not a missing translation on a school's screen.
@@ -176,6 +178,28 @@ export class WeekCheckService {
         `skipped=${view.skipped.join(',')}, ms=${Date.now() - started}]`,
     );
     return view;
+  }
+
+  /**
+   * The year's shared teachers as the school's posts, field by field: the engine's ids are turned back into the posts' own ids and names, and an entry the maps
+   * cannot name is left out. Nothing for a year with nothing shared.
+   */
+  private ownTeacherOf(year: AiEngineWeekCheckYear, maps: AnonMaps): { ownTeacher?: OwnTeacherView } {
+    const shared = year.sharedTeachers ?? [];
+    if (shared.length === 0) return {};
+    const needing = new Set(year.ownTeacherNeeded ?? []);
+    const posts = this.proxy.postsOf(shared.flat(), maps);
+    const teachers = shared
+      .map((ids) => ({
+        posts: ids.flatMap((anon) => {
+          const post = posts.get(anon);
+          return post ? [{ ...post, needsOwn: needing.has(anon) }] : [];
+        }),
+      }))
+      .filter((teacher) => teacher.posts.length > 1);
+    if (teachers.length === 0) return {};
+    const needed = new Set(teachers.flatMap((teacher) => teacher.posts.filter((post) => post.needsOwn).map((post) => post.id))).size;
+    return { ownTeacher: { needed, teachers } };
   }
 
   /**

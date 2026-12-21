@@ -52,11 +52,35 @@ export interface WeekCheckYear {
   shortMinutes?: number;
 }
 
+/** A year as the ENGINE answers it: the figures, and where a teacher of their own is needed, by the payload's anonymous entry ids (app/solver/own_teachers.py). */
+export interface AiEngineWeekCheckYear extends WeekCheckYear {
+  /** Per teacher on two or more of the year's entries, one a teaching group's: those entries. */
+  sharedTeachers?: string[][];
+  /** The teaching-group entries that would need a teacher of their own for none to share one. */
+  ownTeacherNeeded?: string[];
+}
+
+/**
+ * Where a teacher of their own is needed in a tight year, by the school's own posts: never a teacher's name or id. `needed` is how many of the posts would need
+ * another teacher for every teaching-group post of the year to have one that no other post of the year has; it says nothing about whether the week is then laid.
+ */
+export interface OwnTeacherView {
+  needed: number;
+  /** Per shared teacher: the posts that teacher is on. */
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean }> }>;
+}
+
+/** A year as the administrator is shown it. */
+export interface WeekCheckYearView extends WeekCheckYear {
+  /** Absent for a year with nothing shared, and from an engine that says nothing of it. */
+  ownTeacher?: OwnTeacherView;
+}
+
 /** POST /api/v1/check-week, as the engine answers it. */
 export interface AiEngineWeekCheckResponse {
   requestId: string;
   verdict: WeekCheckVerdict;
-  years: WeekCheckYear[];
+  years: AiEngineWeekCheckYear[];
   conflicts?: AiEngineConflictAnalysis | null;
   skipped: string[];
   elapsedMs: number;
@@ -70,7 +94,7 @@ export interface AiEngineWeekCheckResponse {
  */
 export interface WeekCheckView {
   verdict: WeekCheckVerdict;
-  years: WeekCheckYear[];
+  years: WeekCheckYearView[];
   conflicts: {
     summary: string;
     summaryCode: string;
