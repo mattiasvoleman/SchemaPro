@@ -3,7 +3,7 @@
 
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py plan <veckofil>...
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py run  <veckofil>... [--variants a,b] [--seeds 1,2,3] [--mode count|clock]
-        [--budget 60] [--jobs 4] --out raderna.jsonl
+        [--budget 60] [--jobs N] --out raderna.jsonl
     ENGINE_ROOT=<träd>/optimization-engine <venv>/bin/python scripts/bench/first-schedule-own.py table raderna.jsonl
 
 En `<veckofil>` är en vecka ur `first-schedule-export.py` (eller `optimization-engine/benchmarks/form_week.py`, för en vecka byggd på en skolas form som ligger utanför repot): en JSON
@@ -18,18 +18,21 @@ inte hänger på det:
   * **Klocktid** (`--mode clock`): alla kärnor, som produktionen, och `--budget` är klocksekunder (540 som produktionen). En körning använder hela datorn, så `--jobs` är 1; sekunderna och lasten
     skrivs vid varje rad, och ett TIMEOUT på en belastad dator bevisar inget om en ledig. Behövs för de två stora veckorna: i räkneläge kostade en sökning av dem timmar (se DEPLOYMENT §35.24).
   * **Flera körningar**: i räkneläge är ett frö (`--seeds`) ett kast med sökningens tärning. I klockläge sätts inte CP-SAT:s frö, så fröna är bara nummer på upprepningar, och det som skiljer dem är den
-    parallella sökningen själv. Varje variant körs en gång per nummer, och svaret är hur många körningar som lade en vecka.
+    parallella sökningen själv. Varje variant körs en gång per nummer, och svaret är hur många körningar som lade en vecka. `run` hoppar över en (vecka, variant, frö, läge, budget) som redan står
+    i utfilen, så en ny upprepning behöver ett nytt nummer.
   * **Stängda tider åtskilda från lärarna**: varje variant med egna lärare finns i två skepnader, `keep` (den nya läraren får den gamla lärarens stängda tider, så att det enda som
-    skiljer är att lärarens poster inte längre delar lärare) och `drop` (som M13: den nya läraren har inga). Dessutom `open`: veckan som den är men utan en enda stängd tid, för att se om
+    skiljer är att lärarens poster inte längre delar lärare) och `drop` (som M13: den nya läraren har inga). `keep` kopierar bara `constraints` (de stängda tiderna), inte lärarnycklade `teacherWorkRules` eller `teacherDayLimits`, så på en vecka
+    som har sådana är påståendet inte hela sanningen. Dessutom `open`: veckan som den är men utan en enda stängd tid, för att se om
     de är hindret ensamma.
   * **Hur många poster**: den andel av de trånga årskursernas gruppostar som får en egen lärare är 25, 40, 65 och 100 % (`own25` … `own100`), i den trängsta årskursens ordning först, och
-    inom en årskurs efter post-id; skriptet skriver ut vilken andel av ALLA veckans poster det blev.
+    inom en årskurs efter post-id; skriptet skriver ut vilken andel av ALLA veckans poster det blev. En mindre andel samlas därför i den trängsta årskursen i stället för att spridas över
+    de trånga.
 
 En post räknas som en gruppost när den inte står på en klass (`student_group_id` är en undervisningsgrupp), har en lärare och inte har en lärare per lektion (`lesson_teacher_ids`): som
 `first-schedule-free.py own --only every`, vars `keep` det här är utan avdraget. Den nya lärarens id är `uuid5(gammalt id, postens id)`, så att ingen verklig lärare rörs och varje körning av
 samma vecka gör samma id.
 
-En vecka som inte ligger i repot (M11:s) får bara skriva vidare andelar och utfall: raderna ligger i den privata mappen och skriver inga lektionsantal.
+En vecka som inte ligger i repot (M11:s) får bara skriva vidare andelar och utfall: raderna och `plan` skriver också antal poster och lärare, och de ska stanna i den privata mappen.
 """
 
 from __future__ import annotations
@@ -70,14 +73,25 @@ def week_name(path: str) -> str:
     return Path(path).stem
 
 
+class WeekLoadCut(RuntimeError):
+    """The engine's count of the tight years ran into its deadline (`WEEK_LOAD_SECONDS`, four seconds a week)."""
+
+
 def tight_loads(request: OptimizeScheduleRequest) -> list:
-    """The tight years' loads, the tightest first, as the engine's first check reads them (`first-schedule-free.py`)."""
+    """The tight years' loads, the tightest first, as the engine's first check reads them (`first-schedule-free.py`).
+
+    The count stops at its deadline and returns the years it reached, without a word (`week_loads`: "what is not proved is not said"). On a loaded machine that would
+    drop the later years, and with them their posts, from a variant that is then labelled own100 and is something less. It is an error here and not a week with fewer tight years.
+    """
     solver = SchedulerSolver(Settings(SOLVER_MAX_TIME_SECONDS=60, SOLVER_PROBE_SECONDS=0))
     solver.check_week(request)  # builds the grid the week load reads
-    return sorted(
-        (load for _, week in solver._solved_weeks(_weeks_and_requests(request)) for load in solver._week_loads(week)),
-        key=lambda load: -load.load,
-    )
+    loads: list = []
+    for _, week in solver._solved_weeks(_weeks_and_requests(request)):
+        cut: list[bool] = []
+        loads.extend(solver._week_loads(week, cut=cut))
+        if cut:
+            raise WeekLoadCut("the count of the tight years ran into its deadline: a tight year, and its posts, may be missing; run again when the machine is quieter")
+    return sorted(loads, key=lambda load: -load.load)
 
 
 def eligible_in_order(request: OptimizeScheduleRequest) -> list:
@@ -143,7 +157,7 @@ def variant_request(doc: dict, variant: str) -> tuple[dict, dict]:
 
 
 def one(job: tuple[str, str, str, int, float, str]) -> dict:
-    """One run: a week, a variant, a seed, in count mode. A fresh process for each (the pool never reuses one), so that the memory goes back."""
+    """One run: a week, a variant, a seed, in count or clock mode. A fresh process for each (the pool never reuses one), so that the memory goes back."""
     path, name, variant, seed, budget, mode = job
     doc = json.loads(Path(path).read_text())
     started = time.monotonic()
@@ -156,12 +170,15 @@ def one(job: tuple[str, str, str, int, float, str]) -> dict:
             result = corpus_measure.measure_request(request, mode="count", deterministic_budget=budget, seed=seed)
         else:
             result = corpus_measure.measure_request(request, mode="clock", budget=budget, deterministic_budget=4.0, seed=seed)
-        row.update({key: result[key] for key in ("status", "conflictCodes", "firstScheduleDeterministic", "deterministicSeconds", "firstScheduleSeconds", "totalSeconds", "notes") if key in result})
+        # `stages` (the engine's own seconds in each step) and `searches` (each CP-SAT search's status, seconds and deterministic seconds) say which search laid the week, and when.
+        row.update({key: result[key] for key in ("status", "conflictCodes", "firstScheduleDeterministic", "deterministicSeconds", "firstScheduleSeconds", "totalSeconds", "stages", "searches") if key in result})
+    except WeekLoadCut as cut:  # not an answer of the week: the variant was not built
+        row.update({"status": "ERROR", "error": str(cut)})
     except Exception as failure:  # a week the engine refuses is an answer too
         row.update({"status": "REFUSED", "error": f"{type(failure).__name__}: {failure}"[:300]})
     row["wallSeconds"] = round(time.monotonic() - started, 1)
     row["loadAtEnd"] = uptime()
-    row["maxRssMB"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024)  # macOS reports bytes
+    row["maxRssMB"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024 if sys.platform == "darwin" else 1024))  # bytes on macOS, KiB on Linux
     return row
 
 
@@ -184,6 +201,9 @@ def plan(args: argparse.Namespace) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
+    workers = args.jobs if args.jobs is not None else (1 if args.mode == "clock" else 4)
+    if args.mode == "clock" and workers != 1:
+        sys.exit("--mode clock uses every core for each run: --jobs 1")
     variants = [v for v in args.variants.split(",") if v] or VARIANTS
     seeds = [int(s) for s in args.seeds.split(",") if s]
     out = Path(args.out)
@@ -204,12 +224,10 @@ def run(args: argparse.Namespace) -> None:
                     continue
                 if (name, variant, seed, args.mode, args.budget) not in done:
                     jobs.append((path, name, variant, seed, args.budget, args.mode))
-    if args.mode == "clock" and args.jobs != 1:
-        sys.exit("--mode clock uses every core for each run: --jobs 1")
     unit = "deterministic seconds a search" if args.mode == "count" else "clock seconds"
-    print(f"{len(jobs)} runs, {args.jobs} at a time, {args.mode} mode, budget {args.budget} {unit}; load {uptime()}", flush=True)
+    print(f"{len(jobs)} runs, {workers} at a time, {args.mode} mode, budget {args.budget} {unit}; load {uptime()}", flush=True)
     context = multiprocessing.get_context("spawn")
-    with concurrent.futures.ProcessPoolExecutor(max_workers=args.jobs, mp_context=context, max_tasks_per_child=1) as pool, out.open("a") as sink:
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=context, max_tasks_per_child=1) as pool, out.open("a") as sink:
         futures = [pool.submit(one, job) for job in jobs]
         for future in concurrent.futures.as_completed(futures):
             row = future.result()
@@ -225,7 +243,14 @@ def table(args: argparse.Namespace) -> None:
         mine = [r for r in rows if r["week"] == week]
         seeds = sorted({r["seed"] for r in mine})
         print(f"\n{week}\n")
-        print("| variant | posts with their own teacher | " + " | ".join(f"seed {s}" for s in seeds) + " | laid |")
+        # The posts a variant gives a teacher come from the engine's count of the tight years, which stops at a deadline and at a pricing step it could not prove (a second each) and says nothing of
+        # what it did not reach, so on a loaded machine it can give fewer years. WeekLoadCut catches the deadline; this catches the rest: every run of a week must have started from the same posts.
+        eligible = sorted({r["eligiblePosts"] for r in mine if "eligiblePosts" in r})
+        if len(eligible) > 1:
+            print(f"WARNING: the runs did not start from the same posts (eligiblePosts {eligible}); the count of the tight years depended on the load, and the shares below are not one share\n")
+        # In clock mode the number is only the number of a repeat (CP-SAT's seed is not set), so it is not called a seed.
+        column = "run" if all(r.get("mode") == "clock" for r in mine) else "seed"
+        print("| variant | posts with their own teacher | " + " | ".join(f"{column} {s}" for s in seeds) + " | laid |")
         print("|---|---|" + "---|" * (len(seeds) + 1))
         for variant in [v for v in VARIANTS if any(r["variant"] == v for r in mine)]:
             cells, laid, total = [], 0, 0
@@ -258,7 +283,7 @@ def main() -> int:
     one_run.add_argument("--seeds", default="1,2,3")
     one_run.add_argument("--mode", choices=("count", "clock"), default="count")
     one_run.add_argument("--budget", type=float, default=60.0, help="count: deterministic seconds a search may use; clock: seconds on the clock (540 is production's)")
-    one_run.add_argument("--jobs", type=int, default=4)
+    one_run.add_argument("--jobs", type=int, default=None, help="runs at a time; 4 in count mode, 1 (the only value allowed) in clock mode")
     one_run.add_argument("--out", required=True)
     one_run.set_defaults(handler=run)
     one_table = sub.add_parser("table")

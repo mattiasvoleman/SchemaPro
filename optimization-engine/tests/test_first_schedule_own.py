@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from tests import test_week_load as wl
 
 REPO = Path(__file__).resolve().parents[2]
@@ -151,3 +153,98 @@ def test_the_table_counts_the_seeds_that_laid_the_week_and_writes_the_work_of_ea
     out = capsys.readouterr().out
     assert "| as-is |  | – | – | 0 of 2 |" in out
     assert "| own100-keep | 33 % | 12.5 | omöjlig | 1 of 2 |" in out
+
+
+def test_the_table_calls_the_columns_runs_when_the_seed_was_not_set(tmp_path, capsys) -> None:
+    module = _module()
+    for mode, column in (("clock", "run 1"), ("count", "seed 1")):
+        path = tmp_path / f"{mode}.jsonl"
+        path.write_text(json.dumps({"week": "w", "variant": "as-is", "seed": 1, "mode": mode, "status": "TIMEOUT"}))
+        module.table(type("Args", (), {"rows": str(path)})())
+        assert f"| {column} |" in capsys.readouterr().out, mode
+
+
+def test_clock_mode_refuses_more_than_one_run_at_a_time_and_takes_one_by_default(tmp_path, capsys) -> None:
+    module = _module()
+    path = tmp_path / "w.json"
+    path.write_text(json.dumps(_doc()))
+    out = tmp_path / "rows.jsonl"
+    # No variant and no seed leaves no job, so what is printed is only how many runs at a time would have been made.
+    args = {"weeks": [str(path)], "variants": "as-is", "seeds": "", "budget": 540.0, "out": str(out)}
+
+    with pytest.raises(SystemExit, match="--jobs 1"):
+        module.run(type("Args", (), {**args, "mode": "clock", "jobs": 4})())
+    module.run(type("Args", (), {**args, "mode": "clock", "jobs": None})())
+    assert "0 runs, 1 at a time" in capsys.readouterr().out
+
+
+def _two_years(year_8_lessons: int, year_9_lessons: int) -> dict:
+    """Years 8 and 9, each with five classes and ten language groups, the year with more class lessons the tighter: 20 group posts in all."""
+    classes_9 = [str(uuid4()) for _ in range(5)]
+    first = wl._year(class_lessons=year_8_lessons, groups=[str(uuid4()) for _ in range(10)])
+    second = wl._year(class_lessons=year_9_lessons, grade=9, classes=classes_9, groups=[str(uuid4()) for _ in range(10)], teacher_of_three=wl.SHARED_TEACHER)
+    request = {
+        **first,
+        "requirements": [*first["requirements"], *second["requirements"]],
+        "groups": [*first["groups"], *second["groups"]],
+        "groupConflicts": [*first["groupConflicts"], *second["groupConflicts"]],
+        "frameTimes": [*first["frameTimes"], *second["frameTimes"]],
+    }
+    return {"view": "year", "request": request}
+
+
+def _given_a_teacher(doc: dict, variant: str) -> list[str]:
+    """The ids of the posts a variant gave a teacher of their own, in the order the week lists them."""
+    module = _module()
+    request, _ = module.variant_request(doc, variant)
+    was = {r["id"]: r["teacherId"] for r in _normal(doc["request"])["requirements"]}
+    return [r["id"] for r in request["requirements"] if r["teacherId"] != was[r["id"]]]
+
+
+@pytest.mark.parametrize(("year_8", "year_9", "tighter", "other"), [(27, 25, 8, 9), (25, 27, 9, 8)])
+def test_the_tightest_year_is_given_its_teachers_first_and_by_post_id_inside_a_year(year_8: int, year_9: int, tighter: int, other: int) -> None:
+    module = _module()
+    doc = _two_years(year_8, year_9)
+    request = module.OptimizeScheduleRequest.model_validate(doc["request"])
+    assert [load.year for load in module.tight_loads(request)] == [tighter, other]
+    homes = {group["id"] for group in doc["request"]["groups"]}
+    posts = [r for r in doc["request"]["requirements"] if r["studentGroupId"] not in homes]
+    in_order = [r["id"] for grade in (tighter, other) for r in sorted((r for r in posts if r["minGradeLevel"] == grade), key=lambda r: r["id"])]
+    assert len(in_order) == 20
+
+    # 25, 40, 65 and 100 % of 20 posts: 5, 8, 13 and 20, always the first ones of the same order, so each share holds the one before it.
+    assert module.SHARES == (25, 40, 65, 100)  # the shares DEPLOYMENT §35.24 and the manual name
+    for share, count in ((25, 5), (40, 8), (65, 13), (100, 20)):
+        given = _given_a_teacher(doc, f"own{share}-drop")
+        assert set(given) == set(in_order[:count]), f"own{share}"
+        _, what = module.variant_request(doc, f"own{share}-drop")
+        assert what["postsWithATeacherOfTheirOwn"] == count and what["eligiblePosts"] == 20
+
+
+def test_a_count_that_ran_into_its_deadline_is_an_error_and_not_a_week_with_fewer_tight_years(monkeypatch, tmp_path) -> None:
+    module = _module()
+    doc = _two_years(27, 25)
+    request = module.OptimizeScheduleRequest.model_validate(doc["request"])
+    assert len(module.eligible_in_order(request)) == 20
+
+    monkeypatch.setattr(module.SchedulerSolver, "WEEK_LOAD_SECONDS", 0.0)  # a count that has no time: the years it never reached have no row
+
+    with pytest.raises(module.WeekLoadCut):
+        module.tight_loads(request)
+    path = tmp_path / "week.json"
+    path.write_text(json.dumps(doc))
+    row = module.one((str(path), "w", "own100-drop", 1, 1.0, "count"))
+    assert row["status"] == "ERROR" and "deadline" in row["error"] and "postsWithATeacherOfTheirOwn" not in row
+
+
+def test_the_table_warns_when_the_runs_of_a_week_did_not_start_from_the_same_posts(tmp_path, capsys) -> None:
+    module = _module()
+    own = {"week": "w", "variant": "own100-drop", "status": "TIMEOUT", "postsWithATeacherOfTheirOwnShare": 0.3}
+    same = [{**own, "seed": 1, "eligiblePosts": 20}, {**own, "seed": 2, "eligiblePosts": 20}]
+    differ = [{**own, "seed": 1, "eligiblePosts": 20}, {**own, "seed": 2, "eligiblePosts": 10}]
+    for name, rows in (("same", same), ("differ", differ)):
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text("\n".join(json.dumps(row) for row in rows))
+        module.table(type("Args", (), {"rows": str(path)})())
+    out = capsys.readouterr().out
+    assert out.count("WARNING") == 1 and "eligiblePosts [10, 20]" in out

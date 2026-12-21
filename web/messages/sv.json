@@ -2482,7 +2482,7 @@
       "next": {
         "RULES_MEASURED": "Lätta på regeln som raderna under Upptäckta konflikter pekar ut och kör igen.",
         "PROBE_CHANGED_WEEK": "Läs raderna under Upptäckta konflikter: de säger vad provet ändrade i veckan. Det är ingen regel att lätta, utan en ändring av underlaget.",
-        "TIGHT_WEEK": "Frigör tid i de årskurserna: egen lärare per parallell grupp och block, eller vidga ramtiderna. Ingen av dem har räckt i de körningar som gjorts. Bara en egen lärare för varje gruppost i de årskurserna har lagt en vecka, och bara den ena av två som mätts. En körning till på samma underlag ger samma besked. Hur du ändå får ett första schema, med brädet, står i handboken, avsnitt 3.9 Ditt första schema.",
+        "TIGHT_WEEK": "Frigör tid i de årskurserna: egen lärare per parallell grupp och block, eller vidga ramtiderna. Ingen av dem har räckt i de körningar som gjorts. En större ändring, en egen lärare för varje ämne i varje undervisningsgrupp i de årskurserna, har prövats på två veckor: den räckte för veckan med en skolas form och gissade lärare, inte för den påhittade. Det är en mätning och inget löfte, och lärarna måste finnas. En körning till på samma underlag ger samma besked. Hur du ändå får ett första schema, med brädet, står i handboken, avsnitt 3.9 Ditt första schema.",
         "SHORT_CLOCK": "Den här körningen fick kortare tid än motorn brukar ha, och en körning till på samma vecka får oftast ungefär lika kort tid. Hör av dig till den som driver tjänsten.",
         "SLOW_SETUP": "Förberedelserna tar oftast ungefär lika lång tid vid nästa körning på samma vecka. Hör av dig till den som driver tjänsten.",
         "NOTHING_FOUND": "Kör igen. Kontrollera veckan säger om veckan redan är för full innan du kör."
