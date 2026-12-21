@@ -248,3 +248,21 @@ def test_the_table_warns_when_the_runs_of_a_week_did_not_start_from_the_same_pos
         module.table(type("Args", (), {"rows": str(path)})())
     out = capsys.readouterr().out
     assert out.count("WARNING") == 1 and "eligiblePosts [10, 20]" in out
+
+
+def test_the_lists_proposal_gives_a_teacher_to_every_group_post_but_one_of_each_shared_teacher_in_each_year() -> None:
+    module = _module()
+    doc = _two_years(27, 25)
+    request = module.OptimizeScheduleRequest.model_validate(doc["request"])
+    homes = {group["id"] for group in doc["request"]["groups"]}
+    shared = [r for r in doc["request"]["requirements"] if r["teacherId"] == wl.SHARED_TEACHER and r["studentGroupId"] not in homes]
+    assert len(shared) == 6, "three groups of each year are one person's"
+
+    given = _given_a_teacher(doc, "listed-drop")
+
+    assert len(given) == 4 and set(given) < {r["id"] for r in shared}
+    for grade in (8, 9):
+        assert sum(1 for r in shared if r["minGradeLevel"] == grade and r["id"] in given) == 2
+    _, what = module.variant_request(doc, "listed-drop")
+    assert what["postsWithATeacherOfTheirOwn"] == 4 and what["eligiblePosts"] == 20
+    assert len(module.eligible_in_order(request)) == 20

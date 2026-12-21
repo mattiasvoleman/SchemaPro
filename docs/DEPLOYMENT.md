@@ -8399,6 +8399,27 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 
 **Not measured.** A school with closed afternoons together with the full relief on a week that the relief lays; a relief between 65 % and all of the group posts, an even spread of it over the tight years, or a smarter choice of which posts; the production machine's processor; any other week than these two; the whole school's week at own25 and own40; a longer budget than 540 s; and every run of this on an idle machine.
 
+### 35.25 Where a teacher of their own is needed: the list, and whether carrying it out lays the week (T1, omgång 20)
+
+**The question.** §35.24: the one thing that laid the week in a school's form was a teacher of their own for every group post of the tight years, and no smaller share of them did. A school has nothing that shows where. T1 lists it, and asks whether a schedule is found when the list is carried out.
+
+**The list** (`app/solver/own_teachers.py`, carried by the week check's answer as `sharedTeachers` and `ownTeacherNeeded`, per tight year). Per teacher who stands on two or more of the year's posts, at least one of them a teaching group's, those posts; and the teaching-group posts that would need another teacher for none of them to share one (class posts, and posts split between teachers per lesson, keep theirs). The gateway names the posts and never a teacher (`WeekCheckService.ownTeacherOf`); the answer asks the database nothing more than the check did. It is shown under the tight year in *Kontrollera veckan* and on Tjänstefördelningen (a card behind a button, hidden from profiles that may not run the check), each post a link to its cell on the requirements page. It says what shares a teacher **within a year**, nothing about a teacher shared across two years, and it promises nothing: *Det säger inte att veckan sedan går att lägga, och lärarna måste finnas.*
+
+**Measured.** `scripts/bench/first-schedule-own.py`, variant `listed-drop`: exactly the posts the list marks get a teacher of their own (lead and co-teacher), with none of the old one's closed times (the week in a school's form has none). Clock mode, 540 s, every core of the Mac (eight), three runs, each started when the 1-minute load was under 8 (7.6 to 8.0); the load rose during them to 64 to 86 (other work on the Mac), so none is on an idle machine.
+
+On the week in a school's form the list's proposal gives a teacher of their own to 20 % of all posts, two thirds of the tight years' group posts (the full relief of §35.24: 31 % and all of them).
+
+| Week in a school's form | Laid | Deterministic seconds in all |
+|---|---|---|
+| the list's proposal (20 % of all posts) | 0 of 3 (TIMEOUT) | 260–290 |
+| 65 % of the group posts, tightest year first (20 % of all posts, §35.24) | 0 of 4 (TIMEOUT) | 272–282 |
+| every group post (31 %, §35.24) | 4 of 4 | 212–235 when the first timetable stood |
+
+- **Carrying out the list is not shown to give a schedule.** A choice of the same size that follows who shares a teacher did no better than the share picked year by year and post by post. What laid the week also gave a teacher of their own to posts whose teacher shares nothing within the year, and so removed what one person stands on across the two tight years; whether that is what decided is not measured.
+- **The runs were not starved.** Each had at least as much work as any measured run needed to lay the week. Deterministic seconds of a parallel search on differently staffed models are a measure of the work done, not of how close it came.
+
+**Not measured.** The list together with a relief of the teachers shared across the two tight years; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
+
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
 A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind it, `GET /api/v1/intake`. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. It writes nothing and holds no migration.
