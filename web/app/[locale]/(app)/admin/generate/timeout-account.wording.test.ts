@@ -33,6 +33,21 @@ describe("the card's words", () => {
     expect(say(en, "en", ["searchOther"], { seconds: 90 })).toMatch(/a search may be among them/);
   });
 
+  // What a tight week's next step may claim is what was measured (DEPLOYMENT §35.24): a teacher of their own for every subject of every
+  // teaching group laid one of two weeks, the one built on a school's form with guessed teachers, and it is no promise.
+  it("says of a teacher of their own only what the two measured weeks show", () => {
+    const svNext = say(sv, "sv", ["next", "TIGHT_WEEK"]);
+    const enNext = say(en, "en", ["next", "TIGHT_WEEK"]);
+    expect(svNext).toContain(
+      "En större ändring, en egen lärare för varje ämne i varje undervisningsgrupp i de årskurserna, har prövats på två veckor: den räckte för veckan med en skolas form och gissade lärare, inte för den påhittade. Det är en mätning och inget löfte, och lärarna måste finnas.",
+    );
+    expect(enNext).toContain(
+      "A bigger change, a teacher of their own for every subject of every teaching group in those years, was tried on two weeks: it was enough for the week built on one school's form with guessed teachers, not for the made-up one. That is a measurement and not a promise, and the teachers must exist.",
+    );
+    expect(svNext).not.toMatch(/gruppost/i);
+    expect(enNext).not.toMatch(/group post/i);
+  });
+
   it("does not send a school with no cause to find to a feature it may not have", () => {
     expect(say(sv, "sv", ["next", "NOTHING_FOUND"])).not.toMatch(/bästa möjliga/i);
     expect(say(en, "en", ["next", "NOTHING_FOUND"])).not.toMatch(/best possible/i);
