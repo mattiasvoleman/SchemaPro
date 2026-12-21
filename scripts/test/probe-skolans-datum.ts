@@ -14,7 +14,7 @@
  *   (sd-c) app.ss12000_year_is_emitted: in a school with no active year, a year that begins on the school's today is emitted and one that begins on its tomorrow is not;
  *   (sd-d) the trigger function app.ss12000_v_attendance_years and the two above no longer read `current_date`;
  *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again;
- *   (sd-f) the nightly claim (20270409090000): a school whose zone is none stops no other school's claim, not with a generic plan either, and is claimed on Stockholm's clock;
+ *   (sd-f) the nightly claim (20270409090000): a school whose zone is none stops no other school's claim, not with a generic plan either, and is claimed on Stockholm's clock and not left out;
  *   (sd-g) the API's todayInZone and app.school_date_at give the same day for the same stored value.
  *
  * It works in two schools of its own and drops them.
@@ -178,6 +178,8 @@ async function main(): Promise<void> {
     assert.equal(all.size, 4, 'every asked school is claimed, also one whose zone is none');
     assert.deepEqual([all.get(broken), all.get(abbreviated)], [stockholmDay, stockholmDay], 'a zone that is no zone name is read as Stockholm');
     assert.equal(all.get(elsewhere), ownDay, 'and a school with a zone of its own has its own day');
+    // CLAIMED, NOT LEFT OUT (decided): a claim that skipped such a school would have it silently lose its retention purge and its other night jobs.
+    assert.deepEqual([...(await claim(`${SLUG}-3`, [broken]))], [[broken, stockholmDay]], 'a school whose zone is none is claimed when it is the only one asked');
     await owner.query(`RESET plan_cache_mode`);
     console.log('  ok  (sd-f) app.job_claim_nightly: a zone that is none stops no claim and is read as Stockholm, also with a generic plan');
 
