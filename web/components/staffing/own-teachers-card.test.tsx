@@ -28,11 +28,12 @@ async function press() {
 }
 
 describe("OwnTeachersCard", () => {
-  it("asks the week check only on its button, which is marked with the areas the check takes", async () => {
+  it("asks the week check only on its button, and is marked whole with the areas the check takes", async () => {
     vi.mocked(askWeekCheck).mockResolvedValue(answer({}));
     render(<OwnTeachersCard academicYearId="y1" />);
     expect(askWeekCheck).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "ownTeachers.button" })).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
+    expect(screen.getByRole("button", { name: "ownTeachers.button" }).closest("[data-writes]")).toHaveAttribute("data-writes", "SCHEMALAGGNING DRIFT");
+    expect(screen.getByText("ownTeachers.title").closest("[data-writes]")).not.toBeNull();
     await press();
     expect(askWeekCheck).toHaveBeenCalledWith("y1");
     expect(await screen.findByText("ownTeachers.noTightYear")).toBeInTheDocument();

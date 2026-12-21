@@ -11,8 +11,8 @@ import { askWeekCheck, type WeekCheckOutcome } from "@/lib/week-check";
 
 /*
  * "Var behövs en egen lärare?" on Tjänstefördelningen (omgång 20, T1): the list Kontrollera veckan shows under each tight year, beside the posts it is about. It asks the
- * same check (POST /optimization/week-check) only when somebody presses the button, which is marked with the areas the check takes, so a profile without them does not
- * see it. Loaded with React.lazy by the page, as the other cards below the fold are.
+ * same check (POST /optimization/week-check) only when somebody presses the button. The card is marked with the areas the check takes (data-writes), so a profile
+ * without them does not see it. Loaded with React.lazy by the page, as the other cards below the fold are.
  */
 export function OwnTeachersCard({ academicYearId }: { academicYearId: string }) {
   const t = useTranslations("ownTeachers");
@@ -30,14 +30,17 @@ export function OwnTeachersCard({ academicYearId }: { academicYearId: string }) 
   };
 
   return (
-    <SectionCard id="own-teachers" title={t("title")} description={t("hint")} aria-busy={pending}>
-      <div className="space-y-3">
-        <Button variant="outline" onClick={() => void ask()} disabled={pending} data-writes="SCHEMALAGGNING DRIFT">
-          {t("button")}
-        </Button>
-        {pending ? <Skeleton className="h-16 w-full" /> : outcome ? <Answer outcome={outcome} tCheck={tCheck} /> : null}
-      </div>
-    </SectionCard>
+    // The whole card, not the button alone: a heading with nothing to press would say less than nothing to a profile the check refuses.
+    <div data-writes="SCHEMALAGGNING DRIFT">
+      <SectionCard id="own-teachers" title={t("title")} description={t("hint")} aria-busy={pending}>
+        <div className="space-y-3">
+          <Button variant="outline" onClick={() => void ask()} disabled={pending}>
+            {t("button")}
+          </Button>
+          {pending ? <Skeleton className="h-16 w-full" /> : outcome ? <Answer outcome={outcome} tCheck={tCheck} /> : null}
+        </div>
+      </SectionCard>
+    </div>
   );
 }
 
