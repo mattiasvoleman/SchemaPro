@@ -74,7 +74,7 @@ import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { DraftService } from '../../src/publication/draft.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_FROM_CAP, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
+import { capKindOf, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_FROM_CAP, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_MIXED_CAP, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
@@ -1634,7 +1634,7 @@ async function main() {
     // Two worlds more (E7a, lunchdomaren och datum): lessons with dates, and some of them already locked in the window, so that the judge reads the läsår's days and cuts it into periods for every lesson it asks the break of
     // (`dated`), and lessons Generera wrote from a förläggning with a row and a room behind each (`placed`), which the judge reads the rows of once for the request. A placed lesson stands where the row put it: only
     // the park and the lock are asked of it (a room or a teacher is refused as LESSON_IS_PLACED before the judge is asked anything).
-    await check('(mg-ao) each kind at its cap fits the statement budget in the heavy school with pupils named on every lesson, with another school in the huvudman, with the lessons inside the lunch window, with lessons that have dates and locks of them in the window, and with lessons written from a förläggning (g564, E7a)', async () => {
+    await check('(mg-ao) each kind at its cap fits the statement budget in the heavy school with pupils named on every lesson, with another school in the huvudman, with the lessons inside the lunch window, with lessons that have dates and locks of them in the window, and with lessons written from a förläggning, and every request that says more than one thing of a lesson at the cap of a mixed one (g564, E7a, g771b F6)', async () => {
       const variants = [
         { name: 'named', hours: [8, 9, 10, 11], named: true, sibling: false, dated: false, placed: false, handmade: false },
         { name: 'sibling', hours: [8, 9, 10, 11], named: false, sibling: true, dated: false, placed: false, handmade: false },
@@ -1719,6 +1719,25 @@ async function main() {
           lock: () => ({ isLocked: true, propagate: false }),
         };
         const counted: string[] = [];
+        // A request that says more than one thing of a lesson (g771b F6) takes MASS_EDIT_MIXED_CAP, and every combination of a teacher, a move, a room and a lesson set aside is held to it where the lessons are dearest: the school
+        // with pupils named on each (`named`) and the one with a sibling school. The patches of a combination are the patches of its parts, said together in one; the question / the write / the undo as the other kinds are.
+        if (variant.hours[0] === 8 && !variant.placed && !variant.handmade) {
+          const parts = ['teacher', 'shift', 'room', 'park'] as const;
+          const combinations = [...Array(1 << parts.length).keys()].map((bits) => parts.filter((_, bit) => bits & (1 << bit))).filter((chosen) => chosen.length > 1);
+          assert.equal(combinations.length, 11, 'the combinations of two, three and four of the four things');
+          for (const chosen of combinations) {
+            const cap = MASS_EDIT_MIXED_CAP;
+            const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: Object.assign({}, ...chosen.map((part) => patches[part]!(position))) }));
+            assert.equal(capKindOf(items[0]!.patch), 'mixed', chosen.join('+'));
+            let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
+            const asked = await statementsDuring(async () => void (await heavyMass.edit({ items, dryRun: true } as never, school.caller)));
+            const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items } as never, school.caller); });
+            const undone = await statementsDuring(async () => { assert.equal((await heavyMass.edit({ items: done.undo } as never, school.caller)).going, cap); });
+            assert.equal(done.going, cap, chosen.join('+'));
+            counted.push(`${chosen.join('+')} ${cap}: ${asked}/${wrote}/${undone}`);
+            for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${variant.name}: ${chosen.join('+')} at the cap of a mixed request (${cap}): ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET}`);
+          }
+        }
         const kinds: ('shift' | 'room' | 'teacher' | 'park' | 'lock')[] = variant.handmade ? [] : [...(variant.hours[0] === 8 ? (['shift'] as const) : []), ...(variant.placed ? [] : (['room', 'teacher'] as const)), 'park', 'lock'];
         for (const kind of kinds) {
           const cap = kind === 'lock' ? MASS_EDIT_MAX_LOCK_UNITS : MASS_EDIT_CAPS[kind];

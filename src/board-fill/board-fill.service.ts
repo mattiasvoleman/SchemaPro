@@ -7,6 +7,7 @@ import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
+import { layRoomRefusal, roomNotAllowed } from '../board-tray/lay-room';
 import { grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -802,7 +803,7 @@ export class BoardFillService {
 
         // The school's LOCK rules for rooms, read once for every lesson of this Ta in: a room the proposal names is held to them as to the seats and the type
         // (a client can name any room, and a rule can have changed since the proposal was made).
-        const roomLocks = dto.items.some((item) => item.roomId) ? await roomLockRulesOf(tx, requireSchoolId(user)) : [];
+        const roomLocks = dto.items.some((item) => item.roomId || item.moves?.some((move) => move.roomId)) ? await roomLockRulesOf(tx, requireSchoolId(user)) : [];
         // And the other classes and named pupils of the parked lessons among the bricks, which a room has to hold as the proposal chose it for (g528 L-3); none read when no
         // lesson names a room.
         const own = dto.items.some((item) => item.roomId) ? await this.ownOfLessons(tx, bricks) : new Map<string, OwnOfLesson>();
@@ -812,13 +813,48 @@ export class BoardFillService {
         if (moves.length > 0) {
           const rows = await tx.masterLesson.findMany({
             where: { id: { in: moves.map((move) => move.lessonId) }, academicYearId: dto.academicYearId },
-            select: { id: true, isLocked: true, isParked: true, fromPlacement: true, exemptFrom: true, startTime: true, endTime: true },
+            select: {
+              id: true,
+              isLocked: true,
+              isParked: true,
+              fromPlacement: true,
+              exemptFrom: true,
+              startTime: true,
+              endTime: true,
+              // The room's own question (below): what the lesson is for, and who sits in it.
+              roomId: true,
+              studentGroupId: true,
+              subjectId: true,
+              extraGroups: { select: { studentGroupId: true } },
+              participants: { select: { studentId: true } },
+            },
           });
           const byId = new Map(rows.map((row) => [row.id, row]));
           for (const move of moves) {
             const row = byId.get(move.lessonId);
             if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0) throw stale();
             movedRows.set(row.id, { startTime: row.startTime, endTime: row.endTime });
+          }
+          // A room a move GIVES a lesson is one the generator would put it in, as every room this road chooses is (`roomsByFit`): a request that names another is not the proposal's, and is refused
+          // as a lay in such a room is (BOARD_ROOM_NOT_ALLOWED), whoever wrote it. Nothing is written yet; the version of this Ta in goes with the transaction. A move that keeps the lesson's
+          // room gives it none (g771 L3).
+          for (const move of moves) {
+            const row = byId.get(move.lessonId)!;
+            if (!move.roomId || move.roomId === row.roomId) continue;
+            const refused = await layRoomRefusal(
+              tx,
+              user,
+              {
+                academicYearId: dto.academicYearId,
+                studentGroupId: row.studentGroupId,
+                subjectId: row.subjectId,
+                roomId: move.roomId,
+                extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId),
+                studentIds: row.participants.map((entry) => entry.studentId),
+              },
+              roomLocks,
+            );
+            if (refused !== null) throw roomNotAllowed(move.roomId, refused, move.lessonId);
           }
           // The proposal moves only lessons that STAND ALONE: a unit of one, as the move round reads it (fill-move.ts: `members.length === 1 && links.length === 0`, SwapContext.unitOf). A lesson that has
           // another beside it at the same time by a relation the school recorded (the members of a block, the two halves of a class, a group that replaces the subject of the lesson beside it, and

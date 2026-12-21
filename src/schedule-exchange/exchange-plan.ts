@@ -86,7 +86,8 @@ export type WarningCode =
   | 'BLOCK_MEMBERS_DIFFER'
   | 'BLOCK_NOT_LINKED'
   | 'NO_REQUIREMENT'
-  | 'TEACHER_NO_LONGER_ACTIVE';
+  | 'TEACHER_NO_LONGER_ACTIVE'
+  | 'ROOMS_NOT_ALLOWED';
 
 export interface PlanWarning {
   code: WarningCode;

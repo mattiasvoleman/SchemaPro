@@ -1144,6 +1144,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-annan-sal.ts
 
+      # Salens sort, platser, årskurser och regler vid en handändring (E18c, g771): a hand that gives a lesson a room the generator would not put it in is told, by the reason (the kind of
+      # room, the seats, the years, the school's LOCK rule), as the API role under RLS: on a PATCH and a POST, on Flera på en gång in one transaction, and not again for a room a lay has let
+      # through. It counts the statements the warning adds (A/B against a stub) and drops its school.
+      - name: Salens sort vid en handändring probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-salssort.ts
+
       # Gör plats för en bricka (E5a, g514 L-7): a swap that makes room for a brick and lays it in ONE transaction. The moves and the lay are written
       # together or not at all (a lay refused for a part that has changed, or by the judge, takes the moves back: nothing moved, no lesson, no version, no log
       # row), the lesson is laid in the room that was made, and one lesson's move is a proposal (g514 L-4). It drops its school.
