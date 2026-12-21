@@ -204,6 +204,7 @@ async function main(): Promise<void> {
     const values = [
       'Europe/Stockholm', 'europe/stockholm', 'Europe/London', 'Pacific/Auckland', 'America/St_Johns', 'Asia/Kathmandu', 'Etc/GMT+3', 'UTC', 'utc',
       'CET', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'posixrules', 'Z', 'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ',
+      'UTC/+3', 'Foo/+1', 'Europe/Stockholm+1', 'Europe/Stockholm1', 'Etc/+1', 'Etc/GMT+13',
     ];
     const instants = ['2027-01-14T23:30:00Z', '2027-01-14T11:30:00Z', '2027-03-28T22:30:00Z', '2027-07-14T21:30:00Z', '2027-07-14T22:30:00Z'];
     for (const value of values) {
@@ -342,7 +343,7 @@ async function main(): Promise<void> {
     const taken = ['Europe/Stockholm', 'Europe/London', 'Pacific/Auckland', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince', 'UTC'];
     const refused = [
       'europe/stockholm', 'utc', 'GMT', 'Z', 'CET', 'EST', 'UTC+3', 'GMT+3', '+01', '-0800', '+01:00', 'XYZ5', 'posixrules', 'Factory', 'Etc/GMT+3', 'posix/Europe/Stockholm',
-      'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ',
+      'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ', 'UTC/+3', 'Europe/Stockholm+1',
     ];
     for (const value of [...taken, ...refused]) {
       assert.equal(await writes(door, value), taken.includes(value), `the trigger on Schools and "${value}"`);

@@ -47,7 +47,7 @@ export function toWallClock(time: Date): string {
 }
 
 /** An Area/City name or UTC: what a school's stored zone can be, as `app.is_school_zone` reads it in the database. */
-const SCHOOL_ZONE = /^(utc|[a-z_]+(\/[a-z0-9_+-]+)+)$/i;
+const SCHOOL_ZONE = /^(utc|etc\/gmt(0|[+-]0|\+([1-9]|1[0-2])|-([1-9]|1[0-4]))|[a-z_]+(-[a-z_]+)*(\/[a-z_]+(-[a-z_]+)*)+)$/i;
 const zoneRead = new Map<string, string>();
 
 /**

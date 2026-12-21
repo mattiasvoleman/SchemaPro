@@ -9317,13 +9317,29 @@ Section `608o` of `scripts/test/rls-owner-checks.sql` (47 checks, as the owner, 
 
 **What was wrong** is §59.3's known row: the nightly claim read the zone of every school in the table, so one value that was no zone stopped every job for every school from the sixth call on a connection. Four list functions read it for every school they list (the reporting rate, the meal letter, the SS12000 pull and the leave-consent reminder), so one such school with the feature on stopped that job for every school. The API's `todayInZone` threw where the database's functions answered Europe/Stockholm, `Intl` takes `+01` and reads it the other way round than the database does, and nothing stopped such a value from being written.
 
-**Reading a stored value** (`app.is_school_zone`, `app.school_zone`). An Area/City name, or `UTC`, that the database knows is read as it stands; anything else as **Europe/Stockholm**. Read so: the claim (only for the schools it is asked about), `app.school_date_at` (and so `app.school_today_of`), the four lists, the retention purge's steps (`app.gallring_today`, `app.gallring_due`, `app.gallring_held`, `app.gallring_login_failed`) and the API's `todayInZone`, which gives the same day for the same value (`probe-skolans-datum.ts` (sd-g)). **Decided: a school with such a value is claimed, not left out** ((sd-f) fails a claim that leaves it out): left out it would silently get no night job at all.
+**Reading a stored value** (`app.is_school_zone`, `app.school_zone`). An Area/City name, or `UTC`, that the database knows is read as it stands; anything else as **Europe/Stockholm**. Read so: the claim (only for the schools it is asked about), `app.school_date_at` (and so `app.school_today_of`), the four lists, the retention purge's steps (`app.gallring_today`, `app.gallring_due`, `app.gallring_held`, `app.gallring_login_failed`) and the API's `todayInZone`, which gives the same day for the same value (`probe-skolans-datum.ts` (sd-g)) for names both know with the same tz data. **Known:** for a few zones no Swedish school has they can differ, among them `Africa/Casablanca` and old aliases such as `Asia/Calcutta` or `US/Pacific`, which Node knows and the database's tz data may not. **Decided: a school with such a value is claimed, not left out** ((sd-f) fails a claim that leaves it out): left out it would silently get no night job at all.
 
 **Writing one** (the trigger `Schools_timezone_can_be_written`, which asks `app.school_zone_can_be_written`). A school's zone is written only as `UTC` or an Area/City name (not `Etc/`, `posix/` or `right/`) spelt exactly as `pg_timezone_names` spells it: at INSERT, and at UPDATE of `timezone` when the value changes. Anything else is `TZ400` `SCHOOL_TIMEZONE_UNKNOWN`. A row that does not change is never refused, and a wrong value is mended by writing a right one. `npm run operator:new-school` asks the same function (§7), and the two take the same values ((sd-m)). The migration counts the existing rows first and stops, having changed nothing, if the trigger would refuse one.
 
 **Not changed.** These still read the stored value as it stands: the triggers and doors of a school's own actions (`app.student_enrollments_follow_the_class` when a pupil's class, activity or role changes, `app.school_today()`, the reporting and absence-watch steps for one school and others), the API's `zonedTimeToUtc` (which throws) and the web's `schoolToday` (which takes UTC's date); `app.fixed_cleanings_notice_phase` keeps its own rule, skip and log (§59). The failure is then that school's alone. With the trigger and the migration's count no row can hold such a value, unless a later tz database drops a name that a row holds.
 
-**Deploy order.** Not before 2027-01-04 07:00 (the second notice). **Run the migration before the merge** (§20.2). As the owner, before: `prisma migrate status` lists exactly `20270409090000_…` as pending; the file's checksum (sha256) is `30860ba292d21249b48490811079f509dc85033170e08a24625ff7e99805604b`; `SELECT "timezone", count(*) FROM "Schools" GROUP BY 1` shows only Europe/Stockholm. **And the ten changed functions must still have their "before" checksums** (the table below, `SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'app'::regnamespace`): the migration replaces each body whole, so a change made to one of them since this was written would be undone without a word. If one differs, do not run it: take the new body, change its zone expression the same way and recompute the sums. If the migration stops with `SCHOOL_TIMEZONES_NOT_WRITABLE: <n> school(s)…`, nothing is applied and Prisma records it as failed: mend the rows, run `npx prisma migrate resolve --rolled-back 20270409090000_nattclaimen_raknar_bara_de_efterfragade_skolornas_zon`, and deploy again.
+**Deploy order.** Not before 2027-01-04 07:00 (the second notice). **Run the migration before the merge** (§20.2). As the owner, before: `prisma migrate status` lists exactly `20270409090000_…` as pending; the file's checksum (sha256) is `6a34461ca219e73c98f929272d4f0ef6267773c9f1e0f33fc1c2107c1f4212b1`; `SELECT "timezone", count(*) FROM "Schools" GROUP BY 1` shows only Europe/Stockholm. **And the ten changed functions must still have their "before" checksums** (the table below, `SELECT proname, md5(prosrc) FROM pg_proc WHERE pronamespace = 'app'::regnamespace`): the migration replaces each body whole, so a change made to one of them since this was written would be undone without a word. If one differs, do not run it: take the new body, change its zone expression the same way and recompute the sums. **Count them read-only** (expecting `10`), and **save the ten bodies as they are** (`psql -tA`, to a file kept for the rollback: once the migration is applied the database no longer has them):
+
+```sql
+SELECT count(*) AS ten_as_before FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'app' AND (p.proname, md5(p.prosrc)) IN (VALUES
+  ('gallring_due', '9581d0360a19741db05f1fa7e609207f'), ('gallring_held', '8c9980489b83b4d0024842c06db09c26'),
+  ('gallring_login_failed', 'b3ae44733918e83f1803db96e5ae3e86'), ('gallring_today', '3b30cb7c4e66928f7886a3430eeeede0'),
+  ('job_claim_nightly', '5332d1b162b9d57b3ddb58170dc52047'), ('leave_consent_pass', '59828a9cbd981ccb606ea344a21de959'),
+  ('meal_letter_schools', 'd30fffeb44fbaa9ac84ffcca38145914'), ('reporting_schools', 'bd505c0aab88a4a2db25643067bd7529'),
+  ('school_date_at', '9e3263e83453b9ae3d95c3310d981cc4'), ('ss12000_due_sources', '9495a294971450b17d3f76c2370b1b0c'));
+
+SELECT pg_get_functiondef(p.oid) || ';' FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'app' AND p.proname IN ('gallring_due', 'gallring_held', 'gallring_login_failed', 'gallring_today', 'job_claim_nightly',
+  'leave_consent_pass', 'meal_letter_schools', 'reporting_schools', 'school_date_at', 'ss12000_due_sources') ORDER BY p.proname;
+```
+
+If the migration stops with `SCHOOL_TIMEZONES_NOT_WRITABLE: <n> school(s)…`, nothing is applied and Prisma records it as failed: mend the rows, run `npx prisma migrate resolve --rolled-back 20270409090000_nattclaimen_raknar_bara_de_efterfragade_skolornas_zon`, and deploy again. The trigger on `Schools` waits at most 5 s for its lock: if it cannot be had, the migration stops the same way (`lock timeout`), with nothing changed; resolve it as rolled back and deploy again.
 
 **After it, read-only**, expecting `0 | 1 | 14 | 0` (no row the trigger would refuse, the trigger on, the fourteen functions as below, none of the four new ones open to a role other than the owner):
 
@@ -9337,7 +9353,7 @@ SELECT
     ('gallring_held', 'cbbef5ff6f3993ff9f41bfcb41d5b3c5'),
     ('gallring_login_failed', '9a87d8cf67abdb9e612340e01bb6d1fa'),
     ('gallring_today', '02c68b979d4d7548c1e1198cef4c4279'),
-    ('is_school_zone', 'eea2c79e3d88b1231333c0480ade76a6'),
+    ('is_school_zone', 'c215729df792247f241961ff1b84b9ea'),
     ('job_claim_nightly', '3bce1b77bd68c04e534096785ca46880'),
     ('leave_consent_pass', 'ec64b59b669a93c0a1775743e67ea78e'),
     ('meal_letter_schools', '6d36f8c4bf99b2c415fbd84f4404582c'),
@@ -9364,9 +9380,9 @@ SELECT
 | `app.gallring_due` | `9581d0360a19741db05f1fa7e609207f` | `72b4bac63bc261106a70672ce4ce309c` |
 | `app.gallring_held` | `8c9980489b83b4d0024842c06db09c26` | `cbbef5ff6f3993ff9f41bfcb41d5b3c5` |
 | `app.gallring_login_failed` | `b3ae44733918e83f1803db96e5ae3e86` | `9a87d8cf67abdb9e612340e01bb6d1fa` |
-| `app.is_school_zone` | (new) | `eea2c79e3d88b1231333c0480ade76a6` |
+| `app.is_school_zone` | (new) | `c215729df792247f241961ff1b84b9ea` |
 | `app.school_zone` | (new) | `5f118644481f7587052860185feaf3e9` |
 | `app.school_zone_can_be_written` | (new) | `fee251032679273e202f872b6b7363f1` |
 | `app.schools_timezone_can_be_written` | (new) | `9b475471216030573fa31f6e733e3757` |
 
-The four lists, the claim and the school's date keep their arguments, results and rights, so the API before the release keeps working. **Rolling back:** `CREATE OR REPLACE` the ten changed functions with their former bodies (the "before" checksums), then `DROP TRIGGER "Schools_timezone_can_be_written" ON "Schools"` and `DROP FUNCTION app.schools_timezone_can_be_written(), app.school_zone_can_be_written(text), app.school_zone(text), app.is_school_zone(text)`.
+The four lists, the claim and the school's date keep their arguments, results and rights, so the API before the release keeps working. **Rolling back:** run the file saved above as the owner (it holds `CREATE OR REPLACE FUNCTION` for the ten changed functions with their former bodies, the "before" checksums; owner, rights, `SECURITY DEFINER` and `search_path` stay), then `DROP TRIGGER "Schools_timezone_can_be_written" ON "Schools"` and `DROP FUNCTION app.schools_timezone_can_be_written(), app.school_zone_can_be_written(text), app.school_zone(text), app.is_school_zone(text)`. `_prisma_migrations` keeps its row, which Prisma ignores if the file is later taken away; run in that order, the catalog is the one from before the migration (the ten functions' definitions, owner and rights, and the triggers of `Schools`).

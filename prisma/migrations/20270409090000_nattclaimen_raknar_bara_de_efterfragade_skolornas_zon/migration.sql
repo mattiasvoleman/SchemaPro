@@ -39,7 +39,9 @@
 CREATE FUNCTION app.is_school_zone(p_zone text) RETURNS boolean
 LANGUAGE plpgsql STABLE SET search_path = "public", "pg_temp" AS $$
 BEGIN
-  IF p_zone IS NULL OR p_zone !~* '^(utc|[a-z_]+(/[a-z0-9_+-]+)+)$' THEN
+  -- Bara namnets former: bokstäver och understreck (och bindestreck inuti ett ord) i varje led, och siffror och tecken bara i Etc/GMT±N. Postgres tar annars också `Foo/+1`, `UTC/+3` och
+  -- `Europe/Stockholm+1` som POSIX-zoner med ett fast, omvänt förskjutet tecken, och de ska läsas som Europe/Stockholm.
+  IF p_zone IS NULL OR p_zone !~* '^(utc|etc/gmt(0|[+-]0|\+([1-9]|1[0-2])|-([1-9]|1[0-4]))|[a-z_]+(-[a-z_]+)*(/[a-z_]+(-[a-z_]+)*)+)$' THEN
     RETURN false;
   END IF;
   PERFORM now() AT TIME ZONE p_zone;
@@ -112,6 +114,9 @@ END
 $$;
 
 -- AFTER, så att radsäkerheten har svarat först: en som inte får ändra skolan får det nejet, inte det här.
+-- Triggern tar SHARE ROW EXCLUSIVE på Schools. Fås inte låset på 5 s stoppar migrationen, med ingenting ändrat, hellre än att ställa varje skrivning av en skola i kö bakom sig (som 20270402090000,
+-- 20270403090000 och 20270406090000 gör).
+SELECT set_config('lock_timeout', '5s', true);
 CREATE TRIGGER "Schools_timezone_can_be_written"
   AFTER INSERT OR UPDATE OF "timezone" ON "Schools"
   FOR EACH ROW EXECUTE FUNCTION app.schools_timezone_can_be_written();

@@ -185,7 +185,7 @@ describe('a school\'s zone', () => {
 
   // As app.school_date_at and the nightly claim do (20270409090000): anything that is no zone name is Stockholm, and `Intl` alone would
   // have taken `+01` (and read it the other way round than the database) or thrown.
-  it.each(['Mars/Olympus', 'Not/AZone', '', ' ', 'Europe/Stockholm ', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'CET', 'posixrules', 'Z', 'Europe/'])(
+  it.each(['Mars/Olympus', 'Not/AZone', '', ' ', 'Europe/Stockholm ', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'CET', 'posixrules', 'Z', 'Europe/', 'UTC/+3', 'Foo/+1', 'Europe/Stockholm+1', 'Europe/Stockholm1', 'Etc/+1', 'Etc/GMT+13'])(
     'reads %j as Europe/Stockholm',
     (value) => {
       expect(schoolZone(value)).toBe('Europe/Stockholm');
