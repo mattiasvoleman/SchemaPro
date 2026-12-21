@@ -15,6 +15,13 @@
 -- Claimens namn, argument, RETURNS TABLE, flyktighet, SECURITY DEFINER, search_path, rättigheter och JR403-vakten som första sats är desamma (CREATE OR REPLACE behåller ägare och ACL), och
 -- likaså app.school_date_at. app.school_today() (inloggningens skola) och beskedets app.fixed_cleanings_notice_at har sina egna regler och rörs inte.
 --
+-- md5(prosrc) före och efter (före = main när det här skrevs):
+--
+--   funktion                     före                               efter
+--   app.job_claim_nightly        5332d1b162b9d57b3ddb58170dc52047   c3369a5700dcba1a597ea75a2ccb1e46
+--   app.school_date_at           9e3263e83453b9ae3d95c3310d981cc4   2d41b427d3d18a94b5f093e25cff40c7
+--   app.is_school_zone           (fanns inte)                       eea2c79e3d88b1231333c0480ade76a6
+--
 -- Inga rader ändras och inga tabeller låses. Körs i produktionen före merge, och den gamla koden går mot den nya databasen som förut.
 
 CREATE FUNCTION app.is_school_zone(p_zone text) RETURNS boolean

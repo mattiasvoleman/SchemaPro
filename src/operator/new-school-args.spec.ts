@@ -96,6 +96,18 @@ describe('parseNewSchoolArgs', () => {
     expect(problemsOf(BASE.map((v) => (v === 'Ekeby skola' ? 'E'.repeat(201) : v)))).toEqual([expect.stringContaining('--name')]);
   });
 
+  // What the database and Node read another way, or without summer time: an offset, a POSIX form, an abbreviation, a fixed Etc/ zone.
+  it.each(['-0800', '+01', '-08:00', 'UTC+3', 'GMT+3', 'XYZ5', 'CET', 'UTC', 'Z', 'Etc/GMT+3', 'etc/UTC', 'posixrules', 'Europe/Stockholm,M3.5.0'])(
+    'refuses the time zone %s, which is no Area/City name',
+    (zone) => {
+      expect(problemsOf([...BASE, `--timezone=${zone}`])).toEqual([expect.stringContaining('--timezone')]);
+    },
+  );
+
+  it.each(['Europe/Stockholm', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince', 'Pacific/Auckland'])('takes the time zone %s', (zone) => {
+    expect(ok([...BASE, `--timezone=${zone}`]).timezone).toBe(zone);
+  });
+
   it('names every missing option at once', () => {
     expect(problemsOf([])).toEqual([
       '--name is required.',

@@ -47,7 +47,15 @@ export const DEFAULT_TIMEZONE = 'Europe/Stockholm';
 /** The slug is the school's short name in URLs and in this script's own idempotence: lower case, digits and single hyphens. */
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/**
+ * A school's zone is an Area/City name: not an offset (`-0800`, `+01`), a POSIX form (`UTC+3`), an abbreviation (`CET`) or one of the
+ * fixed `Etc/` zones, which the database reads another way than Node or without summer time. The script also asks the database whether
+ * it knows the name (scripts/operator/new-school.ts).
+ */
+const AREA_CITY = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+$/;
+
 function validTimezone(zone: string): boolean {
+  if (!AREA_CITY.test(zone) || /^etc\//i.test(zone)) return false;
   try {
     new Intl.DateTimeFormat('en', { timeZone: zone });
     return true;

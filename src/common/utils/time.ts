@@ -46,6 +46,35 @@ export function toWallClock(time: Date): string {
   return `${hours}:${minutes}`;
 }
 
+/** An Area/City name or UTC: what a school's stored zone can be, as `app.is_school_zone` reads it in the database. */
+const SCHOOL_ZONE = /^(utc|[a-z_]+(\/[a-z0-9_+-]+)+)$/i;
+const zoneRead = new Map<string, string>();
+
+/**
+ * The zone a school's stored value is read as: the value itself, or
+ * Europe/Stockholm for one that is no zone name. `app.school_date_at` and the
+ * nightly claim answer alike (20270409090000), so that a school with such a
+ * value has one day everywhere and not an error in one place and another day in
+ * the next. `Intl` alone would take `+01`, and read it the other way round than
+ * the database does.
+ */
+export function schoolZone(value: string): string {
+  let zone = zoneRead.get(value);
+  if (zone === undefined) {
+    zone = 'Europe/Stockholm';
+    if (SCHOOL_ZONE.test(value)) {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: value });
+        zone = value;
+      } catch {
+        // No zone by that name: Stockholm, as in the database.
+      }
+    }
+    zoneRead.set(value, zone);
+  }
+  return zone;
+}
+
 /**
  * The calendar day it is right now IN A SCHOOL'S TIMEZONE, as the UTC midnight
  * that `@db.Date` columns store.
@@ -62,7 +91,7 @@ export function toWallClock(time: Date): string {
  */
 export function todayInZone(timeZone: string, now: Date = new Date()): Date {
   const day = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
+    timeZone: schoolZone(timeZone),
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

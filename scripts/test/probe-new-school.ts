@@ -255,6 +255,16 @@ async function main(): Promise<void> {
       assert.deepEqual(await schoolOf(holder.slug), before, 'the school that holds the login is the same row for row');
     });
 
+    await check('(7b) a zone the database does not know by that name is refused before anything is written', async () => {
+      // `Intl` takes any spelling of a name, so this passes the arguments; the database's own list is asked for the exact one.
+      const args = argsOf('zone', ['--apply', '--timezone', 'europe/stockholm']);
+      const outcome = await runNewSchool(args, deps(new FakeAuth()));
+      assert.equal(outcome.exitCode, 2, outcome.lines.join('\n'));
+      assert.equal(outcome.state, 'REFUSED');
+      assert.match(outcome.lines.join('\n'), /knows no time zone by the name "europe\/stockholm"/);
+      assert.equal(await schoolOf(args.slug), null);
+    });
+
     await check('(8) --require-smtp writes nothing unless the project\'s own SMTP is verified', async () => {
       const auth = new FakeAuth();
       const args = argsOf('smtp', ['--apply', '--require-smtp']);

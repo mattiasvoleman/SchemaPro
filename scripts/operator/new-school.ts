@@ -44,7 +44,16 @@ export type SchoolState =
   | { kind: 'DONE'; schoolId: string; adminId: string; invitedAt: Date }
   | { kind: 'OCCUPIED'; reason: string };
 
-type Db = Pick<PrismaClient, 'school' | 'user' | '$transaction'>;
+type Db = Pick<PrismaClient, 'school' | 'user' | '$transaction' | '$queryRaw'>;
+
+/**
+ * Whether the database knows a zone by exactly this name. `AT TIME ZONE` also takes other spellings, abbreviations and POSIX forms, so
+ * the list of names is asked and not the conversion: the nightly jobs and the school's dates are read by the database.
+ */
+export async function databaseKnowsZone(db: Pick<PrismaClient, '$queryRaw'>, zone: string): Promise<boolean> {
+  const [row] = await db.$queryRaw<Array<{ known: boolean }>>`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${zone}) AS known`;
+  return row?.known === true;
+}
 
 export async function readSchoolState(db: Pick<PrismaClient, 'school'>, args: NewSchoolArgs): Promise<SchoolState> {
   const school = await db.school.findUnique({
@@ -149,6 +158,11 @@ export async function runNewSchool(args: NewSchoolArgs, deps: NewSchoolDeps): Pr
 
   if (args.requireSmtp && deps.settings?.smtp.kind !== 'CUSTOM') {
     say('--require-smtp: the project\'s own SMTP is not verified, so nothing is written.');
+    return { exitCode: 2, lines, state: 'REFUSED' };
+  }
+
+  if (!(await databaseKnowsZone(deps.db, args.timezone))) {
+    say(`The database knows no time zone by the name "${args.timezone}" (the spelling is exact, for example Europe/Stockholm). Nothing is written.`);
     return { exitCode: 2, lines, state: 'REFUSED' };
   }
 

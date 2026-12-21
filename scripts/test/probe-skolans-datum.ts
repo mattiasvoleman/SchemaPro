@@ -13,12 +13,15 @@
  *          are lent as the borrower's own clock says, and the owner's school with a zone the database does not know does not throw;
  *   (sd-c) app.ss12000_year_is_emitted: in a school with no active year, a year that begins on the school's today is emitted and one that begins on its tomorrow is not;
  *   (sd-d) the trigger function app.ss12000_v_attendance_years and the two above no longer read `current_date`;
- *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again.
+ *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again;
+ *   (sd-f) the nightly claim (20270409090000): a school whose zone is none stops no other school's claim, not with a generic plan either, and is claimed on Stockholm's clock;
+ *   (sd-g) the API's todayInZone and app.school_date_at give the same day for the same stored value.
  *
  * It works in two schools of its own and drops them.
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
+import { todayInZone } from '../../src/common/utils/time';
 
 const SLUG = 'probe-skolans-datum';
 
@@ -146,6 +149,51 @@ async function main(): Promise<void> {
       assert.ok(/school_today_of/.test(src), `${name} asks the school's day`);
     }
     console.log('  ok  (sd-d) none of the three reads current_date');
+
+    // (sd-f) the nightly claim that every job shares (20270409090000), with the plan Postgres keeps once a session has run it a few times (forced here, so that the first call shows it): a
+    // school elsewhere in the table whose zone is none does not stop it, an asked school with such a zone is claimed on Stockholm's clock, and one with a zone of its own on its own.
+    const claimant = await mk('-claim', 'Europe/Stockholm');
+    const broken = await mk('-broken', 'Not/AZone');
+    const abbreviated = await mk('-cet', 'CET');
+    const elsewhere = await mk('-elsewhere', zone);
+    const { claimedAt, stockholmDay, ownDay } = await one<{ claimedAt: string; stockholmDay: string; ownDay: string }>(
+      `SELECT now()::text AS "claimedAt", (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS "stockholmDay", (now() AT TIME ZONE $1)::date::text AS "ownDay"`,
+      [zone],
+    );
+    const claim = async (job: string, schools: string[]) => {
+      await owner.query(`SET ROLE app_authenticated`);
+      try {
+        const { rows } = await owner.query<{ school: string; day: string }>(
+          `SELECT school_id AS school, local_day::text AS day FROM app.job_claim_nightly($1, 0, $2::uuid[], 10, $3::timestamptz)`,
+          [job, schools, claimedAt],
+        );
+        return new Map(rows.map((row) => [row.school, row.day]));
+      } finally {
+        await owner.query(`RESET ROLE`);
+      }
+    };
+    await owner.query(`SET plan_cache_mode = force_generic_plan`);
+    assert.deepEqual([...(await claim(`${SLUG}-1`, [claimant]))], [[claimant, stockholmDay]], 'a school elsewhere with a zone that is none does not stop the claim of another');
+    const all = await claim(`${SLUG}-2`, [claimant, broken, abbreviated, elsewhere]);
+    assert.equal(all.size, 4, 'every asked school is claimed, also one whose zone is none');
+    assert.deepEqual([all.get(broken), all.get(abbreviated)], [stockholmDay, stockholmDay], 'a zone that is no zone name is read as Stockholm');
+    assert.equal(all.get(elsewhere), ownDay, 'and a school with a zone of its own has its own day');
+    await owner.query(`RESET plan_cache_mode`);
+    console.log('  ok  (sd-f) app.job_claim_nightly: a zone that is none stops no claim and is read as Stockholm, also with a generic plan');
+
+    // (sd-g) the API's todayInZone and the database's app.school_date_at give the same day for the same stored value, round midnight of winter and summer time.
+    const values = [
+      'Europe/Stockholm', 'europe/stockholm', 'Europe/London', 'Pacific/Auckland', 'America/St_Johns', 'Asia/Kathmandu', 'Etc/GMT+3', 'UTC', 'utc',
+      'CET', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'posixrules', 'Z', 'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ',
+    ];
+    const instants = ['2027-01-14T23:30:00Z', '2027-01-14T11:30:00Z', '2027-03-28T22:30:00Z', '2027-07-14T21:30:00Z', '2027-07-14T22:30:00Z'];
+    for (const value of values) {
+      await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [claimant, value]);
+      for (const instant of instants) {
+        assert.equal(todayInZone(value, new Date(instant)).toISOString().slice(0, 10), await at(claimant, instant), `todayInZone and app.school_date_at agree for "${value}" at ${instant}`);
+      }
+    }
+    console.log(`  ok  (sd-g) the API's todayInZone and app.school_date_at give the same day for ${values.length} stored values at ${instants.length} instants`);
   } finally {
     await drop();
     await owner.end();
