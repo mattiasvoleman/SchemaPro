@@ -112,12 +112,16 @@ export async function krislageChecks(owner: Client, api: PrismaService, marker: 
   const racer = await serviceWithPool(6);
   try {
     const s = (
-      await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [
+      await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, 'Europe/Stockholm', now()) RETURNING id`, [
         `${marker} krisläge`,
         krislageSlug(marker),
-        zone,
       ])
     ).id;
+    // An Etc/ zone is read as it stands but no longer written (20270409090000): planted past the trigger, on the owner's superuser session.
+    await owner.query('BEGIN');
+    await owner.query('SET LOCAL session_replication_role = replica');
+    await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [s, zone]);
+    await owner.query('COMMIT');
     const year = (
       await one<{ id: string }>(
         `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
