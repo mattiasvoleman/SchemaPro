@@ -9,8 +9,12 @@
 --
 -- EN REGEL FÖR EN SKOLAS ZON (app.is_school_zone): ett namn av formen Område/Stad (eller UTC) som databasen känner. Allt annat läses som Europe/Stockholm, i claimen, i app.school_date_at (och
 -- därmed app.school_today_of) och i API:ts todayInZone, som svarar likadant. Förut tog databasen också POSIX-former och förkortningar (`+01`, `UTC+3`, `XYZ5`, `CET`), och läste `+01` omvänt mot
--- hur Node läser det. En skola med ett sådant värde får alltså claim och datum på Stockholms klocka, och stoppar inte längre någon annan. `npm run operator:new-school` skriver bara ett namn av den
+-- hur Node läser det. En skola med ett sådant värde får alltså claim och datum på Stockholms klocka, och fäller inte längre claimen för någon annan. `npm run operator:new-school` skriver bara ett namn av den
 -- formen (utan Etc/) som står i pg_timezone_names.
+--
+-- INTE HÄR. Jobbens egen SQL läser fortfarande det sparade värdet: per skola (app.gallring_today, app.reporting_compute med flera), där felet blir den skolans och loggas, och i fyra listor som
+-- läser det för varje skola de listar (app.reporting_schools, app.meal_letter_schools, app.ss12000_due_sources, app.leave_consent_pass), där en sådan skola med den funktionen på fortfarande
+-- fäller det jobbet för alla.
 --
 -- Claimens namn, argument, RETURNS TABLE, flyktighet, SECURITY DEFINER, search_path, rättigheter och JR403-vakten som första sats är desamma (CREATE OR REPLACE behåller ägare och ACL), och
 -- likaså app.school_date_at. app.school_today() (inloggningens skola) och beskedets app.fixed_cleanings_notice_at har sina egna regler och rörs inte.
