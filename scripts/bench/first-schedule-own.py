@@ -17,7 +17,8 @@ inte hänger på det:
     är då deterministiska sekunder per sökning). Talet är detsamma på varje dator och vid varje last, så belastningen avgör ingenting. Sekunderna skrivs ändå, och lasten, som övre gränser.
   * **Klocktid** (`--mode clock`): alla kärnor, som produktionen, och `--budget` är klocksekunder (540 som produktionen). En körning använder hela datorn, så `--jobs` är 1; sekunderna och lasten
     skrivs vid varje rad, och ett TIMEOUT på en belastad dator bevisar inget om en ledig. Behövs för de två stora veckorna: i räkneläge kostade en sökning av dem timmar (se DEPLOYMENT §35.24).
-  * **Flera frön**: ett frö är ett kast med sökningens tärning. Varje variant körs vid varje frö, och svaret är hur många av fröna som lade en vecka, inte ett frö.
+  * **Flera körningar**: i räkneläge är ett frö (`--seeds`) ett kast med sökningens tärning. I klockläge sätts inte CP-SAT:s frö, så fröna är bara nummer på upprepningar, och det som skiljer dem är den
+    parallella sökningen själv. Varje variant körs en gång per nummer, och svaret är hur många körningar som lade en vecka.
   * **Stängda tider åtskilda från lärarna**: varje variant med egna lärare finns i två skepnader, `keep` (den nya läraren får den gamla lärarens stängda tider, så att det enda som
     skiljer är att lärarens poster inte längre delar lärare) och `drop` (som M13: den nya läraren har inga). Dessutom `open`: veckan som den är men utan en enda stängd tid, för att se om
     de är hindret ensamma.

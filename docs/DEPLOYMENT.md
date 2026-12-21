@@ -8164,7 +8164,7 @@ Six of six: **no schedule inside the clock, with the frames widened until the he
 
 **What it says.** The first advice as the card words it, a teacher of their own for each shared group and the groups as a block, did not lay either week: the corpus's week has no shared teacher to give one to, and on the other week it was proved impossible with the block and undecided without it. A wider relief, a teacher of their own for **every** group post in the tight years (a third of the posts), laid the week in a real school's form once, at the edge of the clock, and not the corpus's week. That is one run of one week, and it is a measurement of what the teachers cost these weeks, not a thing a school can do: the teachers must exist. The new teachers also have none of the old one's closed times (`first-schedule-free.py own` says so), so what the diagnostic takes away is the teachers and their closed times together, and §35.16 does not tell the two apart. So neither piece of advice is shown to give a schedule, the card's next step says that neither has been enough in the runs made, and the manual's 3.9 says what was measured.
 
-**Not measured.** Whether the wider relief repeats (a second run, an idle machine, other seeds), a second run of each widening on an idle machine, and what the teachers' closed afternoons do to the minutes.
+**Not measured.** Whether the wider relief repeats (a second run, an idle machine, other seeds), a second run of each widening on an idle machine, and what the teachers' closed afternoons do to the minutes. The first of these was measured later (§35.24).
 
 ### 35.17 A subject's groups at one time, asked of the engine (E16, omgång 18)
 
@@ -8363,6 +8363,38 @@ A first ten runs of C, made before the run went on without a round the check ref
 - **The text to the schools.** The plan of the test (`docs/provplan-forsta-schemat.md`, B4: "omkring 94 %", 678–688) is the rounds alone, and holds none. What stood in the special rooms before E18 were ordinary lessons (83.1 on `Sal 01`… and 175.6 by kind after the rounds): no breach of the generator's rule, and the reason for §35.20.
 - **What holds this from now on.** An oracle in CI (`src/board-fill/fill-move.rooms-kind.spec.ts`): the chain never moves a lesson into a room of another kind, run against the real `PossibleTimesService.worldOf` with a mock that answers the subject query as the database does (a lesson whose subject is not among the bricks'); with the `OR` of E18's subject query taken out two of its three tests fall. The bench counts the lessons in a room of another kind in every run (`census`). A hand that gives a lesson such a room is told (E18c, #771).
 - **Not measured.** A school whose subjects demand no kind of room (there is nothing to put wrong); the engine's own lessons, which the generator chooses with its own rule (`_room_allowed`); a lesson a person has put in such a room on purpose (that is E18c's warning), which the census counts as wrong all the same; and a school with more than one year's lessons, which the census does not mix (it counts the active year only).
+
+### 35.24 A teacher of their own for every group post, measured again: closed times apart, smaller reliefs, repeated runs (M14, omgång 19)
+
+**The question.** §35.16 laid the week in a real school's form once, at the edge of the clock, with a teacher of their own for every group post of the tight years, and not the whole school's week. Three things that one run could not tell apart: whether it repeats; whether a smaller relief does; and whether it is the teachers or their closed times, since a new teacher had none of the old one's. The answer decides what the card *Så gick tiden* may advise.
+
+**What was run.** `scripts/bench/first-schedule-own.py` (`plan`, `run`, `table`; it reads the weeks and the engine and changes nothing). A *group post* is one on a teaching group, with a teacher and without a teacher per lesson; the new teacher is derived from the old teacher and the post, so no real teacher is moved. The variants: the week as it is; **open** (every closed time taken out, nothing else changed); **own25, own40, own65, own100** (that share of the tight years' group posts, tightest year first and by post id within a year, gets a teacher of its own), each either **keep** (the new teacher has the old one's closed times) or **drop** (none). The week in a school's form was built without closed times, so only *drop* runs on it. Shares of all posts: own25 8 %, own40 12 %, own65 20 %, own100 31 % on the form week; own65 22 % and own100 33 % on the whole school's.
+
+**Count mode could not tell the variants apart, which is a result of its own.** It was tried first, because its verdicts do not depend on the load (one worker, a fixed seed, a budget in CP-SAT's deterministic seconds). On the whole school's week, own100 (keep and drop) and *open* were TIMEOUT at 60 deterministic seconds a search, about an hour a run. On the form week one deterministic second took 90–200 wall seconds: of the six runs (the week as it is and own100-drop, at three seeds each) four hit the six-hour wall-clock limit, which the measure records as an error and not as a verdict, and two were TIMEOUT. So the measurement was made in clock mode: the production budget of 540 s and every core (eight).
+
+**The clock runs.** A matrix of 27 runs (the form week five variants, three runs each; the whole school's week six variants, two runs each) and then ten more runs, each started when the 1-minute load was under 8. The script numbers the runs with a seed, but in clock mode it does not set CP-SAT's seed (only count mode does), so the runs of one variant are repeats of one setting, and what differs between them is the parallel search itself. The numbers are runs that found a first timetable inside 540 s, of runs made:
+
+| Week | Variant | Matrix | The ten later runs | All |
+|---|---|---|---|---|
+| the week in a real school's form | as it is | 0 of 3 | 0 of 1 | 0 of 4 |
+| | own25 (drop) | 0 of 3 | 0 of 1 | 0 of 4 |
+| | own40 (drop) | 0 of 3 | 0 of 2 | 0 of 5 |
+| | own65 (drop) | 0 of 3 | 0 of 1 | 0 of 4 |
+| | **own100 (drop)** | **3 of 3** | **1 of 1** | **4 of 4** |
+| the whole school's (724 lessons) | as it is | 0 of 2 | 0 of 1 | 0 of 3 |
+| | open (163 closed times taken out) | 0 of 2 | 0 of 1 | 0 of 3 |
+| | own65 keep, own65 drop | 0 of 2 each | not run | 0 of 2 each |
+| | own100 keep | 0 of 2 | 0 of 1 | 0 of 3 |
+| | own100 drop | 0 of 2 | 0 of 1 | 0 of 3 |
+
+- **The full relief repeats on the form week, late.** Four of four, with the first timetable at 494–501 s of 540: the margin is 39–46 s. Three of the four are the matrix's and one is a later run.
+- **No smaller relief did it.** A quarter, two fifths and two thirds of the tight years' group posts (8, 12 and 20 % of all posts) never laid the form week. Nothing between two thirds and all of them was run, so where the line goes is not known; the posts are chosen by id within a year, not by a school's choice of the most helpful ones.
+- **The whole school's week is not laid by any of them, closed times or not.** Taking out all 163 closed times alone, a teacher of their own for every group post, and both together for the posts' new teachers (own100 drop) gave nothing in any run. So on this week neither the closed times nor the shared teachers are shown to be what holds it, and what would be is not known.
+- **What closed times do to the relief that worked is not measured.** The form week has none, and the week that has them was never laid.
+- **The load.** The matrix ran with the 1-minute load at 3 to 86 at the start of a run (only the first run started under 8; other sessions' work on the Mac). The ten later runs started under 8 (6.0 to 7.4) but the load rose during them, to 23 to 144 at the end, so **none of the 37 is the engine on an idle machine**, and a TIMEOUT here is not proof that an idle one would not find a timetable. What speaks against the load deciding the form week: the failing runs had been given at least as much work as the successful ones needed. The successful four had 212–235 deterministic seconds when the first timetable stood; the failing ones had 271–342 in all, except one run that the engine ended at 423 s with 203 and that was run again with 331. That compares variants of one week that differ in teachers only, and deterministic seconds of a parallel search are a measure of the work done, not of how close it was.
+- **What the card and the manual may say.** The card's next step for a tight week now adds: *only a teacher of their own for every group post in those years has laid a week, and only one of the two weeks measured.* It does not promise that the week is laid. The manual (3.9) says the same with the shares, the late first timetable, and that closed afternoons are not measured with it.
+
+**Not measured.** A school with closed afternoons together with the full relief on a week that the relief lays; a relief between two thirds and all of the group posts, or a smarter choice of which posts; any other week than these two; the whole school's week at own25 and own40; a longer budget than 540 s; and every run of this on an idle machine.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
