@@ -43,7 +43,7 @@ describe("OwnTeachersCard", () => {
     vi.mocked(askWeekCheck).mockResolvedValue(
       answer({
         years: [
-          { ...year, ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true }] }] } },
+          { ...year, ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false, otherYear: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true, otherYear: false }] }] } },
           { ...year, year: 8 },
         ],
       }),

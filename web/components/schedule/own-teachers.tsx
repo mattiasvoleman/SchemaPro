@@ -6,10 +6,15 @@ import { Link } from "@/i18n/navigation";
 import type { OwnTeacher } from "@/lib/week-check";
 
 /*
- * Where a teacher of their own is needed, in one tight year (omgång 20, T1): per teacher who stands on two or more of the year's posts, one of them a teaching group's,
- * those posts, each a link to its cell on the requirements page. A teacher is never named: the posts are what the school changes. The marked ones are what would need
- * another teacher for every teaching group's post to have one that no other post of the year has. It says what shares, and promises nothing (DEPLOYMENT §35.25).
+ * Where a teacher of their own is needed, in one tight year (omgång 20, T1): per teacher of a teaching group's post who has another post, that year's posts, each a
+ * link to its cell on the requirements page, with why it is listed (the teacher is on another post of the year, or of another year). A teacher is never named: the
+ * posts are what the school changes. The marked ones are what would need another teacher for none to share one. It says what shares, and promises nothing
+ * (DEPLOYMENT §35.25).
  */
+/** Why a post is listed: its teacher is on another post of the year, of another year, or both. */
+const reasonOf = (sameYear: boolean, otherYear: boolean): "sameYear" | "otherYear" | "bothYears" =>
+  sameYear && otherYear ? "bothYears" : otherYear ? "otherYear" : "sameYear";
+
 export function OwnTeachers({ year, ownTeacher, academicYearId }: { year: number | null; ownTeacher: OwnTeacher; academicYearId?: string }) {
   const t = useTranslations("ownTeachers");
   const grades = year === null ? "any" : String(year);
@@ -29,7 +34,10 @@ export function OwnTeachers({ year, ownTeacher, academicYearId }: { year: number
                   <Link href={postHref(post.id)} className="underline underline-offset-2">
                     {post.name}
                   </Link>
-                  {post.needsOwn ? <span className="text-muted-foreground"> ({t("needsOwn")})</span> : null}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    ({[post.needsOwn ? t("needsOwn") : null, t(reasonOf(teacher.posts.length > 1, post.otherYear))].filter(Boolean).join("; ")})
+                  </span>
                 </Fragment>
               ))}
             </li>

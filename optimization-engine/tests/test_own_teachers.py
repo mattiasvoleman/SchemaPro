@@ -1,4 +1,4 @@
-"""Where a teacher of their own is needed (app/solver/own_teachers.py, omgång 20 T1): which entries of a tight year share a teacher and which teaching-group entries would need another one."""
+"""Where a teacher of their own is needed (app/solver/own_teachers.py, omgång 20 T1): per tight year, the teaching-group entries whose teacher has another entry, and which would need another one."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from app.solver.own_teachers import shared_posts
 from tests import test_week_check as wc
 from tests import test_week_load as wl
 
-HOME, GROUP_A, GROUP_B, GROUP_C = (uuid4() for _ in range(4))
-HOMES = {HOME}
+HOME, GROUP_A, GROUP_B, GROUP_C, HOME_7, GROUP_7 = (uuid4() for _ in range(6))
+HOMES = {HOME, HOME_7}
 
 
-def _entry(group, teacher, *, co=None, split=None) -> AnonymousRequirement:
+def _entry(group, teacher, *, grade=8, co=None, split=None) -> AnonymousRequirement:
     row = {
         "id": str(uuid4()), "subjectId": str(uuid4()), "studentGroupId": str(group), "teacherId": str(teacher),
-        "lessonsPerWeek": 2, "minutesPerLesson": 40, "studentGroupSize": 20,
+        "lessonsPerWeek": 2, "minutesPerLesson": 40, "studentGroupSize": 20, "minGradeLevel": grade, "maxGradeLevel": grade,
     }
     if co is not None:
         row["coTeacherId"] = str(co)
@@ -25,31 +25,65 @@ def _entry(group, teacher, *, co=None, split=None) -> AnonymousRequirement:
     return AnonymousRequirement.model_validate(row)
 
 
-def test_groups_of_one_teacher_all_but_one_need_another() -> None:
+def _found(entries, years=(8,), weeks=None):
+    return shared_posts(entries, list(years), HOMES, weeks if weeks is not None else [{e.id for e in entries}])
+
+
+def test_groups_of_one_teacher_alone_all_but_one_need_another() -> None:
     teacher = uuid4()
     entries = [_entry(GROUP_A, teacher), _entry(GROUP_B, teacher), _entry(GROUP_C, teacher)]
 
-    found = shared_posts(entries, HOMES)
+    found = _found(entries)[8]
 
     assert [set(ids) for ids in found.teachers] == [{e.id for e in entries}]
     assert len(found.needing) == 2 and set(found.needing) < {e.id for e in entries}
+    assert found.other_year == ()
 
 
 def test_a_teacher_who_also_teaches_a_class_leaves_every_group_needing_one() -> None:
     teacher = uuid4()
     home, a, b = _entry(HOME, teacher), _entry(GROUP_A, teacher), _entry(GROUP_B, teacher)
 
-    found = shared_posts([home, a, b], HOMES)
+    found = _found([home, a, b])[8]
 
     assert [set(ids) for ids in found.teachers] == [{home.id, a.id, b.id}]
     assert set(found.needing) == {a.id, b.id}, "the class keeps its teacher and both groups need one"
+
+
+def test_a_group_whose_teacher_also_has_an_entry_in_another_year_is_listed_with_that_reason() -> None:
+    teacher = uuid4()
+    group, lower = _entry(GROUP_A, teacher), _entry(HOME_7, teacher, grade=7)
+
+    found = _found([group, lower])[8]
+
+    assert found.teachers == ((group.id,),), "the year's entries only"
+    assert found.needing == (group.id,) and found.other_year == (group.id,)
+
+
+def test_a_teacher_of_group_entries_in_two_tight_years_keeps_one_of_them() -> None:
+    teacher = uuid4()
+    eight, seven = _entry(GROUP_A, teacher), _entry(GROUP_7, teacher, grade=7)
+
+    found = _found([eight, seven], years=(8, 7))
+
+    assert len(found[8].needing) + len(found[7].needing) == 1
+    assert found[8].other_year == (eight.id,) and found[7].other_year == (seven.id,)
+
+
+def test_entries_that_never_run_in_one_week_share_nobody() -> None:
+    teacher = uuid4()
+    autumn, spring = _entry(GROUP_A, teacher), _entry(GROUP_B, teacher)
+
+    found = _found([autumn, spring], weeks=[{autumn.id}, {spring.id}])[8]
+
+    assert found.teachers == () and found.needing == ()
 
 
 def test_classes_alone_and_a_group_with_a_teacher_of_its_own_are_not_listed() -> None:
     home_teacher, own = uuid4(), uuid4()
     entries = [_entry(HOME, home_teacher), _entry(HOME, home_teacher), _entry(GROUP_A, own)]
 
-    found = shared_posts(entries, HOMES)
+    found = _found(entries)[8]
 
     assert found.teachers == () and found.needing == ()
 
@@ -60,7 +94,7 @@ def test_a_co_teacher_counts_as_a_teacher_of_the_entry_and_a_split_entry_keeps_i
     plain = _entry(GROUP_B, teacher)
     split = _entry(GROUP_C, other, split=[other, teacher])
 
-    found = shared_posts([with_co, plain, split], HOMES)
+    found = _found([with_co, plain, split])[8]
 
     # The split entry keeps its teachers, so both groups that share `teacher` with it need one of their own.
     assert [set(ids) for ids in found.teachers] == [{with_co.id, plain.id, split.id}]
@@ -77,4 +111,5 @@ def test_the_week_check_says_it_for_a_tight_year_and_never_a_teacher() -> None:
     shared = tight[0]["sharedTeachers"]
     assert [sorted(ids) for ids in shared] == [sorted(groups[:3])]
     assert len(tight[0]["ownTeacherNeeded"]) == 2 and set(tight[0]["ownTeacherNeeded"]) < set(groups[:3])
+    assert tight[0]["sharedAcrossYears"] == []
     assert wl.SHARED_TEACHER not in str(tight[0])

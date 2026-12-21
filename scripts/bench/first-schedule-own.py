@@ -28,7 +28,7 @@ inte hänger på det:
     inom en årskurs efter post-id; skriptet skriver ut vilken andel av ALLA veckans poster det blev. En mindre andel samlas därför i den trängsta årskursen i stället för att spridas över
     de trånga.
   * **Listans förslag** (omgång 20, T1, DEPLOYMENT §35.25): `listed-keep` och `listed-drop` ger en egen lärare (ledaren och medläraren) åt just de poster som produktens lista markerar, ur motorns
-    `app/solver/own_teachers.shared_posts` per trång årskurs: den i undervisningsgrupper som skulle behöva en annan för att ingen ska dela lärare med en annan post i sin årskurs.
+    `app/solver/own_teachers.shared_posts` per trång årskurs: den i undervisningsgrupper som skulle behöva en annan för att ingen ska dela lärare med en annan post, i någon årskurs, i en vecka där båda går.
 
 En post räknas som en gruppost när den inte står på en klass (`student_group_id` är en undervisningsgrupp), har en lärare och inte har en lärare per lektion (`lesson_teacher_ids`): som
 `first-schedule-free.py own --only every`, vars `keep` det här är utan avdraget. Den nya lärarens id är `uuid5(gammalt id, postens id)`, så att ingen verklig lärare rörs och varje körning av
@@ -134,7 +134,9 @@ def variant_request(doc: dict, variant: str) -> tuple[dict, dict]:
     if listed:
         closed = variant.split("-")[1]
         homes = {group.id for group in request.groups}
-        chosen = {rid for load in tight_loads(request) for rid in shared_posts([by_id[i] for i in load.requirement_ids], homes).needing}
+        years = [load.year for load in tight_loads(request)]
+        weeks = [{r.id for r in week.requirements} for _, week in _weeks_and_requests(request)]
+        chosen = {rid for found in shared_posts(request.requirements, list(dict.fromkeys(years)), homes, weeks).values() for rid in found.needing}
     else:
         share, closed = variant[3:].split("-")
         chosen = set(ordered[: round(len(ordered) * int(share) / 100)])

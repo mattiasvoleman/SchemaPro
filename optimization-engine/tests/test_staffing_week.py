@@ -62,9 +62,9 @@ def _check(client: TestClient, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _year(answer: dict[str, Any], year: int) -> dict[str, Any] | None:
-    """The year's figures. Where a teacher of their own is needed (two lists of entry ids) is test_own_teachers' to hold."""
+    """The year's figures. Where a teacher of their own is needed (three lists of entry ids) is test_own_teachers' to hold."""
     row = next((row for row in answer["years"] if row["year"] == year), None)
-    return None if row is None else {key: value for key, value in row.items() if key not in ("sharedTeachers", "ownTeacherNeeded")}
+    return None if row is None else {key: value for key, value in row.items() if key not in ("sharedTeachers", "ownTeacherNeeded", "sharedAcrossYears")}
 
 
 def _figure(answer: dict[str, Any]) -> tuple[int, int, int] | None:

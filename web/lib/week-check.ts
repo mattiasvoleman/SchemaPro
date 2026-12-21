@@ -46,10 +46,13 @@ export interface WeekCheckYear {
   ownTeacher?: OwnTeacher;
 }
 
-/** Per teacher who stands on two or more posts of a tight year: those posts, by the school's names (never a teacher's). `needsOwn` marks the ones that would need another teacher. */
+/**
+ * Per teacher who stands on a teaching group's post of a tight year and on another post: that year's posts, by the school's names (never a teacher's). `otherYear` says
+ * the teacher also has a post outside the year; `needsOwn` marks the posts that would need another teacher for none of them to share one.
+ */
 export interface OwnTeacher {
   needed: number;
-  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean }> }>;
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; otherYear: boolean }> }>;
 }
 
 /** One cause, the way a refused run's rows have it: the same sentences, through the engine catalogue. */

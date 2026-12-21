@@ -23,21 +23,23 @@ const ownTeacher: OwnTeacher = {
   teachers: [
     {
       posts: [
-        { id: "a1", name: "Spanska för SpA", needsOwn: false },
-        { id: "b2", name: "Spanska för SpB", needsOwn: true },
+        { id: "a1", name: "Spanska för SpA", needsOwn: false, otherYear: false },
+        { id: "b2", name: "Spanska för SpB", needsOwn: true, otherYear: true },
       ],
     },
+    { posts: [{ id: "c3", name: "Tyska för TyA", needsOwn: true, otherYear: true }] },
   ],
 };
 
 describe("OwnTeachers", () => {
-  it("says the count for the year, lists one line per teacher with a link to each post, and marks only the ones that need another teacher", () => {
+  it("says the count for the year, lists one line per teacher with a link to each post and why it is listed, and marks only the ones that need another teacher", () => {
     render(<OwnTeachers year={9} ownTeacher={ownTeacher} academicYearId="y1" />);
     expect(screen.getByText("ownTeachers.summary(9|1)")).toBeInTheDocument();
-    const line = screen.getByRole("listitem", { hidden: true });
-    expect(within(line).getByRole("link", { name: "Spanska för SpA", hidden: true })).toHaveAttribute("href", "/admin/requirements?post=a1&year=y1");
-    expect(within(line).getByRole("link", { name: "Spanska för SpB", hidden: true })).toHaveAttribute("href", "/admin/requirements?post=b2&year=y1");
-    expect(line.textContent).toBe("Spanska för SpA, Spanska för SpB (ownTeachers.needsOwn)");
+    const [line, alone] = screen.getAllByRole("listitem", { hidden: true });
+    expect(within(line!).getByRole("link", { name: "Spanska för SpA", hidden: true })).toHaveAttribute("href", "/admin/requirements?post=a1&year=y1");
+    expect(within(line!).getByRole("link", { name: "Spanska för SpB", hidden: true })).toHaveAttribute("href", "/admin/requirements?post=b2&year=y1");
+    expect(line!.textContent).toBe("Spanska för SpA (ownTeachers.sameYear), Spanska för SpB (ownTeachers.needsOwn; ownTeachers.bothYears)");
+    expect(alone!.textContent).toBe("Tyska för TyA (ownTeachers.needsOwn; ownTeachers.otherYear)");
   });
 
   it("promises nothing: it says that the week need not be placed after it, and names no teacher", () => {

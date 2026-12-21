@@ -254,7 +254,7 @@ describe("where a teacher of their own is needed", () => {
     capacityMinutes: 2275,
     percent: 93,
     over: false,
-    ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true }] }] },
+    ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false, otherYear: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true, otherYear: false }] }] },
   };
 
   const draw = (outcome: WeekCheckOutcome, over: Partial<Parameters<typeof WeekCheckPanel>[0]> = {}) =>

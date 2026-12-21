@@ -61,13 +61,15 @@ class WeekCheckYear(CamelModel):
     #: Only for a year the bound puts above the supply: how many minutes of it have no frame time
     #: to stand in, so that many must go for the week to have a timetable at all. 0 otherwise.
     short_minutes: int = Field(default=0, alias="shortMinutes", ge=0)
-    #: Where a teacher of their own is needed (app/solver/own_teachers.py): per teacher who stands on two or more of
-    #: the year's entries, at least one a teaching group's, those entries' ids; a teacher is never named. Empty for a
-    #: payload without `groups`.
+    #: Where a teacher of their own is needed (app/solver/own_teachers.py): per teacher of a teaching-group entry of the
+    #: year who has another entry in the same week, the year's entries that teacher is on; a teacher is never named.
+    #: Empty for a payload without `groups`.
     shared_teachers: list[list[UUID4]] = Field(default_factory=list, alias="sharedTeachers")
-    #: The teaching-group entries among them that would need a teacher of their own for none to share one. A count of
-    #: what shares, not a promise that the week is then placed.
+    #: The teaching-group entries among them that would need a teacher of their own for none to share one, in any year. A
+    #: count of what shares, not a promise that the week is then placed.
     own_teacher_needed: list[UUID4] = Field(default_factory=list, alias="ownTeacherNeeded")
+    #: The entries among them whose teacher also has an entry outside the year.
+    shared_across_years: list[UUID4] = Field(default_factory=list, alias="sharedAcrossYears")
 
 
 class WeekCheckResponse(CamelModel):

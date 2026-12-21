@@ -28,7 +28,7 @@ from app.exceptions import (
 )
 from app.solver.consecutive import add_stretch_wish, teacher_windows
 from app.solver.frames import changeover_slots, day_windows, span_of
-from app.solver.own_teachers import SharedPosts, shared_posts
+from app.solver.own_teachers import shared_posts
 from app.solver.pupil_gaps import (
     PupilGapModel,
     SlotGrid,
@@ -5929,13 +5929,19 @@ class SchedulerSolver:
             shared_week_load_deadline=True,
         )
         loads = sorted(nearly_full.values(), key=lambda load: -load.load)
-        by_id = {requirement.id: requirement for requirement in request.requirements}
         homes = {group.id for group in request.groups}
-        # Where a teacher of their own is needed, per tight year. Without `groups` nothing says which entry is a teaching group's.
-        shared = {
-            load.year: shared_posts([by_id[i] for i in load.requirement_ids], homes) if homes else SharedPosts((), ())
-            for load in loads
-        }
+        # Where a teacher of their own is needed, per tight year. Without `groups` nothing says which entry is a teaching group's. Two entries share a
+        # teacher only in a week they both run in (_weeks_and_requests).
+        shared = (
+            shared_posts(
+                request.requirements,
+                [load.year for load in loads],
+                homes,
+                [{requirement.id for requirement in week.requirements} for _, week in _weeks_and_requests(request)],
+            )
+            if homes and loads
+            else {}
+        )
         skipped: list[WeekCheckSkipped] = ["LUNCH_STAGE"]
         verdict: WeekCheckVerdict
         if refusal is not None:
@@ -5966,8 +5972,9 @@ class SchedulerSolver:
                     free_minutes=self._minutes_to_free(load.demand_minutes, load.capacity_minutes)[0],
                     widen_minutes=self._minutes_to_free(load.demand_minutes, load.capacity_minutes)[1],
                     short_minutes=max(0, load.demand_minutes - load.capacity_minutes) if load.over else 0,
-                    shared_teachers=[list(ids) for ids in shared[load.year].teachers],
-                    own_teacher_needed=list(shared[load.year].needing),
+                    shared_teachers=[list(ids) for ids in shared[load.year].teachers] if load.year in shared else [],
+                    own_teacher_needed=list(shared[load.year].needing) if load.year in shared else [],
+                    shared_across_years=list(shared[load.year].other_year) if load.year in shared else [],
                 )
                 for load in loads
             ],

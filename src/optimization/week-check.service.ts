@@ -188,15 +188,17 @@ export class WeekCheckService {
     const shared = year.sharedTeachers ?? [];
     if (shared.length === 0) return {};
     const needing = new Set(year.ownTeacherNeeded ?? []);
+    const across = new Set(year.sharedAcrossYears ?? []);
     const posts = this.proxy.postsOf(shared.flat(), maps);
     const teachers = shared
       .map((ids) => ({
         posts: ids.flatMap((anon) => {
           const post = posts.get(anon);
-          return post ? [{ ...post, needsOwn: needing.has(anon) }] : [];
+          return post ? [{ ...post, needsOwn: needing.has(anon), otherYear: across.has(anon) }] : [];
         }),
       }))
-      .filter((teacher) => teacher.posts.length > 1);
+      // A teacher who, among the posts the school can be told of, stands on one and no other year says nothing.
+      .filter((teacher) => teacher.posts.length > 1 || teacher.posts.some((post) => post.otherYear));
     if (teachers.length === 0) return {};
     const needed = new Set(teachers.flatMap((teacher) => teacher.posts.filter((post) => post.needsOwn).map((post) => post.id))).size;
     return { ownTeacher: { needed, teachers } };
