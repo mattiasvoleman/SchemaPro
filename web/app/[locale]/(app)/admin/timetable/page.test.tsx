@@ -741,7 +741,7 @@ async function tick(picker: string, ...names: string[]) {
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: picker }));
   for (const name of names) {
-    await user.click(await screen.findByRole("menuitemcheckbox", { name }));
+    await user.click(await screen.findByRole("checkbox", { name }));
   }
   await user.keyboard("{Escape}");
 }
@@ -1055,9 +1055,9 @@ describe("an administrator who teaches (Users.teaches) is a teacher of the grid"
     render(<TimetablePage />);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "timetable.filterTeacher" }));
-    expect(await screen.findByRole("menuitemcheckbox", { name: "Maja Mark" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Karin Ek" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox", { name: "Rolf Rektor" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("checkbox", { name: "Maja Mark" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Karin Ek" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Rolf Rektor" })).not.toBeInTheDocument();
   });
 
   it("names a lesson by the administrator who stands on it, also when her mark has been taken off", async () => {
@@ -1171,7 +1171,7 @@ describe("the week of one class", () => {
     const user = userEvent.setup();
     render(<TimetablePage />);
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
-    expect(await screen.findAllByRole("menuitemcheckbox", { name: "5.1" })).toHaveLength(1);
+    expect(await screen.findAllByRole("checkbox", { name: "5.1" })).toHaveLength(1);
   });
 
   it("shows every lesson holding one of the class's pupils", async () => {
@@ -3839,8 +3839,8 @@ describe("next year's grid, before its activation", () => {
     const user = await showNextYear();
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
 
-    expect(await screen.findByRole("menuitemcheckbox", { name: "5ma1" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox", { name: "4.1" })).toBeNull();
+    expect(await screen.findByRole("checkbox", { name: "5ma1" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "4.1" })).toBeNull();
   });
 
   it("draws the clash a class change this year creates on next year's grid", async () => {

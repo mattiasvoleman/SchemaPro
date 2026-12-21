@@ -34,7 +34,7 @@
   - text: Start
   - textbox "Start": 15:00
   - text: Slut
-  - textbox "Slut": 09:00
+  - textbox "Slut": 16:00
   - text: Sal
   - combobox "Sal": Ingen sal
   - text: Lärare

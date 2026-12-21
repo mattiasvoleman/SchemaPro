@@ -10,8 +10,11 @@ import { settle } from "./signed-in";
  * Nothing here is a manual assessment or a screen reader's: it is what a browser can say about roles, names, focus and contrast.
  */
 
-/** What opens on a press and takes the focus: a dialog, a confirmation, a menu, a list of choices. */
-export const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+/**
+ * What opens on a press and takes the focus: a dialog, a confirmation, a menu, a list of choices. A Radix menu is found by its own mark as well as by its role: a menu whose content is
+ * given another role would otherwise be no overlay's, and nothing would open it (the board's three filters were such menus until they became dialogs).
+ */
+export const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-menu-content]';
 
 /** A press that is no business of a crawl: it ends the session or leaves the page. */
 export const NOT_PRESSED = /logga ut|sign out|log out/i;
@@ -136,17 +139,25 @@ export async function checkOverlay(
     if (await way.count()) await way.click({ timeout: 2_000 }).catch(() => undefined);
     await goneWithin(overlay, 1_000);
   } else {
-    // The focus goes back to what opened it (or to something the page chose); never to the top of the page, where a keyboard user starts over. The control is the one that was pressed,
-    // found by its mark: a control the page has drawn again meanwhile (a list that was read again) is gone, and its place is no one's.
-    // Radix hands the focus back a tick after the dialog is gone, and a slow machine takes longer: it is waited for, up to a second and a half, before it is called lost.
+    // The focus goes back to the control that opened it, which is the one that was pressed, found by its mark: a control the page has drawn again meanwhile (a list that was read again) is gone, and its
+    // place is no one's. Radix hands the focus back a tick after the dialog is gone, and a slow machine takes longer: it is waited for, up to a second and a half, before it is called lost.
     const marked = page.locator("[data-overlay-trigger]").first();
-    const lost = async (): Promise<boolean | null> => ((await marked.count()) > 0 ? await marked.evaluate(() => document.activeElement === document.body || document.activeElement === null).catch(() => null) : null);
-    let back = await lost();
-    for (let waited = 0; back === true && waited < 1_500; waited += 100) {
+    const elsewhere = async (): Promise<string | null> =>
+      (await marked.count()) > 0
+        ? await marked
+            .evaluate((trigger) => {
+              const active = document.activeElement;
+              if (active && trigger.contains(active)) return null;
+              return !active || active === document.body ? "the page's top" : `${active.tagName.toLowerCase()} "${(active.getAttribute("aria-label") || active.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40)}"`;
+            })
+            .catch(() => null)
+        : null;
+    let found = await elsewhere();
+    for (let waited = 0; found !== null && waited < 1_500; waited += 100) {
       await page.waitForTimeout(100);
-      back = await lost();
+      found = await elsewhere();
     }
-    if (back === true) problems.push(`${where}: after Escape the focus is on the page's top, not on the control that opened the ${facts.role}`);
+    if (found !== null) problems.push(`${where}: after Escape the focus is on ${found}, not on the control that opened the ${facts.role}`);
   }
   return problems;
 }
@@ -155,7 +166,12 @@ export async function checkOverlay(
 export async function axeReport(page: Page, label: string, keep: (violations: Violation[]) => Violation[] = (violations) => violations): Promise<string[]> {
   // Not the toasts: one that a press brings up fades in while axe reads the page, and a colour half way to its own is read as too weak (4.3 for the error toast, which is 4.9 at rest; `lib/toast-colors.test.ts` holds the
   // colours at rest). A toast is no overlay of the page, and its life is not the dialog's.
-  const violations = keep((await scan(page, { exclude: ["[data-sonner-toaster]"] })).violations);
+  // Colour contrast is read of the opened surface alone: the page behind a modal one is dimmed and out of use, which the rule does not ask about, and read there the header's initials came out at 4.0. The page
+  // itself is scanned for contrast at rest (`a11y-app.spec.ts`). Every other rule is read of the whole page with the surface open.
+  const exclude = ["[data-sonner-toaster]"];
+  const rest = await scan(page, { exclude, disable: ["color-contrast"] });
+  const contrast = await scan(page, { exclude, include: "[data-overlay-under-test]", only: ["color-contrast"] });
+  const violations = keep([...rest.violations, ...contrast.violations]);
   return violations.length > 0 ? [`--- ${label}\n${format(violations)}`] : [];
 }
 

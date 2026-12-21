@@ -148,7 +148,7 @@ const asked = () => api.get.mock.calls.map((call) => String(call[0])).filter((pa
 const ghosts = () => screen.queryAllByTestId("placement-ghost");
 const pickClass = async () => {
   await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-  await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
 };
 const turnOn = async () => userEvent.click(screen.getByRole("checkbox", { name: "label" }));
 

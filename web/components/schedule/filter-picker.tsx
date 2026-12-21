@@ -1,17 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useTranslations } from "next-intl";
 import { Check, ChevronDown, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +26,14 @@ import { cn } from "@/lib/utils";
  * mixing those two into one list buries the
  * class a rektor wants. Teachers and rooms are one list each and pass a single
  * unlabelled section.
+ *
+ * IT IS A SMALL DIALOG AND NOT A MENU (A11y-1). It holds a search box, a button
+ * that clears the choice and a list of boxes to tick, and a menu may hold none
+ * of the first two: its items are all it owns, Tab is not a key in it, and the
+ * box and the button were reached by no keyboard. Here they are what they are,
+ * in the ordinary tab order, and Escape closes the whole and gives the focus
+ * back. It is not modal and not portaled: it lies after its trigger in the
+ * page, so the tab order goes into it where the eye does.
  */
 export interface FilterOption {
   id: string;
@@ -70,6 +71,7 @@ export function FilterPicker({
 }: FilterPickerProps) {
   const tCommon = useTranslations("common");
   const [search, setSearch] = useState("");
+  const headings = useId();
 
   const matching = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase("sv");
@@ -105,71 +107,74 @@ export function FilterPicker({
   const empty = matching.length === 0;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          className={cn("w-52 justify-between font-normal", className)}
-          aria-label={label}
+    <DialogPrimitive.Root modal={false}>
+      <span className="relative inline-flex">
+        <DialogPrimitive.Trigger asChild>
+          <Button
+            variant="outline"
+            className={cn("w-52 justify-between font-normal", className)}
+            aria-label={label}
+          >
+            <span className="truncate">{triggerLabel}</span>
+            <ChevronDown className="size-4 shrink-0 opacity-50" />
+          </Button>
+        </DialogPrimitive.Trigger>
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className="absolute left-0 top-full z-50 mt-1 max-h-96 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <span className="truncate">{triggerLabel}</span>
-          <ChevronDown className="size-4 shrink-0 opacity-50" />
-        </Button>
-      </DropdownMenuTrigger>
-      {/*
-       * A menu owns menu items and nothing else (aria-required-children: a search box and a plain button are no menu item's), and this one holds a search box, a button that
-       * clears the choice and the checkable options. It is a group of those, named as the control is: the options are still menuitemcheckbox, which a group may hold, and the keys
-       * are Radix's own (A11y-1). A group has no orientation.
-       */}
-      <DropdownMenuContent className="max-h-96 w-64 overflow-y-auto" align="start" role="group" aria-label={label} aria-orientation={undefined}>
-        <div className="p-1">
-          <Input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={tCommon("search")}
-            className="h-8"
-            /*
-             * A menu answers printable keys with its own typeahead, which would
-             * jump the highlight around while the box is being typed into.
-             */
-            onKeyDown={(event) => event.stopPropagation()}
-          />
-        </div>
-        <DropdownMenuSeparator />
-        <button
-          type="button"
-          onClick={() => onChange([])}
-          className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent"
-        >
-          {value.length === 0 ? (
-            <Check className="size-4" />
-          ) : (
-            <X className="size-4 opacity-50" />
-          )}
-          {allLabel}
-        </button>
-        {matching.map((section, index) => (
-          <div key={section.label ?? index}>
-            {index > 0 ? <DropdownMenuSeparator /> : null}
-            {section.label ? <DropdownMenuLabel>{section.label}</DropdownMenuLabel> : null}
-            {section.options.map((option) => (
-              <DropdownMenuCheckboxItem
-                key={option.id}
-                checked={selected.has(option.id)}
-                // Without this the menu closes on every tick, and choosing
-                // three groups means opening it three times.
-                onSelect={(event) => event.preventDefault()}
-                onCheckedChange={() => toggle(option.id)}
-              >
-                {option.name}
-              </DropdownMenuCheckboxItem>
-            ))}
+          <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
+          <div className="p-1">
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={tCommon("search")}
+              aria-label={tCommon("search")}
+              className="h-8"
+            />
           </div>
-        ))}
-        {empty ? (
-          <p className="px-2 py-1.5 text-sm text-muted-foreground">{tCommon("noResults")}</p>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <div className="-mx-1 my-1 h-px bg-muted" />
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {value.length === 0 ? (
+              <Check className="size-4" />
+            ) : (
+              <X className="size-4 opacity-50" />
+            )}
+            {allLabel}
+          </button>
+          {matching.map((section, index) => (
+            <div key={section.label ?? index} role={section.label ? "group" : undefined} aria-labelledby={section.label ? `${headings}-${index}` : undefined}>
+              {index > 0 ? <div className="-mx-1 my-1 h-px bg-muted" /> : null}
+              {section.label ? (
+                <p id={`${headings}-${index}`} className="px-2 py-1.5 text-sm font-semibold">
+                  {section.label}
+                </p>
+              ) : null}
+              {section.options.map((option) => (
+                <label
+                  key={option.id}
+                  className="flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent focus-within:bg-accent"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected.has(option.id)}
+                    onChange={() => toggle(option.id)}
+                    className="size-4 shrink-0 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  {option.name}
+                </label>
+              ))}
+            </div>
+          ))}
+          {empty ? (
+            <p className="px-2 py-1.5 text-sm text-muted-foreground">{tCommon("noResults")}</p>
+          ) : null}
+        </DialogPrimitive.Content>
+      </span>
+    </DialogPrimitive.Root>
   );
 }

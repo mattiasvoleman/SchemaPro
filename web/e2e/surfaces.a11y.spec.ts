@@ -69,6 +69,8 @@ const SURFACES: Surface[] = [
     state: async (page, dialog, locale) => {
       await dialog.getByRole("button", { name: say(locale, "fillDialog.propose"), exact: true }).click();
       await expect(page.locator("[data-fill-box]")).toHaveCount(1);
+      // The button that was pressed is gone behind what it brought, and the focus is on the line that says what the proposal laid, not on the page's top (A11y-1, L8).
+      await expect(dialog.locator('p[role="status"][tabindex="-1"]').first()).toBeFocused();
     },
     tree: true,
   },
@@ -94,6 +96,8 @@ const SURFACES: Surface[] = [
     state: async (page, dialog, locale) => {
       // A time of Monday that nothing in the fixture school holds, as the smoke spec asks it.
       await dialog.getByLabel(say(locale, "timetable.editStart"), { exact: true }).fill("15:00");
+      // The end too: the saved tree is to hold a lesson that could be laid, not one that ends before it starts.
+      await dialog.getByLabel(say(locale, "timetable.editEnd"), { exact: true }).fill("16:00");
       await dialog.getByRole("button", { name: say(locale, "whatFits.show"), exact: true }).click();
       await expect(dialog.getByRole("list").first()).toBeVisible();
     },

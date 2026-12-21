@@ -187,7 +187,7 @@ for (const size of VIEWPORTS) {
     const misses = await open(page, baseURL!, size, "light", true);
     // Anna's one förläggning is Tuesday 10:00–11:00: the grid would stop at 16:00 for it.
     await page.getByRole("button", { name: /Lärare/ }).click();
-    await page.getByRole("menuitemcheckbox", { name: "Anna Lind", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Anna Lind", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-lesson-id^='placement:']")).toHaveCount(1);
     const facts = await measure(page);
@@ -207,7 +207,7 @@ test("Förlägg i veckan: opening a card says its verdict in words, and a class 
   await expect(page.getByRole("dialog")).toContainText("Läraren har redan");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Grupper/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "7A", exact: true }).click();
+  await page.getByRole("checkbox", { name: "7A", exact: true }).click();
   await expect(page.getByText("Måltid 7A")).toBeVisible();
   expect(misses, MISSES).toEqual([]);
 });

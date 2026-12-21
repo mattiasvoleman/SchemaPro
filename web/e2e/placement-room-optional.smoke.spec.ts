@@ -299,7 +299,7 @@ for (const size of VIEWPORTS) {
     await expect(english).toHaveCount(1);
 
     await page.getByRole("button", { name: "Salar", exact: true }).click();
-    await page.getByRole("menuitemcheckbox", { name: ROOMS.lab.name, exact: true }).click();
+    await page.getByRole("checkbox", { name: ROOMS.lab.name, exact: true }).click();
     await page.keyboard.press("Escape");
 
     // The room picked is the NO-salen's: the row that stands in no room matches none, and its post goes with it.

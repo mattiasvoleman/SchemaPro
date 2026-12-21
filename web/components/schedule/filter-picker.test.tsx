@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FilterPicker, type FilterSection } from "./filter-picker";
 
@@ -76,7 +76,7 @@ describe("picking groups", () => {
     const { onChange, user } = open(["g-41"]);
 
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: "4.2" }));
+    await user.click(await screen.findByRole("checkbox", { name: "4.2" }));
 
     expect(onChange).toHaveBeenCalledWith(["g-41", "g-42"]);
   });
@@ -85,7 +85,7 @@ describe("picking groups", () => {
     const { onChange, user } = open(["g-41", "g-42"]);
 
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: "4.1" }));
+    await user.click(await screen.findByRole("checkbox", { name: "4.1" }));
 
     expect(onChange).toHaveBeenCalledWith(["g-42"]);
   });
@@ -94,9 +94,9 @@ describe("picking groups", () => {
     const { user } = open();
 
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: "4.1" }));
+    await user.click(await screen.findByRole("checkbox", { name: "4.1" }));
 
-    expect(screen.queryByRole("menuitemcheckbox", { name: "4.2" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "4.2" })).toBeInTheDocument();
   });
 
   it("clears back to every group", async () => {
@@ -129,8 +129,8 @@ describe("finding a group among hundreds", () => {
     await user.type(await screen.findByPlaceholderText("common.search"), "4");
 
     // "4.1", "4.2" and "4ma1" all carry a four; "Svenska åk 5" does not.
-    expect(screen.getByRole("menuitemcheckbox", { name: "4ma1" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox", { name: "Svenska åk 5" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "4ma1" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Svenska åk 5" })).toBeNull();
   });
 
   it("matches without regard to case", async () => {
@@ -139,7 +139,7 @@ describe("finding a group among hundreds", () => {
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
     await user.type(await screen.findByPlaceholderText("common.search"), "svenska");
 
-    expect(screen.getByRole("menuitemcheckbox", { name: "Svenska åk 5" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Svenska åk 5" })).toBeInTheDocument();
   });
 
   it("says so when nothing matches, rather than showing an empty menu", async () => {
@@ -149,7 +149,7 @@ describe("finding a group among hundreds", () => {
     await user.type(await screen.findByPlaceholderText("common.search"), "zzz");
 
     expect(await screen.findByText("common.noResults")).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 });
 
@@ -162,8 +162,68 @@ describe("a list that needs no sections", () => {
     await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
 
     expect(
-      await screen.findByRole("menuitemcheckbox", { name: "Anna Andersson" }),
+      await screen.findByRole("checkbox", { name: "Anna Andersson" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("timetable.filterKindClasses")).toBeNull();
+  });
+});
+
+describe("with the keyboard", () => {
+  // A11y-1: it was a menu that held a search box and a button, which a menu may not, and neither was reached by Tab. It is a dialog with both, and boxes to tick.
+  it("is a dialog of the filter's name, which the trigger says it opens", async () => {
+    const { user } = open();
+    const trigger = screen.getByRole("button", { name: "timetable.filterGroup" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(trigger);
+
+    expect(await screen.findByRole("dialog", { name: "timetable.filterGroup" })).toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("starts in the search box, and Tab goes on to the button and then to each box", async () => {
+    const { user } = open();
+    await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
+
+    expect(await screen.findByPlaceholderText("common.search")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "timetable.allGroups" })).toHaveFocus();
+    for (const name of ["4.1", "4.2", "4ma1", "Svenska åk 5"]) {
+      await user.tab();
+      expect(screen.getByRole("checkbox", { name })).toHaveFocus();
+    }
+  });
+
+  it("ticks with the space bar and says the choice as the box's state", async () => {
+    const { onChange, user } = open(["g-41"]);
+    await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
+    expect(await screen.findByRole("checkbox", { name: "4.1" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "4.2" })).not.toBeChecked();
+
+    screen.getByRole("checkbox", { name: "4.2" }).focus();
+    await user.keyboard(" ");
+
+    expect(onChange).toHaveBeenCalledWith(["g-41", "g-42"]);
+  });
+
+  it("names each heading's boxes as a group", async () => {
+    const { user } = open();
+    await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
+
+    expect(await screen.findByRole("group", { name: "timetable.filterKindTeachingGroups" })).toContainElement(screen.getByRole("checkbox", { name: "4ma1" }));
+  });
+
+  it("closes on Escape and gives the focus back to the trigger", async () => {
+    const { user } = open();
+    const trigger = screen.getByRole("button", { name: "timetable.filterGroup" });
+    await user.click(trigger);
+    await screen.findByRole("dialog");
+
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 });

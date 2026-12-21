@@ -134,9 +134,15 @@ describe("tillgänglighetsredogörelsen", () => {
     const text = sections.flatMap((section) => section.blocks).map((block) => JSON.stringify(block)).join("\n");
 
     it("says that every button of a page is pressed with the keyboard and what opens is tried, and the spec does it in the accessibility project", () => {
-      expect(text).toContain("varje knapp i huvuddelen av varje sida efter inloggningen (högst trettio per sida) tas med tangentbordet och trycks med Enter");
+      expect(text).toContain("knapparna i sidans huvuddel tas med tangentbordet och trycks med Enter, de trettio första på sidan och därutöver en av varje namn");
+      expect(text).toContain("(högst tjugo till)");
+      expect(text).toContain("axe högst tjugofem olika per sida");
+      expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar och länkar.");
       const spec = readFileSync(path.join(WEB, "e2e/overlays.a11y.spec.ts"), "utf8");
       expect(spec).toContain("const CAP = 30;");
+      expect(spec).toContain("const EXTRA = 20;");
+      expect(spec).toContain("const MAX_AXE = 25;");
+      expect(spec).toContain("const PASS_BUDGET_MS = 120_000;");
       expect(spec).toContain('page.keyboard.press("Enter")');
       expect(spec).toContain("for (const route of APP_ROUTES)");
       const config = readFileSync(path.join(WEB, "playwright.config.ts"), "utf8");

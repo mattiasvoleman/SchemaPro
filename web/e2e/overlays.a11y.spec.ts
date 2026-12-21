@@ -16,14 +16,23 @@ import { STUB_ORIGIN } from "./stub/sessions";
  * It is the automated half of the claim in the tillgänglighetsredogörelse and nothing more: not a manual assessment, and not a screen reader's.
  */
 
-/** The most buttons of one page that are pressed: the board's lesson cards are many and are the next file's. */
+/** The most buttons of one page that are pressed, counted from the top; the board's lesson cards are many and are the next file's. */
 const CAP = 30;
 
-/** The most distinct overlays of a page that axe scans in one pass: a page with more is checked in full for names, focus and keys, and its first ones for axe. */
-const MAX_AXE = 6;
+/**
+ * And past those, the buttons that are not one row's of a list or a table: a card's or a toolbar's own (Lägg till skolenhet on a page of thirty rows of groups), of which there is one, each name
+ * once and at most this many more. A row's buttons repeat what the first rows' already are.
+ */
+const EXTRA = 20;
+
+/** The most overlays of a page that axe scans in one pass, told apart by role and name (a list of choices by what opened it): the rest are checked for names, focus and keys, and not by axe. */
+const MAX_AXE = 25;
 
 /** The longest one pass over a page takes: a page whose every button leaves it (and is opened again) is not pressed for ever; what is left is said, not failed. */
-const PASS_BUDGET_MS = 100_000;
+const PASS_BUDGET_MS = 120_000;
+
+/** The longest a page's test takes: three passes and the margin between the last one's budget and the end. */
+const TEST_TIMEOUT_MS = 3 * PASS_BUDGET_MS + 120_000;
 
 /** The pages whose buttons are being pressed now. */
 const PRESSING = new WeakSet<Page>();
@@ -39,31 +48,75 @@ interface Crawl {
   /** The buttons that opened an overlay: their place among the page's buttons and what they are called. */
   hit: Array<{ index: number; name: string }>;
   pressed: number;
+  /** The overlays told apart by role and name that were met, and how many of them axe scanned. */
+  distinct: number;
+  scanned: number;
 }
 
+const BUTTONS =
+  ':is(button, [role="button"], summary):visible:not([disabled]):not([aria-disabled="true"]):not([type="submit"]):not([role="tab"]):not([role="menuitem"]):not([data-sonner-toast] *)';
+
+/**
+ * The buttons of a scope. A scope may be a list ("header, nav"): each alternative gets the button selector. Written as `${scope} ${BUTTONS}` a comma would end the scope and leave the
+ * alternatives themselves (the header, the nav) as the "buttons", which is what the shell's test pressed: Enter on an element that takes no focus, nothing opened, and it passed.
+ */
 const triggersOf = (page: Page, scope: string) =>
   page.locator(
-    `${scope} :is(button, [role="button"], summary):visible:not([disabled]):not([aria-disabled="true"]):not([type="submit"]):not([role="tab"]):not([role="menuitem"]):not([data-sonner-toast] *)`,
+    scope
+      .split(",")
+      .map((part) => `${part.trim()} ${BUTTONS}`)
+      .join(", "),
   );
+
+/**
+ * Numbers the buttons that are pressed, by their place on the page as it has just loaded: the first CAP, and then the ones past them that are no row's of a list or table, one for each name
+ * (EXTRA at most). A later pass (dark, English) presses the buttons that opened something by this number: counted again from the page as an earlier press left it, the same number was
+ * another button (a press that expands, filters or sorts moves every button after it). Answers how many are numbered.
+ */
+async function tag(page: Page, scope: string): Promise<number> {
+  return triggersOf(page, scope).evaluateAll(
+    (elements, [cap, extra]) => {
+      for (const old of document.querySelectorAll("[data-crawl-index]")) old.removeAttribute("data-crawl-index");
+      const nameOf = (element: Element) => (element.getAttribute("aria-label") || element.textContent || "").replace(/\s+/g, " ").trim();
+      const chosen = elements.slice(0, cap);
+      const names = new Set(chosen.map(nameOf));
+      for (const element of elements.slice(cap)) {
+        if (chosen.length >= cap + extra) break;
+        if (element.closest('tbody tr, li, [role="row"], [role="listitem"]') || names.has(nameOf(element))) continue;
+        names.add(nameOf(element));
+        chosen.push(element);
+      }
+      chosen.forEach((element, index) => element.setAttribute("data-crawl-index", String(index)));
+      return chosen.length;
+    },
+    [CAP, EXTRA] as const,
+  );
+}
 
 /**
  * Presses the page's buttons one by one with the keyboard and tries what opens. `only` limits it to the places a first pass found an overlay at, `axe` to scan the page with
  * each distinct overlay open.
  */
 async function crawl(page: Page, url: string, scope: string, label: string, options: { only?: number[]; axe: boolean }): Promise<Crawl> {
-  const result: Crawl = { problems: [], reports: [], hit: [], pressed: 0 };
+  const result: Crawl = { problems: [], reports: [], hit: [], pressed: 0, distinct: 0, scanned: 0 };
   const seen = new Set<string>();
+  const met = new Set<string>();
   PRESSING.add(page);
   const until = Date.now() + PASS_BUDGET_MS;
-  const triggers = triggersOf(page, scope);
-  const total = Math.min(await triggers.count(), CAP);
+  const total = await tag(page, scope);
   for (let index = 0; index < total; index += 1) {
     if (options.only && !options.only.includes(index)) continue;
     if (Date.now() > until) {
       console.log(`${label}: out of time at button #${index} of ${total}`);
       break;
     }
-    const trigger = triggers.nth(index);
+    const trigger = page.locator(`[data-crawl-index="${index}"]`).first();
+    // A list the page draws again (after a refused write, a read) loses its numbers with its elements: the page is loaded anew and numbered again, or the buttons after the first are never pressed.
+    if ((await trigger.count()) === 0) {
+      await page.goto(url);
+      await settle(page);
+      await tag(page, scope);
+    }
     if (!(await trigger.isVisible().catch(() => false))) continue;
     const name = ((await trigger.getAttribute("aria-label")) || (await trigger.innerText().catch(() => "")) || "").replace(/\s+/g, " ").trim().slice(0, 60) || "(no name)";
     if (NOT_PRESSED.test(name)) continue;
@@ -83,13 +136,16 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
     if (new URL(page.url()).pathname !== before) {
       await page.goto(url);
       await settle(page);
+      await tag(page, scope);
       continue;
     }
     const overlay = await opened(page);
     if (!overlay) continue;
     result.hit.push({ index, name });
     const facts = await factsOf(overlay);
-    const key = `${facts.role}|${facts.name}`;
+    // A list of choices has no name of its own: it is told apart by the control that opened it.
+    const key = `${facts.role}|${facts.name || (facts.role === "listbox" ? name : "")}`;
+    met.add(key);
     if (options.axe && !seen.has(key) && seen.size < MAX_AXE) {
       seen.add(key);
       result.reports.push(...(await axeReport(page, `${where}, the ${facts.role} open`)));
@@ -99,11 +155,17 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
     if ((await overlay.count()) > 0 && (await overlay.isVisible().catch(() => false))) {
       await page.goto(url);
       await settle(page);
+      await tag(page, scope);
     }
   }
   PRESSING.delete(page);
+  result.distinct = met.size;
+  result.scanned = seen.size;
   return result;
 }
+
+/** The POSTs that read: a preview, and a check of the week. */
+const READ_POSTS = /\/(preview|week-check)$/;
 
 /** The paths of a file a button asks for. */
 const FILES = /\/(csv|export|pdf|ics|xlsx|download)(\/|$)|\.(csv|ics|pdf|xlsx)$/i;
@@ -120,6 +182,9 @@ async function refuseWrites(page: Page) {
       // A file a button asks for (a CSV, a calendar file, a PDF) is a read the stub has no fixture for, and the crawl does not read the file: it is answered with an empty one.
       return FILES.test(new URL(route.request().url()).pathname) ? route.fulfill({ status: 200, contentType: "text/plain", body: "" }) : route.fallback();
     }
+    // A POST that is a read (what a dialog asks before it writes: a preview, a week's check, a `dryRun`) is answered by the stub, which has an answer for each (gateway-family.ts, gateway-misc.ts,
+    // gateway-school-breaks.ts); refused, the dialog is tried in its error state and not as it is when it is open.
+    if (route.request().method() === "POST" && (READ_POSTS.test(new URL(route.request().url()).pathname) || /"dryRun"\s*:\s*true/.test(route.request().postData() ?? ""))) return route.fallback();
     return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ statusCode: 409, message: "The crawl writes nothing.", code: "CRAWL_WRITES_NOTHING" }) });
   });
 }
@@ -127,6 +192,8 @@ async function refuseWrites(page: Page) {
 async function openPage(page: Page, url: string, locale: "sv" | "en") {
   await page.goto(`/${locale}${url}`);
   await settle(page);
+  // A page that did not render has no buttons, and a crawl of none passes: a server error (a broken build cache once) left every page's test green with nothing pressed.
+  await expect(page.locator("main h1, main h2").first(), `${locale} ${url} rendered`).toBeVisible();
 }
 
 async function tryPage(page: Page, url: string, scope: string, label: string) {
@@ -149,19 +216,19 @@ async function tryPage(page: Page, url: string, scope: string, label: string) {
     reports.push(...english.reports);
     problems.push(...english.problems);
   }
-  return { problems, reports, opened: first.hit.length, pressed: first.pressed };
+  return { problems, reports, opened: first.hit.length, pressed: first.pressed, distinct: first.distinct, scanned: first.scanned };
 }
 
 for (const route of APP_ROUTES) {
   for (const persona of route.personas) {
     test(`overlays ${persona} ${route.page}`, async ({ page, context, baseURL }) => {
-      test.setTimeout(300_000);
+      test.setTimeout(TEST_TIMEOUT_MS);
       await signIn(context, persona, baseURL!);
       await freezeClock(page);
       await refuseWrites(page);
       await page.setViewportSize(DESKTOP);
       const done = await tryPage(page, route.url, SCOPE_MAIN, route.page);
-      console.log(`overlays ${persona} ${route.page}: ${done.opened} of ${done.pressed} presses opened one`);
+      console.log(`overlays ${persona} ${route.page}: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct`);
       expect.soft(done.problems, "what the keyboard meets in the dialogs, menus and lists this page opens").toEqual([]);
       expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with an overlay open").toBe("");
     });
@@ -171,13 +238,13 @@ for (const route of APP_ROUTES) {
 /** The shell's own: the menus of the header and the menu column, once for each role. */
 for (const persona of ["admin", "teacher", "student", "guardian"] as const) {
   test(`overlays ${persona} shell`, async ({ page, context, baseURL }) => {
-    test.setTimeout(300_000);
+    test.setTimeout(TEST_TIMEOUT_MS);
     await signIn(context, persona, baseURL!);
     await freezeClock(page);
     await refuseWrites(page);
     await page.setViewportSize(DESKTOP);
     const done = await tryPage(page, "/notifications", SCOPE_SHELL, "shell");
-    console.log(`overlays ${persona} shell: ${done.opened} of ${done.pressed} presses opened one`);
+    console.log(`overlays ${persona} shell: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct`);
     expect.soft(done.problems, "what the keyboard meets in the shell's menus").toEqual([]);
     expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with a shell menu open").toBe("");
   });

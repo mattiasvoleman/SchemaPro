@@ -119,6 +119,22 @@ describe("ScheduleDeltaPanel", () => {
     );
   });
 
+  // A11y-1 (L6): the list is a place the keyboard goes only when it scrolls, which the box says of itself.
+  it("is a Tab stop only when the list is taller than what is shown of it", () => {
+    const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
+    const shown = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    const { unmount } = render(panel(LESSONS, ["g7a"]));
+    const fits = screen.getByRole("list", { name: /^summary/ });
+    expect(fits).not.toHaveAttribute("tabindex");
+    unmount();
+
+    tall.mockReturnValue(900);
+    render(panel(LESSONS, ["g7a"]));
+    expect(screen.getByRole("list", { name: /^summary/ })).toHaveAttribute("tabindex", "0");
+    tall.mockRestore();
+    shown.mockRestore();
+  });
+
   it("shows a shortened lesson in the render it lands in, and says only that line changed", () => {
     const { rerender } = render(panel(LESSONS, ["g7a"]));
     expect(live()).toHaveTextContent("");
