@@ -92,6 +92,13 @@ async function school(key: string, timezone: string): Promise<string> {
   return row.id;
 }
 
+/** Writes a school's zone past the trigger of 20270409090000: a zone that is none can only be in a row from before it. A superuser's connection, as the owner's here is. */
+const plantZone = (schoolId: string, zone: string) =>
+  owner.$transaction([
+    owner.$executeRaw(Prisma.sql`SET LOCAL session_replication_role = replica`),
+    owner.$executeRaw(Prisma.sql`UPDATE "Schools" SET "timezone" = ${zone} WHERE "id" = ${schoolId}::uuid`),
+  ]);
+
 async function person(key: string, schoolKey: string, role: string, profile: string | null, isActive = true): Promise<string> {
   const email = `besked-${key}-${tag}@example.invalid`;
   const id = (
@@ -248,7 +255,7 @@ async function main(): Promise<void> {
     const nothingClaimed = { schools: 0, failed: 0, notices: 0 };
     const skippedOnly = { schools: 0, skipped: 1 };
     /** E's zone is a name that is none while the night asks nobody for a claim, and a real one when it does (see KNOWN ROW in the header). */
-    const zoneOfE = (zone: string) => owner.$executeRaw(Prisma.sql`UPDATE "Schools" SET "timezone" = ${zone} WHERE "id" = ${schools.get('e')!}::uuid`);
+    const zoneOfE = (zone: string) => plantZone(schools.get('e')!, zone);
     const NO_ZONE = 'Mars/Olympus';
     const A_ZONE = 'Europe/Stockholm';
     await zoneOfE(NO_ZONE);
@@ -359,9 +366,10 @@ async function main(): Promise<void> {
       await zoneOfE(NO_ZONE);
       assert.deepEqual(await tickAt(one, '2027-01-16T08:00:00+01:00'), skippedOnly, 'the 16th: nothing is due, and the school with no known zone is counted');
       assert.deepEqual(await tickAt(one, '2027-01-17T08:00:00+01:00'), quiet, 'the 17th: nothing, and nothing counted');
-      // A school with no decision whose zone is none (made for this check alone: while one is in the table the claim fails, see KÄND RAD): its notice, on a day inside both windows, writes nothing and fails nothing.
-      const f = (await owner.school.create({ data: { name: `Probe besked f ${tag}`, slug: `probe-besked-f-${tag}`, timezone: NO_ZONE } })).id;
+      // A school with no decision whose zone is none (made for this check alone): its notice, on a day inside both windows, writes nothing and fails nothing.
+      const f = (await owner.school.create({ data: { name: `Probe besked f ${tag}`, slug: `probe-besked-f-${tag}`, timezone: A_ZONE } })).id;
       try {
+        await plantZone(f, NO_ZONE);
         await owner.$executeRaw(
           Prisma.sql`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
                      VALUES (${f}::uuid, ${`besked-f-rektor-${tag}@example.invalid`}, 'Besked', 'f-rektor', 'SCHOOL_ADMIN'::"UserRole", 'REKTOR'::"AdminProfile", gen_random_uuid(), true, now())`,

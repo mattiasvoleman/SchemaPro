@@ -48,14 +48,14 @@ export const DEFAULT_TIMEZONE = 'Europe/Stockholm';
 export const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
- * A school's zone is an Area/City name: not an offset (`-0800`, `+01`), a POSIX form (`UTC+3`), an abbreviation (`CET`) or one of the
- * fixed `Etc/` zones, which the database reads another way than Node or without summer time. The script also asks the database whether
- * it knows the name (scripts/operator/new-school.ts).
+ * A school's zone is UTC or an Area/City name: not an offset (`-0800`, `+01`), a POSIX form (`UTC+3`), an abbreviation (`CET`) or one of
+ * the fixed `Etc/` zones, which the database reads another way than Node or without summer time. The script also asks the database, with
+ * the function the trigger on Schools asks (app.school_zone_can_be_written, scripts/operator/new-school.ts).
  */
 const AREA_CITY = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+$/;
 
 function validTimezone(zone: string): boolean {
-  if (!AREA_CITY.test(zone) || /^etc\//i.test(zone)) return false;
+  if (zone !== 'UTC' && (!AREA_CITY.test(zone) || /^(?:etc|posix|right)\//i.test(zone))) return false;
   try {
     new Intl.DateTimeFormat('en', { timeZone: zone });
     return true;
@@ -240,7 +240,7 @@ export const NEW_SCHOOL_USAGE = `Make a new school and its first administrator (
 Without --apply nothing is written and no mail is sent: the script reads, checks the Supabase Auth project and says what it would do.
 
   --name, --slug, --admin-email, --admin-first-name, --admin-last-name   required
-  --timezone <zone>      default ${DEFAULT_TIMEZONE}
+  --timezone <zone>      default ${DEFAULT_TIMEZONE}; UTC or an Area/City name, spelt as the database spells it
   --web-url <origin>     where the invitation's link lands; default: the project's Site URL
   --password-env <NAME>  make a confirmed login with the password in this variable instead of sending an invitation
   --expect-host <host>   the database host you mean; required with --apply

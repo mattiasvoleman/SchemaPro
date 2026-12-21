@@ -47,12 +47,12 @@ export type SchoolState =
 type Db = Pick<PrismaClient, 'school' | 'user' | '$transaction' | '$queryRaw'>;
 
 /**
- * Whether the database knows a zone by exactly this name. `AT TIME ZONE` also takes other spellings, abbreviations and POSIX forms, so
- * the list of names is asked and not the conversion: the nightly jobs and the school's dates are read by the database.
+ * Whether the database takes this as a school's zone: the function the trigger on Schools asks (20270409090000), so that the script
+ * and the database cannot disagree. `AT TIME ZONE` alone would also take other spellings, abbreviations and POSIX forms.
  */
-export async function databaseKnowsZone(db: Pick<PrismaClient, '$queryRaw'>, zone: string): Promise<boolean> {
-  const [row] = await db.$queryRaw<Array<{ known: boolean }>>`SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = ${zone}) AS known`;
-  return row?.known === true;
+export async function databaseTakesZone(db: Pick<PrismaClient, '$queryRaw'>, zone: string): Promise<boolean> {
+  const [row] = await db.$queryRaw<Array<{ taken: boolean }>>`SELECT app.school_zone_can_be_written(${zone}) AS taken`;
+  return row?.taken === true;
 }
 
 export async function readSchoolState(db: Pick<PrismaClient, 'school'>, args: NewSchoolArgs): Promise<SchoolState> {
@@ -161,8 +161,8 @@ export async function runNewSchool(args: NewSchoolArgs, deps: NewSchoolDeps): Pr
     return { exitCode: 2, lines, state: 'REFUSED' };
   }
 
-  if (!(await databaseKnowsZone(deps.db, args.timezone))) {
-    say(`The database knows no time zone by the name "${args.timezone}" (the spelling is exact, for example Europe/Stockholm). Nothing is written.`);
+  if (!(await databaseTakesZone(deps.db, args.timezone))) {
+    say(`The database takes no school time zone by the name "${args.timezone}" (UTC or an Area/City name, spelt exactly, for example Europe/Stockholm). Nothing is written.`);
     return { exitCode: 2, lines, state: 'REFUSED' };
   }
 

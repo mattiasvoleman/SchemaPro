@@ -97,14 +97,14 @@ describe('parseNewSchoolArgs', () => {
   });
 
   // What the database and Node read another way, or without summer time: an offset, a POSIX form, an abbreviation, a fixed Etc/ zone.
-  it.each(['-0800', '+01', '-08:00', 'UTC+3', 'GMT+3', 'XYZ5', 'CET', 'UTC', 'Z', 'Etc/GMT+3', 'etc/UTC', 'posixrules', 'Europe/Stockholm,M3.5.0'])(
-    'refuses the time zone %s, which is no Area/City name',
+  it.each(['-0800', '+01', '-08:00', 'UTC+3', 'GMT+3', 'XYZ5', 'CET', 'utc', 'Z', 'Etc/GMT+3', 'etc/UTC', 'posix/Europe/Stockholm', 'right/Europe/Stockholm', 'posixrules', 'Europe/Stockholm,M3.5.0'])(
+    'refuses the time zone %s, which is neither UTC nor an Area/City name',
     (zone) => {
       expect(problemsOf([...BASE, `--timezone=${zone}`])).toEqual([expect.stringContaining('--timezone')]);
     },
   );
 
-  it.each(['Europe/Stockholm', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince', 'Pacific/Auckland'])('takes the time zone %s', (zone) => {
+  it.each(['Europe/Stockholm', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince', 'Pacific/Auckland', 'UTC'])('takes the time zone %s', (zone) => {
     expect(ok([...BASE, `--timezone=${zone}`]).timezone).toBe(zone);
   });
 

@@ -375,7 +375,7 @@ The API needs no setting of the database's time zone. Every transaction that one
 
 It needs to, because `@prisma/adapter-pg` reads a `timestamptz` as if the session had printed it in UTC (it replaces the offset) and writes a Date as UTC wall clock with no zone: in a session of any other zone an instant read back is off by the zone's offset. Before this, a role or a database default of another zone made a write that compares an instant match no row and say nothing (the exam planner's version check, g706 F-1) and asked whether a room was taken over the wrong hours (a cancellation's reversal, g736 F1). `scripts/test/prisma-adapter-probe.ts` (tz) and `probe-prov-svaret.ts` (pr-g) hold both in `Europe/Stockholm` in CI. The statements that run outside a transaction are the health check's `SELECT 1`, the `SELECT 1` of the round-trip line (src/main.ts) and the role check at boot, none of which reads a time.
 
-**What asks the session's date.** With the API in UTC, `current_date` and `now()::date` in SQL are UTC's day: between midnight and one or two in the morning, Swedish time, yesterday's. A function that answers about a school's day therefore asks the school's clock, `app.school_today()` (the caller's school, from the claims) or `app.school_today_of(school)` and `app.school_date_at(school, instant)` (20270408090000: the school as an argument, the instant given so that a probe moves no clock, Europe/Stockholm for a value that is no zone name, `app.is_school_zone`, 20270409090000, §59.5). Three functions asked `current_date` and ask the school's day since then: `app.class_teacher_room_is_lent_in`, `app.ss12000_year_is_emitted` and the trigger function `app.ss12000_v_attendance_years`; `scripts/test/probe-skolans-datum.ts` holds them in a school at another date than the session's. The migration is applied to production **before** the merge, as every migration is (§1).
+**What asks the session's date.** With the API in UTC, `current_date` and `now()::date` in SQL are UTC's day: between midnight and one or two in the morning, Swedish time, yesterday's. A function that answers about a school's day therefore asks the school's clock, `app.school_today()` (the caller's school, from the claims) or `app.school_today_of(school)` and `app.school_date_at(school, instant)` (20270408090000: the school as an argument, the instant given so that a probe moves no clock, Europe/Stockholm for a value that is no zone name, `app.school_zone`, 20270409090000, §59.5). Three functions asked `current_date` and ask the school's day since then: `app.class_teacher_room_is_lent_in`, `app.ss12000_year_is_emitted` and the trigger function `app.ss12000_v_attendance_years`; `scripts/test/probe-skolans-datum.ts` holds them in a school at another date than the session's. The migration is applied to production **before** the merge, as every migration is (§1).
 
 A connection opened by hand (`psql`, a probe's owner client) is as it is: set its zone yourself where a time's printing matters. So are the operator's scripts, which build their own adapter connection as the table owner and use no door (`prisma/seed*.ts`, `prisma/demo-reset.ts`, `scripts/operator/new-school.ts`): a Date one of them writes (`invitedAt` of `new-school`) is read by the database as wall clock in the session's zone, so run them against a role and a database in UTC, which Supabase's default is.
 
@@ -603,9 +603,9 @@ npm run operator:new-school -- \
   --web-url https://app.ekeby.example
 ```
 
-`--timezone` (default `Europe/Stockholm`) is the school's zone as an Area/City name spelt as the database spells it: the script refuses
-an offset (`+01`, `-0800`), a POSIX form (`UTC+3`), an abbreviation (`CET`), an `Etc/` zone and a name `pg_timezone_names` does not
-have. The nightly jobs and the school's dates are read by the database (§59.5).
+`--timezone` (default `Europe/Stockholm`) is the school's zone as `UTC` or an Area/City name spelt as the database spells it: the
+script refuses an offset (`+01`, `-0800`), a POSIX form (`UTC+3`), an abbreviation (`CET`), an `Etc/` zone and a name
+`pg_timezone_names` does not have, and so does a trigger on `Schools` for anything else that writes it (§59.5).
 
 Run it as written and it only **reads**: it says which database it would write in, checks the Supabase Auth project (below) and
 says what it would make. Nothing is written and no mail is sent. Add `--apply --expect-host db.<ref>.supabase.co` to do it. The
@@ -9313,18 +9313,60 @@ Section `608o` of `scripts/test/rls-owner-checks.sql` (47 checks, as the owner, 
 
 **The old key `Users_schoolId_email_key`** (§57) can be dropped when nothing reads it: it is the `@@unique([schoolId, email])` of `schema.prisma`, read by a Prisma call on `schoolId_email` and by every `ON CONFLICT ("schoolId", "email")`; each write also keeps a second b-tree for it. `Users_schoolId_lower_email_key` holds everything it held and more, so it can go in a migration that also takes the `@@unique` out of `schema.prisma` and moves each of those calls to the new key. A follow-up.
 
-### 59.5 The claim and a school's zone (P4c, omgång 19)
+### 59.5 A school's zone: one rule to read it, one to write it (P4c, omgång 19)
 
-**What was wrong** is §59.3's known row: the nightly claim read the zone of every school in the table, so one value that was no zone stopped every job for every school from the sixth call on a connection. Two more places disagreed about such a value: the API's `todayInZone` threw where the database's functions answered Europe/Stockholm, and `Intl` takes `+01` and reads it the other way round than the database does.
+**What was wrong** is §59.3's known row: the nightly claim read the zone of every school in the table, so one value that was no zone stopped every job for every school from the sixth call on a connection. Four list functions read it for every school they list (the reporting rate, the meal letter, the SS12000 pull and the leave-consent reminder), so one such school with the feature on stopped that job for every school. The API's `todayInZone` threw where the database's functions answered Europe/Stockholm, `Intl` takes `+01` and reads it the other way round than the database does, and nothing stopped such a value from being written.
 
-**The rule.** A school's zone is an Area/City name, or `UTC`, that the database knows (`app.is_school_zone`); anything else is read as **Europe/Stockholm**, by the claim, by `app.school_date_at` (and so `app.school_today_of`) and by the API's `todayInZone` (`schoolZone`), which give the same day for the same stored value (`probe-skolans-datum.ts` (sd-g)). The claim reads the zone only of the schools it is asked about. **Decided: a school with such a value is claimed, not left out** (`probe-skolans-datum.ts` (sd-f) fails a claim that leaves it out): left out it would silently get no night job at all. Claimed, its jobs run, and one whose own SQL still reads the stored value fails for that school and is logged, which is seen where a skip is not. **Not changed:** `app.school_today()` (the caller's school from the claims), which still throws for a value `AT TIME ZONE` refuses; `app.fixed_cleanings_notice_phase`, which skips such a school and logs it once (§59); the API's `zonedTimeToUtc`, which throws; the web's `schoolToday`, which takes UTC's date; and **the jobs' own SQL, which reads the stored value**. Per school (`app.gallring_today`, which the retention purge opens with, `app.reporting_compute` and others) the failure is that school's and is logged; four list functions read it for every school they list (`app.reporting_schools`, `app.meal_letter_schools`, `app.ss12000_due_sources`, `app.leave_consent_pass`), so that one such school with that feature on still stops that job for every school. To make those read the rule too is a follow-up. `npm run operator:new-school` writes only an Area/City name that is in `pg_timezone_names` (§7), so only SQL by hand can put another value there.
+**Reading a stored value** (`app.is_school_zone`, `app.school_zone`). An Area/City name, or `UTC`, that the database knows is read as it stands; anything else as **Europe/Stockholm**. Read so: the claim (only for the schools it is asked about), `app.school_date_at` (and so `app.school_today_of`), the four lists, the retention purge's steps (`app.gallring_today`, `app.gallring_due`, `app.gallring_held`, `app.gallring_login_failed`) and the API's `todayInZone`, which gives the same day for the same value (`probe-skolans-datum.ts` (sd-g)). **Decided: a school with such a value is claimed, not left out** ((sd-f) fails a claim that leaves it out): left out it would silently get no night job at all.
 
-**Deploy order.** Not before 2027-01-04 07:00 (the second notice). **Run the migration before the merge** (§20.2). As the owner, before: `prisma migrate status` lists exactly `20270409090000_…` as pending; the file's checksum (sha256) is `2555bc60fee6f617d94185d3c3d50beda46e134213f6ab89fe31a292c861e0d3`; `SELECT count(now() AT TIME ZONE "timezone") FROM "Schools"` answers with the number of schools. After: `SELECT count(*) FROM "Schools" WHERE NOT app.is_school_zone("timezone")` is **0** (a school counted there is read as Stockholm from now on: look at its value), and
+**Writing one** (the trigger `Schools_timezone_can_be_written`, which asks `app.school_zone_can_be_written`). A school's zone is written only as `UTC` or an Area/City name (not `Etc/`, `posix/` or `right/`) spelt exactly as `pg_timezone_names` spells it: at INSERT, and at UPDATE of `timezone` when the value changes. Anything else is `TZ400` `SCHOOL_TIMEZONE_UNKNOWN`. A row that does not change is never refused, and a wrong value is mended by writing a right one. `npm run operator:new-school` asks the same function (§7), and the two take the same values ((sd-m)). The migration counts the existing rows first and stops, having changed nothing, if the trigger would refuse one.
 
-| function | md5(prosrc) before | after | `proacl` after |
-|---|---|---|---|
-| `app.job_claim_nightly` | `5332d1b162b9d57b3ddb58170dc52047` | `c3369a5700dcba1a597ea75a2ccb1e46` | `{postgres=X/postgres,app_authenticated=X/postgres}` |
-| `app.school_date_at` | `9e3263e83453b9ae3d95c3310d981cc4` | `2d41b427d3d18a94b5f093e25cff40c7` | `{postgres=X/postgres}` |
-| `app.is_school_zone` | (no such function) | `eea2c79e3d88b1231333c0480ade76a6` | `{postgres=X/postgres}` |
+**Not changed.** These still read the stored value as it stands: the triggers and doors of a school's own actions (`app.student_enrollments_follow_the_class` when a pupil's class, activity or role changes, `app.school_today()`, the reporting and absence-watch steps for one school and others), the API's `zonedTimeToUtc` (which throws) and the web's `schoolToday` (which takes UTC's date); `app.fixed_cleanings_notice_phase` keeps its own rule, skip and log (§59). The failure is then that school's alone. With the trigger and the migration's count no row can hold such a value, unless a later tz database drops a name that a row holds.
 
-The API before the release calls the same two functions with the same arguments and keeps working. **Rolling back:** `CREATE OR REPLACE` the claim from 20270224090000 and `app.school_date_at` from 20270408090000, then `DROP FUNCTION app.is_school_zone(text)`.
+**Deploy order.** Not before 2027-01-04 07:00 (the second notice). **Run the migration before the merge** (§20.2). As the owner, before: `prisma migrate status` lists exactly `20270409090000_…` as pending; the file's checksum (sha256) is `30860ba292d21249b48490811079f509dc85033170e08a24625ff7e99805604b`; `SELECT "timezone", count(*) FROM "Schools" GROUP BY 1` shows only Europe/Stockholm. If the migration stops with `SCHOOL_TIMEZONES_NOT_WRITABLE: <n> school(s)…`, nothing is applied and Prisma records it as failed: mend the rows, run `npx prisma migrate resolve --rolled-back 20270409090000_nattclaimen_raknar_bara_de_efterfragade_skolornas_zon`, and deploy again.
+
+**After it, read-only**, expecting `0 | 1 | 14 | 0` (no row the trigger would refuse, the trigger on, the fourteen functions as below, none of the four new ones open to a role other than the owner):
+
+```sql
+SELECT
+  (SELECT count(*) FROM "Schools" WHERE NOT app.school_zone_can_be_written("timezone")) AS refused_rows,
+  (SELECT count(*) FROM pg_trigger WHERE tgrelid = '"Schools"'::regclass AND tgname = 'Schools_timezone_can_be_written' AND tgenabled = 'O') AS triggers_on,
+  (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'app' AND (p.proname, md5(p.prosrc)) IN (VALUES
+    ('gallring_due', '72b4bac63bc261106a70672ce4ce309c'),
+    ('gallring_held', 'cbbef5ff6f3993ff9f41bfcb41d5b3c5'),
+    ('gallring_login_failed', '9a87d8cf67abdb9e612340e01bb6d1fa'),
+    ('gallring_today', '02c68b979d4d7548c1e1198cef4c4279'),
+    ('is_school_zone', 'eea2c79e3d88b1231333c0480ade76a6'),
+    ('job_claim_nightly', '3bce1b77bd68c04e534096785ca46880'),
+    ('leave_consent_pass', 'ec64b59b669a93c0a1775743e67ea78e'),
+    ('meal_letter_schools', '6d36f8c4bf99b2c415fbd84f4404582c'),
+    ('reporting_schools', '988621a4eb999f684c62b1289a044957'),
+    ('school_date_at', 'f10cfb5cc215738d0caf2b104a63dcc6'),
+    ('school_zone', '5f118644481f7587052860185feaf3e9'),
+    ('school_zone_can_be_written', 'fee251032679273e202f872b6b7363f1'),
+    ('schools_timezone_can_be_written', '9b475471216030573fa31f6e733e3757'),
+    ('ss12000_due_sources', 'b833f95cc6cc490bdd0d8c23febc672a'))) AS functions_as_expected,
+  (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'app' AND p.proname IN ('is_school_zone', 'school_zone', 'school_zone_can_be_written', 'schools_timezone_can_be_written')
+      AND coalesce(p.proacl::text, '') <> '{postgres=X/postgres}') AS new_functions_open_to_others;
+```
+
+| function | md5(prosrc) before | after |
+|---|---|---|
+| `app.job_claim_nightly` | `5332d1b162b9d57b3ddb58170dc52047` | `3bce1b77bd68c04e534096785ca46880` |
+| `app.school_date_at` | `9e3263e83453b9ae3d95c3310d981cc4` | `f10cfb5cc215738d0caf2b104a63dcc6` |
+| `app.reporting_schools` | `bd505c0aab88a4a2db25643067bd7529` | `988621a4eb999f684c62b1289a044957` |
+| `app.meal_letter_schools` | `d30fffeb44fbaa9ac84ffcca38145914` | `6d36f8c4bf99b2c415fbd84f4404582c` |
+| `app.ss12000_due_sources` | `9495a294971450b17d3f76c2370b1b0c` | `b833f95cc6cc490bdd0d8c23febc672a` |
+| `app.leave_consent_pass` | `59828a9cbd981ccb606ea344a21de959` | `ec64b59b669a93c0a1775743e67ea78e` |
+| `app.gallring_today` | `3b30cb7c4e66928f7886a3430eeeede0` | `02c68b979d4d7548c1e1198cef4c4279` |
+| `app.gallring_due` | `9581d0360a19741db05f1fa7e609207f` | `72b4bac63bc261106a70672ce4ce309c` |
+| `app.gallring_held` | `8c9980489b83b4d0024842c06db09c26` | `cbbef5ff6f3993ff9f41bfcb41d5b3c5` |
+| `app.gallring_login_failed` | `b3ae44733918e83f1803db96e5ae3e86` | `9a87d8cf67abdb9e612340e01bb6d1fa` |
+| `app.is_school_zone` | (new) | `eea2c79e3d88b1231333c0480ade76a6` |
+| `app.school_zone` | (new) | `5f118644481f7587052860185feaf3e9` |
+| `app.school_zone_can_be_written` | (new) | `fee251032679273e202f872b6b7363f1` |
+| `app.schools_timezone_can_be_written` | (new) | `9b475471216030573fa31f6e733e3757` |
+
+The four lists, the claim and the school's date keep their arguments, results and rights, so the API before the release keeps working. **Rolling back:** `CREATE OR REPLACE` the ten changed functions with their former bodies (the "before" checksums), then `DROP TRIGGER "Schools_timezone_can_be_written" ON "Schools"` and `DROP FUNCTION app.schools_timezone_can_be_written(), app.school_zone_can_be_written(text), app.school_zone(text), app.is_school_zone(text)`.
