@@ -181,6 +181,12 @@ jobs:
         run: |
           set -o pipefail
           node scripts/mutation-slice.mjs --plan | tee -a "$GITHUB_OUTPUT"
+      # Here because this small job runs every night. A warning and never red (W1f): has Node or
+      # Python had a security release since the version a Dockerfile pins by digest?
+      - name: Warn of security releases newer than the pinned runtimes
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 scripts/ci/pinned-runtimes.py
 
   # One slice of the API per job. On 2026-10-06 this job mutated 57 files and
   # 7,522 mutants in 41 minutes; on 2026-11-02 it was 280 files and 73,861
