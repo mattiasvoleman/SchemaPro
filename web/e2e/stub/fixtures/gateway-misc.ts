@@ -295,6 +295,18 @@ export const miscRoutes: GatewayRoute[] = [
 
   // --- Aktiviteter ---------------------------------------------------------------------------
   route("GET", "/api/v1/schedule-activities", ({ query }) => (query.get("academicYearId") === YEAR.id ? SCHEDULE_ACTIVITIES : [])),
+  // What Ta bort asks before it removes an activity (the dialog says what comes back).
+  route("POST", "/api/v1/schedule-activities/:activityId/remove/preview", () => ({
+    reinstate: 2,
+    notify: 0,
+    replacementsDeleted: 0,
+    replacementsKept: 0,
+    creditsDeleted: 0,
+    skippedRoomTaken: [],
+    removedTemplateMoved: [],
+    relocated: [],
+    notReinstatable: 0,
+  })),
 
   // --- Prov och skrivsalar ---------------------------------------------------------------------
   route("GET", "/api/v1/exams/settings", () => EXAM_SETTINGS),

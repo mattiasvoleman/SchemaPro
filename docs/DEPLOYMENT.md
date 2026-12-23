@@ -465,6 +465,15 @@ No `DIRECT_URL` here: that is the owner connection from step 2, and the API
 never reads it. Keeping owner credentials out of the API's environment is the
 point.
 
+**The certificates of an SS12000 source and of a webhook receiver** are checked
+against the root certificates that come with the image's Node. Node 22.24.0 no
+longer carries 29 older roots (145 to 116; NSS 3.131.1), DigiCert Global Root CA
+and TeliaSonera Root CA v1 among them. A source or a receiver whose chain ends in
+one of them is refused with `SS12000_TLS_FAILED`. First choice: the far side
+changes its chain. Second: `NODE_EXTRA_CA_CERTS` on the API, naming a PEM file
+that holds the root (the file has to be in the container; the Dockerfile copies
+none today).
+
 Verify: any request without a bearer token returns `401` in the RFC-7807
 shape, e.g. `curl -i https://api.yourschool.example/api/v1/subjects -X POST`.
 
@@ -3275,6 +3284,19 @@ Walk the full product loop once, in order:
   each stops; an expired ad hoc profile stops internal iPhone builds from
   opening.
 
+### A dependency younger than seven days
+
+The three packages with a lockfile (the API at the root, `web/` and `mobile/`) each have `min-release-age=7` in the `.npmrc` beside it: when npm resolves a version (`npm install <package>`, `npm update`, `npm audit fix`, `npx <package>@<version>`), it does not take one published less than seven days ago. A hijacked package is usually caught and pulled within days, and a new version comes in only when somebody asks for it. `src/npmrc-release-age.spec.ts` finds the packages by their lockfiles and fails one without the line, with a lower number, or with an exception committed beside it.
+
+- **What it does not touch.** `npm ci` (CI, the API image, EAS) installs the lockfile as it is, however young its versions. So does `npm install` where the lockfile already satisfies `package.json`, which is what Vercel's install does. A global install (`npm install -g`) does not read a package's file.
+- **Which npm.** The key is read by npm **11.10.0** and later, and `min-release-age-exclude` by 11.17.0 and later. CI takes the newest npm 11 and the API image pins one that reads it. An older npm 11 warns `Unknown project config "min-release-age"` and resolves as before, and npm 10 (the one Node 22 ships) says nothing and resolves as before; `engines` asks for `^11`, so a developer on an npm before 11.10 has no guard (`npm --version`). Vercel builds with the npm of the project's Node version, and installs only what the lockfile says.
+- **A security fix younger than seven days.** When the fix cannot wait, take in that package alone and say why in the pull request:
+  1. `npm install <package>@<version> --min-release-age-exclude=<package>` (for a dependency of a dependency, `npm update <package>` with the same flag). A package that `overrides` in `package.json` names takes neither: `npm update` says `up to date` and changes nothing, and `npm install <package>@<version>` stops with `EOVERRIDE`. Change its number in `overrides` and run `npm install --min-release-age-exclude=<package>`. Name every young package the fix needs with its own `--min-release-age-exclude`. On an npm before 11.17, `NPM_CONFIG_MIN_RELEASE_AGE=0` in front of the one command lifts the rule for everything that command resolves instead.
+  2. Read the lockfile diff: nothing else may have moved, and check each new version's publish time and its `integrity` against the registry.
+  3. Commit the lockfile (and `package.json` if the range had to change). No exception goes into `.npmrc`; `npm ci` installs the lockfile as it is.
+
+  While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
@@ -4211,7 +4233,8 @@ password manager, never in this repository: the repository is public.
    globally, `npm install -g eas-cli@25.1.1` (`mobile/eas.json` asks for
    `>= 24.0.0`, and the CLI needs Node 20.18.3 or later). Not as `npx
    eas-cli@…` in `mobile/`: `mobile/.npmrc` makes npm there refuse a version
-   published less than seven days ago, and a global install does not read
+   published less than seven days ago (the rule of §10, "A dependency
+   younger than seven days"), and a global install does not read
    it (a local build needs one more step, item 4). Then `eas login` with your own Expo account, a member of the
    organisation, and check it with `eas whoami`. Every `eas` command runs in
    `mobile/`.

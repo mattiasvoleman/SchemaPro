@@ -30,16 +30,16 @@ async function open(page: Page, url: string, who: "admin" | typeof TEACHING_ADMI
 
 test("the timetable's teacher filter offers the administrator who teaches to herself", async ({ page, baseURL }) => {
   const misses = await open(page, "/sv/admin/timetable", TEACHING_ADMIN, baseURL!);
-  await page.getByRole("button", { name: "Lärare", exact: true }).click();
-  await expect(page.getByRole("menuitemcheckbox", { name: NAME })).toBeVisible();
+  await page.getByRole("button", { name: /^Lärare:/ }).click();
+  await expect(page.getByRole("checkbox", { name: NAME })).toBeVisible();
   expect(misses).toEqual([]);
 });
 
 test("and not to the other administrator, whose school has always lacked her", async ({ page, baseURL }) => {
   await open(page, "/sv/admin/timetable", "admin", baseURL!);
-  await page.getByRole("button", { name: "Lärare", exact: true }).click();
-  await expect(page.getByRole("menuitemcheckbox", { name: "Karin Ek" }).or(page.getByRole("menuitemcheckbox").first())).toBeVisible();
-  await expect(page.getByRole("menuitemcheckbox", { name: NAME })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Lärare:/ }).click();
+  await expect(page.getByRole("checkbox", { name: "Karin Ek" }).or(page.getByRole("checkbox").first())).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: NAME })).toHaveCount(0);
 });
 
 test("the availability rule can be about her, as it can about a teacher", async ({ page, baseURL }) => {

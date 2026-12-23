@@ -537,7 +537,8 @@ describe("People page", () => {
       expect(await screen.findByRole("dialog", { name: "inviteAllDialog" })).toBeInTheDocument();
       expect(inviteDialog.props).toMatchObject({ open: true, count: 2, perHour: 30 });
       // The button is not pressed twice while the dialog is open.
-      expect(screen.getByRole("button", { name: /inviteAll\(2\)/ })).toBeDisabled();
+      // Not `disabled` (a disabled button loses the focus, and the dialog would have nothing to give it back to), but unavailable to assistive technology and pressed once.
+      expect(screen.getByRole("button", { name: /inviteAll\(2\)/ }).getAttribute("aria-disabled")).toBe("true");
     });
 
     it("is scoped to what the search leaves on screen, and the scope is fixed when it opens", async () => {
