@@ -144,7 +144,8 @@ describe("tillgänglighetsredogörelsen", () => {
       expect(spec).toContain("await page.setViewportSize(PHONE);");
       expect(spec).toContain("const MAX_AXE = 25;");
       expect(spec).toContain("const PASS_BUDGET_MS = 300_000;");
-      expect(spec).toContain('page.keyboard.press("Enter")');
+      expect(spec).toContain("await pressAndAwait(page);");
+      expect(readFileSync(path.join(WEB, "e2e/overlays.ts"), "utf8")).toMatch(/export async function pressAndAwait[\s\S]*?await page\.keyboard\.press\("Enter"\);/);
       expect(spec).toContain("for (const route of APP_ROUTES)");
       const config = readFileSync(path.join(WEB, "playwright.config.ts"), "utf8");
       expect(config).toMatch(/name: "a11y",\s+testMatch: \/\(a11y\|a11y-app\|aria\)\\\.spec\\\.ts\//);
