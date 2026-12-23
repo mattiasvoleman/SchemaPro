@@ -16,7 +16,7 @@ const NOT_OURS = new Set(['node_modules', 'dist', 'coverage', 'Pods', 'build']);
 
 function packagesIn(dir: string): string[] {
   const entries = readdirSync(dir, { withFileTypes: true });
-  const here = entries.some((entry) => entry.name === 'package-lock.json') ? [relative(ROOT, dir)] : [];
+  const here = entries.some((entry) => entry.name === 'package-lock.json' || entry.name === 'npm-shrinkwrap.json') ? [relative(ROOT, dir)] : [];
   return here.concat(
     entries
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !NOT_OURS.has(entry.name))
@@ -24,14 +24,21 @@ function packagesIn(dir: string): string[] {
   );
 }
 
-/** The settings of an .npmrc, the way npm reads them: `key=value` lines, `#` and `;` comments, the last line of a key wins. */
+/** The settings of an .npmrc, the way npm reads them: `key=value` lines, `#` and `;` comments, the last line of a key wins, a key may be quoted, and what follows a `[section]` line is another key. */
 function settingsOf(file: string): Map<string, string> {
   const settings = new Map<string, string>();
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  let section = '';
+  for (const line of readFileSync(file, 'utf8').split(/[\r\n]+/)) {
     const text = line.trim();
     if (text === '' || text.startsWith('#') || text.startsWith(';')) continue;
+    const header = /^\[([^\]]*)\]$/.exec(text);
+    if (header) {
+      section = `${header[1]}.`;
+      continue;
+    }
     const equals = text.indexOf('=');
-    settings.set((equals < 0 ? text : text.slice(0, equals)).trim(), equals < 0 ? 'true' : text.slice(equals + 1).trim());
+    const key = (equals < 0 ? text : text.slice(0, equals)).trim().replace(/^(["'])(.*)\1$/, '$2');
+    settings.set(section + key, equals < 0 ? 'true' : text.slice(equals + 1).trim());
   }
   return settings;
 }
