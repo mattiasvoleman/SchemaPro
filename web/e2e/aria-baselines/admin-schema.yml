@@ -11,9 +11,9 @@
   - 'button "Utkast: 5 ändringar ej publicerade"'
   - button "Ångra" [disabled]
   - button "Gör om" [disabled]
-  - button "Grupper": Alla grupper
-  - button "Lärare": Alla lärare
-  - button "Salar": Alla salar
+  - 'button "Grupper: Alla grupper"': Alla grupper
+  - 'button "Lärare: Alla lärare"': Alla lärare
+  - 'button "Salar: Alla salar"': Alla salar
   - combobox "Vy": Kombinerad vy
   - combobox "Färg": Efter ämne
   - button "Att lägga 2"
