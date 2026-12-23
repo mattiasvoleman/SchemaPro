@@ -1053,8 +1053,12 @@ export default function PeoplePage() {
             {uninvited.length > 0 && writesPeople ? (
               <Button
                 variant="outline"
-                onClick={() => setInviteAll(uninvited.map((person) => person.id))}
-                disabled={inviteAll !== null}
+                // Not `disabled` while the dialog is open: a button that becomes disabled loses the focus, and the dialog then has no opener to give it back to (A11y-1). It says it is
+                // unavailable (aria-disabled) and is not pressed twice; the page behind a modal is out of reach anyway.
+                aria-disabled={inviteAll !== null || undefined}
+                onClick={() => {
+                  if (inviteAll === null) setInviteAll(uninvited.map((person) => person.id));
+                }}
               >
                 <Mail aria-hidden="true" />
                 {t("inviteAll", { count: uninvited.length })}

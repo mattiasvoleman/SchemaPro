@@ -171,6 +171,14 @@ export function lacks(section: string, labels: readonly string[], rows: Readonly
   ];
 }
 
+/**
+ * A control that says in its name what is chosen in it ("Grupper: Alla grupper", A11y-1: the choice is heard with the button) is the control of the list by the text before the colon. Only for the controls named
+ * here: any other button with a colon in its name is a name of its own.
+ */
+export function withoutChoice(names: readonly string[], choosers: readonly string[]): string[] {
+  return names.map((name) => choosers.find((label) => name.startsWith(`${label}: `)) ?? name);
+}
+
 const message = (key: string): unknown => key.split('.').reduce<unknown>((at, part) => (at && typeof at === 'object' ? (at as Record<string, unknown>)[part] : undefined), MESSAGES);
 const KEY_ROWS = Object.values((MESSAGES['boardKeys'] as { keys: Record<string, { keys: string; does: string }> }).keys);
 
@@ -377,6 +385,9 @@ describe('5.3 and the board (E10)', () => {
     return typeof label === 'string' ? label.replace(/\{\w+\}/g, '…') : `<${control.key} is not in sv.json>`;
   });
 
+  // The page's controls as the list names them: the three filters say their choice after their own text.
+  const onThePage = withoutChoice(controlsOf(BASELINE), ['filterGroup', 'filterTeacher', 'filterRoom'].map((key) => String(message(`timetable.${key}`))));
+
   // The texts of the controls the stub draws when it opens the page: only these account for a button of the tree.
   const drawn = drawnLabels(INVENTORY.controls, labels, INVENTORY.drawnAtOpen);
 
@@ -393,8 +404,8 @@ describe('5.3 and the board (E10)', () => {
   it('says where each control is as the table of buttons says it, in its Var column or under the button that holds it, and what a Var cell says of the order (först, sist) is the page\'s own order', () => {
     const placed = INVENTORY.controls.map((control, at) => ({ label: labels[at]!, where: control.where }));
     expect(whereLacks(buttons, placed)).toEqual([]);
-    expect(positionsOff(buttons, placed, controlsOf(BASELINE))).toEqual([]);
-    expect(rowsOutOfOrder(buttons, placed, controlsOf(BASELINE))).toEqual([]);
+    expect(positionsOff(buttons, placed, onThePage)).toEqual([]);
+    expect(rowsOutOfOrder(buttons, placed, onThePage)).toEqual([]);
   });
 
   it('has every row of the page\'s own list of keys, the key and what it does as the page says it', () => {
@@ -412,7 +423,7 @@ describe('5.3 and the board (E10)', () => {
   });
 
   it('accounts for every button, choice and switch the page has when the stub draws it: a text of the list, or a line of what else the page has (cards, marks, counts)', () => {
-    const names = controlsOf(BASELINE);
+    const names = onThePage;
     expect(names.length).toBeGreaterThan(20);
     const patterns = INVENTORY.alsoOnThePage.map((entry) => new RegExp(entry.pattern));
     expect(unaccounted(names, drawn, patterns).map((name) => `"${name}" is a control of the page (web/e2e/aria-baselines/admin-schema.yml) and docs/manual/bradets-kontroller.json does not have it: add it there (key, where, owner) and as a button in the table of 5.3, or, if it is a mark, a card or a count, as a line of alsoOnThePage with a phrase 5.3 has`)).toEqual([]);
@@ -422,7 +433,7 @@ describe('5.3 and the board (E10)', () => {
 
   it('has no control in the tree without a name, and every line of what else the page has matches as many controls as it says (g666 L-8)', () => {
     expect(unnamedControls(BASELINE)).toEqual([]);
-    expect(countsOff(INVENTORY.alsoOnThePage, controlsOf(BASELINE))).toEqual([]);
+    expect(countsOff(INVENTORY.alsoOnThePage, onThePage)).toEqual([]);
   });
 
   it('has no clickable element without a role in the files that own the controls: a div with an onClick is a control the tree of the stub does not show (g668, g667 Y21)', () => {
@@ -440,7 +451,7 @@ describe('5.3 and the board (E10)', () => {
   });
 
   it('has the controls the stub draws in the order the list names their places in (drawnAtOpen), as the page has them from top to bottom (g660 N8)', () => {
-    expect(placesOutOfOrder(INVENTORY.controls, labels, controlsOf(BASELINE), INVENTORY.drawnAtOpen)).toEqual([]);
+    expect(placesOutOfOrder(INVENTORY.controls, labels, onThePage, INVENTORY.drawnAtOpen)).toEqual([]);
   });
 
   it('names, as drawn at open, only places the list has controls in, and every one of them is a place of the toolbar or the tray', () => {
@@ -513,6 +524,10 @@ describe('the check itself', () => {
     expect(lacks(rows, [], [{ keys: 'L', does: 'Låser lektionen.' }, { keys: 'P', does: 'Parkerar lektionen.' }])).toEqual([]);
     expect(lacks(rows.replace('<td>L</td>', '<td>K</td>'), [], [{ keys: 'L', does: 'Låser lektionen.' }])).toEqual(['the key "L" is not in the list']);
     expect(lacks(rows.replace('Låser', 'Parkerar').replace('Parkerar lektionen.</td></tr></table>', 'Låser lektionen.</td></tr></table>'), [], [{ keys: 'L', does: 'Låser lektionen.' }])).toHaveLength(1);
+  });
+
+  it('takes a filter that says its choice for the filter, and no other button with a colon', () => {
+    expect(withoutChoice(['Grupper: 4.2', 'Versioner', 'Vy: Lista', 'Grupper'], ['Grupper', 'Salar'])).toEqual(['Grupper', 'Versioner', 'Vy: Lista', 'Grupper']);
   });
 
   it('reads the buttons and links of an accessibility tree, in single quotes too, and not the headings or the text', () => {

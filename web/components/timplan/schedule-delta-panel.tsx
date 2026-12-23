@@ -211,6 +211,21 @@ export function ScheduleDeltaPanel({
     setAnnouncement(said.join(" "));
   }, [coverage, groupFilters, groups, subjects, t]);
 
+  // Whether the list is taller than what is shown of it. Only then is it a place the keyboard goes to: a list that fits is read as it is and takes no Tab stop. Measured after every render (its rows come by
+  // renders) and when its box changes size (the window does).
+  const list = useRef<HTMLUListElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const measure = () => setScrolls(element.scrollHeight > element.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    return () => watch.disconnect();
+  });
+
   const onlyGroup = groupFilters.length === 1 ? groupFilters[0]! : null;
   const coverageHref =
     `/admin/timplan/tackning?year=${encodeURIComponent(year.id)}&layer=scheduled` +
@@ -230,14 +245,20 @@ export function ScheduleDeltaPanel({
         <p>{t("empty")}</p>
       ) : (
         <>
-          <p className="font-medium">
+          <p id={`${id}-summary`} className="font-medium">
             {t("summary", { matching: view.matching, total: view.total })}
             {view.parkedMinutes > 0 ? ` · ${t("parked", { minutes: view.parkedMinutes })}` : ""}
           </p>
           {view.groups.length === 0 ? (
             <p>{t("allMatch")}</p>
           ) : (
-            <ul className="max-h-64 space-y-2 overflow-y-auto pr-1">
+            // A list that scrolls is reached with the keyboard (axe: scrollable-region-focusable) and is named by the sentence above it (A11y-1).
+            <ul
+              ref={list}
+              tabIndex={scrolls ? 0 : undefined}
+              aria-labelledby={`${id}-summary`}
+              className="max-h-64 space-y-2 overflow-y-auto rounded-sm pr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
               {view.groups.map((group) => (
                 <li key={group.studentGroupId}>
                   <p className="font-medium">{group.groupName}</p>

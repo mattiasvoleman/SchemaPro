@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   Select,
@@ -158,5 +158,22 @@ describe("Select", () => {
     expect(screen.getByRole("combobox", { name: "Fruit" })).toHaveTextContent(
       "Pick a fruit",
     );
+  });
+});
+
+describe("the Select's one Tab stop (A11y-1)", () => {
+  it("is the option the focus is on, and moves with the arrow keys; a disabled one is none", async () => {
+    const user = userEvent.setup();
+    render(<FruitSelect defaultValue="banana" />);
+    await user.click(screen.getByRole("combobox", { name: "Fruit" }));
+    const banana = await screen.findByRole("option", { name: "Banana" });
+    await waitFor(() => expect(banana).toHaveFocus());
+    const stops = () => screen.getAllByRole("option").map((option) => option.getAttribute("tabindex"));
+    expect(stops()).toEqual(["-1", "0", null]);
+
+    await user.keyboard("{ArrowUp}");
+
+    await waitFor(() => expect(screen.getByRole("option", { name: "Apple" })).toHaveFocus());
+    expect(stops()).toEqual(["0", "-1", null]);
   });
 });

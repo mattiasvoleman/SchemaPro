@@ -209,7 +209,7 @@ test("Grundschemat: router.refresh() keeps what the page shows: the address keep
 test("Grundschemat: a filter is in the address, a reload opens the page filtered, and taking the filter off takes it out of the address", async ({ page, baseURL }) => {
   const { misses } = await open(page, baseURL!, 1280);
   await page.getByRole("button", { name: "Grupper" }).click();
-  await page.getByRole("menuitemcheckbox", { name: "7A", exact: true }).click();
+  await page.getByRole("checkbox", { name: "7A", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect.poll(() => search(page)).toMatch(/^\?group=[0-9a-f-]{36}$/);
   const filtered = search(page);
