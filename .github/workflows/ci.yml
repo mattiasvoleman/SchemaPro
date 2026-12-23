@@ -331,29 +331,6 @@ jobs:
         run: npx playwright test --project=document-size --reporter=list
         working-directory: web
 
-      # TILLFÄLLIGT (W1e), tas bort före merge: den byggda CSS-filen med postcss-selector-parser 7.1.8 och med 7.1.6, i samma jobb.
-      - name: TEMPORARY - built CSS with the new and the old postcss-selector-parser
-        working-directory: web
-        run: |
-          set -euo pipefail
-          hashes() {
-            rm -rf .next
-            npm run build >/dev/null
-            find .next/static -name '*.css' -exec sha256sum {} + | sed 's#  .*/#  #' | sort -k2
-          }
-          node -p "'new: ' + require('postcss-selector-parser/package.json').version"
-          hashes > /tmp/css-new.txt
-          mkdir -p /tmp/old && (cd /tmp/old && npm pack postcss-selector-parser@7.1.6 cssesc@3.0.0 >/dev/null)
-          for name in postcss-selector-parser cssesc; do
-            rm -rf "node_modules/$name" && mkdir -p "node_modules/$name"
-            tar -xzf /tmp/old/$name-*.tgz -C "node_modules/$name" --strip-components=1
-          done
-          node -p "'old: ' + require('postcss-selector-parser/package.json').version"
-          hashes > /tmp/css-old.txt
-          echo '--- with 7.1.8'; cat /tmp/css-new.txt
-          echo '--- with 7.1.6'; cat /tmp/css-old.txt
-          if diff /tmp/css-old.txt /tmp/css-new.txt; then echo 'CSS IDENTICAL'; else echo 'CSS DIFFERS'; fi
-
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
