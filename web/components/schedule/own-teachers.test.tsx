@@ -42,6 +42,12 @@ describe("OwnTeachers", () => {
     expect(alone!.textContent).toBe("Tyska för TyA (ownTeachers.needsOwn; ownTeachers.otherYear)");
   });
 
+  it("sets a marked post in semibold, and no other", () => {
+    render(<OwnTeachers year={9} ownTeacher={ownTeacher} />);
+    const weight = (name: string) => screen.getByRole("link", { name, hidden: true }).classList.contains("font-semibold");
+    expect(["Spanska för SpA", "Spanska för SpB", "Tyska för TyA"].map(weight)).toEqual([false, true, true]);
+  });
+
   it("promises nothing: it says that the week need not be placed after it, and names no teacher", () => {
     render(<OwnTeachers year={null} ownTeacher={ownTeacher} />);
     expect(screen.getByText("ownTeachers.noPromise")).toBeInTheDocument();

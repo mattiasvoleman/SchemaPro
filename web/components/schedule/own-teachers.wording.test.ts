@@ -7,6 +7,11 @@ import sv from "@/messages/sv.json";
  * three runs. The card says that and no more, and in particular never that carrying the list out gives a schedule.
  */
 describe("the list's words", () => {
+  it("says that a post for several years may stand under each of them", () => {
+    expect(sv.ownTeachers.explain).toContain("En post för flera årskurser kan stå, och räknas, under var och en av dem.");
+    expect(en.ownTeachers.explain).toContain("A post for several years may be listed, and counted, under each of them.");
+  });
+
   it("say what was measured and that it is no promise, in both languages", () => {
     expect(sv.ownTeachers.noPromise).toBe(
       "Det räcker inte alltid: i en provmätning på en testvecka fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Lärarna måste också finnas.",

@@ -95,19 +95,21 @@ function YearLines({ years, ownTeachers = false, academicYearId }: { years: Week
       <ul className="space-y-0.5 text-sm">
         {years.map((year) => (
           <li key={year.year ?? "any"}>
-            {year.over
-              ? t("yearOver", {
-                  grades: grades(year.year),
-                  demandMinutes: year.demandMinutes,
-                  capacityMinutes: year.capacityMinutes,
-                  shortMinutes: year.shortMinutes ?? 0,
-                })
-              : t("yearTight", {
-                  grades: grades(year.year),
-                  percent: year.percent,
-                  freeMinutes: year.freeMinutes ?? 0,
-                  widenMinutes: year.widenMinutes ?? 0,
-                })}
+            <span role={ownTeachers ? "status" : undefined}>
+              {year.over
+                ? t("yearOver", {
+                    grades: grades(year.year),
+                    demandMinutes: year.demandMinutes,
+                    capacityMinutes: year.capacityMinutes,
+                    shortMinutes: year.shortMinutes ?? 0,
+                  })
+                : t("yearTight", {
+                    grades: grades(year.year),
+                    percent: year.percent,
+                    freeMinutes: year.freeMinutes ?? 0,
+                    widenMinutes: year.widenMinutes ?? 0,
+                  })}
+            </span>
             {ownTeachers && year.ownTeacher?.teachers.length ? <OwnTeachers year={year.year} ownTeacher={year.ownTeacher} academicYearId={academicYearId} /> : null}
           </li>
         ))}
@@ -170,8 +172,9 @@ function Result({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5" role="status">
-        <p className="flex items-center gap-2 font-medium">
+      {/* The status roles are on the lines, not on this wrapper: the lists under the years would be read out whole. */}
+      <div className="space-y-1.5">
+        <p className="flex items-center gap-2 font-medium" role="status">
           {clear ? (
             <CheckCircle2 className="size-4 shrink-0 text-success-strong" aria-hidden="true" />
           ) : (
@@ -181,7 +184,7 @@ function Result({
         </p>
         <YearLines years={result.years} ownTeachers academicYearId={academicYearId} />
         {cut && result.years.length > 0 ? <AtLeastNote /> : null}
-        <p className="max-w-prose text-sm text-muted-foreground">
+        <p className="max-w-prose text-sm text-muted-foreground" role="status">
           {ok ? (cut ? t("okCutBody") : t("okBody")) : result.verdict === "TIGHT" ? t("tightBody") : t("impossibleBody")}
         </p>
       </div>

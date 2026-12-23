@@ -4,6 +4,7 @@ import { Fragment } from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import type { OwnTeacher } from "@/lib/week-check";
+import { cn } from "@/lib/utils";
 
 /*
  * Where a teacher of their own is needed, in one tight year (omgång 20, T1): per teacher of a teaching group's post who has another post, that year's posts, each a
@@ -31,7 +32,8 @@ export function OwnTeachers({ year, ownTeacher, academicYearId }: { year: number
               {teacher.posts.map((post, index) => (
                 <Fragment key={post.id}>
                   {index > 0 ? ", " : null}
-                  <Link href={postHref(post.id)} className="underline underline-offset-2">
+                  {/* Bold where it is marked, so that it is found in a long line; the words after it say the same. */}
+                  <Link href={postHref(post.id)} className={cn("underline underline-offset-2", post.needsOwn && "font-semibold")}>
                     {post.name}
                   </Link>
                   <span className="text-muted-foreground">

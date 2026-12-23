@@ -67,6 +67,35 @@ describe("OwnTeachersCard", () => {
     expect(screen.getByText("ownTeachers.noneShared")).toBeInTheDocument();
   });
 
+  it("announces the year lines and never a list: no status region holds a link or a fold-out", async () => {
+    vi.mocked(askWeekCheck).mockResolvedValue(
+      answer({ years: [{ ...year, ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: true, otherYear: true }] }] } }, { ...year, year: 8, ownTeacher: { needed: 0, teachers: [] } }] }),
+    );
+    render(<OwnTeachersCard academicYearId="y1" />);
+    await press();
+    await screen.findByText("ownTeachers.year(9|93)");
+    const regions = screen.getAllByRole("status");
+    expect(regions.map((region) => region.textContent)).toEqual(["ownTeachers.year(9|93)", "ownTeachers.year(8|93)", "ownTeachers.noneShared"]);
+    for (const region of regions) expect(region.querySelector("a, details")).toBeNull();
+  });
+
+  it("keeps the focus on its button while the check is on its way, and does not ask twice", async () => {
+    let done: (outcome: WeekCheckOutcome) => void = () => {};
+    vi.mocked(askWeekCheck).mockReturnValue(new Promise((resolve) => (done = resolve)));
+    render(<OwnTeachersCard academicYearId="y1" />);
+    await press();
+    const button = screen.getByRole("button", { name: "ownTeachers.button" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveFocus();
+    await press();
+    expect(askWeekCheck).toHaveBeenCalledTimes(1);
+    done(answer({}));
+    await screen.findByText("ownTeachers.noTightYear");
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(button).toHaveFocus();
+  });
+
   it("says nothing about sharing for a year an older API or engine answered without the list", async () => {
     vi.mocked(askWeekCheck).mockResolvedValue(answer({ years: [year] }));
     render(<OwnTeachersCard academicYearId="y1" />);

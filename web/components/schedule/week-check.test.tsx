@@ -271,6 +271,14 @@ describe("where a teacher of their own is needed", () => {
     expect(document.querySelector('a[href*="year=y1"]')).not.toBeNull();
   });
 
+  it("is outside every status region: the lines are announced and the list is not", () => {
+    draw({ kind: "result", result: { ...base, verdict: "TIGHT", years: [year] }, academicYearId: "y1" });
+    const regions = screen.getAllByRole("status");
+    expect(regions.map((region) => region.textContent).join(" ")).toMatch(/weekCheck\.verdict\.TIGHT.*weekCheck\.yearTight.*weekCheck\.tightBody/);
+    for (const region of regions) expect(region.querySelector("a, details")).toBeNull();
+    expect(document.querySelector("details")!.closest('[role="status"]')).toBeNull();
+  });
+
   it("is not in the question before a run, which must be answered and not read through", () => {
     draw({ kind: "result", result: { ...base, verdict: "TIGHT", years: [year] } }, { asking: true });
     const dialog = screen.getByRole("dialog");
