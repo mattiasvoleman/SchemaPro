@@ -2797,15 +2797,6 @@ export class OptimizationProxyService {
   }
 
   /**
-   * Every anonymous id of the payload, back to the real one.
-   *
-   * EVERY id space, not only the groups'. `resourceIds` is mixed: the lunch
-   * lines put classes in it, and the reservation line puts whatever the
-   * reservation is about — a teacher, a room or a class. Reversing the
-   * group map alone left a teacher's anonymous uuid in the response and
-   * silently gave that detail fewer names than ids.
-   */
-  /**
    * The school's posts behind the payload's anonymous entry ids, with the names the sentences use ("Matematik för 7A"). An id that is no post of the payload, or
    * one the school has no name for, is left out. For what is shown to the administrator who asked (Kontrollera veckan); nothing of a teacher.
    */
@@ -2820,6 +2811,15 @@ export class OptimizationProxyService {
     return found;
   }
 
+  /**
+   * Every anonymous id of the payload, back to the real one.
+   *
+   * EVERY id space, not only the groups'. `resourceIds` is mixed: the lunch
+   * lines put classes in it, and the reservation line puts whatever the
+   * reservation is about — a teacher, a room or a class. Reversing the
+   * group map alone left a teacher's anonymous uuid in the response and
+   * silently gave that detail fewer names than ids.
+   */
   private realIdsByAnon(maps: AnonMaps): Map<string, string> {
     const realByAnon = new Map<string, string>();
     for (const map of [

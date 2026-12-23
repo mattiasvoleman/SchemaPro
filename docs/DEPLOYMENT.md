@@ -8421,7 +8421,9 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 - **The numbers do not say that the list's proposal is worse than the full relief, nor that it is as good.** It laid the week in 1 of 3 runs where the same week, up to who the teachers are, was laid in 3 of 3 the same day and 4 of 4 in §35.24. A parallel search is not reproducible and three runs each are few. Every success came late, so a small difference in the search or the load decides.
 - **The misses were not starved by the load.** They had 266 and 310 deterministic seconds, about what the successful runs needed. Deterministic seconds of a parallel search on differently staffed models are a measure of the work done, not of how close it came.
 
-**What the card says.** *I en mätning på en vecka i en skolas form, med gissade lärare, fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Det är inget löfte, och lärarna måste finnas.*
+**What the card says.** *Det räcker inte alltid: i en provmätning på en testvecka fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Lärarna måste också finnas.*
+
+**What the list does not read.** A post whose lessons are all placed by hand is not in the request (the gateway sends what is left to place), so a teacher who is only busy on one is not seen as shared.
 
 **Not measured.** More runs of either variant; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
 

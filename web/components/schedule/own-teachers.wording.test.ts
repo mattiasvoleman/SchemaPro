@@ -9,10 +9,10 @@ import sv from "@/messages/sv.json";
 describe("the list's words", () => {
   it("say what was measured and that it is no promise, in both languages", () => {
     expect(sv.ownTeachers.noPromise).toBe(
-      "I en mätning på en vecka i en skolas form, med gissade lärare, fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Det är inget löfte, och lärarna måste finnas.",
+      "Det räcker inte alltid: i en provmätning på en testvecka fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Lärarna måste också finnas.",
     );
     expect(en.ownTeachers.noPromise).toBe(
-      "In a measurement on a week built on one school's form, with guessed teachers, the engine found a schedule in one of three runs once every marked post had a teacher of its own. That is no promise, and the teachers must exist.",
+      "It is not always enough: in a trial on a test week, the engine found a schedule in one of three runs once every marked post had a teacher of its own. The teachers must also exist.",
     );
   });
 
