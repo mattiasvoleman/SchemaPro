@@ -198,6 +198,14 @@ jobs:
             console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
           '
 
+      # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
+      # leave that check silent or wrong.
+      - name: The image's Node is the one the Dockerfile's note says
+        run: |
+          noted="$(sed -n 's/^# Pinned [^ ]* → node \([0-9][0-9.]*[0-9]\).*/\1/p' Dockerfile)"
+          runs="$(docker run --rm --entrypoint node schemapro-api:ci -p process.versions.node)"
+          if [ "$noted" != "$runs" ]; then echo "::error::the image runs Node $runs and the Dockerfile's note says ${noted:-nothing}"; exit 1; fi
+
       # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
       # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
       # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together). The entrypoint is
@@ -221,6 +229,63 @@ jobs:
           if [ "$cmd" != '["node","dist/main.js"]' ]; then echo "::error::the image starts with $cmd, not [\"node\",\"dist/main.js\"]"; exit 1; fi
           # The node image's own, which runs the command (the runtime stage names none). A FROM that moves to an image with another entrypoint is a change somebody makes on purpose, here as well.
           if [ "$entrypoint" != '["docker-entrypoint.sh"]' ]; then echo "::error::the image's entrypoint is $entrypoint, not [\"docker-entrypoint.sh\"], the node image's"; exit 1; fi
+
+  # The engine's image, built from optimization-engine/ as DEPLOYMENT §4 and docker-compose build it, and started with its own command. Nothing else on a pull request builds
+  # it: the Solver tests run on the runner's own Python. The nightly Quality Gates' API-latency job builds and starts it (docker compose up), but only after the merge, and
+  # asks it for no solve, so an engine that does not answer or solve inside the image was first seen in production. It pushes nothing. The limit is for a hang.
+  solver-image:
+    name: Solver — the image Railway builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Build the image
+        run: docker build --tag schemapro-solver:ci optimization-engine
+
+      # The user the Dockerfile names is set and is not root (as for the API's image above), and the image starts with the Dockerfile's CMD and no entrypoint of anybody's
+      # (the python image names none). src/engine-image.spec.ts holds this step to the Dockerfile.
+      - name: Check what the image declares
+        run: |
+          user="$(docker image inspect --format '{{.Config.User}}' schemapro-solver:ci)"
+          cmd="$(docker image inspect --format '{{json .Config.Cmd}}' schemapro-solver:ci)"
+          entrypoint="$(docker image inspect --format '{{json .Config.Entrypoint}}' schemapro-solver:ci)"
+          echo "user: ${user:-none}, entrypoint: $entrypoint, command: $cmd"
+          uid="${user%%:*}"
+          uid="${uid#[+-]}"
+          case "$uid" in
+            ''|root) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+            *[!0]*) ;;
+            *) echo "::error::the image declares no user but root (USER is '$user')"; exit 1 ;;
+          esac
+          if [ "$cmd" != '["sh","-c","exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log"]' ]; then echo "::error::the image starts with $cmd"; exit 1; fi
+          if [ "$entrypoint" != 'null' ]; then echo "::error::the image's entrypoint is $entrypoint, not null"; exit 1; fi
+
+      # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
+      # leave that check silent or wrong.
+      - name: The image's Python is the one the Dockerfile's note says
+        run: |
+          noted="$(sed -n 's/^# Pinned [^ ]* → python \([0-9][0-9.]*[0-9]\).*/\1/p' optimization-engine/Dockerfile)"
+          runs="$(docker run --rm --entrypoint python schemapro-solver:ci -c 'import platform; print(platform.python_version())')"
+          if [ "$noted" != "$runs" ]; then echo "::error::the image runs Python $runs and the Dockerfile's note says ${noted:-nothing}"; exit 1; fi
+
+      # As it ships: its own command, and a PORT other than the 8000 it falls back to, as a platform injects one. The key and the origin are placeholders the engine asks for at
+      # start, and no secret. One small week of the engine's own tests is solved through the gateway's door.
+      - name: Start it and solve a small week
+        run: |
+          key="ci-image-check-not-a-secret-000000000000"
+          docker run --detach --name engine --publish 127.0.0.1:8123:8123 \
+            --env PORT=8123 --env APP_ENV=production --env API_KEY="$key" --env ALLOWED_ORIGINS=http://localhost \
+            schemapro-solver:ci
+          python3 optimization-engine/tests/image_smoke.py 8123 "$key"
+
+      - name: The engine's log, when something fell
+        if: failure()
+        run: docker logs engine || true
+
+      - name: Stop the container
+        if: always()
+        run: docker rm --force engine || true
 
   web:
     name: Web — typecheck, build, bundle & browser gates
