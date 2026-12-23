@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { format, scan, setScheme } from "./axe";
 import { freezeClock, settle, signIn, watchStubMisses } from "./signed-in";
-import { KIND, STUB_ORIGIN, uid } from "./stub/sessions";
+import { MATH_7A, SWEDISH_7B, SWEDISH_7A_WED, MATH_7A_WED, SWAP, ROOM_ANSWER, clock, SAL_101, SAL_102 } from "./swap-answers";
+import { STUB_ORIGIN } from "./stub/sessions";
 
 /**
  * Grundschemat, E5a: Byt plats and Gör plats in a browser, at 1280, 375 and 320 px.
@@ -26,70 +27,6 @@ const VIEWPORTS = [
   { name: "320×700", width: 320, height: 700 },
 ];
 const WIDE_FONT = "body, button, input, select { font-family: 'DejaVu Sans Mono', monospace !important }";
-
-/** Matematik 7A, Monday 09:25–10:25, and Svenska 7B, Monday 10:40–11:40: the two that are marked. */
-const MATH_7A = uid(KIND.masterLesson, 2);
-const SWEDISH_7B = uid(KIND.masterLesson, 9);
-/** Svenska 7A, Wednesday 10:40–11:40 (what stands in the way), and Matematik 7A, Wednesday 13:00–14:00 (what is put down on it). */
-const SWEDISH_7A_WED = uid(KIND.masterLesson, 6);
-const MATH_7A_WED = uid(KIND.masterLesson, 7);
-
-const slot = (dayOfWeek: number, startMinutes: number, length = 60) => ({ dayOfWeek, startMinutes, endMinutes: startMinutes + length });
-const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-const view = (id: string, subjectName: string, groupName: string, isLocked = false) => ({ id, subjectName, groupName, teacherId: null, coTeacherId: null, roomId: null, isLocked });
-const COSTS = (before: number, after: number, moved: number) => [
-  { code: "PUPIL_GAPS", unit: "MINUTES", before, after, delta: after - before },
-  { code: "TEACHER_GAPS", unit: "MINUTES", before: 0, after: 0, delta: 0 },
-  { code: "DISTRIBUTION", unit: "BREACHES", before: 0, after: 0, delta: 0 },
-  { code: "TEACHER_DAY", unit: "BREACHES", before: 0, after: 0, delta: 0 },
-  { code: "MOVED_LESSONS", unit: "LESSONS", before: 0, after: moved, delta: moved },
-];
-
-/** The swap of the two marked lessons: each takes the other's start. */
-const SWAP = {
-  id: "swap-1",
-  kind: "SWAP",
-  moves: [
-    { lessonId: MATH_7A, from: slot(1, 565), to: slot(1, 640) },
-    { lessonId: SWEDISH_7B, from: slot(1, 640), to: slot(1, 565) },
-  ],
-  parallels: [],
-  external: [],
-  hard: ["CLASH", "FRAME", "LUNCH"],
-  soft: COSTS(60, 30, 2),
-  lessons: [view(MATH_7A, "Matematik", "7A"), view(SWEDISH_7B, "Svenska", "7B")],
-  removedCalendarLessons: 0,
-};
-
-/** Gör plats for Matematik 7A on Wednesday 10:45: Svenska 7A goes to Friday 08:10, and Matematik takes its place. Two ways. */
-const SAL_101 = uid(KIND.room, 1);
-const SAL_102 = uid(KIND.room, 2);
-const ROOM = (id: string, to: ReturnType<typeof slot>, before: number, after: number, room?: { from: string; to: string }) => ({
-  id,
-  kind: "MAKE_ROOM",
-  moves: [
-    { lessonId: MATH_7A_WED, from: slot(3, 780), to: slot(3, 645) },
-    { lessonId: SWEDISH_7A_WED, from: slot(3, 640), to: to, ...(room ? { room } : {}) },
-  ],
-  parallels: [],
-  external: [],
-  hard: ["CLASH", "FRAME", "LUNCH"],
-  soft: COSTS(before, after, 2),
-  lessons: [view(MATH_7A_WED, "Matematik", "7A"), view(SWEDISH_7A_WED, "Svenska", "7A")],
-  removedCalendarLessons: 0,
-  levels: { [MATH_7A_WED]: 0, [SWEDISH_7A_WED]: 1 },
-  depth: 1,
-});
-const ROOM_ANSWER = {
-  lessonId: MATH_7A_WED,
-  academicYearId: "y1",
-  unit: { lessonIds: [MATH_7A_WED], links: [] },
-  selectedLocked: false,
-  // The second one also gives Svenska 7A another room (Annan ledig sal): its own is held on Tuesday.
-  proposals: [ROOM("room-1", slot(5, 490), 60, 30), ROOM("room-2", slot(2, 565), 60, 90, { from: SAL_101, to: SAL_102 })],
-  makeRoom: { target: slot(3, 645), blockers: [{ lessonIds: [SWEDISH_7A_WED], subjectName: "Svenska", groupName: "7A", isLocked: false }], depth: 3, landingsCut: false },
-  stats: { partners: 14, candidates: 2, judged: 2, refused: 0, truncated: false, chainsCut: false, elapsedMs: 12, phasesMs: { read: 1, index: 1, warm: 1, search: 1 } },
-};
 
 interface Asked {
   pair: unknown[];
