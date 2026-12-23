@@ -222,9 +222,9 @@ jobs:
           # The node image's own, which runs the command (the runtime stage names none). A FROM that moves to an image with another entrypoint is a change somebody makes on purpose, here as well.
           if [ "$entrypoint" != '["docker-entrypoint.sh"]' ]; then echo "::error::the image's entrypoint is $entrypoint, not [\"docker-entrypoint.sh\"], the node image's"; exit 1; fi
 
-  # The engine's image, built from optimization-engine/ as DEPLOYMENT §4 and docker-compose build it, and started with its own command. Nothing else builds it: the Solver
-  # tests run on the runner's own Python, so a base image or a pinned package that does not build, or an engine that does not start or solve inside the image, was first seen in
-  # production. It pushes nothing. The limit is for a hang.
+  # The engine's image, built from optimization-engine/ as DEPLOYMENT §4 and docker-compose build it, and started with its own command. Nothing else on a pull request builds
+  # it: the Solver tests run on the runner's own Python. The nightly Quality Gates' API-latency job builds and starts it (docker compose up), but only after the merge, and
+  # asks it for no solve, so an engine that does not answer or solve inside the image was first seen in production. It pushes nothing. The limit is for a hang.
   solver-image:
     name: Solver — the image Railway builds
     runs-on: ubuntu-latest
