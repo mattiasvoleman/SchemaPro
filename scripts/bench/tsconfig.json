@@ -7,6 +7,6 @@
     // a stub of the part it reads (web-board-tray.d.ts). The bench runs against the real one.
     "paths": { "@/lib/board-tray": ["scripts/bench/web-board-tray.d.ts"], "@/*": ["web/*"] }
   },
-  "include": ["./first-schedule-judge.ts"],
+  "include": ["./first-schedule-judge.ts", "./first-schedule-lay.ts"],
   "exclude": []
 }
