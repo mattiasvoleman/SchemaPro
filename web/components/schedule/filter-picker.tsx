@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useTranslations } from "next-intl";
 import { Check, ChevronDown, X } from "lucide-react";
@@ -31,9 +31,11 @@ import { cn } from "@/lib/utils";
  * that clears the choice and a list of boxes to tick, and a menu may hold none
  * of the first two: its items are all it owns, Tab is not a key in it, and the
  * box and the button were reached by no keyboard. Here they are what they are,
- * in the ordinary tab order, and Escape closes the whole and gives the focus
- * back. It is not modal and not portaled: it lies after its trigger in the
- * page, so the tab order goes into it where the eye does.
+ * reached by Tab one after the other, and Escape closes the whole and gives the
+ * focus back. It is not modal and not portaled: it lies after its trigger in the
+ * page, so the tab order goes into it where the eye does. Once in, Tab goes
+ * round inside it (Radix keeps it so in a dialog): Escape, or a click outside,
+ * closes it.
  */
 export interface FilterOption {
   id: string;
@@ -72,6 +74,13 @@ export function FilterPicker({
   const tCommon = useTranslations("common");
   const [search, setSearch] = useState("");
   const headings = useId();
+  // The panel is not Radix's popper (no portal), so it keeps itself in the window: pushed left when it would stick out past the right edge (the page would
+  // scroll sideways while it is open). Scrolled into view below, on opening.
+  const inWindow = useCallback((panel: HTMLDivElement | null) => {
+    if (!panel) return;
+    const over = panel.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) panel.style.marginLeft = `${-over}px`;
+  }, []);
 
   const matching = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase("sv");
@@ -113,15 +122,27 @@ export function FilterPicker({
           <Button
             variant="outline"
             className={cn("w-52 justify-between font-normal", className)}
-            aria-label={label}
+            // What it shows is in what it is called, after what it is for: a speech user says the words on the button (WCAG 2.5.3), and a screen reader hears what is chosen.
+            aria-label={`${label}: ${triggerLabel}`}
           >
             <span className="truncate">{triggerLabel}</span>
             <ChevronDown className="size-4 shrink-0 opacity-50" />
           </Button>
         </DialogPrimitive.Trigger>
         <DialogPrimitive.Content
+          ref={inWindow}
           aria-describedby={undefined}
-          className="absolute left-0 top-full z-50 mt-1 max-h-96 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          // Radix focuses without scrolling: a button near the window's foot left the focused search box, and the list, below it.
+          onOpenAutoFocus={(event) => {
+            const panel = event.currentTarget as HTMLElement;
+            panel.scrollIntoView?.({ block: "nearest" });
+            // On a touch screen the search box would bring up the screen keyboard over the list just opened: the panel takes the focus, and the box is a tap away.
+            if (window.matchMedia?.("(pointer: coarse)").matches) {
+              event.preventDefault();
+              panel.focus();
+            }
+          }}
+          className="absolute left-0 top-full z-[51] mt-1 max-h-96 w-64 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
         >
           <DialogPrimitive.Title className="sr-only">{label}</DialogPrimitive.Title>
           <div className="p-1">
@@ -136,6 +157,7 @@ export function FilterPicker({
           <div className="-mx-1 my-1 h-px bg-muted" />
           <button
             type="button"
+            aria-pressed={value.length === 0}
             onClick={() => onChange([])}
             className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

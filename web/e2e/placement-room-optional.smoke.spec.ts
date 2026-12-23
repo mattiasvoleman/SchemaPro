@@ -298,7 +298,7 @@ for (const size of VIEWPORTS) {
     const english = page.getByTestId("placement-post").filter({ hasText: "Engelska 7A" }).getByTestId("placement-row");
     await expect(english).toHaveCount(1);
 
-    await page.getByRole("button", { name: "Salar", exact: true }).click();
+    await page.getByRole("button", { name: /^Salar:/ }).click();
     await page.getByRole("checkbox", { name: ROOMS.lab.name, exact: true }).click();
     await page.keyboard.press("Escape");
 

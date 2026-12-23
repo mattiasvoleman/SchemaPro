@@ -212,7 +212,7 @@ test.describe("the other schools' bands", () => {
   test("are drawn for a teacher that is picked, with the school by name, and for no other: nothing is drawn until one is picked", async ({ page, baseURL }) => {
     const { misses } = await open(page, baseURL!);
     await expect(page.getByText(/Bokad på/)).toHaveCount(0);
-    await page.getByRole("button", { name: "Lärare", exact: true }).click();
+    await page.getByRole("button", { name: /^Lärare:/ }).click();
     await page.getByRole("checkbox", { name: "Anna Lind", exact: true }).click();
     await page.keyboard.press("Escape");
     // Anna's hold, not Bo's.
@@ -223,7 +223,7 @@ test.describe("the other schools' bands", () => {
 
   test("are drawn for a room that is picked, with both schools by name, behind the cards and taking no pointer", async ({ page, baseURL }) => {
     const { misses } = await open(page, baseURL!);
-    await page.getByRole("button", { name: "Salar", exact: true }).click();
+    await page.getByRole("button", { name: /^Salar:/ }).click();
     await page.getByRole("checkbox", { name: "NO-salen", exact: true }).click();
     await page.keyboard.press("Escape");
     // The room is lent to them: said as lent, not as booked (review of #339, LÅG-3).
@@ -287,7 +287,7 @@ test.describe("axe", () => {
 
   test("the administrator, with the other schools' bands drawn: no violation in either theme", async ({ page, baseURL }) => {
     const { misses } = await open(page, baseURL!, { size: { width: 375, height: 812 } });
-    await page.getByRole("button", { name: "Lärare", exact: true }).click();
+    await page.getByRole("button", { name: /^Lärare:/ }).click();
     await page.getByRole("checkbox", { name: "Anna Lind", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByText("Bokad på Östra skolan", { exact: true })).toBeVisible();

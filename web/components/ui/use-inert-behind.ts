@@ -18,7 +18,19 @@ export function useInertBehind(open: boolean) {
   useLayoutEffect(() => {
     if (!open) return;
     const mine = new Set<HTMLElement>();
+    const release = (element: HTMLElement) => {
+      mine.delete(element);
+      const left = (holds.get(element) ?? 1) - 1;
+      if (left > 0) holds.set(element, left);
+      else {
+        holds.delete(element);
+        element.removeAttribute("inert");
+      }
+    };
     const apply = () => {
+      // Radix takes its mark off when nothing hides the element any more. What is held without it is let go: a second list, or a dialog, that opened over this one
+      // marks this one's own list too, and held on to, the list stayed inert after the other was gone.
+      for (const element of mine) if (!element.hasAttribute("data-aria-hidden")) release(element);
       for (const element of document.querySelectorAll<HTMLElement>('[data-aria-hidden="true"]')) {
         if (mine.has(element) || (element.hasAttribute("inert") && !holds.has(element))) continue;
         holds.set(element, (holds.get(element) ?? 0) + 1);
@@ -32,14 +44,7 @@ export function useInertBehind(open: boolean) {
     watch.observe(document.body, { attributes: true, attributeFilter: ["data-aria-hidden"], subtree: true });
     return () => {
       watch.disconnect();
-      for (const element of mine) {
-        const left = (holds.get(element) ?? 1) - 1;
-        if (left > 0) holds.set(element, left);
-        else {
-          holds.delete(element);
-          element.removeAttribute("inert");
-        }
-      }
+      for (const element of mine) release(element);
     };
   }, [open]);
 }

@@ -219,6 +219,34 @@ describe("useInertBehind (A11y-1): the page behind an open Select is inert, and 
     cleanup();
   });
 
+  it("closing the later of two open selects, or a dialog that opened over one, leaves the list that is still open usable", async () => {
+    function Host() {
+      const [a, setA] = useState(false);
+      const [b, setB] = useState(false);
+      return (
+        <div>
+          <button>behind</button>
+          <Fruit label="A" open={a} onOpenChange={setA} />
+          <Fruit label="B" open={b} onOpenChange={setB} />
+          <button data-testid="openA" onClick={() => setA(true)} />
+          <button data-testid="openB" onClick={() => setB(true)} />
+          <button data-testid="closeB" onClick={() => setB(false)} />
+        </div>
+      );
+    }
+    const press = (id: string) => act(async () => (document.querySelector(`[data-testid="${id}"]`) as HTMLElement).click());
+    render(<Host />);
+    await press("openA");
+    const first = await screen.findByRole("listbox");
+    await press("openB");
+    await waitFor(() => expect(screen.getAllByRole("listbox", { hidden: true })).toHaveLength(2));
+    await waitFor(() => expect(first.closest("[inert]")).not.toBeNull());
+    await press("closeB");
+    await waitFor(() => expect(screen.getAllByRole("listbox", { hidden: true })).toHaveLength(1));
+    await waitFor(() => expect(first.closest("[inert]")).toBeNull());
+    expect(screen.getByText("behind").closest("[inert]")).not.toBeNull();
+  });
+
   it("stays open and controlled by the caller: a parent that refuses to close keeps the list; closing from outside frees", async () => {
     function Host() {
       const [open, setOpen] = useState(false);
