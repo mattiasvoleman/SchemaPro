@@ -224,6 +224,16 @@ describe("TimplanGrid", () => {
     expect(input("s-prog", 8)).not.toHaveAttribute("data-writes-inert");
   });
 
+  // A11y-2: the table scrolls in a frame of its own, which a keyboard reaches by name also where no cell takes the focus, and which is positioned: without `relative` the texts for a screen
+  // reader in the cells stood outside it and the page scrolled sideways on a phone (e2e/phone-width.smoke.spec.ts measures that).
+  it("scrolls in a named frame of its own that the keyboard reaches", () => {
+    render(<Harness readOnly />);
+    const frame = screen.getByRole("region", { name: "gridRegion" });
+    expect(frame).toHaveAttribute("tabindex", "0");
+    expect(frame).toHaveClass("relative", "overflow-x-auto");
+    expect(within(frame).getByRole("table")).toBeInTheDocument();
+  });
+
   it("lights the cells and the sum a selected verdict is about, and nothing else", () => {
     render(<Harness highlightCode="TIMPLAN_GROUP_MINIMUM_UNMET" highlightChild="KE" />);
     expect(input("s-ke", 4)).toHaveAttribute("data-highlighted", "true");

@@ -52,7 +52,8 @@ export default function AnalysisPage() {
 
       <FilterBar>
         <Tabs value={tab} onValueChange={(value) => setTab(value as TabKey)}>
-          <TabsList aria-label={t("tabs.label")}>
+          {/* Wraps on a phone, where the four tabs in a row were wider than the window. */}
+          <TabsList aria-label={t("tabs.label")} className="h-auto flex-wrap justify-start">
             {TABS.map((one) => (
               <TabsTrigger key={one} value={one}>
                 {t(`tabs.${one}`)}

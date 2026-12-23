@@ -1791,6 +1791,7 @@
   },
   "timplan": {
     "title": "Timplan",
+    "gridRegion": "Timplanens minuter per ämne och årskurs",
     "subtitle": "Skolans lokala timplan: minuter per vecka i varje ämne och årskurs, ställda mot skolförordningens timmar per stadium",
     "planLabel": "Lokal timplan",
     "newPlan": "Ny timplan",
