@@ -302,11 +302,6 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: web
 
-      # §2: WCAG 2.1 AA, zero automated violations.
-      - name: Accessibility (axe-core)
-        run: npx playwright test --project=a11y
-        working-directory: web
-
       - name: Functional smoke
         run: npx playwright test --project=smoke
         working-directory: web
@@ -336,6 +331,55 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: web-playwright-report
+          path: web/playwright-report/
+          retention-days: 14
+
+  # WCAG 2.1 AA (§2), zero automated violations: the `a11y` project of web/playwright.config.ts, in two halves of its own (A11y-2: with every button pressed it was 38 of the web job's
+  # 65 minutes). `--shard` deals out the project's tests by their number, not their time, so the halves do not take as long as each other; that they are together the whole project is
+  # Playwright's doing, and src/ci-a11y-shards.spec.ts holds that nothing here makes them less than that. The name begins with "Web — " as the job they came from: the merge chain
+  # reads the checks by their families.
+  a11y:
+    name: Web — accessibility (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    # A limit for a hang: about twice what the slower half was estimated at when the job was split (2026-12-23). To be set from measured runs.
+    timeout-minutes: 60
+    strategy:
+      # Both halves report: one that fails does not cancel the other.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Node 24 and npm 11, as in the web job (see there).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Pin npm
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: web
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+
+      # Playwright builds the app itself (playwright.config.ts: in CI mode its web server is `npm run build && npm run start`), so each half tries a production build of this commit,
+      # as the one job did. Built here and not once in a job before: the halves start at once, and no build is carried between machines.
+      - name: Accessibility (axe-core)
+        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/2
+        working-directory: web
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-playwright-report-a11y-${{ matrix.shard }}
           path: web/playwright-report/
           retention-days: 14
 

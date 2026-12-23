@@ -53,7 +53,7 @@ them could be evaluated at all — and one is not measured.
 | RLS / tenancy policies | `scripts/test/run-rls-tests.sh` | `ci.yml` → rls and rls-probes (two jobs, each with a database of its own, since 2026-12-05) |
 | Mutation score | `stryker.conf.json` | `quality-gates.yml` → mutation (nightly) |
 | Visual regression | `web/e2e/visual.spec.ts` | `ci.yml` → web |
-| Accessibility | the `a11y` project of `web/playwright.config.ts` (axe-core and the accessibility trees: `a11y.spec.ts`, `a11y-app.spec.ts`, `aria.spec.ts` and six `*.a11y.spec.ts` files in `web/e2e`) + `web/lighthouserc.json` | `ci.yml` → web, `quality-gates.yml` → lighthouse |
+| Accessibility | the `a11y` project of `web/playwright.config.ts` (axe-core and the accessibility trees: `a11y.spec.ts`, `a11y-app.spec.ts`, `aria.spec.ts` and eight `*.a11y.spec.ts` files in `web/e2e`) + `web/lighthouserc.json` | `ci.yml` → a11y ("Web — accessibility", two shards of the project), `quality-gates.yml` → lighthouse |
 | Bundle size | `scripts/bench/bundle-size.mjs` (fails over a budget; warns, never fails, under 2 KB left: `bundle-margin.mjs`, tested by `bundle-margin.test.mjs`) | `ci.yml` → web |
 | Frontend performance | `web/lighthouserc.json` | `quality-gates.yml` → lighthouse (nightly) |
 | API latency | `scripts/bench/api-latency.mjs` (measures), `scripts/bench/latency-gate.mjs` (verdict) | `quality-gates.yml` → api-latency (nightly); the verdict's tests in `ci.yml` → api |
