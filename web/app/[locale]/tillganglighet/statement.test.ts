@@ -134,28 +134,29 @@ describe("tillgänglighetsredogörelsen", () => {
     const text = sections.flatMap((section) => section.blocks).map((block) => JSON.stringify(block)).join("\n");
 
     it("says that every button of a page is pressed with the keyboard and what opens is tried, and the spec does it in the accessibility project", () => {
-      expect(text).toContain("knapparna i sidans huvuddel tas med tangentbordet och trycks med Enter, de trettio första på sidan och därutöver en av varje namn");
-      expect(text).toContain("(högst tjugo till)");
+      expect(text).toContain("alla knappar i sidans huvuddel tas med tangentbordet och trycks med Enter");
+      expect(text).toContain("alla knappar trycks en gång till i mobilbredd");
+      expect(text).toContain("det som då öppnades (de trettio första) prövas om");
       expect(text).toContain("axe högst tjugofem olika per sida");
       expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar och länkar.");
       const spec = readFileSync(path.join(WEB, "e2e/overlays.a11y.spec.ts"), "utf8");
-      expect(spec).toContain("const CAP = 30;");
-      expect(spec).toContain("const EXTRA = 20;");
+      expect(spec).toContain("const REOPEN = 30;");
+      expect(spec).toContain("await page.setViewportSize(PHONE);");
       expect(spec).toContain("const MAX_AXE = 25;");
-      expect(spec).toContain("const PASS_BUDGET_MS = 120_000;");
+      expect(spec).toContain("const PASS_BUDGET_MS = 300_000;");
       expect(spec).toContain('page.keyboard.press("Enter")');
       expect(spec).toContain("for (const route of APP_ROUTES)");
       const config = readFileSync(path.join(WEB, "playwright.config.ts"), "utf8");
       expect(config).toMatch(/name: "a11y",\s+testMatch: \/\(a11y\|a11y-app\|aria\)\\\.spec\\\.ts\//);
     });
 
-    it("names the six dialogs and panels that need a state, and each has a saved tree and is in the spec", () => {
+    it("names the nine dialogs and panels that need a state, and each has a saved tree and is in the spec", () => {
       const spec = readFileSync(path.join(WEB, "e2e/surfaces.a11y.spec.ts"), "utf8");
       const names = [...spec.matchAll(/^ {4}name: "([a-z-]+)",$/gm)].map((found) => found[1]!);
-      expect(names).toHaveLength(6);
+      expect(names).toHaveLength(9);
       const baselines = readdirSync(path.join(WEB, "e2e/aria-baselines"));
       for (const name of names) expect(baselines, `a saved tree for ${name}`).toContain(`dialog-${name}.yml`);
-      for (const said of ["Lägg det som går (med och utan förslag)", "Fråga motorn medan frågan pågår", "Lägg till lektion med Vad kan ligga här", "Flytta", "Skriv in förläggningarna"]) expect(text).toContain(said);
+      for (const said of ["Lägg det som går (med och utan förslag)", "Fråga motorn medan frågan pågår", "Lägg till lektion med Vad kan ligga här", "Flytta", "Skriv in förläggningarna", "Byt plats", "Gör plats", "Lås upp omgången"]) expect(text).toContain(said);
     });
 
     it("says that it is an automatic test and no manual assessment, and that the date of the assessment stands", () => {

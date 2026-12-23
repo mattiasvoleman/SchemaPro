@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { expectAriaBaseline } from "./aria-baseline";
 import { DESKTOP, PHONE, scanBothSchemes, setScheme } from "./axe";
 import { answerOf, card, MATH_7A, mark, SWEDISH_7B, type Asked } from "./mass-edit-helpers";
-import { checkOverlay, factsOf, markSeen, opened } from "./overlays";
+import { checkOverlay, factsOf, fitsThePhone, markSeen, opened, sidewaysOf } from "./overlays";
 import { askForScenario, freezeClock, settle, signIn } from "./signed-in";
 import { MATH_7A_WED, ROOM_ANSWER, SWAP } from "./swap-answers";
 import { STUB_ORIGIN } from "./stub/sessions";
@@ -103,7 +103,8 @@ const SURFACES: Surface[] = [
     trigger: (page, locale) => page.getByRole("button", { name: say(locale, "fillDialog.button"), exact: true }),
     state: async (page, dialog, locale) => {
       await dialog.getByRole("button", { name: say(locale, "fillDialog.propose"), exact: true }).click();
-      await expect(page.locator("[data-fill-box]")).toHaveCount(1);
+      // The board at a desk draws every day; a phone draws one, and the proposal is not of that one.
+      if ((page.viewportSize()?.width ?? DESKTOP.width) >= 768) await expect(page.locator("[data-fill-box]")).toHaveCount(1);
       // The button that was pressed is gone behind what it brought, and the focus is on the line that says what the proposal laid, not on the page's top (A11y-1, L8).
       await expect(dialog.locator('p[role="status"][tabindex="-1"]').first()).toBeFocused();
     },
@@ -147,7 +148,8 @@ const SURFACES: Surface[] = [
         await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answerOf(body, [])) });
       });
     },
-    ready: async (page) => {
+    ready: async (page, locale) => {
+      await showDay(page, locale, 1);
       await mark(page, MATH_7A);
       await mark(page, SWEDISH_7B);
     },
@@ -217,23 +219,17 @@ const SURFACES: Surface[] = [
   },
 ];
 
+// manyBricks fetches inside a route: a handler still waiting on the stub when a test ends fails after it, as an error of no test (lib/e2e-route-fetch.contract.test.ts).
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 /** How a surface is tried: in both languages at a desk, and in Swedish at a phone's width. */
 const RUNS = [
   { locale: "sv" as Locale, size: DESKTOP, label: "sv" },
   { locale: "en" as Locale, size: DESKTOP, label: "en" },
   { locale: "sv" as Locale, size: PHONE, label: "sv phone" },
 ];
-
-/** What a phone needs of an open dialog: inside its width, with no sideways scroll of the page. */
-async function fitsThePhone(page: Page, dialog: Locator, where: string): Promise<string[]> {
-  // Measured where it comes to rest: a sheet slides and zooms in.
-  await dialog.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))));
-  const box = await dialog.boundingBox();
-  const problems: string[] = [];
-  if (box && (box.x < -0.5 || box.x + box.width > PHONE.width + 0.5)) problems.push(`${where}: the dialog is ${Math.round(box.width)} px at x ${Math.round(box.x)}, outside the phone's ${PHONE.width}`);
-  if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) problems.push(`${where}: the page scrolls sideways under the dialog`);
-  return problems;
-}
 
 for (const surface of SURFACES) {
   test(`dialog ${surface.name}`, async ({ page, context, baseURL }) => {
@@ -255,6 +251,7 @@ for (const surface of SURFACES) {
       await markSeen(page);
       await trigger.evaluate((element) => element.setAttribute("data-overlay-trigger", ""));
       await trigger.focus();
+      const sideways = run.size === PHONE ? await sidewaysOf(page) : 0;
       if (surface.keys) await surface.keys(page);
       else await page.keyboard.press("Enter");
       let dialog = (await (async () => {
@@ -272,7 +269,7 @@ for (const surface of SURFACES) {
       if (surface.state) dialog = (await surface.state(page, dialog, locale)) ?? dialog;
       const facts = await factsOf(dialog);
       if (run.label === "sv" && surface.tree) await expectAriaBaseline(dialog, `dialog-${surface.name}`);
-      if (run.size === PHONE) problems.push(...(await fitsThePhone(page, dialog, where)));
+      if (run.size === PHONE) problems.push(...(await fitsThePhone(page, dialog, where, sideways)));
       reports.push(...(await scanBothSchemes(page, `${where} (${facts.role} "${facts.name}")`, true)));
       await setScheme(page, "light", true);
       problems.push(...(await checkOverlay(page, dialog, where)));

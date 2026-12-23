@@ -16,6 +16,31 @@ import { settle } from "./signed-in";
  */
 export const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-menu-content]';
 
+/** How many px the page is wider than the window: what it scrolls sideways. */
+export const sidewaysOf = (page: Page): Promise<number> => page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+
+/**
+ * What a phone needs of an open dialog: inside its width, and no more sideways scroll of the page than it had without it (`before`: a page whose own table is wider than a phone scrolls
+ * already, which is the page's matter and not the dialog's). Measured where it comes to rest: a sheet slides and zooms in, and a spinner turns for ever.
+ */
+export async function fitsThePhone(page: Page, overlay: Locator, where: string, before = 0): Promise<string[]> {
+  await overlay.evaluate((element) =>
+    Promise.all(
+      element
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
+  const box = await overlay.boundingBox();
+  const width = page.viewportSize()!.width;
+  const problems: string[] = [];
+  if (box && (box.x < -0.5 || box.x + box.width > width + 0.5)) problems.push(`${where}: it is ${Math.round(box.width)} px at x ${Math.round(box.x)}, outside the phone's ${width}`);
+  const sideways = await sidewaysOf(page);
+  if (sideways > before) problems.push(`${where}: the page scrolls sideways by ${sideways} px under it (${before} px without)`);
+  return problems;
+}
+
 /** A press that is no business of a crawl: it ends the session or leaves the page. */
 export const NOT_PRESSED = /logga ut|sign out|log out/i;
 
