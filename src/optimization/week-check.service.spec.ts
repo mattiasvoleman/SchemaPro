@@ -286,13 +286,13 @@ describe('WeekCheckService', () => {
       expect(view.years[0]!.ownTeacher).toEqual({ needed: 1, teachers: [{ posts: [{ id: 'real-anon-a', name: 'Post anon-a', needsOwn: true, sameYear: false, otherYear: true }] }] });
     });
 
-    it('leaves out an entry the school has no post for, a teacher then on one post, and the whole of a year with nothing left', async () => {
+    it('leaves out an entry the school has no post for, a teacher then on one post, and says an empty list for a year with nothing left', async () => {
       proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-gone']], ['anon-gone']));
       const view = await service.check(YEAR_ID, user);
-      expect(view.years[0]).not.toHaveProperty('ownTeacher');
+      expect(view.years[0]!.ownTeacher).toEqual({ needed: 0, teachers: [] });
     });
 
-    it('says nothing for a year with nothing shared, and asks the maps nothing', async () => {
+    it('says nothing at all for an engine from before the list, and asks the maps nothing', async () => {
       const view = await service.check(YEAR_ID, user);
       expect(view.years[0]).not.toHaveProperty('ownTeacher');
       expect((proxy as unknown as { postsOf: jest.Mock }).postsOf).not.toHaveBeenCalled();

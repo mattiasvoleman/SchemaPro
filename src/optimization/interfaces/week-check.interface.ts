@@ -76,7 +76,7 @@ export interface OwnTeacherView {
 
 /** A year as the administrator is shown it. */
 export interface WeekCheckYearView extends WeekCheckYear {
-  /** Absent for a year with nothing shared, and from an engine that says nothing of it. */
+  /** Empty `teachers` for a year with nothing shared; absent from an engine that says nothing of it. */
   ownTeacher?: OwnTeacherView;
 }
 

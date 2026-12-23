@@ -187,11 +187,13 @@ export class WeekCheckService {
 
   /**
    * The year's shared teachers as the school's posts, field by field: the engine's ids are turned back into the posts' own ids and names, and an entry the maps
-   * cannot name is left out. Nothing for a year with nothing shared.
+   * cannot name is left out. An empty list for a year with nothing shared, and no field at all from an engine that says nothing of it (one from before T1),
+   * so that the web can tell "nobody shares" from "not asked".
    */
   private ownTeacherOf(year: AiEngineWeekCheckYear, maps: AnonMaps): { ownTeacher?: OwnTeacherView } {
-    const shared = year.sharedTeachers ?? [];
-    if (shared.length === 0) return {};
+    const shared = year.sharedTeachers;
+    if (shared === undefined) return {};
+    if (shared.length === 0) return { ownTeacher: { needed: 0, teachers: [] } };
     const needing = new Set(year.ownTeacherNeeded ?? []);
     const across = new Set(year.sharedAcrossYears ?? []);
     const within = new Set(year.sharedInYear ?? []);
@@ -205,7 +207,6 @@ export class WeekCheckService {
       }))
       // A teacher who, among the posts the school can be told of, stands on one and no other year says nothing.
       .filter((teacher) => teacher.posts.length > 1 || teacher.posts.some((post) => post.otherYear));
-    if (teachers.length === 0) return {};
     const needed = new Set(teachers.flatMap((teacher) => teacher.posts.filter((post) => post.needsOwn).map((post) => post.id))).size;
     return { ownTeacher: { needed, teachers } };
   }

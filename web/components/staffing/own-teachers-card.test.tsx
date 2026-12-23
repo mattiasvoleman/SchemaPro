@@ -39,12 +39,23 @@ describe("OwnTeachersCard", () => {
     expect(await screen.findByText("ownTeachers.noTightYear")).toBeInTheDocument();
   });
 
+  it.each([
+    [{ verdict: "IMPOSSIBLE", checkedBy: "GATEWAY" } as Partial<WeekCheckResult>, "ownTeachers.refused"],
+    [{ verdict: "OK", skipped: ["WEEK_LOAD_DEADLINE"] } as Partial<WeekCheckResult>, "weekCheck.okCutBody"],
+  ])("never says that no year is tight for a week refused, or not counted to the end: %o", async (over, sentence) => {
+    vi.mocked(askWeekCheck).mockResolvedValue(answer(over));
+    render(<OwnTeachersCard academicYearId="y1" />);
+    await press();
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText("ownTeachers.noTightYear")).toBeNull();
+  });
+
   it("shows each tight year and where a teacher of their own is needed, or that none is shared", async () => {
     vi.mocked(askWeekCheck).mockResolvedValue(
       answer({
         years: [
           { ...year, ownTeacher: { needed: 1, teachers: [{ posts: [{ id: "a1", name: "Spanska för SpA", needsOwn: false, otherYear: false }, { id: "b2", name: "Spanska för SpB", needsOwn: true, otherYear: false }] }] } },
-          { ...year, year: 8 },
+          { ...year, year: 8, ownTeacher: { needed: 0, teachers: [] } },
         ],
       }),
     );
@@ -54,6 +65,14 @@ describe("OwnTeachersCard", () => {
     expect(screen.getByRole("link", { name: "Spanska för SpB", hidden: true })).toHaveAttribute("href", "/admin/requirements?post=b2&year=y1");
     expect(screen.getByText("ownTeachers.year(8|93)")).toBeInTheDocument();
     expect(screen.getByText("ownTeachers.noneShared")).toBeInTheDocument();
+  });
+
+  it("says nothing about sharing for a year an older API or engine answered without the list", async () => {
+    vi.mocked(askWeekCheck).mockResolvedValue(answer({ years: [year] }));
+    render(<OwnTeachersCard academicYearId="y1" />);
+    await press();
+    expect(await screen.findByText("ownTeachers.notYet")).toBeInTheDocument();
+    expect(screen.queryByText("ownTeachers.noneShared")).toBeNull();
   });
 
   it.each([

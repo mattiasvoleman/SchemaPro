@@ -53,24 +53,31 @@ function Answer({ outcome, tCheck }: { outcome: WeekCheckOutcome; tCheck: Return
       </Notice>
     );
   }
-  const { years, skipped } = outcome.result;
+  const { years, skipped, verdict } = outcome.result;
+  // "No tight year" only for a week that was counted to the end and not refused: an unfinished count, or a week refused before it, must not read as one.
+  const cut = skipped.includes("WEEK_LOAD_DEADLINE");
   return (
     <div className="space-y-2" role="status">
-      {years.length === 0 ? <p className="text-sm">{t("noTightYear")}</p> : null}
+      {years.length === 0 ? (
+        <p className="text-sm">{verdict === "IMPOSSIBLE" ? t("refused") : cut ? tCheck("okCutBody") : t("noTightYear")}</p>
+      ) : null}
       {years.map((year) => {
         const grades = year.year === null ? "any" : String(year.year);
         return (
           <div key={year.year ?? "any"}>
             <p className="text-sm">{t("year", { grades, percent: year.percent })}</p>
-            {year.ownTeacher ? (
+            {/* No field is an API or engine from before T1: nothing is known, so nothing is said. */}
+            {year.ownTeacher?.teachers.length ? (
               <OwnTeachers year={year.year} ownTeacher={year.ownTeacher} academicYearId={outcome.academicYearId ?? undefined} />
-            ) : (
+            ) : year.ownTeacher ? (
               <p className="text-sm text-muted-foreground">{t("noneShared")}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">{t("notYet")}</p>
             )}
           </div>
         );
       })}
-      {skipped.includes("WEEK_LOAD_DEADLINE") ? <p className="text-sm text-muted-foreground">{tCheck("atLeast")}</p> : null}
+      {cut && years.length > 0 ? <p className="text-sm text-muted-foreground">{tCheck("atLeast")}</p> : null}
     </div>
   );
 }

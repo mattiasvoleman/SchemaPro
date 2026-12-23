@@ -2699,7 +2699,8 @@
     "year": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden.",
     "noTightYear": "Kontrollen hittar ingen trång årskurs.",
     "noneShared": "Ingen lärare till en undervisningsgrupp i den årskursen har en annan post.",
-    "refused": "Veckan kan inte kontrolleras som den är. Kontrollera veckan under Generera för att se varför.",
+    "notYet": "Listan kan inte visas ännu. Försök igen om några minuter.",
+    "refused": "Veckan går inte att schemalägga som den är. Kontrollera veckan under Generera schema för att se varför.",
     "sameYear": "delar lärare i årskursen",
     "otherYear": "läraren har poster även i en annan årskurs",
     "bothYears": "delar lärare i årskursen och i en annan"

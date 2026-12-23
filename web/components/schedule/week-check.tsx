@@ -108,7 +108,7 @@ function YearLines({ years, ownTeachers = false, academicYearId }: { years: Week
                   freeMinutes: year.freeMinutes ?? 0,
                   widenMinutes: year.widenMinutes ?? 0,
                 })}
-            {ownTeachers && year.ownTeacher ? <OwnTeachers year={year.year} ownTeacher={year.ownTeacher} academicYearId={academicYearId} /> : null}
+            {ownTeachers && year.ownTeacher?.teachers.length ? <OwnTeachers year={year.year} ownTeacher={year.ownTeacher} academicYearId={academicYearId} /> : null}
           </li>
         ))}
       </ul>

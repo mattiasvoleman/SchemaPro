@@ -42,7 +42,7 @@ export interface WeekCheckYear {
   freeMinutes?: number;
   widenMinutes?: number;
   shortMinutes?: number;
-  /** Where a teacher of their own is needed (T1): absent for a year with nothing shared, and from an API that says nothing of it. */
+  /** Where a teacher of their own is needed (T1): empty `teachers` for a year with nothing shared, absent from an API or engine that says nothing of it. */
   ownTeacher?: OwnTeacher;
 }
 
