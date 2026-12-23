@@ -465,6 +465,15 @@ No `DIRECT_URL` here: that is the owner connection from step 2, and the API
 never reads it. Keeping owner credentials out of the API's environment is the
 point.
 
+**The certificates of an SS12000 source and of a webhook receiver** are checked
+against the root certificates that come with the image's Node. Node 22.24.0 no
+longer carries 29 older roots (145 to 116; NSS 3.131.1), DigiCert Global Root CA
+and TeliaSonera Root CA v1 among them. A source or a receiver whose chain ends in
+one of them is refused with `SS12000_TLS_FAILED`. First choice: the far side
+changes its chain. Second: `NODE_EXTRA_CA_CERTS` on the API, naming a PEM file
+that holds the root (the file has to be in the container; the Dockerfile copies
+none today).
+
 Verify: any request without a bearer token returns `401` in the RFC-7807
 shape, e.g. `curl -i https://api.yourschool.example/api/v1/subjects -X POST`.
 

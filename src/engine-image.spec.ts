@@ -81,6 +81,26 @@ describe('the job that builds the engine’s image', () => {
     expect(start).toContain('--env API_KEY="$key"');
   });
 
+  it('starts the image as it is: no other user, files or program laid over it', () => {
+    const start = scriptOf(stepNamed('Start it and solve a small week'));
+    expect(start).toContain('docker run --detach');
+    // The short forms too, alone or in a cluster (-v/path, -u0, -dv).
+    expect(start).not.toMatch(/(?:^|\s)(?:-[a-zA-Z]*[uv]|--(?:user|volume|volumes-from|mount|entrypoint)\b)/);
+    // Nowhere else in the job either; only the version step names an entrypoint, which is how it asks the image for its Python.
+    expect(job.replace(/^\s*#.*$/gm, '')).not.toMatch(/(?:^|\s)(?:-v|--(?:user|volume|volumes-from|mount))(?=[\s=]|$)/m);
+  });
+
+  it('lets the start step fail on the check’s own exit: nothing in it turns that off', () => {
+    expect(scriptOf(stepNamed('Start it and solve a small week'))).not.toMatch(/\bset\s+(?:\+[a-zA-Z]*e|\+o\s+errexit)/);
+  });
+
+  it('reads the log before the container is removed', () => {
+    const at = (name: string): number => job.indexOf(`      - name: ${name}\n`);
+    expect(at('Start it and solve a small week')).toBeGreaterThan(-1);
+    expect(at('The engine\'s log, when something fell')).toBeGreaterThan(at('Start it and solve a small week'));
+    expect(at('Stop the container')).toBeGreaterThan(at('The engine\'s log, when something fell'));
+  });
+
   it('builds both stages on one pinned digest, as the Dockerfile’s comment asks', () => {
     const froms = [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]!);
     expect(froms).toHaveLength(2);

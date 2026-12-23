@@ -1,5 +1,5 @@
-"""What CI asks of the engine's image once it runs (the job `solver-image` of ci.yml): /health answers, and one small week is solved, so that OR-Tools and libgomp are loaded in the
-image and not only the web server.
+"""What CI asks of the engine's image once it runs (the job `solver-image` of ci.yml): /health answers, and one small week is solved, so that OR-Tools is loaded and solves in the
+image, and not only the web server answers.
 
 Run on the runner and not in the image (tests/ is not copied into it), with the standard library alone:
 
