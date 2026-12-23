@@ -63,6 +63,7 @@
     "glob@^13.0.0": "14.0.6",
     "minimatch@^10.2.2": "11.0.12",
     "minimatch@^11.0.0": "11.0.12",
+    "parse5": "8.1.1",
     "shell-quote": "1.11.0",
     "source-map-js": "1.2.2",
     "test-exclude": "8.0.0",
