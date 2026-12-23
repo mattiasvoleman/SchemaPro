@@ -8403,22 +8403,27 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 
 **The question.** §35.24: the one thing that laid the week in a school's form was a teacher of their own for every group post of the tight years, and no smaller share of them did. A school has nothing that shows where. T1 lists it, and asks whether a schedule is found when the list is carried out.
 
-**The list** (`app/solver/own_teachers.py`, carried by the week check's answer as `sharedTeachers` and `ownTeacherNeeded`, per tight year). Per teacher who stands on two or more of the year's posts, at least one of them a teaching group's, those posts; and the teaching-group posts that would need another teacher for none of them to share one (class posts, and posts split between teachers per lesson, keep theirs). The gateway names the posts and never a teacher (`WeekCheckService.ownTeacherOf`); the answer asks the database nothing more than the check did. It is shown under the tight year in *Kontrollera veckan* and on Tjänstefördelningen (a card behind a button, hidden from profiles that may not run the check), each post a link to its cell on the requirements page. It says what shares a teacher **within a year**, nothing about a teacher shared across two years, and it promises nothing: *Det säger inte att veckan sedan går att lägga, och lärarna måste finnas.*
+**The first list took only what is shared within a year, and was not enough.** Built from the teaching-group posts whose teacher has another post in the same year, it gave a teacher of their own to 20 % of all posts, two thirds of the tight years' group posts, against the 31 % of §35.24 (all of them), and laid the week in none of 3 runs (TIMEOUT, 260–290 deterministic seconds in all). Of the difference, about 7 % of all posts were posts that kept their teacher (one of a shared set) while that teacher also stands in another year, about 2 % were posts whose teacher shares only across years, and about 1 % posts where a new teacher changes nothing.
 
-**Measured.** `scripts/bench/first-schedule-own.py`, variant `listed-drop`: exactly the posts the list marks get a teacher of their own (lead and co-teacher), with none of the old one's closed times (the week in a school's form has none). Clock mode, 540 s, every core of the Mac (eight), three runs, each started when the 1-minute load was under 8 (7.6 to 8.0); the load rose during them to 64 to 86 (other work on the Mac), so none is on an idle machine.
+**The list** (`app/solver/own_teachers.py`, carried by the week check's answer as `sharedTeachers`, `ownTeacherNeeded` and `sharedAcrossYears`, per tight year). Per teacher of a teaching group's post who has another post that runs in the same week, in any year: that year's posts, each with why it is listed (the teacher is on another post of the year, of another year, or both). The marked ones are the fewest that need another teacher for none of them to share one; a teacher who has only such group posts keeps one of them, and class posts and posts split between teachers per lesson keep theirs. The gateway names the posts and never a teacher (`WeekCheckService.ownTeacherOf`); the answer asks the database nothing more than the check did. It is shown under the tight year in *Kontrollera veckan* and on Tjänstefördelningen (a card behind a button, hidden from profiles that may not run the check), each post a link to its cell on the requirements page.
 
-On the week in a school's form the list's proposal gives a teacher of their own to 20 % of all posts, two thirds of the tight years' group posts (the full relief of §35.24: 31 % and all of them).
+**What the list gives on the week in a school's form:** 29 % of all posts. The 2 % short of the full relief are posts where a new teacher changes nothing: the two requests were compared, and the same posts are one person's in both, each post's teacher has the same closed times, and everything else is the same. They differ only in who the teachers are (`test_first_schedule_own.py` holds the sharing on a small week).
 
-| Week in a school's form | Laid | Deterministic seconds in all |
-|---|---|---|
-| the list's proposal (20 % of all posts) | 0 of 3 (TIMEOUT) | 260–290 |
-| 65 % of the group posts, tightest year first (20 % of all posts, §35.24) | 0 of 4 (TIMEOUT) | 272–282 |
-| every group post (31 %, §35.24) | 4 of 4 | 212–235 when the first timetable stood |
+**Measured.** `scripts/bench/first-schedule-own.py`, variants `listed-drop` and `own100-drop` (the full relief of §35.24, run again beside it), with none of the old teacher's closed times (the week has none). Clock mode, 540 s, every core of the Mac (eight). Each run was started when the 1-minute load read under 8 (4.1 to 8.1 in the rows) and the load rose during the runs, to 32 to 122, other work on the Mac, so none is on an idle machine. The third full-relief run was made two days after the other runs, because a restart of the app stopped it, from the same copy of the engine and script (compared file by file with the commit).
 
-- **Carrying out the list is not shown to give a schedule.** A choice of the same size that follows who shares a teacher did no better than the share picked year by year and post by post. What laid the week also gave a teacher of their own to posts whose teacher shares nothing within the year, and so removed what one person stands on across the two tight years; whether that is what decided is not measured.
-- **The runs were not starved.** Each had at least as much work as any measured run needed to lay the week. Deterministic seconds of a parallel search on differently staffed models are a measure of the work done, not of how close it came.
+| Week in a school's form | Laid | First timetable, s after the solve began | Deterministic seconds |
+|---|---|---|---|
+| the list (29 % of all posts) | 1 of 3 | 502 | 248 at the first timetable; 266 and 310 in all in the two misses |
+| the full relief (31 %), run again | 3 of 3 | 516–524 | 259–313 at the first timetable |
+| the full relief, §35.24 | 4 of 4 | 494–501 | 212–235 at the first timetable |
+| the first list (20 %), above | 0 of 3 | – | 260–290 in all |
 
-**Not measured.** The list together with a relief of the teachers shared across the two tight years; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
+- **The numbers do not say that the list's proposal is worse than the full relief, nor that it is as good.** It laid the week in 1 of 3 runs where the same week, up to who the teachers are, was laid in 3 of 3 the same day and 4 of 4 in §35.24. A parallel search is not reproducible and three runs each are few. Every success came late, so a small difference in the search or the load decides.
+- **The misses were not starved by the load.** They had 266 and 310 deterministic seconds, about what the successful runs needed. Deterministic seconds of a parallel search on differently staffed models are a measure of the work done, not of how close it came.
+
+**What the card says.** *I en mätning på en vecka i en skolas form, med gissade lärare, fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Det är inget löfte, och lärarna måste finnas.*
+
+**Not measured.** More runs of either variant; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 

@@ -264,3 +264,21 @@ def test_the_lists_proposal_gives_a_teacher_to_every_shared_group_post_but_the_o
     _, what = module.variant_request(doc, "listed-drop")
     assert what["postsWithATeacherOfTheirOwn"] == 5 and what["eligiblePosts"] == 20
     assert len(module.eligible_in_order(request)) == 20
+
+
+def _sharing(doc: dict, variant: str) -> set[frozenset[str]]:
+    """Which posts are one person's, in the week a variant makes: the sets of two or more post ids, whoever the person is."""
+    module = _module()
+    request, _ = module.variant_request(doc, variant)
+    by_teacher: dict[str, set[str]] = {}
+    for r in request["requirements"]:
+        by_teacher.setdefault(r["teacherId"], set()).add(r["id"])
+    return {frozenset(ids) for ids in by_teacher.values() if len(ids) > 1}
+
+
+def test_the_lists_proposal_is_the_full_reliefs_week_up_to_who_the_teachers_are() -> None:
+    doc = _two_years(27, 25)
+
+    # §35.25 reads the runs of the two against each other on this: the same posts are one person's in both, so only the names differ.
+    assert _sharing(doc, "listed-drop") == _sharing(doc, "own100-drop")
+    assert _given_a_teacher(doc, "listed-drop") != _given_a_teacher(doc, "own100-drop"), "while they do not give a new teacher to the same posts"

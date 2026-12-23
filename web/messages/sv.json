@@ -2695,7 +2695,7 @@
     "summary": "Delade lärare i {grades, select, any {klasserna med okänd årskurs} other {åk {grades}}}: {needed, plural, one {# post} other {# poster}} skulle behöva en egen lärare",
     "explain": "Varje rad är en lärares poster i årskursen, med skälet efter varje post. För att ingen post i en undervisningsgrupp i de trånga årskurserna ska dela lärare med en annan post, i någon årskurs, skulle de markerade behöva en annan lärare.",
     "needsOwn": "behöver en egen lärare",
-    "noPromise": "Det säger inte att veckan sedan går att lägga, och lärarna måste finnas.",
+    "noPromise": "I en mätning på en vecka i en skolas form, med gissade lärare, fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Det är inget löfte, och lärarna måste finnas.",
     "year": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden.",
     "noTightYear": "Kontrollen hittar ingen trång årskurs.",
     "noneShared": "Ingen lärare till en undervisningsgrupp i den årskursen har en annan post.",
