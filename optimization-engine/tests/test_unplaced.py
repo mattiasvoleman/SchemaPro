@@ -120,3 +120,30 @@ def test_a_rule_the_model_does_not_build_stops_the_run():
         assert "locked_days" in str(stopped)
     else:
         raise AssertionError("the week was taken")
+
+
+def one_teacher_too_many() -> dict:
+    """Six hours of one teacher for two groups, and one hour a day: five is all there is."""
+    return week_of([post("maths", group="7a", teacher="t", lessons=3), post("physics", group="7b", teacher="t", lessons=3)])
+
+
+def test_the_ceiling_says_how_many_a_teacher_can_hold():
+    found = unplaced.teacher_ceiling(unplaced.Week(one_teacher_too_many()), seconds=10.0, workers=1)
+    assert (found["ceiling"], found["of"]) == (5, 6)
+    assert found["teachersShort"] == [{"lessons": 6, "most": 5, "proved": True, "minutes": [60]}]
+
+
+def test_what_stops_a_lesson_is_read_off_the_schedule():
+    week = unplaced.Week(one_teacher_too_many())
+    state, _ = unplaced.whole(week, None, 20.0, 1, 1)
+    [left] = unplaced.what_stops(week, state)
+    assert left["starts"] == 5
+    assert left.get("teacherFree", 0) == 0  # every hour of the week has that teacher in it
+    assert "open" not in left and left["teacherHolds"] == "5 of 6"
+
+
+def test_what_is_kept_counts_the_time_and_then_the_room_too():
+    before = [{"requirementId": "a", "dayOfWeek": 1, "startMinutes": 480, "roomId": "x"}, {"requirementId": "a", "dayOfWeek": 2, "startMinutes": 480, "roomId": "x"}]
+    after = [{"requirementId": "a", "dayOfWeek": 1, "startMinutes": 480, "roomId": "y"}, {"requirementId": "a", "dayOfWeek": 3, "startMinutes": 480, "roomId": "x"}]
+    kept = unplaced.kept(before, after)
+    assert (kept["sameTime"]["lessons"], kept["sameTime"]["of"], kept["sameTimeAndRoom"]["lessons"]) == (1, 2, 0)

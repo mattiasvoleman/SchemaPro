@@ -631,8 +631,9 @@ class Trajectory(cp_model.CpSolverSolutionCallback):
 
 
 def at_times(rows: list[tuple], began_with: int, budget: float) -> dict[str, int]:
-    """What stood placed after 60, 180 and 300 seconds of the run, and at its end: rows are (seconds, deterministic seconds, placed)."""
-    return {str(int(t)): max([began_with, *(row[2] for row in rows if row[0] <= t)]) for t in sorted({60.0, 180.0, 300.0, budget}) if t <= budget}
+    """What stood placed at fixed times of the run, and at its end: rows are (seconds, deterministic seconds, placed)."""
+    marks = {30.0, 60.0, 120.0, 180.0, 240.0, 300.0, 540.0, 720.0, 900.0, budget}
+    return {str(int(t)): max([began_with, *(row[2] for row in rows if row[0] <= t)]) for t in sorted(marks) if t <= budget}
 
 
 def solver_of(seconds: float, workers: int, seed: int) -> cp_model.CpSolver:
@@ -785,13 +786,185 @@ def search(week: Week, start_state: State | None, budget: float, workers: int, s
         "kinds": dict(kinds),
         "gains": dict(gains),
         "at": at_times(trajectory, 0, budget),
+        # Every time the number rose, as (seconds, placed): the curve.
+        "curve": [[row[0], row[2]] for row in trajectory],
     }
     return state, info
 
 
+# ---- what is left ---------------------------------------------------------------------------------------------------------------------------------------------
+
+
+def laid_of(path: str) -> list[dict]:
+    """The entries of a laid schedule: a dump of the board's scripts ({"laid": …, minutes}) or of a run here ({"lessons": …, clock times})."""
+    document = json.loads(Path(path).read_text())
+    if "laid" in document:
+        return document["laid"]
+    return [{**lesson, "startMinutes": minutes_of(lesson["startTime"]), "endMinutes": minutes_of(lesson["endTime"])} for lesson in document["lessons"]]
+
+
+def kept(before: list[dict], after: list[dict]) -> dict:
+    """How much of the schedule `before` still stands in `after`: a lesson stays when its post has one at the same day and start, and, in the second number, in the same
+    room as well. Lessons of one post are interchangeable."""
+    out = {}
+    for name, fields in (("sameTime", ("requirementId", "dayOfWeek", "startMinutes")), ("sameTimeAndRoom", ("requirementId", "dayOfWeek", "startMinutes", "roomId"))):
+        was = Counter(tuple(str(lesson[f]) for f in fields) for lesson in before)
+        now = Counter(tuple(str(lesson[f]) for f in fields) for lesson in after)
+        stays = sum((was & now).values())
+        out[name] = {"lessons": stays, "of": len(before), "share": round(100 * stays / len(before), 1) if before else None}
+    return out
+
+
+def overlap(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def what_stops(week: Week, state: State) -> list[dict]:
+    """For each lesson with no place (a block's place as one), and each start it may have: what in the schedule as it stands is in the way. Nothing is moved. A start
+    where nothing is in the way would be a lesson the search failed to lay."""
+    lessons = week.lessons
+    teacher_of = lambda i: lessons[i].requirement.teacher_id  # noqa: E731
+    group_of = lambda i: lessons[i].requirement.student_group_id  # noqa: E731
+    pupils_of: dict[int, set[int]] = defaultdict(set)
+    for row in week.pupil_rows:
+        for i in row:
+            pupils_of[i].update(j for j in row if j != i)
+    day_of = lambda j: state.placed[j][0] // week.spd  # noqa: E731
+
+    def stops(i: int, s: int) -> set[str]:
+        out: set[str] = set()
+        day = s // week.spd
+        teacher = teacher_of(i)
+        if teacher is not None and any(
+            meet(week.parity(i), week.parity(j)) and overlap(week.padded(i, s), week.padded(j, state.placed[j][0])) for j in week.by_teacher[teacher] if j in state.placed
+        ):
+            out.add("teacher")
+        if any(overlap(week.pupils(i, s), week.pupils(j, state.placed[j][0])) for j in pupils_of[i] if j in state.placed):
+            out.add("pupils")
+        here = (s, s + lessons[i].duration)
+        full = True
+        for c in lessons[i].classes:
+            there = [
+                (at, at + lessons[j].duration)
+                for j, (at, k) in state.placed.items()
+                if k == c and meet(week.parity(i), week.parity(j)) and overlap(here, (at, at + lessons[j].duration))
+            ]
+            most = max((sum(1 for a, b in there if a <= t < b) for t in [here[0], *(a for a, _ in there if a > here[0])]), default=0)
+            if most < len(week.room_classes[c]):
+                full = False
+                break
+        if full:
+            out.add("rooms")
+        for group in week.eating:
+            if group_of(i) != group and group_of(i) not in week.sharing.get(group, ()):
+                continue
+            families = [group, *week.sharing.get(group, ())]
+            busy = [week.pupils(j, state.placed[j][0]) for g in families for j in week.by_class.get(g, []) if j in state.placed and day_of(j) == day and meet(week.parity(i), week.parity(j))]
+            busy.append(week.pupils(i, s))
+            if not any(all(v + week.lunch_slots <= a or v >= b for a, b in busy) for v in week.lunch_domain[(group, day)]):
+                out.add("lunch")
+                break
+        if week.max_per_day is not None:
+            there = sum(1 for j in week.by_class[group_of(i)] if j in state.placed and day_of(j) == day and meet(week.parity(i), week.parity(j)))
+            if there >= week.max_per_day:
+                out.add("lessonsPerDay")
+        return out
+
+    most: dict[object, tuple[int, bool]] = {}
+    sharing_of = lambda g: [other for other in week.eating if other in week.sharing.get(g, ())]  # noqa: E731
+    out = []
+    done: set[tuple] = set()
+    for i, lesson in enumerate(lessons):
+        if i in state.placed or (lesson.block and lesson.block in done):
+            continue
+        members = week.peers[lesson.block] if lesson.block else [i]
+        if lesson.block:
+            done.add(lesson.block)
+        common = set.intersection(*({s for a, b in lessons[m].starts for s in range(a, b + 1)} for m in members)) if all(lessons[m].starts and lessons[m].classes for m in members) else set()
+        tally = Counter()
+        for s in common:
+            found = set().union(*(stops(m, s) for m in members))
+            if "teacher" not in found:
+                tally["teacherFree"] += 1
+            if "pupils" not in found:
+                tally["pupilsFree"] += 1
+            if not found & {"teacher", "pupils"}:
+                tally["bothFree"] += 1
+                rest = found - {"teacher", "pupils"}
+                tally["open" if not rest else "only " + next(iter(rest)) if len(rest) == 1 else "several"] += 1
+        group = group_of(i)
+        classes = sharing_of(group)
+        teacher = teacher_of(i)
+        requirement = lesson.requirement
+        if teacher is not None and teacher not in most:
+            most[teacher] = teacher_most(week, week.by_teacher[teacher])
+        short = teacher is not None and most[teacher][0] < len(week.by_teacher[teacher])
+        out.append(
+            {
+                "lessons": len(members),
+                "block": lesson.block is not None,
+                "years": [requirement.min_grade_level, requirement.max_grade_level],
+                "group": "class" if group in week.eating else f"teaching group of pupils from {len(classes)} classes",
+                "minutes": lesson.duration * week.grid.slot_minutes,
+                "starts": len(common),
+                **{key: tally[key] for key in ("teacherFree", "pupilsFree", "bothFree", "open", "only rooms", "only lunch", "only lessonsPerDay", "several") if tally[key]},
+                # The teacher alone cannot hold all their lessons: this one, or another of theirs, has no place in any schedule.
+                **({"teacherHolds": f"{most[teacher][0]} of {len(week.by_teacher[teacher])}"} if short else {}),
+            }
+        )
+    return out
+
+
+def teacher_most(week: Week, members: list[int], seconds: float = 30.0, workers: int = 8) -> tuple[int, bool]:
+    """The most of one teacher's lessons that can stand at once in a week, with nothing else asked: (the bound, whether it is proved to be reached)."""
+    lessons = week.lessons
+    model = cp_model.CpModel()
+    placed = {i: model.NewBoolVar(f"placed_{i}") for i in members}
+    intervals, starts = {}, {}
+    # To the teacher alone, two lessons of one length on the same times in the same weeks are one and the same: they are laid in order, or the proof that one must be
+    # left out would have to be made once for every order of them.
+    same: dict[tuple, list[int]] = defaultdict(list)
+    for i in members:
+        lesson = lessons[i]
+        if not lesson.starts or not lesson.classes:
+            model.Add(placed[i] == 0)
+            continue
+        starts[i] = model.NewIntVarFromDomain(cp_model.Domain.FromIntervals([list(r) for r in lesson.starts]), f"start_{i}")
+        length = lesson.duration + week.margins[i][2]
+        intervals[i] = model.NewOptionalIntervalVar(starts[i], length, starts[i] + length, placed[i], f"padded_{i}")
+        same[(length, tuple(lesson.starts), str(week.parity(i)))].append(i)
+    for _, part in week_parts(list(intervals), week.parity, capped=False):
+        if len(part) > 1:
+            model.AddNoOverlap([intervals[i] for i in part])
+    for (length, _, _), alike in same.items():
+        for a, b in zip(alike, alike[1:]):
+            model.AddImplication(placed[b], placed[a])
+            model.Add(starts[b] >= starts[a] + length).OnlyEnforceIf(placed[b])
+    model.Maximize(sum(placed.values()))
+    solver = solver_of(seconds, workers, 1)
+    status = solver.Solve(model)
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return len(members), False
+    return int(solver.BestObjectiveBound()), status == cp_model.OPTIMAL
+
+
+def teacher_ceiling(week: Week, seconds: float = 30.0, workers: int = 8) -> dict:
+    """The most lessons any schedule of the week can hold, as far as the teachers alone decide it. A schedule of the whole week keeps these rules too, so no road lays
+    more than the sum."""
+    lessons = week.lessons
+    total = sum(1 for lesson in lessons if lesson.requirement.teacher_id is None and lesson.starts and lesson.classes)
+    short = []
+    for members in week.by_teacher.values():
+        most, proved = teacher_most(week, members, seconds, workers)
+        total += most
+        if most < len(members):
+            short.append({"lessons": len(members), "most": most, "proved": proved, "minutes": sorted({lessons[i].duration * week.grid.slot_minutes for i in members})})
+    return {"ceiling": total, "of": len(lessons), "teachers": len(week.by_teacher), "teachersShort": short}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("check", "lock", "trim", "run"))
+    parser.add_argument("command", choices=("check", "lock", "trim", "run", "explain", "ceiling"))
     parser.add_argument("week")
     parser.add_argument("laid", nargs="?")
     parser.add_argument("--road", choices=("a", "b", "c", "g"), default="a")
@@ -808,7 +981,16 @@ def main() -> int:
     total = len(week.lessons)
 
     def laid_state(path: str) -> State:
-        return state_of(week, json.loads(Path(path).read_text())["laid"])
+        return state_of(week, laid_of(path))
+
+    if args.command == "ceiling":
+        print(json.dumps({"week": document.get("name"), **teacher_ceiling(week, workers=args.workers)}))
+        return 0
+
+    if args.command == "explain":
+        state = laid_state(args.laid)
+        print(json.dumps({"week": document.get("name"), "of": total, "placed": len(state.placed), "notRead": state.not_read, "unplaced": what_stops(week, state), **({"kept": kept(laid_of(args.hint), laid_of(args.laid))} if args.hint else {})}))
+        return 0
 
     if args.command == "check":
         state = laid_state(args.laid)
