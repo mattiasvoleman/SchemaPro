@@ -198,6 +198,14 @@ jobs:
             console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
           '
 
+      # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
+      # leave that check silent or wrong.
+      - name: The image's Node is the one the Dockerfile's note says
+        run: |
+          noted="$(sed -n 's/^# Pinned [^ ]* → node \([0-9][0-9.]*[0-9]\).*/\1/p' Dockerfile)"
+          runs="$(docker run --rm --entrypoint node schemapro-api:ci -p process.versions.node)"
+          if [ "$noted" != "$runs" ]; then echo "::error::the image runs Node $runs and the Dockerfile's note says ${noted:-nothing}"; exit 1; fi
+
       # What the image DECLARES, read from its configuration and not from how a process in it happens to run (g654 L-2): the user the Dockerfile names is set and is not root, and the
       # command Railway starts the image with is the compiled gateway's. A Dockerfile that lost its USER or changed its CMD would pass the check above (node as whatever the image
       # runs as) and fail at Railway's first start. The expected command is the Dockerfile's CMD (src/api-image-declaration.spec.ts holds the two together). The entrypoint is
@@ -252,6 +260,14 @@ jobs:
           esac
           if [ "$cmd" != '["sh","-c","exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log"]' ]; then echo "::error::the image starts with $cmd"; exit 1; fi
           if [ "$entrypoint" != 'null' ]; then echo "::error::the image's entrypoint is $entrypoint, not null"; exit 1; fi
+
+      # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
+      # leave that check silent or wrong.
+      - name: The image's Python is the one the Dockerfile's note says
+        run: |
+          noted="$(sed -n 's/^# Pinned [^ ]* → python \([0-9][0-9.]*[0-9]\).*/\1/p' optimization-engine/Dockerfile)"
+          runs="$(docker run --rm --entrypoint python schemapro-solver:ci -c 'import platform; print(platform.python_version())')"
+          if [ "$noted" != "$runs" ]; then echo "::error::the image runs Python $runs and the Dockerfile's note says ${noted:-nothing}"; exit 1; fi
 
       # As it ships: its own command, and a PORT other than the 8000 it falls back to, as a platform injects one. The key and the origin are placeholders the engine asks for at
       # start, and no secret. One small week of the engine's own tests is solved through the gateway's door.
