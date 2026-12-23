@@ -381,7 +381,7 @@ export class BoardFillService {
           growStarts: true,
           // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
           budgetMs: this.budgetMs - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
-          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads }))[0]!.ok,
+          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
@@ -481,7 +481,7 @@ export class BoardFillService {
       ...this.judgeItemOf(candidate),
       alongside: beside.filter((other) => other.entry !== candidate && other.lesson.dayOfWeek === candidate.dayOfWeek).map((other) => dayLessonOf(other.lesson)),
     }));
-    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads })).every((verdict) => verdict.ok);
+    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true })).every((verdict) => verdict.ok);
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -568,7 +568,7 @@ export class BoardFillService {
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads });
+    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true });
     const ok = sets.map(() => true);
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
@@ -633,7 +633,7 @@ export class BoardFillService {
       const brick = byKey.get(entry.key)!;
       const lesson = withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? ''));
       const candidate: FillCandidate = { brick: { key: entry.key, lesson }, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId };
-      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads }))[0]!;
+      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true }))[0]!;
       if (!verdict.ok) {
         refused.push({ brick, refusals: verdict.refusals.map((refusal) => ({ reason: refusal.reason, params: refusal.params as Record<string, unknown> })) });
         continue;
@@ -887,6 +887,8 @@ export class BoardFillService {
               { dayOfWeek: move.dayOfWeek, startTime: move.startTime, endTime: clockOfMinutes(Number(move.startTime.slice(0, 2)) * 60 + Number(move.startTime.slice(3, 5)) + length), isLocked: true, ...(move.roomId ? { roomId: move.roomId } : {}) },
               user,
               told,
+              // Ta in is the machine's: what it writes takes no class's lunch break (lunch-break.ts), the tray's own write included.
+              { proposal: true },
             );
             // The move round moves only lessons that stand alone, so a lesson of a parallel block is never in a proposal; a request that names one is not the proposal's, and the hand edit
             // would split the block with a warning that nobody reads here (g546 L-6). The whole Ta in is stale, and rolls back.
@@ -897,7 +899,7 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, proposal: true, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });

@@ -71502,3 +71502,165 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 609: publiceringens kontroll av lunchrasten
+-- (PublicationSettings."gateLunchBreak", 20270410090000).
+--
+-- PUB_LUNCH_BREAK (a class with no lunch break on a weekday in the week that
+-- is published) follows one policy column, WARN until the school chooses. In
+-- the matrix school, whose settings row the fixtures wrote naming nothing:
+--
+--   * the column is "PublishGateMode" NOT NULL DEFAULT 'WARN' with its comment,
+--     and each role holds on it what it holds on the gate before it;
+--   * every row reads WARN: no school chose anything by migrating;
+--   * the upsert the gateway writes sets it, an upsert that names another gate
+--     leaves it, REFUSE moves no other gate, and NULL or another value is
+--     refused;
+--   * an administrator without PUBLICERING reads it and is refused a change, a
+--     teacher reads no row, and another school's administrator neither reads
+--     nor reaches it.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000105')::text, true);
+
+CREATE FUNCTION pg_temp.lb_refusal(statement text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE st text;
+BEGIN
+  EXECUTE statement;
+  RETURN 'none';
+EXCEPTION WHEN OTHERS THEN
+  GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE;
+  RETURN st;
+END $$;
+
+DO $$
+DECLARE
+  school uuid := app.current_school_id();
+  col record;
+  r record;
+  got text;
+BEGIN
+  IF app.current_user_role() IS DISTINCT FROM 'SCHOOL_ADMIN' OR NOT app.current_user_may('PUBLICERING', true)
+     OR (SELECT slug FROM "Schools" WHERE id = school) IS DISTINCT FROM 'rls-roller-school' THEN
+    RAISE EXCEPTION 'gate lunch break: expected the matrix school''s full administrator, who writes PUBLICERING';
+  END IF;
+
+  SELECT a.attnotnull AS not_null, format_type(a.atttypid, a.atttypmod) AS type_name,
+         pg_get_expr(d.adbin, d.adrelid) AS default_value, col_description(a.attrelid, a.attnum) AS comment
+    INTO col
+    FROM pg_attribute a
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+   WHERE a.attrelid = '"PublicationSettings"'::regclass AND a.attname = 'gateLunchBreak' AND NOT a.attisdropped;
+  IF col IS NULL OR NOT col.not_null OR col.type_name <> '"PublishGateMode"'
+     OR col.default_value IS DISTINCT FROM '''WARN''::"PublishGateMode"'
+     OR col.comment IS NULL OR col.comment NOT LIKE 'Publiceringen frågar om lunchrasten (20270410090000):%' THEN
+    RAISE EXCEPTION 'gate lunch break: PublicationSettings.gateLunchBreak is not "PublishGateMode" NOT NULL default WARN with its comment: %', row_to_json(col);
+  END IF;
+
+  FOR r IN
+    SELECT ro.rolname, p.privilege
+      FROM pg_roles ro
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS p(privilege)
+     WHERE ro.rolname IN ('app_authenticated', 'authenticated', 'anon', 'service_role')
+  LOOP
+    IF has_column_privilege(r.rolname, '"PublicationSettings"', 'gateLunchBreak', r.privilege)
+       IS DISTINCT FROM has_column_privilege(r.rolname, '"PublicationSettings"', 'gateDeviations', r.privilege) THEN
+      RAISE EXCEPTION 'gate lunch break: % holds % on gateLunchBreak as it does not on gateDeviations', r.rolname, r.privilege;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: the matrix school has no settings row; fixtures did not run';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "gateLunchBreak" <> 'WARN') THEN
+    RAISE EXCEPTION 'gate lunch break: a settings row reads a policy nobody chose';
+  END IF;
+
+  -- The gateway's write: INSERT … ON CONFLICT DO UPDATE with the gates the body named. No other gate moves.
+  UPDATE "PublicationSettings" SET "gateOtherSchool" = 'WARN', "gateDeviations" = 'WARN' WHERE "schoolId" = school;
+  INSERT INTO "PublicationSettings" ("schoolId", "gateLunchBreak") VALUES (school, 'REFUSE')
+  ON CONFLICT ("schoolId") DO UPDATE SET "gateLunchBreak" = EXCLUDED."gateLunchBreak";
+  IF NOT (SELECT "gateLunchBreak" = 'REFUSE' AND "gateOtherSchool" = 'WARN' AND "gateDeviations" = 'WARN'
+            FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: the upsert did not set REFUSE, or moved another gate';
+  END IF;
+  -- A body that names another gate leaves this one where it was.
+  INSERT INTO "PublicationSettings" ("schoolId", "gateDeviations") VALUES (school, 'REFUSE')
+  ON CONFLICT ("schoolId") DO UPDATE SET "gateDeviations" = EXCLUDED."gateDeviations";
+  IF NOT (SELECT "gateLunchBreak" = 'REFUSE' AND "gateDeviations" = 'REFUSE' FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: an upsert that names another gate moved this one';
+  END IF;
+
+  got := pg_temp.lb_refusal(format('UPDATE "PublicationSettings" SET "gateLunchBreak" = NULL WHERE "schoolId" = %L', school));
+  IF got <> '23502' THEN RAISE EXCEPTION 'gate lunch break: NULL was not refused by NOT NULL: %', got; END IF;
+  got := pg_temp.lb_refusal(format('UPDATE "PublicationSettings" SET "gateLunchBreak" = ''IGNORE'' WHERE "schoolId" = %L', school));
+  IF got <> '22P02' THEN RAISE EXCEPTION 'gate lunch break: a value outside the enum was not refused: %', got; END IF;
+  UPDATE "PublicationSettings" SET "gateLunchBreak" = 'WARN', "gateDeviations" = 'WARN' WHERE "schoolId" = school;
+END $$;
+SELECT set_config('app.lb_609_school', app.current_school_id()::text, true);
+
+-- Who writes it follows PUBLICERING, as the rest of the row does.
+DO $$
+DECLARE
+  who text;
+  n bigint;
+  msg text;
+  school uuid := current_setting('app.lb_609_school')::uuid;
+  writes boolean;
+  saw_writer boolean := false;
+  saw_reader boolean := false;
+BEGIN
+  FOREACH who IN ARRAY ARRAY[
+    '00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-000000000108',
+    '00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000110', '00000000-0000-4000-8000-000000000115'
+  ] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', who)::text, true);
+    IF app.current_user_role() <> 'SCHOOL_ADMIN' OR app.current_school_id() <> school THEN
+      RAISE EXCEPTION 'gate lunch break: % is not an administrator of the matrix school', who;
+    END IF;
+    writes := app.current_user_may('PUBLICERING', true);
+    IF (SELECT "gateLunchBreak" FROM "PublicationSettings" WHERE "schoolId" = school) IS DISTINCT FROM 'WARN' THEN
+      RAISE EXCEPTION 'gate lunch break: % does not read the row as it stands', who;
+    END IF;
+    BEGIN
+      UPDATE "PublicationSettings" SET "gateLunchBreak" = 'REFUSE' WHERE "schoolId" = school;
+      GET DIAGNOSTICS n = ROW_COUNT;
+      IF NOT writes THEN RAISE EXCEPTION 'gate lunch break: % set it without PUBLICERING', who; END IF;
+      IF n <> 1 THEN RAISE EXCEPTION 'gate lunch break: % with PUBLICERING reached % rows', who, n; END IF;
+      saw_writer := true;
+      UPDATE "PublicationSettings" SET "gateLunchBreak" = 'WARN' WHERE "schoolId" = school;
+    EXCEPTION WHEN insufficient_privilege THEN
+      GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT;
+      IF writes THEN RAISE EXCEPTION 'gate lunch break: % with PUBLICERING was refused: %', who, msg; END IF;
+      IF msg NOT LIKE '%row-level security%' THEN RAISE EXCEPTION 'gate lunch break: % was refused by "%", not by row security', who, msg; END IF;
+      saw_reader := true;
+    END;
+  END LOOP;
+  IF NOT saw_writer OR NOT saw_reader THEN
+    RAISE EXCEPTION 'gate lunch break: the principals no longer cover both a writer (%) and a reader (%) of PUBLICERING', saw_writer, saw_reader;
+  END IF;
+  -- A teacher reads no settings row of the publish gates at all.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000111')::text, true);
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: a teacher reads the publication settings';
+  END IF;
+END $$;
+
+-- Another school's administrator.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  school uuid := current_setting('app.lb_609_school')::uuid;
+  n bigint;
+BEGIN
+  IF app.current_school_id() = school THEN RAISE EXCEPTION 'gate lunch break: the primary school''s administrator is in the matrix school'; END IF;
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: another school''s administrator reads this school''s settings';
+  END IF;
+  UPDATE "PublicationSettings" SET "gateLunchBreak" = 'REFUSE' WHERE "schoolId" = school;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'gate lunch break: another school''s administrator reached this school''s policy'; END IF;
+END $$;
+ROLLBACK;

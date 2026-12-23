@@ -11,7 +11,7 @@ import {
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
-import { judgeLessons, type JudgeItem } from '../calendar/lesson-judge';
+import { judgeLessons, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
 import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
@@ -179,6 +179,8 @@ export interface SwapPair {
    */
   immovable?: 'PARKED' | 'PLACED' | 'NOT_PLACED' | 'SAME_UNIT' | 'SAME_PLACE';
   immovableLessonId?: string;
+  /** What the swap takes of the week that Generera would not be refused for (a class's lunch break on a day): said before the person chooses it, and the swap goes through. */
+  warnings?: LunchWarning[];
 }
 
 export interface SwapApplyResult {
@@ -650,7 +652,8 @@ export class SwapsService {
           : [0];
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
-      return { academicYearId, ok: true, proposal, refusals: [] };
+      const warnings = lunchWarningsOf(verdicts);
+      return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
 
@@ -742,7 +745,7 @@ export class SwapsService {
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads });
+    const verdicts = await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads, proposal: true });
     const ok = sets.map(() => true);
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
@@ -984,7 +987,8 @@ export class SwapsService {
       // A lesson of a parallel block whose other lessons the swap leaves unlocked is not locked (swap-block-lock.ts): Generera refuses a partly locked block.
       const leftUnlocked = lessonsLeftUnlockedByBlock(data, new Set(moves.map((move) => move.lessonId)));
 
-      const board = context.boardVerdict(moves);
+      // A Byt plats of two marked lessons is the person's own change (the pair's preview told them what it takes of the week); every other set of moves is a proposal of the system's.
+      const board = context.boardVerdict(moves, dto.forBrick !== true && (dto.alsoPicked?.length ?? 0) > 0);
       if (board !== null) {
         throw new ConflictException({
           message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
@@ -1108,7 +1112,7 @@ export class SwapsService {
       });
 
       // The brick the moves made room for, laid in this transaction with the checks and the write of Att lägga: refused, it takes the moves with it.
-      const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user);
+      const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true);
 
       this.logger.log(
         `Swap applied [lessons=${moves.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}, version=${version.id}${laid ? ', laid=1' : ''}]`,

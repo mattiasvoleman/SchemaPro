@@ -494,7 +494,8 @@ export class LessonSplitService {
     const yearRow = await tx.academicYear.findUnique({ where: { id: lesson.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } });
     const minutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
     const groupIds = [lesson.studentGroupId, ...lesson.extraGroups.map((entry) => entry.studentGroupId)];
-    const refusal = await lunchRefusalOfLandings(
+    // The engine's question and no other: a cut and a merge leave the board's hour and weeks as they were, so they take nothing from the week as it stands.
+    const { refusal } = await lunchRefusalOfLandings(
       tx,
       { academicYearId: lesson.academicYearId, schoolId: lesson.schoolId, basis: await rostersOfYear(tx, user, lesson.academicYearId, yearRow ?? undefined) },
       {

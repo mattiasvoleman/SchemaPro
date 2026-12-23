@@ -9357,3 +9357,25 @@ Section `608o` of `scripts/test/rls-owner-checks.sql` (47 checks, as the owner, 
 **Take the job and the five functions away after 2027-01-15.** From the 16th the job asks a list that is empty every five minutes and writes nothing for ever: the functions, `FixedCleaningsNoticeJob` and its line in `GallringModule` are dead weight, and nothing the next year needs (the pause is a decision a school makes once, on the page). The rows in the inboxes stay (a notice is a notice); the enum value `FIXED_CLEANINGS_PAUSE` cannot be dropped, and the web, the app and the push keep their sentences for the rows that are there. Take them away in a migration of its own that drops the five functions (`DROP FUNCTION`, as under *Rolling back*), with the job, with `scripts/test/probe-besked-om-pausen.ts` and its step in `ci.yml` (it calls the functions and the job), and with check (8) of `probe-fasta-stadningar.ts` and section `608o`; it is a follow-up and nothing before then.
 
 **The old key `Users_schoolId_email_key`** (§57) can be dropped when nothing reads it: it is the `@@unique([schoolId, email])` of `schema.prisma`, read by a Prisma call on `schoolId_email` and by every `ON CONFLICT ("schoolId", "email")`; each write also keeps a second b-tree for it. `Users_schoolId_lower_email_key` holds everything it held and more, so it can go in a migration that also takes the `@@unique` out of `schema.prisma` and moves each of those calls to the new key. A follow-up.
+
+## 60. A proposal never takes a class's last lunch break, and publishing says which classes have none (omgång 19, L1)
+
+The board's proposals held a class's lunch break only against the lessons Generera keeps (locked, made by hand). After *Lämna lektionerna till motorn* or *Lås upp omgången* the lessons are unlocked, so the chain, *Ta in* and the passes could take a class's last free time in the lunch window, and publishing asked only whether a lunch was set. One rule (`src/swaps/lunch-break.ts`) is now asked two ways: the question of Generera, as before, and the question of the week as it stands, with every lesson that is not parked (docs/schedule-editing.md, *Klassens lunchrast i elevrymden*).
+
+### 60.1 What it is
+
+- **One migration, `20270410090000_publiceringen_fragar_om_lunchrasten`**: `ALTER TABLE "PublicationSettings" ADD COLUMN "gateLunchBreak" "PublishGateMode" NOT NULL DEFAULT 'WARN'`, with its comment. No row changes; a constant default rewrites nothing, and the lock on `PublicationSettings` is momentary.
+- **The publish check `PUB_LUNCH_BREAK`**: the classes that have no lunch break on a weekday in the week that is published, every lesson that runs in the range counted. **WARN** until the school chooses, **REFUSE** stops the publish. Nothing for a school with no lunch.
+- **What a school notices without doing anything.** *Lägg det som går*, *Ta in*, *Gör plats*, *Möjliga tider*, *Vad kan ligga här* and *Föreslå byten* no longer offer a time that takes a class's last break, so a fill can lay fewer bricks than before (in the probe's school, 110 where 126 were laid before: the other 16 only fitted by taking a lunch). A person's own change is refused when Generera would refuse it, as before, and is otherwise let through with a warning that names the class and the day. A school that publishes **Direkt** sees no publication dialog: the warning on the change is what says it there.
+
+### 60.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). The API after the release names the column whenever it reads the settings, and without it answers `42703` on the publishing page and the publish dry run. The API before the release does not know the column and keeps working with it.
+
+Before: `prisma migrate status` lists it as pending after `20270408090000` (or after `20270409090000`, once that release is in); the file's sha256, which Prisma records, is `d48be664defe44a2c738e8de2fee8306ee110e378ff929f8fb1205c85d1b4279`. After: `SELECT column_default, is_nullable FROM information_schema.columns WHERE table_name = 'PublicationSettings' AND column_name = 'gateLunchBreak'` gives `'WARN'::"PublishGateMode"` and `NO`.
+
+**Rolling back.** The gateway and the web can be rolled back with the column in place. To remove it: `ALTER TABLE "PublicationSettings" DROP COLUMN "gateLunchBreak"` (a school's choice goes with it).
+
+### 60.3 Tests
+
+`scripts/test/probe-lagg-det-som-gar.ts` (fp-aj) to (fp-an), through the services and a real database: rounds with the hand-over, the chain and the passes take no class's last break; a person's own move is warned or refused; the publish check counts what an independent count does; two moves side by side that together take a break, one of them told in every round. `scripts/test/rls-policies.sql` section 609 (the column, its default and who writes it). Unit: `src/swaps/lunch-break.board.spec.ts`, `src/calendar/lesson-judge.lunch-break.spec.ts`, `src/swaps/swap-context.lunch-break.spec.ts`; web: `web/lib/manual-lunch-break.test.ts`.

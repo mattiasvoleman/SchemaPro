@@ -78,7 +78,7 @@ import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/
 import { travelWarningsOf, type TravelDayLesson, type TravelWarning } from './travel-warnings';
 import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings';
 import { storedSharesOf } from '../resources/requirement-shares';
-import { gradeNumberingOf, judgeLessons, placementChanged, type JudgedCandidate, type LessonJudgement, type MoveJudgement } from './lesson-judge';
+import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
@@ -304,6 +304,14 @@ export type TeacherDayWarning =
   | { code: 'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN'; params: { role: TeacherDayRole; requirement: string } };
 
 /**
+ * Who wrote the lesson: the machine (Ta in) is refused what takes a class's break under either of the rule's questions, and told nothing; a person's own edit is refused what Generera would be
+ * and told the rest.
+ */
+export interface LessonWriteOptions {
+  proposal?: boolean;
+}
+
+/**
  * What a hand edit is told beside the saved lesson: the staffing policy's WARN
  * about a teacher it put on the lesson, the ämnesfördelning the timplanspost
  * is held to when the edit breaks it, a teacher of a shared post the edit
@@ -321,7 +329,8 @@ export type LessonWarning =
   | ShareWarning
   | BlockSplitWarning
   | TeacherDayWarning
-  | TravelWarning;
+  | TravelWarning
+  | LunchWarning;
 
 export interface CreateMasterLessonResult extends MasterLessonResult {
   /**
@@ -480,8 +489,8 @@ export class MasterLessonsService {
    * that the brick is still there to lay (board-tray.service.ts). The body is `create`'s own, so the lesson is judged, logged and announced
    * as every hand edit is.
    */
-  createIn(tx: PrismaClient, dto: CreateMasterLessonDto, user: AuthenticatedUser): Promise<CreateMasterLessonResult> {
-    return this.create(dto, user, tx);
+  createIn(tx: PrismaClient, dto: CreateMasterLessonDto, user: AuthenticatedUser, options?: LessonWriteOptions): Promise<CreateMasterLessonResult> {
+    return this.create(dto, user, tx, options);
   }
 
   /**
@@ -489,8 +498,8 @@ export class MasterLessonsService {
    * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
    * tells every person once for all of them (tellOnce).
    */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
-    return this.update(id, dto, user, tx, told);
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[], options?: LessonWriteOptions): Promise<UpdateMasterLessonResult> {
+    return this.update(id, dto, user, tx, told, options);
   }
 
   /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
@@ -521,6 +530,7 @@ export class MasterLessonsService {
     dto: CreateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
+    options?: LessonWriteOptions,
   ): Promise<CreateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       // A Ta in's transaction keeps what no lesson it writes can change (write-batch.ts); a hand edit has no batch and reads everything as it always did.
@@ -612,7 +622,7 @@ export class MasterLessonsService {
         this,
         { academicYearId: dto.academicYearId, schoolId: year.schoolId, basis: rosters, gradeNumbering: year.gradeNumbering },
         [{ lesson: { id: null, studentGroupId: dto.studentGroupId, subjectId: dto.subjectId }, candidate, exempt: dto.exempt }],
-        { forWrite: true },
+        { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}) },
       );
       if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
       // Undantag med flit: the rules the request named that the time really breaks, saved on the lesson by name. The lesson is locked in the
@@ -675,7 +685,8 @@ export class MasterLessonsService {
       // Read after the write, from the week as it now stands: the new lesson
       // is in it, and a breach it is no part of is not this edit's to report.
       const post = created.isParked ? null : await this.postOf(tx, created);
-      const warnings: LessonWarning[] = await this.distributionWarnings(tx, created, post);
+      const warnings: LessonWarning[] = lunchWarningsOf([verdict!]);
+      warnings.push(...(await this.distributionWarnings(tx, created, post)));
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
       warnings.push(...(await this.shareWarnings(tx, created, post, null)));
@@ -876,6 +887,7 @@ export class MasterLessonsService {
     user: AuthenticatedUser,
     held?: PrismaClient,
     told?: MasterLessonResult[],
+    options?: LessonWriteOptions,
   ): Promise<UpdateMasterLessonResult> {
     return this.inTransaction(user, held, async (tx) => {
       // A Ta in's transaction keeps what no lesson it writes can change, and the year's lessons as it changes them (write-batch.ts); a hand edit has no batch and reads as it always did.
@@ -1004,6 +1016,7 @@ export class MasterLessonsService {
       };
       // The rules the request answered yes to that the time really breaks (the judge's `exempted`): what is saved on the lesson.
       let granted: ExemptableRule[] = [];
+      let lunchTaken: LunchWarning[] = [];
 
       // A lesson being set aside occupies nothing, so there is nothing for it
       // to clash with — the whole point of the tray is that A can leave slot X
@@ -1098,11 +1111,12 @@ export class MasterLessonsService {
               ...(looseAfter || onlyItsRowKeepsIt(lesson) ? { loose: true } : {}),
             },
           ],
-          { forWrite: true },
+          { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}) },
         );
         // The exception filter forwards `message` as the problem detail, and a code with flat params beside it.
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
         granted = verdict!.exempted;
+        lunchTaken = lunchWarningsOf([verdict!]);
       }
       if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
       /*
@@ -1147,6 +1161,7 @@ export class MasterLessonsService {
               }),
             )
           : [];
+      warnings.push(...lunchTaken);
 
       /*
        * A PARALLEL BLOCK'S LESSON MOVED BY HAND (block-lessons.ts, blockMoveOf).
@@ -1979,7 +1994,8 @@ export class MasterLessonsService {
       let propagatedLessons = 0;
       let removedCalendarLessons = 0;
       let removedWithDayWork = 0;
-      const warnings: LessonWarning[] = [];
+      // The members of a card take the same class's break at the same hour: told once for the card.
+      const warnings: LessonWarning[] = lunchWarningsOf(verdicts);
       // The school's sites, once for the card, and the walks of all its members at once, below.
       const sites = leader.school._count.siteTravelTimes > 0 ? await readSiteMap(tx, leader.school.id) : EMPTY_SITE_MAP;
       const movedMembers: LessonRecord[] = [];

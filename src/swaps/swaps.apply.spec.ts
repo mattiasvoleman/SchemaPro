@@ -1414,7 +1414,7 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     });
     const result = await build(world, tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
     expect(layIn).toHaveBeenCalledTimes(1);
-    expect(layIn).toHaveBeenCalledWith(tx, lay, user);
+    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true);
     // After the move it made room with, so that the hand edit's judge reads the room that was made.
     expect(calls.indexOf('write')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('write')).toBeLessThan(calls.indexOf('lay'));

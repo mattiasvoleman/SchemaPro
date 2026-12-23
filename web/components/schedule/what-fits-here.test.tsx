@@ -16,7 +16,7 @@ import en from "@/messages/en.json";
  */
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post } }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -188,6 +188,16 @@ describe("Vad kan ligga här?", () => {
     const lay = post.mock.calls.find(([path]) => path === "/api/v1/board-tray/lay")!;
     expect(lay[1]).toMatchObject({ academicYearId: "y1", postId: "p2", teacherId: "t1", minutes: 60, partKey: "k2", dayOfWeek: 2, startTime: "09:30", roomId: "r2" });
     expect(toast.success).toHaveBeenCalledWith("Lagd och låst: Svenska 7B Tisdag 09:30–10:30");
+  });
+
+  it("says in the toast which class the laid lesson leaves without a lunch break (the board may have changed since the question)", async () => {
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:30", endTime: "10:30", roomId: "r2", warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } }] }, noRoom: false }) });
+    const { onLaid } = show();
+    ask();
+    const rows = within(await screen.findByRole("list", { name: "2 brickor får plats" })).getAllByRole("listitem");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: "Lägg Svenska 7B Tisdag 09:30" }));
+    await waitFor(() => expect(onLaid).toHaveBeenCalled());
+    expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Svenska 7B Tisdag 09:30–10:30", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
   });
 
   it("lays a brick that would have no room with none, and the notice says so", async () => {

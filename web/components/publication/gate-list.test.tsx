@@ -73,6 +73,26 @@ describe("the check PUB_DEVIATIONS", () => {
   });
 });
 
+describe("the check PUB_LUNCH_BREAK", () => {
+  it("is a code the web knows, with the policy column the gateway names for it", () => {
+    expect(GATE_CODES).toContain("PUB_LUNCH_BREAK");
+    expect(GATE_POLICY_KEYS).toContain("gateLunchBreak");
+    expect(GATE_OF_POLICY.gateLunchBreak).toBe("PUB_LUNCH_BREAK");
+  });
+
+  it("says the class-days in Swedish and in English, the classes and days listed", () => {
+    const swedish = renderGates("sv", [gate("PUB_LUNCH_BREAK", "WARN", 2, ["7A, mån", "8B, tors"])]);
+    const text = screen.getByRole("list", { name: "Kontroller" }).textContent ?? "";
+    expect(text).toContain("2 klassdagar har ingen lunchrast i schemat som publiceras");
+    const inner = within(screen.getByRole("list", { name: "Kontroller" })).getAllByRole("list")[0]!;
+    expect(within(inner).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["7A, mån", "8B, tors"]);
+    swedish.unmount();
+
+    renderGates("en", [gate("PUB_LUNCH_BREAK", "REFUSE", 1)]);
+    expect(screen.getByRole("list", { name: "Checks" }).textContent).toContain("1 class day has no lunch break in the timetable being published");
+  });
+});
+
 describe("a check the page does not know", () => {
   // A newer gateway answering a page that has not been reloaded: next-intl would show the raw key `publishing.gates.PUB_FROM_THE_FUTURE`.
   const unknown = gate("PUB_FROM_THE_FUTURE" as GateCode, "INFO", 3, ["Matematik · 7B"]);

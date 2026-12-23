@@ -362,7 +362,7 @@ describe('LessonSplitService', () => {
     const refusal = { reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 3, minutes: 30, windowStart: '11:00', windowEnd: '12:30', cut: 1 } };
     let asked: jest.SpyInstance;
     beforeEach(() => {
-      asked = jest.spyOn(judgeModule, 'lunchRefusalOfLandings').mockResolvedValue(null);
+      asked = jest.spyOn(judgeModule, 'lunchRefusalOfLandings').mockResolvedValue({ refusal: null, taken: null });
       jest.spyOn(rosterModule, 'rostersOfYear').mockResolvedValue({} as never);
     });
     afterEach(() => jest.restoreAllMocks());
@@ -402,7 +402,7 @@ describe('LessonSplitService', () => {
 
     it('is refused, and nothing is written, when the break says no to the cut', async () => {
       arrangeCut();
-      asked.mockResolvedValue(refusal);
+      asked.mockResolvedValue({ refusal, taken: null });
       await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED', params: expect.objectContaining({ reason: 'LUNCH', cut: 1 }) }) });
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
@@ -441,7 +441,7 @@ describe('LessonSplitService', () => {
 
     it('is refused, and nothing is written, when the break says no to the merge', async () => {
       arrangeMerge();
-      asked.mockResolvedValue({ ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } });
+      asked.mockResolvedValue({ refusal: { ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } }, taken: null });
       await expect(service.merge({ firstId: LESSON, secondId: OTHER }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED' }) });
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();

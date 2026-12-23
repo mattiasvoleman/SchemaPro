@@ -21,8 +21,9 @@ const DIALOG = read("web", "components", "schedule", "fill-dialog.tsx");
 const ENGINE = read("optimization-engine", "app", "solver", "scheduler_solver.py");
 const translateCodes = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 // A sentence says `also` only when the school's own hours take part (class-lunch.ts `causes`); the web fills a name the case does not give with 0 (lib/problem-codes.ts).
-// `withMinutes` likewise (g462 L-7): the sentence chooses on it for an ombyte clash, and a translator that is not given a name it mentions says nothing.
-const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, withMinutes: 0, ...values });
+// `withMinutes` likewise (g462 L-7): the sentence chooses on it for an ombyte clash, and a translator that is not given a name it mentions says nothing. `board` likewise (L1): said only of a
+// proposal that takes the break in the week as it stands.
+const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, withMinutes: 0, board: 0, ...values });
 const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 
 describe("anvandarmanual 4.2, the warnings of the class's lunch: the sentences (E7a PR 5 and 6)", () => {
@@ -75,18 +76,56 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
   });
 });
 
+describe("anvandarmanual 5.3, Klassens lunchrast: the two questions (L1)", () => {
+  const warnings = createTranslator({ locale: "sv", messages: sv, namespace: "engineMessages" }) as unknown as (key: string, values: Record<string, string | number>) => string;
+  const figures = { noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, periodMany: 0, also: "" };
+
+  it("quotes the warning of a person's own change, as the page says it", () => {
+    expect(SECTION).toContain(warnings("LUNCH_BREAK_TAKEN", figures));
+  });
+
+  it("quotes how the refusal of a proposal ends, when the break is lost only in the week as it stands", () => {
+    const sentence = refused("MASTER_LESSON_REFUSED", { reason: "LUNCH", ...figures, merged: 0, cut: 0, board: 1 });
+    const ending = sentence.slice(sentence.indexOf("när alla lektioner på brädet räknas"));
+    expect(ending).toContain("ett förslag tar aldrig en klass sista rast");
+    expect(SECTION).toContain(ending);
+  });
+
+  it("says who is refused and who is warned, as the code decides it: a proposal is asked the board's question, a person's own change Generera's", () => {
+    expect(SECTION).toContain("Det systemet föreslår (Lägg det som går och dess Ta in, också kedjan och passen, Gör plats, Möjliga tider, Föreslå byten och förslagen om vad som kan ligga på en tid) tar aldrig en klass sista rast i någon av dem");
+    expect(SECTION).toContain("Din egen ändring (en flytt, ett byte av två lektioner du själv valt, en bricka du själv lägger, Flera på en gång) nekas när Generera skulle vägra");
+    // The proposals say they are proposals, and nothing else does.
+    expect(read("src", "board-fill", "board-fill.service.ts")).toContain("proposal: true");
+    expect(read("src", "calendar", "possible-times.service.ts")).toContain("proposal: true");
+    expect(read("src", "swaps", "swaps.service.ts")).toContain("proposal: true");
+    expect(read("src", "calendar", "mass-edit.service.ts")).not.toContain("proposal:");
+    expect(read("src", "swaps", "lunch-break.ts")).toContain("introducedByProposal(");
+  });
+
+  it("says that the publication check counts every lesson and is silent without a lunch", () => {
+    expect(SECTION).toContain("Kontrollen inför publicering (5.6) räknar klassdagarna utan rast på alla lektioner som publiceras, låsta eller inte, och nämner klass och veckodag");
+    expect(MANUAL).toContain("klasser utan lunchrast en veckodag (räknat på alla lektioner som publiceras, låsta eller inte)");
+    const reader = read("src", "publication", "publication-gates.reader.ts");
+    expect(reader).toContain("export async function lunchBreakFinding(");
+    expect(reader).toContain("if (rule === null) return { code: 'PUB_LUNCH_BREAK', count: 0 };");
+  });
+});
+
 describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
   it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning with a room, each named in the manual", () => {
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
-    // The lessons Generera keeps, and no lesson for having been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
-    expect(READS).toContain("keptMastersWhere(academicYearId), dayOfWeek: weekday");
+    // The judge reads every lesson of the weekday that is not parked and tells the ones Generera keeps by the same rule as the board in memory (lunch-break.ts isKept), and no lesson is kept for having
+    // been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
+    expect(READS).toContain("dayOfWeek: weekday,\n        isParked: false,");
+    expect(READS).toContain("const unkept = sources.flatMap((source) => (lockOf(source) === null ? [standingLockOf(source)] : []));");
+    expect(read("src", "swaps", "lunch-break.ts")).toContain("lesson.isLocked || !lesson.isGenerated || lesson.extraGroupIds.length > 0 || lesson.studentIds.length > 0 || lesson.named === true;");
     expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
     expect(READS).toContain("yearReads.placements.filter((row) => row.dayOfWeek === weekday)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("readLunchYear(tx, { academicYearId, schoolId })");
     expect(read("src", "common", "lunch-year-reads.ts")).toContain('p."roomId" IS NOT NULL');
     expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
     expect(SECTION).toContain("Förläggningar utan sal, och blockens förläggningar, räknas inte här");
-    expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast");
+    expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast av Generera, för motorn lägger om den runt de låsta, men den finns i veckan som den står");
   });
 
   it("reads a lesson with dates in the weeks it holds in, and cuts the läsår by every entry the engine is sent, as the manual says", () => {
