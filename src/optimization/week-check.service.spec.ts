@@ -292,6 +292,14 @@ describe('WeekCheckService', () => {
       expect(view.years[0]!.ownTeacher).toEqual({ needed: 0, teachers: [] });
     });
 
+    it('counts the posts it shows, each once: not one the school has no post for, and not twice one that stands in two teachers’ lines', async () => {
+      // anon-b has a co-teacher and so stands in both lines; anon-gone is marked by the engine and shown to nobody.
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-b'], ['anon-b', 'anon-c']], ['anon-b', 'anon-gone']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher!.teachers.flatMap((teacher) => teacher.posts).filter((post) => post.needsOwn)).toHaveLength(2);
+      expect(view.years[0]!.ownTeacher!.needed).toBe(1);
+    });
+
     it('says nothing at all for an engine from before the list, and asks the maps nothing', async () => {
       const view = await service.check(YEAR_ID, user);
       expect(view.years[0]).not.toHaveProperty('ownTeacher');

@@ -133,3 +133,35 @@ def test_a_post_that_runs_in_no_week_with_another_of_the_year_is_not_said_to_sha
     found = _found([odd, even, lower], weeks=[{odd.id, lower.id}, {even.id}])[8]
 
     assert found.teachers == ((odd.id,),) and found.same_year == () and found.other_year == (odd.id,)
+
+
+def test_an_entry_for_several_years_counts_in_every_year_of_its_span() -> None:
+    teacher = uuid4()
+    spanning = _entry(GROUP_A, teacher).model_copy(update={"min_grade_level": 7, "max_grade_level": 9})
+    eight = _entry(GROUP_B, teacher)
+
+    found = _found([spanning, eight], years=(8, 9))
+
+    assert [set(ids) for ids in found[8].teachers] == [{spanning.id, eight.id}]
+    assert found[9].teachers == ((spanning.id,),), "the span's last year too, where it is the only one of that year"
+
+
+def test_the_other_year_is_said_when_any_partner_is_outside_the_year_and_not_only_when_all_are() -> None:
+    teacher = uuid4()
+    a, b, lower = _entry(GROUP_A, teacher), _entry(GROUP_B, teacher), _entry(HOME_7, teacher, grade=7)
+
+    found = _found([a, b, lower])[8]
+
+    assert set(found.other_year) == {a.id, b.id} and set(found.same_year) == {a.id, b.id}
+
+
+def test_the_week_check_reads_every_real_week_and_not_only_the_first() -> None:
+    # The shared teacher's three groups run in odd weeks, in even weeks and in every week: the first two meet only the third, each in weeks of its own.
+    payload = wl._year(class_lessons=27, parity={0: "ODD_WEEKS", 1: "EVEN_WEEKS"})
+    answer = wc._checker().check_week(wc._request(payload)).model_dump(mode="json", by_alias=True)
+
+    tight = [year for year in answer["years"] if year["year"] == 8]
+    assert tight, answer["verdict"]
+    groups = [r["id"] for r in payload["requirements"] if r["studentGroupId"] in wl.GROUPS]
+    assert [sorted(ids) for ids in tight[0]["sharedTeachers"]] == [sorted(groups[:3])]
+    assert tight[0]["ownTeacherNeeded"] == [groups[2]], "the odd and the even group never meet, so both keep the teacher"

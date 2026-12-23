@@ -136,7 +136,9 @@ def variant_request(doc: dict, variant: str) -> tuple[dict, dict]:
         homes = {group.id for group in request.groups}
         years = [load.year for load in tight_loads(request)]
         weeks = [{r.id for r in week.requirements} for _, week in _weeks_and_requests(request)]
-        chosen = {rid for found in shared_posts(request.requirements, list(dict.fromkeys(years)), homes, weeks).values() for rid in found.needing}
+        # In the order the gateway sends a school's posts, by their own ids: which of several as small sets is marked follows the order.
+        in_order = sorted(request.requirements, key=lambda r: str(r.id))
+        chosen = {rid for found in shared_posts(in_order, list(dict.fromkeys(years)), homes, weeks).values() for rid in found.needing}
     else:
         share, closed = variant[3:].split("-")
         chosen = set(ordered[: round(len(ordered) * int(share) / 100)])
