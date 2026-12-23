@@ -9,8 +9,12 @@
 # fixes until somebody moves it:
 #   docker buildx imagetools inspect python:3.11-slim --format '{{.Manifest.Digest}}'
 #
-# Pinned 2026-08-22 → python 3.11.16 (index published 2026-08-13).
-FROM python:3.11-slim@sha256:9c900dea9e8fb7e16277c179b555cc72d29a352dbc33cff48ad5a0412fd5bfc7 AS builder
+# Take a build that is at least seven days old, as for a package: the tag may
+# have been rebuilt since, and the digests it has had are in the history of
+# docker-library/repo-info (repos/python/remote/<tag>.md).
+#
+# Pinned 2026-12-23 → python 3.11.18, Debian trixie (the image built 2026-11-24).
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 # Prevent .pyc files and enable unbuffered stdout/stderr (important for logs)
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -40,7 +44,7 @@ RUN pip install --upgrade pip \
 # Stage 2 — runtime
 # =============================================================================
 # Same digest as the builder stage above — see the note there before changing it.
-FROM python:3.11-slim@sha256:9c900dea9e8fb7e16277c179b555cc72d29a352dbc33cff48ad5a0412fd5bfc7 AS runtime
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -226,8 +226,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.8 in the runner's
-      # 22.23.2), and npm 10 and 11 resolve optional peer dependencies
+      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
+      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
       # differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
@@ -565,8 +565,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.8 in the runner's
-      # 22.23.2), and npm 10 and 11 resolve optional peer dependencies
+      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
+      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
       # differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
