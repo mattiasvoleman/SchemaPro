@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { format, scan, setScheme, type Violation } from "./axe";
 import { settle } from "./signed-in";
 
@@ -43,6 +43,35 @@ export async function fitsThePhone(page: Page, overlay: Locator, where: string, 
 
 /** A press that is no business of a crawl: it ends the session or leaves the page. */
 export const NOT_PRESSED = /logga ut|sign out|log out/i;
+
+/**
+ * Presses Enter and waits for what the press opens to be there. A dialog whose code is fetched on its first press is not up after 300 ms on a busy machine: the crawl then went on, and the late
+ * dialog was taken for the next button's ("Versioner" was judged with Lägg till lektion's dialog open, and told that the focus went back to the wrong button). So the scripts the press asks for
+ * are waited for, and 300 ms after the last one (React holds a fallback that long before it draws what came). A press that fetches no script waits the 300 ms and no more.
+ */
+export async function pressAndAwait(page: Page, ms = 10_000) {
+  const waiting = new Set<Request>();
+  let asked = 0;
+  const onAsk = (request: Request) => {
+    if (request.resourceType() !== "script") return;
+    asked += 1;
+    waiting.add(request);
+  };
+  const onAnswer = (request: Request) => waiting.delete(request);
+  page.on("request", onAsk).on("requestfinished", onAnswer).on("requestfailed", onAnswer);
+  try {
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    const until = Date.now() + ms;
+    for (let waitedFor = 0; asked > waitedFor && Date.now() < until; ) {
+      waitedFor = asked;
+      while (waiting.size > 0 && Date.now() < until) await page.waitForTimeout(50);
+      await page.waitForTimeout(300);
+    }
+  } finally {
+    page.off("request", onAsk).off("requestfinished", onAnswer).off("requestfailed", onAnswer);
+  }
+}
 
 /** Marks what is on the page already, so that what a press opens is told from it. */
 export async function markSeen(page: Page) {

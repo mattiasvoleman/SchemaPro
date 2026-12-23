@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { APP_ROUTES } from "./app-routes";
 import { DESKTOP, PHONE, setScheme } from "./axe";
-import { axeReport, checkOverlay, factsOf, fitsThePhone, markSeen, NOT_PRESSED, opened, sidewaysOf } from "./overlays";
+import { axeReport, checkOverlay, factsOf, fitsThePhone, markSeen, NOT_PRESSED, opened, pressAndAwait, sidewaysOf } from "./overlays";
 import { freezeClock, settle, signIn } from "./signed-in";
 import { STUB_ORIGIN } from "./stub/sessions";
 
@@ -115,9 +115,8 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
       continue;
     }
     await trigger.evaluate((element) => element.setAttribute("data-overlay-trigger", "")).catch(() => undefined);
-    await page.keyboard.press("Enter");
+    await pressAndAwait(page);
     result.pressed += 1;
-    await page.waitForTimeout(300);
     if (new URL(page.url()).pathname !== before) {
       await page.goto(url);
       await settle(page);
