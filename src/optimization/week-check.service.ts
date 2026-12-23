@@ -60,9 +60,10 @@ export function engineLacksWeekCheck(): HttpException {
  *
  * THE WEEK IS BUILT BY GENERERA'S OWN FETCH (OptimizationProxyService.
  * prepareSchedule, the step a schemaförslag run shares), not a copy of it: the
- * request the engine is asked is byte for byte the one a Generera would send,
- * so the check says about a week what a run would be told about it, with the
- * same staffing pre-flight and the same block judgement in front.
+ * request the engine is asked is the one a Generera would send, with the posts
+ * put in the order of the school's own ids (see `check`), so the check says about
+ * a week what a run would be told about it, with the same staffing pre-flight
+ * and the same block judgement in front.
  *
  * WRITES NOTHING, and holds nothing: no job row, no lock, no transaction open
  * across the engine call (which is made outside it, as Generera's is). What
@@ -133,8 +134,12 @@ export class WeekCheckService {
     }
 
     // The school's saved lunch rules, as a Generera without rules of its own.
+    // The posts in the order of the school's own ids: the payload's ids are new on every request and the database keeps no order, and the engine's list of
+    // where a teacher of their own is needed is chosen in the order it is sent. The same school is then told the same posts.
+    const realByAnon = new Map([...(prepared.anonMaps.requirementAnonMap ?? [])].map(([real, anon]) => [anon, real]));
     const payload: AiEngineScheduleRequest = {
       ...prepared.payload,
+      requirements: [...prepared.payload.requirements].sort((a, b) => (realByAnon.get(a.id) ?? '').localeCompare(realByAnon.get(b.id) ?? '')),
       ...(prepared.storedRules ? { rules: prepared.storedRules } : {}),
     };
 
@@ -189,12 +194,13 @@ export class WeekCheckService {
     if (shared.length === 0) return {};
     const needing = new Set(year.ownTeacherNeeded ?? []);
     const across = new Set(year.sharedAcrossYears ?? []);
+    const within = new Set(year.sharedInYear ?? []);
     const posts = this.proxy.postsOf(shared.flat(), maps);
     const teachers = shared
       .map((ids) => ({
         posts: ids.flatMap((anon) => {
           const post = posts.get(anon);
-          return post ? [{ ...post, needsOwn: needing.has(anon), otherYear: across.has(anon) }] : [];
+          return post ? [{ ...post, needsOwn: needing.has(anon), sameYear: within.has(anon), otherYear: across.has(anon) }] : [];
         }),
       }))
       // A teacher who, among the posts the school can be told of, stands on one and no other year says nothing.

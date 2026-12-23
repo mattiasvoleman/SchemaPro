@@ -67,7 +67,7 @@ def _check(client: TestClient, payload: dict[str, Any]) -> dict[str, Any]:
 def _year(answer: dict[str, Any], year: int) -> dict[str, Any] | None:
     """The year's figures. Where a teacher of their own is needed (three lists of entry ids) is test_own_teachers' to hold."""
     row = next((row for row in answer["years"] if row["year"] == year), None)
-    return None if row is None else {key: value for key, value in row.items() if key not in ("sharedTeachers", "ownTeacherNeeded", "sharedAcrossYears")}
+    return None if row is None else {key: value for key, value in row.items() if key not in ("sharedTeachers", "ownTeacherNeeded", "sharedAcrossYears", "sharedInYear")}
 
 
 def test_the_base_week_is_tight_in_the_spring_and_names_the_spring_s_posts(

@@ -60,6 +60,8 @@ export interface AiEngineWeekCheckYear extends WeekCheckYear {
   ownTeacherNeeded?: string[];
   /** The entries among them whose teacher also has an entry outside the year. */
   sharedAcrossYears?: string[];
+  /** The entries among them whose teacher also has another entry of the year in a week they both run. */
+  sharedInYear?: string[];
 }
 
 /**
@@ -69,7 +71,7 @@ export interface AiEngineWeekCheckYear extends WeekCheckYear {
 export interface OwnTeacherView {
   needed: number;
   /** Per shared teacher: the year's posts that teacher is on; `otherYear` when the teacher has a post outside the year too. */
-  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; otherYear: boolean }> }>;
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; sameYear: boolean; otherYear: boolean }> }>;
 }
 
 /** A year as the administrator is shown it. */

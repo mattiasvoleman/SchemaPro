@@ -113,3 +113,23 @@ def test_the_week_check_says_it_for_a_tight_year_and_never_a_teacher() -> None:
     assert len(tight[0]["ownTeacherNeeded"]) == 2 and set(tight[0]["ownTeacherNeeded"]) < set(groups[:3])
     assert tight[0]["sharedAcrossYears"] == []
     assert wl.SHARED_TEACHER not in str(tight[0])
+
+
+def test_the_fewest_need_another_whatever_order_the_entries_come_in() -> None:
+    teacher = uuid4()
+    every, odd, even = _entry(GROUP_A, teacher), _entry(GROUP_B, teacher), _entry(GROUP_C, teacher)
+    weeks = [{every.id, odd.id}, {every.id, even.id}]
+
+    for entries in ([every, odd, even], [odd, even, every], [even, every, odd]):
+        found = _found(entries, weeks=weeks)[8]
+        assert found.needing == (every.id,), "the odd and the even one never meet, so both keep the teacher"
+
+
+def test_a_post_that_runs_in_no_week_with_another_of_the_year_is_not_said_to_share_in_it() -> None:
+    teacher = uuid4()
+    odd, even = _entry(GROUP_A, teacher), _entry(GROUP_B, teacher)
+    lower = _entry(HOME_7, teacher, grade=7)
+
+    found = _found([odd, even, lower], weeks=[{odd.id, lower.id}, {even.id}])[8]
+
+    assert found.teachers == ((odd.id,),) and found.same_year == () and found.other_year == (odd.id,)

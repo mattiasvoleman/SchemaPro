@@ -36,7 +36,7 @@ export function OwnTeachers({ year, ownTeacher, academicYearId }: { year: number
                   </Link>
                   <span className="text-muted-foreground">
                     {" "}
-                    ({[post.needsOwn ? t("needsOwn") : null, t(reasonOf(teacher.posts.length > 1, post.otherYear))].filter(Boolean).join("; ")})
+                    ({[post.needsOwn ? t("needsOwn") : null, t(reasonOf(post.sameYear ?? teacher.posts.length > 1, post.otherYear))].filter(Boolean).join("; ")})
                   </span>
                 </Fragment>
               ))}

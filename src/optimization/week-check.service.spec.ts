@@ -251,8 +251,8 @@ describe('WeekCheckService', () => {
   });
 
   describe('where a teacher of their own is needed', () => {
-    const sharing = (sharedTeachers: string[][], ownTeacherNeeded: string[], sharedAcrossYears: string[] = []) =>
-      answer({ years: [{ ...answer().years[0]!, sharedTeachers, ownTeacherNeeded, sharedAcrossYears }] });
+    const sharing = (sharedTeachers: string[][], ownTeacherNeeded: string[], sharedAcrossYears: string[] = [], sharedInYear: string[] = sharedTeachers.flat()) =>
+      answer({ years: [{ ...answer().years[0]!, sharedTeachers, ownTeacherNeeded, sharedAcrossYears, sharedInYear }] });
 
     beforeEach(() => {
       (proxy as unknown as { postsOf: jest.Mock }).postsOf = jest.fn((ids: string[]) =>
@@ -268,9 +268,9 @@ describe('WeekCheckService', () => {
         teachers: [
           {
             posts: [
-              { id: 'real-anon-a', name: 'Post anon-a', needsOwn: false, otherYear: false },
-              { id: 'real-anon-b', name: 'Post anon-b', needsOwn: true, otherYear: false },
-              { id: 'real-anon-c', name: 'Post anon-c', needsOwn: true, otherYear: false },
+              { id: 'real-anon-a', name: 'Post anon-a', needsOwn: false, sameYear: true, otherYear: false },
+              { id: 'real-anon-b', name: 'Post anon-b', needsOwn: true, sameYear: true, otherYear: false },
+              { id: 'real-anon-c', name: 'Post anon-c', needsOwn: true, sameYear: true, otherYear: false },
             ],
           },
         ],
@@ -281,9 +281,9 @@ describe('WeekCheckService', () => {
     });
 
     it('keeps a post alone in its year whose teacher also has a post in another year, and says so', async () => {
-      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a']], ['anon-a'], ['anon-a']));
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a']], ['anon-a'], ['anon-a'], []));
       const view = await service.check(YEAR_ID, user);
-      expect(view.years[0]!.ownTeacher).toEqual({ needed: 1, teachers: [{ posts: [{ id: 'real-anon-a', name: 'Post anon-a', needsOwn: true, otherYear: true }] }] });
+      expect(view.years[0]!.ownTeacher).toEqual({ needed: 1, teachers: [{ posts: [{ id: 'real-anon-a', name: 'Post anon-a', needsOwn: true, sameYear: false, otherYear: true }] }] });
     });
 
     it('leaves out an entry the school has no post for, a teacher then on one post, and the whole of a year with nothing left', async () => {

@@ -5975,6 +5975,7 @@ class SchedulerSolver:
                     shared_teachers=[list(ids) for ids in shared[load.year].teachers] if load.year in shared else [],
                     own_teacher_needed=list(shared[load.year].needing) if load.year in shared else [],
                     shared_across_years=list(shared[load.year].other_year) if load.year in shared else [],
+                    shared_in_year=list(shared[load.year].same_year) if load.year in shared else [],
                 )
                 for load in loads
             ],

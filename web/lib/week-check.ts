@@ -52,7 +52,7 @@ export interface WeekCheckYear {
  */
 export interface OwnTeacher {
   needed: number;
-  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; otherYear: boolean }> }>;
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; sameYear?: boolean; otherYear: boolean }> }>;
 }
 
 /** One cause, the way a refused run's rows have it: the same sentences, through the engine catalogue. */

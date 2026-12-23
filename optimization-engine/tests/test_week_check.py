@@ -44,7 +44,7 @@ HEADERS = {"X-API-Key": API_KEY}
 #: Every name of the response, by hand: a field renamed on one side only is a
 #: 422 or a missing key in the other. The gateway's contract spec lists the same.
 RESPONSE_KEYS = {"requestId", "verdict", "years", "conflicts", "skipped", "elapsedMs"}
-YEAR_KEYS = {"year", "demandMinutes", "capacityMinutes", "percent", "over", "freeMinutes", "widenMinutes", "shortMinutes", "sharedTeachers", "ownTeacherNeeded", "sharedAcrossYears"}
+YEAR_KEYS = {"year", "demandMinutes", "capacityMinutes", "percent", "over", "freeMinutes", "widenMinutes", "shortMinutes", "sharedTeachers", "ownTeacherNeeded", "sharedAcrossYears", "sharedInYear"}
 
 
 def _request(payload: dict[str, object]) -> OptimizeScheduleRequest:

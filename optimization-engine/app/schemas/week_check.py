@@ -70,6 +70,8 @@ class WeekCheckYear(CamelModel):
     own_teacher_needed: list[UUID4] = Field(default_factory=list, alias="ownTeacherNeeded")
     #: The entries among them whose teacher also has an entry outside the year.
     shared_across_years: list[UUID4] = Field(default_factory=list, alias="sharedAcrossYears")
+    #: The entries among them whose teacher also has another entry of the year in a week they both run.
+    shared_in_year: list[UUID4] = Field(default_factory=list, alias="sharedInYear")
 
 
 class WeekCheckResponse(CamelModel):
