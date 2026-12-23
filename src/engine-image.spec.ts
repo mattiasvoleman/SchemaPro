@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -79,6 +79,18 @@ describe('the job that builds the engine’s image', () => {
     expect(dockerfile).not.toContain(`\${PORT:-${port}}`);
     expect(start).toContain(`--publish 127.0.0.1:${port}:${port}`);
     expect(start).toContain('--env API_KEY="$key"');
+  });
+
+  it('builds both stages on one pinned digest, as the Dockerfile’s comment asks', () => {
+    const froms = [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((match) => match[1]!);
+    expect(froms).toHaveLength(2);
+    expect(froms[0]).toMatch(/^python:3\.\d+-slim@sha256:[0-9a-f]{64}$/);
+    expect(froms[1]).toBe(froms[0]);
+  });
+
+  it('is what Railway builds: no file in the engine’s folder that configures the build in another way', () => {
+    const present = ['railway.json', 'railway.toml', 'nixpacks.toml', 'railpack.json'].filter((name) => existsSync(join(ROOT, 'optimization-engine', name)));
+    expect(present).toEqual([]);
   });
 
   it('solves the week the engine’s own tests solve, through the gateway’s door', () => {
