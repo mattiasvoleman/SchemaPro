@@ -2797,6 +2797,21 @@ export class OptimizationProxyService {
   }
 
   /**
+   * The school's posts behind the payload's anonymous entry ids, with the names the sentences use ("Matematik för 7A"). An id that is no post of the payload, or
+   * one the school has no name for, is left out. For what is shown to the administrator who asked (Kontrollera veckan); nothing of a teacher.
+   */
+  postsOf(anonIds: readonly string[], maps: AnonMaps): Map<string, { id: string; name: string }> {
+    const realByAnon = new Map([...maps.requirementAnonMap].map(([real, anon]) => [anon, real]));
+    const found = new Map<string, { id: string; name: string }>();
+    for (const anon of anonIds) {
+      const real = realByAnon.get(anon);
+      const name = real === undefined ? undefined : maps.nameById.get(real);
+      if (real !== undefined && name !== undefined) found.set(anon, { id: real, name });
+    }
+    return found;
+  }
+
+  /**
    * Every anonymous id of the payload, back to the real one.
    *
    * EVERY id space, not only the groups'. `resourceIds` is mixed: the lunch

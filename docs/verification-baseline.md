@@ -67,6 +67,8 @@ them could be evaluated at all — and one is not measured.
 | Web unit tests and coverage | `web/vitest.config.ts` (`thresholds`) | `ci.yml` → web |
 | Solver corpus | `optimization-engine/benchmarks/school_corpus.py` and `corpus_measure.py` (this tree's deterministic work against a floor, main as it was a week ago), `scripts/bench/solve-corpus-gate.mjs` (the verdict; DEPLOYMENT §35) | `quality-gates.yml` → solver-corpus (nightly); the verdict's tests in `ci.yml` → api |
 | API image | `Dockerfile` built as Railway builds it (`npm ci` with the npm the Dockerfile pins, `prisma generate`, `nest build`, the production prune) and read for what the runtime stage holds: no development package, every package the compiled gateway requires present, not root; `src/dockerfile-npm.spec.ts` holds the npm pin | `ci.yml` → api-image (every pull request) |
+| Engine image | `optimization-engine/Dockerfile` built from its folder, read for its user, command and entrypoint, started with its own command on another port than 8000, and one small week solved in it (`optimization-engine/tests/image_smoke.py`); `src/engine-image.spec.ts` holds the job to the Dockerfile | `ci.yml` → solver-image (every pull request) |
+| Pinned runtimes | `scripts/ci/pinned-runtimes.py`: the Node and Python the Dockerfiles pin by digest against the publishers' lists of later releases. A warning on the run, never red | `quality-gates.yml` → mutation-plan (nightly) |
 
 ---
 

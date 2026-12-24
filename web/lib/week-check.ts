@@ -42,6 +42,17 @@ export interface WeekCheckYear {
   freeMinutes?: number;
   widenMinutes?: number;
   shortMinutes?: number;
+  /** Where a teacher of their own is needed (T1): empty `teachers` for a year with nothing shared, absent from an API or engine that says nothing of it. */
+  ownTeacher?: OwnTeacher;
+}
+
+/**
+ * Per teacher who stands on a teaching group's post of a tight year and on another post: that year's posts, by the school's names (never a teacher's). `otherYear` says
+ * the teacher also has a post outside the year; `needsOwn` marks the posts that would need another teacher for none of them to share one.
+ */
+export interface OwnTeacher {
+  needed: number;
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; sameYear?: boolean; otherYear: boolean }> }>;
 }
 
 /** One cause, the way a refused run's rows have it: the same sentences, through the engine catalogue. */

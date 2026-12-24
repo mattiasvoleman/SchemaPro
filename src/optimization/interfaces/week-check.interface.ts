@@ -52,11 +52,39 @@ export interface WeekCheckYear {
   shortMinutes?: number;
 }
 
+/** A year as the ENGINE answers it: the figures, and where a teacher of their own is needed, by the payload's anonymous entry ids (app/solver/own_teachers.py). */
+export interface AiEngineWeekCheckYear extends WeekCheckYear {
+  /** Per teacher of a teaching-group entry of the year who has another entry in the same week: the year's entries that teacher is on. */
+  sharedTeachers?: string[][];
+  /** The teaching-group entries that would need a teacher of their own for none to share one, in any year. */
+  ownTeacherNeeded?: string[];
+  /** The entries among them whose teacher also has an entry outside the year. */
+  sharedAcrossYears?: string[];
+  /** The entries among them whose teacher also has another entry of the year in a week they both run. */
+  sharedInYear?: string[];
+}
+
+/**
+ * Where a teacher of their own is needed in a tight year, by the school's own posts: never a teacher's name or id. `needed` is how many of the posts would need
+ * another teacher for no teaching-group post of the tight years to share one with any other post; it says nothing about whether the week is then laid.
+ */
+export interface OwnTeacherView {
+  needed: number;
+  /** Per shared teacher: the year's posts that teacher is on; `otherYear` when the teacher has a post outside the year too. */
+  teachers: Array<{ posts: Array<{ id: string; name: string; needsOwn: boolean; sameYear: boolean; otherYear: boolean }> }>;
+}
+
+/** A year as the administrator is shown it. */
+export interface WeekCheckYearView extends WeekCheckYear {
+  /** Empty `teachers` for a year with nothing shared; absent from an engine that says nothing of it. */
+  ownTeacher?: OwnTeacherView;
+}
+
 /** POST /api/v1/check-week, as the engine answers it. */
 export interface AiEngineWeekCheckResponse {
   requestId: string;
   verdict: WeekCheckVerdict;
-  years: WeekCheckYear[];
+  years: AiEngineWeekCheckYear[];
   conflicts?: AiEngineConflictAnalysis | null;
   skipped: string[];
   elapsedMs: number;
@@ -70,7 +98,7 @@ export interface AiEngineWeekCheckResponse {
  */
 export interface WeekCheckView {
   verdict: WeekCheckVerdict;
-  years: WeekCheckYear[];
+  years: WeekCheckYearView[];
   conflicts: {
     summary: string;
     summaryCode: string;

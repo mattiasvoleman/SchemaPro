@@ -250,6 +250,63 @@ describe('WeekCheckService', () => {
     });
   });
 
+  describe('where a teacher of their own is needed', () => {
+    const sharing = (sharedTeachers: string[][], ownTeacherNeeded: string[], sharedAcrossYears: string[] = [], sharedInYear: string[] = sharedTeachers.flat()) =>
+      answer({ years: [{ ...answer().years[0]!, sharedTeachers, ownTeacherNeeded, sharedAcrossYears, sharedInYear }] });
+
+    beforeEach(() => {
+      (proxy as unknown as { postsOf: jest.Mock }).postsOf = jest.fn((ids: string[]) =>
+        new Map(ids.filter((id) => id !== 'anon-gone').map((id) => [id, { id: `real-${id}`, name: `Post ${id}` }])),
+      );
+    });
+
+    it("says the year's shared teachers as the school's posts, and how many would need another, with no id of the engine's left", async () => {
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-b', 'anon-c']], ['anon-b', 'anon-c']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher).toEqual({
+        needed: 2,
+        teachers: [
+          {
+            posts: [
+              { id: 'real-anon-a', name: 'Post anon-a', needsOwn: false, sameYear: true, otherYear: false },
+              { id: 'real-anon-b', name: 'Post anon-b', needsOwn: true, sameYear: true, otherYear: false },
+              { id: 'real-anon-c', name: 'Post anon-c', needsOwn: true, sameYear: true, otherYear: false },
+            ],
+          },
+        ],
+      });
+      expect(Object.keys(view.years[0]!)).not.toContain('sharedTeachers');
+      expect(Object.keys(view.years[0]!)).not.toContain('ownTeacherNeeded');
+      expect(Object.keys(view.years[0]!)).not.toContain('sharedAcrossYears');
+    });
+
+    it('keeps a post alone in its year whose teacher also has a post in another year, and says so', async () => {
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a']], ['anon-a'], ['anon-a'], []));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher).toEqual({ needed: 1, teachers: [{ posts: [{ id: 'real-anon-a', name: 'Post anon-a', needsOwn: true, sameYear: false, otherYear: true }] }] });
+    });
+
+    it('leaves out an entry the school has no post for, a teacher then on one post, and says an empty list for a year with nothing left', async () => {
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-gone']], ['anon-gone']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher).toEqual({ needed: 0, teachers: [] });
+    });
+
+    it('counts the posts it shows, each once: not one the school has no post for, and not twice one that stands in two teachers’ lines', async () => {
+      // anon-b has a co-teacher and so stands in both lines; anon-gone is marked by the engine and shown to nobody.
+      proxy.callAiEngine.mockResolvedValue(sharing([['anon-a', 'anon-b'], ['anon-b', 'anon-c']], ['anon-b', 'anon-gone']));
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]!.ownTeacher!.teachers.flatMap((teacher) => teacher.posts).filter((post) => post.needsOwn)).toHaveLength(2);
+      expect(view.years[0]!.ownTeacher!.needed).toBe(1);
+    });
+
+    it('says nothing at all for an engine from before the list, and asks the maps nothing', async () => {
+      const view = await service.check(YEAR_ID, user);
+      expect(view.years[0]).not.toHaveProperty('ownTeacher');
+      expect((proxy as unknown as { postsOf: jest.Mock }).postsOf).not.toHaveBeenCalled();
+    });
+  });
+
   describe("the gateway's own pre-flight", () => {
     const refusal = (summaryCode: string) =>
       ({

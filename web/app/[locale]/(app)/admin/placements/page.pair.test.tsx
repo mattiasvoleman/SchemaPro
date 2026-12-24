@@ -602,7 +602,7 @@ describe("what becomes of a half that is held (BESLUT, lib/placement-pair.ts)", 
     await ready();
     await holdFirstHalf();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7B" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7B" }));
     // 7A's bricks are not drawn now, but the half is held and the row can still lay its second half.
     await waitFor(() => expect(brickOf("post-ma|anna|60#1")).toBeNull());
     expect(held()).toBeInTheDocument();

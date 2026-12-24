@@ -32,7 +32,7 @@ async function openWithLayer(page: Page, baseURL: string, size: { width: number;
   await expect(page.getByRole("heading", { level: 1, name: "Förlägg i veckan" })).toBeVisible();
   await page.getByRole("checkbox", { name: "Visa senaste schemat" }).check();
   await page.getByRole("button", { name: /Grupper/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "7A", exact: true }).click();
+  await page.getByRole("checkbox", { name: "7A", exact: true }).click();
   await page.keyboard.press("Escape");
   return misses;
 }
@@ -50,7 +50,7 @@ test("Visa senaste schemat: says what to pick, then draws the class's lessons pa
   await sw.check();
   await expect(page.getByTestId("placement-latest-said")).toHaveText("Välj en klass, en lärare eller en sal för att se det senaste schemat.");
   await page.getByRole("button", { name: /Grupper/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: "7A", exact: true }).click();
+  await page.getByRole("checkbox", { name: "7A", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("placement-ghost")).toHaveCount(5);
   await expect(page.getByTestId("placement-latest-said")).toHaveText("5 lektioner ur det senaste schemat visas bleka.");

@@ -364,7 +364,7 @@ describe("the week", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     expect(await screen.findByTestId("placement-blocks-empty")).toBeInTheDocument();
   });
 });
@@ -811,10 +811,10 @@ describe("the filters", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Sp7" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Sp7" }));
     expect(cardOf(TUESDAY)).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Sp7" }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Sp7" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     await waitFor(() => expect(cardOf(TUESDAY)).not.toBeInTheDocument());
     // The block's brick follows the class filter too: no member is 7A.
     expect(blockBricks()).toHaveLength(0);
@@ -824,10 +824,10 @@ describe("the filters", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Tyska-salen" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Tyska-salen" }));
     expect(cardOf(TUESDAY)).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Tyska-salen" }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "A12" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Tyska-salen" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "A12" }));
     await waitFor(() => expect(cardOf(TUESDAY)).not.toBeInTheDocument());
   });
 
@@ -838,7 +838,7 @@ describe("the filters", () => {
     expect(cardOf(TUESDAY)).toBeInTheDocument();
     expect(cardOf(`${TUESDAY}#2`)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Tyska-salen" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Tyska-salen" }));
     // The lesson with the room is the first; it is still the first. The other is hidden.
     expect(cardOf(TUESDAY)).toBeInTheDocument();
     expect(cardOf(`${TUESDAY}#2`)).not.toBeInTheDocument();
@@ -937,7 +937,7 @@ describe("what hand mutants of the week's block code left untested", () => {
     await ready();
     expect(blockBricks()).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Tyska-salen" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Tyska-salen" }));
     await waitFor(() => expect(cardOf(`${TUESDAY}`)).toBeInTheDocument());
     // One lesson of the block is left whatever room is picked; a filter that counted only the lessons in the room would offer two.
     expect(blockBricks()).toHaveLength(1);

@@ -386,7 +386,7 @@ describe("the figures", () => {
     await ready();
     // The failing row belongs to 7B; picking 7A hides it from the list but not from the count.
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     expect(screen.getByText("failingTitle(1)")).toBeInTheDocument();
     expect(screen.getByText("failingHidden(1)")).toBeInTheDocument();
     expect(screen.queryByTestId("failing-row")).not.toBeInTheDocument();
@@ -462,7 +462,7 @@ describe("the week", () => {
     expect(document.querySelector("[data-lesson-id='kept:k-1']")).not.toBeInTheDocument();
     expect(screen.getByTestId("placement-kept-hidden")).toHaveTextContent("keptHidden(1)");
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     const kept = document.querySelector("[data-lesson-id='kept:k-1']")!;
     expect(kept).toHaveTextContent("keptNote");
     expect(kept.querySelector("svg")).toBeInTheDocument();
@@ -509,7 +509,7 @@ describe("the week", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     await userEvent.click(document.querySelector("[data-lesson-id='kept:k-1']")!);
     const kept = await screen.findByRole("dialog");
     expect(kept).toHaveTextContent("keptLocked");
@@ -523,7 +523,7 @@ describe("the week", () => {
     await ready();
     expect(screen.queryByText("meal(7A)")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     expect(screen.getByText("meal(7A)")).toBeInTheDocument();
     // 7B's post is no longer in the list.
     expect(posts()).toHaveLength(1);
@@ -594,7 +594,7 @@ describe("a förläggning with no room", () => {
     expect(within(ma()).getAllByTestId("placement-row")).toHaveLength(3);
 
     await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "A12" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "A12" }));
     // The two rows in A12 stay; the one the engine places does not stand in A12, in the list or in the week.
     expect(within(ma()).getAllByTestId("placement-row")).toHaveLength(2);
     expect(cardOf(ANY_ROW)).not.toBeInTheDocument();
@@ -867,7 +867,7 @@ describe("laying a lesson: press the brick, then a time", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Slöjdsalen" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Slöjdsalen" }));
     await userEvent.keyboard("{Escape}");
     // The post stands in no room the filter picked, so it is not listed; its lessons are still to lay, and the room is the picked one.
     expect(screen.queryAllByTestId("placement-post").some((entry) => entry.textContent?.includes("Slöjd 7A"))).toBe(false);
@@ -1118,7 +1118,7 @@ describe("moving and removing a lesson", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7A" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7A" }));
     fireEvent.keyDown(document.querySelector("[data-lesson-id='kept:k-1']")!, { key: "ArrowDown" });
     expect(await screen.findByTestId("placement-message")).toHaveTextContent("cannotMoveThere(keptCannotMove)");
     expect(api.put).not.toHaveBeenCalled();

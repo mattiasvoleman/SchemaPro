@@ -54,7 +54,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 /*
- * Already on this route: FilterPicker draws its lists with the same menu, so
+ * Already on this route: the shell draws its menus with the same primitive, so
  * the header's overflow costs its own few lines and no second copy of Radix.
  */
 import {
