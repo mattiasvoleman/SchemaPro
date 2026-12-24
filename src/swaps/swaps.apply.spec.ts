@@ -6,6 +6,7 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
+import { SwapContext } from './swap-context';
 import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
@@ -998,6 +999,26 @@ describe('SwapsService.apply: a swap of two marked lessons, and the moves that m
     const result = await build(lockedBoth, tx).swaps.apply({ ...request, alsoPicked: [partnerId] }, user);
     expect(written.map((entry) => entry.where['id']).sort()).toEqual([lesson.id, partnerId].sort());
     expect(result.undo).toHaveLength(2);
+  });
+
+  it('asks the lunch rule as of the person’s own change only for a pair of marked lessons, and as of a proposal otherwise (L1)', async () => {
+    const { lesson, swap } = await aGoodSwap(makeWorld({ seed: 7 }));
+    const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const request = {
+      lessonId: lesson.id,
+      moves: swap.moves.map((move) => ({ lessonId: move.lessonId, from: { dayOfWeek: move.from.dayOfWeek, ...clock(move.from) }, to: { dayOfWeek: move.to.dayOfWeek, ...clock(move.to) } })),
+    };
+    const asked = jest.spyOn(SwapContext.prototype, 'boardVerdict');
+    try {
+      const world = makeWorld({ seed: 7 });
+      await build(world, applyTx(world).tx).swaps.apply({ ...request, alsoPicked: [partnerId] }, user);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([true]);
+      asked.mockClear();
+      await build(world, applyTx(world).tx).swaps.apply(request, user);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+    } finally {
+      asked.mockRestore();
+    }
   });
 
   it('refuses a named lesson that is not among the moves, before anything is read', async () => {

@@ -277,6 +277,18 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
   });
 
+  it('warns nothing of a meal it refuses the lesson for, nor of one "Lägg ändå" has answered: the person has been told about the lunch already (L1)', async () => {
+    // A lesson that is no lock once written (`loose`): Generera is not asked of it, the week as it stands is, and the meal is a board rule all the same.
+    const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: null, endDate: null }];
+    const onMeal = move(12 * 60 + 15, 13 * 60, { loose: true, lesson: { id: 'moving', studentGroupId: '7A', subjectId: 's' } });
+    const refused = await judge(world({ meals }), onMeal);
+    expect(refused.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    expect(refused).not.toHaveProperty('lunchTaken');
+    const answered = await judge(world({ meals }), { ...onMeal, exempt: ['LUNCH'] });
+    expect(answered).toMatchObject({ ok: true, exempted: ['LUNCH'] });
+    expect(answered).not.toHaveProperty('lunchTaken');
+  });
+
   it('refuses a lesson that lies on a placed meal that has dates, as one that has none: the engine is sent every placed meal for the whole läsår (g602 M-1)', async () => {
     // A generated meal the school has moved keeps its dates and is a placed meal; the gateway sends it to the engine without periods, and Generera refuses a lesson on it in every week the lesson runs.
     const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: new Date('2026-09-21T00:00:00.000Z'), endDate: new Date('2026-10-18T00:00:00.000Z') }];

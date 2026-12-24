@@ -207,6 +207,8 @@ describe('BoardFillService', () => {
       await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
       const items = (judgeLessons as jest.Mock).mock.calls.flatMap((call) => call[3] as Array<Record<string, unknown>>);
       expect(items.length).toBe(2);
+      // As a proposal of the system's: it takes no class's lunch break, whichever lessons are locked (L1).
+      for (const call of (judgeLessons as jest.Mock).mock.calls) expect(call[4]).toMatchObject({ proposal: true });
       for (const item of items) {
         expect(item).toMatchObject({ lesson: { id: null, studentGroupId: 'c1', subjectId: SUBJECT }, stands: null });
         expect(item).not.toHaveProperty('exempt');
