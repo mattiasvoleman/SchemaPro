@@ -10,11 +10,13 @@ import {
   WEEK_CHECK_SKIPPED,
   WEEK_CHECK_VERDICTS,
   type AiEngineWeekCheckResponse,
+  type AiEngineWeekCheckYear,
+  type OwnTeacherView,
   type WeekCheckSkipped,
   type WeekCheckView,
   type WeekCheckYear,
 } from './interfaces/week-check.interface';
-import { OptimizationProxyService } from './optimization-proxy.service';
+import { OptimizationProxyService, type AnonMaps } from './optimization-proxy.service';
 import { conflictView, storedOf } from './stored-conflicts';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
@@ -58,9 +60,10 @@ export function engineLacksWeekCheck(): HttpException {
  *
  * THE WEEK IS BUILT BY GENERERA'S OWN FETCH (OptimizationProxyService.
  * prepareSchedule, the step a schemaförslag run shares), not a copy of it: the
- * request the engine is asked is byte for byte the one a Generera would send,
- * so the check says about a week what a run would be told about it, with the
- * same staffing pre-flight and the same block judgement in front.
+ * request the engine is asked is the one a Generera would send, with the posts
+ * put in the order of the school's own ids (see `check`), so the check says about
+ * a week what a run would be told about it, with the same staffing pre-flight
+ * and the same block judgement in front.
  *
  * WRITES NOTHING, and holds nothing: no job row, no lock, no transaction open
  * across the engine call (which is made outside it, as Generera's is). What
@@ -131,8 +134,12 @@ export class WeekCheckService {
     }
 
     // The school's saved lunch rules, as a Generera without rules of its own.
+    // The posts in the order of the school's own ids: the payload's ids are new on every request and the database keeps no order, and the engine's list of
+    // where a teacher of their own is needed is chosen in the order it is sent. The same school is then told the same posts.
+    const realByAnon = new Map([...(prepared.anonMaps.requirementAnonMap ?? [])].map(([real, anon]) => [anon, real]));
     const payload: AiEngineScheduleRequest = {
       ...prepared.payload,
+      requirements: [...prepared.payload.requirements].sort((a, b) => (realByAnon.get(a.id) ?? '').localeCompare(realByAnon.get(b.id) ?? '')),
       ...(prepared.storedRules ? { rules: prepared.storedRules } : {}),
     };
 
@@ -161,7 +168,7 @@ export class WeekCheckService {
 
     const view: WeekCheckView = {
       verdict: response.verdict,
-      years: (response.years ?? []).map(yearOf),
+      years: (response.years ?? []).map((year) => ({ ...yearOf(year), ...this.ownTeacherOf(year, prepared.anonMaps) })),
       conflicts: this.view(this.proxy.realiseConflicts(response.conflicts, prepared.anonMaps)),
       // Only what the web has a sentence for: a name a newer engine adds is
       // not a missing translation on a school's screen.
@@ -176,6 +183,32 @@ export class WeekCheckService {
         `skipped=${view.skipped.join(',')}, ms=${Date.now() - started}]`,
     );
     return view;
+  }
+
+  /**
+   * The year's shared teachers as the school's posts, field by field: the engine's ids are turned back into the posts' own ids and names, and an entry the maps
+   * cannot name is left out. An empty list for a year with nothing shared, and no field at all from an engine that says nothing of it (one from before T1),
+   * so that the web can tell "nobody shares" from "not asked".
+   */
+  private ownTeacherOf(year: AiEngineWeekCheckYear, maps: AnonMaps): { ownTeacher?: OwnTeacherView } {
+    const shared = year.sharedTeachers;
+    if (shared === undefined) return {};
+    if (shared.length === 0) return { ownTeacher: { needed: 0, teachers: [] } };
+    const needing = new Set(year.ownTeacherNeeded ?? []);
+    const across = new Set(year.sharedAcrossYears ?? []);
+    const within = new Set(year.sharedInYear ?? []);
+    const posts = this.proxy.postsOf(shared.flat(), maps);
+    const teachers = shared
+      .map((ids) => ({
+        posts: ids.flatMap((anon) => {
+          const post = posts.get(anon);
+          return post ? [{ ...post, needsOwn: needing.has(anon), sameYear: within.has(anon), otherYear: across.has(anon) }] : [];
+        }),
+      }))
+      // A teacher who, among the posts the school can be told of, stands on one and no other year says nothing.
+      .filter((teacher) => teacher.posts.length > 1 || teacher.posts.some((post) => post.otherYear));
+    const needed = new Set(teachers.flatMap((teacher) => teacher.posts.filter((post) => post.needsOwn).map((post) => post.id))).size;
+    return { ownTeacher: { needed, teachers } };
   }
 
   /**
