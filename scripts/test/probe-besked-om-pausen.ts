@@ -18,12 +18,9 @@
  *
  * Skolorna är provets egna (slug probe-besked-*), och listan som jobbet ser är begränsad till dem, så att inga andra skolor i databasen får ett besked eller tar en plats av de tio per tick.
  *
- * KÄND RAD (inte rättad här). app.job_claim_nightly, som varje nattjobb delar, räknar skolans zon (`AT TIME ZONE s.timezone`) för alla skolor i tabellen och inte bara för de som frågan nämner, så
- * snart planen är den generella: plpgsql byter från de fem första anropens egna planer till en generell efter det femte anropet i en session, och i den utvärderas zonen före id-filtret. Från då
- * kastar claimen `22023 time zone "…" not recognized` för varje skola så länge EN skola i databasen har ett zonnamn som inte är en zon (Schools.timezone har ingen CHECK; operatörsskriptet
- * kontrollerar namnet, så det kräver SQL för hand). Provet visade det: ett första varv gick grönt och nästa föll i claimen. E:s zon är därför ett namn som inte är en zon bara under de tick som
- * inte tar någon claim (listan tom, eller bara E), och en riktig zon under resten. Rättningen är en egen migrering (claimen läser först de efterfrågade skolorna i ett MATERIALIZED-uttryck och
- * lämnar en zon som inte är någon); den ligger hos samordnaren som förslag.
+ * E:s zon är ett namn som inte är en zon bara under de tick som inte tar någon claim (listan tom, eller bara E), och en riktig zon under resten. Det var för att claimen, som varje nattjobb delar, förut
+ * räknade zonen för alla skolor i tabellen och föll på den; sedan 20270409090000 räknar den bara de efterfrågades och läser en zon som inte är någon som Europe/Stockholm
+ * (`probe-skolans-datum.ts` (sd-f)), så bytet här är inte längre nödvändigt men gör inget.
  *
  *   A   en skola utan beslut (Stockholm) med rektor, full administratör, schemaläggare, expedition, läsare, en administratör som slutat, en lärare och en elev;
  *   B   en skola som har valt att köra, C en som har valt att pausa: ingen av dem får något, aldrig;
@@ -94,6 +91,13 @@ async function school(key: string, timezone: string): Promise<string> {
   keyOfSchool.set(row.id, key);
   return row.id;
 }
+
+/** Writes a school's zone past the trigger of 20270409090000: a zone that is none can only be in a row from before it. A superuser's connection, as the owner's here is. */
+const plantZone = (schoolId: string, zone: string) =>
+  owner.$transaction([
+    owner.$executeRaw(Prisma.sql`SET LOCAL session_replication_role = replica`),
+    owner.$executeRaw(Prisma.sql`UPDATE "Schools" SET "timezone" = ${zone} WHERE "id" = ${schoolId}::uuid`),
+  ]);
 
 async function person(key: string, schoolKey: string, role: string, profile: string | null, isActive = true): Promise<string> {
   const email = `besked-${key}-${tag}@example.invalid`;
@@ -251,7 +255,7 @@ async function main(): Promise<void> {
     const nothingClaimed = { schools: 0, failed: 0, notices: 0 };
     const skippedOnly = { schools: 0, skipped: 1 };
     /** E's zone is a name that is none while the night asks nobody for a claim, and a real one when it does (see KNOWN ROW in the header). */
-    const zoneOfE = (zone: string) => owner.$executeRaw(Prisma.sql`UPDATE "Schools" SET "timezone" = ${zone} WHERE "id" = ${schools.get('e')!}::uuid`);
+    const zoneOfE = (zone: string) => plantZone(schools.get('e')!, zone);
     const NO_ZONE = 'Mars/Olympus';
     const A_ZONE = 'Europe/Stockholm';
     await zoneOfE(NO_ZONE);
@@ -362,9 +366,10 @@ async function main(): Promise<void> {
       await zoneOfE(NO_ZONE);
       assert.deepEqual(await tickAt(one, '2027-01-16T08:00:00+01:00'), skippedOnly, 'the 16th: nothing is due, and the school with no known zone is counted');
       assert.deepEqual(await tickAt(one, '2027-01-17T08:00:00+01:00'), quiet, 'the 17th: nothing, and nothing counted');
-      // A school with no decision whose zone is none (made for this check alone: while one is in the table the claim fails, see KÄND RAD): its notice, on a day inside both windows, writes nothing and fails nothing.
-      const f = (await owner.school.create({ data: { name: `Probe besked f ${tag}`, slug: `probe-besked-f-${tag}`, timezone: NO_ZONE } })).id;
+      // A school with no decision whose zone is none (made for this check alone): its notice, on a day inside both windows, writes nothing and fails nothing.
+      const f = (await owner.school.create({ data: { name: `Probe besked f ${tag}`, slug: `probe-besked-f-${tag}`, timezone: A_ZONE } })).id;
       try {
+        await plantZone(f, NO_ZONE);
         await owner.$executeRaw(
           Prisma.sql`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
                      VALUES (${f}::uuid, ${`besked-f-rektor-${tag}@example.invalid`}, 'Besked', 'f-rektor', 'SCHOOL_ADMIN'::"UserRole", 'REKTOR'::"AdminProfile", gen_random_uuid(), true, now())`,

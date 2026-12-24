@@ -13,12 +13,22 @@
  *          are lent as the borrower's own clock says, and the owner's school with a zone the database does not know does not throw;
  *   (sd-c) app.ss12000_year_is_emitted: in a school with no active year, a year that begins on the school's today is emitted and one that begins on its tomorrow is not;
  *   (sd-d) the trigger function app.ss12000_v_attendance_years and the two above no longer read `current_date`;
- *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again.
+ *   (sd-e) the trigger function itself: a year that begins on the school's tomorrow is not told, when its start moves to the school's today the attendance in it is, and when it then moves a day earlier nothing is told again;
+ *   (sd-f) the nightly claim (20270409090000): a school whose zone is none stops no other school's claim, not with a generic plan either, and is claimed on Stockholm's clock and not left out;
+ *   (sd-g) the API's todayInZone and app.school_date_at give the same day for the same stored value;
+ *   (sd-h)-(sd-k) the four lists that read every school they list (app.reporting_schools, app.meal_letter_schools, app.ss12000_due_sources, app.leave_consent_pass), each with a school whose zone
+ *          is none beside a sound one, both with the list's feature on: both are answered and neither stops the other;
+ *   (sd-l) the retention purge's steps for one school (app.gallring_today, gallring_due, gallring_held, gallring_login_failed) on a school whose zone is none, on Stockholm's clock;
+ *   (sd-m) the trigger on Schools: a zone is written only as UTC or an Area/City name spelt as the database spells it (TZ400 for anything else), a row whose value does not change is never
+ *          refused, and the operator script takes exactly what the trigger takes.
  *
- * It works in two schools of its own and drops them.
+ * A zone the trigger refuses is planted past it (session_replication_role = replica, which takes a superuser, as the probes' owner is): what is tried is how a stored value is read, one that could
+ * only be there from before the trigger or from a tz database that dropped a name. It works in schools of its own and drops them.
  */
 import { strict as assert } from 'node:assert';
 import { Client } from 'pg';
+import { todayInZone } from '../../src/common/utils/time';
+import { parseNewSchoolArgs } from '../../src/operator/new-school-args';
 
 const SLUG = 'probe-skolans-datum';
 
@@ -36,8 +46,18 @@ async function main(): Promise<void> {
     );
     const zone = ahead !== sessionDate ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago';
     assert.notEqual(ahead === sessionDate ? behind : ahead, sessionDate, 'one of the two zones has another date than the session');
-    const mk = async (suffix: string, timezone: string) =>
-      (await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, $3, now()) RETURNING id`, [`${SLUG}${suffix}`, `${SLUG}${suffix}`, timezone])).id;
+    /** Writes a school's zone past the trigger, as only a row from before it can hold it. */
+    const plant = async (school: string, timezone: string) => {
+      await owner.query('BEGIN');
+      await owner.query(`SET LOCAL session_replication_role = replica`);
+      await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [school, timezone]);
+      await owner.query('COMMIT');
+    };
+    const mk = async (suffix: string, timezone: string) => {
+      const { id } = await one<{ id: string }>(`INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ($1, $1, now()) RETURNING id`, [`${SLUG}${suffix}`]);
+      await plant(id, timezone);
+      return id;
+    };
 
     // (sd-a)
     const stockholm = await mk('-sthlm', 'Europe/Stockholm');
@@ -79,9 +99,9 @@ async function main(): Promise<void> {
       const stillOnBorrowersClock = async (offset: number) => (await one<{ e: boolean }>(`SELECT ($1::date + $2::int) >= app.school_today_of($3::uuid) AS e`, [today, offset, borrower])).e;
       assert.equal(await lent(localEnded, borrower), await stillOnBorrowersClock(-1), 'the borrower\'s room of a loan that ended on the owner\'s yesterday is lent while the loan has not ended on the borrower\'s today');
       assert.equal(await lent(localEndsToday, borrower), await stillOnBorrowersClock(0), 'and one that ends on the owner\'s today is lent as the borrower\'s clock says');
-      await owner.query(`UPDATE "Schools" SET "timezone" = 'Not/AZone' WHERE id = $1`, [school]);
+      await plant(school, 'Not/AZone');
       await lent(endsToday);
-      await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [school, inZone]);
+      await plant(school, inZone);
       if (at === 1)
       console.log('  ok  (sd-b) app.class_teacher_room_is_lent_in: the school\'s yesterday is over and its today is not, and an unknown zone does not throw');
 
@@ -146,6 +166,197 @@ async function main(): Promise<void> {
       assert.ok(/school_today_of/.test(src), `${name} asks the school's day`);
     }
     console.log('  ok  (sd-d) none of the three reads current_date');
+
+    // (sd-f) the nightly claim that every job shares (20270409090000), with the plan Postgres keeps once a session has run it a few times (forced here, so that the first call shows it): a
+    // school elsewhere in the table whose zone is none does not stop it, an asked school with such a zone is claimed on Stockholm's clock, and one with a zone of its own on its own.
+    const claimant = await mk('-claim', 'Europe/Stockholm');
+    const broken = await mk('-broken', 'Not/AZone');
+    const abbreviated = await mk('-cet', 'CET');
+    const elsewhere = await mk('-elsewhere', zone);
+    const { claimedAt, stockholmDay, ownDay } = await one<{ claimedAt: string; stockholmDay: string; ownDay: string }>(
+      `SELECT now()::text AS "claimedAt", (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS "stockholmDay", (now() AT TIME ZONE $1)::date::text AS "ownDay"`,
+      [zone],
+    );
+    const claim = async (job: string, schools: string[]) => {
+      await owner.query(`SET ROLE app_authenticated`);
+      try {
+        const { rows } = await owner.query<{ school: string; day: string }>(
+          `SELECT school_id AS school, local_day::text AS day FROM app.job_claim_nightly($1, 0, $2::uuid[], 10, $3::timestamptz)`,
+          [job, schools, claimedAt],
+        );
+        return new Map(rows.map((row) => [row.school, row.day]));
+      } finally {
+        await owner.query(`RESET ROLE`);
+      }
+    };
+    await owner.query(`SET plan_cache_mode = force_generic_plan`);
+    assert.deepEqual([...(await claim(`${SLUG}-1`, [claimant]))], [[claimant, stockholmDay]], 'a school elsewhere with a zone that is none does not stop the claim of another');
+    const all = await claim(`${SLUG}-2`, [claimant, broken, abbreviated, elsewhere]);
+    assert.equal(all.size, 4, 'every asked school is claimed, also one whose zone is none');
+    assert.deepEqual([all.get(broken), all.get(abbreviated)], [stockholmDay, stockholmDay], 'a zone that is no zone name is read as Stockholm');
+    assert.equal(all.get(elsewhere), ownDay, 'and a school with a zone of its own has its own day');
+    // CLAIMED, NOT LEFT OUT (decided): a claim that skipped such a school would have it silently lose its retention purge and its other night jobs.
+    assert.deepEqual([...(await claim(`${SLUG}-3`, [broken]))], [[broken, stockholmDay]], 'a school whose zone is none is claimed when it is the only one asked');
+    await owner.query(`RESET plan_cache_mode`);
+    console.log('  ok  (sd-f) app.job_claim_nightly: a zone that is none stops no claim and is read as Stockholm, also with a generic plan');
+
+    // (sd-g) the API's todayInZone and the database's app.school_date_at give the same day for the same stored value, round midnight of winter and summer time.
+    const values = [
+      'Europe/Stockholm', 'europe/stockholm', 'Europe/London', 'Pacific/Auckland', 'America/St_Johns', 'Asia/Kathmandu', 'Etc/GMT+3', 'UTC', 'utc',
+      'CET', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'posixrules', 'Z', 'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ',
+      'UTC/+3', 'Foo/+1', 'Europe/Stockholm+1', 'Europe/Stockholm1', 'Etc/+1', 'Etc/GMT+13',
+    ];
+    const instants = ['2027-01-14T23:30:00Z', '2027-01-14T11:30:00Z', '2027-03-28T22:30:00Z', '2027-07-14T21:30:00Z', '2027-07-14T22:30:00Z'];
+    for (const value of values) {
+      await plant(claimant, value);
+      for (const instant of instants) {
+        assert.equal(todayInZone(value, new Date(instant)).toISOString().slice(0, 10), await at(claimant, instant), `todayInZone and app.school_date_at agree for "${value}" at ${instant}`);
+      }
+    }
+    await plant(claimant, 'Europe/Stockholm');
+    console.log(`  ok  (sd-g) the API's todayInZone and app.school_date_at give the same day for ${values.length} stored values at ${instants.length} instants`);
+
+    // (sd-h)-(sd-l): a school whose zone is none beside a sound one, in the four lists that read every school they list, and alone in the steps of the retention purge.
+    const { today } = await one<{ today: string }>(`SELECT (now() AT TIME ZONE 'Europe/Stockholm')::date::text AS today`);
+    const idsOf = async (sql: string, params: unknown[] = []) => (await owner.query<{ id: string }>(sql, params)).rows.map((row) => row.id);
+    /** A sound school and one whose zone is none. */
+    const pair = async (tag: string) => [await mk(`-${tag}-ok`, 'Europe/Stockholm'), await mk(`-${tag}-bad`, 'Not/AZone')] as const;
+    const classIn = async (school: string) => {
+      const year = await one<{ id: string }>(
+        `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'År', $2::date - 100, $2::date + 100, true, 'NIOARIG', now()) RETURNING id`,
+        [school, today],
+      );
+      return (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Klass', now()) RETURNING id`, [school, year.id])).id;
+    };
+    const personIn = async (school: string, role: string, tag: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+           VALUES ($1, $2, 'Probe', $3, $4::"UserRole", gen_random_uuid(), true, now()) RETURNING id`,
+          [school, `${SLUG}-${school.slice(0, 8)}-${tag}@example.invalid`, tag, role],
+        )
+      ).id;
+    /** Both in the answer: neither stops the other, and the one whose zone is none is read on Stockholm's clock. */
+    const both = (name: string, ids: string[], [ok, bad]: readonly [string, string]) => assert.ok(ids.includes(ok) && ids.includes(bad), `${name} answers both schools, not ${ids.length}`);
+
+    const reporting = await pair('rapport');
+    for (const school of reporting) {
+      const group = await classIn(school);
+      const subject = await one<{ id: string }>(`INSERT INTO "Subjects" ("schoolId", name, "updatedAt") VALUES ($1, 'Ämne', now()) RETURNING id`, [school]);
+      await owner.query(`INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt") VALUES ($1, $2, $3, $4::date, now(), now(), now())`, [school, subject.id, group, today]);
+    }
+    both('app.reporting_schools', await idsOf(`SELECT app.reporting_schools() AS id`), reporting);
+    console.log('  ok  (sd-h) app.reporting_schools: a school whose zone is none stops no other');
+
+    const kitchens = await pair('kok');
+    for (const school of kitchens) {
+      const group = await classIn(school);
+      await owner.query(`INSERT INTO "KitchenSettings" ("schoolId", "cutoffTime", "letterEnabled", "kitchenEmail", "updatedAt") VALUES ($1, '06:00', true, 'kok@example.invalid', now())`, [school]);
+      await owner.query(`INSERT INTO "CalendarLunches" ("schoolId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt") VALUES ($1, $2, $3::date, now(), now() + interval '30 minutes', now())`, [school, group, today]);
+    }
+    both('app.meal_letter_schools', await idsOf(`SELECT app.meal_letter_schools(($1::date + time '06:05') AT TIME ZONE 'Europe/Stockholm', 30) AS id`, [today]), kitchens);
+    console.log('  ok  (sd-i) app.meal_letter_schools: a school whose zone is none stops no other, and is past its cutoff on Stockholm\'s clock');
+
+    const sources = await pair('ss');
+    for (const school of sources) {
+      await owner.query(
+        `INSERT INTO "Ss12000Sources" ("schoolId", name, "baseUrl", "authKind", "organisationIds", enabled, "scheduleEnabled", "scheduleHourLocal", "updatedAt")
+         VALUES ($1, 'Källa', 'https://ss12000.example.invalid/v2', 'BEARER_TOKEN', ARRAY[gen_random_uuid()], true, true, 0, now())`,
+        [school],
+      );
+    }
+    await owner.query('BEGIN');
+    try {
+      const due = (await owner.query<{ id: string; day: string }>(`SELECT school_id AS id, local_date::text AS day FROM app.ss12000_due_sources(50, now())`)).rows;
+      both('app.ss12000_due_sources', due.map((row) => row.id), sources);
+      assert.equal(due.find((row) => row.id === sources[1])!.day, today, 'the school whose zone is none is due on Stockholm\'s day');
+    } finally {
+      await owner.query('ROLLBACK');
+    }
+    console.log('  ok  (sd-j) app.ss12000_due_sources: a school whose zone is none stops no other');
+
+    const leaves = await pair('ledig');
+    for (const school of leaves) {
+      const [guardian, pupil] = [await personIn(school, 'GUARDIAN', 'vh'), await personIn(school, 'STUDENT', 'elev')];
+      await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [school, guardian, pupil]);
+      const request = await one<{ id: string }>(
+        `INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "consentRequired", "createdAt")
+         VALUES ($1, $2, $3, $4::date + 7, $4::date + 8, 'Resa', 'PENDING', true, now() - interval '3 days') RETURNING id`,
+        [school, pupil, guardian, today],
+      );
+      await owner.query(`INSERT INTO "LeaveConsents" ("leaveRequestId", "schoolId", "guardianId") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [request.id, school, guardian]);
+    }
+    await owner.query('BEGIN');
+    try {
+      both('app.leave_consent_pass', await idsOf(`SELECT "schoolId" AS id FROM app.leave_consent_pass(500)`), leaves);
+    } finally {
+      await owner.query('ROLLBACK');
+    }
+    console.log('  ok  (sd-k) app.leave_consent_pass: a school whose zone is none stops no other');
+
+    // The person leaves first and the zone goes bad after, as it could only happen: the triggers on a pupil's own changes read the zone as it stands and are not the purge's.
+    const purged = await mk('-gallring', 'Europe/Stockholm');
+    const departed = await personIn(purged, 'STUDENT', 'slutat');
+    await owner.query(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [departed]);
+    // A departed teacher whom SCB's collection still holds: app.gallring_held counts them, and reads the zone only for such a person.
+    const held = await personIn(purged, 'TEACHER', 'larare');
+    const heldYear = await one<{ id: string }>(
+      `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'År', $2::date - 30, $2::date + 200, true, 'NIOARIG', now()) RETURNING id`,
+      [purged, today],
+    );
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "updatedAt") VALUES ($1, $2, $3, 100, now())`, [purged, held, heldYear.id]);
+    await owner.query(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [held]);
+    await plant(purged, 'Not/AZone');
+    assert.equal((await one<{ d: string }>(`SELECT app.gallring_today($1::uuid, now())::text AS d`, [purged])).d, today, 'the purge\'s day is Stockholm\'s');
+    for (const { kind } of (await owner.query<{ kind: string }>(`SELECT unnest(enum_range(NULL::"RetentionDataType"))::text AS kind`)).rows) {
+      await owner.query(`SELECT count(*) FROM app.gallring_due($1::uuid, $2::"RetentionDataType", $3::date, $3::date)`, [purged, kind, today]);
+    }
+    assert.equal((await one<{ n: string }>(`SELECT app.gallring_held($1::uuid, $2::date + 1, $2::date)::text AS n`, [purged, today])).n, '1', 'the teacher SCB still holds is counted, on Stockholm\'s clock');
+    await owner.query('BEGIN');
+    try {
+      const run = await one<{ run: string }>(`SELECT app.gallring_begin($1::uuid, now()) AS run`, [purged]);
+      assert.equal((await one<{ n: number }>(`SELECT app.gallring_login_failed($1::uuid, $2::uuid) AS n`, [run.run, departed])).n, 1, 'a failed night is remembered');
+    } finally {
+      await owner.query('ROLLBACK');
+    }
+    console.log('  ok  (sd-l) the retention purge\'s steps run for a school whose zone is none, on Stockholm\'s clock');
+
+    // (sd-m) the door: what may be written, and by whom.
+    const door = await mk('-dorr', 'Europe/Stockholm');
+    const writes = async (school: string, value: string): Promise<boolean> => {
+      await owner.query('BEGIN');
+      try {
+        await owner.query(`UPDATE "Schools" SET "timezone" = $2 WHERE id = $1`, [school, value]);
+        return true;
+      } catch (error) {
+        assert.equal((error as { code?: string }).code, 'TZ400', `"${value}": ${String(error)}`);
+        return false;
+      } finally {
+        await owner.query('ROLLBACK');
+      }
+    };
+    /** What `npm run operator:new-school` takes: its own reading of the argument, and then the database's answer, which it asks for. */
+    const operatorTakes = async (value: string): Promise<boolean> => {
+      const args = ['--name', 'X', '--slug', 'x', '--admin-email', 'a@b.example', '--admin-first-name', 'A', '--admin-last-name', 'B', '--timezone', value];
+      return parseNewSchoolArgs(args).ok && (await one<{ t: boolean }>(`SELECT app.school_zone_can_be_written($1) AS t`, [value])).t;
+    };
+    const taken = ['Europe/Stockholm', 'Europe/London', 'Pacific/Auckland', 'America/Argentina/Buenos_Aires', 'America/Port-au-Prince', 'UTC'];
+    const refused = [
+      'europe/stockholm', 'utc', 'GMT', 'Z', 'CET', 'EST', 'UTC+3', 'GMT+3', '+01', '-0800', '+01:00', 'XYZ5', 'posixrules', 'Factory', 'Etc/GMT+3', 'posix/Europe/Stockholm',
+      'Mars/Olympus', 'Not/AZone', '', 'Europe/Stockholm ', 'UTC/+3', 'Europe/Stockholm+1',
+    ];
+    for (const value of [...taken, ...refused]) {
+      assert.equal(await writes(door, value), taken.includes(value), `the trigger on Schools and "${value}"`);
+      // The script trims its argument and takes an empty one for the default, so those two are not the same question there.
+      if (value !== '' && value.trim() === value) assert.equal(await operatorTakes(value), taken.includes(value), `the operator script and "${value}" agree with the trigger`);
+    }
+    await assert.rejects(owner.query(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $1, 'CET', now())`, [`${SLUG}-ny`]), { code: 'TZ400' }, 'and no school is made with one');
+    // A row from before the trigger is never refused for what it holds, only for what it is changed to.
+    const kept = await mk('-gammal', 'Mars/Olympus');
+    await owner.query(`UPDATE "Schools" SET name = name || ' x', "timezone" = "timezone" WHERE id = $1`, [kept]);
+    assert.equal(await writes(kept, 'Mars/Phobos'), false, 'but not changed to another that is none');
+    await owner.query(`UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = $1`, [kept]);
+    console.log(`  ok  (sd-m) the trigger on Schools takes ${taken.length} zones and refuses ${refused.length} values with TZ400, as the operator script does; an unchanged row is never refused`);
   } finally {
     await drop();
     await owner.end();

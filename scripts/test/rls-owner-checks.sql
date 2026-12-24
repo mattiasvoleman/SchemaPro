@@ -1392,7 +1392,10 @@ BEGIN
   FOR zone IN SELECT unnest(ARRAY['Etc/GMT+12', 'Europe/Stockholm', 'Pacific/Kiritimati']) LOOP
     sunday := (clock_timestamp() AT TIME ZONE zone)::date;
     IF extract(isodow FROM sunday) = 7 THEN
+      -- Past the trigger of 20270409090000: an Etc/ zone is read but no longer written.
+      SET LOCAL session_replication_role = replica;
       UPDATE "Schools" SET "timezone" = zone WHERE "id" = school;
+      SET LOCAL session_replication_role = origin;
       PERFORM pg_temp.rgo_expect('348o the Sunday itself, in ' || zone, pg_temp.rgo_digest_state(school, sunday - 6, sunday), 'RR400');
       PERFORM pg_temp.rgo_expect('348o the Sunday before, in ' || zone, pg_temp.rgo_digest_state(school, sunday - 13, sunday - 7), 'accepted');
       DELETE FROM "ReportingDigests" WHERE "schoolId" = school;
@@ -9870,7 +9873,10 @@ BEGIN
   UPDATE "Schools" SET "timezone" = 'Europe/Stockholm' WHERE id = ps;
 
   -- A school whose time zone the database does not know (g750 F4): no phase, no error, and every other school is still asked, with the school counted while the notices can be due.
+  -- Planted past the trigger of 20270409090000 (a superuser's session): a zone that is none can only be in a row from before it.
+  SET LOCAL session_replication_role = replica;
   UPDATE "Schools" SET "timezone" = 'Mars/Olympus_Mons' WHERE id = other;
+  SET LOCAL session_replication_role = origin;
   PERFORM pg_temp.ut_expect('608o a time zone that is none gives no phase and no error', coalesce(app.fixed_cleanings_notice_phase(other, first_ahead), '-'), '-');
   PERFORM pg_temp.ut_expect('608o ... and the notice for it writes nothing and fails nothing', (SELECT count(*)::text FROM app.fixed_cleanings_notice_at(other, first_ahead)), '0');
   PERFORM pg_temp.ut_expect('608o ... the list still holds the school that is fine', (ps IN (SELECT school_id FROM app.fixed_cleanings_notice_schools_at(first_ahead) WHERE NOT skipped))::text, 'true');

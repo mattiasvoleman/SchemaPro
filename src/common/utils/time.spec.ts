@@ -4,6 +4,8 @@ import {
   parseTimeString,
   toWallClock,
   zonedTimeToUtc,
+  schoolZone,
+  todayInZone,
 } from './time';
 
 describe('parseTimeString', () => {
@@ -170,5 +172,30 @@ describe('toWallClock', () => {
     const stored = new Date('1970-01-01T11:00:00.000Z');
     expect(toWallClock(stored)).toBe('11:00');
     expect(stored.getUTCHours()).toBe(11);
+  });
+});
+
+describe('a school\'s zone', () => {
+  it.each(['Europe/Stockholm', 'europe/stockholm', 'Pacific/Auckland', 'America/Argentina/Buenos_Aires', 'Etc/GMT+3', 'UTC', 'utc'])(
+    'reads %s as itself',
+    (value) => {
+      expect(schoolZone(value)).toBe(value);
+    },
+  );
+
+  // As app.school_date_at and the nightly claim do (20270409090000): anything that is no zone name is Stockholm, and `Intl` alone would
+  // have taken `+01` (and read it the other way round than the database) or thrown.
+  it.each(['Mars/Olympus', 'Not/AZone', '', ' ', 'Europe/Stockholm ', '+01', '-0800', '+01:00', 'UTC+3', 'XYZ5', 'CET', 'posixrules', 'Z', 'Europe/', 'UTC/+3', 'Foo/+1', 'Europe/Stockholm+1', 'Europe/Stockholm1', 'Etc/+1', 'Etc/GMT+13'])(
+    'reads %j as Europe/Stockholm',
+    (value) => {
+      expect(schoolZone(value)).toBe('Europe/Stockholm');
+      expect(todayInZone(value, new Date('2027-01-14T23:30:00Z')).toISOString()).toBe('2027-01-15T00:00:00.000Z');
+    },
+  );
+
+  it('gives the day on the school\'s clock', () => {
+    const at = new Date('2027-01-14T23:30:00Z');
+    expect(todayInZone('Europe/London', at).toISOString()).toBe('2027-01-14T00:00:00.000Z');
+    expect(todayInZone('Europe/Stockholm', at).toISOString()).toBe('2027-01-15T00:00:00.000Z');
   });
 });
