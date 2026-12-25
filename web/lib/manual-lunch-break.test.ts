@@ -119,7 +119,9 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
     // The judge reads every lesson of the weekday that is not parked and tells the ones Generera keeps by the same rule as the board in memory (lunch-break.ts isKept), and no lesson is kept for having
     // been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
-    expect(READS).toContain("dayOfWeek: weekday,\n        isParked: false,");
+    // One weekday at a time for a judgement, and all the days asked in one statement for a change of many lessons (readStandingDays).
+    expect(READS).toContain("where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING");
+    expect(READS).toContain("where: { academicYearId, dayOfWeek: { in: [...weekdays] }, isParked: false }, select: { ...STANDING, dayOfWeek: true }");
     expect(READS).toContain("const unkept = sources.flatMap((source) => (lockOf(source) === null ? [standingLockOf(source)] : []));");
     expect(read("src", "swaps", "lunch-break.ts")).toContain("lesson.isLocked || !lesson.isGenerated || lesson.extraGroupIds.length > 0 || lesson.studentIds.length > 0 || lesson.named === true;");
     expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
