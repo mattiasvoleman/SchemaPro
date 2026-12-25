@@ -1,12 +1,5 @@
 {
   "extends": "../test/tsconfig.json",
-  "compilerOptions": {
-    // web/lib/fill-rounds.ts, which the bench imports, reads the web's own alias.
-    "baseUrl": "../..",
-    // "@/lib/board-tray" is the one thing of the web that fill-rounds.ts needs and that reaches the web's own dependencies, which this job has not installed: it is checked against
-    // a stub of the part it reads (web-board-tray.d.ts). The bench runs against the real one.
-    "paths": { "@/lib/board-tray": ["scripts/bench/web-board-tray.d.ts"], "@/*": ["web/*"] }
-  },
   "include": ["./first-schedule-judge.ts", "./first-schedule-lay.ts"],
   "exclude": []
 }

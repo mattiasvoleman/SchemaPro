@@ -126,6 +126,25 @@ describe('BoardTrayService: lägg en bricka', () => {
     (lockPostForShares as jest.Mock).mockReset().mockImplementation(async () => void order.push('post'));
   });
 
+  it('in a run (F1) lays it as the machine’s choice and records it in the same transaction; with no run it is the person’s own choice', async () => {
+    const layIn = jest.spyOn(service, 'layIn');
+    const record = jest.fn(async () => undefined);
+    await service.lay(request({ partKey: await keyNow() }), testUser(), { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(layIn.mock.calls[0]![3]).toBe(true);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(tx, { laid: ['laid'], moved: [] });
+    standing = [];
+    await service.lay(request({ partKey: await keyNow() }), testUser());
+    expect(layIn.mock.calls[1]![3]).toBe(false);
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  it('in a run (F1) fails as a whole when the record fails: the lay and the record are one transaction', async () => {
+    const failure = new Error('the run could not record');
+    const record = jest.fn(async () => Promise.reject(failure));
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), { frozen: new Set(), versionId: 'version-of-the-run', record })).rejects.toBe(failure);
+  });
+
   it('lays a brick as a locked lesson of the post: its class, subject, teacher, medlärare and weeks, the minute it was asked for and the room it was given', async () => {
     const result = await service.lay(request({ partKey: await keyNow() }), testUser());
     expect(masters.createIn).toHaveBeenCalledTimes(1);

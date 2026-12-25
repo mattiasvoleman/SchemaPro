@@ -1,4 +1,9 @@
-import type { FillRound } from "@/lib/fill-rounds";
+import type { FillRound } from "./fill-rounds";
+
+/*
+ * TWO COPIES, ONE TEXT: web/lib/fill-passes.ts (the dialog) and src/board-fill/fill-passes.ts (the gateway and the measurement), as fill-rounds.ts beside it has and for the same
+ * reason. Change both: src/board-fill/fill-order.spec.ts falls while they differ.
+ */
 
 /*
  * PASS ON PASS IN ONE PRESS (E21).

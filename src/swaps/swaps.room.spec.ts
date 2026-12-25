@@ -202,6 +202,40 @@ describe('POST /swaps/suggest with makeRoom: what has to move for a lesson to st
     expect(answer.makeRoom!.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ lessonIds: [target.id], isLocked: true, groupName: target.groupName, subjectName: target.subjectName })]));
   });
 
+  it('in a run (F1), keeps a lesson frozen for it where it stands as a locked one, though nobody has locked it', async () => {
+    const plain = makeWorld({ seed: 7 });
+    const target = plain.data.lessons.find((l) => l.dayOfWeek === 2 && l.startMinutes === 540)!;
+    const picked = plain.data.lessons.find((l) => l.dayOfWeek === 4 && l.startMinutes === 600 && l.studentGroupId === target.studentGroupId)
+      ?? plain.data.lessons.find((l) => l.studentGroupId === target.studentGroupId && l.id !== target.id)!;
+    const { swaps } = service({ world: plain });
+    const ask = { lessonId: picked.id, makeRoom: { dayOfWeek: 2, startTime: '09:00' } };
+    // With no run the lesson in the way is moved; frozen for one, it is what stops the question.
+    expect((await swaps.suggest(ask, user)).proposals.length).toBeGreaterThan(0);
+    const answer = await swaps.suggest(ask, user, { frozen: new Set([target.id]) });
+    expect(answer.proposals).toEqual([]);
+    expect(answer.makeRoom!.stuck).toBe('LOCKED_IN_THE_WAY');
+    // It is frozen, not locked: nothing says the school could unlock it.
+    expect(answer.makeRoom!.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ lessonIds: [target.id], isLocked: true, lockedLessonIds: [], releasableLessonIds: [] })]));
+    expect(target.isLocked).toBe(false);
+  });
+
+  it('in a run, never moves a frozen lesson at any depth', async () => {
+    const world = makeWorld({ seed: 11 });
+    const frozen = new Set(world.data.lessons.filter((_, index) => index % 4 === 0).map((l) => l.id));
+    const { swaps } = service({ world });
+    let seen = 0;
+    for (const picked of world.data.lessons.filter((l) => !frozen.has(l.id)).slice(0, 12)) {
+      for (const [dayOfWeek, startMinutes] of [[2, 600], [4, 540]] as const) {
+        const made = await swaps.suggest({ lessonId: picked.id, makeRoom: { dayOfWeek, startTime: clock(startMinutes), depth: 3 }, limit: 30 }, user, { frozen });
+        for (const proposal of made.proposals) {
+          seen += 1;
+          expect(proposal.moves.filter((move) => frozen.has(move.lessonId))).toEqual([]);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+  }, 120_000);
+
   it('moves a lesson to an empty place and into a place another leaves, and never a locked one', async () => {
     const locked = makeWorld({ seed: 11 });
     locked.data.lessons = locked.data.lessons.map((l, index) => (index % 4 === 0 ? { ...l, isLocked: true } : l));

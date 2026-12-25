@@ -1,5 +1,5 @@
 /**
- * HOW LONG A PROPOSAL HOLDS THE EVENT LOOP, AND WHAT IT ANSWERS. The board as it stands in Provskolan is asked every round the dialog would ask of it (web/lib/fill-rounds.ts); nothing is taken in, so
+ * HOW LONG A PROPOSAL HOLDS THE EVENT LOOP, AND WHAT IT ANSWERS. The board as it stands in Provskolan is asked every round the dialog would ask of it (src/board-fill/fill-rounds.ts, the text of the dialog's own); nothing is taken in, so
  * the run can be repeated on the same board and its answers compared. Each proposal is timed, the longest stretch the process could not answer anything else in is noted (a timer every 5 ms: how late it
  * came), and the answer, without its times, is written to --out, one JSON line a proposal.
  *
@@ -20,8 +20,8 @@ import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.se
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
 import { FILL_MAX_BRICKS } from '../../src/board-fill/dto/fill.dto';
+import { bricksOfRound, planRounds, spanOfGroup } from '../../src/board-fill/fill-rounds';
 import type { AuthenticatedUser } from '../../src/common/interfaces/authenticated-user.interface';
-import { bricksOfRound, planRounds, spanOfGroup } from '../../web/lib/fill-rounds';
 
 /** A tray brick, as the judge script reads it (the fields asked here). */
 interface Brick {
