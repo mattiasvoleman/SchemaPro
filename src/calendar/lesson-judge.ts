@@ -385,8 +385,10 @@ export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: 
   const said: LessonRefusalParams = change === 'CUT' ? { cut: 1 } : change === 'MERGED' ? { merged: 1 } : {};
   // What takes part beside the locked lessons when they do not leave the class no break alone (class-lunch.ts `causes`): the class's own reservations, the stage's frame and its servings (`also`: closed, declared, served, and their combinations).
   const also: LessonRefusalParams = verdict.also !== undefined && verdict.also !== '' ? { also: verdict.also } : {};
+  // Lessons of the odd weeks and of the even weeks are counted together, and the sentence says so: each week on its own may have a break (g784 LÅG 3).
+  const bothWeeks: LessonRefusalParams = verdict.bothWeeks ? { bothWeeks: 1 } : {};
   return verdict.kind === 'NO_BREAK'
-    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said }
+    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said, ...bothWeeks }
     : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period, ...said };
 }
 
