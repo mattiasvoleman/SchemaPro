@@ -27,7 +27,9 @@
  *        unless the field is one that makes it another lesson (subject, class, other classes, named pupils);
  *   (ug) two lessons of one class and subject at the same hour on two days, their teachers swapped in the version: each keeps its id, its day and its
  *        rows, and the vikarie on a Monday row is still on a Monday row;
- *   (uh) a version that differs only in the co-teacher: the lesson keeps its id, the publication moves no row, and the new value is in the snapshot.
+ *   (uh) a version that differs only in the co-teacher: the lesson keeps its id, the publication moves no row, and the new value is in the snapshot;
+ *   (um) Utkast, then Direkt: a lesson the version has on the tray has been given the older rows of another lesson by a publication since (S2): the
+ *        restore takes them, it does not move them to the tray's day and hour.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */

@@ -55,7 +55,15 @@
  *        deletion removes a lesson;
  *   (rg) in utkast the restore writes no calendar row, and a school with nothing published is asked nothing;
  *   (rh) a publication of a later window that is inserting rows under the old lessons while the restore is at its delete of the lessons that go is
- *        waited for: no row of it is stranded (before: every row of the window was an orphan and the next publication doubled it).
+ *        waited for: no row of it is stranded (before: every row of the window was an orphan and the next publication doubled it);
+ *   (t1) a lesson the version has on the tray, with no row when it was saved and published since: the rows go, they are not moved to the tray's
+ *        day and hour; hand work on them is asked about, and after the safety version the next publication lays the lesson out again (S2);
+ *   (t2) the same with rows when the version was saved: those go back, and the ones published since go;
+ *   (t3) laid, published and put on the tray again before the restore: the rows go;
+ *   (t4) a lesson the version has placed and had not published then: its rows follow it to the version's place;
+ *   (t5) rows taken and laid again since the save are put back, however new they are;
+ *   (t6) a version saved before the weeks were recorded goes by when a row was made;
+ *   (t7) the other way round, placed in the version and on the tray now: nothing is moved or taken.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */
@@ -1329,7 +1337,7 @@ async function main(): Promise<void> {
       svc.masters.update(lessonId, { isParked: false, dayOfWeek, startTime, endTime }, s.admin);
     const whereAre = async (ids: string[]) => [...new Set((await clockOf(ids, 'Europe/Stockholm')).map((row) => `${row.dow} ${row.starts}`))].sort();
 
-    await check('(rp) on the tray with no row when the version was saved, laid and published since: the restore takes the rows, it does not move them to the tray\'s time', async () => {
+    await check('(t1) on the tray with no row when the version was saved, laid and published since: the restore takes the rows, it does not move them to the tray\'s time', async () => {
       await inSchool('p', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await park(s, svc, s.wednesday);
@@ -1360,7 +1368,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp2) on the tray with its published rows when the version was saved: those rows go back, and the ones published since go', async () => {
+    await check('(t2) on the tray with its published rows when the version was saved: those rows go back, and the ones published since go', async () => {
       await inSchool('p2', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-12-20' }, s.admin);
@@ -1379,7 +1387,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp3) laid, published and put on the tray again before the restore: rows of a time the version\'s tray never had are taken too', async () => {
+    await check('(t3) laid, published and put on the tray again before the restore: rows of a time the version\'s tray never had are taken too', async () => {
       await inSchool('p3', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await park(s, svc, s.wednesday);
@@ -1395,7 +1403,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp4) a lesson the version has placed but had not published: its rows follow it to the version\'s place, as when it is moved by hand', async () => {
+    await check('(t4) a lesson the version has placed but had not published: its rows follow it to the version\'s place, as when it is moved by hand', async () => {
       await inSchool('p4', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await publish(s, svc);
@@ -1411,7 +1419,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp5) on the tray with its rows when saved, the rows of half the weeks taken and laid again since: every week it had is put back, however new the row', async () => {
+    await check('(t5) on the tray with its rows when saved, the rows of half the weeks taken and laid again since: every week it had is put back, however new the row', async () => {
       await inSchool('p5', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await publish(s, svc);
@@ -1433,7 +1441,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp6) a version saved before the weeks were recorded: the rows made since the save go and the older ones go back', async () => {
+    await check('(t6) a version saved before the weeks were recorded: the rows made since the save go and the older ones go back', async () => {
       await inSchool('p6', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-12-20' }, s.admin);
@@ -1453,7 +1461,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(rp7) the other way round: placed and published in the version, on the tray now: the restore leaves every row as it stood, the vikarie with it, and nothing is moved or taken', async () => {
+    await check('(t7) the other way round: placed and published in the version, on the tray now: the restore leaves every row as it stood, the vikarie with it, and nothing is moved or taken', async () => {
       await inSchool('p7', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
         await publish(s, svc);
@@ -1464,7 +1472,7 @@ async function main(): Promise<void> {
         await publish(s, svc);
 
         const restored = await svc.versions.restore(version.id, s.admin);
-        console.log('     (rp7)', JSON.stringify(restored.calendar));
+        console.log('     (t7)', JSON.stringify(restored.calendar));
         const after = await rowsUnder(s, s.wednesday);
         assert.deepEqual(after.map((row) => row.id).sort(), before.map((row) => row.id).sort());
         assert.deepEqual(await whereAre(after.map((row) => row.id)), ['3 10:00:00']);
