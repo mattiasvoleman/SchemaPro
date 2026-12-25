@@ -8,9 +8,11 @@
  *
  * `--dump` skriver det databasen sedan håller, i veckans egna id:n, så att motorns oberoende kontroll kan läsa samma schema (`unplaced.py check`).
  * En *Ta in* som nekas skriver ingenting; partiet delas då i två halvor tills de nekade brickorna står ensamma.
+ * Skriptet vägrar en skola som seedens skydd inte känner igen som Provskolan, och ett bräde som inte är tomt.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { Logger } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
@@ -20,9 +22,12 @@ import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { PossibleTimesService } from '../../src/calendar/possible-times.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
+import { refusalText } from '../../src/demo-school/demo-guard';
 import { classesWithoutBreakAmong } from '../../src/swaps/lunch-break';
 import { readSwapData } from '../../src/swaps/swap-snapshot';
+import { deleteSeedSchool } from '../../prisma/demo-reset';
 import { planProvskola, type WeekDocument } from '../../prisma/provskola';
 import { PROVSKOLAN, REPO_WEEK } from '../../prisma/seed-provskola';
 
@@ -58,6 +63,16 @@ async function main(): Promise<void> {
   const teacherName = new Map(plan.teachers.map((row) => [docOf(row.id), row.lastName]));
   const roomName = new Map(plan.rooms.map((row) => [docOf(row.id), row.name]));
 
+  // The guard the seeder has (prisma/demo-reset.ts), asked without writing: the school under the slug must be Provskolan as the seed made it.
+  const guard = new PrismaClient({ adapter: createPgAdapter(ownerUrl) });
+  try {
+    const verdict = await deleteSeedSchool(guard, PROVSKOLAN, { write: false });
+    if (verdict.kind === 'ABSENT') throw new Error('There is no provskolan: run npm run db:seed-provskola first.');
+    if (verdict.kind === 'REFUSED') throw new Error(refusalText(verdict.refusal, PROVSKOLAN));
+  } finally {
+    await guard.$disconnect();
+  }
+
   const owner = new Client({ connectionString: ownerUrl });
   await owner.connect();
   const api = new PrismaService();
@@ -72,6 +87,9 @@ async function main(): Promise<void> {
   const admin = (await owner.query(`SELECT u.id, u."authId", u."schoolId" FROM "Users" u JOIN "Schools" s ON s.id = u."schoolId" WHERE s.slug = 'provskolan' AND u.role = 'SCHOOL_ADMIN'`)).rows[0];
   if (!admin) throw new Error('There is no provskolan: run npm run db:seed-provskola first.');
   const yearId: string = (await owner.query(`SELECT id FROM "AcademicYears" WHERE "schoolId" = $1 AND "isActive"`, [admin.schoolId])).rows[0].id;
+  // Only onto an empty board: the parts are written one after another, so a board that already holds lessons can be left half written when a post runs out of bricks.
+  const standing: number = (await owner.query(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "schoolId" = $1 AND "academicYearId" = $2`, [admin.schoolId, yearId])).rows[0].n;
+  if (standing > 0) throw new Error(`The board is not empty (${standing} lessons): run npm run db:seed-provskola -- --reset first.`);
   const user: AuthenticatedUser = { authId: admin.authId, role: Role.SCHOOL_ADMIN, userId: admin.id, schoolId: admin.schoolId, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false };
 
   const roomIds = new Map((await owner.query(`SELECT id, name FROM "Rooms" WHERE "schoolId" = $1`, [admin.schoolId])).rows.map((row) => [row.name as string, row.id as string]));

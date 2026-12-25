@@ -9,11 +9,12 @@ refused by name (`refuse_unbuilt`).
     python benchmarks/unplaced.py lock <week.json> <laid.json>                       # does the model, held to a laid schedule, say what the schedule's maker says?
     python benchmarks/unplaced.py trim <week.json> <laid.json> [--dump valid.json]    # the largest valid part of a laid schedule, every lesson kept at its time
     python benchmarks/unplaced.py check <week.json> <laid.json>                      # is a laid schedule valid? (the independent check, and the engine on it as pins)
-    python benchmarks/unplaced.py run <week.json> --road a|b|c|e|g [--hint laid.json] [--budget 540] [--seed 1] [--workers 8] [--out rows.jsonl] [--dump best.json]
+    python benchmarks/unplaced.py run <week.json> --road a|b|c|e|g [--hint laid.json] [--budget 540] [--seed 1] [--workers 8] [--pooled-rooms] [--out rows.jsonl] [--dump best.json]
 
 `a`: the whole week at once, with the hint as a complete starting solution. `c`: the same with no hint. `g`: the engine's own answer (Generera today), for comparison. `b`: a large neighbourhood search of its own over the same model:
 free a part, keep the rest where it stands, solve for a few seconds, keep the answer when it lays no fewer, and again until the budget is spent.
 `e`: the same search with the engine's own model as each step (unplaced_engine.py); it needs `--hint`, and `--rooms` and `--batch` choose how a step is asked.
+`--pooled-rooms` (roads a, b and c) counts rooms by class also where every week and odd or even weeks meet: an empty start runs it first and the count above from its `--dump`.
 
 `<week.json>` is a document of first-schedule-export.py (or form_week.py); `<laid.json>` is what first-schedule-fill.ts --dump or first-schedule-chain.ts --dump wrote.
 """
@@ -75,8 +76,8 @@ def refuse_unbuilt(request: OptimizeScheduleRequest) -> None:
             unbuilt.append(name)
     if request.placement_rules is not None:
         unbuilt.append("placement_rules")
-    if request.rules is not None and getattr(request.rules, "lunch_seats", None):
-        unbuilt.append("lunch seats")
+    if request.rules is not None and request.rules.dining_seats is not None:
+        unbuilt.append("dining_seats")
     if request.lunch_per_period:
         unbuilt.append("lunch_per_period")
     for constraint in request.constraints:
@@ -110,7 +111,7 @@ class State:
 class Week:
     """What a request says, cut into the lessons and the rows a model is built of. Built once; read by every build."""
 
-    def __init__(self, document: dict) -> None:
+    def __init__(self, document: dict, *, pooled_rooms: bool = False) -> None:
         self.document = document
         self.request = OptimizeScheduleRequest.model_validate(document["request"])
         refuse_unbuilt(self.request)
@@ -121,13 +122,19 @@ class Week:
         self.days = len(grid.schedule_days)
         lattice = self.lattice = _start_lattice(_start_step(request, grid), grid.horizon)
 
-        # Rooms by class: two rooms are one class when every requirement treats them alike.
+        # Rooms by class: two rooms are one class when every requirement treats them alike. A class counts its rooms week by week, and a lesson of every week needs ONE
+        # room free in both, which the count does not see (room_allocator.py has the case). So where one class of rooms may be asked for both by a lesson of every week
+        # and by an odd or even one, each of its rooms is a class of its own. `pooled_rooms` counts them by class whatever the weeks: the search starts far faster from an
+        # empty week, and a lesson the count cannot give a room is left out of the answer (lessons_of).
+        alternates = [weeks_of(requirement) is not None for requirement in request.requirements]
         signatures: dict[tuple, list[int]] = defaultdict(list)
         for index, room in enumerate(request.rooms):
-            signatures[tuple(self.solver._room_allowed(room, requirement) for requirement in request.requirements)].append(index)
+            allowed = tuple(self.solver._room_allowed(room, requirement) for requirement in request.requirements)
+            mixed = not pooled_rooms and len({odd_or_even for odd_or_even, takes in zip(alternates, allowed) if takes}) == 2
+            signatures[(allowed, index if mixed else None)].append(index)
         self.room_classes = list(signatures.values())
         position = {requirement.id: k for k, requirement in enumerate(request.requirements)}
-        class_signature = list(signatures.keys())
+        class_signature = [allowed for allowed, _ in signatures]
 
         closed: dict[object, list[tuple[int, int]]] = defaultdict(list)
         for constraint in request.constraints:
@@ -214,6 +221,8 @@ class Week:
                     if declared is not None:
                         domain = domain.intersection_with(declared)
                     flat = domain.FlattenedIntervals()
+                    if not flat:
+                        raise SystemExit(f"no lunch start is left for group {group} on weekday {weekday}: the engine refuses the week")
                     self.lunch_domain[(group, day)] = [v for i in range(0, len(flat), 2) for v in range(flat[i], flat[i + 1] + 1)]
         self.max_per_day = rules.max_lessons_per_day_per_group if rules is not None else None
 
@@ -427,6 +436,10 @@ def assign_rooms(week: Week, state: State) -> dict[int, int]:
 
 def lessons_of(week: Week, state: State) -> list[dict]:
     rooms = assign_rooms(week, state)
+    for peers in week.peers.values():  # a block's k-th lessons stand together or not at all: one left without a room takes the others with it
+        if any(i in state.placed and i not in rooms for i in peers):
+            for i in peers:
+                rooms.pop(i, None)
     out = []
     for i, (start, _) in sorted(state.placed.items()):
         if i not in rooms:
@@ -972,6 +985,7 @@ def main() -> int:
     parser.add_argument("--hint")
     parser.add_argument("--rooms", choices=("held", "free", "adaptive"), default="held", help="road e: what a held lesson's room is")
     parser.add_argument("--batch", action="store_true", help="road e: add several lessons a step")
+    parser.add_argument("--pooled-rooms", action="store_true", help="count rooms by class also where odd or even weeks and every week meet: the first part of an empty start")
     parser.add_argument("--budget", type=float, default=540.0)
     parser.add_argument("--each", type=float, default=4.0)
     parser.add_argument("--workers", type=int, default=8)
@@ -980,7 +994,7 @@ def main() -> int:
     parser.add_argument("--dump")
     args = parser.parse_args()
     document = json.loads(Path(args.week).read_text())
-    week = Week(document)
+    week = Week(document, pooled_rooms=args.pooled_rooms)
     total = len(week.lessons)
 
     def laid_state(path: str) -> State:
