@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { INSTANCE_NAME } from '../optimization/generate-runs';
 import { SCHEDULE_BUSY } from '../optimization/regeneration-lock';
+import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import {
   FIRST_SCHEDULE_ALREADY_RUNNING,
   FIRST_SCHEDULE_ERRORS,
@@ -15,6 +16,7 @@ import {
   FIRST_SCHEDULE_NOT_UNDOABLE,
   FIRST_SCHEDULE_NOTHING_TO_LAY,
   FIRST_SCHEDULE_UNDONE,
+  FIRST_SCHEDULE_VERSION_GONE,
 } from './first-schedule.codes';
 import { FIRST_SCHEDULE_SWEEP_JOB, FIRST_SCHEDULE_VERSION_NAME, FirstScheduleService } from './first-schedule.service';
 import type { FirstScheduleDoors } from './first-schedule.steps';
@@ -259,6 +261,31 @@ describe('two runs at a time', () => {
   };
   const view = { bricks: [], lessons: 1, laid: 1, groups: new Map() };
 
+  it('hands the turn on and keeps count: a run started while two work waits, also after one has passed its turn', async () => {
+    const h = harness();
+    const boards = new Map<string, ReturnType<typeof gate>>();
+    const boardOf = (id: string) => boards.get(id) ?? boards.set(id, gate(view)).get(id)!;
+    const started: string[] = [];
+    h.writer.doorsFor.mockImplementation((state: RunState) => {
+      started.push(state.runId);
+      return { ...h.doors, read: boardOf(state.runId).read as never };
+    });
+    const start = async (id: string) => {
+      h.tx.firstScheduleRun.create.mockResolvedValueOnce({ id });
+      await h.service.start({ academicYearId: `year-of-${id}` }, user);
+      for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    };
+    for (const id of ['run-1', 'run-2', 'run-3']) await start(id);
+    expect(started).toEqual(['run-1', 'run-2']);
+    boardOf('run-1').open();
+    for (let tick = 0; tick < 40; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toEqual(['run-1', 'run-2', 'run-3']);
+    await start('run-4');
+    expect(started).toEqual(['run-1', 'run-2', 'run-3']);
+    for (const id of ['run-2', 'run-3', 'run-4']) boardOf(id).open();
+    await h.done();
+  });
+
   it('works two and lets the third wait, pending and alive, until one is done', async () => {
     const h = harness();
     const board = gate(view);
@@ -418,6 +445,33 @@ describe('the task', () => {
     expect(locks).toBe(4);
     expect(failureOf(h)!.data.errorCode).toBe(SCHEDULE_BUSY);
     expect(h.writer.doorsFor).not.toHaveBeenCalled();
+  });
+
+  it('tries a failure that is not a changed board only once', async () => {
+    const h = harness();
+    h.versions.snapshotInTransaction.mockRejectedValue(new Error('down'));
+    await start(h);
+    expect(h.versions.snapshotInTransaction).toHaveBeenCalledTimes(1);
+    expect(failureOf(h)!.data.errorCode).toBe(FIRST_SCHEDULE_FAILED);
+  });
+
+  it('waits out a publication before it saves its version, longer than the three tries of a hand edit', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const h = harness();
+      let holding = 5;
+      h.versions.snapshotInTransaction.mockImplementation(async () => {
+        if (holding-- > 0) throw new ConflictException({ message: 'Publicering pågår.', code: PUBLISH_IN_PROGRESS });
+        return { id: 'version' };
+      });
+      await h.service.start({ academicYearId: 'year' }, user);
+      for (let second = 0; second < 8; second += 1) await jest.advanceTimersByTimeAsync(1_000);
+      await h.done();
+      expect(h.versions.snapshotInTransaction).toHaveBeenCalledTimes(6);
+      expect(failureOf(h)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('begins nothing when the row is not pending any more', async () => {
@@ -615,6 +669,17 @@ describe('continue', () => {
     await expect(h.service.continueRun('run-1', user)).rejects.toThrow('down');
   });
 
+  it('refuses a run whose version has been removed: what it laid next would have no way back', async () => {
+    const h = harness();
+    h.tx.firstScheduleRun.findUnique.mockResolvedValue(stopped());
+    h.tx.firstScheduleRun.findFirst.mockResolvedValue({ id: 'run-1' });
+    h.tx.scheduleVersion.findUnique.mockResolvedValue(null);
+    await expect(codeOf(h.service.continueRun('run-1', user))).resolves.toBe(FIRST_SCHEDULE_VERSION_GONE);
+    expect(h.tx.scheduleVersion.findUnique.mock.calls[0]![0].where).toEqual({ id: 'version' });
+    expect(h.tx.$executeRaw.mock.calls.some((call) => (call[0] as { strings?: string[] }).strings?.join('?').includes('"attempt" + 1'))).toBe(false);
+    expect(h.writer.doorsFor).not.toHaveBeenCalled();
+  });
+
   it('carries over a row with no version yet as a run that will save one', async () => {
     const h = harness();
     h.tx.firstScheduleRun.findUnique.mockResolvedValue(stopped({ status: 'FAILED', versionId: null, boardState: null }));
@@ -740,6 +805,38 @@ describe('the panel’s read', () => {
     const { result } = await read(rowOf({ status: 'RUNNING', leaseUntil: new Date(Date.now() - 1000), finishedAt: null }));
     expect(result.run).toMatchObject({ status: 'FAILED', errorCode: 'FIRST_SCHEDULE_ABANDONED', canContinue: true });
     expect(result.run!.error).toBe(FIRST_SCHEDULE_ERRORS['FIRST_SCHEDULE_ABANDONED']);
+  });
+
+  it('says that something was published since the version was saved, with the school’s publication mode now', async () => {
+    for (const mode of ['DIRECT', 'DRAFT'] as const) {
+      const { h, result } = await read(rowOf(), (value) => {
+        value.tx.timetablePublication.count.mockResolvedValue(1);
+        const otherwise = value.tx.$queryRaw.getMockImplementation()!;
+        value.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (query.strings?.join('?').includes('school_publish_mode') ? [{ mode }] : otherwise(query)));
+      });
+      expect(result.run!.publishedSince).toBe(mode);
+      expect(h.tx.timetablePublication.count.mock.calls[0]![0].where).toEqual({
+        academicYearId: 'year',
+        outcome: 'PUBLISHED',
+        kind: { not: 'REFILL' },
+        publishedAt: { gt: new Date('2026-12-25T10:00:00Z') },
+      });
+    }
+  });
+
+  it('says nothing published when nothing was, and asks it only of a run that can be undone', async () => {
+    const none = await read(rowOf(), (value) => value.tx.timetablePublication.count.mockResolvedValue(0));
+    expect(none.result.run!.publishedSince).toBeNull();
+    const changed = await read(rowOf({ othersWroteAt: new Date() }), (value) => value.tx.scheduleChangeLog.findFirst.mockResolvedValue(null));
+    expect(changed.result.run!.publishedSince).toBeNull();
+    expect(changed.h.tx.timetablePublication.count).not.toHaveBeenCalled();
+  });
+
+  it('does not offer Fortsätt on a stopped run whose version is gone', async () => {
+    const { result } = await read(rowOf({ status: 'STOPPED' }), (value) => value.tx.scheduleVersion.findUnique.mockResolvedValue(null));
+    expect(result.run).toMatchObject({ canContinue: false, canUndo: false, versionId: null });
+    const never = await read(rowOf({ status: 'FAILED', versionId: null }));
+    expect(never.result.run!.canContinue).toBe(true);
   });
 
   it('offers neither on a run that is undone, or whose version is gone', async () => {

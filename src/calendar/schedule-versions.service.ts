@@ -10,7 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { grundschemaState } from './grundschema-state';
-import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
+import { firstScheduleRunning, versionHasRunningFirstSchedule, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
@@ -793,10 +793,16 @@ export class ScheduleVersionsService {
     return this.prisma.withRls(user, async (tx) => {
       const version = await tx.scheduleVersion.findUnique({
         where: { id: versionId },
-        select: { id: true },
+        select: { id: true, academicYearId: true },
       });
       if (!version) {
         throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
+      }
+      // The version a run of Lägg ett första schema saved is not taken from under it. Said at once, and again under the year's lock, which a start and a *Fortsätt* hold.
+      if (await versionHasRunningFirstSchedule(tx, versionId)) throw firstScheduleRunning();
+      if ((await tx.firstScheduleRun.count({ where: { versionId } })) > 0) {
+        await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
+        if (await versionHasRunningFirstSchedule(tx, versionId)) throw firstScheduleRunning();
       }
       await tx.scheduleVersion.delete({ where: { id: versionId } });
       return { id: versionId };

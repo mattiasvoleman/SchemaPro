@@ -6,7 +6,9 @@ import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { GrundschemaDigests } from '../calendar/grundschema-state';
 import type { SwapProposalView } from '../swaps/swaps.service';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, RunGone, strangersBeside, type RunControl, type RunState } from './first-schedule.writer';
+import { ConflictException } from '@nestjs/common';
+import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
+import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, PUBLICATION_TRIES, RunGone, strangersBeside, waitedOutPublication, type RunControl, type RunState } from './first-schedule.writer';
 
 const lesson = (digest: string, isLocked = false, isGenerated = true) => ({ digest, isLocked, isGenerated });
 const digests = (state: string, lessons: Record<string, ReturnType<typeof lesson>>): GrundschemaDigests => ({ state, lessons: new Map(Object.entries(lessons)) });
@@ -173,6 +175,31 @@ describe('the writes of a run', () => {
     expect(update.values).toContain(true);
   });
 
+  it('writes the row of a run that was asked to stop meanwhile too: the write that was on its way stands', async () => {
+    const h = primed(digests('before', {}), digests('after', {}));
+    const { write } = h.writer.writeOf(stateOf());
+    await enterAndRecord(write, { laid: [], moved: [] }, h.tx);
+    const update = h.tx.$executeRaw.mock.calls.at(-1)![0] as { strings: string[] };
+    expect(update.strings.join('?')).toContain(`"status" IN ('RUNNING', 'STOPPING')`);
+  });
+
+  it('takes the school’s publication lock before the year’s, as every writer does', async () => {
+    const h = primed(digests('before', {}), digests('after', {}));
+    const taken: string[] = [];
+    const sqlOf = (first: unknown) => (Array.isArray(first) ? first.join('?') : ((first as { strings?: string[] }).strings?.join('?') ?? ''));
+    const rows = h.tx.$queryRaw.getMockImplementation()!;
+    h.tx.$queryRaw.mockImplementation(async (first: unknown) => {
+      if (sqlOf(first).includes('app.enter_grundschema_write')) taken.push('publication');
+      return rows(first);
+    });
+    h.tx.$executeRaw.mockImplementation(async (first: unknown) => {
+      if (sqlOf(first).includes('pg_advisory_xact_lock')) taken.push('year');
+      return 1;
+    });
+    await h.writer.writeOf(stateOf()).write.enter!(h.tx as never);
+    expect(taken).toEqual(['publication', 'year']);
+  });
+
   it('takes the write back when the row is not this attempt’s any more', async () => {
     const h = primed(digests('before', {}), digests('after', {}));
     h.tx.$executeRaw.mockResolvedValue(0);
@@ -264,7 +291,7 @@ describe('the doors', () => {
 
   it('asks Gör plats as the lay form does: the best free room goes with the brick, and only a free one of rank 1', async () => {
     const h = harness();
-    h.whatFits.roomChoices.mockResolvedValue({ rooms: [{ state: 'TAKEN', rank: 1, roomId: 'no' }, { state: 'FREE', rank: 1, roomId: 'yes' }] });
+    h.whatFits.roomChoices.mockResolvedValue({ rooms: [{ state: 'TAKEN', rank: 1, roomId: 'no' }, { state: 'FREE', rank: 2, roomId: 'second' }, { state: 'FREE', rank: 1, roomId: 'yes' }] });
     h.swaps.suggest.mockResolvedValue({ proposals: [{ id: 'first' }], makeRoom: {} });
     const state = stateOf();
     const doors = h.writer.doorsFor(state, control());
@@ -358,5 +385,52 @@ describe('the doors', () => {
     const doors = harness().writer.doorsFor(stateOf(), control());
     expect(doors.recover(new Error('x'))).toBeNull();
     expect(doors.now()).toBeGreaterThan(0);
+  });
+});
+
+describe('a publication that holds the school’s lock (review of #797)', () => {
+  const held = () => new ConflictException({ message: 'Publicering pågår.', code: PUBLISH_IN_PROGRESS });
+
+  it('is waited out, and the write goes through', async () => {
+    const write = jest.fn().mockRejectedValueOnce(held()).mockRejectedValueOnce(held()).mockResolvedValue('written');
+    await expect(waitedOutPublication(write, () => false, 0)).resolves.toBe('written');
+    expect(write).toHaveBeenCalledTimes(3);
+  });
+
+  it('ends on a stop, on any other failure, and after PUBLICATION_TRIES', async () => {
+    const stopped = jest.fn().mockRejectedValue(held());
+    await expect(waitedOutPublication(stopped, () => true, 0)).rejects.toMatchObject({ response: { code: PUBLISH_IN_PROGRESS } });
+    expect(stopped).toHaveBeenCalledTimes(1);
+
+    const other = jest.fn().mockRejectedValue(new Error('down'));
+    await expect(waitedOutPublication(other, () => false, 0)).rejects.toThrow('down');
+    expect(other).toHaveBeenCalledTimes(1);
+
+    const forever = jest.fn().mockRejectedValue(held());
+    await expect(waitedOutPublication(forever, () => false, 0)).rejects.toMatchObject({ response: { code: PUBLISH_IN_PROGRESS } });
+    expect(forever).toHaveBeenCalledTimes(PUBLICATION_TRIES);
+  });
+
+  it('is waited out by Ta in and by both writes of Gör plats', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const h = harness();
+      h.fill.apply.mockRejectedValueOnce(held()).mockResolvedValue({ laid: [{}], moved: [] });
+      h.tray.lay.mockRejectedValueOnce(held()).mockResolvedValue({});
+      h.swaps.apply.mockRejectedValueOnce(held()).mockResolvedValue({});
+      const doors = h.writer.doorsFor(stateOf(), control());
+      const lay = { slot: { dayOfWeek: 2, startMinutes: 540 }, roomId: 'r' };
+      const move = { lessonId: 'a', from: { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 }, to: { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 } };
+      const all = Promise.all([
+        doors.take({ basis: 'b', placed: [], moved: [] } as unknown as FillProposal),
+        doors.writeRoom(brick, { lay, moves: [] } as unknown as SwapProposalView),
+        doors.writeRoom(brick, { lay, moves: [move] } as unknown as SwapProposalView),
+      ]);
+      await jest.advanceTimersByTimeAsync(1_000);
+      await expect(all).resolves.toEqual([{ laid: 1, moved: 0 }, { laid: 1, moved: 0 }, { laid: 1, moved: 1 }]);
+      expect([h.fill.apply.mock.calls.length, h.tray.lay.mock.calls.length, h.swaps.apply.mock.calls.length]).toEqual([2, 2, 2]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

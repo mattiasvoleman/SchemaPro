@@ -2347,6 +2347,42 @@ describe('ScheduleVersionsService', () => {
       );
       expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
     });
+
+    const lockTaken = () => tx.$executeRaw.mock.calls.some((call) => JSON.stringify(call[0]).includes('pg_advisory_xact_lock'));
+
+    it('refuses the version a run of Lägg ett första schema is going on, at once', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      tx.firstScheduleRun.count.mockResolvedValue(1);
+
+      await expect(service.remove(VERSION_ID, testUser())).rejects.toMatchObject({ response: { code: 'FIRST_SCHEDULE_RUNNING' } });
+      expect(tx.firstScheduleRun.count.mock.calls[0]![0].where).toEqual({
+        versionId: VERSION_ID,
+        status: { in: ['PENDING', 'RUNNING', 'STOPPING'] },
+        leaseUntil: { gt: expect.any(Date) },
+      });
+      expect(lockTaken()).toBe(false);
+      expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('asks again under the year’s lock when a run stands on the version: one that was continued meanwhile refuses it', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      // Not going at first, the version is a run’s, and going once the lock is taken.
+      tx.firstScheduleRun.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+
+      await expect(service.remove(VERSION_ID, testUser())).rejects.toMatchObject({ response: { code: 'FIRST_SCHEDULE_RUNNING' } });
+      expect(tx.firstScheduleRun.count.mock.calls[1]![0].where).toEqual({ versionId: VERSION_ID });
+      expect(lockTaken()).toBe(true);
+      expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes the version of a run that has ended, under the year’s lock', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      tx.firstScheduleRun.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+
+      await expect(service.remove(VERSION_ID, testUser())).resolves.toEqual({ id: VERSION_ID });
+      expect(lockTaken()).toBe(true);
+      expect(tx.scheduleVersion.delete).toHaveBeenCalled();
+    });
   });
 });
 

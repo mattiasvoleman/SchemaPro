@@ -6,12 +6,12 @@ import { MASTER_LESSON_REFUSED } from '../calendar/lesson-refusal';
 import { BOARD_FILL_TIMED_OUT } from '../common/problems';
 import { isWriteConflict, WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { SCHEDULE_BUSY } from '../optimization/regeneration-lock';
-import { isLockTimeout } from '../publication/publish-mode';
+import { isLockTimeout, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
 import { SWAP_STALE } from '../swaps/swaps.service';
 
 /** The board was another than the question read, or somebody held it: nothing was written, and the next step reads it again. */
-const CHANGED: ReadonlySet<string> = new Set([BOARD_FILL_STALE, SWAP_STALE, REQUIREMENT_PLACEMENTS_STALE, SCHEDULE_BUSY, WRITE_CONFLICT, BOARD_FILL_TIMED_OUT]);
+const CHANGED: ReadonlySet<string> = new Set([BOARD_FILL_STALE, SWAP_STALE, REQUIREMENT_PLACEMENTS_STALE, SCHEDULE_BUSY, WRITE_CONFLICT, BOARD_FILL_TIMED_OUT, PUBLISH_IN_PROGRESS]);
 /**
  * A check said no, and nothing was written: the step is left and the run goes on. DIRECT_REACH_UNANSWERED is not among them: it is a question for a person (a change that
  * reaches families in Direkt), asked before the run starts (first-schedule.service.ts), and one met mid-way (the school changed its mode) ends the run with that code.

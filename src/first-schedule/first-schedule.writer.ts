@@ -15,9 +15,9 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { abandonedAt } from '../optimization/generate-runs';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { enterGrundschemaWrite, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { SwapsService, type SwapProposalView } from '../swaps/swaps.service';
-import { recoverOf } from './first-schedule.recover';
+import { recoverOf, refusalCodeOf } from './first-schedule.recover';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
 import type { BoardView, FirstScheduleDoors, MakeRoomAnswer, StepAt, StepWritten } from './first-schedule.steps';
 
@@ -76,6 +76,23 @@ export function strangersBeside(before: GrundschemaDigests, after: GrundschemaDi
   return false;
 }
 
+/**
+ * A publication (or a preview of one) holds the school's lock for as long as it takes, up to the 120 s of a statement, and a write waits only 5 s for it: it is waited
+ * out here, a stop read between the tries. One that outlasts every try is a CHANGED board like any other (recoverOf): nothing was written.
+ */
+export const PUBLICATION_TRIES = 30;
+export const PUBLICATION_PAUSE_MS = 1_000;
+export async function waitedOutPublication<T>(write: () => Promise<T>, stopAsked: () => boolean, pauseMs: number = PUBLICATION_PAUSE_MS): Promise<T> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await write();
+    } catch (error) {
+      if (tries >= PUBLICATION_TRIES || refusalCodeOf(error) !== PUBLISH_IN_PROGRESS || stopAsked()) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    }
+  }
+}
+
 /** What one write left, kept aside until its transaction has committed. */
 interface Pending {
   boardState: string;
@@ -107,6 +124,7 @@ export class FirstScheduleWriter {
   doorsFor(state: RunState, control: RunControl): FirstScheduleDoors {
     const groups = new Map<string, { name: string; gradeLevel: number | null; own: number | null }>();
     const search = () => ({ frozen: state.frozen, budgetMs: JOB_PROPOSAL_MS });
+    const stopAsked = () => control.stopping || control.lost || control.interrupted;
     return {
       read: () => this.read(state, groups),
       propose: (bricks, mayMove) =>
@@ -120,11 +138,11 @@ export class FirstScheduleWriter {
           state.user,
           search(),
         ),
-      take: (proposal) => this.take(state, proposal),
+      take: (proposal) => waitedOutPublication(() => this.take(state, proposal), stopAsked),
       makeRoom: (brick, time) => this.makeRoom(state, brick, time),
-      writeRoom: (brick, proposal) => this.writeRoom(state, brick, proposal),
+      writeRoom: (brick, proposal) => waitedOutPublication(() => this.writeRoom(state, brick, proposal), stopAsked),
       recover: recoverOf,
-      stopAsked: () => control.stopping || control.lost || control.interrupted,
+      stopAsked,
       step: (at) => this.step(state, control, at),
       now: () => Date.now(),
     };

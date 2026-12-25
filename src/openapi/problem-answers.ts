@@ -607,6 +607,7 @@ export const CONFLICT_ANSWERS: ReadonlySet<string> = new Set<string>([
   'ScheduleActivitiesController_updatePreview',
   'ScheduleExchangeController_apply',
   'ScheduleExchangeController_preview',
+  'ScheduleVersionsController_remove',
   'ScheduleVersionsController_restore',
   'ScheduleVersionsController_restoreCheck',
   'SchoolBreaksController_applyCalendar',
