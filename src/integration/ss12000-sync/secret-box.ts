@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, randomBytes, X509Certificate, type KeyObject } from 'node:crypto';
 import type { Ss12000SecretKind } from '@prisma/client';
 
 /**
@@ -121,10 +121,19 @@ export class SecretBox {
 /** The largest credential accepted, in UTF-8 bytes: a PEM key with its chain fits. */
 export const SECRET_MAX_BYTES = 16 * 1024;
 
+/** Under this an RSA key can be loaded but not used: Node 24's OpenSSL, at security level 2, refuses it in every handshake. */
+const RSA_MIN_BITS = 2048;
+
+function keyTooShort(key: KeyObject): boolean {
+  const bits = key.asymmetricKeyDetails?.modulusLength;
+  return bits !== undefined && bits < RSA_MIN_BITS;
+}
+
 /**
  * Whether a credential is what its kind says, as a code (never echoing the
- * value): a PEM key Node can load, a certificate it can parse, a token of
- * printable characters without whitespace.
+ * value): a PEM key Node can load, a certificate it can parse, neither with an
+ * RSA key too short to connect with, a token of printable characters without
+ * whitespace.
  */
 export function secretValueProblem(kind: Ss12000SecretKind, value: string): string | null {
   if (Buffer.byteLength(value, 'utf8') > SECRET_MAX_BYTES) return 'SS12000_SECRET_TOO_LARGE';
@@ -134,15 +143,13 @@ export function secretValueProblem(kind: Ss12000SecretKind, value: string): stri
       return /^[\x21-\x7e]{1,4096}$/.test(value) ? null : 'SS12000_SECRET_MALFORMED';
     case 'CLIENT_KEY_PEM':
       try {
-        createPrivateKey(value);
-        return null;
+        return keyTooShort(createPrivateKey(value)) ? 'SS12000_KEY_TOO_SHORT' : null;
       } catch {
         return 'SS12000_KEY_PEM_INVALID';
       }
     case 'CLIENT_CERT_PEM':
       try {
-        new X509Certificate(value);
-        return null;
+        return keyTooShort(new X509Certificate(value).publicKey) ? 'SS12000_KEY_TOO_SHORT' : null;
       } catch {
         return 'SS12000_CERT_PEM_INVALID';
       }

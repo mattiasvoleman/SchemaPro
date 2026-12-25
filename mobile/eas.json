@@ -5,12 +5,14 @@
   },
   "build": {
     "rastra-development": {
+      "node": "24.24.0",
       "developmentClient": true,
       "distribution": "internal",
       "environment": "development",
       "env": { "APP": "rastra", "APP_VARIANT": "development" }
     },
     "rastra-preview": {
+      "node": "24.24.0",
       "distribution": "internal",
       "environment": "preview",
       "env": { "APP": "rastra", "APP_VARIANT": "preview" },
@@ -18,6 +20,7 @@
       "android": { "buildType": "apk" }
     },
     "rastra-production": {
+      "node": "24.24.0",
       "distribution": "store",
       "environment": "production",
       "env": { "APP": "rastra", "APP_VARIANT": "production" },
