@@ -1,3 +1,4 @@
+import type { RastRow } from '../calendar/rasts-for-span';
 import { readLunchYear } from '../common/lunch-year-reads';
 import type { PlacementLock } from '../common/placement-locks';
 import { NotFoundException } from '@nestjs/common';
@@ -115,6 +116,10 @@ export interface SwapData {
   placementLocks: PlacementLock[];
   /** The school's servings (lunchsittningar), read when the school has a lunch rule: with the classes' years, when each class eats (class-lunch.ts). */
   servings: SwapFrame[];
+  /** The school's raster, which a proposal lays no lesson on (calendar/board-rasts.ts). Absent: none, as a world built by hand in a spec. */
+  rasts?: RastRow[];
+  /** "Max lektioner per dag" (LunchSettings), which a proposal brings no day past (calendar/board-day-cap.ts). Absent or null: no cap. */
+  maxLessonsPerDay?: number | null;
   /** Only the teachers who have a rule of their day, caps and the post's limits. */
   teacherRules: Map<string, TeacherDayRule>;
   /** The teachers whose rule includes a limit of their post (HR data). */
@@ -162,7 +167,7 @@ export async function readSwapData(
   const schoolId = year.schoolId;
   const basis = await rostersOfYear(tx, user, academicYearId, year);
 
-  const [lessonRows, postRows, blockRows, groupRows, constraintRows, frameRows, lunchRow, sittingRows] =
+  const [lessonRows, postRows, blockRows, groupRows, constraintRows, frameRows, lunchRow, sittingRows, rastRows] =
     await Promise.all([
       tx.masterLesson.findMany({
         where: { academicYearId, isParked: false },
@@ -234,11 +239,15 @@ export async function readSwapData(
       }),
       tx.lunchSetting.findUnique({
         where: { schoolId },
-        select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true },
+        select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, maxLessonsPerDayPerGroup: true },
       }),
       tx.lunchSitting.findMany({
         where: { academicYearId },
         select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true, isGenerated: true },
+      }),
+      tx.rast.findMany({
+        where: { schoolId },
+        select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
       }),
     ]);
 
@@ -253,7 +262,9 @@ export async function readSwapData(
   // The engine is sent the förläggningar with a room as locks of their own, not the lessons written from them (placement-locks.ts). Only the lunch rule reads them, so a school without one reads none.
   const lunch = lunchRuleOfSetting(lunchRow);
   // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
-  const lunchYear = lunch === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
+  // The förläggningar are read for the day cap as well: the engine counts them as the locks they are.
+  const maxLessonsPerDay = lunchRow?.maxLessonsPerDayPerGroup ?? null;
+  const lunchYear = lunch === null && maxLessonsPerDay === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
   const placementLocks = lunchYear?.placements ?? [];
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
@@ -376,6 +387,8 @@ export async function readSwapData(
     servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,
+    rasts: rastRows,
+    maxLessonsPerDay,
     ...(dated ? { year: { startDate: year.startDate.toISOString().slice(0, 10), endDate: year.endDate.toISOString().slice(0, 10), ...(schoolDays ? { schoolDays } : {}) } } : {}),
   };
 }

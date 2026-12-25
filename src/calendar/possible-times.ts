@@ -13,7 +13,8 @@ import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from '../swap
  *
  *   STANDS      where the lesson already stands.
  *   CLOSED      a rule shuts the stretch whatever else is there: the stage's ramtid (FRAME), the class's meal (LUNCH), a weekly
- *               rule on the årskurs (GRADE_RULE), another school's hold on a shared teacher or a room (OTHER_SCHOOL), or a
+ *               rule on the årskurs (GRADE_RULE), a rast of the class's years (RAST), the day already at "Max lektioner per
+ *               dag" (DAY_CAP), another school's hold on a shared teacher or a room (OTHER_SCHOOL), or a
  *               weekly row that makes the teacher, the room or the class unavailable (AVAILABILITY). The board paints it hatched,
  *               once per stretch, with the rule's name.
  *   CANDIDATE   nothing holds the teacher, the class or (a free one is found for) the room: the judge is asked, and a yes makes
@@ -49,7 +50,7 @@ export const POSSIBLE_SCORE = {
  * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
  * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
  */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'OTHER_SCHOOL' | 'AVAILABILITY' | 'CHANGEOVER';
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'OTHER_SCHOOL' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {
@@ -226,6 +227,16 @@ function lunchParamsAt(context: SwapContext, landing: Landing, leaving: Readonly
   return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period, ...board, ...(found.bothWeeks ? { bothWeeks: 1 } : {}) } : {};
 }
 
+/** What a start closed by a rast or by the day cap says of why: whose it is, and which rast or how many the day may hold. */
+function dayRuleParamsAt(context: SwapContext, landing: Landing, leaving: ReadonlySet<string>, code: 'RAST' | 'DAY_CAP'): Record<string, string | number> {
+  if (code === 'RAST') {
+    const found = context.rastAt([landing.lesson.studentGroupId, ...landing.lesson.extraGroupIds], landing.to);
+    return found ? { className: context.groupName(found.groupId), rast: found.rast.name } : {};
+  }
+  const [found] = context.dayCapPassedBy([landing], leaving);
+  return found ? { className: context.groupName(found.groupId), cap: found.cap } : {};
+}
+
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
 export function probeAt(
   world: PossibleWorld,
@@ -261,7 +272,8 @@ export function probeAt(
     }
     const board = context.boardRefusal(roomless, leaving);
     if (board !== null) {
-      closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : {} };
+      const params = board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : board === 'RAST' || board === 'DAY_CAP' ? dayRuleParamsAt(context, roomless, leaving, board) : {};
+      closed = { kind: 'CLOSED', code: board, params };
       break;
     }
     const way = context.inTheWay(roomless, vacating);
