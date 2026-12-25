@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { pristine } from '../../test/utils/pristine-source';
 import { FILL_PASSES_MAX, runFillPasses, type FillPassAnswer, type FillPassPorts } from './fill-passes';
 import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound, type RoundBrick } from './fill-rounds';
 
@@ -12,8 +13,8 @@ import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound, type
 describe('the two copies of the order', () => {
   for (const name of ['fill-rounds.ts', 'fill-passes.ts']) {
     it(`web/lib/${name} and src/board-fill/${name} are the same text`, () => {
-      const web = readFileSync(join(__dirname, '../../web/lib', name), 'utf8');
-      const gateway = readFileSync(join(__dirname, name), 'utf8');
+      const web = readFileSync(pristine(join(__dirname, '../../web/lib', name)), 'utf8');
+      const gateway = readFileSync(pristine(join(__dirname, name)), 'utf8');
       expect(gateway).toBe(web);
     });
   }

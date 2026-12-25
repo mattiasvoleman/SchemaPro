@@ -1488,6 +1488,20 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     expect(calls.indexOf('lay')).toBeLessThan(calls.indexOf('record'));
   });
 
+  it('in a run (F1), records a write of moves alone too, and fails as a whole when the record fails', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const request = { lessonId: mover.id, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    const record = jest.fn(async () => undefined);
+    const first = applyTx(world);
+    await build(world, first.tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(record).toHaveBeenCalledWith(first.tx, { laid: [], moved: [mover.id] });
+    const failure = new Error('the run could not record');
+    const again = makeWorld({ seed: 7 });
+    const failing = jest.fn(async () => Promise.reject(failure));
+    await expect(build(again, applyTx(again).tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record: failing })).rejects.toBe(failure);
+  });
+
   it('in a run, is SWAP_STALE for a move of a lesson frozen for it, and writes, lays and records nothing', async () => {
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];

@@ -33,8 +33,9 @@ export interface RunWrite extends RunSearch {
    */
   enter?(tx: PrismaClient): Promise<void>;
   /**
-   * Called in the write's own transaction, after its last write and under the locks it holds. The run records what was written there and hands it to the engine (FillReleaseService.handOverIn), so
-   * that a run cut off between two writes leaves no lesson locked that the school did not lock. What this throws takes the whole write back.
+   * Called in the write's own transaction, after its last write and under the locks it holds, so that what the run records and hands to the engine (FillReleaseService.handOverIn) is written with
+   * the write or not at all. The hand-over does not open every lock: a lesson it keeps with the school (fill-release-kept.ts: on the tray, from a förläggning, against a rule on purpose, or with
+   * another class or named pupils) stays locked though the school never locked it, so a run counts those or freezes them from the start. What this throws takes the whole write back.
    */
   record(tx: PrismaClient, written: RunWritten): Promise<void>;
 }
