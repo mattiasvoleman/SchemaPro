@@ -13,7 +13,7 @@ refused by name (`refuse_unbuilt`).
 
 `a`: the whole week at once, with the hint as a complete starting solution. `c`: the same with no hint. `g`: the engine's own answer (Generera today), for comparison. `b`: a large neighbourhood search of its own over the same model:
 free a part, keep the rest where it stands, solve for a few seconds, keep the answer when it lays no fewer, and again until the budget is spent.
-`e`: the same search with the engine's own model as each step (unplaced_engine.py); it needs `--hint`.
+`e`: the same search with the engine's own model as each step (unplaced_engine.py); it needs `--hint`, and `--rooms` and `--batch` choose how a step is asked.
 
 `<week.json>` is a document of first-schedule-export.py (or form_week.py); `<laid.json>` is what first-schedule-fill.ts --dump or first-schedule-chain.ts --dump wrote.
 """
@@ -970,6 +970,8 @@ def main() -> int:
     parser.add_argument("laid", nargs="?")
     parser.add_argument("--road", choices=("a", "b", "c", "e", "g"), default="a")
     parser.add_argument("--hint")
+    parser.add_argument("--rooms", choices=("held", "free", "adaptive"), default="held", help="road e: what a held lesson's room is")
+    parser.add_argument("--batch", action="store_true", help="road e: add several lessons a step")
     parser.add_argument("--budget", type=float, default=540.0)
     parser.add_argument("--each", type=float, default=4.0)
     parser.add_argument("--workers", type=int, default=8)
@@ -1024,7 +1026,7 @@ def main() -> int:
             raise SystemExit("road e starts from a laid schedule: give --hint")
         import unplaced_engine
 
-        lessons, info = unplaced_engine.search(document, laid_of(args.hint), budget=args.budget, workers=args.workers, seed=args.seed, each=args.each)
+        lessons, info = unplaced_engine.search(document, laid_of(args.hint), budget=args.budget, workers=args.workers, seed=args.seed, each=args.each, rooms=args.rooms, batch=args.batch)
     elif args.road == "b":
         state, info = search(week, start_state, args.budget, args.workers, args.seed, each=args.each)
         lessons = lessons_of(week, state)

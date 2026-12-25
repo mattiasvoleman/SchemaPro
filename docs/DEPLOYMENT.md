@@ -8482,13 +8482,13 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 
 The gate was 2 points over the board's end. Against the end that keeps every rule (95.7 %) B is 2.8 points over, E with free rooms 2.4 and A 1.9.
 
-**E stands still on the school's form with free rooms.** One step there, ten lessons freed and none added, needs 8.7 s, over the step's 4 s: with every pinned lesson's room open the engine has some twenty thousand room literals to decide. A hint of every room changes nothing (8.7 s). With the pinned rooms held the same step takes 0.3 s. So every step of the free-room run timed out, the ones that added nothing too. Held rooms help there and cost on the large week, where a lesson then has fewer rooms to go to.
+**E failed on the school's form in its first version.** With the pinned lessons' rooms left free every step ran out of time, also those that added nothing, so the run ended where it started: at each step the engine decides the room of every lesson of the week again, and one such step takes 8.7 s against the step's 4. A hint of every room changes nothing; with the pinned rooms held the same step takes 0.3 s. Held rooms help there and cost on the large week, where an added lesson then has fewer rooms to go to.
 
 **How fast.** After 30, 120 and 540 s: B 700, 704, 709 (the third run) and E with free rooms 695–698, 700–702, 704–714 on the large week; on the school's form B is above 98.5 % after 30 s, and E with held rooms is still climbing at 540 s. E gains a lesson or a block a step, B many.
 
 **The most the large week can hold is 719, not 724.** One teacher has 24 lessons of 90 minutes in years 4 to 7. With one Friday afternoon closed, the first start at 08:15, the last end at 14:30 (Friday 12:30) and 5 minutes between lessons, at most 19 of them fit (CP-SAT on the teacher alone, and counted by hand: 4 + 4 + 4 + 4 + 3). Provskolan's week is this week. The week check calls it `TIGHT` (one teacher full at 92 %), not impossible: minutes that fit do not say that lessons fit.
 
-**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18). On the school's form too it is in the upper years, mostly such teaching groups.
+**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18).
 
 **What moves.** Of the start's lessons, the share still at its time at the end: large week A 34–52 %, B 31–36 %, E with free rooms 11–12 %; school's form B 23–25 %, E with held rooms 28–31 %. In the same room too it is far less. This is a mode for a first schedule, not for one a school already works with.
 

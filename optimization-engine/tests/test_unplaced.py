@@ -7,6 +7,8 @@ import sys
 import uuid
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
 import unplaced  # noqa: E402
@@ -150,7 +152,8 @@ def test_what_is_kept_counts_the_time_and_then_the_room_too():
     assert (kept["sameTime"]["lessons"], kept["sameTime"]["of"], kept["sameTimeAndRoom"]["lessons"]) == (1, 2, 0)
 
 
-def test_road_e_keeps_the_lunch_of_a_class_whose_lessons_are_all_in_teaching_groups():
+@pytest.mark.parametrize(("rooms", "batch"), [("held", False), ("free", True), ("adaptive", True)])
+def test_road_e_keeps_the_lunch_of_a_class_whose_lessons_are_all_in_teaching_groups(rooms, batch):
     # 7a has no lesson of its own: what bounds its day is the lessons of the two groups its pupils sit in. A step that kept only the pairs of groups with a lesson of
     # their own laid ten here, and the class had no lunch on any day.
     document = week_of(
@@ -160,8 +163,28 @@ def test_road_e_keeps_the_lunch_of_a_class_whose_lessons_are_all_in_teaching_gro
         rules={"lunchStartTime": "08:00:00", "lunchEndTime": "10:00:00", "lunchMinutes": 30},
     )
     document["request"]["groups"] = [{"id": made_up("group/7a"), "lunchHeadcount": 20, "minGradeLevel": 7, "maxGradeLevel": 7}]
-    lessons, info = unplaced_engine.search(document, [], budget=60.0, workers=1, seed=1, each=2.0, rounds=40)
+    lessons, info = unplaced_engine.search(document, [], budget=60.0, workers=1, seed=1, each=2.0, rounds=40, rooms=rooms, batch=batch)
     assert len(lessons) == 5  # two hours and a lunch: one of the class's lessons a day
     assert (info["start"], sum(info["gains"].values())) == (0, 5)
     verdict = unplaced.check(document, lessons, engine_seconds=20.0)
     assert (verdict["problems"], verdict["engine"]) == (0, "OPTIMAL")
+
+
+def test_road_e_holds_the_rooms_when_free_rooms_run_out_of_time_and_tries_again_later(monkeypatch):
+    # The step is replaced: with the rooms free it never answers in time, held it always does and finds nothing. The third and the sixth step add nothing.
+    asked = []
+
+    def step(self, add, size, seconds, hold_rooms):
+        asked.append((add is None, hold_rooms))
+        return "day", "OPTIMAL" if hold_rooms else "UNKNOWN", 0.0, 0.0, None
+
+    monkeypatch.setattr(unplaced_engine._Search, "step", step)
+    document = week_of([post("maths", group="7a", teacher="t", lessons=1)])
+    _, info = unplaced_engine.search(document, [], budget=60.0, workers=1, seed=1, rounds=200, rooms="adaptive", batch=True)
+    assert [rooms for _, rooms in info["switches"]] == ["held"]
+    free = [index for index, (_, held) in enumerate(asked) if not held]
+    # Free up to the second step that adds nothing (the sixth), then held, and only a step that adds nothing tries free rooms again, after 30, 60 and 120 steps at least.
+    assert free[:6] == [0, 1, 2, 3, 4, 5]
+    assert all(asked[index][0] for index in free[6:])
+    assert [later - earlier >= wait for earlier, later, wait in zip(free[5:], free[6:], (30, 60, 120))] == [True] * len(free[6:])
+    assert 2 <= len(free[6:]) <= 3
