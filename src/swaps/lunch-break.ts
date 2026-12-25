@@ -304,6 +304,11 @@ export class LunchBreakRule {
     return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept], cut: [...(facts.cut ?? []), ...unkeptCut] }));
   }
 
+  /** How many school weeks the week as it stands is cut into periods of: what a verdict's `weeks` are some of. 0 when it is not cut. */
+  schoolWeeksOnBoard(): number {
+    return this.board().standing_.periods?.weekPeriods.filter((period) => period !== null).length ?? 0;
+  }
+
   /** The classes that have no break as the week stands, with every lesson on the board counted. */
   standingOnBoard(): LunchBreakVerdict[] {
     return this.board().standing();

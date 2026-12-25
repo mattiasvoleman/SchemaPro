@@ -234,9 +234,14 @@ lektionerna olåsta, så kedjan, *Ta in* och pass för pass kunde ta en klass si
   platsändringen i lektionens logg, baklänges (`takesOnlyMovesBack`, `swap-lock-history.ts`), även för en lektion som var låst före bytet. En lektion tillbaka och en annan flyttad någon annanstans är ett
   förslag. Utan det nekades Ångra när veckan hade saknat rast redan före bytet. Ett byte av två markerade räknas som personens eget bara när flyttarna är just det bytet (`isSwapOfTwo`, L1b): de två med sina
   parallella grupper på varandras start och ingen sal bytt. `alsoPicked` ensamt räcker inte.
-- **Vägar utan domare säger till i efterhand** (L1b): en återställd version, en ångrad massradering, *Skriv in förläggningarna* och ett tillämpat parbyte jämför brädets fråga före och efter skrivningen
-  (`lunchLackingOnBoard`, `lunchTakenBy`) och svarar med `LUNCH_BREAK_TAKEN` för det som försvann; en klass som redan saknade rast skylls inte. Skriv in räknar då bara brädets lektioner (`lessonsOnly`), för en
-  förläggning med sal räknas annars redan före. *Flera på en gång* behåller bara de varningar som gäller när allt är skrivet (`lunchWarningsThatHold`), och läser om veckan bara när en lektion lämnat sina timmar.
+- **Vägar utan domare säger till i efterhand** (L1b): en återställd version, en ångrad massradering, *Skriv in förläggningarna*, ett tillämpat parbyte (förhandsgranskningen läser likadant) och *Flera på en gång*
+  jämför brädets fråga före och efter skrivningen (`lunchLackingOnBoard`, `lunchTakenBy`) och svarar med `LUNCH_BREAK_TAKEN` för det som försvann. Jämförelsen görs vecka för vecka: en klass som redan saknade
+  rast vissa veckor får besked bara när ändringen lägger till andra, och meningen nämner den period rasten saknas i. Det blir en varning för varje klass och dag (`oneAClassDay`). Skriv in räknar bara brädets
+  lektioner (`lessonsOnly`), för en förläggning med sal räknas annars redan före. *Flera på en gång* läser brädet när en lektion som står på det får en annan dag eller tid eller slås ihop med sin andra del, och
+  frågar då om de dagar lektionerna hamnar på, alla dagar i en sats (`readStandingDays`, satsbudgeten). En begäran som bara lyfter lektioner av parkeringen frigör ingen tid: det domaren sagt om var och en
+  står kvar, och domaren namnger varje klass som lektionen tar rasten från (`lunchAlsoTaken`). En ändring av sal, lärare eller lås läser ingenting. Att slå ihop två blockkort svarar med sina varningar.
+- **Webbens ångra säger till** (L1b): varje steg lämnar tillbaka skrivningens svar till historiken, som säger varningarna (`web/lib/use-schedule-history.ts`;
+  `schedule-history-answers.inventory.test.ts` räknar upp stegen). Ett meddelande visar högst tre meningar och säger hur många fler det är; efter en återställning står alla kvar i versionsdialogen.
 - **Udda och jämna veckor räknas ihop**, eftersom måltiden är densamma varje vecka. När båda sorterna ligger i fönstret säger domen det (`bothWeeks`), och meningen likaså.
 - **Ett bräde som redan saknar en rast** låser sig inte: båda frågorna skyller bara det landningen för in. Är klassen redan utan rast i brädets fråga men har den en i den behållna, hålls ett förslag ändå
   till den behållna.

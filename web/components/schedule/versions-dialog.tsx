@@ -32,7 +32,7 @@ import { problemSentence } from "@/lib/problem-sentences";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
-import { warningText } from "@/lib/staffing-warnings";
+import { warningSentences, warningText } from "@/lib/staffing-warnings";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
@@ -263,6 +263,7 @@ export function VersionsDialog({
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
   const tEngine = useTranslations("engineMessages");
+  const tCommon = useTranslations("common");
   const locale = useLocale();
   /** When a version was saved, in the app's language — not the browser's. */
   const savedAt = useMemo(
@@ -299,6 +300,8 @@ export function VersionsDialog({
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   /** The restore the gateway refused for the lessons somebody had worked on that it would take (409 RESTORE_LOSES_HAND_WORK), with its numbers: the second question. */
   const [handWork, setHandWork] = useState<{ id: string; removed: number; moved: number; handChanged: number; lapsed: number } | null>(null);
+  /** What the last restore was told of the week it put back, every sentence: the toast says three and is gone in twelve seconds. */
+  const [restoredWarnings, setRestoredWarnings] = useState<string[]>([]);
   /** The version a delete is asked about: nothing is deleted before the reader has said yes. */
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // A comparison belongs to the läsår it was picked in. The dialog stays
@@ -316,6 +319,7 @@ export function VersionsDialog({
     setConfirmingId(null);
     setHandWork(null);
     setDeletingId(null);
+    setRestoredWarnings([]);
   }
   // A version that is deleted (here or in another tab) is no longer a comparison: its detail stays in the query cache, and the dialog would go on saying
   // "changes since" a version that is gone, or beside a list that already shows the grid.
@@ -397,7 +401,8 @@ export function VersionsDialog({
       setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
       // A restore is judged by nobody, so the gateway says which classes the restored week leaves without their lunch break (L1b).
-      const lunch = (result.warnings ?? []).map((warning) => warningText(tEngine, warning));
+      const lunch = warningSentences(tEngine, (count) => tCommon("andMore", { count }), result.warnings ?? []);
+      setRestoredWarnings([...new Set((result.warnings ?? []).map((warning) => warningText(tEngine, warning)))]);
       if (lunch.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
       else toast.warning(t("versionRestored", { count: result.restoredLessons }), { description: [calendarText(result), ...lunch].filter(Boolean).join(" "), duration: 12_000 });
     } catch (error) {
@@ -674,7 +679,13 @@ export function VersionsDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setRestoredWarnings([]);
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="max-w-lg"
         // Escape lets a rename be, and only that: Radix listens on the document before the field does, so a field's own handler cannot keep the whole dialog from closing.
@@ -688,6 +699,16 @@ export function VersionsDialog({
           <DialogTitle>{t("versionsTitle")}</DialogTitle>
           <DialogDescription>{t("versionsBody")}</DialogDescription>
         </DialogHeader>
+        {restoredWarnings.length > 0 ? (
+          <div role="status" className="rounded-md border p-3 text-sm">
+            <p className="font-medium">{t("versionRestoredWarnings")}</p>
+            <ul tabIndex={0} aria-label={t("versionRestoredWarnings")} className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+              {restoredWarnings.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {history ? <HistoryList history={history} subjectById={subjectById} teacherById={teacherById} roomById={roomById} groupLabel={groupLabel} showError={showError} /> : null}
         <div className="flex gap-2" data-writes="SCHEMALAGGNING">
           {/* Named for a screen reader: the placeholder is an example, and

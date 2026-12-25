@@ -74,6 +74,8 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
     $queryRaw: jest.fn(async () => card.siblings ?? [{ mode: 'DIRECT' }]),
     // The order a selection is written in asks the school's ramtider for their changeover (changeover.ts): this school writes none.
     frameTime: { findMany: jest.fn(async () => []) },
+    // A school with no lunch rule, unless a case gives it one: nothing is asked of a class's break then.
+    lunchSetting: { findUnique: jest.fn(async () => null) },
     masterLesson: {
       findMany: jest.fn(async (args?: { where?: { isParked?: boolean }; select?: { extraGroups?: unknown; subject?: unknown } }) =>
         args?.where?.isParked === true ? (card.away ?? []) : args?.select?.extraGroups ? (card.stored ?? rows) : args?.select?.subject ? (card.names ?? []) : rows,
@@ -1556,8 +1558,6 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     const tx = built.tx as unknown as Record<string, Record<string, jest.Mock>>;
     tx['masterLesson']!['findMany'] = jest.fn(async () => (over.standing ?? []).map((id) => ({ id })));
     tx['scheduleVersion'] = { findUnique: jest.fn(async () => version) };
-    // A school with no lunch rule, unless a case gives it one: nothing is asked of a class's break then.
-    tx['lunchSetting'] = { findUnique: jest.fn(async () => null) };
     tx['scheduleChangeLog'] = { findMany: jest.fn(async () => over.log ?? [{ masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]) };
     const versions = built.versions as unknown as { putBackInTransaction: jest.Mock };
     versions.putBackInTransaction = jest.fn(async () => over.held ?? true);
@@ -1661,32 +1661,127 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
   });
 });
 
-// A warning is read again only when a lesson of the request left hours it held, which is when an earlier warning can have stopped being true (probe-mangd's budget for a park's Ångra).
-describe('MassEditService: the lunch warnings are read again only when a lesson left its hours (L1b)', () => {
-  const lunch = { code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: '7A', day: 2 } };
-  const told = (patch: Record<string, unknown>, over: Record<string, unknown>) => ({ id: L1, dayOfWeek: 2, startTime: '11:00', endTime: '12:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: false, warnings: [lunch], ...over, ...patch });
-
-  it.each([
-    ['a lesson put back from the tray frees nothing', { isParked: true }, { isParked: false, dayOfWeek: 2, startTime: '11:00', endTime: '12:00' }, false],
-    ['a room or a teacher frees nothing', {}, { teacherId: 't2' }, false],
-    ['the day it already stands on frees nothing', {}, { dayOfWeek: 2 }, false],
-    ['another hour frees its hours', {}, { startTime: '13:00', endTime: '14:00' }, true],
-    ['another day frees its hours', {}, { dayOfWeek: 4 }, true],
-    ['setting it aside frees its hours', {}, { isParked: true }, true],
-  ])('%s', async (_name, rowOver, patch, reads) => {
-    const built = build([row(L1, 8, rowOver)], writes({ [L1]: told(patch, {}) }));
+// The break is told from the finished week against the week before, not from what the judge said of one lesson at a time (MEDEL 3, g789): read only when the request puts hours where a lesson did not have them.
+describe('MassEditService: the lunch warnings are the finished week\'s against the week before (L1b)', () => {
+  const judged = { code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: '7A', day: 2 } };
+  const told = (patch: Record<string, unknown>, over: Record<string, unknown>) => ({ id: L1, dayOfWeek: 2, startTime: '11:00', endTime: '12:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: false, warnings: [judged], ...over, ...patch });
+  const lacking = (className: string, day: number) => ({ classId: className, className, dayOfWeek: day, kind: 'NO_BREAK' as const });
+  /** The classes that lack the break on the board on a weekday, before the lesson is written (`before`) and after. */
+  const board = (built: ReturnType<typeof build>, before: string[], after: string[]) => {
     const tx = built.tx as unknown as Record<string, Record<string, jest.Mock>>;
     tx['lunchSetting'] = { findUnique: jest.fn(async () => ({ lunchEnabled: true, lunchStartTime: clock(11), lunchEndTime: clock(13), lunchMinutes: 30 })) };
     tx['academicYear'] = { findUnique: jest.fn(async () => ({ isActive: true, predecessorId: null })) };
-    const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async () => ({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => [] }) as never);
+    let written = false;
+    built.masters.updateIn.mockImplementation(async (...args: unknown[]) => {
+      written = true;
+      return told({ id: args[1], ...(args[2] as Record<string, unknown>) }, {}) as never;
+    });
+    return jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(
+      async (_tx, input) => ({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => (written ? after : before).map((name) => lacking(name, input.weekday)) }) as never,
+    );
+  };
+  const edit = async (rowOver: Record<string, unknown>, patch: Record<string, unknown>, before: string[], after: string[], mergeInto?: string) => {
+    // The lesson a part is put together with is read beside it.
+    const built = build([row(L1, 8, rowOver), ...(mergeInto ? [row(mergeInto, 9)] : [])], writes({}));
+    const read = board(built, before, after);
     try {
-      const answer = await built.service.edit(dto([{ lessonId: L1, patch }]), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
-      expect(read.mock.calls.length > 0).toBe(reads);
-      // Read again and found nothing: the warning is gone. Not read: it stands as it was told.
-      expect(answer.lessons.flatMap((lesson) => lesson.warnings ?? [])).toEqual(reads ? [] : [lunch]);
+      const answer = await built.service.edit(dto([{ lessonId: L1, patch, ...(mergeInto ? { mergeInto } : {}) } as never]), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      return { days: read.mock.calls.map((call) => call[1].weekday), warnings: answer.lessons.flatMap((lesson) => lesson.warnings ?? []) };
     } finally {
       read.mockRestore();
     }
+  };
+  const classesOf = (warnings: ReadonlyArray<{ params?: Record<string, unknown> }>) => warnings.map((warning) => warning.params?.['className']);
+
+  it.each([
+    ['another hour', {}, { startTime: '13:00', endTime: '14:00' }, [2]],
+    ['a longer lesson (the end alone)', {}, { endTime: '12:30' }, [2]],
+    ['an earlier start (the start alone)', {}, { startTime: '07:00' }, [2]],
+    ['another day, read where it lands', {}, { dayOfWeek: 4 }, [4]],
+  ])('tells every class that lost its break by the change, though the judge named one (%s)', async (_name, rowOver, patch, days) => {
+    const answer = await edit(rowOver, patch, [], ['7A', '8C']);
+    expect(classesOf(answer.warnings)).toEqual(['7A', '8C']);
+    // Before and after, each day once.
+    expect(answer.days).toEqual([...days, ...days]);
+  });
+
+  // Nothing moves out of the way of a lesson that is lifted off the tray, so what the judge said of it (every class it takes) holds of the finished week, and the undo of a park stays within its statements.
+  it('keeps what the judge said of a request that only lifts lessons off the tray, and reads no board', async () => {
+    const answer = await edit({ isParked: true }, { isParked: false }, [], ['7A', '8C']);
+    expect(classesOf(answer.warnings)).toEqual(['7A']);
+    expect(answer.days).toEqual([]);
+  });
+
+  it('reads the board for the lifted lesson\'s day too when another lesson of the request moves', async () => {
+    const built = build([row(L1, 8, { isParked: true }), row(L2, 9, { dayOfWeek: 3 })], writes({}));
+    const read = board(built, [], ['7A']);
+    try {
+      const items = [{ lessonId: L1, patch: { isParked: false } }, { lessonId: L2, patch: { startTime: '13:00', endTime: '14:00' } }];
+      await built.service.edit(dto(items), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([2, 3, 2, 3]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('lets go of the lessons it read before it wrote them, so that the reading after is of what was written', async () => {
+    const forgot = jest.spyOn(lunchReads, 'forgetWrittenLessons');
+    const built = build([row(L1, 8)], writes({}));
+    const read = board(built, [], ['7A']);
+    try {
+      await built.service.edit(dto([{ lessonId: L1, patch: { startTime: '13:00', endTime: '14:00' } }]), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      expect(forgot).toHaveBeenCalledTimes(1);
+      // Between the two readings: after the write, before the reading of it.
+      const [before, after] = read.mock.invocationCallOrder as [number, number];
+      expect(forgot.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(before, built.masters.updateIn.mock.invocationCallOrder[0]!));
+      expect(forgot.mock.invocationCallOrder[0]).toBeLessThan(after);
+    } finally {
+      forgot.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  // A dated lesson parked on another day joins parts of the läsår, and a day nothing was written on would be told of it beside a move that was refused (g789, the reviewer's probe, seed 7).
+  it('reads no day after that only a refused change would have put hours on', async () => {
+    const built = build([row(L1, 8), row(L2, 9, { dayOfWeek: 3 })], writes({}));
+    const read = board(built, [], ['7A']);
+    built.masters.updateIn.mockImplementation(async (...args: unknown[]) => {
+      if (args[1] === L1) throw refused();
+      return told({ id: args[1] }, { warnings: [] }) as never;
+    });
+    try {
+      const items = [{ lessonId: L1, patch: { startTime: '13:00', endTime: '14:00' } }, { lessonId: L2, patch: { startTime: '14:00', endTime: '15:00' } }];
+      const answer = await built.service.edit(dto(items, { onClash: 'KEEP' }), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      expect(answer.going).toBe(1);
+      // Before for both days, after for the day that was written alone.
+      expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([2, 3, 3]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  // The part put back together runs in the weeks of both, so it can take a break in weeks neither took alone.
+  it('reads the days of two parts put together, whose hours the request does not name', async () => {
+    const answer = await edit({}, { teacherId: 't1' }, [], ['7A'], L2);
+    expect(answer.days).toEqual([2, 2]);
+    expect(classesOf(answer.warnings)).toEqual(['7A']);
+  });
+
+  it('says nothing of a class that lacked the break before, and nothing of the judge\'s statement the finished week does not bear out', async () => {
+    expect(classesOf((await edit({}, { startTime: '13:00', endTime: '14:00' }, ['8C'], ['8C'])).warnings)).toEqual([]);
+    expect(classesOf((await edit({}, { startTime: '13:00', endTime: '14:00' }, ['8C'], ['8C', '7A'])).warnings)).toEqual(['7A']);
+  });
+
+  it.each([
+    ['a room or a teacher', {}, { teacherId: 't2' }],
+    ['the day and the hours it stands on', {}, { dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }],
+    ['setting it aside', {}, { isParked: true }],
+    ['setting it aside and naming where it stood', {}, { isParked: true, dayOfWeek: 3, startTime: '10:00', endTime: '11:00' }],
+    ['a lesson that stays on the tray', { isParked: true }, { teacherId: 't2' }],
+  ])('reads nothing for %s, which takes no break, and leaves what the judge said', async (_name, rowOver, patch) => {
+    const answer = await edit(rowOver, patch, [], ['7A']);
+    expect(answer.days).toEqual([]);
+    expect(answer.warnings).toEqual([judged]);
   });
 });
 

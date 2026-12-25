@@ -126,6 +126,11 @@ export class ConflictReads {
     return this.memo.get(key) as Promise<T> | undefined;
   }
 
+  /** A read that is stale once the caller has written: the next `once` of the key reads it again. */
+  forget(key: string): void {
+    this.memo.delete(key);
+  }
+
   once<T>(key: string, load: () => Promise<T>): Promise<T> {
     let answer = this.memo.get(key) as Promise<T> | undefined;
     if (!answer) {

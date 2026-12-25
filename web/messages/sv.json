@@ -470,7 +470,8 @@
     "refetchFailedHint": "Det som visas är det som senast hämtades, och det kan ha ändrats sedan dess. Ladda om sidan innan du ändrar något.",
     "confirmLoadFailed": "Bekräftelsen kunde inte öppnas. Inget är ändrat – försök igen.",
     "formLoadFailed": "Formuläret kunde inte öppnas. Inget är ändrat – försök igen.",
-    "toasts": "Meddelanden"
+    "toasts": "Meddelanden",
+    "andMore": "och {count} till"
   },
   "days": {
     "1": "Måndag",
@@ -3436,6 +3437,7 @@
     "versionRestore": "Återställ",
     "versionSaved": "Versionen sparades",
     "versionRestored": "{count} lektioner återställdes från versionen",
+    "versionRestoredWarnings": "Det här gäller i schemat efter återställningen:",
     "versionRestoreBusy": "Grundschemat skrivs om just nu (Generera, ett schemaförslag eller en annan återställning). Försök igen om en stund.",
     "versionsEmpty": "Inga versioner ännu. Spara en innan du gör stora ändringar.",
     "suggestTitle": "Platsen är upptagen — här är närmaste lediga",

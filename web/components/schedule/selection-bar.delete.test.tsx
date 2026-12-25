@@ -117,16 +117,16 @@ describe("Ta bort on a selection", () => {
     expect(toast.info).toHaveBeenCalledWith("Lektionerna är tillbaka. 3 publicerade lektioner kommer tillbaka när perioden publiceras igen.");
   });
 
-  it("says which classes the lessons put back leave without their lunch break (L1b), and nothing when they take none", async () => {
+  // The history says them (use-schedule-history.ts `told`): the step hands back what the restore was told.
+  it("hands the history what the lessons put back were told of their classes' lunch breaks (L1b)", async () => {
     const { pushed } = draw([lesson("a")]);
     press();
     confirm();
     await vi.waitFor(() => expect(pushed).toHaveLength(1));
-    await pushed[0]!.undo();
+    const warnings = [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }];
+    post.mockImplementationOnce(async () => ({ lessonIds: ["a"], warnings }));
+    await expect(pushed[0]!.undo()).resolves.toMatchObject({ warnings });
     expect(toast.warning).not.toHaveBeenCalled();
-    post.mockImplementationOnce(async () => ({ lessonIds: ["a"], warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }] }));
-    await pushed[0]!.undo();
-    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("7A får ingen lunchrast på onsdag"), { duration: 12_000 });
   });
 
   it("says nothing of the calendar when nothing left it", async () => {

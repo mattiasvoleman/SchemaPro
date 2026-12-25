@@ -1,7 +1,9 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock } from '../../test/utils/prisma-mock';
 import { CURRENT } from '../year-rollover/projected-rosters';
-import { judgeLessons, lunchParamsOf, lunchWarningsThatHold, LUNCH_BREAK_TAKEN, type JudgeItem, type LunchWarning } from './lesson-judge';
+import { ConflictReads } from './conflict-reads';
+import { forgetWrittenLessons } from './lunch-break-reads';
+import { judgeLessons, lunchLackingOnBoard, lunchParamsOf, lunchTakenBy, lunchWarningsOf, LUNCH_BREAK_TAKEN, oneAClassDay, type JudgeItem, type LunchLacking, type LunchWarning } from './lesson-judge';
 
 /*
  * KLASSENS LUNCHRAST, THE HAND EDIT'S JUDGE (class-lunch.ts, swaps/lunch-break.ts, lunch-break-reads.ts).
@@ -42,7 +44,11 @@ function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } 
     { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(12), extraGroups: [], isLocked: true, isGenerated: true, fromPlacement: false, _count: { participants: 0 } },
   ];
   // The locked lessons are Monday's: the query asks for a weekday, and a fake database that ignored it would give Tuesday Monday's.
-  tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number } }) => (args.where?.dayOfWeek === 1 ? kept : []));
+  const monday = (kept as object[]).map((row) => ({ dayOfWeek: 1, ...row }));
+  tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number | { in: number[] } } }) => {
+    const asked = args.where?.dayOfWeek;
+    return (typeof asked === 'number' ? asked === 1 : asked?.in.includes(1) === true) ? monday : [];
+  });
   tx['lunchSitting']!['findMany']!.mockResolvedValue(over.meals ?? []);
   return tx;
 }
@@ -104,6 +110,9 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       expect(verdict.ok).toBe(true);
       expect(verdict.refusals).toEqual([]);
       expect(verdict.lunchTaken).toEqual(taken);
+      // The lesson is a group's that sits in both classes: every class it takes the break from is told, not the first alone.
+      expect(verdict.lunchAlsoTaken).toEqual([{ ...taken, className: '7B' }]);
+      expect(lunchWarningsOf([verdict]).map((warning) => warning.params['className'])).toEqual(['7A', '7B']);
     });
 
     it('refuses the same move when the system proposes it, and says the lessons of the whole board are counted', async () => {
@@ -456,35 +465,86 @@ describe('the params of a lunch refusal (lunchParamsOf, E7a)', () => {
   });
 });
 
-describe('the lunch warnings that are still true of the finished week (L1b, g784 LÅG 5)', () => {
-  // The week as it stands once a change of many lessons is written: what `world` reads. A warning is what a lesson of the change was told on the way.
-  const warning = (over: Record<string, string | number> = {}): LunchWarning => ({ code: LUNCH_BREAK_TAKEN, params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', ...over } });
-  const loose = (id: string, group_: string, from: Date, to: Date) => ({ id, studentGroupId: group_, startTime: from, endTime: to, extraGroups: [], isLocked: false, isGenerated: true, fromPlacement: false, _count: { participants: 0 } });
-  const holding = (tx: ReturnType<typeof createTxMock>, warnings: LunchWarning[]) => lunchWarningsThatHold(tx as unknown as PrismaClient, WORLD, warnings);
-  // 7A has no break (11:00-12:00 and 12:00-12:30), 7B has one.
-  const week = () => world({ kept: [loose('a', '7A', time(11), time(12)), loose('b', '7A', time(12), time(12, 30)), loose('c', '7B', time(11), time(12))] });
+describe('what a change of many lessons takes of the classes\' breaks (L1b)', () => {
+  // A class-day that lacks the break as the board reads it: the warning, the weeks it lacks in and how many school weeks the läsår has (neither, in a läsår with no periods).
+  const lacking = (over: Record<string, string | number> = {}, weeks?: number[], schoolWeeks = 40): LunchLacking => ({
+    code: LUNCH_BREAK_TAKEN,
+    params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', ...over },
+    ...(weeks === undefined ? {} : { weeks, schoolWeeks }),
+  });
+  const weeksFrom = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const said = (warnings: LunchWarning[]) => warnings.map((warning) => warning.params);
+  const autumn = { dated: 1, periodFrom: '2095-08-15', periodTo: '2095-10-28' };
 
-  it('keeps the warning of a class and a day that lack the break, and strikes those of a class or a day that have it', async () => {
-    const warnings = [warning(), warning({ className: '7B' }), warning({ day: 2 })];
-    expect(await holding(week(), warnings)).toEqual([warning()]);
+  it('says a class-day that lacked nothing before, and not one that lacked as many weeks already', () => {
+    expect(said(lunchTakenBy([], [lacking()]))).toEqual([lacking().params]);
+    expect(lunchTakenBy([lacking()], [lacking()])).toEqual([]);
+    expect(lunchTakenBy([lacking(autumn, weeksFrom(0, 10))], [lacking(autumn, weeksFrom(0, 10))])).toEqual([]);
   });
 
-  it('asks the board\'s question: the lessons nobody keeps count, and a warning of the other kind (a lesson on a meal) is not kept by a missing break', async () => {
-    const onMeal: LunchWarning = { code: LUNCH_BREAK_TAKEN, params: { onMeal: 1, className: '7A', day: 1 } };
-    expect(await holding(week(), [onMeal])).toEqual([]);
+  it('asks week by week: a period that grew, a second period of its own and a week that was outside every earlier stretch are new (S1, S2 and S5 of g789)', () => {
+    const before = [lacking(autumn, weeksFrom(0, 10))];
+    // S1: all year after, and one period, so no dates and no weeks.
+    expect(said(lunchTakenBy(before, [lacking()]))).toEqual([lacking().params]);
+    // S2: two periods after, the first of which begins where the old one did.
+    const two = [lacking({ dated: 1, periodFrom: '2095-08-15', periodTo: '2096-01-08' }, weeksFrom(0, 20)), lacking({ dated: 1, periodFrom: '2096-01-09', periodTo: '2096-06-10' }, weeksFrom(21, 39))];
+    expect(said(lunchTakenBy(before, two))).toEqual([{ noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', dated: 1, periodFrom: '2095-08-15', periodTo: '2096-06-10', periodMany: 1 }]);
+    // S5: two stretches before (November to January and three weeks of March), every week after.
+    const stretches = [lacking({ ...autumn, periodMany: 1 }, [...weeksFrom(12, 22), ...weeksFrom(30, 32)])];
+    expect(said(lunchTakenBy(stretches, [lacking({ dated: 1, periodFrom: '2095-08-15', periodTo: '2096-06-10' }, weeksFrom(0, 39))]))).toHaveLength(1);
+    // Fewer weeks than before are nothing new, and the same weeks cut in another way are nothing new either.
+    expect(lunchTakenBy([lacking(autumn, weeksFrom(0, 20))], [lacking(autumn, weeksFrom(0, 10)), lacking({ dated: 1, periodFrom: '2095-11-07', periodTo: '2095-12-01' }, weeksFrom(11, 20))])).toEqual([]);
   });
 
-  it('reads each weekday that was warned of once, and nothing for no warnings', async () => {
-    const tx = week();
-    await holding(tx, [warning(), warning({ className: '7B' }), warning({ day: 3 })]);
-    const days = (tx['masterLesson']!['findMany'] as jest.Mock).mock.calls.map((call) => (call[0] as { where: { dayOfWeek?: number } }).where.dayOfWeek).filter((day) => day !== undefined);
-    expect(days).toEqual([1, 3]);
-    const none = week();
-    expect(await holding(none, [])).toEqual([]);
-    expect(none['lunchSetting']!['findUnique']).not.toHaveBeenCalled();
+  it('counts an undated statement as every week of the läsår, on both sides', () => {
+    expect(lunchTakenBy([lacking()], [lacking(autumn, weeksFrom(0, 10))])).toEqual([]);
+    expect(lunchTakenBy([lacking(autumn, weeksFrom(0, 39))], [lacking()])).toEqual([]);
   });
 
-  it('strikes every warning at a school whose lunch is off', async () => {
-    expect(await holding(world({ setting: null }), [warning()])).toEqual([]);
+  it('keeps the kinds, the classes and the days apart', () => {
+    const before = [lacking()];
+    const others = [lacking({ className: '7B' }), lacking({ day: 2 }), { code: LUNCH_BREAK_TAKEN as typeof LUNCH_BREAK_TAKEN, params: { onMeal: 1, className: '7A', day: 1 } }];
+    expect(said(lunchTakenBy(before, others))).toEqual(others.map((warning) => warning.params));
+  });
+
+  it('says one sentence for a class and a day, and an undated statement swallows the dated ones', () => {
+    const first = lacking({ dated: 1, periodFrom: '2096-01-09', periodTo: '2096-06-10' });
+    const second = lacking(autumn);
+    expect(said(oneAClassDay([first, second]))).toEqual([{ ...second.params, periodFrom: '2095-08-15', periodTo: '2096-06-10', periodMany: 1 }]);
+    expect(said(oneAClassDay([second, lacking()]))).toEqual([lacking().params]);
+    expect(said(oneAClassDay([second, second]))).toEqual([second.params]);
+    expect(oneAClassDay([lacking({ className: '7B' }), first])).toHaveLength(2);
+    expect(said(lunchWarningsOf([{ lunchTaken: first.params }, { lunchTaken: second.params }]))).toHaveLength(1);
+  });
+
+  it('reads the lessons and their cut of the läsår again after a write, and nothing else (forgetWrittenLessons)', async () => {
+    const autumn_ = { startDate: new Date('2095-08-15'), endDate: new Date('2095-12-20'), recurrence: null };
+    const lesson = (id: string, group_: string, from: Date, to: Date) => ({ id, studentGroupId: group_, startTime: from, endTime: to, extraGroups: [], isLocked: true, isGenerated: true, fromPlacement: false, _count: { participants: 0 }, ...autumn_ });
+    const tx = world({ kept: [lesson('a', '7A', time(11), time(12))] });
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR, startDate: new Date('2095-08-15'), endDate: new Date('2096-06-10') });
+    tx['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    const reads = new ConflictReads();
+    const ask = () => lunchLackingOnBoard(tx as unknown as PrismaClient, WORLD, [1], false, reads);
+    expect(await ask()).toEqual([]);
+    const cuts = () => tx['masterLesson']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: { AND?: unknown } }).where.AND !== undefined).length;
+    expect(cuts()).toBe(1);
+    // 7A loses its break by a write: the same reads answer as before it until the lessons are forgotten.
+    tx['masterLesson']!['findMany'] = world({ kept: [lesson('a', '7A', time(11), time(12)), lesson('b', '7A', time(12), time(12, 30))] })['masterLesson']!['findMany']!;
+    expect(await ask()).toEqual([]);
+    forgetWrittenLessons(reads, YEAR);
+    expect((await ask()).map((entry) => entry.params['className'])).toEqual(['7A']);
+    expect(cuts()).toBe(1);
+    expect(tx['lunchSetting']!['findUnique']).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the board of every weekday asked in one statement, and every lesson counted, locked or not', async () => {
+    const loose = (id: string, group_: string, from: Date, to: Date) => ({ id, studentGroupId: group_, startTime: from, endTime: to, extraGroups: [], isLocked: false, isGenerated: true, fromPlacement: false, _count: { participants: 0 } });
+    // 7A has no break (11:00-12:00 and 12:00-12:30), 7B has one.
+    const tx = world({ kept: [loose('a', '7A', time(11), time(12)), loose('b', '7A', time(12), time(12, 30)), loose('c', '7B', time(11), time(12))] });
+    const found = await lunchLackingOnBoard(tx as unknown as PrismaClient, WORLD, [2, 1, 1]);
+    expect(found.map((entry) => [entry.params['className'], entry.params['day']])).toEqual([['7A', 1]]);
+    const days = (tx['masterLesson']!['findMany'] as jest.Mock).mock.calls.map((call) => (call[0] as { where: { dayOfWeek?: unknown } }).where.dayOfWeek).filter((day) => day !== undefined);
+    expect(days).toEqual([{ in: [1, 2] }]);
+    expect(await lunchLackingOnBoard(world({ setting: null }) as unknown as PrismaClient, WORLD, [1])).toEqual([]);
   });
 });

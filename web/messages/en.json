@@ -470,7 +470,8 @@
     "refetchFailedHint": "What you see is what was last fetched, and it may have changed since. Reload the page before you change anything.",
     "confirmLoadFailed": "The confirmation could not be opened. Nothing has changed – try again.",
     "formLoadFailed": "The form could not be opened. Nothing has changed – try again.",
-    "toasts": "Messages"
+    "toasts": "Messages",
+    "andMore": "and {count} more"
   },
   "days": {
     "1": "Monday",
@@ -3436,6 +3437,7 @@
     "versionRestore": "Restore",
     "versionSaved": "Snapshot saved",
     "versionRestored": "{count} lessons restored from snapshot",
+    "versionRestoredWarnings": "This is true of the timetable after the restore:",
     "versionRestoreBusy": "The timetable is being rewritten right now (Generate, a schedule candidate or another restore). Try again in a moment.",
     "versionsEmpty": "No snapshots yet. Save one before making big changes.",
     "suggestTitle": "That slot is taken — here are the nearest free ones",

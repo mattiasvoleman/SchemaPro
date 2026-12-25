@@ -45,6 +45,20 @@ export function warningText(t: MessageLookup, warning: StaffingWarning): string 
   return engineMessage(t, { code: warning.code, message: warning.code, params: warning.params });
 }
 
+/** A toast says this many sentences of a write's warnings and counts the rest: a restored week can draw one for each class and day. */
+export const TOAST_WARNINGS = 3;
+
+/** The sentences a toast says: each once, three at most, and "och N till" for the rest (`more`, the reader's own words for it). */
+export function warningSentences(t: MessageLookup, more: (count: number) => string, warnings: readonly StaffingWarning[]): string[] {
+  const texts = [...new Set(warnings.map((warning) => warningText(t, warning)))];
+  return texts.length <= TOAST_WARNINGS ? texts : [...texts.slice(0, TOAST_WARNINGS), more(texts.length - TOAST_WARNINGS)];
+}
+
+/** The warnings of a write that has no toast of its own to put them in (a step back or forward, a lesson put back). */
+export function toastWarnings(t: MessageLookup, more: (count: number) => string, warnings: readonly StaffingWarning[]): void {
+  if (warnings.length > 0) toast.warning(warningSentences(t, more, warnings).join(" "), { duration: 12_000 });
+}
+
 export interface StaffingRefusal {
   code: (typeof STAFFING_CODES)[number];
   params: Record<string, string | number>;
@@ -84,6 +98,8 @@ export function savedToast(
   lock?: LockedNote,
   /** Dated lessons the save took out of the calendar: they may carry a vikarie, a log or homework, and the advice to publish again stands as long as a warning does (g565 L-3). */
   removedFromCalendar?: number,
+  /** "och N till": given where a write can warn of many classes, and then three sentences are said (warningSentences). */
+  more?: (count: number) => string,
 ): void {
   const action = lock ? { label: lock.unlock, onClick: lock.onUnlock } : undefined;
   const held = removedFromCalendar ? { duration: 12_000 } : undefined;
@@ -94,7 +110,7 @@ export function savedToast(
     return;
   }
   toast.warning(title, {
-    description: [...warnings.map((warning) => warningText(t, warning)), ...(lock ? [lock.text] : [])].join(" "),
+    description: [...(more ? warningSentences(t, more, warnings) : warnings.map((warning) => warningText(t, warning))), ...(lock ? [lock.text] : [])].join(" "),
     ...(action ? { action } : {}),
     duration: 12_000,
   });

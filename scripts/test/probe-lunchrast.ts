@@ -36,6 +36,7 @@
  *   (lr-16) Flera på en gång säger till om rasten som den står när HELA ändringen är gjord, inte om en som saknas mellan två av dess lektioner;
  *   (lr-17) de vägar ingen domare går säger till: ett byte av två markerade, en återställd version, en ångrad massradering och Skriv in förläggningarna svarar med LUNCH_BREAK_TAKEN för dagen rasten försvann,
  *           och ingen av dem skyller på en dag som redan saknade den;
+ *   (lr-19) rast som går i egna veckor sägs till om även när klassen redan saknade rast andra veckor;
  *   (lr-15) de två läsarna av världen, den i minnet (byten) och den ur databasen (domaren, påfyllningen, publiceringen), svarar lika över slumpade skolor med datum och udda och jämna veckor
  *           (probe-lunch-lasare.ts).
  *
@@ -604,6 +605,48 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     );
     assert.deepEqual(await named('2095-08-15', '2096-06-10'), [], 'the förläggning alone takes no break of the publication');
     await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [s]);
+  });
+
+  await check('(lr-19) a break that goes in weeks of its own is told although the class lacked it in other weeks already: a restore whose week lacks it all year, in two periods, or in the weeks between two earlier stretches (L1b, g789 MEDEL 1)', async () => {
+    await clearHours();
+    const monday: Array<[string, string, number]> = [['LUNCH_BREAK_TAKEN', 'LR 7A', 1]];
+    const tells = (answer: { warnings?: ReadonlyArray<{ code: string; params: Record<string, string | number> }> }): Array<[string, unknown, unknown]> =>
+      (answer.warnings ?? []).map((warning) => [warning.code, warning.params['className'], warning.params['day']]);
+    const lay = (from: string, to: string, startDate: string | null = null, endDate: string | null = null) =>
+      owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, $6::time, $7::time, $8, $9, false, true, now())`,
+        [s, year, matte, g7a, tMatteA.id, from, to, startDate, endDate],
+      );
+    const only = async (make: () => Promise<unknown>) => {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+      await make();
+    };
+    const window = () => lay('11:00', '12:30');
+
+    // The class lacks the break in the autumn alone; the version restored lacks it all year, one period.
+    await only(window);
+    const all = await versions.create(year, 'Probe hela året', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = '2095-10-28' WHERE "academicYearId" = $1`, [year]);
+    assert.deepEqual(tells(await versions.restore(all.id, admin)), monday, 'November to June are new');
+
+    // The version restored also has a dated lesson in the spring, so that the läsår has two periods.
+    await only(async () => {
+      await window();
+      await lay('13:00', '14:00', '2096-01-09');
+    });
+    const two = await versions.create(year, 'Probe två perioder', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = '2095-10-28' WHERE "academicYearId" = $1 AND "startTime" = '11:00'`, [year]);
+    const restored = await versions.restore(two.id, admin);
+    assert.deepEqual(tells(restored), monday);
+    assert.equal(restored.warnings![0]!.params['periodMany'], 1, 'both periods are said, from the first of them');
+
+    // Before, the break was gone November to January and three weeks of March; after, the whole year.
+    await only(window);
+    const whole = await versions.create(year, 'Probe mellan sträckor', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-11-07', "endDate" = '2096-01-27' WHERE "academicYearId" = $1`, [year]);
+    await lay('11:00', '12:30', '2096-03-12', '2096-03-30');
+    assert.deepEqual(tells(await versions.restore(whole.id, admin)), monday, 'the other weeks are new');
   });
 }
 

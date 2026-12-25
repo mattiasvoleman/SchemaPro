@@ -1,4 +1,4 @@
-import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { SLOT_MINUTES } from '../common/solver-grid';
@@ -90,6 +90,43 @@ async function readCut(tx: PrismaClient, academicYearId: string, reads: Conflict
   };
 }
 
+/**
+ * For a caller that reads the board, writes lessons and reads it again with the same reads: the lessons read again, every time, and so must the cut of the läsår by their dates be, which
+ * is otherwise kept. The classes, the school's hours, the meals, the pupils and the posts are not written by a change of lessons.
+ */
+export function forgetWrittenLessons(reads: ConflictReads, academicYearId: string): void {
+  reads.forget(`lunchCutLessons|${academicYearId}`);
+  for (let weekday = 1; weekday <= 7; weekday += 1) reads.forget(`lunchLocks|${academicYearId}|${weekday}`);
+}
+
+/** What a lock is made of, of a lesson on the board. */
+const STANDING = {
+  id: true,
+  studentGroupId: true,
+  startTime: true,
+  endTime: true,
+  exemptFrom: true,
+  recurrence: true,
+  startDate: true,
+  endDate: true,
+  isLocked: true,
+  isGenerated: true,
+  fromPlacement: true,
+  extraGroups: { select: { studentGroupId: true } },
+  // Whether a pupil is named on the lesson, which is enough to say that Generera keeps it. Counted in the same statement: a relation of rows would be a statement of its own for
+  // every read, and a mass edit reads the weekday for each lesson it judges (MASS_EDIT_STATEMENT_BUDGET).
+  _count: { select: { participants: true } },
+} satisfies Prisma.MasterLessonSelect;
+
+/**
+ * The lessons of several weekdays in ONE statement, kept for `reads` under the keys `readLunchBreakRule` reads each day's by (asked with `locksOnce`): a change of several lessons reads the
+ * board before and after itself, and a statement a day each time was over MASS_EDIT_STATEMENT_BUDGET.
+ */
+export async function readStandingDays(tx: PrismaClient, reads: ConflictReads, academicYearId: string, weekdays: readonly number[]): Promise<void> {
+  const rows = await tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek: { in: [...weekdays] }, isParked: false }, select: { ...STANDING, dayOfWeek: true } });
+  for (const weekday of weekdays) await reads.once(`lunchLocks|${academicYearId}|${weekday}`, async () => rows.filter((row) => row.dayOfWeek === weekday));
+}
+
 /** The weekday's world as the engine's lunch refusal reads it, or null when the school has no lunch rule or no class that eats. */
 export async function readLunchBreakRule(
   tx: PrismaClient,
@@ -176,31 +213,7 @@ export async function readLunchBreakRule(
   const eating = new Set(classes.map((row) => row.id));
 
   // Every lesson on the board that weekday, and the förläggningar with a room, each row a lock of its own whether or not a lesson stands for it (placement-locks.ts).
-  const readStanding = async () =>
-    tx.masterLesson.findMany({
-      where: {
-        academicYearId,
-        dayOfWeek: weekday,
-        isParked: false,
-      },
-      select: {
-        id: true,
-        studentGroupId: true,
-        startTime: true,
-        endTime: true,
-        exemptFrom: true,
-        recurrence: true,
-        startDate: true,
-        endDate: true,
-        isLocked: true,
-        isGenerated: true,
-        fromPlacement: true,
-        extraGroups: { select: { studentGroupId: true } },
-        // Whether a pupil is named on the lesson, which is enough to say that Generera keeps it. Counted in the same statement: a relation of rows would be a statement of its own for
-        // every read, and a mass edit reads the weekday for each lesson it judges (MASS_EDIT_STATEMENT_BUDGET).
-        _count: { select: { participants: true } },
-      },
-    });
+  const readStanding = async () => tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING });
   const rows = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
   const standing = rows.filter(inRange);
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes

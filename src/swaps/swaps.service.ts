@@ -216,6 +216,12 @@ const WEEKDAY_MAX = 7;
 /** A clash `clashesOf` found: the rule's own hit, and what the refusal needs of the lesson it was found for. */
 type ClashOf = MasterLessonConflict & { requirement: string; groupIds: string[]; slot: SwapSlot };
 
+/** What the moves, all landed, take of the classes' lunch breaks: the preview's and the apply's one reading (LUNCH_BREAK_TAKEN). */
+function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): LunchWarning[] {
+  const lunch = context.lunchBreakRule;
+  return lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
+}
+
 /**
  * Byten och flyttar (G1): swap suggestions and chains of three on the
  * grundschema, and their apply.
@@ -654,7 +660,8 @@ export class SwapsService {
           : [0];
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
-      const warnings = lunchWarningsOf(verdicts);
+      // Read as the apply reads it (lunchTakenByMoves): the judge's verdicts name a class and a period once a lesson, and both moves landed can take more than either says (g789 LÅG 5).
+      const warnings = lunchTakenByMoves(context, moves);
       return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
@@ -1006,8 +1013,7 @@ export class SwapsService {
         });
       }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
-      const lunch = context.lunchBreakRule;
-      const warnings = lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
+      const warnings = lunchTakenByMoves(context, moves);
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);

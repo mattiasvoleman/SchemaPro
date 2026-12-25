@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
-import { warningText } from "@/lib/staffing-warnings";
+import { warningSentences, warningText } from "@/lib/staffing-warnings";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { releaseFill } from "@/lib/board-fill";
 import { markedBricks } from "@/lib/marked-bricks";
@@ -101,7 +101,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
         result.propagatedLessons > 0 ? t("undoneCalendar", { count: result.propagatedLessons }) : null,
         gone > 0 ? t("undoneNotRestored", { count: gone }) : null,
         // The same moves back are a change like any other: a class whose break they take is told (LUNCH_BREAK_TAKEN).
-        ...(result.warnings ?? []).map((warning) => warningText(tEngine, warning)),
+        ...warningSentences(tEngine, (count) => tCommon("andMore", { count }), result.warnings ?? []),
       ]
         .filter((part) => part !== null)
         .join(" ");
@@ -145,7 +145,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
         // Undantag med flit (E1b): a lesson moved by hand loses the exemption it stood on, and Ångra does not give it back.
         result.exemptionsEnded?.length ? t("exemptionsEnded", { count: result.exemptionsEnded.length }) : null,
         // A class the moves leave with no lunch break (LUNCH_BREAK_TAKEN): the preview said it, and the write says it again, since the week may have changed in between.
-        ...(result.warnings ?? []).map((warning) => warningText(tEngine, warning)),
+        ...warningSentences(tEngine, (count) => tCommon("andMore", { count }), result.warnings ?? []),
       ]
         .filter((part) => part !== null)
         .join(" ");

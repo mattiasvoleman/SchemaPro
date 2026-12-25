@@ -598,24 +598,32 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     expect(refused).toBeGreaterThan(5);
   }, 120_000);
 
-  it('is the person’s own change: it goes through with the judge’s lunch warning, said once for a class and a day (L1)', async () => {
+  // Read as the apply reads it, from the two moves landed together: the judge's verdicts name a class and a period once a lesson (g789 LÅG 5).
+  it('is the person’s own change: it goes through and is told what the moves take of the classes’ breaks, once for a class and a day (L1)', async () => {
     const world = shortWorld();
     const { swaps } = service({ world });
-    const params = { noBreak: 1, className: 'C1', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' };
-    const warned = async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> =>
-      items.map(() => ({ ok: true, refusals: [], conflicts: [], lunchTaken: params }) as unknown as LessonVerdict);
     const [a] = world.data.lessons as [SwapLesson];
     const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
 
     const quiet = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
     expect(quiet).not.toHaveProperty('warnings');
 
-    (judgeLessons as jest.Mock).mockClear().mockImplementation(warned);
-    const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
-    expect(answer.ok).toBe(true);
-    expect(answer.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params }]);
-    // Not asked as a proposal: the two lessons are the ones the schemaläggare marked.
-    expect((judgeLessons as jest.Mock).mock.calls[0]![4]).not.toHaveProperty('proposal');
+    const rule = jest.spyOn(SwapContext.prototype, 'lunchBreakRule', 'get').mockReturnValue({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 } } as never);
+    const verdict = { kind: 'NO_BREAK', className: 'C1', dayOfWeek: 2 };
+    const taken = jest.spyOn(SwapContext.prototype, 'lunchTakenOnBoard').mockReturnValue([verdict, verdict] as never);
+    // Whatever these two would clash with in the generated world, they go here: the answer under test is what is said of one that does.
+    (judgeLessons as jest.Mock).mockClear().mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> => items.map(() => ({ ok: true, refusals: [], conflicts: [] }) as unknown as LessonVerdict));
+    try {
+      const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+      expect(answer.ok).toBe(true);
+      expect(answer.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: 'C1', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' } }]);
+      expect(taken.mock.calls[0]![0]).toEqual(answer.proposal!.moves);
+      // Not asked as a proposal: the two lessons are the ones the schemaläggare marked.
+      expect((judgeLessons as jest.Mock).mock.calls[0]![4]).not.toHaveProperty('proposal');
+    } finally {
+      taken.mockRestore();
+      rule.mockRestore();
+    }
   });
 
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
