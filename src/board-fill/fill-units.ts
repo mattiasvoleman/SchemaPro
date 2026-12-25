@@ -1,5 +1,6 @@
 import { costOf, prepare, probeAt, roomsByFit, type PossibleSubject, type RoomFact } from '../calendar/possible-times';
 import { gradeSpanOf } from '../optimization/room-eligibility';
+import { createBreather, type Breathe } from '../common/breather';
 import { SwapContext } from '../swaps/swap-context';
 import type { SoftCost, SwapLesson, SwapUnit } from '../swaps/swap-types';
 import { beside, laid, roomsFor, worldWith, type CardOptions } from './fill-cards';
@@ -136,6 +137,7 @@ async function layUnit(
   window: Window,
   points: readonly number[] | null,
   options: CardOptions,
+  breathe: Breathe,
 ): Promise<{ placed: FillPlaced[]; lessons: SwapLesson[]; laidMembers: FillBrick[] } | { reason: FillLeftReason }> {
   const possible = worldWith(world, standing, members.map((brick) => brick.lesson));
   const asked = members.map((brick) => {
@@ -149,6 +151,7 @@ async function layUnit(
   let withoutRooms = 0;
   for (const dayOfWeek of window.days) {
     for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
+      await breathe();
       const fit = asked.map((_, index) => index).filter((index) => probeAt(possible, asked[index]!.subject, asked[index]!.prepared, dayOfWeek, startMinutes).kind === 'CANDIDATE');
       if (fit.length < 2) continue;
       const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
@@ -187,6 +190,7 @@ async function layUnit(
   times.sort((a, b) => b.at.length - a.at.length || a.score - b.score || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
   let tried = 0;
   for (const time of times) {
+    await breathe();
     if (tried >= (options.judgeTries ?? 6)) break;
     const chosen = time.at.map((index) => asked[index]!.brick);
     const lessons = chosen.map((brick, place) => laid(brick, time.dayOfWeek, time.startMinutes, time.rooms[place]!));
@@ -216,12 +220,16 @@ async function layUnit(
  */
 export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], window: Window, options: UnitOptions): Promise<UnitPlan> {
   const now = options.now ?? Date.now;
+  const breathe = options.breathe ?? createBreather();
   const began = now();
   let points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  // Building a context of a big week takes tens of milliseconds, and so do the points: a turn between them.
+  await breathe();
   // With `growStarts` (as planFill's): a unit laid is a point for the units after it.
   const pointSet = points !== null && options.growStarts ? new Set(points) : null;
   const corridors = pointSet !== null ? new SwapContext(world.data) : null;
   const corridorsBefore = corridors !== null ? [...new Set(bricks.map((brick) => corridors.corridorOfGroup(brick.lesson.studentGroupId)))] : [];
+  await breathe();
   const families = unitFamiliesOf(world, bricks).sort((a, b) => b.members.length - a.members.length || lengthOf(b.members[0]![0]!) - lengthOf(a.members[0]![0]!) || order(a.key, b.key));
   const stats: UnitPlan['stats'] = { families: families.length, cards: 0, cardsLaid: 0, partial: 0, bricksInCards: 0, ms: 0, refused: {} };
   const placed: FillPlaced[] = [];
@@ -235,7 +243,8 @@ export async function planUnits(world: FillWorld, bricks: readonly FillBrick[], 
       let rest: readonly FillBrick[] = family.members.map((list) => list[at]!);
       const cardSize = rest.length;
       while (rest.length >= 2 && !timeIsOut()) {
-        const outcome = await layUnit(world, rest, standing, window, points, options);
+        await breathe();
+        const outcome = await layUnit(world, rest, standing, window, points, options, breathe);
         if ('reason' in outcome) {
           stats.refused[outcome.reason] = (stats.refused[outcome.reason] ?? 0) + 1;
           break;

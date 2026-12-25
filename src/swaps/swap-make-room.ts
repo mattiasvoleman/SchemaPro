@@ -1,3 +1,4 @@
+import { createBreather, type Breathe } from '../common/breather';
 import { slotKey } from './swap-units';
 import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from './swap-types';
 
@@ -110,9 +111,11 @@ export interface MakeRoomInput {
   maxCandidates?: number;
   /** How many sets the judge is asked about in one call. */
   chunk?: number;
-  /** How many sets are costed before the event loop is given back (and the budget looked at). */
+  /** How many sets are costed between looks at the budget. */
   costSlice?: number;
   now?: () => number;
+  /** Gives the event loop back between units of work (common/breather.ts): the caller's, or the search's own. */
+  breathe?: Breathe;
 }
 
 export interface MakeRoomProposal {
@@ -207,7 +210,15 @@ function unitsOfLessons(lessons: readonly SwapLesson[], unitOf: ReadonlyMap<stri
 
 export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResult> {
   const now = input.now ?? Date.now;
+  const breathe = input.breathe ?? createBreather();
+  const awayBefore = breathe.away?.() ?? 0;
   const started = now();
+  // The budget is the search's own counting: what ran while it waited for its turn is not taken from it, up to twice the budget, so that the request's transaction still ends.
+  // The longest wall time that leaves: the building of the sets (not timed, waiting and all: at most `maxCandidates` of them), then `budgetMs` of its own and 2 × `budgetMs` of waiting, and the
+  // slice of sets or the chunk in hand when the time is up. For Gör plats (`budgetMs` 1.5 s) that is 4.5 s past the building, in a transaction of 15 s (PrismaService.withRls'
+  // default, which swaps.service takes); for one search of the proposal's move round (400 ms) 1.2 s, inside the round's own deadline. The web's fetch sets no limit of its
+  // own, and Railway closes a request after 5 minutes with nothing sent.
+  const spent = (): number => now() - started - Math.min((breathe.away?.() ?? 0) - awayBefore, 2 * input.budgetMs);
   const { picked, world } = input;
   const depth = Math.max(1, Math.min(3, input.depth));
   const maxUnits = Math.max(1, input.maxUnits);
@@ -257,7 +268,8 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
    * One level of displacement at a time. `queue` is the units of this level that still need a landing, `assigned` the placements
    * so far (the picked unit's first), `next` the units the landings so far put in the way, which are one level deeper.
    */
-  const lay = (level: number, queue: readonly SwapUnit[], assigned: readonly Placement[], levels: ReadonlyMap<string, number>, next: ReadonlyMap<string, SwapUnit>): void => {
+  const lay = async (level: number, queue: readonly SwapUnit[], assigned: readonly Placement[], levels: ReadonlyMap<string, number>, next: ReadonlyMap<string, SwapUnit>): Promise<void> => {
+    await breathe();
     if (candidates.length >= maxCandidates) {
       truncated = true;
       return;
@@ -272,7 +284,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
       const deeper = [...next.values()].sort(byId);
       const nextLevels = new Map(levels);
       for (const unit of deeper) nextLevels.set(unit.id, level + 1);
-      lay(level + 1, deeper, assigned, nextLevels, new Map());
+      await lay(level + 1, deeper, assigned, nextLevels, new Map());
       return;
     }
     const unit = queue[0]!;
@@ -289,6 +301,8 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
     const length = durationOf(unit);
     for (const dayOfWeek of input.days) {
       for (const startMinutes of input.starts) {
+        // Per start time, not per call of `lay`: one call asks every day and time, and a time can cost the lunch rule of the whole school.
+        await breathe();
         const to: SwapSlot = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
         if (to.endMinutes > 24 * 60) continue;
         if (slotKey(to) === slotKey(unit.slot)) continue;
@@ -334,7 +348,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
       }
       const nextMap = new Map(next);
       for (const other of option.found) nextMap.set(other.id, other);
-      lay(level, rest, [...assigned, option.placement], levels, nextMap);
+      await lay(level, rest, [...assigned, option.placement], levels, nextMap);
     }
   };
 
@@ -344,7 +358,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   for (const start of [...viable].sort((a, b) => a.blockers.length - b.blockers.length)) {
     const firstLevels = new Map<string, number>([[picked.id, 0]]);
     for (const unit of start.blockers) firstLevels.set(unit.id, 1);
-    lay(start.blockers.length > 0 ? 1 : 0, start.blockers, [{ unit: picked, to: pickedAt, ...(start.way.rooms ? { rooms: start.way.rooms } : {}) }], firstLevels, new Map());
+    await lay(start.blockers.length > 0 ? 1 : 0, start.blockers, [{ unit: picked, to: pickedAt, ...(start.way.rooms ? { rooms: start.way.rooms } : {}) }], firstLevels, new Map());
   }
 
   // Costed, ordered, then judged in that order until the list is full.
@@ -355,16 +369,15 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   }
   // Costing is the heavy half of the search (soft.evaluate of every set, 0.2 to 0.9 ms a set on a school of some six hundred lessons, so over
   // a second for the 1 200 the cap allows) and it is one stretch of the event loop, which every other request of the process waits for.
-  // So it gives the loop back every `costSlice` sets, and stops at the budget like the judging after it (g514).
+  // So it asks the breather before every set, and looks at the budget every `costSlice` sets, and stops at it like the judging after it (g514).
   const costSlice = Math.max(1, input.costSlice ?? 64);
   const costed: Costed[] = [];
   for (const candidate of candidates) {
-    if (costed.length > 0 && costed.length % costSlice === 0) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      if (now() - started > input.budgetMs) {
-        truncated = true;
-        break;
-      }
+    // The breather is the one road that gives the loop back: its turns are queued with the other requests', and the wait is left out of the budget.
+    await breathe();
+    if (costed.length > 0 && costed.length % costSlice === 0 && spent() > input.budgetMs) {
+      truncated = true;
+      break;
     }
     const moves = candidate.placements.flatMap((placement) => movesOfUnit(placement.unit, placement.to, placement.rooms));
     const { costs, score } = input.soft(moves);
@@ -389,7 +402,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   let refused = 0;
   for (let at = 0; at < costed.length && proposals.length < input.limit; at += chunk) {
     // The first chunk is always judged: a slow host gets a short list, never an empty one.
-    if (at > 0 && judged >= input.limit && now() - started > input.budgetMs) {
+    if (at > 0 && judged >= input.limit && spent() > input.budgetMs) {
       truncated = true;
       break;
     }

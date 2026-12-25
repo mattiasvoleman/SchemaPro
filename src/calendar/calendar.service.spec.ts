@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createdLessons, lunchesWritten, rastsWritten } from '../../test/utils/set-writes';
+import * as breather from '../common/breather';
 import {
   createPrismaMock,
   createTxMock,
@@ -255,6 +256,28 @@ describe('CalendarService', () => {
   });
 
   describe('publish', () => {
+    it('gives the event loop back between the dates it lays, and waits for it', async () => {
+      // The walk converts every lesson, meal and rast of a date to the school's time zone, and a läsår is a couple of hundred dates: one stretch of it holds every other request of the API.
+      let pauses = 0;
+      let pending = false;
+      let notWaitedFor = false;
+      const spy = jest.spyOn(breather, 'createBreather').mockReturnValue(async () => {
+        notWaitedFor ||= pending;
+        pending = true;
+        await Promise.resolve();
+        pending = false;
+        pauses += 1;
+      });
+      arrangePublish();
+      arrangeYear({ startDate: day('2026-08-01'), endDate: day('2026-08-31') });
+
+      await service.publish({ academicYearId: YEAR_ID, fromDate: '2026-08-01', toDate: '2026-08-31' }, testUser());
+
+      expect(pauses).toBe(31);
+      expect(notWaitedFor).toBe(false);
+      spy.mockRestore();
+    });
+
     describe('lessons that do not run every week', () => {
       /** August 2026: w32 Mon = 08-03, w33 = 08-10, w34 = 08-17, w35 = 08-24. */
       const wholeMonth = { fromDate: '2026-08-01', toDate: '2026-08-31' };

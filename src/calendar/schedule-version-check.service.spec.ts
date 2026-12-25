@@ -123,6 +123,12 @@ describe('ScheduleVersionCheckService.restoreCheck: what it asks the judge', () 
     expect(judgeLessons).toHaveBeenCalledTimes(1);
     expect((judgeLessons as jest.Mock).mock.calls[0]![2]).toMatchObject({ academicYearId: YEAR, schoolId: SCHOOL });
   });
+
+  it('asks the judge to give the event loop back between the lessons: it answers from memory, and a version is a whole week of them', async () => {
+    const { check } = service([lesson()]);
+    await check.restoreCheck(VERSION, user);
+    expect((judgeLessons as jest.Mock).mock.calls[0]![4]).toMatchObject({ breathe: expect.any(Function) });
+  });
 });
 
 describe('ScheduleVersionCheckService.restoreCheck: what it keeps of the answer', () => {
