@@ -1,4 +1,8 @@
-import type { TrayBrick } from "@/lib/board-tray";
+/*
+ * TWO COPIES, ONE TEXT: web/lib/fill-rounds.ts (the dialog) and src/board-fill/fill-rounds.ts (the gateway and the measurement). The order a school's bricks are taken in is
+ * the same wherever it is taken (F1), but the web is built from web/ alone and the API's image from src/ alone, so neither can import the other. Change both:
+ * src/board-fill/fill-order.spec.ts falls while they differ.
+ */
 
 /*
  * PÅFYLLNINGEN ÖVER MER ÄN ETT FÖRSLAG (E7c): a proposal, and the Ta in of it, hold at most FILL_MAX_BRICKS bricks, and a school with groups has more than that in one
@@ -15,6 +19,14 @@ export interface FillRound {
   groupIds: string[];
   /** How many bricks the round had to lay when it was planned. */
   count: number;
+}
+
+/** What the rounds read of a brick. The tray's own bricks have it all, on both sides (TrayBrick), and come back as what they were. */
+export interface RoundBrick {
+  studentGroupId: string;
+  blockId: string | null;
+  /** The card the fill lays a brick of a parallel block in; absent on a brick it cannot lay as one, and on every brick of no block. */
+  card?: number;
 }
 
 type Groups = ReadonlyMap<string, { name: string; gradeLevel?: number | null }>;
@@ -36,7 +48,7 @@ export function holdsYear(span: GradeSpan | null | undefined, year: number): boo
 }
 
 /** The groups a parallel block's cards join, as one unit each (a block is never split between rounds: the gateway lays it whole or not at all). */
-function unitsOf(bricks: readonly TrayBrick[]): Map<string, string> {
+function unitsOf(bricks: readonly RoundBrick[]): Map<string, string> {
   const root = new Map<string, string>();
   const find = (id: string): string => {
     const parent = root.get(id) ?? id;
@@ -56,7 +68,7 @@ function unitsOf(bricks: readonly TrayBrick[]): Map<string, string> {
  * The rounds of these bricks: year by year, the highest first, classes in name order, never two years in one round, at most `cap` bricks a round. The groups of a
  * parallel block's cards go as one, in the year of the highest of them.
  */
-export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap: number): FillRound[] {
+export function planRounds(bricks: readonly RoundBrick[], groupById: Groups, cap: number): FillRound[] {
   const unit = unitsOf(bricks);
   const counts = new Map<string, number>();
   const groupsOf = new Map<string, Set<string>>();
@@ -93,7 +105,7 @@ export function planRounds(bricks: readonly TrayBrick[], groupById: Groups, cap:
  * The bricks a round asks now: those of its classes that can be laid, never more than a proposal holds. A class over the cap has rounds of its own, and each goes on
  * past the `passed` first of what is left of it, which earlier rounds asked and could not lay.
  */
-export function bricksOfRound(round: FillRound, bricks: readonly TrayBrick[], cap: number, passed = 0): TrayBrick[] {
+export function bricksOfRound<B extends RoundBrick>(round: FillRound, bricks: readonly B[], cap: number, passed = 0): B[] {
   const groups = new Set(round.groupIds);
   const own = bricks.filter((brick) => groups.has(brick.studentGroupId));
   const cards = own.filter((brick) => brick.card !== undefined);
