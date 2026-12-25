@@ -37,7 +37,7 @@ export default defineConfig({
   globalSetup: "./e2e/stub/global-setup.ts",
   timeout: 60_000,
   fullyParallel: true,
-  // A `test.only` left in a spec would make CI run that one test and report both a11y shards green (the second with no test at all).
+  // A `test.only` left in a spec would make CI run that one test and report every a11y shard green (all but one with no test at all).
   forbidOnly: isCI,
   retries: isCI ? 2 : 0,
   reporter: isCI ? [["github"], ["html", { open: "never" }]] : "list",

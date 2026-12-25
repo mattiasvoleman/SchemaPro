@@ -9,6 +9,7 @@
 // it. The page reaches these through components/schedule/lesson-dialogs.ts, the
 // chunk it fetches right after mounting, so they cost the route nothing.
 
+import { searchedLength } from "@/lib/end-follows-start";
 import type { AvailabilityConstraint, MasterLesson, TeachingRequirement } from "@/lib/types";
 import {
   groupsOf,
@@ -333,6 +334,8 @@ export function openSlotsFor(
     studentIds: string[];
     startTime: string;
     endTime: string;
+    /** What the window has kept of the length (lib/end-follows-start.ts). */
+    lengthMinutes?: number;
   },
   context: {
     requirements: TeachingRequirement[];
@@ -357,9 +360,8 @@ export function openSlotsFor(
     .flatMap((requirement) => [requirement.teacherId, requirement.coTeacherId])
     .filter((id): id is string => Boolean(id));
 
-  const startMin = draft.startTime ? timeToMinutes(draft.startTime) : 0;
-  const endMin = draft.endTime ? timeToMinutes(draft.endTime) : 0;
-  const duration = endMin > startMin ? endMin - startMin : 60;
+  // Never End minus midnight for a Start that is empty (A11y-3): the window's button is off when there is no length, and an hour is the last resort here.
+  const duration = searchedLength(draft) ?? 60;
   const hasWeekend = context.lessons.some((lesson) => lesson.dayOfWeek > 5);
 
   return findOpenSlots({
