@@ -911,7 +911,7 @@ def test_a_maximum_impossible_on_its_own_leads_the_refusal_of_a_week_with_other_
     assert response.conflicts.summary_code == "CONFLICT_CORE_SUMMARY"
     first = response.conflicts.conflicts[0]
     assert (first.code, first.params, first.resource_ids) == (
-        "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT", {"maxPerDay": 1, "measured": 2, "locked": 1}, [UUID(_id(10))],
+        "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT", {"maxPerDay": 1, "measured": 2}, [UUID(_id(10))],
     )
     assert "TEACHER_DAILY_CAP_CANNOT_BE_KEPT" in {
         detail.code for detail in response.conflicts.conflicts

@@ -354,10 +354,22 @@ MESSAGES: dict[str, str] = {
     # the groups that may never overlap with it fit the time the frames and the
     # locks leave them without the maximum and not with it — a count, no week
     # solved either way; 0, nothing could be measured.
+    # A timetable that came back with a class over the maximum on a day: only a
+    # day with a locked lesson can (_naming_days_over).
+    "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY": (
+        "{gaveWay, select, 1 {With the locked lessons counted no timetable was found within "
+        "{maxPerDay} lessons a day, so the week is laid without them in the count. } other {}}"
+        "{count, plural, one {# class day is} other {# class days are}} over the maximum of "
+        "{maxPerDay} lessons a day. The locked lessons stay where they are."
+    ),
+    "GROUP_DAILY_MAXIMUM_PASSED": (
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {Day {day}}}: "
+        "{count, plural, one {# lesson} other {# lessons}}, {locked} of them locked. "
+        "At most {maxPerDay} a day is set."
+    ),
     "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT": (
         "The school rules allow at most {maxPerDay, plural, one {# lesson} other {# lessons}} a "
-        "day for each class and teaching group. {locked, select, 1 {Locked lessons count toward "
-        "it. } other {}}{measured, select, 1 {That maximum is what "
+        "day for each class and teaching group. {measured, select, 1 {That maximum is what "
         "makes the week impossible: without it, a timetable exists that keeps every other rule, "
         "and in it the groups named here have more lessons than that on some day.} 2 {That "
         "maximum makes the week impossible on its own: even with the other rules set aside, the "

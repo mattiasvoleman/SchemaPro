@@ -435,12 +435,29 @@ def _left_under_maximum(
     return [max(0, cap - count) for count in held]
 
 
-def _names_a_locked_class(
-    fixed_lessons: list[FixedLesson], grid: TimeGrid, group_ids: Iterable[UUID],
-) -> int:
-    """1 when a class named has a locked lesson the daily maximum counts: its line then says locked lessons count."""
+def _locks_tighten_the_maximum(
+    requirements: list[AnonymousRequirement], fixed_lessons: list[FixedLesson], cap: int, grid: TimeGrid,
+) -> bool:
+    """Whether counting the locked lessons leaves some class fewer of its lessons on some day than the maximum alone does.
+
+    Where it does not, the model that counts them is the model that does not
+    (_add_rules_constraints bounds a day by what is left of the maximum, or by
+    nothing), and a second pass without them would search the same week again.
+    """
     locks = _class_locks(fixed_lessons, grid)
-    return int(any(locks.get(group_id) for group_id in group_ids))
+    own: dict[UUID, list[AnonymousRequirement]] = defaultdict(list)
+    for requirement in requirements:
+        own[requirement.student_group_id].append(requirement)
+    day_count = len(grid.schedule_days)
+    for group_id, members in own.items():
+        held = locks.get(group_id)
+        if not held:
+            continue
+        for week, part in week_parts(members, weeks_of, others=[weeks for _, weeks in held]):
+            most = min(cap, sum(requirement.lessons_per_week for requirement in part))
+            if any(room < most for room in _left_under_maximum(cap, held, week, day_count)):
+                return True
+    return False
 
 
 def _most_locked_on_a_day(fixed_lessons: list[FixedLesson], grid: TimeGrid) -> dict[UUID, int]:
@@ -1542,6 +1559,13 @@ class SchedulerSolver:
         # was. One solver is built per request (run_solver), so nothing here
         # is shared between two.
         self._deadline: Deadline | None = None
+        # Max lektioner per dag counts the school's locked lessons. solve() turns
+        # that off for the one pass that lays a week they leave no room in, and
+        # says so to the two steps a first pass leaves to the second
+        # (_solve_around_the_locks).
+        self._count_locks = True
+        self._more_to_try = False
+        self._bare_refusal = False
         # The seconds the search was given, once solve() has decided them: the
         # budget it asked for, or less when the clock could not hold it.
         # What a TIMEOUT says it searched for (_reported_budget).
@@ -3059,11 +3083,7 @@ class SchedulerSolver:
             details.append(ConflictDetail(
                 category="REQUIREMENT_DEMAND",
                 code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                params={
-                    "maxPerDay": maximum,
-                    "measured": 0,
-                    "locked": _names_a_locked_class(request.fixed_lessons, self._grid, held_back),
-                },
+                params={"maxPerDay": maximum, "measured": 0},
                 resource_ids=held_back,
             ))
         if needed:
@@ -5005,20 +5025,15 @@ class SchedulerSolver:
             twins: dict[frozenset[UUID], list[UUID]] = {}
             for group_id in held_back:
                 twins.setdefault(stage.lessons[group_id], []).append(group_id)
-            named_classes = [
-                next((g for g in alike if stage.headcounts.get(g, 0) > 0), alike[0])
-                for alike in twins.values()
-            ]
             maximum_line = ConflictDetail(
                 # "För många lektioner", as the model's own line files it.
                 category="REQUIREMENT_DEMAND",
                 code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                params={
-                    "maxPerDay": rules.max_lessons_per_day_per_group,
-                    "measured": 3,
-                    "locked": _names_a_locked_class(request.fixed_lessons, self._grid, named_classes),
-                },
-                resource_ids=named_classes,
+                params={"maxPerDay": rules.max_lessons_per_day_per_group, "measured": 3},
+                resource_ids=[
+                    next((g for g in alike if stage.headcounts.get(g, 0) > 0), alike[0])
+                    for alike in twins.values()
+                ],
             )
             dropped = set(short_anyway or ())
             relaxed.update(("lessons", group_id) for group_id in held_back)
@@ -5247,7 +5262,7 @@ class SchedulerSolver:
         hard rules, so the first one's explanation is already the school's.
         """
         self._leave_stage()
-        if not _runs_probes(request):
+        if not _runs_probes(request) or self._bare_refusal:
             return OptimizeScheduleResponse(
                 request_id=request.request_id,
                 status="INFEASIBLE",
@@ -6402,14 +6417,7 @@ class SchedulerSolver:
         self._stages = StageClock(entered)
         try:
             try:
-                # A schedule to start from is laid by holding it and letting go of what clashes; Bästa möjliga
-                # schema keeps its own road and leaves the field out (StartedLesson).
-                if request.relaxation is not None:
-                    response = self._solve_best_effort(request, entered)
-                elif request.start_lessons:
-                    response = self._solve_from_start(request, entered)
-                else:
-                    response = self._solve_strict(request, entered)
+                response = self._solve_around_the_locks(request, entered)
             except InvalidScheduleInputError as refusal:
                 self._leave_stage()
                 # FÖRLAGDA POSTER, AND THE REFUSALS BEFORE THE MODEL: "locked
@@ -6430,6 +6438,143 @@ class SchedulerSolver:
             self._search_seconds = None
             self._stages = None
             self._school_pins = None
+            self._count_locks = True
+
+    #: Of the search's budget, what the pass that counts the locked lessons may
+    #: spend on finding a first timetable. What it leaves is the other pass's.
+    #: Phase 2 of whichever pass finds one still has the whole budget.
+    LOCKS_COUNTED_SHARE = 0.5
+
+    #: The class-days over the maximum named one by one; the summary counts all.
+    DAYS_OVER_NAMED = 30
+
+    def _locks_for_the_maximum(self, fixed_lessons: list[FixedLesson]) -> list[FixedLesson]:
+        """The locked lessons Max lektioner per dag counts in this pass."""
+        return fixed_lessons if self._count_locks else []
+
+    def _solve_road(
+        self, request: OptimizeScheduleRequest, entered: float,
+    ) -> OptimizeScheduleResponse:
+        """The solve a request asks for."""
+        # A schedule to start from is laid by holding it and letting go of what clashes; Bästa möjliga
+        # schema keeps its own road and leaves the field out (StartedLesson).
+        if request.relaxation is not None:
+            return self._solve_best_effort(request, entered)
+        if request.start_lessons:
+            return self._solve_from_start(request, entered)
+        return self._solve_strict(request, entered)
+
+    def _solve_around_the_locks(
+        self, request: OptimizeScheduleRequest, entered: float,
+    ) -> OptimizeScheduleResponse:
+        """The locked lessons count toward the daily maximum, and never cost the school its timetable.
+
+        A LOCK IS THE SCHOOL'S OWN and stays where it is. The maximum counts it,
+        so a day takes what the maximum leaves beside its locks. Where that ends
+        without a timetable, refused or out of time, the week is laid once more
+        without them in the count, which is what the engine did before they
+        counted, and the answer says which class-days went over. A week that had
+        a timetable before has one still, as long as that pass's search fits in
+        what the first pass left of the budget: at least half.
+
+        ONLY A WEEK WHERE IT CAN DIFFER pays anything: one where the locks leave
+        some class fewer lessons on a day than the maximum alone would
+        (_locks_tighten_the_maximum). Any other is solved as it always was, on
+        the whole budget.
+
+        THE FIRST PASS LEAVES TIME AND WORDS to the second: it searches for a
+        first timetable on its share of the budget, and it does not probe or
+        explain a failure the second pass will answer. A request with a schedule
+        to start from is explained all the same, since letting go of held
+        lessons reads the explanation (_solve_from_start).
+        """
+        # Bästa möjliga schema with nothing on its list is the strict solve, by a
+        # solver of its own that does all of this itself (_solve_best_effort).
+        if request.relaxation is not None and not prices_anything(request):
+            return self._solve_road(request, entered)
+        rules = request.rules
+        if rules is None or rules.max_lessons_per_day_per_group is None or not _locks_tighten_the_maximum(
+            request.requirements, request.fixed_lessons, rules.max_lessons_per_day_per_group, self._grid,
+        ):
+            return self._naming_days_over(request, self._solve_road(request, entered), gave_way=False)
+        self._more_to_try = True
+        self._bare_refusal = not request.start_lessons
+        try:
+            response = self._solve_road(request, entered)
+        finally:
+            self._more_to_try = False
+            self._bare_refusal = False
+        if response.status not in ("INFEASIBLE", "TIMEOUT"):
+            return self._naming_days_over(request, response, gave_way=False)
+        logger.info(
+            "daily_maximum_gives_way first=%s seconds=%.1f [requestId=%s]",
+            response.status, time.monotonic() - entered, request.request_id,
+        )
+        self._count_locks = False
+        return self._naming_days_over(request, self._solve_road(request, entered), gave_way=True)
+
+    def _naming_days_over(
+        self,
+        request: OptimizeScheduleRequest,
+        response: OptimizeScheduleResponse,
+        *,
+        gave_way: bool,
+    ) -> OptimizeScheduleResponse:
+        """The answer with a line for every class-day that holds more lessons than the maximum, locked ones counted.
+
+        Only a day with a locked lesson can: the lessons the solver places never
+        pass the maximum on their own. A refusal is returned as it is.
+        """
+        rules = request.rules
+        if response.status in ("INFEASIBLE", "TIMEOUT") or rules is None:
+            return response
+        cap = rules.max_lessons_per_day_per_group
+        if cap is None:
+            return response
+        class_locks = _class_locks(request.fixed_lessons, self._grid)
+        if not class_locks:
+            return response
+        of_requirement = {r.id: r for r in request.requirements}
+        placed: dict[UUID, list[tuple[int, Weeks | None]]] = defaultdict(list)
+        for lesson in response.lessons:
+            requirement = of_requirement[lesson.requirement_id]
+            placed[requirement.student_group_id].append(
+                (self._grid.day_index(lesson.day_of_week), weeks_of(requirement)),
+            )
+        over: list[tuple[int, UUID, int, int]] = []
+        for group_id, locks in class_locks.items():
+            fullest: dict[int, tuple[int, int]] = {}
+            for week, part in week_parts(placed.get(group_id, []), lambda held: held[1], others=[w for _, w in locks]):
+                for day_index in range(len(self._grid.schedule_days)):
+                    locked = sum(1 for day, weeks in locks if day == day_index and meet(weeks, week))
+                    count = locked + sum(1 for day, _ in part if day == day_index)
+                    if locked and count > cap and count > fullest.get(day_index, (0, 0))[0]:
+                        fullest[day_index] = (count, locked)
+            over.extend(
+                (day_index, group_id, count, locked) for day_index, (count, locked) in fullest.items()
+            )
+        if not over:
+            return response
+        over.sort(key=lambda row: (row[0], str(row[1])))
+        lines = [
+            ConflictDetail(
+                category="REQUIREMENT_DEMAND",
+                code="GROUP_DAILY_MAXIMUM_PASSED",
+                params={
+                    "maxPerDay": cap,
+                    "day": self._grid.schedule_days[day_index],
+                    "count": count,
+                    "locked": locked,
+                },
+                resource_ids=[group_id],
+            )
+            for day_index, group_id, count, locked in over[: self.DAYS_OVER_NAMED]
+        ]
+        return response.model_copy(update={"conflicts": ConflictAnalysis(
+            summary_code="GROUP_DAILY_MAXIMUM_PASSED_SUMMARY",
+            summary_params={"count": len(over), "maxPerDay": cap, "gaveWay": int(gave_way)},
+            conflicts=lines,
+        )})
 
     def _solve_from_start(
         self, request: OptimizeScheduleRequest, entered: float,
@@ -6603,8 +6748,15 @@ class SchedulerSolver:
         # the least of them is not started, and the summary counts only the
         # rules that were probed (_probe_timeout).
 
+        # The searches for a FIRST timetable end here: a share of the budget when
+        # a second pass may follow (_solve_around_the_locks), else all of it.
+        finding_budget = total_budget * (self.LOCKS_COUNTED_SHARE if self._more_to_try else 1.0)
+
         def _remaining() -> float:
             return total_budget - (time.monotonic() - started)
+
+        def _finding() -> float:
+            return finding_budget - (time.monotonic() - started)
 
         tight = sorted(nearly_full.values(), key=lambda load: -load.load)
         if tight:
@@ -6671,7 +6823,7 @@ class SchedulerSolver:
                 # slow builds left phase 1a a negative time limit, which
                 # CP-SAT calls MODEL_INVALID (the review's 2,000-pupil week
                 # at ten seconds: an HTTP 500).
-                min(max(0.0, _remaining()) * self.TRAVEL_PLANNED_SHARE, self.CLEAN_SAT_CAP_SECONDS),
+                min(max(0.0, _finding()) * self.TRAVEL_PLANNED_SHARE, self.CLEAN_SAT_CAP_SECONDS),
                 make_solver=lambda seconds: self._generation_solver(request, seconds),
             )
             if travel is not None
@@ -6682,8 +6834,8 @@ class SchedulerSolver:
         else:
             # ---- phase 1a: clean satisfaction build -------------------------
             if (
-                travel is not None or total_budget < self._settings.solver_max_time_seconds
-            ) and _remaining() < self.MIN_PHASE_SECONDS:
+                travel is not None or finding_budget < self._settings.solver_max_time_seconds
+            ) and _finding() < self.MIN_PHASE_SECONDS:
                 # Nothing left after the builds and the planned sites (or, the
                 # clock having cut the search short, after a deadline that
                 # leaves it none): the timeout below, as phase 1b's own guard
@@ -6695,9 +6847,9 @@ class SchedulerSolver:
                 self._enter_stage("SEARCH_CLEAN")
                 phase1 = self._generation_solver(
                     request,
-                    min(total_budget, self.CLEAN_SAT_CAP_SECONDS)
+                    min(finding_budget, self.CLEAN_SAT_CAP_SECONDS)
                     if travel is None
-                    else min(max(0.0, _remaining()), self.CLEAN_SAT_CAP_SECONDS),
+                    else min(max(0.0, _finding()), self.CLEAN_SAT_CAP_SECONDS),
                 )
                 phase1_code = _solve_guarded(
                     phase1, feas_model, what="phase 1a", request_id=request.request_id,
@@ -6761,7 +6913,7 @@ class SchedulerSolver:
             ]
         else:
             # ---- phase 1b: the cleared clone takes what is left -------------
-            remaining = _remaining()
+            remaining = _finding()
             if remaining < self.MIN_PHASE_SECONDS:
                 logger.warning(self._timeout_diagnosis(
                     request,
@@ -6786,7 +6938,7 @@ class SchedulerSolver:
                 # out of time, INFEASIBLE with the years above it held) has spent up to YEARS_CAP_SECONDS, and phase 1b has what
                 # is LEFT. `remaining` was read before the road, and phase 1b given it as it stood ran that long past the budget,
                 # and past the ceiling (budget + probe + headroom) with it: a 503 where the week's TIMEOUT and its account were due.
-                remaining = _remaining()
+                remaining = _finding()
                 if remaining < self.MIN_PHASE_SECONDS:
                     logger.warning(self._timeout_diagnosis(
                         request, "phase 1a and the years' steps used the whole budget",
@@ -6979,8 +7131,14 @@ class SchedulerSolver:
         total_budget = self._search_budget(request, entered)
         tight = sorted(nearly_full.values(), key=lambda load: -load.load)
 
+        # As _solve_strict's: what the searches for a first timetable may spend.
+        finding_budget = total_budget * (self.LOCKS_COUNTED_SHARE if self._more_to_try else 1.0)
+
         def _remaining() -> float:
             return total_budget - (time.monotonic() - entered)
+
+        def _finding() -> float:
+            return finding_budget - (time.monotonic() - entered)
 
         # THE PROBE ENDS ON A CLOCK HERE TOO. Without one it ran every
         # relaxation's build and slice after a search that had stopped late,
@@ -7007,15 +7165,15 @@ class SchedulerSolver:
 
         # ---- phase 1a: the hard rules, the deviations priced ----------------
         if (
-            total_budget < self._settings.solver_max_time_seconds
-            and _remaining() < self.MIN_PHASE_SECONDS
+            finding_budget < self._settings.solver_max_time_seconds
+            and _finding() < self.MIN_PHASE_SECONDS
         ):
             # The request's clock left the search nothing (a deadline shorter
             # than the builds): the timeout, never a solve on a time limit at
             # or under zero.
             return _timeout()
         self._enter_stage("SEARCH_CLEAN")
-        phase1 = self._generation_solver(request, min(max(0.0, _remaining()), self.CLEAN_SAT_CAP_SECONDS))
+        phase1 = self._generation_solver(request, min(max(0.0, _finding()), self.CLEAN_SAT_CAP_SECONDS))
         phase1.parameters.stop_after_first_solution = True
         phase1_code = _solve_guarded(
             phase1, feas_model, what="best-effort phase 1a", request_id=request.request_id,
@@ -7053,7 +7211,7 @@ class SchedulerSolver:
             ]
         else:
             # ---- phase 1b: the full model, cleared of its objective -----------
-            remaining = _remaining()
+            remaining = _finding()
             if remaining < self.MIN_PHASE_SECONDS:
                 return _timeout()
             self._enter_stage("SEARCH_CLONE")
@@ -7575,7 +7733,7 @@ class SchedulerSolver:
         # maximum hangs on, for each group with more lessons than a day has
         # left beside its locked ones: the builder's own skip, or more.
         max_per_day = request.rules.max_lessons_per_day_per_group if request.rules else None
-        most_locked = _most_locked_on_a_day(request.fixed_lessons, self._grid)
+        most_locked = _most_locked_on_a_day(self._locks_for_the_maximum(request.fixed_lessons), self._grid)
         daily_count_vars = (
             (day_count + 1)
             * sum(
@@ -7928,7 +8086,7 @@ class SchedulerSolver:
         extra = 0
         max_per_day = request.rules.max_lessons_per_day_per_group if request.rules else None
         if max_per_day is not None:
-            most_locked = _most_locked_on_a_day(request.fixed_lessons, self._grid)
+            most_locked = _most_locked_on_a_day(self._locks_for_the_maximum(request.fixed_lessons), self._grid)
             extra += (day_count + 1) * sum(
                 1 for group_id in groups
                 if lessons_by_group.get(group_id, 0) > max(0, max_per_day - most_locked.get(group_id, 0))
@@ -10773,13 +10931,7 @@ class SchedulerSolver:
             measured_line = ConflictDetail(
                 category=line.category,
                 code=line.code,
-                params={
-                    **line.params,
-                    "measured": measured,
-                    "locked": _names_a_locked_class(
-                        request.fixed_lessons, self._grid, named or line.resource_ids,
-                    ),
-                },
+                params={**line.params, "measured": measured},
                 requirement_ids=line.requirement_ids,
                 room_ids=line.room_ids,
                 constraint_ids=line.constraint_ids,
@@ -10801,15 +10953,8 @@ class SchedulerSolver:
         )
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             # A/B-veckor: a day of a real week, as the model counts it — the
-            # odd week's lessons that day, then the even week's. Named where
-            # the lessons placed are more than the maximum leaves beside the
-            # day's locked ones: locks alone over it name nobody.
-            class_locks = _class_locks(request.fixed_lessons, self._grid)
-            day_count = len(self._grid.schedule_days)
-            weeks = each_week([
-                *(_parity(d) for d in decisions),
-                *(weeks_of(fixed) for fixed in request.fixed_lessons),
-            ])
+            # odd week's lessons that day, then the even week's.
+            weeks = each_week(_parity(d) for d in decisions)
             per_day = Counter(
                 (
                     decision.lesson.requirement.student_group_id,
@@ -10821,8 +10966,7 @@ class SchedulerSolver:
                 if meet(_parity(decision), week)
             )
             return said(1, list(dict.fromkeys(
-                group_id for (group_id, day, week), count in per_day.items()
-                if count > _left_under_maximum(cap, class_locks.get(group_id, []), week, day_count)[day]
+                group_id for (group_id, _day, _week), count in per_day.items() if count > cap
             )))
         if status != cp_model.INFEASIBLE:
             return conflicts
@@ -10878,11 +11022,9 @@ class SchedulerSolver:
         for decision in decisions:
             by_group[decision.lesson.requirement.student_group_id].append(decision)
         slots_per_day = self._grid.slots_per_day
-        day_count = len(self._grid.schedule_days)
-        class_locks = _class_locks(request.fixed_lessons, self._grid)
         whole_day = {
             day_index: [(day_index * slots_per_day, (day_index + 1) * slots_per_day)]
-            for day_index in range(day_count)
+            for day_index in range(len(self._grid.schedule_days))
         }
         held_back = []
         for group_id, everyone in by_group.items():
@@ -10891,12 +11033,9 @@ class SchedulerSolver:
             # without the maximum and not with it, and the whole class fits
             # its weeks without it. One week, None, for a class that does not
             # alternate.
-            locks = class_locks.get(group_id, [])
             if any(
-                self._held_back_in_week(
-                    group, _left_under_maximum(cap, locks, week, day_count), whole_day,
-                )
-                for week, group in week_parts(everyone, _parity, others=[held for _, held in locks])
+                self._held_back_in_week(group, cap, whole_day)
+                for _, group in week_parts(everyone, _parity)
             ) and self._placeable_without_the_maximum(
                 request, everyone, deadline=deadline,
             ):
@@ -10906,15 +11045,12 @@ class SchedulerSolver:
     def _held_back_in_week(
         self,
         group: list[LessonDecision],
-        left: list[int],
+        cap: int,
         whole_day: dict[int, list[tuple[int, int]]],
     ) -> bool:
-        """_held_back_by_the_maximum's arithmetic on one week's lessons of a class.
-
-        `left` is what the maximum leaves each day beside the locked lessons.
-        """
+        """_held_back_by_the_maximum's arithmetic on one week's lessons of a class."""
         slots_per_day = self._grid.slots_per_day
-        if len(group) <= min(left):
+        if len(group) <= cap:
             return False
         fits_by_day: dict[int, int] = defaultdict(int)
         for part in _by_pupils(group):
@@ -10939,8 +11075,8 @@ class SchedulerSolver:
                     fits += 1
                 fits_by_day[day_index] += fits
         capped = uncapped = 0
-        for day_index, fits in fits_by_day.items():
-            capped += min(left[day_index], fits)
+        for fits in fits_by_day.values():
+            capped += min(cap, fits)
             uncapped += fits
         return capped < len(group) <= uncapped
 
@@ -12030,7 +12166,7 @@ class SchedulerSolver:
         moment its search began.
         """
         budget = self._settings.solver_probe_seconds
-        if budget <= 0 or not _runs_probes(request):
+        if budget <= 0 or not _runs_probes(request) or self._more_to_try:
             return None
         # THE CLOCK IS READ BEFORE THE RULES ARE COUNTED. _timeout_relaxations
         # counts the week's load again (up to WEEK_LOAD_SECONDS a real week)
@@ -14928,10 +15064,7 @@ class SchedulerSolver:
         max_per_day = rules.max_lessons_per_day_per_group
         if max_per_day is not None:
             day_count = len(self._grid.schedule_days)
-            class_locks = _class_locks(fixed_lessons, self._grid)
-            # One value for every group, so that their lines merge into one;
-            # _daily_maximum_verdict reads it again for the groups it names.
-            any_locked = int(any(class_locks.get(group_id) for group_id in by_group))
+            class_locks = _class_locks(self._locks_for_the_maximum(fixed_lessons), self._grid)
             for group_id, group in by_group.items():
                 # A/B-veckor: the maximum is per day of a REAL week, so it
                 # counts each week the class has on its own (week_parts) —
@@ -14969,7 +15102,7 @@ class SchedulerSolver:
                     # its days take at the maximum.
                     category="REQUIREMENT_DEMAND",
                     code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                    params={"maxPerDay": max_per_day, "measured": 0, "locked": any_locked},
+                    params={"maxPerDay": max_per_day, "measured": 0},
                     resource_ids=[group_id],
                 )
                 days = [self._day_var(model, d, day_vars) for d in group]

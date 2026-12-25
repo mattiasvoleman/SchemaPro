@@ -2479,7 +2479,7 @@ def test_a_week_the_class_daily_maximum_alone_makes_impossible_names_it(
     # Measured, so first: the one line on the refusal that was checked.
     assert body["conflicts"]["conflicts"][0] == named[0]
     assert named[0]["category"] == "REQUIREMENT_DEMAND"
-    assert named[0]["params"] == {"maxPerDay": _DAILY_MAXIMUM, "measured": 1, "locked": 0}
+    assert named[0]["params"] == {"maxPerDay": _DAILY_MAXIMUM, "measured": 1}
     assert named[0]["resourceIds"] == [group]
     assert named[0]["message"].startswith(
         "The school rules allow at most 2 lessons a day for each class and teaching group. "
@@ -2531,7 +2531,7 @@ def test_every_class_the_maximum_holds_back_is_named_on_one_line() -> None:
 
     named = _daily_maximum_lines(body)
     assert [(line["params"], line["resourceIds"]) for line in named] == [
-        ({"maxPerDay": _DAILY_MAXIMUM, "measured": 1, "locked": 0}, groups),
+        ({"maxPerDay": _DAILY_MAXIMUM, "measured": 1}, groups),
     ], [conflict["code"] for conflict in body["conflicts"]["conflicts"]]
 
 
@@ -2596,7 +2596,7 @@ def test_a_week_impossible_without_the_maximum_too_says_nothing_of_it() -> None:
     assert "TEACHER_WORK_DAYS_CANNOT_BE_KEPT" in codes
 
     codes, named = lines(0)
-    assert [line["params"] for line in named] == [{"maxPerDay": 3, "measured": 0, "locked": 0}], codes
+    assert [line["params"] for line in named] == [{"maxPerDay": 3, "measured": 0}], codes
     assert named[0]["message"].endswith(
         "whether it alone is the difference could not be measured. Raise Max lessons per day "
         "under School rules, or free more days for those groups' lessons.",
@@ -2618,7 +2618,7 @@ def test_a_core_the_maximum_alone_filled_is_no_core_once_its_line_goes() -> None
         conflicts=[ConflictDetail(
             category="REQUIREMENT_DEMAND",
             code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-            params={"maxPerDay": 3, "measured": 0, "locked": 0},
+            params={"maxPerDay": 3, "measured": 0},
             resource_ids=[payload["requirements"][0]["studentGroupId"]],  # type: ignore[index]
         )],
     )
@@ -2644,7 +2644,7 @@ def test_the_verdict_spends_only_what_the_solve_has_left() -> None:
         conflicts=[ConflictDetail(
             category="REQUIREMENT_DEMAND",
             code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-            params={"maxPerDay": _DAILY_MAXIMUM, "measured": 0, "locked": 0},
+            params={"maxPerDay": _DAILY_MAXIMUM, "measured": 0},
             resource_ids=[group],
         )],
     )
@@ -2652,9 +2652,9 @@ def test_the_verdict_spends_only_what_the_solve_has_left() -> None:
     short = solver._daily_maximum_verdict(
         request, core, seconds_left=solver.MIN_PHASE_SECONDS / 2,
     )
-    assert short.conflicts[0].params == {"maxPerDay": _DAILY_MAXIMUM, "measured": 0, "locked": 0}
+    assert short.conflicts[0].params == {"maxPerDay": _DAILY_MAXIMUM, "measured": 0}
     measured = solver._daily_maximum_verdict(request, core, seconds_left=5)
-    assert measured.conflicts[0].params == {"maxPerDay": _DAILY_MAXIMUM, "measured": 1, "locked": 0}
+    assert measured.conflicts[0].params == {"maxPerDay": _DAILY_MAXIMUM, "measured": 1}
 
 
 def _crowded_deltid_week() -> tuple[dict[str, object], str]:
@@ -2691,7 +2691,7 @@ def test_a_maximum_the_days_cannot_hold_is_named_though_the_week_has_other_cause
     lines = body["conflicts"]["conflicts"]
     assert body["conflicts"]["summaryCode"] == "CONFLICT_CORE_SUMMARY"
     assert lines[0]["code"] == "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT", [line["code"] for line in lines]
-    assert lines[0]["params"] == {"maxPerDay": 3, "measured": 2, "locked": 0}
+    assert lines[0]["params"] == {"maxPerDay": 3, "measured": 2}
     assert lines[0]["resourceIds"] == [crowded]
     assert "That maximum makes the week impossible on its own" in lines[0]["message"]
     assert "TEACHER_WORK_DAYS_CANNOT_BE_KEPT" in [line["code"] for line in lines]
@@ -2761,11 +2761,11 @@ def test_a_maximum_the_frame_s_hour_cannot_hold_is_named_by_the_time_it_leaves()
 
     measured = first(5)
     assert (measured["params"], measured["resourceIds"]) == (
-        {"maxPerDay": 2, "measured": 2, "locked": 0}, [group_a],
+        {"maxPerDay": 2, "measured": 2}, [group_a],
     )
     unmeasured = first(0)
     assert (unmeasured["params"], sorted(unmeasured["resourceIds"])) == (
-        {"maxPerDay": 2, "measured": 0, "locked": 0}, sorted([group_a, group_b]),
+        {"maxPerDay": 2, "measured": 0}, sorted([group_a, group_b]),
     )
 
 
@@ -2841,7 +2841,7 @@ def test_a_group_the_core_left_out_is_named_when_the_timetable_breaks_it_too() -
         conflicts=[ConflictDetail(
             category="REQUIREMENT_DEMAND",
             code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-            params={"maxPerDay": _DAILY_MAXIMUM, "measured": 0, "locked": 0},
+            params={"maxPerDay": _DAILY_MAXIMUM, "measured": 0},
             resource_ids=[groups[0]],
         )],
     )
@@ -2985,7 +2985,7 @@ def test_a_group_is_blamed_on_the_maximum_only_where_it_fits_without_it(
     if held_back:
         assert body["conflicts"]["conflicts"][0] == named[0]
         assert (named[0]["params"], named[0]["resourceIds"]) == (
-            {"maxPerDay": cap, "measured": 2, "locked": 0}, [group],
+            {"maxPerDay": cap, "measured": 2}, [group],
         )
     else:
         assert named == [], [line["code"] for line in body["conflicts"]["conflicts"]]
@@ -11583,7 +11583,7 @@ def test_a_lunch_stage_refusal_with_no_lunch_in_it_names_the_maximum() -> None:
     assert hints == {}
     assert verdict is not None
     assert verdict.summary_code == "CONFLICT_CORE_SUMMARY"
-    assert _the_maximum_lines(verdict) == [({"maxPerDay": 2, "measured": 3, "locked": 0}, [cls])]
+    assert _the_maximum_lines(verdict) == [({"maxPerDay": 2, "measured": 3}, [cls])]
     assert len(verdict.conflicts) == 1
     assert solver.solve(request).conflicts == verdict
 
@@ -11696,7 +11696,7 @@ def test_a_class_at_school_the_maximum_alone_holds_back_is_no_lunch_refusal(
     assert response.conflicts is not None
     assert response.conflicts.summary_code == "CONFLICT_CORE_SUMMARY"
     assert not [d.code for d in response.conflicts.conflicts if d.code.startswith("LUNCH_")]
-    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 2, "measured": 3, "locked": 0}, [cls])]
+    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 2, "measured": 3}, [cls])]
     assert "Counted without the maximum they fit" in response.conflicts.conflicts[0].message
 
 
@@ -11806,7 +11806,7 @@ def test_the_maximum_is_named_from_one_lesson_too_many_and_not_at_an_exact_fit(
     first, *rest = response.conflicts.conflicts
     assert first.code == "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT"
     assert (dict(first.params), [str(g) for g in first.resource_ids]) == (
-        {"maxPerDay": 6, "measured": 3, "locked": 0}, [full],
+        {"maxPerDay": 6, "measured": 3}, [full],
     )
     assert [(d.category,) for d in rest] == b_lines
     assert {str(g) for d in rest for g in d.resource_ids} == {pinned}
@@ -11874,7 +11874,7 @@ def test_a_shortage_the_frames_and_the_maximum_make_together_is_named_by_the_sta
     assert response.status == "INFEASIBLE"
     assert response.conflicts is not None
     assert response.conflicts.summary_code == "CONFLICT_CORE_SUMMARY"
-    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 7, "measured": 3, "locked": 0}, [cls])]
+    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 7, "measured": 3}, [cls])]
     assert len(response.conflicts.conflicts) == 1
 
 
@@ -11954,7 +11954,7 @@ def test_the_maximum_names_only_the_classes_it_holds_back() -> None:
     assert hints == {}
     assert verdict is not None
     assert verdict.summary_code == "CONFLICT_CORE_SUMMARY"
-    assert _the_maximum_lines(verdict) == [({"maxPerDay": 2, "measured": 3, "locked": 0}, [held])]
+    assert _the_maximum_lines(verdict) == [({"maxPerDay": 2, "measured": 3}, [held])]
     assert len(verdict.conflicts) == 1
     assert short not in {str(g) for d in verdict.conflicts for g in d.resource_ids}
 
@@ -12017,7 +12017,7 @@ def test_a_week_that_fits_exactly_without_the_maximum_is_the_maximum_s(
     assert response.status == "INFEASIBLE"
     assert response.conflicts is not None
     assert response.conflicts.summary_code == "CONFLICT_CORE_SUMMARY"
-    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 3, "measured": 3, "locked": 0}, [cls])]
+    assert _the_maximum_lines(response.conflicts) == [({"maxPerDay": 3, "measured": 3}, [cls])]
     assert len(response.conflicts.conflicts) == 1
 
     payload, cls = _one_class_framed_to_half_past_twelve(21)
@@ -12094,7 +12094,7 @@ def test_the_maximum_names_a_class_once_beside_its_listed_teaching_group(
             assert response.conflicts is not None
             assert response.conflicts.summary_code == "CONFLICT_CORE_SUMMARY"
             assert _the_maximum_lines(response.conflicts) == [
-                ({"maxPerDay": 7, "measured": 3, "locked": 0}, [cls]),
+                ({"maxPerDay": 7, "measured": 3}, [cls]),
             ]
             assert len(response.conflicts.conflicts) == 1
 
@@ -12946,7 +12946,7 @@ def test_the_maximum_is_counted_per_class_and_named_beside_the_meal(
     assert _lines(response.conflicts) == [
         ("DEMAND_REQUIREMENTS_EXCEED_WEEK",
          {"requirements": 1, "demandMinutes": 300, "capacityMinutes": 240}, [cls]),
-        ("GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT", {"maxPerDay": 2, "measured": 0, "locked": 0}, [cls]),
+        ("GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT", {"maxPerDay": 2, "measured": 0}, [cls]),
         ("LUNCH_PLACED_BY_HAND", {"group": cls, "day": 3, "start": "08:30"}, [cls]),
         ("LUNCH_BREAK_IS_THE_DIFFERENCE", {"lunchMinutes": 30, "freeMinutes": 300}, [cls]),
     ]
