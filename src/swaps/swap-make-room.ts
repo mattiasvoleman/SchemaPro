@@ -294,6 +294,8 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
     const length = durationOf(unit);
     for (const dayOfWeek of input.days) {
       for (const startMinutes of input.starts) {
+        // Per start time, not per call of `lay`: one call asks every day and time, and a time can cost the lunch rule of the whole school.
+        await breathe();
         const to: SwapSlot = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
         if (to.endMinutes > 24 * 60) continue;
         if (slotKey(to) === slotKey(unit.slot)) continue;

@@ -228,13 +228,14 @@ describe('every planner of the fill gives the loop back between its units of wor
     expect(seen).toBeGreaterThanOrEqual(STARTS);
   });
 
-  it('searchMakeRoom: a turn while it builds the sets of moves, and one for each set it costs', async () => {
+  it('searchMakeRoom: a turn while it builds the sets of moves, one for each time it asks about, and one for each set it costs', async () => {
     // A class with a lesson at every start of Monday: a lesson of Tuesday that wants Monday 08:00 displaces one, which has many places to go.
     const lessons = [480, 540, 600, 660].map((start, at) => lessonOf(`l${at}`, 'c1', 1, start));
     const picked = lessonOf('p', 'c1', 2, 480);
     const units = new Map<string, SwapUnit>([...lessons, picked].map((l) => [l.id, { id: l.id, members: [l], links: [], slot: { dayOfWeek: l.dayOfWeek, startMinutes: l.startMinutes, endMinutes: l.endMinutes }, locked: false }]));
     let pauses = 0;
     const atSet: number[] = [];
+    const atTime: number[] = [];
     const input: makeRoom.MakeRoomInput = {
       picked: units.get('p')!,
       placed: true,
@@ -243,7 +244,10 @@ describe('every planner of the fill gives the loop back between its units of wor
       starts: [480, 540, 600, 660, 720],
       days: [1, 2, 3],
       world: {
-        inTheWay: (moving, to) => ({ lessons: [...lessons, picked].filter((o) => !moving.members.some((m) => m.id === o.id) && o.dayOfWeek === to.dayOfWeek && o.startMinutes < to.endMinutes && to.startMinutes < o.endMinutes), closed: false }),
+        inTheWay: (moving, to) => {
+          atTime.push(pauses);
+          return { lessons: [...lessons, picked].filter((o) => !moving.members.some((m) => m.id === o.id) && o.dayOfWeek === to.dayOfWeek && o.startMinutes < to.endMinutes && to.startMinutes < o.endMinutes), closed: false };
+        },
         landingsClash: (a, b) => a.to.dayOfWeek === b.to.dayOfWeek && a.to.startMinutes < b.to.endMinutes && b.to.startMinutes < a.to.endMinutes,
       },
       soft: (moves) => {
@@ -261,7 +265,9 @@ describe('every planner of the fill gives the loop back between its units of wor
     };
     await makeRoom.searchMakeRoom(input);
     expect(atSet.length).toBeGreaterThan(5);
-    // Before the first set is costed the sets have been built, and building them pauses as it goes.
+    // Before the first set is costed the sets have been built, and building them pauses as it goes: between any two times asked about, after the first (the target itself).
+    expect(atTime.length).toBeGreaterThan(20);
+    expect(atTime.slice(2).every((pause, at) => pause > atTime[at + 1]!)).toBe(true);
     expect(atSet[0]).toBeGreaterThan(5);
     expect(atSet.slice(1).every((pause, at) => pause > atSet[at]!)).toBe(true);
   });
