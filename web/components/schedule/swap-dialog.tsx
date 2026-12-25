@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
+import { warningText } from "@/lib/staffing-warnings";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { releaseFill } from "@/lib/board-fill";
 import { markedBricks } from "@/lib/marked-bricks";
@@ -566,6 +567,8 @@ interface Found {
   blockers?: NonNullable<SwapSuggestion["makeRoom"]>["blockers"];
   /** Byt plats: the judge's reasons, by lesson. */
   refusals?: SwapPair["refusals"];
+  /** Byt plats: what the swap takes of the week that Generera would not be refused for, said with the proposal. */
+  warnings?: SwapPair["warnings"];
   truncated?: boolean;
 }
 
@@ -593,6 +596,7 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
   const t = useTranslations("swaps");
   const tFill = useTranslations("fillDialog");
   const tCommon = useTranslations("common");
+  const tEngine = useTranslations("engineMessages");
   const { suggest, pair, refresh } = useSwaps();
   const [found, setFound] = useState<Found | null>(null);
   const [failed, setFailed] = useState(false);
@@ -799,6 +803,13 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
             </ul>
           </div>
         ) : null}
+        {found?.warnings && found.warnings.length > 0 ? (
+          <Notice tone="warning" role={null}>
+            {found.warnings.map((warning, index) => (
+              <p key={index}>{warningText(tEngine, warning)}</p>
+            ))}
+          </Notice>
+        ) : null}
       </div>
 
       {found && found.proposals.length > 0 ? (
@@ -855,7 +866,7 @@ function roomFound(answer: SwapSuggestion, how: ApplyHow): Found {
 function pairFound(answer: SwapPair, how: ApplyHow): Found {
   if (answer.immovable) return { proposals: [], how, none: `pairImmovable.${answer.immovable}` };
   if (!answer.ok || !answer.proposal) return { proposals: [], how, refusals: answer.refusals };
-  return { proposals: [answer.proposal], how };
+  return { proposals: [answer.proposal], how, ...(answer.warnings ? { warnings: answer.warnings } : {}) };
 }
 
 /**

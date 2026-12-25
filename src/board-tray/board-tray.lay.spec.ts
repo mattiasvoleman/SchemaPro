@@ -220,6 +220,22 @@ describe('BoardTrayService: lägg en bricka', () => {
     expect(result).toMatchObject({ lesson: { id: 'parked-1' }, noRoom: false });
   });
 
+  it('writes the brick as a proposal only when the place is the machine’s (Gör plats): a person’s own lay is told of a lunch break it takes, not refused (L1)', async () => {
+    // A new lesson (createIn: tx, dto, user, options).
+    await service.lay(request({ partKey: await keyNow() }), testUser());
+    expect(masters.createIn.mock.calls[0]![3]).toBeUndefined();
+    standing = [];
+    await service.layIn(tx as never, request({ partKey: await keyNow(), dayOfWeek: 3 }), testUser(), true);
+    expect(masters.createIn.mock.calls[1]![3]).toEqual({ proposal: true });
+
+    // A lesson on the tray moved back (updateIn: tx, id, dto, user, told, options).
+    standing = [];
+    aside = [lesson({ id: 'parked-1', isParked: true, startTime: time('13:00'), endTime: time('14:00') })];
+    const parkedKey = async (): Promise<string> => (await tray()).bricks.find((entry) => entry.lessonId === 'parked-1')!.partKey;
+    await service.layIn(tx as never, request({ partKey: await parkedKey(), lessonId: 'parked-1' }), testUser(), true);
+    expect(masters.updateIn.mock.calls[0]![5]).toEqual({ proposal: true });
+  });
+
   it('refuses a lesson that is not one of the part\'s parked ones: another post\'s lesson is no brick of this part', async () => {
     aside = [lesson({ id: 'parked-1', isParked: true })];
     const key = (await tray()).bricks.find((entry) => entry.lessonId === 'parked-1')!.partKey;

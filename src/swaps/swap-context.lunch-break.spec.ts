@@ -110,12 +110,32 @@ describe('SwapContext and the class that has no lunch break', () => {
     expect(none.boardRefusal({ lesson: moving(), to: slot(720, 780) })).toBeNull();
   });
 
-  it('counts only what Generera keeps: a lesson it laid and nobody has taken over is no lock, and a lesson that lands is', () => {
-    // 7A's lesson at 11:00-12:00 is a generated, unlocked lesson: the engine lays it again around the locks, so it takes no start.
+  it('counts every lesson on the board (L1): one the generation laid and nobody has taken over takes the break as a locked one does, and the person\'s own swap is held to what Generera keeps', () => {
+    // 7A's lesson at 11:00-12:00 is a generated, unlocked lesson: the engine would lay it again around the locks, but it is the week the school has until then.
     const loose = [lesson('a', '7A', 660, 720, { isLocked: false, isGenerated: true }), lesson('b', '7B', 660, 720), moving()];
     const context = worldOf(loose);
-    // 7B's 11:00-12:00 is a lock; N at 12:00-13:00 leaves 7B no start, and 7A, whose lesson is no lock, still has the whole window to its break.
-    expect(context.lunchVerdicts([{ lesson: moving(), to: slot(720, 780) }], new Set(['n'])).map((entry) => entry.classId)).toEqual(['7B']);
+    const landing = [{ lesson: moving(), to: slot(720, 780) }];
+    // What the system proposes takes neither class's break.
+    expect(context.lunchVerdicts(landing, new Set(['n'])).map((entry) => entry.classId)).toEqual(['7A', '7B']);
+    expect(context.boardRefusal(landing[0]!)).toBe('LUNCH');
+    // A Byt plats of two marked lessons (`own`) is refused what Generera would be refused for: 7B's lock. 7A, whose lesson is no lock, is not.
+    expect(context.lunchVerdicts(landing, new Set(['n']), true).map((entry) => entry.classId)).toEqual(['7B']);
+    expect(worldOf([lesson('a', '7A', 660, 720, { isLocked: false, isGenerated: true }), moving()]).boardRefusal(landing[0]!, undefined, true)).toBeNull();
+  });
+
+  it('judges a whole swap of two marked lessons as the person\'s own, lesson by lesson and as a set: a break only the week as it stands loses is no refusal of the apply', () => {
+    const context = worldOf([lesson('a', '7A', 660, 720, { isLocked: false, isGenerated: true }), moving()]);
+    const moves = [{ lessonId: 'n', from: slot(600, 660), to: slot(720, 780) }];
+    expect(context.boardVerdict(moves)).toBe('LUNCH');
+    expect(context.boardVerdict(moves, true)).toBeNull();
+    // Two lessons that take the break only together: asked as a set too.
+    const two = worldOf([lesson('o', '7A', 660, 690, { isLocked: false, isGenerated: true }), lesson('n1', 'N', 480, 510), lesson('n2', 'N', 540, 570)]);
+    const both = [
+      { lessonId: 'n1', from: slot(480, 510), to: slot(690, 720) },
+      { lessonId: 'n2', from: slot(540, 570), to: slot(720, 750) },
+    ];
+    expect(two.boardVerdict(both)).toBe('LUNCH');
+    expect(two.boardVerdict(both, true)).toBeNull();
   });
 
   it('takes the lessons that move out of where they stood: the unit and what vacates', () => {

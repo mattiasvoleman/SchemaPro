@@ -1657,6 +1657,8 @@ model PublicationSettings {
   gateOtherSchool    PublishGateMode @default(WARN)
   /// A timetable applied from a candidate with deviations that no publication has followed (PUB_DEVIATIONS, 20270125090000).
   gateDeviations     PublishGateMode @default(WARN)
+  /// A class with no lunch break on a weekday in the week that is published (PUB_LUNCH_BREAK, 20270410090000).
+  gateLunchBreak     PublishGateMode @default(WARN)
   /// The public viewer (20261011120000): everything off by default.
   publicViewerEnabled  Boolean        @default(false)
   publicGroups         Boolean        @default(false)

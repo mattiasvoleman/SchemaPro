@@ -218,8 +218,29 @@ lade brickan där.
 `src/calendar/lunch-break-reads.ts` ger den gatewayens fakta: i minnet för sökningen (`SwapContext.boardRefusal`, så Möjliga tider, byten, Gör plats och påfyllningen) och ur
 databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att lägga, Flera på en gång och Ta in). Samma skäl, `LUNCH`, och *Lägg ändå* är vad det var.
 
+**Två frågor, en regel (L1).** `lockOf` ensam svarade på *skulle Generera vägra?*, och det var den enda frågan som ställdes. Efter *Lämna lektionerna till motorn* eller *Lås upp omgången* är
+lektionerna olåsta, så kedjan, *Ta in* och pass för pass kunde ta en klass sista lediga tid i lunchfönstret utan att någon fick veta det (mätt i provets högstadium,
+`probe-lagg-det-som-gar.ts` (fp-aj): 16 av 30 klassdagar tappade rasten när brickorna lades så). Regeln (`src/swaps/lunch-break.ts`) är fortfarande en, och den frågas två sätt:
+
+- **Den behållna frågan** (`introducedBy`, `standing`): bara det Generera behåller. Den är motorns egen och den som `LUNCH` nekar en människas ändring med.
+- **Brädets fråga** (`introducedOnBoard`, `standingOnBoard`): varje lektion som inte är parkerad, låst eller inte (`unkept` i `LunchBreakFacts`, byggt av `standingLockOf`). Förläggningarna med sal läses som förut.
+- **Vad ett förslag hålls till** (`introducedByProposal`): båda. Förslagen är *Lägg det som går* och *Ta in* (med kedjan och passen), *Gör plats*, *Möjliga tider*, *Vad kan ligga här*, *Föreslå byten* och
+  tillämpningen av ett förslag (`SwapContext.boardRefusal` och `boardVerdict`, och `judgeLessons(…, { proposal: true })`). Meningen säger då `board`: *när alla lektioner på brädet räknas, och ett förslag tar
+  aldrig en klass sista rast*.
+- **En människas egen ändring** (PATCH, POST, Att lägga, ett kort, Flera på en gång, byte av två markerade lektioner) nekas av den behållna frågan och får annars varningen `LUNCH_BREAK_TAKEN` (klass, veckodag,
+  minuter och fönster) när brädets fråga säger att rasten försvann. En lektion som redan är en lås där den står (`loose`, `locks`) frågas inte en gång till. En delning eller en sammanslagning flyttar ingen timme
+  och frågar bara den behållna.
+- **Att ta tillbaka ett byte** (Ångra: samma flyttar baklänges) är också människans egen ändring, fast det går samma väg som ett förslag. Det gäller bara när VARJE flytt i begäran som byter tid är den senaste
+  platsändringen i lektionens logg, baklänges (`takesOnlyMovesBack`, `swap-lock-history.ts`), även för en lektion som var låst före bytet. En lektion tillbaka och en annan flyttad någon annanstans är ett
+  förslag. Utan det nekades Ångra när veckan hade saknat rast redan före bytet.
+- **Ett bräde som redan saknar en rast** låser sig inte: båda frågorna skyller bara det landningen för in. Är klassen redan utan rast i brädets fråga men har den en i den behållna, hålls ett förslag ändå
+  till den behållna.
+- **Publiceringen** (`PUB_LUNCH_BREAK`, `publication-gates.reader.ts` `lunchBreakFinding`) frågar brädets fråga om varje lektion som körs i det publicerade intervallet, för varje skoldag, och nämner klass och
+  veckodag. Förval WARN (`PublicationSettings.gateLunchBreak`); inget fynd utan lunchregel. I *Direkt* når en ändring kalendern utan dialog, så där är det ändringens varning som säger det. En återställning prövar
+  bara den behållna frågan och säger inget om brädets; utkastets påfyllning av kalendern prövar ingen av dem.
+
 - **Vad som är en lås.** De lektioner Generera behåller där de står (`preserved-lessons.ts`: inte parkerade, och handlagda, låsta, med en andra klass eller med namngivna
-  elever), och **förläggningarna med sal på timplanen**, lästa som motorn får dem (`src/common/placement-locks.ts`, `placed-lessons.ts` `lockedRowsOf`: g557 L-1 och L-7, g568 M-5). Motorn får raden, med postens klass och datum och radens dag, tid och veckor, och aldrig lektionen som skrivits ur den, så minnesvärlden och databasläsningen läser detsamma: en rad som inte är inskriven, som flyttats efter att lektionen skrevs eller vars lektion parkerats är ett lås där raden står, och en lektion kvar efter en borttagen rad, eller ur en rad utan sal, är inget. En lektion ur en förläggning som någon tagit över, gett en andra klass eller namngivna elever är ett lås för sig, bredvid sin rad. En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting. En lektion som
+  elever), och **förläggningarna med sal på timplanen**, lästa som motorn får dem (`src/common/placement-locks.ts`, `placed-lessons.ts` `lockedRowsOf`: g557 L-1 och L-7, g568 M-5). Motorn får raden, med postens klass och datum och radens dag, tid och veckor, och aldrig lektionen som skrivits ur den, så minnesvärlden och databasläsningen läser detsamma: en rad som inte är inskriven, som flyttats efter att lektionen skrevs eller vars lektion parkerats är ett lås där raden står, och en lektion kvar efter en borttagen rad, eller ur en rad utan sal, är inget. En lektion ur en förläggning som någon tagit över, gett en andra klass eller namngivna elever är ett lås för sig, bredvid sin rad. En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting i den behållna frågan; i brädets fråga (ovan) tar den sin plats. En lektion som
   landar, ett drag, ett byte, en bricka, är en lås: det är vad handflytten och *Ta in* gör av den. En lektion med datum, eller en förläggning på en post med datum, räknas i de veckor den gäller (*Lektioner med datum* nedan).
 - **Det som nekas är det en landning gör.** En klass som redan saknar rast den dagen skylls inte på lektionen som flyttas (*låt stå*), och en bricka hålls inte undan
   den klassen och dagen. En lektion som flyttar lämnar där den stod: i ett byte eller en mängd är det alla lektioner som flyttar, och uppsättningen läses som en.
@@ -277,6 +298,8 @@ databasen för handredigeringens domare (`judgeLessons`, så PATCH, POST, Att l�
   bara för en landning i lunchfönstret (eller på en måltid) läses resten: klasserna, de bevarade lektionerna den dagen (varje gång, eftersom en skrivning ändrar dem), grupperna
   och deras elever (en gång för transaktionen). `prisma-adapter-probe.ts` (z): handflytter utanför fönstret +2 (36→38 och 41→43), en POST i fönstret +9 (27→36, 26→35);
   (fp-o): ett förslag +1 (65→66, 85→86) och en Ta in +1 (70→71, 149→150) i skolan utan lunchregel.
+  Sedan L1 läses veckodagens alla lektioner i stället för bara de behållna, och om en elev är namngiven på dem räknas i samma sats (`_count`): antalet satser är detsamma som förut, i en skola med lunchregel
+  också (ett förslag, en *Ta in* och en handflytt mätta före och efter: 72, 84 och 35/44).
 
 ## Lektioner med datum (E7a, lunchdomaren och datum)
 

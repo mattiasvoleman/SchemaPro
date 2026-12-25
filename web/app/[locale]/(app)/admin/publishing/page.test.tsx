@@ -69,6 +69,7 @@ const SETTINGS: PublicationSettings = {
   gateEmptyHalf: "WARN",
   gateOtherSchool: "WARN",
   gateDeviations: "WARN",
+  gateLunchBreak: "WARN",
   viewerAudience: "STAFF",
   viewerClassMode: "OFF",
   viewerGroupMode: "OFF",

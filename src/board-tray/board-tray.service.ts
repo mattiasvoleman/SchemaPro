@@ -174,9 +174,10 @@ export class BoardTrayService {
   /**
    * `lay` inside a transaction the caller holds, with every check and lock `lay` makes and nothing else: the swap that makes room for a brick (E5a,
    * `forBrick`) writes its moves and lays the brick in ONE transaction, so that a lay refused for a stale part, a room that does not fit or Direkt's
-   * question takes the moves back with it and nobody is left with a timetable moved for a brick that was not laid (g514 L-7).
+   * question takes the moves back with it and nobody is left with a timetable moved for a brick that was not laid (g514 L-7). `proposal`: the place is the swap's proposal
+   * (Gör plats), not the person's own choice.
    */
-  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser): Promise<LayBrickResult> {
+  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser, proposal = false): Promise<LayBrickResult> {
     const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } });
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const post = await tx.teachingRequirement.findUnique({ where: { id: dto.postId }, select: { academicYearId: true } });
@@ -218,6 +219,7 @@ export class BoardTrayService {
         lessonId: dto.lessonId,
         exempt: dto.exempt,
         ownLessonIds: new Set(bricks.flatMap((entry) => (entry.lessonId === null ? [] : [entry.lessonId]))),
+        ...(proposal ? { proposal: true } : {}),
       },
       user,
     );
@@ -250,9 +252,12 @@ export class BoardTrayService {
        * caller tells every person once for all of them (MasterLessonsService.tellOnce), as Flera på en gång does. Left out, the notice is written lesson by lesson.
        */
       told?: MasterLessonResult[];
+      /** The place is the machine's (Ta in, Gör plats): the write takes no class's lunch break (lunch-break.ts). Left out, it is the person's own lay, which is told. */
+      proposal?: boolean;
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
+    const options = at.proposal === true ? ({ proposal: true } as const) : undefined;
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
     // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).
@@ -271,6 +276,7 @@ export class BoardTrayService {
         { isParked: false, dayOfWeek: at.dayOfWeek, startTime: at.startTime, endTime, roomId, isLocked: true, exempt: at.exempt },
         user,
         at.told,
+        options,
       );
       return { lesson, noRoom: roomId === null };
     }
@@ -293,6 +299,7 @@ export class BoardTrayService {
         exempt: at.exempt,
       },
       user,
+      options,
     );
     return { lesson, noRoom: roomId === null };
   }

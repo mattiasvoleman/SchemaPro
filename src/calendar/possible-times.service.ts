@@ -687,7 +687,8 @@ export class PossibleTimesService {
       this.masterLessons,
       { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering },
       items,
-      { reads },
+      // A time or a room the system offers is a proposal: it takes no class's lunch break (lunch-break.ts).
+      { reads, proposal: true },
     );
     const out: LessonVerdict[][] = [];
     let at = 0;

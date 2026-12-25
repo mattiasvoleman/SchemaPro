@@ -1,6 +1,6 @@
 import { api, ApiError } from "@/lib/api";
 import { exemptableReasons, type ExemptRule } from "@/lib/exemptions";
-import type { LessonRecurrence } from "@/lib/types";
+import type { LessonRecurrence, StaffingWarning } from "@/lib/types";
 
 /*
  * ATT LÄGGA, AS THE PAGE READS IT (E4).
@@ -71,7 +71,8 @@ export interface LayBody {
 }
 
 export interface LayAnswer {
-  lesson: { id: string; dayOfWeek: number; startTime: string; endTime: string; roomId: string | null };
+  /** `warnings`: what the lay is told beside the saved lesson (a class that has no lunch break left in the week as it stands, the hand edit's others). */
+  lesson: { id: string; dayOfWeek: number; startTime: string; endTime: string; roomId: string | null; warnings?: StaffingWarning[] };
   noRoom: boolean;
 }
 

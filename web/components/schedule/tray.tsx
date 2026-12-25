@@ -26,6 +26,7 @@ import {
 } from "@/lib/board-tray";
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
+import { savedToast } from "@/lib/staffing-warnings";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { markedBricks } from "./fill-head";
 import { cn } from "@/lib/utils";
@@ -398,6 +399,7 @@ function BrickForm({
   const [making, setMaking] = useState<{ dayOfWeek: number; startMinutes: number; roomId: string | null; noRoom: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const tSwaps = useTranslations("swaps");
+  const tEngine = useTranslations("engineMessages");
   /*
    * The list of proposals (swap-dialog.tsx), fetched when Gör plats is first asked for, as the board's own dialogs fetch it: by useLazyModule and not
    * by a lazy(), so that a chunk that does not arrive (a tab left open over a deploy) is said and the next press fetches again.
@@ -479,7 +481,7 @@ function BrickForm({
       const body = layBodyOf(brick, yearId, { dayOfWeek: Number(day), startTime: start, roomId: room, exempt: override?.exempt });
       const answer = await (guard ? guard(() => layBrick(body)) : layBrick(body));
       const where = { lesson, day: tDays(day), from: start, to: answer.lesson.endTime ?? "" };
-      toast.success(answer.noRoom ? t("laidNoRoom", where) : t("laid", where));
+      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings);
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onDone();
     } catch (error) {

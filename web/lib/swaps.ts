@@ -6,6 +6,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { LayAnswer, LayBody } from "@/lib/board-tray";
+import type { StaffingWarning } from "@/lib/types";
 
 export interface SwapSlot {
   dayOfWeek: number;
@@ -161,6 +162,8 @@ export interface SwapPair {
   /** No swap to judge: a lesson on the tray or written from a förläggning, lessons that move as one, or stand at one start. */
   immovable?: "PARKED" | "PLACED" | "NOT_PLACED" | "SAME_UNIT" | "SAME_PLACE";
   immovableLessonId?: string;
+  /** What the swap takes of the week that Generera would not be refused for: said before the swap is chosen, and it goes through. */
+  warnings?: StaffingWarning[];
 }
 
 export interface SwapApplyResult {
