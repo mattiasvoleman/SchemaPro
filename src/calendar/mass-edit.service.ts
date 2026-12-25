@@ -16,10 +16,11 @@ import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mod
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { beginReadMemo } from './read-memo';
+import { ConflictReads } from './conflict-reads';
 import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
-import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
-import { frameRowsOf } from './lesson-judge';
+import { forgetWrittenLessons, markAsQuestion, readsOfTransaction } from './lunch-break-reads';
+import { frameRowsOf, LUNCH_BREAK_TAKEN, lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, type LunchWarning } from './lesson-judge';
 import { widestCorridor } from '../swaps/changeover';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
@@ -332,6 +333,19 @@ function standsAsAsked(row: Row, patch: MassEditPatchDto): boolean {
   return true;
 }
 
+/** Whether the change puts the lesson's hours where it did not have them (a new day or time, a lesson lifted off the tray, two parts put together): only such a change can take a class its break. */
+function takesHours(row: Row, item: { patch: MassEditPatchDto; mergeInto?: string }): boolean {
+  const { patch } = item;
+  if (patch.isParked === true) return false;
+  if (row.isParked) return patch.isParked === false;
+  return (
+    item.mergeInto !== undefined ||
+    (patch.dayOfWeek != null && patch.dayOfWeek !== row.dayOfWeek) ||
+    (patch.startTime != null && minutesOfClock(patch.startTime) !== minutes(row.startTime)) ||
+    (patch.endTime != null && minutesOfClock(patch.endTime) !== minutes(row.endTime))
+  );
+}
+
 /**
  * The refusal of a card's undo whose block has lost a lesson since the move: the lock the move put on is not all that can be taken off, for a lesson of the block has been set aside
  * (g545 L-6). The card is not whole any more, and the sentence says which lesson is missing and what to do. The code is the card's own (BLOCK_CARD_STALE: it does not stand as it was read),
@@ -395,6 +409,17 @@ function targetOf(row: Row, patch: MassEditPatchDto): { dayOfWeek: number; start
     endTime: patch.endTime ?? hhmm(row.endTime),
   };
   return target.dayOfWeek === row.dayOfWeek && target.startTime === hhmm(row.startTime) && target.endTime === hhmm(row.endTime) ? null : target;
+}
+
+/** Which applied lesson says each break taken (a card's on its first): one that lands on the break's day, else the first. */
+function lessonsToSayBy(applied: ReadonlyArray<{ item: Item }>, byId: ReadonlyMap<string, Row>, taken: readonly LunchWarning[]): Map<string, LunchWarning[]> {
+  const by = new Map<string, LunchWarning[]>();
+  for (const warning of taken) {
+    const day = Number(warning.params['day']);
+    const found = applied.find(({ item }) => (item.patch.dayOfWeek ?? byId.get(item.lessonId)!.dayOfWeek) === day) ?? applied[0];
+    if (found) by.set(found.item.lessonId, [...(by.get(found.item.lessonId) ?? []), warning]);
+  }
+  return by;
 }
 
 /**
@@ -553,7 +578,7 @@ export class MassEditService {
    * published lessons are theirs again; in Direkt those that were removed come back when the calendar is next published. Refused, with nothing written, when one stands
    * already, when anything has happened to one since the version but its removal, when the version does not hold one, and when a time is taken.
    */
-  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[]; warnings?: LunchWarning[] }> {
     const ids = dto.lessonIds.map((id) => id.toLowerCase());
     this.holdToDeleteCap(ids.length, 'läggs tillbaka');
     if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'lessonIds: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
@@ -571,11 +596,17 @@ export class MassEditService {
           const own = since.filter((entry) => entry.masterLessonId === id);
           return own.length === 1 && own[0]!.action === 'DELETE';
         });
+        // No judge puts a lesson back, so the break the lessons take from their weekdays is said by the finished week against the week before them.
+        const back = new Set(ids);
+        const days = (version.lessons as unknown as Array<{ id: string; dayOfWeek: number }>).filter((lesson) => back.has(lesson.id)).map((lesson) => lesson.dayOfWeek);
+        const lunchWorld = await lunchWorldOf(tx, user, version.academicYearId, version.schoolId);
+        const before = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, days);
         if (!latest || !(await this.versions.putBackInTransaction(tx, version, ids))) {
           throw restoreRefused(RESTORE_VERSION_OUTDATED, 'Lektionerna har ändrats sedan de togs bort, så Ångra går inte. Versionen ”Före borttagning” i Versioner har dem.');
         }
         await this.masters.recreatedIn(tx, version.schoolId, ids, user, mode);
-        return { lessonIds: ids };
+        const warnings = lunchWorld === null ? [] : lunchTakenBy(before, await lunchLackingOnBoard(tx, lunchWorld, days));
+        return { lessonIds: ids, ...(warnings.length > 0 ? { warnings } : {}) };
       });
     } catch (error) {
       // D1's rule is asked when the transaction is to be confirmed, so it arrives here and not from a statement.
@@ -766,6 +797,18 @@ export class MassEditService {
       }
     };
 
+    // THE BREAK AFTER THE CHANGE (MEDEL 3, g789): the judge is asked one lesson at a time, so one laid before another had moved out is told of a break the class has when the change is done, and
+    // dropping that statement can leave a class that lacks it unnamed. So a request that moves a standing lesson is told of the finished week against the week as it stood, for the days its lessons
+    // land on (the days they leave only get freer). One that only lifts lessons off the tray frees no hour: what the judge said of each, every class it takes, holds of the finished week, and nothing
+    // more is read (the undo of a park is at its statement budget). A change of a room, a teacher or the lock takes no break.
+    const taking = dto.items.filter((item) => takesHours(byId.get(item.lessonId)!, item));
+    const lunchDays = [...new Set(taking.map((item) => item.patch.dayOfWeek ?? byId.get(item.lessonId)!.dayOfWeek))];
+    const moves = taking.some((item) => !byId.get(item.lessonId)!.isParked);
+    const lunchWorld = moves ? await lunchWorldOf(tx, user, yearId, requireSchoolId(user)) : null;
+    // One set of reads for before and after: what a change of lessons does not write is read once (MASS_EDIT_STATEMENT_BUDGET).
+    const lunchReads = new ConflictReads();
+    const lackedBefore = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, lunchDays, false, lunchReads);
+
     // A lesson the judge refused for a clash is tried once more only when a lesson went through from a place it asks for; what is refused for another reason (LESSON_CHANGED, LESSON_IS_PLACED) is not made any different by the others.
     // The published rows of every lesson that is written, in id order, before the first is (hold-lesson-rows.ts). A request that changes the lock alone writes no row.
     if (!dto.items.every((item) => isLockOnly(item.patch))) {
@@ -819,12 +862,27 @@ export class MassEditService {
     // Written in this transaction, so a request that is refused or rolled back tells nobody, and delivered after the commit. A question tells nobody.
     const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told);
 
+    // Read for the days a change was written on: a refused one put hours nowhere, and its day would be told what another change did to the parts of the läsår there.
+    const writtenDays = new Set(outcome.applied.filter(({ item }) => takesHours(byId.get(item.lessonId)!, item)).map(({ item }) => item.patch.dayOfWeek ?? byId.get(item.lessonId)!.dayOfWeek));
+    let taken: LunchWarning[] = [];
+    if (lunchWorld !== null && writtenDays.size > 0) {
+      forgetWrittenLessons(lunchReads, yearId);
+      taken = lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, writtenDays, false, lunchReads));
+    }
+    // The judge's own statements of the lunch give way to these, which are of the finished week; each is said on a lesson that stands on its day (a card's on its first).
+    const holding = (warnings: readonly LessonWarning[]): LessonWarning[] => (lunchWorld === null ? [...warnings] : warnings.filter((warning) => warning.code !== LUNCH_BREAK_TAKEN));
+    const takenBy = lessonsToSayBy(outcome.applied, byId, taken);
+
     const lessons: MassEditLessonOutcome[] = [
       ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
         if (!item.card) {
           const own = result as UpdateMasterLessonResult | null;
           const left = leavingBlock.get(item.lessonId);
-          const warnings = [...(own?.warnings ?? []), ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : [])];
+          const warnings = [
+            ...holding(own?.warnings ?? []),
+            ...(takenBy.get(item.lessonId) ?? []),
+            ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : []),
+          ];
           return [
             {
               lessonId: item.lessonId,
@@ -836,12 +894,13 @@ export class MassEditService {
         }
         // A card: what its move says is said once, on its first lesson, and the lock on each of the lessons it locked.
         const moved = (result as CardWrite | null)?.moved;
+        const cardWarnings = [...holding(moved?.warnings ?? []), ...item.card.members.flatMap((lessonId) => takenBy.get(lessonId) ?? [])];
         const locked = new Set(moved?.lockedLessonIds ?? []);
         return item.card.members.map((lessonId, index): MassEditLessonOutcome => ({
           lessonId,
           status: 'APPLIED',
           card: true,
-          ...(index === 0 && moved?.warnings.length ? { warnings: moved.warnings } : {}),
+          ...(index === 0 && cardWarnings.length > 0 ? { warnings: cardWarnings } : {}),
           ...(locked.has(lessonId) ? { lockedByMove: true as const } : {}),
           ...(index === 0 && locked.size > 0 ? { lockedLessonIds: [...locked] } : {}),
           ...(index === 0 && moved?.followed.length ? { followedLessonIds: moved.followed } : {}),

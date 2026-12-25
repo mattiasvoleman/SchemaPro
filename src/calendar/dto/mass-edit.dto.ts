@@ -74,11 +74,15 @@ export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
  * with a move at 14 cost 645 / 664 / 652 (that one before g771 too). Statements counted at pg in the school with pupils named on every lesson (the dearest of the schools measured: a school with a sibling school is cheaper
  * for all of them), the question / the write / the undo, budget 585. At 11 lessons:
  *
- *   teacher+room 459 / 478 / 452     teacher+shift 512 / 531 / 521     shift+room 505 / 524 / 477     teacher+shift+room 549 / 568 / 521
- *   park+room 244 / 263 / 488        park+shift 208 / 227 / 488        teacher+park 251 / 270 / 532   park+shift+room 245 / 264 / 488     all four 289 / 308 / 532
+ *   teacher+room 459 / 478 / 452     teacher+shift 527 / 546 / 536     shift+room 520 / 539 / 492     teacher+shift+room 564 / 583 / 536
+ *   park+room 244 / 263 / 503        park+shift 208 / 227 / 503        teacher+park 251 / 270 / 547   park+shift+room 245 / 264 / 503     all four 289 / 308 / 547
  *
- * The dearest is 568 (569 with a sibling school: 16 to spare; a change of room alone has 11 at its cap of 15). 12 is too many for a teacher with a move and a room (598 / 617 / 560), and 12 of a teacher with a move are 559 / 578 / 560, 7 to spare. One
- * number for every combination, since it is a request made by hand; `scripts/test/probe-mangd.ts` (mg-ao) holds each of the eleven combinations of the four to it.
+ * The dearest is 583, 2 to spare (a change of room alone has 11 at its cap of 15). 12 is too many for a teacher with a move and a room. One number for every combination, since it is a request made by hand;
+ * `scripts/test/probe-mangd.ts` (mg-ao) holds each of the eleven combinations of the four to it.
+ *
+ * L1b (g789): a change that puts hours where a lesson did not have them reads the board's lunch before and after itself, about 23 statements once for the request (the days asked in one statement, what a change
+ * of lessons does not write read once), and no more per lesson: a move, the undo of a setting aside and the undo of a Byt lärare. The table of the caps above is from before it; what holds now is what (mg-ao)
+ * counts at each cap: a move of 12 is 546, the undo of 14 set aside 574, the undo of 7 from a week 575.
  */
 export const MASS_EDIT_MIXED_CAP = 11;
 /** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */

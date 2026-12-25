@@ -117,6 +117,18 @@ describe("Ta bort on a selection", () => {
     expect(toast.info).toHaveBeenCalledWith("Lektionerna är tillbaka. 3 publicerade lektioner kommer tillbaka när perioden publiceras igen.");
   });
 
+  // The history says them (use-schedule-history.ts `told`): the step hands back what the restore was told.
+  it("hands the history what the lessons put back were told of their classes' lunch breaks (L1b)", async () => {
+    const { pushed } = draw([lesson("a")]);
+    press();
+    confirm();
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    const warnings = [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }];
+    post.mockImplementationOnce(async () => ({ lessonIds: ["a"], warnings }));
+    await expect(pushed[0]!.undo()).resolves.toMatchObject({ warnings });
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
   it("says nothing of the calendar when nothing left it", async () => {
     const { pushed } = draw([lesson("a")]);
     press();

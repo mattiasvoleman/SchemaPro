@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from '../calendar/lesson-judge';
 import { toResult, type LessonRecord } from '../calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
@@ -35,6 +36,8 @@ export interface PlacementWriteInResult {
   notWritten: NotWrittenRow[];
   /** The version taken before anything was replaced, to put back; null for a preview and for a write that changed nothing. */
   safetyVersionId: string | null;
+  /** The class-days that have no lunch break once the lessons are written and had one before (LUNCH_BREAK_TAKEN): absent when the write took none, and in a preview. */
+  warnings?: LunchWarning[];
 }
 
 /** The lessons an earlier run wrote from förläggningar, read as a regeneration reads the ones it replaces. */
@@ -143,6 +146,10 @@ export class PlacementWriteInService {
           return this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved: 0, safetyVersionId: null });
         }
 
+        // No judge lays these lessons against a class's break (the rows were judged as förläggningar), so what the write takes of it is said by the lessons of the week after against those of the week before.
+        const lunchWorld = await lunchWorldOf(tx, user, academicYearId, schoolId);
+        const lackedBefore = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS, true);
+
         // The restore point first, in this transaction: a refused write leaves no version of a change that never happened.
         const safety = await this.versions.snapshotInTransaction(tx, academicYearId, 'Före inskrivning av förläggningar', user);
         const sweepFrom = mode === 'DRAFT' ? null : await regenerationSweepDay(tx, schoolId);
@@ -184,7 +191,8 @@ export class PlacementWriteInService {
         this.logger.log(
           `Förläggningar written to the grundschema [year=${academicYearId}, written=${created.length}, replaced=${plan.deleteIds.length}, notWritten=${plan.notWritten.length}, version=${safety.id}]`,
         );
-        return this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved, safetyVersionId: safety.id });
+        const warnings = lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS, true));
+        return { ...this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved, safetyVersionId: safety.id }), ...(warnings.length > 0 ? { warnings } : {}) };
       });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();

@@ -663,3 +663,23 @@ describe("Flytta: writing, and Ångra", () => {
     expect(bodies().filter((body) => body.dryRun !== true)).toHaveLength(1);
   });
 });
+
+describe("Flytta: Ångra, when the way back takes a lunch break", () => {
+  it("says it (LUNCH_BREAK_TAKEN), beside what it says of the families", async () => {
+    const user = userEvent.setup();
+    draw();
+    const lunch = { code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } };
+    post.mockResolvedValueOnce(answer({ going: 1, clashing: 0, lessons: [{ lessonId: "a", status: "APPLIED" }] }));
+    await shiftBy(user, "1");
+    await user.click(screen.getByRole("button", { name: "Pröva" }));
+    await screen.findByText(/går, /);
+    post.mockResolvedValueOnce({ ...answer({ going: 1, clashing: 0, lessons: [{ lessonId: "a", status: "APPLIED" }] }), dryRun: false, versionId: "v1", undo: [{ lessonId: "a", patch: { dayOfWeek: 1 } }] });
+    await user.click(screen.getByRole("button", { name: /^Flytta/ }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalled());
+    post.mockResolvedValueOnce({ ...answer({ going: 1, clashing: 0, lessons: [{ lessonId: "a", status: "APPLIED", warnings: [lunch] }] }), dryRun: false, versionId: "v2", undo: [] });
+    (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalled());
+    expect(toasts.warning.mock.calls[0]![0]).toBe("Ändringen ångrades");
+    expect((toasts.warning.mock.calls[0]![1] as { description: string }).description).toContain("lunchrast");
+  });
+});

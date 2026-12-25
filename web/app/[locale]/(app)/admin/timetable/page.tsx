@@ -28,7 +28,7 @@ import { PlanningYearPicker, ProjectedRostersBanner } from "@/components/schedul
 import type { LessonCommand } from "@/components/schedule/board-keys";
 import { useConflictNotes } from "./use-conflict-notes";
 import type { MessageLookup } from "@/lib/engine-message";
-import { savedToast, type LockedNote } from "@/lib/staffing-warnings";
+import { savedToast, toastWarnings, type LockedNote } from "@/lib/staffing-warnings";
 import { calendarSaid } from "@/lib/calendar-said";
 import { FilterPicker } from "@/components/schedule/filter-picker";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
@@ -109,6 +109,8 @@ export default function TimetablePage() {
   const tLunch = useTranslations("lunch");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages") as unknown as MessageLookup;
+  /** "och N till", under a toast's three sentences (warningSentences). */
+  const more = (count: number) => tCommon("andMore", { count });
   const tDays = useTranslations("days");
   const tNav = useTranslations("nav");
   const reads = useTimetableReads();
@@ -185,9 +187,10 @@ export default function TimetablePage() {
                   .mutateAsync({ id, isLocked: false })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
-                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings), showError),
+                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more), showError),
             }),
       result.removedCalendarLessons,
+      more,
     );
   };
   /** A delete that took dated lessons out of the calendar is held as long as a warning: they may carry a vikarie, a log or homework (g565 L-3). */
@@ -199,7 +202,8 @@ export default function TimetablePage() {
   const updateLesson = useUpdateMasterLesson();
   const createLesson = useCreateMasterLesson();
   const deleteLesson = useDeleteMasterLesson();
-  const history = useScheduleHistory();
+  // A step back or forward is a change like any other: what its writes were told is said by the history (the lunch break a class is left without).
+  const history = useScheduleHistory((warnings) => toastWarnings(tEngine, more, warnings));
   const { peers, setEditing: setRemoteEditing } = useTimetableRealtime();
   // A reader (Läsbehörighet) gets the grid as a reading: no drag, no editor,
   // no presence saying it edits; the hover text is the lesson in full.
@@ -1184,7 +1188,7 @@ export default function TimetablePage() {
       });
       // A lesson placed by hand may break its subject's ämnesfördelning; it is
       // saved all the same, and the toast says which rule (savedToast).
-      savedToast(tEngine, t("created"), created.warnings);
+      savedToast(tEngine, t("created"), created.warnings, undefined, undefined, more);
       setCreating(null);
     } catch (error) {
       showError(error);

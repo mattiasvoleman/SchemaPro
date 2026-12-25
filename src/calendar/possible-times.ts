@@ -219,9 +219,11 @@ export function prepare(world: PossibleWorld, subject: PossibleSubject): Prepare
  */
 function lunchParamsAt(context: SwapContext, landing: Landing, leaving: ReadonlySet<string>): Record<string, string | number> {
   const [found] = context.lunchVerdicts([landing], leaving);
+  // `board`: only the week as it stands loses the break, so the time is not suggested but a person may still lay the lesson there (the judge's proposal says the same).
+  const board: Record<string, number> = context.lunchVerdicts([landing], leaving, true).length === 0 ? { board: 1 } : {};
   // The part of the läsår it holds in, when the school has periods (the lesson's weeks): flat, as the board reads it.
   const period = found?.periodFrom !== undefined && found.periodTo !== undefined ? { dated: 1, periodFrom: found.periodFrom, periodTo: found.periodTo, ...((found.periodStretches ?? 1) > 1 ? { periodMany: 1 } : {}) } : {};
-  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period } : {};
+  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period, ...board, ...(found.bothWeeks ? { bothWeeks: 1 } : {}) } : {};
 }
 
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
