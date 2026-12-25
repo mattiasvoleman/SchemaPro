@@ -7,6 +7,7 @@ import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
 import { SwapContext } from './swap-context';
+import { isSwapOfTwo, movesOfUnit } from './swap-make-room';
 import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
@@ -1016,9 +1017,37 @@ describe('SwapsService.apply: a swap of two marked lessons, and the moves that m
       asked.mockClear();
       await build(world, applyTx(world).tx).swaps.apply(request, user);
       expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+      // Naming a second lesson is not enough (g784 LÅG 7): the partner goes somewhere else than to the picked one's start, so the set is no swap of the two and is judged as a proposal.
+      asked.mockClear();
+      const elsewhere = {
+        ...request,
+        moves: request.moves.map((move) => (move.lessonId === partnerId ? { ...move, to: { dayOfWeek: move.to.dayOfWeek === 5 ? 4 : 5, startTime: move.to.startTime, endTime: move.to.endTime } } : move)),
+      };
+      await build(world, applyTx(world).tx)
+        .swaps.apply({ ...elsewhere, alsoPicked: [partnerId] }, user)
+        .catch(() => undefined);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
     } finally {
       asked.mockRestore();
     }
+  });
+
+  it('is a swap of two only as each takes the other’s start, with no third lesson and no other room', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, swap } = await aGoodSwap(world);
+    const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const { unitOf } = new SwapContext(world.data);
+    const moves = [...movesOfUnit(unitOf.get(lesson.id)!, unitOf.get(partnerId)!.slot), ...movesOfUnit(unitOf.get(partnerId)!, unitOf.get(lesson.id)!.slot)];
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, partnerId)).toBe(true);
+    expect(isSwapOfTwo(unitOf, moves, partnerId, lesson.id)).toBe(true);
+    const third = world.data.lessons.find((l) => l.id !== lesson.id && l.id !== partnerId)!;
+    const stays = { dayOfWeek: third.dayOfWeek, startMinutes: third.startMinutes, endMinutes: third.endMinutes };
+    expect(isSwapOfTwo(unitOf, [...moves, { lessonId: third.id, from: stays, to: stays }], lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.slice(1), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.map((move) => (move.lessonId === partnerId ? { ...move, room: { from: 'a', to: 'b' } } : move)), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.map((move) => (move.lessonId === partnerId ? { ...move, to: { ...move.to, startMinutes: move.to.startMinutes + 5 } } : move)), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, lesson.id)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, 'no-such-lesson')).toBe(false);
   });
 
   it('refuses a named lesson that is not among the moves, before anything is read', async () => {

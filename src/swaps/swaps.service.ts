@@ -40,7 +40,7 @@ import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
-import { movesOfUnit, searchMakeRoom } from './swap-make-room';
+import { isSwapOfTwo, movesOfUnit, searchMakeRoom } from './swap-make-room';
 import { makeRoomWorldOf } from './swap-rooms';
 import { lockRoomsOfApply } from './swap-room-lock';
 import { proposalId, searchSwaps } from './swap-search';
@@ -991,7 +991,9 @@ export class SwapsService {
 
       // A Byt plats of two marked lessons is the person's own change (the pair's preview told them what it takes of the week), and so is a request that only takes moves back (the log says
       // each of its lessons returns to where its last move found it): the week as it was before is no proposal of the system's. Every other set of moves is one, and so is a brick's room.
-      const own = dto.forBrick !== true && ((dto.alsoPicked?.length ?? 0) > 0 || takesOnlyMovesBack(moves, logs));
+      // That the two are a swap of each other is asked of the moves themselves: `alsoPicked` alone says nothing (a request names whom it likes).
+      const picked = dto.alsoPicked ?? [];
+      const own = dto.forBrick !== true && ((picked.length === 1 && isSwapOfTwo(context.unitOf, moves, dto.lessonId!, picked[0]!)) || takesOnlyMovesBack(moves, logs));
       const board = context.boardVerdict(moves, own);
       if (board !== null) {
         throw new ConflictException({
