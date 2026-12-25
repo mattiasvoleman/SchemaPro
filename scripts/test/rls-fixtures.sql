@@ -5177,6 +5177,24 @@ BEGIN
   VALUES (m, y, 'SUCCEEDED', 'LOCAL_OPTIMUM', repeat('a', 64), repeat('b', 64), now());
 END $$;
 
+-- The matrix school's finished run of Lägg ett första schema (F1b, 20270411090000), so the role matrix (section 116) has a row of FirstScheduleRuns to probe: one run of
+-- the school's first year, SUCCEEDED and finished a moment ago (an active row would hold the year's one place). Written by the owner, once, and guarded by the row itself.
+DO $$
+DECLARE
+  m uuid;
+  y uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NULL OR EXISTS (SELECT 1 FROM "FirstScheduleRuns" WHERE "schoolId" = m) THEN
+    RETURN;
+  END IF;
+  SELECT id INTO y FROM "AcademicYears" WHERE "schoolId" = m ORDER BY "isActive" DESC, "startDate" LIMIT 1;
+  IF y IS NULL THEN
+    RAISE EXCEPTION 'rls-fixtures: the matrix school lacks a year for a run of a first schedule';
+  END IF;
+  INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId", status, "stopReason", "finishedAt") VALUES (m, y, 'SUCCEEDED', 'DONE', now());
+END $$;
+
 -- The matrix school's assessment of a teacher for Omfattning enligt förordningen (20270306090000), so the role matrix (section 116)
 -- has a row of AssignmentScopeAssessments to probe: the school's first teacher, in its first year, at 600 hours. Written by the owner,
 -- once (the trigger leaves "decidedById" empty where no principal writes), and guarded by the row itself.

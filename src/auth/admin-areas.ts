@@ -225,6 +225,7 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   ScheduleCandidateRuns: only('SCHEMALAGGNING'),
   // Lärarval F3 (20270227090000): a search for the choice of teachers that eases the week; its row is the schemaläggare's.
   StaffingSearchRuns: only('SCHEMALAGGNING'),
+  FirstScheduleRuns: only('SCHEMALAGGNING'),
   ScheduleCandidates: just('SCHEMALAGGNING', 'insert', 'delete'),
   ScheduleChangeLogs: just('SCHEMALAGGNING', 'insert'),
   ScheduleVersions: only('SCHEMALAGGNING'),
