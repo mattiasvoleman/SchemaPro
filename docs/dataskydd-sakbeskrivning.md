@@ -818,7 +818,7 @@ Redogörelsen gäller **webbtjänsten**: inloggningen, alla sidor för administr
 
 | Underlag | Vad det gör | Källa |
 |---|---|---|
-| axe-core mot WCAG 2.1 A och AA, varje inloggad sida, för den roll som får se sidan, i dator- och mobilbredd och i ljust och mörkt tema | Körs i CI vid varje ändring (steget "Accessibility (axe-core)"). Listan med tillåtna avvikelser är tom. | `web/e2e/a11y-app.spec.ts:17`, `:39-66`, `.github/workflows/ci.yml:374-376` |
+| axe-core mot WCAG 2.1 A och AA, varje inloggad sida, för den roll som får se sidan, i dator- och mobilbredd och i ljust och mörkt tema | Körs i CI vid varje ändring (steget "Accessibility (axe-core)"). Listan med tillåtna avvikelser är tom. | `web/e2e/a11y-app.spec.ts:17`, `:39-66`, `.github/workflows/ci.yml:439-440` |
 | Täckningsprov: en sida som axe aldrig öppnar eller öppnar tom fallerar provet | Sidorna läses ur filträdet på samma sätt som routern gör, så en ny sida under ett känt område granskas från den dag den läggs till. | `web/e2e/app-routes.ts:1-20`, `web/e2e/a11y-app.spec.ts:33-37` |
 | Tillgänglighetsträdets baslinjer (namn, roller, rubriker, meddelanden) för de viktigaste sidorna | Sparade jämförelser som visar varje ändring. 31 filer i dag. | `web/e2e/aria-baselines/` |
 | Tangentbord, synligt fokus och kontrast för inloggningen och schemaläggningen | Egna prov. | `docs/tillganglighetsredogorelse.md:41-47` |
