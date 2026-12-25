@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock } from '../../test/utils/prisma-mock';
 import { CURRENT } from '../year-rollover/projected-rosters';
-import { judgeLessons, lunchParamsOf, type JudgeItem } from './lesson-judge';
+import { judgeLessons, lunchParamsOf, lunchWarningsThatHold, LUNCH_BREAK_TAKEN, type JudgeItem, type LunchWarning } from './lesson-judge';
 
 /*
  * KLASSENS LUNCHRAST, THE HAND EDIT'S JUDGE (class-lunch.ts, swaps/lunch-break.ts, lunch-break-reads.ts).
@@ -453,5 +453,38 @@ describe('the params of a lunch refusal (lunchParamsOf, E7a)', () => {
     expect(lunchParamsOf({ ...verdict, kind: 'MEAL_ON_LOCK' }, rule, 'CUT')).toEqual({ onMeal: 1, className: '7A', day: 1, dated: 1, periodFrom: '2026-08-17', periodTo: '2026-09-13', cut: 1 });
     // A refusal of a school that dates nothing says no part of the läsår.
     expect(lunchParamsOf({ classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' }, rule)).not.toHaveProperty('dated');
+  });
+});
+
+describe('the lunch warnings that are still true of the finished week (L1b, g784 LÅG 5)', () => {
+  // The week as it stands once a change of many lessons is written: what `world` reads. A warning is what a lesson of the change was told on the way.
+  const warning = (over: Record<string, string | number> = {}): LunchWarning => ({ code: LUNCH_BREAK_TAKEN, params: { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', ...over } });
+  const loose = (id: string, group_: string, from: Date, to: Date) => ({ id, studentGroupId: group_, startTime: from, endTime: to, extraGroups: [], isLocked: false, isGenerated: true, fromPlacement: false, _count: { participants: 0 } });
+  const holding = (tx: ReturnType<typeof createTxMock>, warnings: LunchWarning[]) => lunchWarningsThatHold(tx as unknown as PrismaClient, WORLD, warnings);
+  // 7A has no break (11:00-12:00 and 12:00-12:30), 7B has one.
+  const week = () => world({ kept: [loose('a', '7A', time(11), time(12)), loose('b', '7A', time(12), time(12, 30)), loose('c', '7B', time(11), time(12))] });
+
+  it('keeps the warning of a class and a day that lack the break, and strikes those of a class or a day that have it', async () => {
+    const warnings = [warning(), warning({ className: '7B' }), warning({ day: 2 })];
+    expect(await holding(week(), warnings)).toEqual([warning()]);
+  });
+
+  it('asks the board\'s question: the lessons nobody keeps count, and a warning of the other kind (a lesson on a meal) is not kept by a missing break', async () => {
+    const onMeal: LunchWarning = { code: LUNCH_BREAK_TAKEN, params: { onMeal: 1, className: '7A', day: 1 } };
+    expect(await holding(week(), [onMeal])).toEqual([]);
+  });
+
+  it('reads each weekday that was warned of once, and nothing for no warnings', async () => {
+    const tx = week();
+    await holding(tx, [warning(), warning({ className: '7B' }), warning({ day: 3 })]);
+    const days = (tx['masterLesson']!['findMany'] as jest.Mock).mock.calls.map((call) => (call[0] as { where: { dayOfWeek?: number } }).where.dayOfWeek).filter((day) => day !== undefined);
+    expect(days).toEqual([1, 3]);
+    const none = week();
+    expect(await holding(none, [])).toEqual([]);
+    expect(none['lunchSetting']!['findUnique']).not.toHaveBeenCalled();
+  });
+
+  it('strikes every warning at a school whose lunch is off', async () => {
+    expect(await holding(world({ setting: null }), [warning()])).toEqual([]);
   });
 });

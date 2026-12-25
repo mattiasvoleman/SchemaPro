@@ -10,7 +10,7 @@ import { boardCodeOf, boardFactsFrom, FRAME_SELECT, readBoardFacts, readBoardRaw
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
-import type { ConflictReads } from './conflict-reads';
+import { ConflictReads } from './conflict-reads';
 import { readLunchBreakRule, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
@@ -121,6 +121,32 @@ export function lunchWarningsOf(verdicts: ReadonlyArray<{ lunchTaken?: LessonRef
   const seen = new Map<string, LunchWarning>();
   for (const { lunchTaken } of verdicts) if (lunchTaken) seen.set(JSON.stringify(lunchTaken), { code: LUNCH_BREAK_TAKEN, params: lunchTaken });
   return [...seen.values()];
+}
+
+/** Whether the weeks a warning names and the weeks a verdict names can be the same ones: a side with no dates holds every week, and one of several stretches is not read beyond its first. */
+function weeksMayMeet(params: LessonRefusalParams, verdict: LunchBreakVerdict): boolean {
+  if (params['periodFrom'] === undefined || verdict.periodFrom === undefined) return true;
+  if (params['periodMany'] !== undefined || (verdict.periodStretches ?? 1) > 1) return true;
+  return String(params['periodFrom']) <= verdict.periodTo! && verdict.periodFrom <= String(params['periodTo']);
+}
+
+/**
+ * The lunch warnings that are still true of the week as it stands. A change of many lessons judges one lesson at a time, so a lesson laid before another had moved out was told of a break the class
+ * has when the change is done (g784 LÅG 5). The board's question is asked once of each weekday that was warned of, over the finished week, with reads of its own: the transaction's are of the week
+ * as it was. A change that warned of nothing reads nothing.
+ */
+export async function lunchWarningsThatHold(tx: PrismaClient, world: JudgeWorld, warnings: readonly LunchWarning[]): Promise<LunchWarning[]> {
+  const reads = new ConflictReads();
+  const lacking = new Map<number, LunchBreakVerdict[]>();
+  for (const day of new Set(warnings.map((warning) => Number(warning.params['day'])))) {
+    const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday: day, groupIds: [] }, reads, false);
+    lacking.set(day, rule === null ? [] : rule.standingOnBoard().filter((verdict) => verdict.dayOfWeek === day));
+  }
+  return warnings.filter(({ params }) =>
+    lacking
+      .get(Number(params['day']))!
+      .some((verdict) => verdict.className === params['className'] && (verdict.kind === 'NO_BREAK') === (params['noBreak'] !== undefined) && weeksMayMeet(params, verdict)),
+  );
 }
 
 /** What the class's break says of a change: the refusal it is (LUNCH), or what the person is told beside the write. */

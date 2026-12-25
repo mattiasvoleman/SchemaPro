@@ -33,6 +33,7 @@
  *           (utan sittningen sades ja); Möjliga tider stänger starten 11:30. En sittning av en annan årskurs eller en annan veckodag tar ingenting, en för kort för rasten räknas inte när klassen har en annan,
  *           och en klass vars sittning inte rymmer rasten alls får ingen skuld på lektionen ("låt stå");
  *   (lr-14) en sittning för veckodagen ersätter varje-dag-sittningen den dagen: tisdagens 11:00-11:40 gäller i stället för "alla dagar 12:00-12:30", så att lektionen som annars hade 12:00 kvar nekas.
+ *   (lr-16) Flera på en gång säger till om rasten som den står när HELA ändringen är gjord, inte om en som saknas mellan två av dess lektioner;
  *   (lr-15) de två läsarna av världen, den i minnet (byten) och den ur databasen (domaren, påfyllningen, publiceringen), svarar lika över slumpade skolor med datum och udda och jämna veckor
  *           (probe-lunch-lasare.ts).
  *
@@ -455,6 +456,32 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const refused = await moveToTuesday('11:15', '11:45');
     assert.match(refused.text, /"also":"served"/, 'the Tuesday sitting is the only one that day, and the lesson takes its last start');
     await clearHours();
+  });
+
+  await check('(lr-16) Flera på en gång tells of the break that is gone when the whole change is done, not of one that is gone between two of its lessons (L1b, g784 LÅG 5)', async () => {
+    await clearHours();
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" IN (2, 3)`, [year]);
+    // 7A's Tuesday has its break 11:00-11:30 before a lesson 11:30-12:30 that the generation laid; another such lesson, Wednesday, is moved into that break and the first one away.
+    const generated = async (day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, false, true, now()) RETURNING id`,
+          [s, year, matte, g7a, tMatteA.id, day, from, to],
+        )
+      ).id;
+    const away = await generated(2, '11:30', '12:30');
+    const inward = await generated(3, '11:00', '11:30');
+    const into = { lessonId: inward, patch: { dayOfWeek: 2, startTime: '11:00', endTime: '11:30' } };
+    const out = { lessonId: away, patch: { dayOfWeek: 3, startTime: '13:00', endTime: '14:00' } };
+    const told = (answer: { lessons: ReadonlyArray<{ warnings?: ReadonlyArray<{ code: string }> }> }): string[] => answer.lessons.flatMap((lesson) => (lesson.warnings ?? []).map((warning) => warning.code));
+    const alone = await massEdit.edit({ items: [into], dryRun: true } as never, admin);
+    assert.deepEqual(told(alone), ['LUNCH_BREAK_TAKEN'], 'moved in alone, the lesson takes the break of the week as it stands');
+    const asked = await massEdit.edit({ items: [into, out], dryRun: true } as never, admin);
+    assert.deepEqual([asked.going, told(asked)], [2, []], 'with the other lesson gone afterwards the question tells nothing');
+    const written = await massEdit.edit({ items: [into, out] } as never, admin);
+    assert.deepEqual([written.going, told(written)], [2, []], 'and neither does the write');
+    assert.equal((await lessonAt(inward)).day, 2, 'the change was written');
   });
 }
 

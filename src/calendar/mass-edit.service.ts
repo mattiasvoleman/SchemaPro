@@ -19,7 +19,8 @@ import { beginReadMemo } from './read-memo';
 import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
-import { frameRowsOf } from './lesson-judge';
+import { frameRowsOf, LUNCH_BREAK_TAKEN, lunchWarningsThatHold, type LunchWarning } from './lesson-judge';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { widestCorridor } from '../swaps/changeover';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
@@ -819,12 +820,19 @@ export class MassEditService {
     // Written in this transaction, so a request that is refused or rolled back tells nobody, and delivered after the commit. A question tells nobody.
     const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told);
 
+    // A lesson is judged with the ones written before it, so one laid before another had moved out was told of a break the class has when the change is done: what is told is what holds of the
+    // finished week (and of the lessons set aside, which is why this stands after them).
+    const said = outcome.applied.flatMap(({ item, result }) => (item.card ? ((result as CardWrite | null)?.moved?.warnings ?? []) : ((result as UpdateMasterLessonResult | null)?.warnings ?? [])));
+    const lunch = said.filter((warning): warning is LunchWarning => warning.code === LUNCH_BREAK_TAKEN);
+    const still = new Set(lunch.length === 0 ? [] : (await lunchWarningsThatHold(tx, { academicYearId: yearId, schoolId: requireSchoolId(user), basis: await rostersOfYear(tx, user, yearId) }, lunch)).map((warning) => JSON.stringify(warning.params)));
+    const holding = (warnings: readonly LessonWarning[]): LessonWarning[] => warnings.filter((warning) => warning.code !== LUNCH_BREAK_TAKEN || still.has(JSON.stringify((warning as LunchWarning).params)));
+
     const lessons: MassEditLessonOutcome[] = [
       ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
         if (!item.card) {
           const own = result as UpdateMasterLessonResult | null;
           const left = leavingBlock.get(item.lessonId);
-          const warnings = [...(own?.warnings ?? []), ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : [])];
+          const warnings = [...holding(own?.warnings ?? []), ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : [])];
           return [
             {
               lessonId: item.lessonId,
@@ -836,12 +844,13 @@ export class MassEditService {
         }
         // A card: what its move says is said once, on its first lesson, and the lock on each of the lessons it locked.
         const moved = (result as CardWrite | null)?.moved;
+        const cardWarnings = holding(moved?.warnings ?? []);
         const locked = new Set(moved?.lockedLessonIds ?? []);
         return item.card.members.map((lessonId, index): MassEditLessonOutcome => ({
           lessonId,
           status: 'APPLIED',
           card: true,
-          ...(index === 0 && moved?.warnings.length ? { warnings: moved.warnings } : {}),
+          ...(index === 0 && cardWarnings.length > 0 ? { warnings: cardWarnings } : {}),
           ...(locked.has(lessonId) ? { lockedByMove: true as const } : {}),
           ...(index === 0 && locked.size > 0 ? { lockedLessonIds: [...locked] } : {}),
           ...(index === 0 && moved?.followed.length ? { followedLessonIds: moved.followed } : {}),
