@@ -109,7 +109,8 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
       if (description) say(t("undone"), { description, duration: UNDO_TOAST_MS });
       else toast.success(t("undone"));
     } catch (error) {
-      toast.error(error instanceof ApiError && error.status === 409 ? t("undoStale") : message(error));
+      // Only a stale answer is "the timetable has changed": a lesson locked or a rule the moves back break are refused in their own words (g784).
+      toast.error(error instanceof ApiError && error.code === SWAP_STALE ? t("undoStale") : message(error));
     }
   };
 

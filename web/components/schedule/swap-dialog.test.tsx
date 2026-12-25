@@ -344,9 +344,14 @@ describe("SwapDialog: apply", () => {
     // Nothing was removed: it says the lessons are back and that the calendar followed, and nothing about what is lost.
     expect(toast.success).toHaveBeenLastCalledWith("undone", expect.objectContaining({ description: "undoneCalendar(4)" }));
 
-    swaps.apply.mutateAsync.mockRejectedValueOnce(new ApiError(409, "clash", "X"));
+    swaps.apply.mutateAsync.mockRejectedValueOnce(new ApiError(409, "moved", "SWAP_STALE"));
     await act(async () => action.onClick());
     expect(toast.error).toHaveBeenLastCalledWith("undoStale");
+
+    // Another refusal of the moves back is said in its own words, not as a timetable that has changed.
+    swaps.apply.mutateAsync.mockRejectedValueOnce(new ApiError(409, "Passet är låst.", "X"));
+    await act(async () => action.onClick());
+    expect(toast.error).toHaveBeenLastCalledWith("Passet är låst.");
   });
 
   /*
