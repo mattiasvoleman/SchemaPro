@@ -104,7 +104,7 @@ the demo school ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §37).
 
 ### Prerequisites
 
-- Node.js 22.12+ and npm 11 (`engines` in `package.json`)
+- Node.js 22.12+ and npm 11 (`engines` in `package.json`); 11.10 or later for the seven-day rule on new versions (`docs/DEPLOYMENT.md` §10)
 - A [Supabase](https://supabase.com) project (Auth + Postgres)
 - Python 3.11+ (for the engine)
 

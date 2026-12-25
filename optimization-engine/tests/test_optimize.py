@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 # module-level `app = _default_app()` in app.main needs at import time.
 from app.config import Settings
 from app.main import create_app
+from tests.sample_week import sample_week as _sample_payload
 
 API_KEY = "test-api-key-000000000000000000000000"
 
@@ -27,34 +28,6 @@ def _settings(**overrides: object) -> Settings:
 @pytest.fixture
 def client() -> TestClient:
     return TestClient(create_app(_settings()))
-
-
-def _sample_payload() -> dict[str, object]:
-    requirement_id = str(uuid4())
-    room_id = str(uuid4())
-    teacher_id = str(uuid4())
-    group_id = str(uuid4())
-    subject_id = str(uuid4())
-
-    return {
-        "requestId": str(uuid4()),
-        "academicYearId": str(uuid4()),
-        "requirements": [
-            {
-                "id": requirement_id,
-                "subjectId": subject_id,
-                "studentGroupId": group_id,
-                "teacherId": teacher_id,
-                "lessonsPerWeek": 2,
-                "minutesPerLesson": 60,
-                "studentGroupSize": 24,
-            }
-        ],
-        "rooms": [
-            {"id": room_id, "capacity": 30},
-        ],
-        "constraints": [],
-    }
 
 
 def test_healthcheck(client: TestClient) -> None:

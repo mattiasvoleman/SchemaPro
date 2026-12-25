@@ -16,9 +16,13 @@
 # deliberately (a pin also freezes base-image CVE fixes until someone moves it):
 #   docker buildx imagetools inspect node:22-slim --format '{{.Manifest.Digest}}'
 #
-# Pinned 2026-08-22 → node 22.23.2 (index published 2026-08-05).
+# Take a build that is at least seven days old, as for a package: the tag may
+# have been rebuilt since, and the digests it has had are in the history of
+# docker-library/repo-info (repos/node/remote/<tag>.md).
+#
+# Pinned 2026-12-23 → node 22.24.0, Debian bookworm (the image built 2026-12-09).
 # =============================================================================
-FROM node:22-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS builder
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS builder
 
 # OpenSSL is required by Prisma's schema engine, which `prisma migrate deploy`
 # runs (the compose `migrate` service uses this image). Prisma 7 has no Rust
@@ -29,9 +33,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 WORKDIR /build
 
 # npm 11, as CI installs with and package.json's engines ask for. The image's own
-# npm (10.9.8 in node 22.23.2) reads the lock's overrides differently and refuses
-# it: after jest 30 (2026-12-07) `npm ci` stopped at "Missing: glob@13.0.7 from
-# lock file", and Railway kept the previous image. This stage only: the runtime
+# npm is 10 (10.9.9 in node 22.24.0), which reads the lock's overrides
+# differently: with 10.9.8 (node 22.23.2), after jest 30 (2026-12-07), `npm ci`
+# stopped at "Missing: glob@13.0.7 from lock file", and Railway kept the previous
+# image. This stage only: the runtime
 # stage keeps the image's npm, which the compose `migrate` service runs
 # `npx prisma migrate deploy` with, and which reads no lock.
 #
@@ -64,7 +69,7 @@ RUN npm run build \
 # Runtime
 # =============================================================================
 # Same digest as the builder stage above — see the note there before changing it.
-FROM node:22-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436 AS runtime
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
 
 ENV NODE_ENV=production
 

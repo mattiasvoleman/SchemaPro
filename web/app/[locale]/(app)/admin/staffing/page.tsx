@@ -142,6 +142,10 @@ const YearComparison = lazy(() =>
 const EngineReleaseCard = lazy(() =>
   import("@/components/staffing/engine-release-card").then((module) => ({ default: module.EngineReleaseCard })),
 );
+/** Var behövs en egen lärare? (T1): below the fold, and asks the week check only on its button. */
+const OwnTeachersCard = lazy(() =>
+  import("@/components/staffing/own-teachers-card").then((module) => ({ default: module.OwnTeachersCard })),
+);
 /**
  * Föreslå bemanning (staffing Fas 4), click-opened like the carry: the
  * dialog, its two mutations and the selection arithmetic load on the click.
@@ -529,6 +533,10 @@ export default function StaffingPage() {
           </Suspense>
 
           <BottlenecksPanel report={report} />
+
+          <Suspense fallback={<Skeleton className="h-24 w-full" aria-busy="true" />}>
+            {activeYearId ? <OwnTeachersCard key={activeYearId} academicYearId={activeYearId} /> : null}
+          </Suspense>
 
           {settingsOpen ? <StaffingPolicyCard /> : null}
         </>

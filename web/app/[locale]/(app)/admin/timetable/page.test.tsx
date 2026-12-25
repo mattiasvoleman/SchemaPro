@@ -739,9 +739,9 @@ function dragToTuesday(subject: string) {
 /** Tick options in one of the three pickers. The menu stays open between them. */
 async function tick(picker: string, ...names: string[]) {
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: picker }));
+  await user.click(screen.getByRole("button", { name: new RegExp(`^${picker.replace(".", "\\.")}:`) }));
   for (const name of names) {
-    await user.click(await screen.findByRole("menuitemcheckbox", { name }));
+    await user.click(await screen.findByRole("checkbox", { name }));
   }
   await user.keyboard("{Escape}");
 }
@@ -1054,10 +1054,10 @@ describe("an administrator who teaches (Users.teaches) is a teacher of the grid"
     state.people = [...PEOPLE, admin("a-maja", "Maja", "Mark", true), admin("a-rolf", "Rolf", "Rektor")];
     render(<TimetablePage />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "timetable.filterTeacher" }));
-    expect(await screen.findByRole("menuitemcheckbox", { name: "Maja Mark" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemcheckbox", { name: "Karin Ek" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox", { name: "Rolf Rektor" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^timetable\.filterTeacher:/ }));
+    expect(await screen.findByRole("checkbox", { name: "Maja Mark" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Karin Ek" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Rolf Rektor" })).not.toBeInTheDocument();
   });
 
   it("names a lesson by the administrator who stands on it, also when her mark has been taken off", async () => {
@@ -1170,8 +1170,8 @@ describe("the week of one class", () => {
     // Between a rollover and its activation every class name exists twice.
     const user = userEvent.setup();
     render(<TimetablePage />);
-    await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
-    expect(await screen.findAllByRole("menuitemcheckbox", { name: "5.1" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: /^timetable\.filterGroup:/ }));
+    expect(await screen.findAllByRole("checkbox", { name: "5.1" })).toHaveLength(1);
   });
 
   it("shows every lesson holding one of the class's pupils", async () => {
@@ -3837,10 +3837,10 @@ describe("next year's grid, before its activation", () => {
 
   it("offers next year's groups in the filter, and not this year's", async () => {
     const user = await showNextYear();
-    await user.click(screen.getByRole("button", { name: "timetable.filterGroup" }));
+    await user.click(screen.getByRole("button", { name: /^timetable\.filterGroup:/ }));
 
-    expect(await screen.findByRole("menuitemcheckbox", { name: "5ma1" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitemcheckbox", { name: "4.1" })).toBeNull();
+    expect(await screen.findByRole("checkbox", { name: "5ma1" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "4.1" })).toBeNull();
   });
 
   it("draws the clash a class change this year creates on next year's grid", async () => {

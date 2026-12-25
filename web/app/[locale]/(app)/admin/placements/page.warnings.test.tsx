@@ -307,11 +307,11 @@ afterEach(() => {
 const postItem = (id: string) => document.getElementById(`post-${id}`)!;
 const pickTeacher = async (name: string) => {
   await userEvent.click(screen.getByRole("button", { name: /filterTeacher/ }));
-  await userEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+  await userEvent.click(await screen.findByRole("checkbox", { name }));
 };
 const pickRoom = async (name: string) => {
   await userEvent.click(screen.getByRole("button", { name: /filterRoom/ }));
-  await userEvent.click(await screen.findByRole("menuitemcheckbox", { name }));
+  await userEvent.click(await screen.findByRole("checkbox", { name }));
 };
 
 // ------------------------------------------------------------------------------------------------ the card
@@ -454,7 +454,7 @@ describe("the rows closer than the ramtid's marginal (CHANGEOVER)", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7B" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7B" }));
     const notice = document.getElementById("placement-too-close")!;
     expect(within(notice).getByText("tooCloseTitle(1)")).toBeInTheDocument();
     expect(within(notice).queryByTestId("too-close-row")).not.toBeInTheDocument();
@@ -523,7 +523,7 @@ describe("the list under the week", () => {
     renderPage();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: /filterGroup/ }));
-    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "7B" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "7B" }));
     expect(screen.queryByText(/warnings\.CLASS_HAS_NO_LUNCH/)).not.toBeInTheDocument();
     expect(screen.getAllByTestId("placement-warning")).toHaveLength(1);
   });

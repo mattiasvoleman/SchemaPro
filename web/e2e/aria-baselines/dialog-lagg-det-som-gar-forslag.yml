@@ -1,0 +1,31 @@
+- dialog "Lägg det som går":
+  - heading "Lägg det som går" [level=2]
+  - paragraph: "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas om du inte själv väljer det nedan."
+  - group "Vad ska läggas?":
+    - text: Vad ska läggas?
+    - radio "En klass" [checked]
+    - text: En klass
+    - combobox "Klass":
+      - option "7B (1 kvar)" [selected]
+      - option "8A (1 kvar)"
+    - radio "En årskurs"
+    - text: En årskurs
+    - radio "Hela skolan (2 kvar)"
+    - text: Hela skolan (2 kvar)
+    - paragraph: Ett förslag rymmer högst 160 brickor, eftersom Ta in skriver allt i ett steg som måste hinna före tidsgränsen. En årskurs och hela skolan går i omgångar när brickorna är fler.
+    - checkbox "Får lektioner som redan ligger flyttas?"
+    - text: Får lektioner som redan ligger flyttas?
+    - paragraph: "Av: ingenting som ligger flyttas. På: en bricka som annars inte får plats läggs genom att det som står i vägen flyttas, i en kedja av högst två lektioner. En låst lektion flyttas aldrig, och bara lektioner som står ensamma."
+    - checkbox "Lämna lektionerna till motorn när de är lagda"
+    - text: Lämna lektionerna till motorn när de är lagda
+    - paragraph: "Av: det som läggs är dina lektioner och låsta, och Generera håller dem fast. På: de läggs olåsta och blir motorns, också de lektioner som flyttas för att få plats, så att nästa Generera kan utgå från dem (Årets grundschema som det är) i stället för att hålla dem; en körning från början byter ut dem."
+    - button "Föreslå igen"
+    - button "Fråga motorn"
+    - paragraph: Motorn lägger hela urvalet på en gång med allt annat där det står, och kan bevisa att det inte går. Den flyttar ingen lektion. Det tar några sekunder, högst 20.
+  - status: Lade 1 av 1. Ingenting annat flyttades.
+  - paragraph: Förslaget är ritat med streckade rutor på brädet.
+  - group: Visa de 1 lagda
+  - paragraph: Påfyllningen svarade, och den bevisar ingenting. Det som blev över ligger kvar i Att lägga.
+  - button "Ta in i schemat"
+  - button "Kasta"
+  - button "Stäng"

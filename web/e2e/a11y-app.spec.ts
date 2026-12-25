@@ -62,6 +62,12 @@ for (const route of APP_ROUTES) {
       await page.reload();
       await settle(page);
       results.push(...(await scanBothSchemes(page, "mobile", true, keep)));
+      // The English version of the page, at a desk, in both themes (A11y-1): the names, labels and sentences are the language's, and so is what axe can say about them.
+      await page.setViewportSize(DESKTOP);
+      await page.goto(`/en${route.url}`);
+      await settle(page);
+      expect(page.url(), "the English page sent this person somewhere else").toContain(route.url);
+      results.push(...(await scanBothSchemes(page, "desktop, English", true, keep)));
       expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
     });
   }

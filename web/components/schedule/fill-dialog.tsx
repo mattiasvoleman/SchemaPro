@@ -311,6 +311,14 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       askButton.current?.focus();
     }
   }, [phase]);
+  // A proposal came and the button that asked it (Föreslå) is disabled while it is asked, which takes the focus off it: the focus goes to the sentence that says what the proposal laid, so that
+  // a reader who pressed the key is told, and is not left at the top of the page (A11y-1). Only when the focus was lost; a reader who has moved it keeps it.
+  const resultLine = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (proposal === null) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) resultLine.current?.focus();
+  }, [proposal]);
   const askingEngineNow = phase === "engine";
   useEffect(() => {
     if (askingEngineNow) cancelAskButton.current?.focus();
@@ -1266,7 +1274,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
         <div aria-live="polite" className="grid gap-2 text-sm">
           {figures && proposal ? (
             <>
-              <p role="status" className="font-medium">
+              <p ref={resultLine} tabIndex={-1} role="status" className="font-medium outline-none">
                 {figures.laid === 0
                   ? t("resultNone", { asked: figures.asked })
                   : (proposal.moved?.length ?? 0) > 0

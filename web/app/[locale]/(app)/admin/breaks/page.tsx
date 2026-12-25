@@ -818,7 +818,7 @@ export default function BreaksPage() {
 
       {creditDialogUsed && year ? (
         <DialogLoadBoundary
-          key={creditDialogLoad}
+          key={`credit-${creditDialogLoad}`}
           onError={() => {
             // A chunk that failed to load says so in English and in code;
             // the admin reads that nothing changed and can try again.
@@ -846,7 +846,7 @@ export default function BreaksPage() {
 
       {calendarUsed && year ? (
         <DialogLoadBoundary
-          key={calendarLoad}
+          key={`calendar-${calendarLoad}`}
           onError={() => {
             toast.error(tCommon("formLoadFailed"));
             CalendarDialog = lazyCalendarDialog();

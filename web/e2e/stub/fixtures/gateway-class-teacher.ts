@@ -27,6 +27,12 @@ export const classTeacherRoutes: GatewayRoute[] = [
     if (context.params.classId !== GROUPS.g7A.id) return notAppointed();
     return weekOf(context.query.get("from"));
   }),
+  // What a change's form asks as it is filled in: nothing is in its way.
+  route("POST", "/api/v1/class-teacher/classes/:classId/preview", (context) => {
+    const refused = refuse(context);
+    if (refused) return refused;
+    return context.params.classId === GROUPS.g7A.id ? { verdict: { state: "OK" } } : notAppointed();
+  }),
   route("GET", "/api/v1/class-teacher/classes/:classId/check", (context) => {
     const refused = refuse(context);
     if (refused) return refused;

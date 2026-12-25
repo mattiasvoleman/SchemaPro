@@ -465,6 +465,15 @@ No `DIRECT_URL` here: that is the owner connection from step 2, and the API
 never reads it. Keeping owner credentials out of the API's environment is the
 point.
 
+**The certificates of an SS12000 source and of a webhook receiver** are checked
+against the root certificates that come with the image's Node. Node 22.24.0 no
+longer carries 29 older roots (145 to 116; NSS 3.131.1), DigiCert Global Root CA
+and TeliaSonera Root CA v1 among them. A source or a receiver whose chain ends in
+one of them is refused with `SS12000_TLS_FAILED`. First choice: the far side
+changes its chain. Second: `NODE_EXTRA_CA_CERTS` on the API, naming a PEM file
+that holds the root (the file has to be in the container; the Dockerfile copies
+none today).
+
 Verify: any request without a bearer token returns `401` in the RFC-7807
 shape, e.g. `curl -i https://api.yourschool.example/api/v1/subjects -X POST`.
 
@@ -3275,6 +3284,19 @@ Walk the full product loop once, in order:
   each stops; an expired ad hoc profile stops internal iPhone builds from
   opening.
 
+### A dependency younger than seven days
+
+The three packages with a lockfile (the API at the root, `web/` and `mobile/`) each have `min-release-age=7` in the `.npmrc` beside it: when npm resolves a version (`npm install <package>`, `npm update`, `npm audit fix`, `npx <package>@<version>`), it does not take one published less than seven days ago. A hijacked package is usually caught and pulled within days, and a new version comes in only when somebody asks for it. `src/npmrc-release-age.spec.ts` finds the packages by their lockfiles and fails one without the line, with a lower number, or with an exception committed beside it.
+
+- **What it does not touch.** `npm ci` (CI, the API image, EAS) installs the lockfile as it is, however young its versions. So does `npm install` where the lockfile already satisfies `package.json`, which is what Vercel's install does. A global install (`npm install -g`) does not read a package's file.
+- **Which npm.** The key is read by npm **11.10.0** and later, and `min-release-age-exclude` by 11.17.0 and later. CI takes the newest npm 11 and the API image pins one that reads it. An older npm 11 warns `Unknown project config "min-release-age"` and resolves as before, and npm 10 (the one Node 22 ships) says nothing and resolves as before; `engines` asks for `^11`, so a developer on an npm before 11.10 has no guard (`npm --version`). Vercel builds with the npm of the project's Node version, and installs only what the lockfile says.
+- **A security fix younger than seven days.** When the fix cannot wait, take in that package alone and say why in the pull request:
+  1. `npm install <package>@<version> --min-release-age-exclude=<package>` (for a dependency of a dependency, `npm update <package>` with the same flag). A package that `overrides` in `package.json` names takes neither: `npm update` says `up to date` and changes nothing, and `npm install <package>@<version>` stops with `EOVERRIDE`. Change its number in `overrides` and run `npm install --min-release-age-exclude=<package>`. Name every young package the fix needs with its own `--min-release-age-exclude`. On an npm before 11.17, `NPM_CONFIG_MIN_RELEASE_AGE=0` in front of the one command lifts the rule for everything that command resolves instead.
+  2. Read the lockfile diff: nothing else may have moved, and check each new version's publish time and its `integrity` against the registry.
+  3. Commit the lockfile (and `package.json` if the range had to change). No exception goes into `.npmrc`; `npm ci` installs the lockfile as it is.
+
+  While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
@@ -4211,7 +4233,8 @@ password manager, never in this repository: the repository is public.
    globally, `npm install -g eas-cli@25.1.1` (`mobile/eas.json` asks for
    `>= 24.0.0`, and the CLI needs Node 20.18.3 or later). Not as `npx
    eas-cli@…` in `mobile/`: `mobile/.npmrc` makes npm there refuse a version
-   published less than seven days ago, and a global install does not read
+   published less than seven days ago (the rule of §10, "A dependency
+   younger than seven days"), and a global install does not read
    it (a local build needs one more step, item 4). Then `eas login` with your own Expo account, a member of the
    organisation, and check it with `eas whoami`. Every `eas` command runs in
    `mobile/`.
@@ -8398,6 +8421,36 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 - **What the card and the manual may say.** The card's next step for a tight week now adds: *a bigger change, a teacher of their own for every subject of every teaching group in those years, was tried on two weeks: it was enough for the week built on one school's form with guessed teachers, not for the made-up one. That is a measurement and not a promise, and the teachers must exist.* The manual (3.9) says the same with the shares, the late first timetable, and that closed afternoons are not measured with it.
 
 **Not measured.** A school with closed afternoons together with the full relief on a week that the relief lays; a relief between 65 % and all of the group posts, an even spread of it over the tight years, or a smarter choice of which posts; the production machine's processor; any other week than these two; the whole school's week at own25 and own40; a longer budget than 540 s; and every run of this on an idle machine.
+
+### 35.25 Where a teacher of their own is needed: the list, and whether carrying it out lays the week (T1, omgång 20)
+
+**The question.** §35.24: the one thing that laid the week in a school's form was a teacher of their own for every group post of the tight years, and no smaller share of them did. A school has nothing that shows where. T1 lists it, and asks whether a schedule is found when the list is carried out.
+
+**The first list took only what is shared within a year, and was not enough.** Built from the teaching-group posts whose teacher has another post in the same year, it gave a teacher of their own to 20 % of all posts, two thirds of the tight years' group posts, against the 31 % of §35.24 (all of them), and laid the week in none of 3 runs (TIMEOUT, 260–290 deterministic seconds in all). Of the difference, about 7 % of all posts were posts that kept their teacher (one of a shared set) while that teacher also stands in another year, about 2 % were posts whose teacher shares only across years, and 1.4 % posts whose teacher shares nothing outside the year, where a new teacher changes nothing.
+
+**The list** (`app/solver/own_teachers.py`, carried by the week check's answer as `sharedTeachers`, `ownTeacherNeeded`, `sharedAcrossYears` and `sharedInYear`, per tight year). Per teacher of a teaching group's post who has another post that runs in the same week, in any year: that year's posts, each with why it is listed (the teacher is on another post of the year, of another year, or both). The marked ones are the fewest that need another teacher for none of them to share one; a teacher who has only such group posts keeps one of them (more when they never run in one week), and class posts and posts split between teachers per lesson keep theirs. They are found by an exact search (CP-SAT, one worker, a fixed limit of deterministic time). Where several sets are as small, the one is taken that lets the earlier posts of the request keep their teachers, and the gateway sends the posts in the order of the school's own ids: the ids in the request are new on every call, so nothing is chosen by them, and the same school is told the same posts. The gateway names the posts and never a teacher (`WeekCheckService.ownTeacherOf`); the answer asks the database nothing more than the check did. It is shown under the tight year in *Kontrollera veckan* and on Tjänstefördelningen (a card behind a button, hidden from profiles that may not run the check), each post a link to its cell on the requirements page.
+
+**What the list gives on the week in a school's form:** 29 % of all posts. The 1.7 % short of the full relief are posts where a new teacher changes nothing: the 1.4 % above, and 0.35 % where a teacher's posts in the two tight years are all group posts, so that the list keeps one of them and marks the rest. The two requests were compared, and the same posts are one person's in both, each post's teacher has the same closed times, and everything else is the same. They differ only in who the teachers are (`test_first_schedule_own.py` holds the sharing on a small week).
+
+**The runs were made with the list's first way of choosing** (one post after the other, in the order of their ids), not the exact search above. On this week the exact search marks the same posts when they come in the order of their ids, as the gateway sends a school's; in 20 other orders it marked the same number and 95 to 99 % of the same posts. No run was made anew.
+
+**Measured.** `scripts/bench/first-schedule-own.py`, variants `listed-drop` and `own100-drop` (the full relief of §35.24, run again beside it), with none of the old teacher's closed times (the week has none). `listed` gives a new co-teacher as well as a new lead and `own100` a new lead alone; the week has no co-taught post, so here the two treat every post alike. Clock mode, 540 s, every core of the Mac (eight). Each run was started when the 1-minute load read under 8 (4.1 to 8.1 in the rows) and the load rose during the runs, to 32 to 122, other work on the Mac, so none is on an idle machine. The third full-relief run was made two days after the other runs, because a restart of the app stopped it, from the same copy of the engine and script (compared file by file with the commit).
+
+| Week in a school's form | Laid | First timetable, s after the solve began | Deterministic seconds |
+|---|---|---|---|
+| the list (29 % of all posts) | 1 of 3 | 502 | 248 at the first timetable; 266 and 310 in all in the two misses |
+| the full relief (31 %), run again | 3 of 3 | 516–524 | 259–313 at the first timetable |
+| the full relief, §35.24 | 4 of 4 | 494–501 | 212–235 at the first timetable |
+| the first list (20 %), above | 0 of 3 | – | 260–290 in all |
+
+- **The numbers do not say that the list's proposal is worse than the full relief, nor that it is as good.** It laid the week in 1 of 3 runs where the same week, up to who the teachers are, was laid in 3 of 3 the same day and 4 of 4 in §35.24. A parallel search is not reproducible and three runs each are few. Every success came late, so a small difference in the search or the load decides.
+- **The misses were not starved by the load.** They had 266 and 310 deterministic seconds, about what the successful runs needed. Deterministic seconds of a parallel search on differently staffed models are a measure of the work done, not of how close it came.
+
+**What the card says.** *Det räcker inte alltid: i en provmätning på en testvecka fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Lärarna måste också finnas.*
+
+**What the list does not read.** A post whose lessons are all placed by hand is not in the request (the gateway sends what is left to place), so a teacher who is only busy on one is not seen as shared.
+
+**Not measured.** More runs of either variant; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
