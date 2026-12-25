@@ -154,6 +154,28 @@ describe("the line says what the gateway says of the marker's square", () => {
     }
   });
 
+  it("says a start that only the whole board refuses is not suggested and that Enter lays the lesson anyway, in both languages (L1b, g784 LÅG 8)", async () => {
+    const boardOnly = {
+      ...TIMES,
+      days: TIMES.days.map((day) => ({
+        ...day,
+        runs: day.runs.map((run) => (run.kind === "CLOSED" && run.code === "LUNCH" ? { ...run, params: { noBreak: 1, board: 1, className: "7A" } } : run)),
+      })),
+    };
+    for (const [locale, expected] of [
+      ["sv", "Måndag 11:15–12:15: inget förslag här, eftersom 7A då inte får någon lunchrast när alla lektioner på brädet räknas. Enter lägger lektionen ändå, med en varning."],
+      ["en", "Monday 11:15–12:15: not suggested, because 7A would be left with no lunch break when every lesson on the board is counted. Enter lays the lesson anyway, with a warning."],
+    ] as const) {
+      post.mockResolvedValue(boardOnly);
+      const view = await board(locale);
+      await takeUp();
+      for (let i = 0; i < 9; i++) key("a", { key: "ArrowDown" });
+      expect(said(), locale).toBe(expected);
+      view.unmount();
+      possibleStore.set(null);
+    }
+  });
+
   it("says the part of the läsår a lunch closes a start in, when the school has parts (E7a, lunchdomaren och datum)", async () => {
     const dated = {
       ...TIMES,
