@@ -112,7 +112,28 @@ function patch(context: GatewayContext): unknown {
   return { ...lesson, ...(context.body as object), propagatedLessons: 0, removedCalendarLessons: 0, warnings: [] };
 }
 
+/**
+ * The question Flera på en gång asks before it writes (a dry run): every lesson goes. The walk of the accessibility suite reaches it through the buttons a marked lesson brings; a write is refused,
+ * since the stub's tables are read-only.
+ */
+function massEdit(context: GatewayContext): unknown {
+  const body = context.body as { items: Array<{ lessonId: string }>; dryRun?: boolean; onClash?: string };
+  if (body.dryRun !== true) return new Reply(409, { status: 409, title: "Conflict", detail: "The stub writes nothing.", code: "STUB_WRITES_NOTHING" });
+  return {
+    dryRun: true,
+    onClash: body.onClash ?? "CANCEL",
+    versionId: null,
+    going: body.items.length,
+    clashing: 0,
+    parked: 0,
+    told: 0,
+    lessons: body.items.map((item) => ({ lessonId: item.lessonId, status: "APPLIED" })),
+    undo: [],
+  };
+}
+
 export const lessonJudgeRoutes: GatewayRoute[] = [
+  route("POST", "/api/v1/master-lessons/bulk", massEdit),
   route("POST", "/api/v1/master-lessons/judge", judge),
   route("PATCH", "/api/v1/master-lessons/:id", patch),
 ];

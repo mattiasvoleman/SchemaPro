@@ -84,9 +84,9 @@ export interface FillOptions {
    * constraints and meals name, and a class gets a lesson at the start of its day and one that ends at its end, and no lesson beside them. Absent: no (the call as it was).
    */
   growStarts?: boolean;
-  /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   /** Gives the event loop back between units of work (common/breather.ts): one for the whole proposal. Absent: the planner's own. */
   breathe?: Breathe;
+  /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   budgetMs?: number;
   /**
    * How many of the best starts the judge is asked about for each brick in the FIRST round, whatever the time. The first round is the planner as it was before the

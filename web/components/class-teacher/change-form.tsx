@@ -26,6 +26,7 @@ import {
   type TemplateLessonView,
   type WeekView,
 } from "@/lib/class-teacher";
+import { lengthOfClocks, withStart } from "@/lib/end-follows-start";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
@@ -154,13 +155,24 @@ export function ChangeFormView({
       </NativeSelect>
     </FormField>
   );
+  // A move keeps the lesson's length: End follows Start until it has been written by hand. A split's two parts add up to the lesson instead (formProblems).
+  const moves = kind !== "TEMPLATE_SPLIT";
+  const setStart = (start: string) =>
+    setForm((current) => {
+      if (!moves) return { ...current, start };
+      const next = withStart({ startTime: current.start, endTime: current.end, lengthMinutes: current.lengthMinutes, endByHand: current.endByHand }, start);
+      return { ...current, start: next.startTime, end: next.endTime, lengthMinutes: next.lengthMinutes };
+    });
+  const length = lengthOfClocks(form.start, form.end);
+  const ownLength = lengthOfClocks(spot.start, spot.end);
+  const otherLength = moves && length !== null && ownLength !== null && length !== ownLength ? t("form.length", { minutes: length, was: ownLength }) : undefined;
   const timeFields = () => (
     <>
       <FormField id={fieldId("start")} label={t("form.start")} error={faultOf("start")}>
-        <Input type="time" step={300} value={form.start} onChange={(event) => set({ start: event.target.value })} />
+        <Input type="time" step={300} value={form.start} onChange={(event) => setStart(event.target.value)} />
       </FormField>
-      <FormField id={fieldId("end")} label={t("form.end")} error={faultOf("end")}>
-        <Input type="time" step={300} value={form.end} onChange={(event) => set({ end: event.target.value })} />
+      <FormField id={fieldId("end")} label={t("form.end")} error={faultOf("end")} hint={otherLength}>
+        <Input type="time" step={300} value={form.end} onChange={(event) => set({ end: event.target.value, endByHand: true })} />
       </FormField>
     </>
   );
