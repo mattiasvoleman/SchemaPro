@@ -194,9 +194,12 @@ jobs:
               }
             }
             for (const name of unresolved) problems.push("dist requires " + name + ", which is not in the image");
+            // Every module of the gateway, on the Node of the image. The configuration is read after this, and there is none.
+            try { require("./dist/app.module.js"); } catch (error) { problems.push("dist/app.module.js does not load: " + String(error.message).split("\n")[0]); }
             if (process.getuid() === 0) problems.push("the image runs as root");
             if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
-            console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
+            console.log("runtime stage: dist/main.js, every module loads on node " + process.versions.node + ", production dependencies, no dev dependencies, user " + process.getuid());
+            process.exit(0);
           '
 
       # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would

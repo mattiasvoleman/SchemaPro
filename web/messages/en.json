@@ -5339,6 +5339,7 @@
       "SS12000_SECRET_TOO_LARGE": "The value is larger than 16 kB.",
       "SS12000_KEY_PEM_INVALID": "The private key could not be read as PEM.",
       "SS12000_CERT_PEM_INVALID": "The certificate could not be read as PEM.",
+      "SS12000_KEY_TOO_SHORT": "The key is too short. An RSA key needs at least 2048 bits. Get a new certificate with a longer key.",
       "SS12000_SECRET_REFUSED": "Only the school's administrator can save credentials.",
       "SS12000_SOURCE_NO_TOKEN_URL": "A client secret needs a token address. Save the token address first.",
       "SS12000_SOURCE_DISABLED": "The source is switched off.",

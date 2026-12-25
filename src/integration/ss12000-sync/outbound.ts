@@ -267,6 +267,9 @@ function networkCode(error: unknown): string {
       return 'SS12000_TLS_FAILED';
     }
     if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'SS12000_DNS_FAILED';
+    // Node has no name for some of OpenSSL's verify errors, and Node 24 checks at
+    // security level 2: a chain with an RSA key under 2048 bits ends here.
+    if (code === 'UNSPECIFIED' && /too weak/.test(String((error as Error).message))) return 'SS12000_TLS_FAILED';
   }
   return 'SS12000_CONNECTION_FAILED';
 }
@@ -341,5 +344,10 @@ export const sendOutbound: OutboundSender = async (req, policy) => {
     outgoing.on('error', (error) => fail(networkCode(error)));
     if (req.body !== undefined) outgoing.write(req.body);
     outgoing.end();
+  }).catch((error: unknown) => {
+    // A client key or certificate that OpenSSL refuses is thrown by request()
+    // itself (ERR_SSL_EE_KEY_TOO_SMALL), never emitted on the request.
+    if (error instanceof Ss12000SourceError) throw error;
+    throw new Ss12000SourceError(networkCode(error));
   });
 };

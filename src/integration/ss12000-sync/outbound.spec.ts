@@ -1,4 +1,7 @@
-import { addressIsAllowed, originOf, v6Bytes, vetHost, vetSourceUrl } from './outbound';
+import { createServer, type Server } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { makeRsaPair, makeTestTls } from '../../../test/utils/test-tls';
+import { addressIsAllowed, originOf, sendOutbound, v6Bytes, vetHost, vetSourceUrl } from './outbound';
 import { Ss12000SourceError } from './errors';
 
 const strict = { allowLoopback: false };
@@ -111,5 +114,35 @@ describe('outbound safety (SSRF)', () => {
       await expect(vetHost('nx.example', strict, async () => Promise.reject(new Error('ENOTFOUND')))).rejects.toThrow('SS12000_DNS_FAILED');
       await expect(vetHost('empty.example', strict, async () => [])).rejects.toThrow('SS12000_DNS_FAILED');
     });
+  });
+});
+
+/**
+ * Node 24's OpenSSL refuses an RSA key under 2048 bits (security level 2). It says so in two ways that are not among Node's certificate codes: the far side's key as
+ * `UNSPECIFIED`, and the school's own client key as an exception out of `request()`, before there is a request to listen to.
+ */
+describe('a key too short for TLS', () => {
+  const tls = makeTestTls();
+  const short = makeRsaPair(1024);
+  const servers: Server[] = [];
+  const listen = async (options: { key: string; cert: string }): Promise<URL> => {
+    // The far side runs at level 0, as an old server does; the client under test keeps Node's own.
+    const server = createServer({ ...options, ciphers: 'DEFAULT@SECLEVEL=0' }, (_req, res) => res.end('ok'));
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    return new URL(`https://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+  };
+  const send = (url: URL, ca: string, client: { key?: string; cert?: string } = {}) =>
+    sendOutbound({ url, method: 'GET', headers: {}, maxBytes: 1024, timeoutMs: 5_000, ...client }, { allowLoopback: true, ca });
+  afterAll(() => Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve)))));
+
+  it('is a certificate fault at the far side, not a lost connection', async () => {
+    await expect(send(await listen(short), short.cert)).rejects.toEqual(new Ss12000SourceError('SS12000_TLS_FAILED'));
+  });
+
+  it('is a code when it is the school\'s own client key, never OpenSSL\'s exception', async () => {
+    const url = await listen({ key: tls.serverKey, cert: tls.serverCert });
+    await expect(send(url, tls.ca)).resolves.toMatchObject({ status: 200 });
+    await expect(send(url, tls.ca, short)).rejects.toEqual(new Ss12000SourceError('SS12000_TLS_FAILED'));
   });
 });

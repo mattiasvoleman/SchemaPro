@@ -103,7 +103,7 @@ jobs:
       # Node 24, as in ci.yml's web job: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
       # the pull-request gate never proved. Change them together.
-      # web/package.json requires Node >=22.10 (jsdom 30's undici needs
+      # web/package.json asks for Node 24 (jsdom 30's undici needs 22.10 or later:
       # node:worker_threads' markAsUncloneable), and 24 is what the suite is
       # developed against.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -293,7 +293,7 @@ jobs:
       # Node 24, as in ci.yml's web job: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
       # the pull-request gate never proved. Change them together.
-      # web/package.json requires Node >=22.10 (jsdom 30's undici needs
+      # web/package.json asks for Node 24 (jsdom 30's undici needs 22.10 or later:
       # node:worker_threads' markAsUncloneable), and 24 is what the suite is
       # developed against.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -416,6 +416,11 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: optimization-engine/requirements-dev.txt
+
+      # The verdict is a Node script: without this step it runs on whichever Node the runner's image has.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
 
       # One OR-Tools for both trees: this tree's requirements. The floor's engine code runs
       # on it too, so the comparison is of the engine's code and not of two installs.

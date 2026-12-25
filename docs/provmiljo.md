@@ -14,7 +14,7 @@ Det här är miljön där [provplanen](provplan-forsta-schemat.md) körs: en sch
 | :-- | :-- | :-- |
 | **Docker**, igång (Docker Desktop, eller en motor som svarar) | Supabase (databasen, inloggningen) och motorn körs i containrar | `docker info` |
 | **Supabase CLI** | startar den lokala Supabase | `supabase --version` (`brew install supabase/tap/supabase`, eller [supabase.com/docs/guides/local-development/cli/getting-started](https://supabase.com/docs/guides/local-development/cli/getting-started)). **Provad med 2.115.0.** En nyare version (det finns 3.x) är inte provad och kan kräva en ändrad `config.toml` eller svara annorlunda på `supabase status`: stannar `up` på Supabase, säg vilken version du har |
-| **Node 24 eller senare**, med npm | gatewayen, webben och skripten | `node --version` |
+| **Node 24 eller senare**, med npm. Helst 24.22 eller senare: äldre versioner av 24 kan krascha någon enstaka gång (SIGSEGV i skräpsamlaren) | gatewayen, webben och skripten | `node --version` |
 | Rastras kod, med paketen hämtade | | `npm ci` och `npm ci --prefix web`, en gång, i repots rot |
 
 Plats: avbilderna är omkring 2,7 GB (Supabases databas 1,8 GB, motorn 0,6 GB, resten omkring 0,3 GB). Portar som måste vara lediga: 3000 (webben), 4000 (gatewayen), 8000 (motorn) och 54421–54422 (Supabase; inte Supabases egna 54321–54329, så en egen `supabase start` krockar inte). **Provad på macOS.** På Windows: kör allt i WSL 2 med Docker Desktop.

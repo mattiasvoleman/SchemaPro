@@ -475,6 +475,12 @@ changes its chain. Second: `NODE_EXTRA_CA_CERTS` on the API, naming a PEM file
 that holds the root (the file has to be in the container; the Dockerfile copies
 none today).
 
+**Short keys are refused** too, from Node 24 on, where OpenSSL's security level is 2
+(it was 1 on Node 22): an RSA or DH key under 2048 bits at the source or the receiver,
+or in the chain above it, ends in `SS12000_TLS_FAILED`, and a client certificate or
+its key of that size is refused when the school saves it (`SS12000_KEY_TOO_SHORT`).
+`NODE_EXTRA_CA_CERTS` does not help against that: the certificate has to be renewed.
+
 Verify: any request without a bearer token returns `401` in the RFC-7807
 shape, e.g. `curl -i https://api.yourschool.example/api/v1/subjects -X POST`.
 

@@ -23,7 +23,7 @@
     "test": "TZ=UTC jest",
     "test:unit": "TZ=UTC jest --selectProjects unit",
     "test:watch": "TZ=UTC jest --selectProjects unit --watch",
-    "test:cov": "TZ=UTC jest --coverage --runInBand",
+    "test:cov": "TZ=UTC node --retain-maps-for-n-gc=0 node_modules/jest/bin/jest.js --coverage --runInBand",
     "test:mutation": "npm install --no-save --no-audit --no-fund @stryker-mutator/core@9.6.1 @stryker-mutator/jest-runner@9.6.1 @stryker-mutator/instrumenter@9.6.1 @stryker-mutator/api@9.6.1 typed-inject@5.0.0 && node scripts/mutation-slice.mjs",
     "test:e2e": "TZ=UTC jest --selectProjects e2e --runInBand",
     "test:openapi": "TZ=UTC jest --config jest.openapi.config.js",
