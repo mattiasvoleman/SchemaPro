@@ -27,6 +27,8 @@ inte hänger på det:
   * **Hur många poster**: den andel av de trånga årskursernas gruppostar som får en egen lärare är 25, 40, 65 och 100 % (`own25` … `own100`), i den trängsta årskursens ordning först, och
     inom en årskurs efter post-id; skriptet skriver ut vilken andel av ALLA veckans poster det blev. En mindre andel samlas därför i den trängsta årskursen i stället för att spridas över
     de trånga.
+  * **Listans förslag** (omgång 20, T1, DEPLOYMENT §35.25): `listed-keep` och `listed-drop` ger en egen lärare (ledaren och medläraren) åt just de poster som produktens lista markerar, ur motorns
+    `app/solver/own_teachers.shared_posts` per trång årskurs: den i undervisningsgrupper som skulle behöva en annan för att ingen ska dela lärare med en annan post, i någon årskurs, i en vecka där båda går.
 
 En post räknas som en gruppost när den inte står på en klass (`student_group_id` är en undervisningsgrupp), har en lärare och inte har en lärare per lektion (`lesson_teacher_ids`): som
 `first-schedule-free.py own --only every`, vars `keep` det här är utan avdraget. Den nya lärarens id är `uuid5(gammalt id, postens id)`, så att ingen verklig lärare rörs och varje körning av
@@ -59,10 +61,11 @@ os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost")
 import corpus_measure  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.schemas.schedule import OptimizeScheduleRequest  # noqa: E402
+from app.solver.own_teachers import shared_posts  # noqa: E402
 from app.solver.scheduler_solver import SchedulerSolver, _weeks_and_requests  # noqa: E402
 
 SHARES = (25, 40, 65, 100)
-VARIANTS = ["as-is", "open"] + [f"own{share}-{closed}" for share in SHARES for closed in ("keep", "drop")]
+VARIANTS = ["as-is", "open"] + [f"own{share}-{closed}" for share in SHARES for closed in ("keep", "drop")] + ["listed-keep", "listed-drop"]
 
 
 def uptime() -> str:
@@ -123,20 +126,39 @@ def variant_request(doc: dict, variant: str) -> tuple[dict, dict]:
         what["closedTimesRemoved"] = len(base.get("constraints") or [])
         base["constraints"] = []
         return base, what
-    assert variant.startswith("own"), variant
-    share, closed = variant[3:].split("-")
+    listed = variant.startswith("listed-")
+    assert listed or variant.startswith("own"), variant
     request = OptimizeScheduleRequest.model_validate(base)
     ordered = eligible_in_order(request)
-    count = round(len(ordered) * int(share) / 100)
-    chosen = set(ordered[:count])
     by_id = {r.id: r for r in request.requirements}
-    new_teacher = {rid: uuid.UUID(int=uuid.uuid5(by_id[rid].teacher_id, str(rid)).int, version=4) for rid in chosen}
-    gave = [r.model_copy(update={"teacher_id": new_teacher[r.id]}) if r.id in chosen else r for r in request.requirements]
+    if listed:
+        closed = variant.split("-")[1]
+        homes = {group.id for group in request.groups}
+        years = [load.year for load in tight_loads(request)]
+        weeks = [{r.id for r in week.requirements} for _, week in _weeks_and_requests(request)]
+        # In the order the gateway sends a school's posts, by their own ids: which of several as small sets is marked follows the order.
+        in_order = sorted(request.requirements, key=lambda r: str(r.id))
+        chosen = {rid for found in shared_posts(in_order, list(dict.fromkeys(years)), homes, weeks).values() for rid in found.needing}
+    else:
+        share, closed = variant[3:].split("-")
+        chosen = set(ordered[: round(len(ordered) * int(share) / 100)])
+
+    def fresh(teacher: uuid.UUID, rid: uuid.UUID) -> uuid.UUID:
+        return uuid.UUID(int=uuid.uuid5(teacher, str(rid)).int, version=4)
+
+    new_teacher = {rid: fresh(by_id[rid].teacher_id, rid) for rid in chosen}
+    # The list's "a teacher of its own" is every teacher of the post; a share is the lead alone, as M13 and M14 ran it.
+    new_co = {rid: fresh(by_id[rid].co_teacher_id, rid) for rid in chosen if listed and by_id[rid].co_teacher_id is not None}
+    gave = [
+        r.model_copy(update={"teacher_id": new_teacher[r.id], **({"co_teacher_id": new_co[r.id]} if r.id in new_co else {})}) if r.id in chosen else r
+        for r in request.requirements
+    ]
     relaxed = json.loads(request.model_copy(update={"requirements": gave}).model_dump_json(by_alias=True, exclude_none=True))
     constraints = list(relaxed.get("constraints") or [])
     copies = 0
     if closed == "keep":
         old_of = {str(new_teacher[rid]): str(by_id[rid].teacher_id) for rid in chosen}
+        old_of.update({str(new_co[rid]): str(by_id[rid].co_teacher_id) for rid in new_co})
         closed_of: dict[str, list[dict]] = {}
         for c in constraints:
             if c.get("resourceKind") == "TEACHER":

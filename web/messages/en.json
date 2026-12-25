@@ -2689,6 +2689,23 @@
       "confirm": "Run anyway"
     }
   },
+  "ownTeachers": {
+    "title": "Where is a teacher of their own needed?",
+    "hint": "Checks the week and shows, for each tight year, which teaching groups' posts share a teacher with another post, of the same year or another.",
+    "button": "Show where",
+    "summary": "Shared teachers in {grades, select, any {the classes of unknown year} other {year {grades}}}: {needed, plural, one {# post} other {# posts}} would need a teacher of their own",
+    "explain": "Each line is one teacher's posts in the year, with the reason after each post. For no teaching group's post in the tight years to share a teacher with another post, of any year, the marked ones would need another teacher. Where a teacher has several such posts, another of them could keep the teacher. Posts whose lessons are all placed already are not counted. A post for several years may be listed, and counted, under each of them.",
+    "needsOwn": "proposed: a teacher of its own",
+    "noPromise": "It is not always enough: in a trial on a test week, the engine found a schedule in one of three runs once every marked post had a teacher of its own. The teachers must also exist.",
+    "year": "{grades, select, any {The classes of unknown year are} other {Year {grades} is}} at least {percent}% of the frame time.",
+    "noTightYear": "The check finds no tight year.",
+    "noneShared": "No teacher of a teaching group in that year has another post with lessons left to place.",
+    "notYet": "The list cannot be shown yet. Try again in a few minutes.",
+    "refused": "The week cannot be scheduled as it is. Check the week on Generate schedule to see why.",
+    "sameYear": "shares a teacher in the year",
+    "otherYear": "the teacher also has posts in another year",
+    "bothYears": "shares a teacher in the year and in another"
+  },
   "weekCheckChoice": {
     "title": "If teachers could be chosen",
     "hint": "Counts the week again as if the teachers of the subjects that have several qualified could be chosen freely, and as if a subject had a second teacher. It can take up to half a minute. Nothing in the timetable changes.",

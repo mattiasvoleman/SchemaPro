@@ -2689,6 +2689,23 @@
       "confirm": "Kör ändå"
     }
   },
+  "ownTeachers": {
+    "title": "Var behövs en egen lärare?",
+    "hint": "Kontrollerar veckan och visar för varje trång årskurs vilka poster i undervisningsgrupper som delar lärare med en annan post, i samma årskurs eller en annan.",
+    "button": "Visa var",
+    "summary": "Delade lärare i {grades, select, any {klasserna med okänd årskurs} other {åk {grades}}}: {needed, plural, one {# post} other {# poster}} skulle behöva en egen lärare",
+    "explain": "Varje rad är en lärares poster i årskursen, med skälet efter varje post. För att ingen post i en undervisningsgrupp i de trånga årskurserna ska dela lärare med en annan post, i någon årskurs, skulle de markerade behöva en annan lärare. Har en lärare flera sådana poster kan en annan av dem behålla läraren. Poster vars alla lektioner redan är lagda räknas inte med. En post för flera årskurser kan stå, och räknas, under var och en av dem.",
+    "needsOwn": "förslag: egen lärare",
+    "noPromise": "Det räcker inte alltid: i en provmätning på en testvecka fick motorn fram ett schema i en av tre körningar när varje markerad post hade fått en egen lärare. Lärarna måste också finnas.",
+    "year": "{grades, select, any {Klasserna med okänd årskurs ligger} other {Åk {grades} ligger}} på minst {percent} % av ramtiden.",
+    "noTightYear": "Kontrollen hittar ingen trång årskurs.",
+    "noneShared": "Ingen lärare till en undervisningsgrupp i den årskursen har en annan post med lektioner kvar att lägga.",
+    "notYet": "Listan kan inte visas ännu. Försök igen om några minuter.",
+    "refused": "Veckan går inte att schemalägga som den är. Kontrollera veckan under Generera schema för att se varför.",
+    "sameYear": "delar lärare i årskursen",
+    "otherYear": "läraren har poster även i en annan årskurs",
+    "bothYears": "delar lärare i årskursen och i en annan"
+  },
   "weekCheckChoice": {
     "title": "Om lärare kunde väljas",
     "hint": "Räknar om veckan som om lärarna i de ämnen där flera är behöriga kunde väljas fritt, och som om ett ämne fick en andra lärare. Det kan ta upp till en halv minut. Inget ändras i schemat.",

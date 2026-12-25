@@ -7,6 +7,7 @@ import {
   WEEK_CHECK_SKIPPED,
   WEEK_CHECK_VERDICTS,
   type AiEngineWeekCheckResponse,
+  type AiEngineWeekCheckYear,
   type WeekCheckYear,
 } from './interfaces/week-check.interface';
 import type { OptimizationProxyService, PrepareResult } from './optimization-proxy.service';
@@ -27,6 +28,8 @@ void MasterLessonsService;
  */
 const RESPONSE_FIELDS = ['conflicts', 'elapsedMs', 'requestId', 'skipped', 'verdict', 'years'];
 const YEAR_FIELDS = ['capacityMinutes', 'demandMinutes', 'freeMinutes', 'over', 'percent', 'shortMinutes', 'widenMinutes', 'year'];
+/** The engine's year has these lists as well (test_week_check.py YEAR_KEYS): the view turns them into `ownTeacher`, and no id of the engine's leaves. */
+const ENGINE_LIST_FIELDS = ['ownTeacherNeeded', 'sharedAcrossYears', 'sharedInYear', 'sharedTeachers'] satisfies (keyof AiEngineWeekCheckYear)[];
 /** What the ENGINE can leave out; the gateway adds `ENGINE` for a week it never asked about. */
 const ENGINE_SKIPPED = ['LUNCH_STAGE', 'PLACEMENTS_PROBE', 'WEEK_LOAD_DEADLINE'];
 
@@ -92,6 +95,25 @@ describe('Kontrollera veckan: the wire contract', () => {
     expect(sent).not.toHaveProperty('weights');
     expect(sent).not.toHaveProperty('search');
     expect(sent).not.toHaveProperty('relaxation');
+  });
+
+  it("never passes the engine's lists of entry ids on", async () => {
+    const lists = Object.fromEntries(ENGINE_LIST_FIELDS.map((field) => [field, []]));
+    proxy.callAiEngine.mockResolvedValue({ ...reply(), years: [{ ...year(), ...lists }] });
+    const view = await service.check('44444444-4444-4444-8444-444444444444', user);
+    for (const field of ENGINE_LIST_FIELDS) expect(view.years[0]).not.toHaveProperty(field);
+  });
+
+  it("sends the posts in the order of the school's own ids, whatever ids the payload has this time", async () => {
+    proxy.prepareSchedule.mockResolvedValue({
+      ready: true,
+      storedRules: null,
+      payload: { ...payload, requirements: [{ id: 'anon-9' }, { id: 'anon-1' }] },
+      anonMaps: { requirementAnonMap: new Map([['post-a', 'anon-9'], ['post-b', 'anon-1']]) },
+    } as unknown as PrepareResult);
+    await service.check('44444444-4444-4444-8444-444444444444', user);
+    const sent = proxy.callAiEngine.mock.calls[0]![1] as { requirements: Array<{ id: string }> };
+    expect(sent.requirements.map((requirement) => requirement.id)).toEqual(['anon-9', 'anon-1']);
   });
 
   it('passes a year on with exactly the year fields, whatever else the engine adds', async () => {
