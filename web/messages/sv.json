@@ -14057,7 +14057,7 @@
       "BLOCK": "Ligger i ett parallellt block och läggs med blocket.",
       "NO_TEACHER": "Saknar lärare.",
       "REFUSED": "Kontrollen nekade att lägga dem. Lägg en bricka för hand för att se vad kontrollen säger.",
-      "STANDING_IN_THE_WAY": "Lektioner som redan låg står i vägen. Kryssa i Får även flytta lektioner som redan låg och starta en ny körning.",
+      "STANDING_IN_THE_WAY": "Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.",
       "LOCKED_IN_THE_WAY": "Låsta lektioner står i vägen. Lås upp dem om de får flyttas, och kör igen.",
       "NOT_TRIED": "Körningen stoppades innan de prövades.",
       "OTHER": "En orsak som sidan inte har ord för än. Ladda om sidan."

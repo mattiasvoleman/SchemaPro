@@ -14057,7 +14057,7 @@
       "BLOCK": "Belongs to a parallel block and is laid with the block.",
       "NO_TEACHER": "Has no teacher.",
       "REFUSED": "The check refused to lay them. Lay one card by hand to see what the check says.",
-      "STANDING_IN_THE_WAY": "Lessons that already stood are in the way. Tick May also move lessons that already stood and start a new run.",
+      "STANDING_IN_THE_WAY": "Lessons that already stood are in the way. Tick “May also move lessons that already stood” and start a new run.",
       "LOCKED_IN_THE_WAY": "Locked lessons are in the way. Unlock them if they may move, and run again.",
       "NOT_TRIED": "The run was stopped before they were tried.",
       "OTHER": "A reason the page has no words for yet. Reload the page."

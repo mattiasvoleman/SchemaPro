@@ -210,7 +210,7 @@ describe("FirstSchedulePanel: when it has ended", () => {
     expect(rows.map((row) => row.textContent)).toEqual([
       "7A, Matematik: 1 lektionEn orsak som sidan inte har ord för än. Ladda om sidan.Visa 7A",
       "7A, Svenska: 3 lektionerTid finns, men ingen ledig sal.Visa 7A",
-      "8B, Matematik: 1 lektionLektioner som redan låg står i vägen. Kryssa i Får även flytta lektioner som redan låg och starta en ny körning.Visa 8B",
+      "8B, Matematik: 1 lektionLektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.Visa 8B",
     ]);
     fireEvent.click(within(rows[2]!).getByRole("button", { name: "Visa 8B" }));
     expect(props.onShowGroup).toHaveBeenCalledWith("g2");
