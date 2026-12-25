@@ -224,14 +224,32 @@ describe("TimplanGrid", () => {
     expect(input("s-prog", 8)).not.toHaveAttribute("data-writes-inert");
   });
 
-  // A11y-2: the table scrolls in a frame of its own, which a keyboard reaches by name also where no cell takes the focus, and which is positioned: without `relative` the texts for a screen
-  // reader in the cells stood outside it and the page scrolled sideways on a phone (e2e/phone-width.smoke.spec.ts measures that).
-  it("scrolls in a named frame of its own that the keyboard reaches", () => {
-    render(<Harness readOnly />);
-    const frame = screen.getByRole("region", { name: "gridRegion" });
-    expect(frame).toHaveAttribute("tabindex", "0");
-    expect(frame).toHaveClass("relative", "overflow-x-auto");
-    expect(within(frame).getByRole("table")).toBeInTheDocument();
+  // A11y-2: the table scrolls in a frame of its own, which is named, and which is positioned: without `relative` the texts for a screen reader in the cells stood outside it and the page
+  // scrolled sideways on a phone (e2e/phone-width.smoke.spec.ts measures that). The keyboard reaches the frame while it scrolls, also where no cell takes the focus, and only then. jsdom
+  // lays nothing out, so the widths are set by hand.
+  it.each([
+    [1262, 1262, false],
+    [900, 360, true],
+  ])("scrolls in a named frame of its own: %i px of table in %i is a tab stop %s", (content, box, stop) => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(content);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(box);
+    try {
+      render(<Harness readOnly />);
+      const frame = screen.getByRole("region", { name: "gridRegion" });
+      expect(frame.getAttribute("tabindex")).toBe(stop ? "0" : null);
+      expect(frame).toHaveClass("relative", "overflow-auto", "rounded-lg", "border", "bg-card");
+      expect(within(frame).getByRole("table")).toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("lights the cells and the sum a selected verdict is about, and nothing else", () => {

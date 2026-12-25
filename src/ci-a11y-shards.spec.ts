@@ -6,7 +6,8 @@ import { join } from 'node:path';
  *
  * Playwright's `--shard=i/n` deals every test of a project to one of n parts, so that nothing is lost there. What can lose tests is the workflow and the config around it: a matrix that does not run
  * every i of n, a filter on the command, a step that is skipped or may fail, a half cancelled because the other failed, the config narrowing the project in CI, or the job gone and the project run
- * nowhere. `holes` names each of these, and is tried on copies of the real workflow with one fault each, so that it is shown to be able to fail.
+ * nowhere. `holes` names each of these, and is tried on copies of the real workflow with one fault each, so that it is shown to be able to fail. It also holds the run's own end
+ * (`--global-timeout`) to come before the job's limit, so that a hang is reported.
  *
  * It reads files and imports nothing from src/, so no Stryker slice runs it.
  */
@@ -29,8 +30,13 @@ function holes(text: string): string[] {
   if (lines.length === 0) return ['there is no job `a11y`'];
   const found: string[] = [];
   const runs = lines.flatMap((line) => /\bplaywright test\b(.*)$/.exec(line)?.[1]?.trim() ?? []);
-  const total = Number(/^--project=a11y --shard=\$\{\{ matrix\.shard \}\}\/(\d+)$/.exec(runs[0] ?? '')?.[1] ?? 0);
+  const command = /^--project=a11y --shard=\$\{\{ matrix\.shard \}\}\/(\d+)(?: --global-timeout=(\d+))?$/.exec(runs[0] ?? '');
+  const total = Number(command?.[1] ?? 0);
   if (runs.length !== 1 || total < 1) found.push(`the job runs ${JSON.stringify(runs)} and not the whole project's shard alone: --project=a11y --shard=\${{ matrix.shard }}/N`);
+  // The run's own end, with five minutes left for the setup and the report: a job cut off at its limit may leave none.
+  const limit = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(lines.join('\n'))?.[1] ?? 0);
+  const own = Number(command?.[2] ?? 0) / 60_000;
+  if (!(own > 0 && own <= limit - 5)) found.push(`the run ends itself after ${own} minutes and the job after ${limit}: --global-timeout is to be at most ${limit - 5} minutes`);
   const matrix = /^ {8}shard: \[([^\]]*)\]\s*$/m.exec(lines.join('\n'))?.[1]?.split(',').map((n) => Number(n.trim()));
   const every = Array.from({ length: total }, (_, at) => at + 1);
   if (JSON.stringify(matrix) !== JSON.stringify(every)) found.push(`the matrix runs shards ${JSON.stringify(matrix)} of ${total}: every one of ${JSON.stringify(every)} is to run`);
@@ -56,13 +62,17 @@ describe('the accessibility suite in CI', () => {
   it('is narrowed by nothing in the config: no filter and no shard of its own', () => {
     expect(config).toContain('testMatch: /(a11y|a11y-app|aria)\\.spec\\.ts/');
     expect(config).not.toMatch(/^\s*(grep|grepInvert|testIgnore|shard)\s*:/m);
+    // A test.only committed would narrow both shards to it: CI refuses it (g783: one shard ran one test, the other none, both exit 0).
+    expect(config).toMatch(/^\s*forbidOnly: isCI,/m);
   });
 
   it.each<[string, (text: string) => string]>([
     ['a half that the matrix does not run', (text) => text.replace('shard: [1, 2]', 'shard: [1]')],
     ['a third of which two run', (text) => text.replace('--shard=${{ matrix.shard }}/2', '--shard=${{ matrix.shard }}/3').replace('(${{ matrix.shard }}/2)', '(${{ matrix.shard }}/3)')],
-    ['a filter on the command', (text) => text.replace('--shard=${{ matrix.shard }}/2', '--shard=${{ matrix.shard }}/2 --grep-invert overlays')],
+    ['a filter on the command', (text) => text.replace('--global-timeout=3000000', '--global-timeout=3000000 --grep-invert overlays')],
     ['a file named on the command', (text) => text.replace('--shard=${{ matrix.shard }}/2', '--shard=${{ matrix.shard }}/2 aria.spec')],
+    ['no end of its own', (text) => text.replace(' --global-timeout=3000000', '')],
+    ['an end that comes with the job’s', (text) => text.replace('--global-timeout=3000000', '--global-timeout=3600000')],
     ['a half cancelled with the other', (text) => text.replace('      fail-fast: false\n', '')],
     ['a skipped job', (text) => text.replace('  a11y:\n', "  a11y:\n    if: github.event_name == 'push'\n")],
     ['a step that may fail', (text) => text.replace('      - name: Accessibility (axe-core)\n', '      - name: Accessibility (axe-core)\n        continue-on-error: true\n')],

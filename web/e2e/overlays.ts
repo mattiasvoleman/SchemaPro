@@ -20,8 +20,8 @@ export const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [r
 export const sidewaysOf = (page: Page): Promise<number> => page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
 
 /**
- * What a phone needs of an open dialog: inside its width, and no more sideways scroll of the page than it had without it (`before`: a page whose own table is wider than a phone scrolls
- * already, which is the page's matter and not the dialog's). Measured where it comes to rest: a sheet slides and zooms in, and a spinner turns for ever.
+ * What a phone needs of an open dialog: inside its width and its height (a taller one scrolls inside itself), and no more sideways scroll of the page than it had without it (`before`: a page whose
+ * own table is wider than a phone scrolls already, which is the page's matter and not the dialog's). Measured where it comes to rest: a sheet slides and zooms in, and a spinner turns for ever.
  */
 export async function fitsThePhone(page: Page, overlay: Locator, where: string, before = 0): Promise<string[]> {
   await overlay.evaluate((element) =>
@@ -33,9 +33,10 @@ export async function fitsThePhone(page: Page, overlay: Locator, where: string, 
     ),
   );
   const box = await overlay.boundingBox();
-  const width = page.viewportSize()!.width;
+  const { width, height } = page.viewportSize()!;
   const problems: string[] = [];
-  if (box && (box.x < -0.5 || box.x + box.width > width + 0.5)) problems.push(`${where}: it is ${Math.round(box.width)} px at x ${Math.round(box.x)}, outside the phone's ${width}`);
+  if (box && (box.x < -0.5 || box.x + box.width > width + 0.5)) problems.push(`${where}: it is ${Math.round(box.width)} px wide at x ${Math.round(box.x)}, outside the phone's ${width}`);
+  if (box && (box.y < -0.5 || box.y + box.height > height + 0.5)) problems.push(`${where}: it is ${Math.round(box.height)} px tall at y ${Math.round(box.y)}, outside the phone's ${height}`);
   const sideways = await sidewaysOf(page);
   if (sideways > before) problems.push(`${where}: the page scrolls sideways by ${sideways} px under it (${before} px without)`);
   return problems;

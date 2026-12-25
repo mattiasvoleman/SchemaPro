@@ -213,7 +213,11 @@ const SURFACES: Surface[] = [
       await page.keyboard.press("Enter");
       await expect(dialog.getByText(say(locale, "fillDialog.roundHandedOver"))).toBeVisible();
       // The button is gone with its job done: the focus is on a line of the dialog, not on the page's top.
-      await expect.poll(() => dialog.evaluate((element) => element.contains(document.activeElement) && document.activeElement !== element)).toBe(true);
+      await expect
+        .poll(() => dialog.evaluate((element) => element.contains(document.activeElement) && document.activeElement !== element), {
+          message: "after the hand-over the focus is on something inside the dialog (the round's line), not on the dialog itself or the page's top",
+        })
+        .toBe(true);
     },
     tree: true,
   },
@@ -230,6 +234,20 @@ const RUNS = [
   { locale: "en" as Locale, size: DESKTOP, label: "en" },
   { locale: "sv" as Locale, size: PHONE, label: "sv phone" },
 ];
+
+// The measure itself, on a page of its own: a dialog that sticks out of a phone with nothing to scroll is told, either way, and one that fits is not (g783: only the width was measured).
+test("a dialog wider or taller than a phone is told", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const centred = (width: number, height: number) =>
+    `<div role="dialog" aria-label="Prov" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:${width}px;height:${height}px"></div>`;
+  const told = async (width: number, height: number) => {
+    await page.setContent(centred(width, height));
+    return fitsThePhone(page, page.getByRole("dialog"), "prov");
+  };
+  expect(await told(300, 600)).toEqual([]);
+  expect(await told(300, 1_200)).toEqual([expect.stringContaining(`1200 px tall at y -178, outside the phone's ${PHONE.height}`)]);
+  expect(await told(500, 600)).toEqual([expect.stringContaining(`500 px wide at x -55, outside the phone's ${PHONE.width}`)]);
+});
 
 for (const surface of SURFACES) {
   test(`dialog ${surface.name}`, async ({ page, context, baseURL }) => {

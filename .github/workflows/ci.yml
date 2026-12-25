@@ -406,7 +406,7 @@ jobs:
   a11y:
     name: Web — accessibility (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    # A limit for a hang: about twice what the slower half was estimated at when the job was split (2026-12-23). To be set from measured runs.
+    # A limit for a hang. Measured on the first run of the two halves (2026-12-25): 1/2 takes 8.6 minutes and 2/2, which has the crawl, 29.5.
     timeout-minutes: 60
     strategy:
       # Both halves report: one that fails does not cancel the other.
@@ -436,8 +436,10 @@ jobs:
 
       # Playwright builds the app itself (playwright.config.ts: in CI mode its web server is `npm run build && npm run start`), so each half tries a production build of this commit,
       # as the one job did. Built here and not once in a job before: the halves start at once, and no build is carried between machines.
+      # --global-timeout is Playwright's own end of the run (50 minutes), before the job's, so that a hang is reported: a crawl test may take 22 minutes and is tried three times, and a job cut
+      # off at its limit may leave no report. One retry less would not do: the crawl's tests start up to minute 25 of the slower half.
       - name: Accessibility (axe-core)
-        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/2
+        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/2 --global-timeout=3000000
         working-directory: web
 
       - name: Upload Playwright report

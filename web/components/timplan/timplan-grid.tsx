@@ -16,6 +16,7 @@ import {
   type Highlight,
   type Tone,
 } from "@/lib/timplan-view";
+import { TableScroll } from "@/components/ui/table-scroll";
 import type { Subject } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -263,9 +264,9 @@ export function TimplanGrid({
   const span = columns.length;
 
   return (
-    // Named and reachable, so that the keyboard can scroll it where it has no cell to go to (a reader). `relative`: the cells' texts for a screen reader are placed absolutely, and
-    // in a frame that is not positioned they stood outside it and made the whole page scroll sideways on a phone.
-    <div role="region" aria-label={t("gridRegion")} tabIndex={0} className="relative overflow-x-auto rounded-lg border bg-card">
+    // Named, and reachable while it scrolls, so that the keyboard can scroll it where it has no cell to go to (a reader). The frame is positioned (TableScroll): the cells' texts for a
+    // screen reader are placed absolutely, and in a frame that is not they stood outside it and made the whole page scroll sideways on a phone.
+    <TableScroll label={t("gridRegion")} className="rounded-lg border bg-card">
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">{t("legend")}</caption>
         <thead>
@@ -390,6 +391,6 @@ export function TimplanGrid({
           </tr>
         </tfoot>
       </table>
-    </div>
+    </TableScroll>
   );
 }
