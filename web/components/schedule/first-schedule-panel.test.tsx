@@ -1,0 +1,310 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { NextIntlClientProvider } from "next-intl";
+import { FirstSchedulePanel, type FirstSchedulePanelProps } from "./first-schedule-panel";
+import { ApiError } from "@/lib/api";
+import { DirectReachDeclined } from "@/lib/direct-reach";
+import type { FirstScheduleRun } from "@/lib/first-schedule";
+import en from "@/messages/en.json";
+import sv from "@/messages/sv.json";
+
+/*
+ * The panel of Lägg ett första schema: what it says of a run and what its buttons send. The run is the gateway's; the panel only reads it and asks.
+ */
+
+const get = vi.hoisted(() => vi.fn());
+const post = vi.hoisted(() => vi.fn());
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast }));
+vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post } }));
+
+const run = (over: Partial<FirstScheduleRun> = {}): FirstScheduleRun => ({
+  id: "run-1",
+  academicYearId: "y1",
+  status: "SUCCEEDED",
+  mayMoveStanding: false,
+  attempt: 1,
+  phase: null,
+  pass: 0,
+  round: 0,
+  rounds: 0,
+  roundGrade: null,
+  total: 40,
+  laid: 40,
+  placed: 30,
+  moved: 2,
+  leftover: [],
+  stopReason: null,
+  errorCode: null,
+  error: null,
+  createdAt: "2026-12-25T13:05:00.000Z",
+  finishedAt: "2026-12-25T13:09:00.000Z",
+  undoneAt: null,
+  versionId: "version-1",
+  startedBy: "Alva Ek",
+  canContinue: false,
+  canUndo: true,
+  changed: null,
+  ...over,
+});
+
+const groups = new Map([
+  ["g1", { name: "7A" }],
+  ["g2", { name: "8B" }],
+]);
+const subjects = new Map([
+  ["ma", { name: "Matematik" }],
+  ["sv", { name: "Svenska" }],
+]);
+
+function mount(current: FirstScheduleRun | null, over: Partial<FirstSchedulePanelProps> = {}, locale: "sv" | "en" = "sv") {
+  get.mockImplementation(async () => ({ run: current }));
+  const guard = vi.fn(async (go: () => Promise<unknown>, _options?: unknown) => go());
+  const props: FirstSchedulePanelProps = {
+    yearId: "y1",
+    writable: true,
+    groupById: groups,
+    subjectById: subjects,
+    onShowGroup: vi.fn(),
+    onClose: vi.fn(),
+    guard: guard as unknown as FirstSchedulePanelProps["guard"],
+    onRestored: vi.fn(),
+    ...over,
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en}>
+        <FirstSchedulePanel {...props} />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  return { props, guard };
+}
+
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+  post.mockResolvedValue({ runId: "run-2" });
+  toast.success.mockReset();
+  toast.error.mockReset();
+  window.localStorage.clear();
+});
+afterEach(() => cleanup());
+
+const live = () => document.querySelector('[aria-live="polite"]')!.textContent;
+
+describe("FirstSchedulePanel: starting", () => {
+  it("starts without the box, through the question of Direkt, for the year shown", async () => {
+    const { guard } = mount(null);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: false }));
+    expect(guard.mock.calls[0]![1]).toEqual({ change: "firstSchedule", academicYearId: "y1" });
+  });
+
+  it("starts with the box when it is ticked", async () => {
+    mount(null);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Får även flytta lektioner som redan låg" }));
+    fireEvent.click(screen.getByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: true }));
+  });
+
+  it("says nothing when the reader says no to the question, and the gateway's refusal in the catalogue's sentence", async () => {
+    const declined = vi.fn(async () => Promise.reject(new DirectReachDeclined()));
+    mount(null, { guard: declined as unknown as FirstSchedulePanelProps["guard"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(declined).toHaveBeenCalled());
+    expect(toast.error).not.toHaveBeenCalled();
+    cleanup();
+
+    post.mockRejectedValue(new ApiError(409, "Gatewayens mening.", "FIRST_SCHEDULE_NOTHING_TO_LAY"));
+    mount(null);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+  });
+
+  it("offers a reader of the grundschema no button", async () => {
+    mount(null, { writable: false });
+    expect(await screen.findByText(sv.firstSchedule.intro)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Starta" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("says that the run cannot be read, and reads again", async () => {
+    get.mockRejectedValueOnce(new ApiError(500, "x", undefined));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv}>
+          <FirstSchedulePanel yearId="y1" writable groupById={groups} subjectById={subjects} onShowGroup={vi.fn()} onClose={vi.fn()} guard={(go) => go()} onRestored={vi.fn()} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Det gick inte att läsa körningen.")).toBeInTheDocument();
+    get.mockResolvedValue({ run: null });
+    fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(await screen.findByRole("button", { name: "Starta" })).toBeInTheDocument();
+  });
+
+  it("is remembered closed for this attempt", async () => {
+    const { props } = mount(run());
+    await screen.findByTestId("first-schedule-ended");
+    fireEvent.click(screen.getByRole("button", { name: "Stäng panelen" }));
+    expect(props.onClose).toHaveBeenCalled();
+    expect(window.localStorage.getItem("firstSchedule.closed.run-1.1")).toBe("1");
+  });
+});
+
+describe("FirstSchedulePanel: while it goes", () => {
+  it("says the round and the year, how many are laid of all, who started it, and stops", async () => {
+    mount(run({ status: "RUNNING", phase: "ROUNDS", round: 2, rounds: 9, roundGrade: 7, laid: 12, finishedAt: null, canUndo: false }));
+    expect((await screen.findByTestId("first-schedule-phase")).textContent).toBe("Lägger omgång 2 av 9, årskurs 7.");
+    const bar = screen.getByRole("progressbar", { name: "Lagda lektioner" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("12");
+    expect(bar.getAttribute("aria-valuemax")).toBe("40");
+    expect(screen.getByText("Lagda 12 av 40 lektioner")).toBeInTheDocument();
+    expect(screen.getByText(/av Alva Ek\.$/)).toBeInTheDocument();
+    // The state is said politely, and the count is not in what is said.
+    expect(live()).toBe("Lägger omgång 2 av 9, årskurs 7.");
+    fireEvent.click(screen.getByRole("button", { name: "Stoppa" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule/run-1/stop"));
+  });
+
+  it.each([
+    [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: 0 }, "Lägger omgång 1 av 4, förskoleklass."],
+    [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: null }, "Lägger omgång 1 av 4."],
+    [{ status: "RUNNING", phase: "PASSES", pass: 2, round: 3, rounds: 5, roundGrade: 4 }, "Lägger det som blev över, varv 2: omgång 3 av 5, årskurs 4."],
+    [{ status: "RUNNING", phase: "ROOM", round: 6, rounds: 11 }, "Gör plats för det som inte fick plats: 6 av 11."],
+    [{ status: "RUNNING", phase: "AGAIN", round: 1, rounds: 2, roundGrade: 2 }, "Lägger det som blev över en gång till: omgång 1 av 2, årskurs 2."],
+    [{ status: "RUNNING", phase: null }, "Körningen börjar."],
+    [{ status: "PENDING", phase: null }, "Väntar på sin tur. Körningen börjar så snart en annan är klar."],
+    [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
+  ] as const)("says %j as '%s'", async (over, sentence) => {
+    mount(run({ ...over, finishedAt: null, canUndo: false }));
+    expect((await screen.findByTestId("first-schedule-phase")).textContent).toBe(sentence);
+  });
+
+  it("offers no second stop while it stops, and no button to a reader", async () => {
+    mount(run({ status: "STOPPING", finishedAt: null }));
+    expect(await screen.findByRole("button", { name: "Stoppa" })).toBeDisabled();
+    cleanup();
+    mount(run({ status: "RUNNING", finishedAt: null }), { writable: false });
+    await screen.findByTestId("first-schedule-phase");
+    expect(screen.queryByRole("button", { name: "Stoppa" })).toBeNull();
+  });
+});
+
+describe("FirstSchedulePanel: when it has ended", () => {
+  const leftover = [
+    { postId: "p1", studentGroupId: "g2", subjectId: "ma", reason: "STANDING_IN_THE_WAY", count: 1 },
+    { postId: "p2", studentGroupId: "g1", subjectId: "sv", reason: "NO_ROOM", count: 2 },
+    { postId: "p3", studentGroupId: "g1", subjectId: "sv", reason: "NO_ROOM", count: 1 },
+    { postId: "p4", studentGroupId: "g1", subjectId: "ma", reason: "A_NEW_ONE", count: 1 },
+  ];
+
+  it("lists what was left by class, merged over its posts, each with its reason and a way to the class", async () => {
+    const { props } = mount(run({ laid: 35, leftover }));
+    expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Klart. 5 lektioner gick inte att lägga.");
+    const rows = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "7A, Matematik: 1 lektionEn orsak som sidan inte har ord för än. Ladda om sidan.Visa 7A",
+      "7A, Svenska: 3 lektionerTid finns, men ingen ledig sal.Visa 7A",
+      "8B, Matematik: 1 lektionLektioner som redan låg står i vägen. Kryssa i Får även flytta lektioner som redan låg och starta en ny körning.Visa 8B",
+    ]);
+    fireEvent.click(within(rows[2]!).getByRole("button", { name: "Visa 8B" }));
+    expect(props.onShowGroup).toHaveBeenCalledWith("g2");
+  });
+
+  it("says the end of a run that laid everything, was stopped and was broken off", async () => {
+    mount(run());
+    expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Klart: alla lektioner ligger på brädet.");
+    expect(screen.getByText("Lagda 40 av 40 lektioner. Körningen lade 30 lektioner och gjorde 2 flyttningar.")).toBeInTheDocument();
+    expect(live()).toBe("Klart: alla lektioner ligger på brädet.");
+    cleanup();
+    mount(run({ status: "STOPPED", laid: 10, canContinue: true }));
+    expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Körningen stoppades. Det som lagts står kvar.");
+    cleanup();
+    mount(run({ status: "FAILED", errorCode: "FIRST_SCHEDULE_INTERRUPTED", canContinue: true }));
+    expect(await screen.findByText(sv.firstSchedule.failed.FIRST_SCHEDULE_INTERRUPTED)).toBeInTheDocument();
+    cleanup();
+    mount(run({ status: "FAILED", errorCode: "SOMETHING_ELSE", canContinue: true }));
+    expect(await screen.findByText("Körningen avbröts (SOMETHING_ELSE). Det som lagts står kvar.")).toBeInTheDocument();
+  });
+
+  it("continues a run that can be, through the question of Direkt", async () => {
+    const { guard } = mount(run({ status: "STOPPED", canContinue: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fortsätt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule/run-1/continue"));
+    expect(guard.mock.calls[0]![1]).toEqual({ change: "firstSchedule", academicYearId: "y1" });
+  });
+
+  it("offers a new run, which shows the start form again", async () => {
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(screen.getByRole("button", { name: "Starta" })).toBeInTheDocument();
+  });
+
+  it("says before *Ångra allt* what will disappear, undoes, and tells the page", async () => {
+    post.mockResolvedValue({});
+    const { props } = mount(run({ placed: 30, moved: 2 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("30 lektioner som körningen lade tas bort från brädet, och det körningen flyttade läggs tillbaka");
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ångra allt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule/run-1/undo", {}));
+    await waitFor(() => expect(props.onRestored).toHaveBeenCalled());
+    expect(toast.success).toHaveBeenCalledWith("Schemat är som före körningen.");
+  });
+
+  it("asks about hand work in Direkt, sends the count back, and says when nothing was restored", async () => {
+    post.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 2, moved: 1, handChanged: 3 }));
+    post.mockResolvedValue({});
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    // The second question, Versioner's.
+    fireEvent.click(await screen.findByRole("button", { name: sv.timetable.versionRestoreHandWorkConfirm }));
+    await waitFor(() => expect(post).toHaveBeenLastCalledWith("/api/v1/first-schedule/run-1/undo", { confirmHandChanged: 3 }));
+    cleanup();
+
+    post.mockReset();
+    post.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 2, moved: 1, handChanged: 3 }));
+    toast.error.mockReset();
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    await screen.findByRole("button", { name: sv.timetable.versionRestoreHandWorkConfirm });
+    fireEvent.click(screen.getByRole("button", { name: sv.common.cancel }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Inget återställdes."));
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: "Bo Berg" } }, /^Ångra allt går inte längre: Bo Berg ändrade schemat 25 dec\./],
+    [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: null } }, /^Ångra allt går inte längre: schemat ändrades 25 dec\./],
+    [{ canUndo: false, changed: { at: null, by: null } }, /någon annan ändrade schemat medan körningen gick/],
+    [{ canUndo: false, versionId: null, placed: 0, moved: 0 }, /^Körningen skrev ingenting/],
+    [{ canUndo: false, versionId: null }, /^Versionen Före första schemat har tagits bort/],
+    [{ canUndo: false }, /^Ångra allt går inte för den här körningen\.$/],
+  ])("says why *Ångra allt* is not offered: %j", async (over, expected) => {
+    mount(run(over));
+    expect((await screen.findByTestId("first-schedule-no-undo")).textContent).toMatch(expected);
+    expect(screen.queryByRole("button", { name: "Ångra allt" })).toBeNull();
+  });
+
+  it("shows the start form after an undo, and says when it was", async () => {
+    mount(run({ undoneAt: "2026-12-25T14:00:00.000Z", canUndo: false }));
+    expect(await screen.findByRole("button", { name: "Starta" })).toBeInTheDocument();
+    expect(screen.getByText(/^Den förra körningen ångrades 25 dec\./)).toBeInTheDocument();
+    expect(screen.queryByTestId("first-schedule-ended")).toBeNull();
+    expect(screen.queryByTestId("first-schedule-no-undo")).toBeNull();
+  });
+
+  it("says it in English too", async () => {
+    mount(run({ laid: 39, leftover: [{ postId: "p", studentGroupId: "g1", subjectId: "ma", reason: "TIME", count: 1 }] }), {}, "en");
+    expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Done. 1 lesson could not be laid.");
+    expect(screen.getByRole("button", { name: "Undo everything" })).toBeInTheDocument();
+  });
+});

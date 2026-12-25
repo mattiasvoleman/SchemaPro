@@ -9,7 +9,7 @@
  * publish. "Fortsätt i Direkt" is the answer the gateway keeps; "Använd utkast" switches the school's mode (which also takes an old
  * answer back); Avbryt leaves everything as it was, the change included.
  *
- * A change that is not a hand edit (DirectReachChange) says what it does instead (g502 L-7): a room change sends the notice of a hand edit, the others send none.
+ * A change that is not a hand edit (DirectReachChange) says what it does instead (g502 L-7): a room change sends the notice of a hand edit, a first-schedule run (F1c) may when it is allowed to move what stood, the others send none.
  */
 
 import { useTranslations } from "next-intl";
@@ -82,7 +82,7 @@ export function DirectReachDialog({ reach, change = "edit", onAnswered, onDeclin
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm">
-          <p>{change === "edit" ? t("who") : change === "rooms" ? t("rooms") : change === "holdRest" ? t("holdRest") : t("regenerate")}</p>
+          <p>{change === "edit" ? t("who") : change === "rooms" ? t("rooms") : change === "holdRest" ? t("holdRest") : change === "firstSchedule" ? t("firstSchedule") : t("regenerate")}</p>
           {reach.audience ? (
             <p data-testid="direct-reach-audience">
               {t(change === "edit" || change === "rooms" ? "audience" : "audienceSeen", { pupils: reach.audience.pupils, guardians: reach.audience.guardians })}

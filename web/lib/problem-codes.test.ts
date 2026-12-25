@@ -186,6 +186,8 @@ const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP
   "DATE_INVALID", "DUTY_DATE_OUTSIDE_YEAR", "DUTY_SLOTS_OVERLAP", "IMPORT_NUL_CHARACTER", "IMPORT_PERSONAL_NUMBER", "LOCAL_TIMPLAN_NAME_TAKEN", "LUNCH_CLOCK_OUT_OF_DAY",
   "OVERRIDE_WITHOUT_POST", "PERSON_HAS_STAFF_ROWS", "PERSON_RECORDED_TIMPLAN_DECISION", "RESOURCE_TYPE_IN_USE", "ROOM_HAS_PLACEMENTS", "ROOM_MOVE_LESSON_HELD",
   "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM",
+  // F1c: every reason of *Ångra allt* in the same table.
+  "FIRST_SCHEDULE_NOT_UNDOABLE",
   // K2d, likewise.
   "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
 
@@ -690,6 +692,13 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["SCHOOL_PART_OVERLAPS", { named: "NO", name: "", span: "" }, "Årskurserna ligger redan i en annan skoldel. Två skoldelar i samma skola kan inte ha samma årskurs, så att en klass hör till högst en.", "The years are already in another school part. Two school parts of one school cannot hold the same year, so that a class belongs to at most one."],
     ["TERM_ADJUSTED_POST_INVALID", { kind: "NEEDS_TWO", className: "", subjects: "" }, "Klassens post i bytets andra ämne ändras bara vid ett byte mellan två ämnen.", "The class's entry in the swap's other subject is changed only in a swap between two subjects."],
     ["TERM_ADJUSTED_POST_INVALID", { kind: "NOT_THE_CLASS", className: "9A", subjects: "Slöjd, Hem- och konsumentkunskap" }, "Posten är inte 9As egen post i Slöjd, Hem- och konsumentkunskap, utöver den som delas.", "The entry is not 9A's own entry in Slöjd, Hem- och konsumentkunskap, besides the one being split."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "NOT_LATEST" }, "Bara läsårets senaste körning kan ångras.", "Only the school year’s latest run can be undone."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "ACTIVE" }, "Körningen går fortfarande. Stoppa den först.", "The run is still going. Stop it first."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "UNDONE" }, "Körningen är redan ångrad.", "The run has already been undone."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "NO_VERSION" }, "Versionen Före första schemat har tagits bort, så körningen går inte att ångra.", "The version Before the first timetable has been removed, so the run cannot be undone."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "OTHERS_WROTE" }, "Någon annan har ändrat schemat sedan körningen, så Ångra allt går inte. Versionen Före första schemat finns i Versioner.", "Somebody else has changed the timetable since the run, so Undo everything is not possible. The version Before the first timetable is under Versions."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "MOVED_ON" }, "Körningen har ändrats sedan du tryckte. Läs om och försök igen.", "The run has changed since you pressed. Reload and try again."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "SOMETHING_NEW" }, "Ångra allt går inte för den här körningen.", "This run cannot be undone."],
   ];
 
   it.each(CASES)("%s %j", (code, params, sv, en) => {

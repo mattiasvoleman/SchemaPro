@@ -85,6 +85,8 @@ const blockApi = vi.hoisted(() => ({ patch: vi.fn(), post: vi.fn(), tray: vi.fn(
 /** Ändra från vecka N (E6-3): the module of its write, which the page fetches with the first of it. */
 const splitSave = vi.hoisted(() => ({ saveFrom: vi.fn(async () => undefined), mergeHalves: vi.fn(async () => undefined) }));
 vi.mock("./split-save", () => splitSave);
+/** Lägg ett första schema's read (lib/first-schedule.ts): no run unless a test says one. */
+const firstSchedule = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/api")>();
   return {
@@ -95,7 +97,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
       post: blockApi.post,
       // Att lägga's tray (lib/board-tray.ts): what the test says it is, and the real client's reads for everything else.
       get: (path: string, ...rest: unknown[]) =>
-        path.startsWith("/api/v1/board-tray") ? blockApi.tray(path) : (real.api.get as (path: string, ...rest: unknown[]) => Promise<unknown>)(path, ...rest),
+        path.startsWith("/api/v1/board-tray")
+          ? blockApi.tray(path)
+          : path.startsWith("/api/v1/first-schedule")
+            ? firstSchedule.read(path)
+            : (real.api.get as (path: string, ...rest: unknown[]) => Promise<unknown>)(path, ...rest),
     },
   };
 });
@@ -683,6 +689,9 @@ beforeEach(() => {
   blockApi.post.mockRejectedValue(new Error("the gateway is not asked in this test"));
   blockApi.tray.mockReset();
   blockApi.tray.mockResolvedValue(undefined);
+  firstSchedule.read.mockReset();
+  firstSchedule.read.mockResolvedValue({ run: null });
+  window.localStorage.clear();
   noMutation.mutateAsync.mockClear();
   vi.mocked(buildIcs).mockClear();
   vi.mocked(exportTimetablePdf).mockClear();
@@ -4007,6 +4016,37 @@ describe("the state ladder", () => {
     );
   });
 
+  /** The panel and the button read the run through the query client, which the app provides. */
+  const withClient = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <TimetablePage />
+      </QueryClientProvider>,
+    );
+
+  it("offers a first timetable from the empty board and from the toolbar, which opens the panel under it", async () => {
+    state.lessons = [];
+    const user = userEvent.setup();
+    withClient();
+
+    expect(screen.queryByRole("region", { name: "firstSchedule.title" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "timetable.emptyFirstSchedule" }));
+    const panel = await screen.findByRole("region", { name: "firstSchedule.title" });
+    expect(await within(panel).findByRole("button", { name: "firstSchedule.start" })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "firstSchedule.button" }));
+    expect(screen.queryByRole("region", { name: "firstSchedule.title" })).toBeNull();
+    expect(firstSchedule.read).toHaveBeenCalledWith(expect.stringContaining("academicYearId=y-1"));
+  });
+
+  it("opens the panel for ?first=1, which is Generera's time-out card, and takes the parameter out of the address", async () => {
+    window.history.replaceState({}, "", "/sv/admin/timetable?first=1&color=room");
+    withClient();
+
+    expect(await screen.findByRole("region", { name: "firstSchedule.title" })).toBeInTheDocument();
+    expect(window.location.search).not.toContain("first=");
+    expect(window.location.search).toContain("color=room");
+  });
+
   it("says the board could not be read when the first read fails", () => {
     state.lessons = undefined;
     state.lessonsFailed = true;
@@ -5677,6 +5717,17 @@ describe("the proposal of Lägg det som går on the boards of a view (E7a)", () 
   };
 
   afterEach(() => fillPreview.set(null));
+
+  it("is drawn on a board with no lessons at all, in place of the card that says there are none", async () => {
+    state.lessons = [];
+    fillPreview.set({ proposal, labels: new Map([["k1", "Matte 4.1"], ["k2", "Svenska 4.2"]]) });
+    render(<TimetablePage />);
+
+    await waitFor(() => expect(document.querySelectorAll("[data-fill-box]")).toHaveLength(2));
+    expect(screen.queryByText("timetable.emptyTitle")).toBeNull();
+    act(() => fillPreview.set(null));
+    expect(await screen.findByRole("heading", { level: 2, name: "timetable.emptyTitle" })).toBeInTheDocument();
+  });
 
   it("is drawn on the board of each teacher it is for and on no other, as on the combined board", async () => {
     fillPreview.set({ proposal, labels: new Map([["k1", "Matte 4.1"], ["k2", "Svenska 4.2"]]) });

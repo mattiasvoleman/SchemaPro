@@ -83,6 +83,8 @@ import {
   resetVersionsDialog,
   LessonTimePanel,
   resetLessonTimePanel,
+  FirstSchedulePanel,
+  resetFirstSchedulePanel,
   SelectionBar,
   resetSelectionBar,
   ViewControls,
@@ -334,6 +336,7 @@ export default function TimetablePage() {
     TrayHead,
     TrayPanel,
     FillHead,
+    FirstScheduleHead,
   } = lazyDialogs;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   /*
@@ -545,6 +548,15 @@ export default function TimetablePage() {
   // Att lägga: open or not (the panel's code arrives with the lesson dialogs' chunk, the head's with it), and whether the head failed to.
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayFailed, setTrayFailed] = useState(false);
+  // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
+  const [firstOpen, setFirstOpen] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("first") !== "1") return;
+    url.searchParams.delete("first");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    setFirstOpen(true);
+  }, []);
   const toggleLessonTime = () => {
     const open = !lessonTimeOpen;
     setLessonTimeOpen(open);
@@ -1465,6 +1477,7 @@ export default function TimetablePage() {
             <Suspense fallback={null}>
               <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
+              <FirstScheduleHead yearId={shownYear.id} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
@@ -1539,6 +1552,30 @@ export default function TimetablePage() {
           </span>
         ) : null}
       </FilterBar>
+
+      {firstOpen && shownYear ? (
+        <DialogLoadBoundary
+          onError={(error) => {
+            showError(error);
+            resetFirstSchedulePanel();
+            setFirstOpen(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <FirstSchedulePanel
+              key={shownYear.id}
+              yearId={shownYear.id}
+              writable={!readOnly}
+              groupById={groupById}
+              subjectById={subjectById}
+              onShowGroup={(groupId) => pickFilter(setGroupFilters)([groupId])}
+              onClose={() => setFirstOpen(false)}
+              guard={directReach.ask}
+              onRestored={afterRestore}
+            />
+          </Suspense>
+        </DialogLoadBoundary>
+      ) : null}
 
       {trayOpen && shownYear && !trayFailed ? (
         <DialogLoadBoundary onError={() => setTrayFailed(true)}>
@@ -1726,7 +1763,7 @@ export default function TimetablePage() {
         />
       ) : lessonsFailed && lessons === undefined ? (
         <LoadError title={t("loadFailed")} hint={t("loadFailedHint")} headingLevel={2} />
-      ) : !lessons || lessons.length === 0 ? (
+      ) : !lessons || (lessons.length === 0 && !proposalShown) ? (
         <EmptyState
           icon={CalendarDays}
           headingLevel={2}
@@ -1744,6 +1781,10 @@ export default function TimetablePage() {
                 >
                   {t("emptyAction")}
                 </Link>
+              </Button>
+              {/* The other way to a first week (F1c): the board's own, lesson by lesson, and it says as it goes. */}
+              <Button variant="outline" aria-expanded={firstOpen} aria-controls="first-schedule" onClick={() => setFirstOpen(true)} data-writes="SCHEMALAGGNING">
+                {t("emptyFirstSchedule")}
               </Button>
               {/* The week where lessons are laid by hand before Generera (Förlägg i veckan); Planering's. */}
               <Button asChild variant="outline" data-writes="PLANERING">

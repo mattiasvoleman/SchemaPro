@@ -1,0 +1,386 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
+import { X } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Notice } from "@/components/ui/notice";
+import { apiErrorText } from "@/lib/api-error-text";
+import { handWorkOf } from "@/lib/board-fill";
+import { DirectReachDeclined, type DirectReachChange } from "@/lib/direct-reach";
+import {
+  continueFirstSchedule,
+  firstScheduleKey,
+  isActive,
+  leftRows,
+  rememberClosed,
+  runInstant,
+  startFirstSchedule,
+  stopFirstSchedule,
+  undoFirstSchedule,
+  type FirstScheduleRun,
+  type RunPhase,
+} from "@/lib/first-schedule";
+import { useFirstSchedule } from "@/lib/use-first-schedule";
+import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
+
+/*
+ * LÄGG ETT FÖRSTA SCHEMA, THE PANEL (F1c): under the board's toolbar, fetched when it is first opened. It starts a run, says where a going one is, stops it, continues it,
+ * undoes it and lists what it left, by class. The run is the gateway's: the panel holds nothing of it that a reload or another computer would lose.
+ *
+ * The state is said to a screen reader in one polite line that changes with the phase and the end, never with the count of lessons, which would speak every few seconds.
+ */
+
+const BOARD_READS = ["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"];
+
+/** The errors the panel words itself for a run that was broken off; the row keeps a code and never a sentence in the reader's language. */
+const BROKEN = ["FIRST_SCHEDULE_ABANDONED", "FIRST_SCHEDULE_INTERRUPTED", "FIRST_SCHEDULE_FAILED", "DIRECT_REACH_UNANSWERED"] as const;
+
+type Guard = <T>(run: () => Promise<T>, options?: { change?: DirectReachChange; academicYearId?: string }) => Promise<T>;
+
+export interface FirstSchedulePanelProps {
+  yearId: string;
+  /** False for a reader who may not write the board (the läsare): the panel says, and offers nothing. */
+  writable: boolean;
+  groupById: ReadonlyMap<string, { name: string }>;
+  subjectById: ReadonlyMap<string, { name: string }>;
+  /** Shows the class's week on the board. */
+  onShowGroup: (groupId: string) => void;
+  onClose: () => void;
+  /** The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx). */
+  guard: Guard;
+  /** *Ångra allt* restored the week: the page's undo steps and selection are of another week. */
+  onRestored: () => void;
+}
+
+export function FirstSchedulePanel(props: FirstSchedulePanelProps) {
+  const { yearId, onClose } = props;
+  const t = useTranslations("firstSchedule");
+  const query = useFirstSchedule(yearId);
+  const run = query.data;
+  /** The reader asked to start over while an ended run is shown. */
+  const [again, setAgain] = useState<string | null>(null);
+  const startOver = run != null && again === `${run.id}:${run.attempt}`;
+
+  return (
+    <section id="first-schedule" aria-labelledby="first-schedule-title" className="space-y-3 rounded-lg border bg-card p-4">
+      <div className="flex items-start justify-between gap-2">
+        <h2 id="first-schedule-title" className="text-base font-semibold">
+          {t("title")}
+        </h2>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+          aria-label={t("close")}
+          onClick={() => {
+            if (run) rememberClosed(run);
+            onClose();
+          }}
+        >
+          <X />
+        </Button>
+      </div>
+      {query.isError && run === undefined ? (
+        <Notice tone="destructive">
+          <p>{t("readFailed")}</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2 min-h-11 sm:min-h-8" onClick={() => void query.refetch()}>
+            {t("retry")}
+          </Button>
+        </Notice>
+      ) : run === undefined ? (
+        <p className="text-sm text-muted-foreground" aria-busy="true">
+          {t("reading")}
+        </p>
+      ) : (
+        <Body {...props} run={run} startOver={startOver} onStartOver={() => run && setAgain(`${run.id}:${run.attempt}`)} />
+      )}
+    </section>
+  );
+}
+
+function Body({
+  yearId,
+  writable,
+  groupById,
+  subjectById,
+  onShowGroup,
+  guard,
+  onRestored,
+  run,
+  startOver,
+  onStartOver,
+}: FirstSchedulePanelProps & { run: FirstScheduleRun | null; startOver: boolean; onStartOver: () => void }) {
+  const t = useTranslations("firstSchedule");
+  const tCommon = useTranslations("common");
+  const locale = useLocale();
+  const queryClient = useQueryClient();
+  const handWork = useHandWorkAsk();
+  const [mayMove, setMayMove] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const readAgain = () => queryClient.invalidateQueries({ queryKey: firstScheduleKey(yearId) });
+  /** A refusal is the gateway's sentence; a no to the question before a change in Direkt is an answer and not a failure. */
+  const said = (error: unknown) => {
+    if (error instanceof DirectReachDeclined) return;
+    toast.error(apiErrorText(error as Error, tCommon));
+    void readAgain();
+  };
+
+  const start = useMutation({
+    mutationFn: () => guard(() => startFirstSchedule(yearId, mayMove), { change: "firstSchedule", academicYearId: yearId }),
+    onSuccess: readAgain,
+    onError: said,
+  });
+  const stop = useMutation({ mutationFn: (runId: string) => stopFirstSchedule(runId), onSuccess: readAgain, onError: said });
+  const resume = useMutation({
+    mutationFn: (runId: string) => guard(() => continueFirstSchedule(runId), { change: "firstSchedule", academicYearId: yearId }),
+    onSuccess: readAgain,
+    onError: said,
+  });
+  const undo = useMutation({
+    mutationFn: async (runId: string) => {
+      try {
+        await undoFirstSchedule(runId);
+      } catch (error) {
+        // In Direkt the restore would take published lessons somebody has worked on: the numbers are shown, and the count sent back (Versioner's question).
+        const work = handWorkOf(error);
+        if (work === null) throw error;
+        if (!(await handWork.ask(work))) return false;
+        await undoFirstSchedule(runId, work.handChanged);
+      }
+      return true;
+    },
+    onSuccess: (done) => {
+      if (!done) return void toast.error(t("undoNotDone"));
+      toast.success(t("undone"));
+      for (const key of BOARD_READS) void queryClient.invalidateQueries({ queryKey: [key] });
+      onRestored();
+      void readAgain();
+    },
+    onError: said,
+  });
+  const busy = start.isPending || stop.isPending || resume.isPending || undo.isPending;
+
+  const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? phaseText(t, run) : endedText(t, run);
+
+  return (
+    <div className="space-y-3">
+      {/* Polite and without role="status": the page has a status line of its own. */}
+      <p className="sr-only" aria-live="polite">
+        {spoken}
+      </p>
+
+      {run === null || run.undoneAt !== null || startOver ? (
+        <StartForm
+          mayMove={mayMove}
+          onMayMove={setMayMove}
+          onStart={() => start.mutate()}
+          busy={busy}
+          writable={writable}
+          before={run?.undoneAt ? <p className="text-sm text-muted-foreground">{t("wasUndone", { time: runInstant(run.undoneAt, locale) })}</p> : null}
+        />
+      ) : isActive(run) ? (
+        <Progress run={run} onStop={() => stop.mutate(run.id)} busy={busy} writable={writable} />
+      ) : (
+        <Summary
+          run={run}
+          groupById={groupById}
+          subjectById={subjectById}
+          onShowGroup={onShowGroup}
+          writable={writable}
+          busy={busy}
+          onContinue={() => resume.mutate(run.id)}
+          onStartOver={onStartOver}
+          onUndo={() => setConfirming(true)}
+        />
+      )}
+
+      {run ? (
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title={t("undoTitle")}
+          description={t("undoBody", { time: runInstant(run.createdAt, locale), placed: run.placed, moved: run.moved })}
+          confirmLabel={t("undoConfirm")}
+          onConfirm={() => {
+            setConfirming(false);
+            undo.mutate(run.id);
+          }}
+        />
+      ) : null}
+      {handWork.question}
+    </div>
+  );
+}
+
+function StartForm({ mayMove, onMayMove, onStart, busy, writable, before }: { mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
+  const t = useTranslations("firstSchedule");
+  return (
+    <div className="space-y-3">
+      {before}
+      <p className="max-w-prose text-sm">{t("intro")}</p>
+      <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
+      {writable ? (
+        <div data-writes="SCHEMALAGGNING" className="space-y-2">
+          <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-0">
+            <input type="checkbox" className="mt-1" checked={mayMove} onChange={(event) => onMayMove(event.target.checked)} aria-describedby="first-schedule-move-hint" />
+            <span>{t("mayMove")}</span>
+          </label>
+          <p id="first-schedule-move-hint" className="max-w-prose text-xs text-muted-foreground">
+            {t("mayMoveHint")}
+          </p>
+          <Button type="button" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onStart}>
+            {t("start")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type Words = ReturnType<typeof useTranslations>;
+
+const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain"> = { ROUNDS: "phaseRounds", PASSES: "phasePasses", ROOM: "phaseRoom", AGAIN: "phaseAgain" };
+
+/** Where a going run is, in one sentence. */
+function phaseText(t: Words, run: FirstScheduleRun): string {
+  if (run.status === "STOPPING") return t("stopping");
+  if (run.status === "PENDING") return t("waiting");
+  if (run.phase === null) return t("starting");
+  return t(PHASES[run.phase], { round: run.round, rounds: run.rounds, grade: run.roundGrade === null ? "none" : String(run.roundGrade), pass: run.pass });
+}
+
+/** How an ended run ended, in one sentence. */
+function endedText(t: Words, run: FirstScheduleRun): string {
+  if (run.status === "STOPPED") return t("endedStopped");
+  if (run.status === "FAILED") return t("endedFailed");
+  const left = run.total - run.laid;
+  return left > 0 ? t("endedLeft", { count: left }) : t("endedAll");
+}
+
+function Progress({ run, onStop, busy, writable }: { run: FirstScheduleRun; onStop: () => void; busy: boolean; writable: boolean }) {
+  const t = useTranslations("firstSchedule");
+  const locale = useLocale();
+  const time = runInstant(run.createdAt, locale);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm font-medium" data-testid="first-schedule-phase">
+        {phaseText(t, run)}
+      </p>
+      {run.total > 0 ? (
+        <>
+          <div role="progressbar" aria-label={t("progressLabel")} aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.laid} className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${Math.round((Math.min(run.laid, run.total) / run.total) * 100)}%` }} />
+          </div>
+          <p className="text-sm tabular-nums">{t("laidOf", { laid: run.laid, total: run.total })}</p>
+        </>
+      ) : null}
+      <p className="text-xs text-muted-foreground">{run.startedBy ? t("startedBy", { time, name: run.startedBy }) : t("startedAt", { time })}</p>
+      <p className="max-w-prose text-xs text-muted-foreground">{t("leaveNote")}</p>
+      {writable ? (
+        <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy || run.status === "STOPPING"} onClick={onStop} data-writes="SCHEMALAGGNING">
+          {t("stop")}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function Summary({
+  run,
+  groupById,
+  subjectById,
+  onShowGroup,
+  writable,
+  busy,
+  onContinue,
+  onStartOver,
+  onUndo,
+}: {
+  run: FirstScheduleRun;
+  groupById: ReadonlyMap<string, { name: string }>;
+  subjectById: ReadonlyMap<string, { name: string }>;
+  onShowGroup: (groupId: string) => void;
+  writable: boolean;
+  busy: boolean;
+  onContinue: () => void;
+  onStartOver: () => void;
+  onUndo: () => void;
+}) {
+  const t = useTranslations("firstSchedule");
+  const locale = useLocale();
+  const rows = leftRows(run.leftover ?? [], (id) => groupById.get(id)?.name, (id) => subjectById.get(id)?.name);
+  const broken = (BROKEN as readonly string[]).includes(run.errorCode ?? "") ? (run.errorCode as (typeof BROKEN)[number]) : null;
+  const undoBlocked = whyNoUndo(t, run, locale);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm font-medium" data-testid="first-schedule-ended">
+        {endedText(t, run)}
+      </p>
+      {run.status === "FAILED" ? (
+        <Notice tone="warning">{broken ? t(`failed.${broken}`) : t("failed.OTHER", { code: run.errorCode ?? "?" })}</Notice>
+      ) : null}
+      {run.total > 0 ? <p className="text-sm tabular-nums">{t("result", { laid: run.laid, total: run.total, placed: run.placed, moved: run.moved })}</p> : null}
+
+      {rows.length > 0 ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">{t("leftTitle")}</h3>
+          <p className="text-xs text-muted-foreground">{t("leftHint")}</p>
+          <ul className="divide-y rounded-md border">
+            {rows.map((row) => (
+              <li key={`${row.studentGroupId}|${row.subjectId}|${row.reason}`} className="flex flex-wrap items-center justify-between gap-2 p-2">
+                <p className="min-w-0 flex-1 basis-48 text-sm">
+                  <span className="font-medium">{t("leftRow", { group: row.group, subject: row.subject, count: row.count })}</span>
+                  <span className="block text-muted-foreground">{t(`reasons.${row.reason}`, { count: row.count })}</span>
+                </p>
+                <Button type="button" variant="link" size="sm" className="min-h-11 h-auto p-0 sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
+                  {t("showGroup", { group: row.group })}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {writable ? (
+        <div className="flex flex-wrap items-center gap-2" data-writes="SCHEMALAGGNING">
+          {run.canContinue ? (
+            <Button type="button" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onContinue}>
+              {t("continue")}
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onStartOver}>
+            {t("startNew")}
+          </Button>
+          {run.canUndo ? (
+            <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onUndo}>
+              {t("undo")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {undoBlocked ? (
+        <p className="max-w-prose text-xs text-muted-foreground" data-testid="first-schedule-no-undo">
+          {undoBlocked}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Why *Ångra allt* is not offered for an ended run that has not been undone; null when it is. */
+function whyNoUndo(t: Words, run: FirstScheduleRun, locale: string): string | null {
+  if (run.canUndo || run.undoneAt !== null) return null;
+  if (run.changed) {
+    const { at, by } = run.changed;
+    if (at === null) return t("noUndoChangedWhile");
+    return by === null ? t("noUndoChangedUnnamed", { time: runInstant(at, locale) }) : t("noUndoChanged", { time: runInstant(at, locale), name: by });
+  }
+  if (run.versionId === null) return run.placed === 0 && run.moved === 0 ? t("noUndoNothing") : t("noUndoNoVersion");
+  return t("noUndoOther");
+}
