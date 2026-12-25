@@ -31,6 +31,7 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowLeftRight, Copy, Loader2, Lock, Merge, PanelRight, ParkingSquare, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { lengthOfClocks, withEnd, withStart } from "@/lib/end-follows-start";
 import { runsInWeek, weeksOfYear } from "@/lib/placement-weeks";
 import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -67,6 +68,9 @@ export interface LessonEditDraft {
   dayOfWeek: string;
   startTime: string;
   endTime: string;
+  /** What End follows Start by (lib/end-follows-start.ts). */
+  lengthMinutes?: number;
+  endByHand?: boolean;
   /** A room id, or the page's "no room" value. */
   roomId: string;
   /** A teacher id, or the page's "no teacher" value. */
@@ -229,6 +233,11 @@ export function LessonEditDialog({
   });
   const markedClass = (on: boolean) => cn(on && "border-destructive");
 
+  // The length the fields say, beside the lesson's own when they differ: said before Spara, since the lesson is on the pupils' schedules.
+  const length = lengthOfClocks(draft.startTime, draft.endTime);
+  const ownLength = lesson ? lengthOfClocks(lesson.startTime, lesson.endTime) : null;
+  const otherLength = length !== null && ownLength !== null && length !== ownLength ? { minutes: length, was: ownLength } : null;
+
   // An exemption is for the time it was given for (the gateway: another time that breaks the rule asks again). A change of the day, the clock
   // or the weeks puts the answer back to what the lesson itself has: the question is asked again of the new time, and the way back to the
   // lesson's own time gives its own exemption (and its lock) back. A change of anything else leaves the answer as it is.
@@ -307,7 +316,7 @@ export function LessonEditDialog({
               {...marked(marks.time)}
               className={markedClass(marks.time)}
               value={draft.startTime}
-              onChange={(e) => edit({ ...draft, startTime: e.target.value })}
+              onChange={(e) => edit(withStart(draft, e.target.value))}
             />
           </div>
           <div className="space-y-2">
@@ -316,11 +325,17 @@ export function LessonEditDialog({
               id="edit-end"
               type="time"
               {...marked(marks.time)}
+              aria-describedby={[marks.time && "edit-judgement", otherLength && "edit-length"].filter(Boolean).join(" ") || undefined}
               className={markedClass(marks.time)}
               value={draft.endTime}
-              onChange={(e) => edit({ ...draft, endTime: e.target.value })}
+              onChange={(e) => edit(withEnd(draft, e.target.value))}
             />
           </div>
+          {otherLength ? (
+            <p id="edit-length" className="col-span-2 text-sm text-muted-foreground">
+              {t("editLength", otherLength)}
+            </p>
+          ) : null}
           <div className="space-y-2">
             <Label htmlFor="edit-room">{t("editRoom")}</Label>
             <Select

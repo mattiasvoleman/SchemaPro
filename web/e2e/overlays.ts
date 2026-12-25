@@ -4,7 +4,7 @@ import { settle } from "./signed-in";
 
 /**
  * What every dialog, menu and list that opens on a press has to be (A11y-1): it has a name, the keyboard opens it and finds the focus inside it, Escape closes it
- * and gives the focus back, and a modal one holds the Tab. The same checks run for a surface the suite is told how to reach (`overlays.a11y.spec.ts`, SURFACES) and for
+ * and gives the focus back, and a modal one holds the Tab. The same checks run for a surface the suite is told how to reach (`overlays-crawl.ts`, SURFACES) and for
  * every button of a page that opens one (the crawl), so a new dialog is tried the day it lands, in the page it is opened from, whoever wrote it.
  *
  * Nothing here is a manual assessment or a screen reader's: it is what a browser can say about roles, names, focus and contrast.
