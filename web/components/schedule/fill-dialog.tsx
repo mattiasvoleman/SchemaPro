@@ -320,14 +320,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     if (active === null || active === document.body) resultLine.current?.focus();
   }, [proposal]);
   // Lås upp omgången: the button is disabled while it hands over, which takes the focus off it, and gone when it has. The focus goes to the round's own line, which says it was handed to the
-  // engine, or back to the button when the hand-over was refused (A11y-2). Only when the focus was lost.
+  // engine, or back to the button when the hand-over was refused (A11y-2), which after Lås upp omgångarna is that button and not the last round's own (A11y-3). Only when the focus was lost.
   const roundLines = useRef(new Map<string, HTMLLIElement>());
   const unlockButtons = useRef(new Map<string, HTMLButtonElement>());
-  const [handedOverFor, setHandedOverFor] = useState<string | null>(null);
+  const roundsButton = useRef<HTMLButtonElement>(null);
+  const [handedOverFor, setHandedOverFor] = useState<{ round: string; ofAll: boolean } | null>(null);
   useEffect(() => {
     if (handedOverFor === null || releasing !== null) return;
     const active = document.activeElement;
-    if (active === null || active === document.body) (unlockButtons.current.get(handedOverFor) ?? roundLines.current.get(handedOverFor))?.focus();
+    const { round: of, ofAll } = handedOverFor;
+    // The button for all the rounds is gone when they are all handed over: then the last round's line says so.
+    if (active === null || active === document.body) ((ofAll ? roundsButton.current : null) ?? unlockButtons.current.get(of) ?? roundLines.current.get(of))?.focus();
     setHandedOverFor(null);
   }, [handedOverFor, releasing]);
   const askingEngineNow = phase === "engine";
@@ -686,7 +689,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    */
   /** Why a hand-over was refused: a lesson of the round is gone (a hand edit or a Generera has taken it) is said of the round, not as the Ta in's "proposal" is. */
   const handOverReason = (failure: unknown): string => (failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("handOverStale") : apiErrorText(failure, tCommon));
-  const handOverRound = async (entry: FillRun["taken"][number]): Promise<boolean> => {
+  const handOverRound = async (entry: FillRun["taken"][number], ofAll = false): Promise<boolean> => {
     setReleasing(entry.versionId);
     try {
       const handed = await releaseFill(yearId, entry.ids);
@@ -707,7 +710,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       return false;
     } finally {
       setReleasing(null);
-      setHandedOverFor(entry.versionId);
+      setHandedOverFor({ round: entry.versionId, ofAll });
     }
   };
 
@@ -715,7 +718,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
   const unlockRounds = async () => {
     setMayMove(true);
     let all = true;
-    for (const entry of unreleased) all = (await handOverRound(entry)) && all;
+    for (const entry of unreleased) all = (await handOverRound(entry, true)) && all;
     // The proposal on the screen was made with the lessons locked: it says "locked" of lessons that no longer are, and the unlock has changed the board it was made on. The reader asks again.
     if (all) show(null);
   };
@@ -1327,7 +1330,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {locked.ofRounds > 0 ? (
                     <Notice className="mt-1">
                       <p id="fill-unlock-rounds-hint">{proposal.placed.length === 0 && locked.ofRounds === proposal.left.length ? t("lockedAllInTheWay", { rounds: unreleased.length }) : t("lockedSomeInTheWay", { count: locked.ofRounds, rounds: unreleased.length })}</p>
-                      <Button type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} aria-describedby="fill-unlock-rounds-hint fill-hand-over-round-hint" data-writes="SCHEMALAGGNING DRIFT">
+                      <Button ref={roundsButton} type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} aria-describedby="fill-unlock-rounds-hint fill-hand-over-round-hint" data-writes="SCHEMALAGGNING DRIFT">
                         {releasing !== null ? <Loader2 className="animate-spin" /> : null}
                         {t("unlockRounds", { rounds: unreleased.length })}
                       </Button>

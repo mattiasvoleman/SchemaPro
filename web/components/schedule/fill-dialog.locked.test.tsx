@@ -182,6 +182,46 @@ describe("what an unlock promises (review of #751)", () => {
   });
 });
 
+describe("the focus after Lås upp omgången for what stands in the way", () => {
+  /** The browser takes the focus off a button that is disabled; jsdom does not. */
+  const loseFocus = () => {
+    const spare = document.createElement("input");
+    document.body.append(spare);
+    spare.focus();
+    spare.remove();
+  };
+  const held = async () => {
+    await roundTwo((request) => proposalOf(request, { placed: [], left: [leftWith([at([holding("l-post-8a.1")])])] }));
+    return screen.findByRole("button", { name: "Lås upp omgången" });
+  };
+
+  it("refused: back to the button that was pressed, not to the round's own", async () => {
+    const button = await held();
+    release.mockImplementationOnce(async () => {
+      loseFocus();
+      throw new Error("nope");
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Lås upp omgången" })));
+    expect(screen.getByRole("button", { name: "Lås upp omgång 1" })).toBeTruthy();
+  });
+
+  it("handed over: the button is gone, so the round's line", async () => {
+    const button = await held();
+    release.mockImplementationOnce(async (_year: string, ids: string[]) => {
+      loseFocus();
+      return { academicYearId: "y1", versionId: "hv", released: ids.length, already: 0, kept: [], after: "e".repeat(32) };
+    });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText("Lämnad till motorn.");
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("Omgång 1: lade 60 av 60."));
+    expect(document.activeElement?.tagName).toBe("LI");
+  });
+});
+
 describe("heldByLocks", () => {
   it("counts a brick once, with the rounds' lessons before any other's, and only a time every lesson of which is locked and stands", () => {
     const releasable = new Set(["a", "b"]);
