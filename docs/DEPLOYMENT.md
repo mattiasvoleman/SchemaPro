@@ -8463,10 +8463,11 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 - **A**: the whole week as one search, the start as its hint. **C**: A with no hint.
 - **B**: a large neighbourhood search over that model: the start stands, a neighbourhood is freed and laid again with as many lessons as go, up to 4 s a step.
 - **E**: B's search with the **engine's own model** as each step (`benchmarks/unplaced_engine.py`): the rest of the week pinned, the neighbourhood free and one more lesson added, built by `SchedulerSolver._build_model` and searched directly. A step lays all of it or changes nothing. E was measured with the pinned lessons' rooms **free** (as `years.step_request` holds a year) and with their rooms **held**.
+- **E2**, a faster E: several lessons or blocks added a step (one more after a step that finds them, half as many after one proved impossible), one proved not to fit drawn less often, and the rooms **free until two steps in a row that add nothing run out of time**, then held, free rooms tried again later. It was chosen over the same with the rooms held throughout by one run of 150 s each on the two hard weeks (96.7 and 93.8 % of the large week and the school's form, against 96.3 and 94.4 %): held rooms had ended 1.7 points behind B on the large week.
 
 **The weeks** are §35.11's whole school's week (724 lessons), `n9-g6-m0-s1` (207), and the week in a real school's form (shares only). Every run has 540 s and 8 workers on an 8-core laptop, one run at a time. The load from other programs was not under control, so a count is a lower bound.
 
-**The start.** The board's fill and chain lay 699 of 724, but with class days that have no lunch break (§35.14). The largest part of it that keeps every rule is 693 (95.7 %), and every road starts from that. L1 (#784) is the product's fix. What counts is only a week that both `validate_schedule.py` and the engine, with every lesson pinned, accept. Both are needed: a first run of E that dropped the pairs of groups with no lesson in the step left class days with no lunch break, which the engine refused and `validate_schedule.py` passed, as it reads a class's lunch from the lessons filed under the class alone.
+**The start.** The board's fill and chain lay 699 of 724, but with class days that have no lunch break (§35.14). The largest part of it that keeps every rule is 693 (95.7 %), and every road starts from that. L1 (#784) is the product's fix. What counts is only a week that both `validate_schedule.py` and the engine, with every lesson pinned, accept. Both are needed: a first run of E that dropped the pairs of groups with no lesson in the step left class days with no lunch break, which the engine refused and `validate_schedule.py` then passed, as it read a class's lunch from the lessons filed under the class alone. Since #788 it reads everything a class's pupils have, and the time before and after each lesson.
 
 | Road | 724 lessons | share | 207 lessons | school's form |
 | --- | --- | --- | --- | --- |
@@ -8476,27 +8477,28 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 | C | | | 207, 207 | 98.3 % |
 | E, rooms free | 714, 704, 712 | 98.1 % | | 91.2 % |
 | E, rooms held | 701, 701 | 96.8 % | | 96.9, 96.0 % |
+| E2 | 707, 709, 708 | 97.8 % | | 96.1, 96.1, 96.6 % |
 | B, 1 200 s | 716 | 98.9 % | | |
 | E rooms free, 1 200 s | 714 | 98.6 % | | |
 | Generera | | | 207 | |
 
 The gate was 2 points over the board's end. Against the end that keeps every rule (95.7 %) B is 2.8 points over, E with free rooms 2.4 and A 1.9.
 
-**E failed on the school's form in its first version.** With the pinned lessons' rooms left free every step ran out of time, also those that added nothing, so the run ended where it started: at each step the engine decides the room of every lesson of the week again, and one such step takes 8.7 s against the step's 4. A hint of every room changes nothing; with the pinned rooms held the same step takes 0.3 s. Held rooms help there and cost on the large week, where an added lesson then has fewer rooms to go to.
+**E failed on the school's form in its first version.** With the pinned lessons' rooms left free every step ran out of time, also those that added nothing, so the run ended where it started: at each step the engine decides the room of every lesson of the week again, the model growing with every room for each pinned lesson, and one such step takes 8.7 s against the step's 4. A hint of every room changes nothing; with the pinned rooms held the same step takes 0.3 s. Held rooms help there and cost on the large week, where an added lesson then has fewer rooms to go to.
 
-**How fast.** After 30, 120 and 540 s: B 700, 704, 709 (the third run) and E with free rooms 695–698, 700–702, 704–714 on the large week; on the school's form B is above 98.5 % after 30 s, and E with held rooms is still climbing at 540 s. E gains a lesson or a block a step, B many.
+**How fast.** After 30, 120 and 540 s: B 700, 704, 709 (the third run) and E with free rooms 695–698, 700–702, 704–714 on the large week; E2 696–697, 699–702, 707–709. On the school's form B is above 98.5 % after 30 s; E2 is at 91–92 % then, 92–94 % after 120 s and 96–97 % at 540 s, still climbing, as E with held rooms is. E gains a lesson or a block a step, B many. E2 gained one lesson a step on the large week, where asking for more never paid, and 1.4 to 1.5 on the school's form, where it held the rooms after half a minute.
 
 **The most the large week can hold is 719, not 724.** One teacher has 24 lessons of 90 minutes in years 4 to 7. With one Friday afternoon closed, the first start at 08:15, the last end at 14:30 (Friday 12:30) and 5 minutes between lessons, at most 19 of them fit (CP-SAT on the teacher alone, and counted by hand: 4 + 4 + 4 + 4 + 3). Provskolan's week is this week. The week check calls it `TIGHT` (one teacher full at 92 %), not impossible: minutes that fit do not say that lessons fit.
 
-**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18).
+**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18, E2 10 to 12).
 
-**What moves.** Of the start's lessons, the share still at its time at the end: large week A 34–52 %, B 31–36 %, E with free rooms 11–12 %; school's form B 23–25 %, E with held rooms 28–31 %. In the same room too it is far less. This is a mode for a first schedule, not for one a school already works with.
+**What moves.** Of the start's lessons, the share still at its time at the end: large week A 34–52 %, B 31–36 %, E with free rooms 11–12 %, E with held rooms 25–29 %, E2 11 %; school's form B 23–25 %, E with held rooms 28–31 %, E2 27–31 %. At the same time in the same room: large week B 7–9 %, E and E2 2–4 %; school's form 2–3 % for all. This is a mode for a first schedule, not for one a school already works with.
 
 **Through the judge.** B's two first results (717 and 713) were laid on Provskolan with *Ta in*: every lesson, none refused, none without a room, no class day without a lunch break, and the database's own week read back and checked.
 
 **Earlier figures.** §35.18 to §35.23 give the board's lessons out of 724, where 719 is the most, and their ends may hold class days with no lunch break (§35.14).
 
-**What it decides.** A is dropped: it is under the gate. On the large week E with free rooms is 0.4 of a point behind B, inside the point that was set for choosing the engine's own model. On the school's form it is not: 2.7 points behind with held rooms and 8 with free ones.
+**What it decides.** A is dropped: it is under the gate. The rule for E, set before E2 was measured: the engine's own model if its mean is at most 1 point behind B's on each of the two hard weeks and no run stands still. E2 passes the large week (97.8 against 98.5 %) and fails the school's form (96.3 against 99.2 %). No run stood still. E2 is no better than E was on either week (97.8 against 98.1 % with free rooms, 96.3 against 96.4 % with held ones): what a step costs is the engine's model of the whole week, and asking it for more lessons at a time does not change that. E2's runs were made while other programs ran (a load of 5 to 26 on 8 cores), B's partly so.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
