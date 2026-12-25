@@ -1897,7 +1897,8 @@ async function main(): Promise<void> {
       const first = seeded_.classes[0]!.id;
       await lunchOn(seeded_.school);
       // Two of the class's own lessons are bricks; one of them is put back on the machine's side of the window, at 12:00 on a day the class has nothing from 11:00 to 13:00.
-      const own = await q<{ id: string; subjectId: string; teacherId: string; roomId: string }>(`SELECT id, "subjectId", "teacherId", "roomId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY "subjectId", "dayOfWeek", "startTime"`, [year_, first]);
+      // In the order of the week, and not of the subjects' ids: those are new every run, and the pair they chose was one whose room was taken at noon in some runs (CI, 2026-12-25).
+      const own = await q<{ id: string; subjectId: string; teacherId: string }>(`SELECT id, "subjectId", "teacherId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY "dayOfWeek", "startTime"`, [year_, first]);
       const held = own[0]!;
       const gone = own.find((row) => row.subjectId !== held.subjectId && row.teacherId !== held.teacherId)!;
       await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [gone.id]);
@@ -1916,7 +1917,8 @@ async function main(): Promise<void> {
       // The fixture's rules close a teacher at lunch on some days; the two teachers here are opened.
       await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = ANY($2::uuid[])`, [seeded_.school, [held.teacherId, gone.teacherId]]);
       assert.ok(day > 0, 'the fixture has a day with the class, its pupils and the two teachers free from 11:00 to 13:00');
-      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '12:00', "endTime" = '13:00' WHERE id = $1`, [held.id, day]);
+      // Without its room, which another lesson may stand in at noon: the check asks about the class's break and not about rooms.
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '12:00', "endTime" = '13:00', "roomId" = NULL WHERE id = $1`, [held.id, day]);
       const name = seeded_.classes[0]!.name;
       assert.ok(!(await classDaysWithoutBreak(year_, LUNCH)).includes(`${name}:${day}`), 'the class has its break that day as the question starts');
       const tray_ = await tray.trayOfYear(year_, undefined, admin_);
