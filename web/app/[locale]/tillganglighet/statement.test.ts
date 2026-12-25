@@ -141,11 +141,13 @@ describe("tillgänglighetsredogörelsen", () => {
       expect(measure).toContain("box.x + box.width > width + 0.5");
       expect(measure).toContain("box.y + box.height > height + 0.5");
       expect(text).toContain("alla knappar trycks en gång till i mobilbredd");
-      expect(text).toContain("det som då öppnades (de trettio första) prövas om");
+      expect(text).toContain("det som då öppnades (de trettio första, och tio av dem som framtagna knappar öppnade) prövas om");
       expect(text).toContain("axe högst tjugofem olika per sida");
-      expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar, länkar och knappar som kommer fram först efter ett annat tryck.");
+      expect(text).toContain("Tar ett sådant tryck fram knappar med andra namn än de som fanns på sidan när den laddades trycks också de, en nivå ned och en av varje namn.");
+      expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar, länkar, knapparna inuti det som har öppnats och knappar som kommer fram först efter två tryck.");
       const spec = readFileSync(path.join(WEB, "e2e/overlays.a11y.spec.ts"), "utf8");
       expect(spec).toContain("const REOPEN = 30;");
+      expect(spec).toContain("const REOPEN_BELOW = 10;");
       expect(spec).toContain("await page.setViewportSize(PHONE);");
       expect(spec).toContain("const MAX_AXE = 25;");
       expect(spec).toContain("const PASS_BUDGET_MS = 300_000;");
