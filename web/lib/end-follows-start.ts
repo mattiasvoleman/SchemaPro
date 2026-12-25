@@ -1,7 +1,8 @@
 /*
- * SLUT FÖLJER START, in Lägg till lektion and Justera lektion (A11y-3). A lesson keeps its length when its start is moved, until the person has
- * written End: a start moved from 08:00 to 07:00 under an end that stayed at 09:00 saved a lesson of two hours without saying so. Each window
- * holds the two clocks as the text of its fields, and the two facts below beside them in its draft; neither is sent with a save.
+ * SLUT FÖLJER START, in every window where a Start and an End are one thing's span: a lesson, a class teacher's move, a booking, a break, a lunch sitting, a duty shift, an activity
+ * (A11y-3). It keeps its length when its start is moved, until the person has written End: a start moved from 08:00 to 07:00 under an end that stayed at 09:00 saved a lesson of two hours
+ * without saying so. Each window holds the two clocks as the text of its fields, and the two facts below beside them in its draft; neither is sent with a save.
+ * A window where the two clocks are free limits (frame times, opening hours, absence) does not use it.
  */
 
 export interface FollowingClocks {

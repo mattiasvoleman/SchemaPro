@@ -54,11 +54,11 @@ const STATUS_JSON = JSON.stringify({
 
 describe('nodeVersionOk', () => {
   it.each([
-    ['v22.12.0', true],
-    ['22.12.1', true],
-    ['v22.11.9', false],
     ['v24.0.0', true],
-    ['v20.19.0', false],
+    ['24.16.0', true],
+    ['v25.1.0', true],
+    ['v23.11.0', false],
+    ['v22.24.0', false],
     ['inte en version', false],
   ])('%s -> %s', (version, expected) => {
     expect(nodeVersionOk(version)).toBe(expected);

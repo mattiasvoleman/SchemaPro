@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -381,6 +381,21 @@ describe("SupervisionPage", () => {
     expect(within(dialog).getByText("firstRun(2027-01-12)")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "save" }));
     expect(mutations.createShift).toHaveBeenCalledWith(expect.objectContaining({ validFrom: "2027-01-12" }));
+  });
+
+  it("keeps the pass's length when its start moves, until the end has been written", async () => {
+    const user = userEvent.setup();
+    render(<SupervisionPage />);
+    await user.click(screen.getByRole("button", { name: "grid.edit(Anna Lind|dayName(1)|10:00|10:20)" }));
+    const dialog = await screen.findByRole("dialog");
+    const [start, end] = [within(dialog).getByLabelText("start"), within(dialog).getByLabelText("end")];
+    fireEvent.change(start, { target: { value: "09:40" } });
+    expect(end).toHaveValue("10:00");
+    fireEvent.change(end, { target: { value: "10:30" } });
+    fireEvent.change(start, { target: { value: "09:50" } });
+    expect(end).toHaveValue("10:30");
+    await user.click(within(dialog).getByRole("button", { name: "save" }));
+    expect(mutations.updateShift).toHaveBeenCalledWith({ id: "s1", areaId: "garden", userId: "anna", dayOfWeek: 1, startTime: "09:50", endTime: "10:30", validFrom: null, validTo: null, note: null });
   });
 
   it("edits a pass with its id and every field, and removes one after asking", async () => {

@@ -211,7 +211,7 @@ function savedLogins(): SavedLogin[] {
 
 async function preflight(): Promise<void> {
   const missing: string[] = [];
-  if (!nodeVersionOk(process.version)) missing.push(`Node 22.12 eller senare (här är det ${process.version}).`);
+  if (!nodeVersionOk(process.version)) missing.push(`Node 24 eller senare (här är det ${process.version}).`);
   if (!existsSync(join(ROOT, 'node_modules', 'prisma')) || !existsSync(join(ROOT, 'node_modules', 'ts-node'))) missing.push('Rastras paket: kör `npm ci` i repots rot.');
   if (!existsSync(join(ROOT, 'web', 'node_modules', 'next'))) missing.push('Webbens paket: kör `npm ci --prefix web`.');
   if (run('docker', ['info'], { capture: true }).status !== 0) missing.push('Docker, igång (Docker Desktop eller en motor som svarar på `docker info`).');
