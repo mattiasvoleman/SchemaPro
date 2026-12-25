@@ -139,6 +139,12 @@ describe('BoardTrayService: lägg en bricka', () => {
     expect(record).toHaveBeenCalledTimes(1);
   });
 
+  it('in a run (F1) fails as a whole when the record fails: the lay and the record are one transaction', async () => {
+    const failure = new Error('the run could not record');
+    const record = jest.fn(async () => Promise.reject(failure));
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), { frozen: new Set(), versionId: 'version-of-the-run', record })).rejects.toBe(failure);
+  });
+
   it('lays a brick as a locked lesson of the post: its class, subject, teacher, medlärare and weeks, the minute it was asked for and the room it was given', async () => {
     const result = await service.lay(request({ partKey: await keyNow() }), testUser());
     expect(masters.createIn).toHaveBeenCalledTimes(1);

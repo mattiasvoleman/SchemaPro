@@ -6,6 +6,7 @@ import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { BOARD_FILL_STALE } from './board-fill.service';
 import { BOARD_RELEASE_GENERATE_RUNNING, FillReleaseService } from './fill-release.service';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { enterGrundschemaWrite } from '../publication/publish-mode';
 
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), enterGrundschemaWrite: jest.fn(async () => 'DIRECT') }));
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForRegeneration: jest.fn(async () => undefined) }));
@@ -111,6 +112,13 @@ describe('FillReleaseService.handOverIn: the hand-over inside a write of a run (
     expect(tx.optimizationJob.findMany).not.toHaveBeenCalled();
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [id(1)] }, academicYearId: YEAR }, data: { isLocked: false, isGenerated: true } });
     expect(masters.handedOverIn).toHaveBeenCalledWith(tx, SCHOOL, YEAR, [expect.objectContaining({ id: id(1) })], user, 'DIRECT');
+  });
+
+  it('announces the hand-over as the school publishes: a draft school’s as a draft', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValueOnce('DRAFT');
+    const { release, tx, masters } = service([row(1)]);
+    await release.handOverIn(tx as never, YEAR, [id(1)], user);
+    expect(masters.handedOverIn).toHaveBeenCalledWith(tx, SCHOOL, YEAR, [expect.objectContaining({ id: id(1) })], user, 'DRAFT');
   });
 
   it('is BOARD_FILL_STALE, with nothing written, when an id is no lesson of the year: the write it belongs to goes with it', async () => {
