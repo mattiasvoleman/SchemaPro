@@ -53,9 +53,11 @@ Checks, all derived from the request:
                       engine refuses may pass here: a reservation of the class
                       over part of the window is not held against its meal;
                       neither the sittings (lunchServings) nor the clock times
-                      of the ramtider are read for the meal; and the engine's
-                      meal has to do for odd and even weeks alike, where this
-                      asks week by week. Where both judge a week, the engine
+                      of the ramtider are read for the meal; the dining hall's
+                      seats (diningSeats) are not counted where only a free
+                      half hour is asked for; and the engine's meal has to do
+                      for odd and even weeks alike, where this asks week by
+                      week. Where both judge a week, the engine
                       is the stricter of the two
     max per day       lessons per group per day within the configured cap
     distribution      a requirement's own rule (ämnesfördelning): at most its
