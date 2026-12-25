@@ -10,7 +10,7 @@ import type { SwapLesson } from '../swaps/swap-types';
 import { whatStandsInTheWay } from './fill-blockers';
 import { planCards, type FillCard } from './fill-cards';
 import { fillByMoving } from './fill-move';
-import { planFill, type FillBrick, type FillWorld } from './fill-plan';
+import { planFill, type FillBrick, type FillLeft, type FillWorld } from './fill-plan';
 import { planUnits } from './fill-units';
 
 /*
@@ -69,13 +69,16 @@ function countTurns(): { read: () => number; stop: () => void } {
     if (on) setImmediate(tick);
   };
   setImmediate(tick);
-  return {
-    read: () => count,
-    stop: () => {
-      on = false;
-    },
+  const stop = (): void => {
+    on = false;
   };
+  counting.push(stop);
+  return { read: () => count, stop };
 }
+
+/** A counter that a failed assertion left running asks for its own turn for ever, and jest never exits. */
+const counting: Array<() => void> = [];
+afterEach(() => counting.splice(0).forEach((stop) => stop()));
 
 /** A judge that notes the turn it was asked on, and says no to the first `refusals` questions so that there are many. */
 function noting(turns: { read: () => number }, refusals: number): { seen: number[]; answer: () => boolean } {
@@ -114,6 +117,48 @@ describe('the breather gives the loop back when it has held it for a slice, and 
     expect(turns.read()).toBe(2);
     turns.stop();
   });
+
+  it('holds the loop for 50 ms when no slice is given, as every caller does: a quarter of the 200 ms a waiting request may be held', async () => {
+    let clock = 0;
+    const turns = countTurns();
+    const breathe = createBreather(undefined, () => clock);
+    const seen: number[] = [];
+    for (const at of [49, 50]) {
+      clock = at;
+      await breathe();
+      seen.push(turns.read());
+    }
+    // Stopped before the assertion: a counter left running after a failed one holds jest open.
+    turns.stop();
+    expect(seen).toEqual([0, 1]);
+  });
+});
+
+describe('several requests that count at once', () => {
+  it('of those that wait, one resumes in each turn of the loop: a turn holds one request’s slice, however many wait', async () => {
+    const turns = countTurns();
+    const seen: number[] = [];
+    const request = async (): Promise<void> => {
+      const breathe = createBreather(0);
+      for (let at = 0; at < 4; at += 1) {
+        await breathe();
+        seen.push(turns.read());
+      }
+    };
+    await Promise.all([request(), request(), request()]);
+    turns.stop();
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it('says how long it waited for its turns, so that a time budget can leave that out', async () => {
+    let clock = 0;
+    const breathe = createBreather(50, () => clock);
+    clock = 50;
+    const waiting = breathe();
+    clock = 130;
+    await waiting;
+    expect(breathe.away!()).toBe(80);
+  });
 });
 
 describe('every planner of the fill gives the loop back between its units of work', () => {
@@ -134,6 +179,25 @@ describe('every planner of the fill gives the loop back between its units of wor
     // Three starts a day, two days: each costed with a turn of its own, and the brick's own loop besides.
     expect(plan.placed).toHaveLength(1);
     expect(turns.read()).toBeGreaterThan(6);
+  });
+
+  it.each(['FEWEST', 'FEWEST_ONCE'] as const)('planFill: between the first counting of one brick and of the next, in the order %s', async (order) => {
+    const events: string[] = [];
+    const asked = bricks();
+    const world = { ...worldWith(), needsOf: (lesson: SwapLesson) => (events.push(lesson.id), NEEDS) };
+    await planFill(world, asked, WINDOW, {
+      order,
+      choice: 'EARLIEST',
+      stepMinutes: 60,
+      breathe: async () => {
+        events.push('pause');
+      },
+    });
+    // The school is built first, and asks of every brick. From there on, where each brick is asked about for the first time: between two such places the loop has had a turn.
+    const counting = events.slice(events.indexOf('pause'));
+    const first = asked.map((brick) => counting.indexOf(brick.lesson.id)).sort((a, b) => a - b);
+    expect(first[0]).toBeGreaterThan(0);
+    expect(first.slice(1).every((at, index) => counting.slice(first[index], at).includes('pause'))).toBe(true);
   });
 
   it('planUnits: between two questions to the judge', async () => {
@@ -183,6 +247,27 @@ describe('every planner of the fill gives the loop back between its units of wor
     turns.stop();
     expect(seen.length).toBeGreaterThan(1);
     expect(seen.slice(1).every((turn, at) => turn > seen[at]!)).toBe(true);
+  });
+
+  it('fillByMoving: a pause before it begins, one at every brick that is left, and one more when it has built the school to move for one', async () => {
+    let pauses = 0;
+    // A brick the time ran out on is not moved for; one with no free start is.
+    const left: FillLeft[] = [
+      { brick: brickOf('a', 'c1', 'Z'), reason: 'TIME', freeStarts: 0 },
+      { brick: brickOf('b', 'c1', 'Z'), reason: 'NO_FREE_START', freeStarts: 0 },
+      { brick: brickOf('c', 'c1', 'Z'), reason: 'TIME', freeStarts: 0 },
+    ];
+    // No days, so that no time is asked about and nothing is searched: the pauses left are the ones named.
+    await fillByMoving(worldWith(), { ...WINDOW, days: [] }, [], left, {
+      maxMoved: 5,
+      deadline: Number.POSITIVE_INFINITY,
+      stepMinutes: 60,
+      judge: async (sets) => sets.map(() => false),
+      breathe: async () => {
+        pauses += 1;
+      },
+    });
+    expect(pauses).toBe(1 + left.length + 1);
   });
 
   it('whatStandsInTheWay: a turn for every brick and every day', async () => {
@@ -272,6 +357,31 @@ describe('every planner of the fill gives the loop back between its units of wor
     expect(atSet.slice(1).every((pause, at) => pause > atSet[at]!)).toBe(true);
   });
 
+  it('searchMakeRoom: a pause where it lays the picked unit even when nothing has to move, and one before the set is costed', async () => {
+    const picked = lessonOf('p', 'c1', 2, 480);
+    const unit: SwapUnit = { id: 'p', members: [picked], links: [], slot: { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }, locked: false };
+    const events: string[] = [];
+    await makeRoom.searchMakeRoom({
+      picked: unit,
+      placed: true,
+      target: { dayOfWeek: 1, startMinutes: 480 },
+      unitOf: new Map([['p', unit]]),
+      starts: [480],
+      days: [1],
+      world: { inTheWay: () => (events.push('asked'), { lessons: [], closed: false }), landingsClash: () => false },
+      soft: (moves) => (events.push('costed'), { costs: [], score: moves.length }),
+      judge: async (sets) => sets.map(() => true),
+      limit: 1,
+      budgetMs: 1e9,
+      depth: 1,
+      maxUnits: 1,
+      breathe: async () => {
+        events.push('pause');
+      },
+    });
+    expect(events.slice(events.indexOf('asked') + 1, events.indexOf('costed'))).toEqual(['pause', 'pause']);
+  });
+
   it('fillByMoving: the search of Gör plats runs on the proposal’s breather, not one of its own', async () => {
     const search = jest.spyOn(makeRoom, 'searchMakeRoom');
     const lessons = [480, 540, 600].map((start, at) => lessonOf(`l${at}`, 'c1', 1, start));
@@ -287,6 +397,30 @@ describe('every planner of the fill gives the loop back between its units of wor
     expect(search.mock.calls.length).toBeGreaterThan(0);
     expect(search.mock.calls.every(([input]) => input.breathe === breathe)).toBe(true);
     search.mockRestore();
+  });
+
+  it('judgeLessons: a pause before every item at each of the three rules it asks one item at a time, the clash, the lunch and the board’s', async () => {
+    let pauses = 0;
+    const lesson = { id: 'l', studentGroupId: 'c1', subjectId: 's1' };
+    const placement = { dayOfWeek: 1, startMinutes: 480, endMinutes: 540, teacherId: 't1', coTeacherId: null, roomId: null, extraGroupIds: [], studentIds: [], recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null };
+    // Items that stand nowhere yet have moved, so the lunch rule and the board's rules are asked of each; a school of a database with nothing in it.
+    const items: JudgeItem[] = [1, 2, 3, 4].map(() => ({ lesson, candidate: placement }));
+    const nothing = new Proxy(
+      {},
+      {
+        get: (_target, model: string) =>
+          model.startsWith('$')
+            ? async () => []
+            : new Proxy({}, { get: (_model, method: string) => async () => (method === 'findMany' || method === 'groupBy' ? [] : null) }),
+      },
+    );
+    const world = { academicYearId: 'y', schoolId: 's', basis: { kind: 'CURRENT' }, gradeNumbering: 'NIOARIG' } as unknown as JudgeWorld;
+    await judgeLessons(nothing as never, { findConflicts: async () => [] } as never, world, items, {
+      breathe: async () => {
+        pauses += 1;
+      },
+    });
+    expect(pauses).toBe(3 * items.length);
   });
 
   it('judgeLessons: a turn for every item it is asked about, when the caller says so', async () => {

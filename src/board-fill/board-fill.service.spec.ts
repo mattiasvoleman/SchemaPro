@@ -629,6 +629,13 @@ describe('BoardFillService', () => {
         expect(items.map((item) => item.alongside.map((lesson) => lesson.id).sort())).toEqual([['now-2', 'same-day'], ['now-1', 'same-day']]);
       });
 
+      it('hands the card’s judge the breather of the proposal, so that its items are paused between as a single brick’s are', async () => {
+        const judge = service as unknown as { judgeCard: (...args: unknown[]) => Promise<boolean> };
+        const breathe = async (): Promise<void> => {};
+        await judge.judgeCard(tx, { academicYearId: YEAR, schoolId: 's', basis: null, gradeNumbering: 'NIOARIG' }, [], [], new FillReads([]), breathe);
+        expect((judgeLessons as jest.Mock).mock.calls.at(-1)![4]).toMatchObject({ breathe });
+      });
+
       it('lays no block for one class: its bricks are left to the block', async () => {
         const proposal = await service.propose({ academicYearId: YEAR, scope: 'CLASS', studentGroupId: 'c1' }, asAdmin);
         expect(proposal.placed).toEqual([]);

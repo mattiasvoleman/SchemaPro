@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { LOOP_STALL_LOG, LOOP_STALL_QUIET_MS, LOOP_STALL_TICK_MS, watchLoopStalls } from './loop-stall';
 
 /* THE LOG'S LINE FOR A STALLED EVENT LOOP: held with a clock of its own, so that what is late is what the test says it is. */
@@ -55,5 +57,13 @@ describe('a stall of more than a second is one line in the log', () => {
     stop();
     tick(5_000);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('main.ts', () => {
+  it('watches for stalls once the API listens, with the logger that says it is running', () => {
+    const main = readFileSync(join(__dirname, '../..', 'src/main.ts'), 'utf8');
+    expect(main).toContain("const logger = new Logger('Bootstrap');\n  logger.log(`Rastra API running");
+    expect(main).toMatch(/\n  await app\.listen\(port\);[^]*?\n  watchLoopStalls\(logger\);\n/);
   });
 });

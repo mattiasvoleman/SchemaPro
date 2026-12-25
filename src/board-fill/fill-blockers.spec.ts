@@ -70,6 +70,45 @@ describe('what stands in the way of a brick that was left (E15)', () => {
     expect(told(out.get('k1')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
   });
 
+  it('spends its time on its own counting, not on what it waited for other requests', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    let clock = 0;
+    let away = 0;
+    // Every pause is a hundred ticks of other requests' work: the budget of fifty is not touched by them.
+    const breathe = Object.assign(
+      async () => {
+        clock += 100;
+        away += 100;
+      },
+      { away: () => away },
+    );
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 50, now: () => clock, breathe });
+    expect([...out.keys()]).toEqual(['k1', 'k2']);
+  });
+
+  it('waits for other requests ten seconds at most, so that the proposal’s transaction still ends', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    let clock = 0;
+    let away = 0;
+    const breathe = Object.assign(
+      async () => {
+        clock += 4_000;
+        away += 4_000;
+      },
+      { away: () => away },
+    );
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U'), brickOf('k3', 'c1', 'V')], new Set(), { stepMinutes: 60, deadline: 50, now: () => clock, breathe });
+    // Every pause is four seconds of others' work. Before the first brick 8 s have been waited, all left out; while it is told of far more, of which 10 s are: the time is up at the second.
+    expect([...out.keys()]).toEqual(['k1']);
+  });
+
+  it('leaves out its own waiting and not what the breather had waited before the sentences began', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    const breathe = Object.assign(async () => {}, { away: () => 1_000 });
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T')], new Set(), { stepMinutes: 60, deadline: 50, now: () => 100, breathe });
+    expect(out.size).toBe(0);
+  });
+
   it('says the lesson that holds a time and what it holds: the teacher first, then the room, else the class', async () => {
     const room = { id: 'r1', name: 'Sal 1', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
     const needs = { studentGroupSize: 3, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: null };
