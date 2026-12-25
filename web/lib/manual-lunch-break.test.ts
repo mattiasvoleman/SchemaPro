@@ -134,7 +134,8 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
   it("reads a lesson with dates in the weeks it holds in, and cuts the läsår by every entry the engine is sent, as the manual says", () => {
     // The judge reads the dated locks of every weekday and the dated posts for the cut (readCut), the lessons of the weekday with their own weeks, and the world in memory the posts' windows.
     expect(READS).toContain("async function readCut(");
-    expect(READS).toContain("...keptMastersWhere(academicYearId), AND: [dated]");
+    expect(READS).toContain("where: { academicYearId, isParked: false, AND: [dated] },");
+    expect(READS).toContain("kept: [...lessons.filter(keptByGenerera).map(entry), ...posts.map(");
     expect(READS).toContain("tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }");
     expect(read("src", "swaps", "lunch-break.ts")).toContain("heldPeriodsOf(periods, mask(index), window?.recurrence)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("window?: { startDate: string | null; endDate: string | null };");
