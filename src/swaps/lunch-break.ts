@@ -161,6 +161,11 @@ export interface LunchBreakFacts {
   /** The entries the engine cuts the läsår by besides the locks and the landings above (CutEntry): what the caller read of the other weekdays and the posts, when the weekday asked has weeks of its own. */
   cut?: readonly CutEntry[];
   /**
+   * The entries the BOARD's question cuts the läsår by besides those: the dated lessons of the other weekdays that Generera does not keep. A reader that holds only the weekday asked in `unkept`
+   * names them here (lunch-break-reads.ts); one that holds the whole board in `unkept` has no need to.
+   */
+  unkeptCut?: readonly CutEntry[];
+  /**
    * The läsår, for the cut: its days and the breaks that close its weeks. Read by the caller when something in the world has dates (a lesson or a meal) or a landing does; a world with
    * nothing dated has no need of it, and the rule asks it as a year without periods.
    */
@@ -288,9 +293,9 @@ export class LunchBreakRule {
 
   /** The same rule over every lesson on the board, built when first asked. It is this rule when every lesson is one Generera keeps. */
   private board(): LunchBreakRule {
-    const { unkept, ...facts } = this.facts;
-    if (unkept === undefined || unkept.length === 0) return this;
-    return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept] }));
+    const { unkept = [], unkeptCut = [], ...facts } = this.facts;
+    if (unkept.length === 0 && unkeptCut.length === 0) return this;
+    return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept], cut: [...(facts.cut ?? []), ...unkeptCut] }));
   }
 
   /** The classes that have no break as the week stands, with every lesson on the board counted. */

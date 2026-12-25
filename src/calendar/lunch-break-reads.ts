@@ -1,5 +1,4 @@
 import type { PrismaClient } from '@prisma/client';
-import { keptMastersWhere } from '../optimization/preserved-lessons';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { SLOT_MINUTES } from '../common/solver-grid';
@@ -23,7 +22,7 @@ import { readYearSchoolDays } from './school-weeks';
  *   - every lesson on the board that weekday (not parked) and the förläggningar with a room, which the engine is sent as locks of their own (placement-locks.ts), each with the weeks it runs in
  *     (its dates, and the odd or the even weeks): a lock is a lock in the periods the engine cuts the läsår into, and the rule asks the break of each period. Which of the lessons Generera keeps
  *     (preserved-lessons.ts) is told by lunch-break.ts `lockOf`, as the memory reader's is: the rule asks one question of the kept and one of all;
- *   - when something the weekday asks of has weeks of its own, what cuts the läsår besides it: the dated locks of the other weekdays and the dated posts (readCut), and the läsår's days and breaks;
+ *   - when something the weekday asks of has weeks of its own, what cuts the läsår besides it: the dated lessons of the other weekdays and the dated posts (readCut), and the läsår's days and breaks;
  *   - the meals the school placed by hand that weekday (LunchSittings with isGenerated false), as the gateway sends them to the engine: for the whole läsår, whatever their dates;
  *   - which classes the pupils of every group in play sit in.
  *
@@ -58,29 +57,36 @@ export function readsOfTransaction(tx: object): ConflictReads {
   return reads;
 }
 
+/** Whether Generera keeps a row read with the counts of its lists (preserved-lessons.ts): what `lockOf` says of the same lesson read whole (lunch-break-reads.cut.spec.ts holds the two together). */
+export const keptByGenerera = (row: { isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; _count: { participants: number; extraGroups: number } }): boolean =>
+  !row.isGenerated || (row.isLocked && !row.fromPlacement) || row._count.extraGroups > 0 || row._count.participants > 0;
+
 /**
- * What cuts the läsår besides the weekday's own locks (CutEntry): the dated locks of every weekday (the lessons Generera keeps) and the dated posts, whose windows a förläggning's are. A post
- * is read whether or not it has lessons left to place (the engine is sent only those that have): a post of a term that Generera has nothing to place for cuts the year here and not there, which
- * can make a period shorter than the engine's, and only for a school that dates its posts and has lessons of the odd or the even weeks.
+ * What cuts the läsår besides the weekday's own lessons (CutEntry): the dated lessons of every weekday and the dated posts, whose windows a förläggning's are. The two questions cut it apart:
+ * the lessons Generera keeps and the posts are what the engine is sent (`kept`), and the rest of the board's dated lessons are the board's question's as well (`unkept`), as the reader that
+ * holds the world in memory has them (swaps/lunch-break.ts). A post is read whether or not it has lessons left to place (the engine is sent only those that have): a post of a term that Generera
+ * has nothing to place for cuts the year here and not there, which can make a period shorter than the engine's, and only for a school that dates its posts and has lessons of the odd or the even
+ * weeks.
  */
-async function readCut(tx: PrismaClient, academicYearId: string, reads: ConflictReads, lessonsAgain: boolean): Promise<CutEntry[]> {
+async function readCut(tx: PrismaClient, academicYearId: string, reads: ConflictReads, lessonsAgain: boolean): Promise<{ kept: CutEntry[]; unkept: CutEntry[] }> {
   const dated = { OR: [{ startDate: { not: null } }, { endDate: { not: null } }] };
   const readLessons = () =>
     tx.masterLesson.findMany({
-      where: { ...keptMastersWhere(academicYearId), AND: [dated] },
-      select: { id: true, startDate: true, endDate: true },
+      where: { academicYearId, isParked: false, AND: [dated] },
+      select: { id: true, startDate: true, endDate: true, isLocked: true, isGenerated: true, fromPlacement: true, _count: { select: { participants: true, extraGroups: true } } },
     });
-  // The posts are read once for the reads in hand: nothing that asks the judge in a transaction writes a post (Ta in, Flera på en gång and the hand edit write lessons). The locked lessons are
+  // The posts are read once for the reads in hand: nothing that asks the judge in a transaction writes a post (Ta in, Flera på en gång and the hand edit write lessons). The lessons are
   // read again when the caller says so (see the cut below), and that is one statement, not two.
   const [lessons, posts] = await Promise.all([
     lessonsAgain ? readLessons() : reads.once(`lunchCutLessons|${academicYearId}`, readLessons),
     reads.once(`lunchCutPosts|${academicYearId}`, () => tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }, select: { startDate: true, endDate: true } })),
   ]);
   const day = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
-  return [
-    ...lessons.map((row): CutEntry => ({ id: row.id, windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] })),
-    ...posts.map((row): CutEntry => ({ windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] })),
-  ];
+  const entry = (row: (typeof lessons)[number]): CutEntry => ({ id: row.id, windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] });
+  return {
+    kept: [...lessons.filter(keptByGenerera).map(entry), ...posts.map((row): CutEntry => ({ windows: [{ startDate: day(row.startDate), endDate: day(row.endDate) }] }))],
+    unkept: lessons.filter((row) => !keptByGenerera(row)).map(entry),
+  };
 }
 
 /** The weekday's world as the engine's lunch refusal reads it, or null when the school has no lunch rule or no class that eats. */
@@ -249,13 +255,13 @@ export async function readLunchBreakRule(
   const year = hasWeeks ? await reads.once(`lunchYear|${academicYearId}`, () => readYearSchoolDays(tx, academicYearId)) : null;
   // The engine cuts the läsår by EVERY entry it is sent, not by this weekday's locks alone: a lock of the odd weeks is taken out of a period that has no odd week (heldPeriodsOf), and where a period
   // begins is decided by the dates of the other weekdays' locks and of the posts too. So a weekday that has weeks of its own is cut by the dates of all the school's: two narrow reads (the
-  // dated locks of every weekday, the dated posts), once for the reads in hand and never for a weekday whose locks and landings run every week.
-  // THE CUT IS THE LOCKED LESSONS' DATES, and a transaction that writes (Ta in, Flera på en gång) changes them between two asks: it parks, unparks, locks or gives a lesson other weeks. A cut kept for the
+  // dated lessons of every weekday, the dated posts), once for the reads in hand and never for a weekday whose locks and landings run every week.
+  // THE CUT IS THE LESSONS' DATES, and a transaction that writes (Ta in, Flera på en gång) changes them between two asks: it parks, unparks, locks or gives a lesson other weeks. A cut kept for the
   // transaction is then the cut of a school that is gone, and where the weekday has locks or a landing of the odd or the even weeks (which the engine takes out of a period that has no week of their
   // sort) the judge said yes to what Generera refuses (g602: a transaction that moves Z, parks the lesson that makes a week a period of its own, and moves Y into the window). So the cut is kept only for
   // a caller whose laid lessons are not in the database at all (the fill's proposal, `locksOnce`), and read again for a caller that writes when the weekday has weeks of the parity kind to ask of it.
   const parityAsked = input.datedLanding === true || all.some((lock) => lock.window?.recurrence === 'ODD_WEEKS' || lock.window?.recurrence === 'EVEN_WEEKS');
-  const cut: CutEntry[] = hasWeeks && year !== null ? await readCut(tx, academicYearId, reads, !locksOnce && parityAsked) : [];
+  const { kept: cut, unkept: unkeptCut } = hasWeeks && year !== null ? await readCut(tx, academicYearId, reads, !locksOnce && parityAsked) : { kept: [], unkept: [] };
 
   // Which classes a group's pupils sit in: the classes' own pupils say who is whose, and a teaching group's members are looked up in that. Read through the reads' caches
   // (the fill warms them for the whole year), so a group asked about twice is read once.
@@ -278,7 +284,7 @@ export async function readLunchBreakRule(
   }
   for (const row of pupils.teaching) reaches(row.studentGroupId, homeOf.get(row.studentId));
 
-  return new LunchBreakRule({ ...(widest > 0 ? { corridorOfGroup } : {}), ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 || servings.length > 0 ? { spans } : {}), ...(frames.length > 0 ? { frames } : {}), ...(servings.length > 0 ? { servings } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, unkept, meals: placed });
+  return new LunchBreakRule({ ...(widest > 0 ? { corridorOfGroup } : {}), ...(year ? { year } : {}), ...(cut.length > 0 ? { cut } : {}), ...(unkeptCut.length > 0 ? { unkeptCut } : {}), ...(reservations.length > 0 ? { reservations } : {}), ...(frames.length > 0 || servings.length > 0 ? { spans } : {}), ...(frames.length > 0 ? { frames } : {}), ...(servings.length > 0 ? { servings } : {}), rule: { startMinutes: rule.start, endMinutes: rule.end, minutes: rule.minutes }, eating, names: new Map(classes.map((row) => [row.id, row.name])), reach, locks, unkept, meals: placed });
 }
 
 /**

@@ -33,6 +33,8 @@
  *           (utan sittningen sades ja); Möjliga tider stänger starten 11:30. En sittning av en annan årskurs eller en annan veckodag tar ingenting, en för kort för rasten räknas inte när klassen har en annan,
  *           och en klass vars sittning inte rymmer rasten alls får ingen skuld på lektionen ("låt stå");
  *   (lr-14) en sittning för veckodagen ersätter varje-dag-sittningen den dagen: tisdagens 11:00-11:40 gäller i stället för "alla dagar 12:00-12:30", så att lektionen som annars hade 12:00 kvar nekas.
+ *   (lr-15) de två läsarna av världen, den i minnet (byten) och den ur databasen (domaren, påfyllningen, publiceringen), svarar lika över slumpade skolor med datum och udda och jämna veckor
+ *           (probe-lunch-lasare.ts).
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -83,6 +85,11 @@ async function main(): Promise<void> {
     const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
     try {
       await run(owner, app);
+      const { PrismaService } = await import('../../src/database/prisma.service');
+      const { readersAgree } = await import('./probe-lunch-lasare');
+      await check('(lr-15) the reader that holds the world in memory and the one that reads a weekday from the database answer alike, over random schools with dates and odd and even weeks (L1b)', async () => {
+        await readersAgree(owner, app.get(PrismaService));
+      });
     } finally {
       await app.close();
     }

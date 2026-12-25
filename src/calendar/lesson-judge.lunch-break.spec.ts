@@ -341,9 +341,10 @@ describe('the hand edit\'s judge cuts the läsår by every entry the engine is s
     return tx;
   };
   const laysThe = (start: number, end: number): JudgeItem => ({ lesson: { id: 'x', studentGroupId: '7A', subjectId: 's' }, candidate: { dayOfWeek: 1, startMinutes: start, endMinutes: end, teacherId: null, roomId: null } });
-  const secondWeek = { id: 'tuesday', startDate: day('2026-08-24'), endDate: day('2026-08-30') };
+  // A row of the cut's read: a dated lesson of another weekday, with what says whether Generera keeps it (a locked one, unless the test says otherwise).
+  const secondWeek = { id: 'tuesday', startDate: day('2026-08-24'), endDate: day('2026-08-30'), isLocked: true, isGenerated: true, fromPlacement: false, _count: { participants: 0, extraGroups: 0 } };
 
-  it('reads the dated locks of every weekday and the dated posts once, and refuses what takes the break from the one week the other weekday\'s lock makes a period of', async () => {
+  it('reads the dated lessons of every weekday and the dated posts once, and refuses what takes the break from the one week the other weekday\'s lock makes a period of', async () => {
     const tx = dated({ cut: [secondWeek] });
     const verdict = await judge(tx, laysThe(11 * 60 + 45, 12 * 60 + 30));
     expect(verdict.refusals).toEqual([
@@ -355,10 +356,9 @@ describe('the hand edit\'s judge cuts the läsår by every entry the engine is s
       where: {
         academicYearId: YEAR,
         isParked: false,
-        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }],
         AND: [{ OR: [{ startDate: { not: null } }, { endDate: { not: null } }] }],
       },
-      select: { id: true, startDate: true, endDate: true },
+      select: { id: true, startDate: true, endDate: true, isLocked: true, isGenerated: true, fromPlacement: true, _count: { select: { participants: true, extraGroups: true } } },
     });
     expect(tx['teachingRequirement']!['findMany']).toHaveBeenCalledWith({ where: { academicYearId: YEAR, AND: [{ OR: [{ startDate: { not: null } }, { endDate: { not: null } }] }] }, select: { startDate: true, endDate: true } });
   });
@@ -375,6 +375,16 @@ describe('the hand edit\'s judge cuts the läsår by every entry the engine is s
 
   it('without the other weekday\'s lock the year is one period of both kinds of week, 7A has no break at all, and the lesson takes none from it (låt stå)', async () => {
     expect((await judge(dated(), laysThe(11 * 60 + 45, 12 * 60 + 30))).ok).toBe(true);
+  });
+
+  it('cuts the board\'s question, and not Generera\'s, by a dated lesson of another weekday that nobody keeps (L1b, g784 LÅG 4): a proposal is refused and says the whole board is counted, a move of a person\'s own is told', async () => {
+    const loose = { ...secondWeek, isLocked: false };
+    const landing = laysThe(11 * 60 + 45, 12 * 60 + 30);
+    const taken = { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30', dated: 1, periodFrom: '2026-08-24', periodTo: '2026-08-30' };
+    const own = await judge(dated({ cut: [loose] }), landing);
+    expect({ ok: own.ok, refusals: own.refusals, lunchTaken: own.lunchTaken }).toEqual({ ok: true, refusals: [], lunchTaken: taken });
+    const proposed = (await judgeLessons(dated({ cut: [loose] }) as unknown as PrismaClient, nothing, WORLD, [landing], { proposal: true }))[0]!;
+    expect(proposed.refusals).toEqual([{ reason: 'LUNCH', params: { ...taken, board: 1 } }]);
   });
 
   it('cuts by a dated post as by a lock', async () => {
