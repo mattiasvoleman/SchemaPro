@@ -37,7 +37,7 @@ const PARAM_DEFAULTS: Record<string, Record<string, string | number>> = {
   // always carries it, and a line that does not read as several, which is what the sentence said before it counted them.
   TEACHER_SHARED_BY_PARALLEL_GROUPS: { classOwn: "unknown", classes: 0 },
   // The gateway sends what holds: a lunch warning of a whole week has no period, one of no one's but the lessons' has no `also`, and a lesson on a sitting has no `noBreak`.
-  LUNCH_BREAK_TAKEN: { noBreak: 0, dated: 0, periodMany: 0, also: "" },
+  LUNCH_BREAK_TAKEN: { noBreak: 0, dated: 0, periodMany: 0, also: "", bothWeeks: 0 },
 };
 
 /**

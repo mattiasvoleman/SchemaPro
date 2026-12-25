@@ -1,3 +1,4 @@
+import type { StaffingWarning } from "@/lib/types";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { REQUIREMENT_PLACEMENTS_KEY } from "@/lib/requirement-placements";
@@ -32,6 +33,8 @@ export interface WriteInAnswer {
   notWritten: WriteInNotWritten[];
   /** The version taken before anything was replaced, to put back; null for a preview and for a write that changed nothing. */
   safetyVersionId: string | null;
+  /** The class-days the written lessons leave with no lunch break, which had one before (LUNCH_BREAK_TAKEN): absent when none, and in a preview. */
+  warnings?: StaffingWarning[];
 }
 
 /** The key of one year's preview, under a prefix of its own so that a write can drop it. */

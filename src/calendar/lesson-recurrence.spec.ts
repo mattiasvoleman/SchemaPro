@@ -1,4 +1,4 @@
-import { isoWeekNumber, runsOn, weeksCanOverlap } from './lesson-recurrence';
+import { isoWeekNumber, runsBetween, runsOn, weeksCanOverlap } from './lesson-recurrence';
 
 const date = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
@@ -161,5 +161,32 @@ describe('weeksCanOverlap', () => {
     expect(weeksCanOverlap(window({ endDate: date('2026-10-30') }), window())).toBe(
       true,
     );
+  });
+});
+
+describe('runsBetween', () => {
+  const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+  // 2026-08-17 is a Monday of ISO week 34, an even week.
+  const between = (window: Parameters<typeof runsBetween>[0], weekday: number, from: string, to: string): boolean => runsBetween(window, weekday, day(from), day(to));
+
+  it('asks for a date of the weekday between the two days, both counted', () => {
+    expect(between({}, 1, '2026-08-17', '2026-08-17')).toBe(true);
+    expect(between({}, 5, '2026-08-17', '2026-08-21')).toBe(true);
+    expect(between({}, 1, '2026-08-18', '2026-08-23')).toBe(false);
+    expect(between({}, 7, '2026-08-17', '2026-08-22')).toBe(false);
+  });
+
+  it('asks it of the odd and the even weeks', () => {
+    expect(between({ recurrence: 'EVEN_WEEKS' }, 1, '2026-08-17', '2026-08-23')).toBe(true);
+    expect(between({ recurrence: 'ODD_WEEKS' }, 1, '2026-08-17', '2026-08-23')).toBe(false);
+    expect(between({ recurrence: 'ODD_WEEKS' }, 1, '2026-08-17', '2026-08-24')).toBe(true);
+  });
+
+  it('asks it within the dates the lesson holds', () => {
+    expect(between({ startDate: day('2026-09-07') }, 1, '2026-08-17', '2026-09-06')).toBe(false);
+    expect(between({ endDate: day('2026-08-24') }, 1, '2026-08-25', '2026-09-30')).toBe(false);
+    // The lesson's own dates hold no Monday of the range, though they reach into it.
+    expect(between({ startDate: day('2026-08-25'), endDate: day('2026-08-30') }, 1, '2026-08-17', '2026-09-30')).toBe(false);
+    expect(between({ startDate: day('2026-08-25'), endDate: day('2026-08-31') }, 1, '2026-08-17', '2026-09-30')).toBe(true);
   });
 });

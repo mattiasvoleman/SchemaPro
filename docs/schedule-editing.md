@@ -232,12 +232,23 @@ lektionerna olåsta, så kedjan, *Ta in* och pass för pass kunde ta en klass si
   och frågar bara den behållna.
 - **Att ta tillbaka ett byte** (Ångra: samma flyttar baklänges) är också människans egen ändring, fast det går samma väg som ett förslag. Det gäller bara när VARJE flytt i begäran som byter tid är den senaste
   platsändringen i lektionens logg, baklänges (`takesOnlyMovesBack`, `swap-lock-history.ts`), även för en lektion som var låst före bytet. En lektion tillbaka och en annan flyttad någon annanstans är ett
-  förslag. Utan det nekades Ångra när veckan hade saknat rast redan före bytet.
+  förslag. Utan det nekades Ångra när veckan hade saknat rast redan före bytet. Ett byte av två markerade räknas som personens eget bara när flyttarna är just det bytet (`isSwapOfTwo`, L1b): de två med sina
+  parallella grupper på varandras start och ingen sal bytt. `alsoPicked` ensamt räcker inte.
+- **Vägar utan domare säger till i efterhand** (L1b): en återställd version, en ångrad massradering, *Skriv in förläggningarna*, ett tillämpat parbyte (förhandsgranskningen läser likadant) och *Flera på en gång*
+  jämför brädets fråga före och efter skrivningen (`lunchLackingOnBoard`, `lunchTakenBy`) och svarar med `LUNCH_BREAK_TAKEN` för det som försvann. Jämförelsen görs vecka för vecka: en klass som redan saknade
+  rast vissa veckor får besked bara när ändringen lägger till andra, och meningen nämner den period rasten saknas i. Det blir en varning för varje klass och dag (`oneAClassDay`). Skriv in räknar bara brädets
+  lektioner (`lessonsOnly`), för en förläggning med sal räknas annars redan före. *Flera på en gång* läser brädet när en lektion som står på det får en annan dag eller tid eller slås ihop med sin andra del, och
+  frågar då om de dagar lektionerna hamnar på, alla dagar i en sats (`readStandingDays`, satsbudgeten). En begäran som bara lyfter lektioner av parkeringen frigör ingen tid: det domaren sagt om var och en
+  står kvar, och domaren namnger varje klass som lektionen tar rasten från (`lunchAlsoTaken`). En ändring av sal, lärare eller lås läser ingenting. Att slå ihop två blockkort svarar med sina varningar.
+- **Webbens ångra säger till** (L1b): varje steg lämnar tillbaka skrivningens svar till historiken, som säger varningarna (`web/lib/use-schedule-history.ts`;
+  `schedule-history-answers.inventory.test.ts` räknar upp stegen). Ett meddelande visar högst tre meningar och säger hur många fler det är; efter en återställning står alla kvar i versionsdialogen.
+- **Udda och jämna veckor räknas ihop**, eftersom måltiden är densamma varje vecka. När båda sorterna ligger i fönstret säger domen det (`bothWeeks`), och meningen likaså.
 - **Ett bräde som redan saknar en rast** låser sig inte: båda frågorna skyller bara det landningen för in. Är klassen redan utan rast i brädets fråga men har den en i den behållna, hålls ett förslag ändå
   till den behållna.
-- **Publiceringen** (`PUB_LUNCH_BREAK`, `publication-gates.reader.ts` `lunchBreakFinding`) frågar brädets fråga om varje lektion som körs i det publicerade intervallet, för varje skoldag, och nämner klass och
-  veckodag. Förval WARN (`PublicationSettings.gateLunchBreak`); inget fynd utan lunchregel. I *Direkt* når en ändring kalendern utan dialog, så där är det ändringens varning som säger det. En återställning prövar
-  bara den behållna frågan och säger inget om brädets; utkastets påfyllning av kalendern prövar ingen av dem.
+- **Publiceringen** (`PUB_LUNCH_BREAK`, `publication-gates.reader.ts` `lunchBreakFinding`) frågar brädets fråga om varje lektion som har en dag i det publicerade intervallet (veckodag, datum, udda eller jämna
+  veckor: `runsBetween`), för varje skoldag, och nämner klass och veckodag. En placerad måltid med datum räknas likaså bara i sina veckor: intervallet delas där en sådan börjar eller slutar (`mealStretches`).
+  Förläggningarna räknas inte, för publiceringen skriver inte in dem. Förval WARN (`PublicationSettings.gateLunchBreak`); inget fynd utan lunchregel. I *Direkt* når en ändring kalendern utan dialog, så där är
+  det ändringens varning som säger det. Utkastets påfyllning av kalendern prövar ingen av frågorna.
 
 - **Vad som är en lås.** De lektioner Generera behåller där de står (`preserved-lessons.ts`: inte parkerade, och handlagda, låsta, med en andra klass eller med namngivna
   elever), och **förläggningarna med sal på timplanen**, lästa som motorn får dem (`src/common/placement-locks.ts`, `placed-lessons.ts` `lockedRowsOf`: g557 L-1 och L-7, g568 M-5). Motorn får raden, med postens klass och datum och radens dag, tid och veckor, och aldrig lektionen som skrivits ur den, så minnesvärlden och databasläsningen läser detsamma: en rad som inte är inskriven, som flyttats efter att lektionen skrevs eller vars lektion parkerats är ett lås där raden står, och en lektion kvar efter en borttagen rad, eller ur en rad utan sal, är inget. En lektion ur en förläggning som någon tagit över, gett en andra klass eller namngivna elever är ett lås för sig, bredvid sin rad. En lektion Generera lagt och ingen tagit över läggs om av motorn runt låsen och tar ingenting i den behållna frågan; i brädets fråga (ovan) tar den sin plats. En lektion som

@@ -9,6 +9,7 @@ import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regenerati
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
+import { LUNCH_BREAK_TAKEN, oneAClassDay, type LunchWarning } from './lesson-judge';
 import { BLOCK_SPLIT_CAP, BLOCK_SPLIT_PERIOD_CAP, type MergeBlockCardDto, type SplitBlockCardDto } from './dto/block-card-split.dto';
 import { holdRowsOfLessons } from './hold-lesson-rows';
 import { LessonSplitService, type SplitResult } from './lesson-split.service';
@@ -44,7 +45,16 @@ export interface MergeBlockCardResult {
   lessonIds: string[];
   propagatedLessons: number;
   removedCalendarLessons: number;
+  /** What the cards' way back was told (a class left without its lunch break, a post's limit): the Ångra is a change like any other. */
+  warnings: LessonWarning[];
 }
+
+/** Each warning once: the cards of one block are warned alike, and a class's missing break is one statement for each day. */
+const oneAWarning = (warnings: readonly LessonWarning[]): LessonWarning[] => {
+  const lunch = oneAClassDay(warnings.filter((warning): warning is LunchWarning => warning.code === LUNCH_BREAK_TAKEN));
+  const others = new Map(warnings.filter((warning) => warning.code !== LUNCH_BREAK_TAKEN).map((warning) => [JSON.stringify(warning), warning]));
+  return [...others.values(), ...lunch];
+};
 
 const SELECT = {
   id: true,
@@ -301,6 +311,7 @@ export class BlockCardSplitService {
       lessonIds: dto.halves.map((half) => half.keepId),
       propagatedLessons: back.reduce((sum, result) => sum + result.propagatedLessons, 0),
       removedCalendarLessons: back.reduce((sum, result) => sum + result.removedCalendarLessons, 0),
+      warnings: oneAWarning(back.flatMap((result) => result.warnings)),
     };
   }
 

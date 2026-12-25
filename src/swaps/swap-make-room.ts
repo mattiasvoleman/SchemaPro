@@ -169,6 +169,30 @@ export function movesOfUnit(unit: SwapUnit, to: SwapSlot, rooms?: ReadonlyMap<st
   });
 }
 
+/**
+ * Whether the moves are a swap of the two lessons named and nothing else (Byt plats): each takes the other's start, with its whole parallel unit, and no room changes. It is what the pair's
+ * question previews, so a request that is exactly this is the person's own change; any other set that merely names a second lesson is judged as a proposal (g784 LÅG 7).
+ */
+export function isSwapOfTwo(unitOf: ReadonlyMap<string, SwapUnit>, moves: readonly SwapMove[], one: string, other: string): boolean {
+  const left = unitOf.get(one);
+  const right = unitOf.get(other);
+  if (!left || !right || left.id === right.id) return false;
+  const expected = [...movesOfUnit(left, right.slot), ...movesOfUnit(right, left.slot)];
+  return (
+    expected.length === moves.length &&
+    expected.every((wanted) =>
+      moves.some(
+        (move) =>
+          move.lessonId === wanted.lessonId &&
+          move.room === undefined &&
+          move.to.dayOfWeek === wanted.to.dayOfWeek &&
+          move.to.startMinutes === wanted.to.startMinutes &&
+          move.to.endMinutes === wanted.to.endMinutes,
+      ),
+    )
+  );
+}
+
 interface Candidate {
   placements: Placement[];
   levels: Map<string, number>;

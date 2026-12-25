@@ -517,6 +517,10 @@ describe('the roster-reader inventory', () => {
       // the three refusals a lesson is set aside for: mass-edit.service.spec.ts), so the transaction, the safety version and the year's lock are rolled
       // back with it and nothing is half done. The dry run reaches the same fetch and answers the same 409.
       //
+      // The two ways back that no judge lays (L1b): a removal of many lessons put back (MassEditController.restore) and a version restored (ScheduleVersionsController.restore) ask which classes
+      // have no lunch break on the week before and after, and read the year's rosters for that alone. They catch R6's 409 and read the classes as they stand (lesson-judge.ts lunchWorldOf), so they are
+      // listed because the walk reaches the fetch and not because they refuse; a school with no lunch rule asks nothing.
+      //
       // Skriv in förläggningarna (E4b) judges the year's förläggningar by the week's own call (RequirementPlacementsService.judgedYear, which reads
       // pupils through the year's basis as the hand edit's clash check does), for its preview and for its write, so a year two steps ahead
       // answers R6's 409 on both as the week of förläggningar does.
@@ -577,6 +581,7 @@ describe('the roster-reader inventory', () => {
         'LessonSplitController.splitCard',
         'LunchSittingsController.place',
         'MassEditController.edit',
+        'MassEditController.restore',
         'MasterLessonsController.create',
         'MasterLessonsController.judge',
         'MasterLessonsController.moveBlockCard',
@@ -604,6 +609,7 @@ describe('the roster-reader inventory', () => {
         'ScbFileController.file',
         'ScheduleExchangeController.apply',
         'ScheduleExchangeController.preview',
+        'ScheduleVersionsController.restore',
         'ScheduleVersionsController.restoreCheck',
         'StaffingLoadController.delivered',
         'StaffingLoadController.load',

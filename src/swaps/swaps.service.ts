@@ -11,7 +11,7 @@ import {
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
-import { judgeLessons, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
+import { judgeLessons, lunchParamsOf, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
 import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
@@ -40,7 +40,7 @@ import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
-import { movesOfUnit, searchMakeRoom } from './swap-make-room';
+import { isSwapOfTwo, movesOfUnit, searchMakeRoom } from './swap-make-room';
 import { makeRoomWorldOf } from './swap-rooms';
 import { lockRoomsOfApply } from './swap-room-lock';
 import { proposalId, searchSwaps } from './swap-search';
@@ -195,6 +195,8 @@ export interface SwapApplyResult {
   undo: SwapMove[];
   /** `lay`: the lesson the brick became (or the parked lesson that was moved back), written in the same transaction as the moves. */
   laid?: LayBrickResult;
+  /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it. */
+  warnings?: LunchWarning[];
   /**
    * Undantag med flit: a moved lesson that stood against a rule of the board on purpose lost it (MasterLessons_exemption_ends: an exemption is for the
    * time it was given for). `rules` are the names, comma-joined, as on a PATCH's EXEMPTION_ENDED. Empty when no moved lesson had one.
@@ -213,6 +215,12 @@ const WEEKDAY_MAX = 7;
 
 /** A clash `clashesOf` found: the rule's own hit, and what the refusal needs of the lesson it was found for. */
 type ClashOf = MasterLessonConflict & { requirement: string; groupIds: string[]; slot: SwapSlot };
+
+/** What the moves, all landed, take of the classes' lunch breaks: the preview's and the apply's one reading (LUNCH_BREAK_TAKEN). */
+function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): LunchWarning[] {
+  const lunch = context.lunchBreakRule;
+  return lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
+}
 
 /**
  * Byten och flyttar (G1): swap suggestions and chains of three on the
@@ -652,7 +660,8 @@ export class SwapsService {
           : [0];
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
-      const warnings = lunchWarningsOf(verdicts);
+      // Read as the apply reads it (lunchTakenByMoves): the judge's verdicts name a class and a period once a lesson, and both moves landed can take more than either says (g789 LÅG 5).
+      const warnings = lunchTakenByMoves(context, moves);
       return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
@@ -989,7 +998,9 @@ export class SwapsService {
 
       // A Byt plats of two marked lessons is the person's own change (the pair's preview told them what it takes of the week), and so is a request that only takes moves back (the log says
       // each of its lessons returns to where its last move found it): the week as it was before is no proposal of the system's. Every other set of moves is one, and so is a brick's room.
-      const own = dto.forBrick !== true && ((dto.alsoPicked?.length ?? 0) > 0 || takesOnlyMovesBack(moves, logs));
+      // That the two are a swap of each other is asked of the moves themselves: `alsoPicked` alone says nothing (a request names whom it likes).
+      const picked = dto.alsoPicked ?? [];
+      const own = dto.forBrick !== true && ((picked.length === 1 && isSwapOfTwo(context.unitOf, moves, dto.lessonId!, picked[0]!)) || takesOnlyMovesBack(moves, logs));
       const board = context.boardVerdict(moves, own);
       if (board !== null) {
         throw new ConflictException({
@@ -1001,6 +1012,8 @@ export class SwapsService {
           rule: board,
         });
       }
+      // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
+      const warnings = lunchTakenByMoves(context, moves);
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);
@@ -1156,6 +1169,7 @@ export class SwapsService {
         lockedLessonIds,
         ...(lockedLessonIds.length > 0 ? { lockedByMove: true as const } : {}),
         ...(laid ? { laid } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     });
   }

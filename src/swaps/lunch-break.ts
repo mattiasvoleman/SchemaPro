@@ -67,6 +67,9 @@ export interface LunchWindow extends HeldWindow {
 }
 const OPEN: LunchWindow = { startDate: null, endDate: null };
 const isDated = (window: LunchWindow | undefined): boolean => window !== undefined && (window.startDate !== null || window.endDate !== null);
+/** Which of the two sorts of weeks a lock or a landing runs in, when it is one of them. */
+const parityOf = (window: LunchWindow | undefined): { parity?: 'ODD' | 'EVEN' } =>
+  window?.recurrence === 'ODD_WEEKS' ? { parity: 'ODD' } : window?.recurrence === 'EVEN_WEEKS' ? { parity: 'EVEN' } : {};
 /** A landing that runs every week of the läsår. */
 const everyWeek = (landing: { window?: LunchWindow }): boolean => !isDated(landing.window) && (landing.window?.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS';
 
@@ -161,6 +164,11 @@ export interface LunchBreakFacts {
   /** The entries the engine cuts the läsår by besides the locks and the landings above (CutEntry): what the caller read of the other weekdays and the posts, when the weekday asked has weeks of its own. */
   cut?: readonly CutEntry[];
   /**
+   * The entries the BOARD's question cuts the läsår by besides those: the dated lessons of the other weekdays that Generera does not keep. A reader that holds only the weekday asked in `unkept`
+   * names them here (lunch-break-reads.ts); one that holds the whole board in `unkept` has no need to.
+   */
+  unkeptCut?: readonly CutEntry[];
+  /**
    * The läsår, for the cut: its days and the breaks that close its weeks. Read by the caller when something in the world has dates (a lesson or a meal) or a landing does; a world with
    * nothing dated has no need of it, and the rule asks it as a year without periods.
    */
@@ -176,6 +184,8 @@ export interface LunchBreakVerdict {
   causes?: string;
   /** What takes part, truthfully (class-lunch.ts `also`): `closed`, `declared` or `closed_declared`. */
   also?: string;
+  /** Lessons of the odd weeks and of the even weeks are counted together in it (class-lunch.ts `bothWeeks`). */
+  bothWeeks?: true;
   /** The period of the läsår it holds in and the first stretch of days of it (`periodStretches`: how many stretches), when the world has periods (the engine's own params of a refusal: withPeriodDates). */
   period?: number;
   periodFrom?: string;
@@ -251,7 +261,7 @@ export class LunchBreakRule {
     const locks = staying.map(({ window, ...lock }, index): LunchLock => {
       // The engine takes a lock of one parity out of a period that has no week of it (heldPeriodsOf), and reads a lock of either parity as the period's.
       const held = heldPeriodsOf(periods, mask(index), window?.recurrence);
-      return { ...lock, ...this.corridorOfLock(lock.groupIds), ...(held ? { periods: held } : {}) };
+      return { ...lock, ...this.corridorOfLock(lock.groupIds), ...(held ? { periods: held } : {}), ...parityOf(window) };
     });
     const landingMasks = landings.map((landing, index) => heldPeriodsOf(periods, mask(staying.length + index), landing.window?.recurrence));
     const arriving = landings.map((landing, index): LunchLock => {
@@ -264,6 +274,7 @@ export class LunchBreakRule {
         groupIds: landing.groupIds,
         ...this.corridorOfLock(landing.groupIds),
         ...(held ? { periods: held } : {}),
+        ...parityOf(landing.window),
       };
     });
     const world: ClassLunchWorld = {
@@ -288,9 +299,14 @@ export class LunchBreakRule {
 
   /** The same rule over every lesson on the board, built when first asked. It is this rule when every lesson is one Generera keeps. */
   private board(): LunchBreakRule {
-    const { unkept, ...facts } = this.facts;
-    if (unkept === undefined || unkept.length === 0) return this;
-    return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept] }));
+    const { unkept = [], unkeptCut = [], ...facts } = this.facts;
+    if (unkept.length === 0 && unkeptCut.length === 0) return this;
+    return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept], cut: [...(facts.cut ?? []), ...unkeptCut] }));
+  }
+
+  /** How many school weeks the week as it stands is cut into periods of: what a verdict's `weeks` are some of. 0 when it is not cut. */
+  schoolWeeksOnBoard(): number {
+    return this.board().standing_.periods?.weekPeriods.filter((period) => period !== null).length ?? 0;
   }
 
   /** The classes that have no break as the week stands, with every lesson on the board counted. */
@@ -377,7 +393,7 @@ export class LunchBreakRule {
           introducedWeeks.set(id, [...(introducedWeeks.get(id) ?? []), week]);
           if (seen.has(id)) continue;
           seen.add(id);
-          found.push({ classId, dayOfWeek: day, kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(periodAfter === undefined ? {} : { period: periodAfter }) });
+          found.push({ classId, dayOfWeek: day, ...detail, ...(periodAfter === undefined ? {} : { period: periodAfter }) });
         }
       }
     });
@@ -391,7 +407,7 @@ export class LunchBreakRule {
   }
 
   private verdictOf(entry: ClassWithoutBreak, periods: YearPeriods | null): LunchBreakVerdict {
-    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind, ...(entry.causes === undefined ? {} : { causes: entry.causes, also: entry.also }) };
+    const named = { classId: entry.classId, className: this.facts.names.get(entry.classId) ?? '', dayOfWeek: entry.dayOfWeek, kind: entry.kind, ...(entry.causes === undefined ? {} : { causes: entry.causes, also: entry.also }), ...(entry.bothWeeks ? { bothWeeks: true as const } : {}) };
     if (entry.period === undefined || periods === null) return named;
     const dated = withPeriodDates({ period: entry.period }, periods.stretches);
     const weeks = periods.weekPeriods.flatMap((period, week) => (period === entry.period ? [week] : []));

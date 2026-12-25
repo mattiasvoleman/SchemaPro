@@ -38,6 +38,7 @@ import {
   type TemplatePairing,
 } from './restore-calendar';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
+import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from './lesson-judge';
 import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
 /**
@@ -229,6 +230,8 @@ export interface RestoreResult {
   calendar?: RestoredCalendar;
   /** How many halves of a lesson the restore put together (restore-halves.ts) so that it could write the version's lessons: absent when it joined none (g566b L-4). */
   joinedHalves?: number;
+  /** The class-days the restored week has no lunch break on and the week before it had (LUNCH_BREAK_TAKEN): absent when it took none. */
+  warnings?: LunchWarning[];
 }
 
 export interface ScheduleVersionSummary {
@@ -403,6 +406,10 @@ export class ScheduleVersionsService {
     // Safety net: snapshot the current timetable before replacing it.
     const safety = await this.snapshotInTransaction(tx, version.academicYearId, safetyVersionName(version.name), user);
 
+    // No judge puts a version's lessons back, so the break a restored week takes of a class is said by comparing it with the week it replaces, both read from the database.
+    const lunchWorld = await lunchWorldOf(tx, user, version.academicYearId, version.schoolId);
+    const lackedBefore = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS);
+
     const lessons = version.lessons as unknown as VersionLesson[];
     if (!Array.isArray(lessons)) {
       throw new BadRequestException({ message: 'Version snapshot is malformed.', code: VERSION_SNAPSHOT_INVALID });
@@ -458,7 +465,14 @@ export class ScheduleVersionsService {
       }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}${joinedHalves > 0 ? `, joinedHalves=${joinedHalves}` : ''}]`,
     );
 
-    return { restoredLessons: lessons.length, safetyVersionId: safety.id, ...(calendar ? { calendar } : {}), ...(joinedHalves > 0 ? { joinedHalves } : {}) };
+    const warnings = lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS));
+    return {
+      restoredLessons: lessons.length,
+      safetyVersionId: safety.id,
+      ...(calendar ? { calendar } : {}),
+      ...(joinedHalves > 0 ? { joinedHalves } : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   }
 
   /**

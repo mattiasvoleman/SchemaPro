@@ -62,6 +62,14 @@ export function runsOn(window: RecurrenceWindow, date: Date): boolean {
   return recurrence === 'ODD_WEEKS' ? odd : !odd;
 }
 
+/** Whether a template on this weekday (ISO, Monday 1) has a date it runs on from one day to another, both counted: what a publication of those days writes. */
+export function runsBetween(window: RecurrenceWindow, dayOfWeek: number, from: Date, to: Date): boolean {
+  const date = new Date(window.startDate && window.startDate > from ? startOfDay(window.startDate) : from);
+  date.setUTCDate(date.getUTCDate() + ((dayOfWeek - (date.getUTCDay() || 7) + 7) % 7));
+  for (; date <= to; date.setUTCDate(date.getUTCDate() + 7)) if (runsOn(window, date)) return true;
+  return false;
+}
+
 /**
  * Whether two templates can ever fall in the same week.
  *
