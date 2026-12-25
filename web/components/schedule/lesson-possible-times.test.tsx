@@ -60,7 +60,7 @@ describe("the possible times inside Justera lektion", () => {
     const first = await screen.findByRole("button", { name: /^1\. Tisdag 08:00–09:00/ });
     expect(first.textContent).toContain("ingen skillnad för veckan i övrigt");
     fireEvent.click(first);
-    expect(onDraftChange).toHaveBeenCalledWith({ ...DRAFT, dayOfWeek: "2", startTime: "08:00", endTime: "09:00" });
+    expect(onDraftChange).toHaveBeenCalledWith({ ...DRAFT, dayOfWeek: "2", startTime: "08:00", endTime: "09:00", lengthMinutes: 60, endByHand: false });
   });
 
   it("fills the room too when the gateway offered the time in another, and says so", async () => {
@@ -69,7 +69,7 @@ describe("the possible times inside Justera lektion", () => {
     const third = await screen.findByRole("button", { name: /^3\. Onsdag 10:00–11:00/ });
     expect(third.textContent).toContain("i en annan sal");
     fireEvent.click(third);
-    expect(onDraftChange).toHaveBeenCalledWith({ ...DRAFT, dayOfWeek: "3", startTime: "10:00", endTime: "11:00", roomId: "r2" });
+    expect(onDraftChange).toHaveBeenCalledWith({ ...DRAFT, dayOfWeek: "3", startTime: "10:00", endTime: "11:00", roomId: "r2", lengthMinutes: 60, endByHand: false });
   });
 
   it("marks the time the fields already say as the pressed one", async () => {
