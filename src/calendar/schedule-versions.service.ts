@@ -32,11 +32,14 @@ import {
   requireHandWorkAccepted,
   rowsStillThere,
   sweepReplacedRows,
+  sweepTrayRows,
+  type CalendarWeeks,
   tellFamilies,
   type MovedLesson,
   type TemplateFields,
   type TemplatePairing,
 } from './restore-calendar';
+import { dayOf, mondayOf } from './school-weeks';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
 import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from './lesson-judge';
 import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
@@ -124,6 +127,13 @@ export interface VersionLesson {
    * administrator — not the restore — knows whether the lesson was set aside.
    */
   isParked?: boolean;
+  /**
+   * Only on a lesson on the tray: the weeks it had rows in the calendar when the version was saved, or null for none (CalendarWeeks). A restore gives
+   * the lesson back those rows and no others (restore-calendar.ts, sweepTrayRows): without it a lesson published after the save was moved, with its new
+   * rows, to the day and hour the tray remembers, where it had never been. Said only on a lesson on the tray, so a snapshot of a school with none is
+   * the blob it always was. Absent on such a lesson is a version saved before it was recorded, and then the day a row was made has to do.
+   */
+  calendarWeeks?: CalendarWeeks | null;
   /**
    * Undantag med flit: the rules of the board the lesson stands against on purpose (`FRAME`, `LUNCH`). Carried so a restore puts the lesson
    * back as the exemption it was, locked as it stands in the snapshot: dropped, the lesson came back outside its ramtid with nothing to say why
@@ -362,6 +372,7 @@ export class ScheduleVersionsService {
           academicYearId: true,
           name: true,
           lessons: true,
+          createdAt: true,
         },
       });
       if (!version) {
@@ -385,7 +396,7 @@ export class ScheduleVersionsService {
   /** The body of restore(), under its locks. */
   private async replaceWithVersion(
     tx: PrismaClient,
-    version: { id: string; schoolId: string; academicYearId: string; name: string; lessons: Prisma.JsonValue },
+    version: { id: string; schoolId: string; academicYearId: string; name: string; lessons: Prisma.JsonValue; createdAt: Date },
     user: AuthenticatedUser,
     mode: PublishMode,
     accepted: RestoreAcceptance,
@@ -493,7 +504,7 @@ export class ScheduleVersionsService {
    */
   private async replaceCarryingCalendar(
     tx: PrismaClient,
-    version: { id: string; schoolId: string; academicYearId: string },
+    version: { id: string; schoolId: string; academicYearId: string; createdAt: Date },
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
   ): Promise<RestoredCalendar & { joinedHalves: number }> {
@@ -526,10 +537,15 @@ export class ScheduleVersionsService {
     // The hand work on the rows the restore can take or move, read BEFORE a lesson is written: a row's room is compared with the room of the lesson it hangs
     // on, and a lesson that is written over in place has the new room when the restore has been at it.
     const movedFrom = pairing.from.flatMap((match) => (match !== null && !match.exact ? [match.id] : []));
+    // The lessons the version has on the tray, moved or not: the rows they did not have when it was saved go (sweepTrayRows).
+    const tray = pairing.from.flatMap((match, index) =>
+      match !== null && restored[index]!.isParked ? [{ id: match.id, had: rows[index]!.calendarWeeks, exact: match.exact }] : [],
+    );
+    const trayUnmoved = tray.flatMap((lesson) => (lesson.exact ? [lesson.id] : []));
     // That read joins the rows with their lessons: for a MasterLessons analysed while it was next to empty it was planned as a loop that read the lessons through once for each row
     // (6 510 rows and 150 lessons: 490 000 rows read and a second in the one statement; ten times the school is a hundred times that). The parents are analysed first.
     if ((movedFrom.length + pairing.replaced.length) * ROWS_PER_LESSON >= KEY_PLAN_ROWS) await analyzeLessonParents(tx);
-    const handWorked = [...handWorkedJoined, ...(await handWorkedRows(tx, [...movedFrom, ...pairing.replaced], now))];
+    const handWorked = [...handWorkedJoined, ...(await handWorkedRows(tx, [...movedFrom, ...trayUnmoved, ...pairing.replaced], now))];
 
     // The rows of the lessons that go are taken first, and then the lessons themselves, before a lesson is written over or made (g543, L-2: a lesson that the
     // version puts in the place of one that goes would otherwise stand beside it for the length of the restore, and a rule against two lessons of a class at once,
@@ -542,6 +558,7 @@ export class ScheduleVersionsService {
       await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
       return taken;
     });
+    const since = await sweepTrayRows(tx, tray, version.createdAt, now);
 
     // A lesson the version holds unchanged IS the lesson the year has, and one it holds in another place is the same lesson moved: neither is made again under
     // a new id (g527, and C of g534). The id is the activity's id in the SS12000 flow and the key the published rows hang on, so a lesson made anew was filed as
@@ -563,7 +580,7 @@ export class ScheduleVersionsService {
     const still = await rowsStillThere(tx, handWorked);
     const counts = {
       moved: moves.moved + band.moves.moved,
-      removed: moves.removed + band.moves.removed + swept.count,
+      removed: moves.removed + band.moves.removed + swept.count + since.count,
       handChanged: handWorked.length - still.intact,
       lapsed: still.present - still.intact,
     };
@@ -586,7 +603,7 @@ export class ScheduleVersionsService {
         match !== null && !match.exact && reachedNow.has(match.id) ? [{ id: match.id, ...restored[index]! }] : [],
       ),
       ...band.reachedBy,
-      ...swept.lessons.map((id) => currentOf.get(id)!),
+      ...[...swept.lessons, ...since.lessons].map((id) => currentOf.get(id)!),
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
 
@@ -899,6 +916,15 @@ export class ScheduleVersionsService {
         inBand.add(original);
       }
     }
+    // What the calendar has of the lessons on the tray (VersionLesson.calendarWeeks).
+    const parked = lessons.filter((lesson) => lesson.isParked).map((lesson) => lesson.id);
+    const spans =
+      parked.length === 0
+        ? []
+        : await tx.calendarLesson.groupBy({ by: ['masterLessonId'], where: { masterLessonId: { in: parked } }, _min: { date: true }, _max: { date: true } });
+    const weeksOf = new Map<string, CalendarWeeks>(
+      spans.map((span) => [span.masterLessonId!, { from: dayOf(mondayOf(span._min.date!)), to: dayOf(mondayOf(span._max.date!)) }]),
+    );
     const snapshotLessons: VersionLesson[] = lessons.map((lesson) => ({
       ...(inBand.has(lesson.id) || removing.has(lesson.id) ? { id: lesson.id } : {}),
       ...(removing.has(lesson.id) ? { removed: { rows: [...removing.get(lesson.id)!], createdAt: lesson.createdAt.toISOString() } } : {}),
@@ -917,6 +943,7 @@ export class ScheduleVersionsService {
       // blob it always was.
       ...(lesson.fromPlacement ? { fromPlacement: true } : {}),
       isParked: lesson.isParked,
+      ...(lesson.isParked ? { calendarWeeks: weeksOf.get(lesson.id) ?? null } : {}),
       // Only on a lesson that has one (see VersionLesson.exemptFrom).
       ...(exemptionsOf(lesson.exemptFrom).length > 0 ? { exemptFrom: exemptionsOf(lesson.exemptFrom) } : {}),
       recurrence: lesson.recurrence,

@@ -187,6 +187,8 @@ describe('ScheduleVersionsService', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     tx = createTxMock();
+    // No rows of any lesson on the tray, unless a test says otherwise (the snapshot asks when there is one).
+    tx.calendarLesson.groupBy.mockResolvedValue([]);
     prisma = createPrismaMock(tx);
     notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0) };
     service = new ScheduleVersionsService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
@@ -456,6 +458,33 @@ describe('ScheduleVersionsService', () => {
         true,
         false,
       ]);
+    });
+
+    it('records, on a lesson on the tray and on no other, the weeks the calendar has rows of it in (S2)', async () => {
+      arrangeYear();
+      timetable([
+        Object.assign(masterLessonRow({ isParked: true }), { id: 'parked-with' }),
+        Object.assign(masterLessonRow({ isParked: true }), { id: 'parked-without' }),
+        Object.assign(masterLessonRow({ isParked: false }), { id: 'placed' }),
+      ]);
+      // A Wednesday in the first week and a Friday in the last: the Mondays of the two.
+      tx.calendarLesson.groupBy.mockResolvedValue([{ masterLessonId: 'parked-with', _min: { date: utcDate('2096-08-15') }, _max: { date: utcDate('2096-12-21') } }]);
+
+      await service.create(YEAR_ID, 'Draft v1', testUser());
+
+      expect(tx.calendarLesson.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: { masterLessonId: { in: ['parked-with', 'parked-without'] } } }));
+      const { lessons } = tx.scheduleVersion.create.mock.calls[0][0].data;
+      expect(lessons.map((lesson: VersionLesson) => lesson.calendarWeeks)).toEqual([{ from: '2096-08-13', to: '2096-12-17' }, null, undefined]);
+      expect(Object.keys(lessons[2])).not.toContain('calendarWeeks');
+    });
+
+    it('asks the calendar nothing when no lesson is on the tray', async () => {
+      arrangeYear();
+      timetable([masterLessonRow()]);
+
+      await service.create(YEAR_ID, 'Draft v1', testUser());
+
+      expect(tx.calendarLesson.groupBy).not.toHaveBeenCalled();
     });
 
     it('returns the stored summary with an ISO timestamp', async () => {
@@ -1114,6 +1143,8 @@ describe('ScheduleVersionsService', () => {
         answered?: boolean;
         /** The rows of the moved lesson the move finds. */
         rows?: ReturnType<typeof fridayRows>;
+        /** The rows a lesson on the tray did not have when the version was saved. */
+        tray?: number;
         /** The rows a lesson that is left out loses. */
         swept?: number;
         /** The lesson those rows hung on (the one that is left out, by default). */
@@ -1147,6 +1178,7 @@ describe('ScheduleVersionsService', () => {
                   },
                 ];
           }
+          if (/USING unnest|c\."createdAt" >/.test(text)) return Array.from({ length: input.tray ?? 0 }, () => ({ masterLessonId: OLD_A }));
           if (/DELETE FROM "CalendarLessons" c/.test(text)) return Array.from({ length: input.swept ?? 0 }, () => ({ masterLessonId: input.sweptFrom ?? OLD_C }));
           if (/WITH reconcilable AS/.test(text)) return (input.handWorked ?? []).map((id) => ({ id, pupilMoves: input.pupilMoves?.[id] ?? 0 }));
           if (/json_agg/.test(text)) return input.rows ?? [];
@@ -1162,6 +1194,63 @@ describe('ScheduleVersionsService', () => {
       };
       const sqlOf = (call: unknown[]): string => ((call[0] as { strings?: readonly string[] }).strings ?? []).join('?');
       const executed = (fragment: string) => tx.$executeRaw.mock.calls.find((call) => sqlOf(call).includes(fragment));
+
+      describe('a lesson the version has on the tray keeps the rows it had when the version was saved, and no others (S2)', () => {
+        const trayDelete = () => tx.$queryRaw.mock.calls.filter((call) => /USING unnest/.test(sqlOf(call)) || /c\."createdAt" >/.test(sqlOf(call)));
+        const valuesOf = (call: unknown[]) => (call[0] as { values: unknown[] }).values;
+
+        it('asks for the rows outside the recorded weeks, of the lesson that has the rows now, and reads their hand work also when the lesson is not moved', async () => {
+          // Monday stands on the tray now and in the version, at the same day and hour: nothing about the lesson is written, and its rows are still held to the version.
+          arrangeRestore([asVersionLesson({ ...mondayRow(), isParked: true }, { calendarWeeks: { from: '2096-11-05', to: '2096-11-12' } })]);
+          timetable([{ ...mondayRow(), isParked: true }]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(trayDelete()).toHaveLength(1);
+          expect(valuesOf(trayDelete()[0]!).slice(0, 3)).toEqual([[OLD_A], ['2096-11-05'], ['2096-11-19']]);
+          const read = tx.$queryRaw.mock.calls.find((call) => /WITH reconcilable AS/.test(sqlOf(call)))!;
+          expect(valuesOf(read)[0]).toEqual([OLD_A]);
+          expect(tx.masterLesson.update).not.toHaveBeenCalled();
+        });
+
+        it('leaves a lesson that had no row with none: the recorded span is empty', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: null })]);
+          timetable([mondayRow()]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(valuesOf(trayDelete()[0]!).slice(0, 3)).toEqual([[OLD_A], ['1970-01-01'], ['1970-01-01']]);
+        });
+
+        it('takes the rows made since the save where the version was saved before the weeks were recorded', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true })]);
+          timetable([mondayRow()]);
+          given({ answered: true });
+
+          await service.restore(VERSION_ID, testUser());
+
+          expect(sqlOf(trayDelete()[0]!)).toContain('c."createdAt" >');
+          expect(valuesOf(trayDelete()[0]!).slice(0, 2)).toEqual([[OLD_A], CREATED_AT]);
+        });
+
+        it('counts the rows that go with the removed ones, and asks nothing of the calendar for a version with nothing on the tray', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: null })]);
+          timetable([mondayRow()]);
+          given({ answered: true, tray: 3 });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          expect(result.calendar).toMatchObject({ removed: 3 });
+
+          tx.$queryRaw.mockClear();
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          given({ answered: true });
+          await service.restore(VERSION_ID, testUser());
+          expect(trayDelete()).toHaveLength(0);
+        });
+      });
 
       it('reads the hand work first, takes the rows of a lesson that is left out and deletes the lesson, then writes the lesson that moved over in place and moves its rows', async () => {
         arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow(), { dayOfWeek: 4 })]);
@@ -1433,11 +1522,11 @@ describe('ScheduleVersionsService', () => {
        *
        * Except the band, `id` and `splitOfId` (E6-2b, del 3): they say how the lessons of the version are joined and are no part of what a lesson is, so they decide no
        * lesson's sameness. They are read through the pairing, and have their own tests ("the band of a version"). `removed` is what Ta bort i mängd noted for its Ångra,
-       * and a restore reads none of it.
+       * and a restore reads none of it. `calendarWeeks` is about the lesson's rows and not the lesson: it decides which of them stay ("a lesson on the tray").
        */
       describe.each(['DIRECT', 'DRAFT'] as const)('every field a version carries decides whether a lesson is the same (g518 L-9), in %s', (mode) => {
         type Written = Record<string, any>;
-        const FIELDS: Record<Exclude<keyof VersionLesson, 'id' | 'splitOfId' | 'removed'>, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
+        const FIELDS: Record<Exclude<keyof VersionLesson, 'id' | 'splitOfId' | 'removed' | 'calendarWeeks'>, { change: Partial<VersionLesson>; wrote: (data: Written) => unknown; expected: unknown }> = {
           subjectId: { change: { subjectId: OTHER_SUBJECT }, wrote: (d) => d.subjectId, expected: OTHER_SUBJECT },
           studentGroupId: { change: { studentGroupId: EXTRA_GROUP_ID }, wrote: (d) => d.studentGroupId, expected: EXTRA_GROUP_ID },
           teacherId: { change: { teacherId: CO_TEACHER_ID }, wrote: (d) => d.teacherId, expected: CO_TEACHER_ID },

@@ -474,6 +474,34 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(um) Utkast, then Direkt: a lesson the version has on the tray has since been given the older rows of another lesson: the restore takes them, it does not move them to the tray\'s time', async () => {
+      await inSchool('um', async (s, svc) => {
+        const extra = (data: { dayOfWeek: number; start: string; end: string; isParked?: boolean }) =>
+          owner.masterLesson.create({
+            data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.groupId, teacherId: s.teacherId, dayOfWeek: data.dayOfWeek, startTime: time(data.start), endTime: time(data.end), isParked: data.isParked ?? false },
+          });
+        const leaving = await extra({ dayOfWeek: 2, start: '13:00', end: '14:00' });
+        const tray = await extra({ dayOfWeek: 4, start: '08:00', end: '09:00', isParked: true });
+        await drafted(s, svc);
+        // Taken out of the draft before the version is saved: its published rows are recorded, and are older than the version.
+        await svc.masters.remove(leaving.id, s.admin);
+        const version = await svc.versions.create(s.yearId, 'en på brickan', s.admin);
+        // Laid on the very time of the one taken out, which is what adoption asks for.
+        await svc.masters.update(tray.id, { isParked: false, dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, s.admin);
+        await publishDraft(s, svc);
+        const adopted = await ofLesson(s, tray.id);
+        assert.ok(adopted.length > 0);
+        const older = await owner.calendarLesson.count({ where: { masterLessonId: tray.id, createdAt: { lt: new Date(version.createdAt) } } });
+        assert.equal(older, adopted.length, 'the publication has given the laid lesson the rows of the one that was taken out, which are older than the version');
+        await svc.drafts.switchMode('DIRECT', s.admin);
+        await svc.reach.acknowledge(s.admin);
+
+        const restored = await svc.versions.restore(version.id, s.admin);
+        assert.deepEqual([restored.calendar?.moved, restored.calendar?.removed], [0, adopted.length]);
+        assert.equal((await ofLesson(s, tray.id)).length, 0);
+      });
+    });
+
     await check('(uj) a hand edit that commits while the restore waits for its row is in the safety version: the restore can be taken back without losing it', async () => {
       await inSchool('j', async (s, svc) => {
         await owner.masterLesson.update({ where: { id: s.friday }, data: { dayOfWeek: 4 } });
