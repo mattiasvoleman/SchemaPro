@@ -7,6 +7,7 @@
  *   DIRECT_URL=<ägaren> DATABASE_URL=<app_authenticated> node_modules/.bin/ts-node --transpile-only scripts/bench/first-schedule-lay.ts <schema.json> [--week <vecka.json>] [--dump <det lagda.json>]
  *
  * `--dump` skriver det databasen sedan håller, i veckans egna id:n, så att motorns oberoende kontroll kan läsa samma schema (`unplaced.py check`).
+ * `--read` lägger ingenting: det skriver bara ut det skolan redan håller (brädets väg genom first-schedule-judge.ts), till samma kontroll. En lektion utan sal skrivs med `roomId: null`.
  * En *Ta in* som nekas skriver ingenting; partiet delas då i två halvor tills de nekade brickorna står ensamma.
  * Skriptet vägrar en skola som seedens skydd inte känner igen som Provskolan, och ett bräde som inte är tomt.
  */
@@ -49,11 +50,12 @@ const minutes = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Numb
 const CHUNK = 150;
 
 async function main(): Promise<void> {
+  const readOnly = process.argv.includes('--read');
   const file = process.argv[2];
   const ownerUrl = process.env['DIRECT_URL'];
-  if (!file || file.startsWith('--') || !ownerUrl || !process.env['DATABASE_URL']) throw new Error('Usage: DIRECT_URL=… DATABASE_URL=… first-schedule-lay.ts <schedule.json> [--week <week.json>] [--dump <out.json>]');
+  if ((!readOnly && (!file || file.startsWith('--'))) || !ownerUrl || !process.env['DATABASE_URL']) throw new Error('Usage: DIRECT_URL=… DATABASE_URL=… first-schedule-lay.ts <schedule.json> [--week <week.json>] [--dump <out.json>]');
   Logger.overrideLogger(['error']);
-  const schedule = (JSON.parse(readFileSync(file, 'utf8')) as { lessons: Entry[] }).lessons;
+  const schedule = readOnly ? [] : (JSON.parse(readFileSync(file!, 'utf8')) as { lessons: Entry[] }).lessons;
   const doc = JSON.parse(readFileSync(flag('week') ?? REPO_WEEK, 'utf8')) as WeekDocument;
   // The names the seed gave the week's rows are the same for every run; the ids are not. So a row of the database is found by its names.
   const plan = planProvskola(doc, PROVSKOLAN);
@@ -89,7 +91,7 @@ async function main(): Promise<void> {
   const yearId: string = (await owner.query(`SELECT id FROM "AcademicYears" WHERE "schoolId" = $1 AND "isActive"`, [admin.schoolId])).rows[0].id;
   // Only onto an empty board: the parts are written one after another, so a board that already holds lessons can be left half written when a post runs out of bricks.
   const standing: number = (await owner.query(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "schoolId" = $1 AND "academicYearId" = $2`, [admin.schoolId, yearId])).rows[0].n;
-  if (standing > 0) throw new Error(`The board is not empty (${standing} lessons): run npm run db:seed-provskola -- --reset first.`);
+  if (standing > 0 && !readOnly) throw new Error(`The board is not empty (${standing} lessons): run npm run db:seed-provskola -- --reset first.`);
   const user: AuthenticatedUser = { authId: admin.authId, role: Role.SCHOOL_ADMIN, userId: admin.id, schoolId: admin.schoolId, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false };
 
   const roomIds = new Map((await owner.query(`SELECT id, name FROM "Rooms" WHERE "schoolId" = $1`, [admin.schoolId])).rows.map((row) => [row.name as string, row.id as string]));
