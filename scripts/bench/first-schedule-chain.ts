@@ -8,6 +8,8 @@
  *   (`--per-unit 0` är alla landningar); `--passes` tar de överblivna ett varv till så länge något läggs. `--product` kör i stället produktens egen omgång, *Får flytta* (`fillByMoving`), med
  *   högst `--max-moved` flyttade i allt, över samma överblivna och i samma två världar.
  *
+ *   `--dump <fil>` (M15) skriver det som står efter den SISTA kedjegränsen i den öppna världen, i samma form som fyllningens dump.
+ *
  *   <veckan.json>  en vecka ur first-schedule-export.py (eller form_week.py)
  *   <dumpen.json>  vad first-schedule-fill.ts --dump skrev för samma vecka: det lagda och de överblivna
  *
@@ -89,6 +91,7 @@ async function main(): Promise<void> {
   const maxCandidates = Number(flag('candidates', '300'));
   const passes = Number(flag('passes', '1'));
   const chains = flag('chains', '1,2').split(',').map(Number);
+  const dumpTo = flag('dump', '');
   if (out) writeFileSync(out, '');
 
   const doc = JSON.parse(readFileSync(weekFile, 'utf8'));
@@ -214,12 +217,19 @@ async function main(): Promise<void> {
         placedByMoves: placedBy,
         leftAfter: remains.length,
         searches,
-        classesWithoutBreak: classesWithoutBreakAmong(world.data, standing).length,
+        // Class days with no lunch break on the board the chain leaves: as the board asks it (the lessons Generera keeps, so a lesson handed over counts for nothing), and with
+        // every lesson that stands counted (what the pupils would get if the board were published as it is).
+        classesWithoutBreak: classesWithoutBreakAmong({ ...world.data, lessons: standing }, standing).length,
+        classesWithoutBreakAllLessons: classesWithoutBreakAmong({ ...world.data, lessons: standing.map((lesson) => ({ ...lesson, isLocked: true })) }, standing).length,
         ms: Date.now() - started,
         load: load(),
       };
       console.log(`# chain ${JSON.stringify(row)}`);
       if (out) appendFileSync(out, `${JSON.stringify(row)}\n`);
+      if (dumpTo && variant === 'öppet' && chain === chains[chains.length - 1]) {
+        const own = standing.filter((lesson) => requirementOf.has(lesson.id.split('#')[0]!));
+        writeFileSync(dumpTo, JSON.stringify({ week: dump.week, rounds: dump.rounds, laid: own.map((lesson) => ({ key: lesson.id, requirementId: lesson.id.split('#')[0], nth: Number(lesson.id.split('#')[1]), dayOfWeek: lesson.dayOfWeek, startMinutes: lesson.startMinutes, endMinutes: lesson.endMinutes, roomId: lesson.roomId })), left: remains }));
+      }
     }
   }
 }

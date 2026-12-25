@@ -7689,6 +7689,8 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
 | `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
+| `optimization-engine/benchmarks/unplaced.py`, `optimization-engine/benchmarks/unplaced_engine.py` | M15's measurement of how many lessons a week can be laid when some may be left out, by a model of its own and by the engine's (§35.26); run by hand. |
+| `scripts/bench/first-schedule-lay.ts` | M15: lays a finished schedule on Provskolan through *Ta in*, the board's judge (§35.26); run by hand. |
 | `scripts/bench/unit-engine.py` | E16's measurement of a subject's groups at one time, written as parallel blocks in the engine's request (§35.17); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
@@ -8082,7 +8084,7 @@ What is left is in the years with groups, and for a reason that has not changed:
 
 ### 35.14 What a chain of one or two moves lays of what is left (E15, omgång 18, step 0)
 
-*Lägg det som går* leaves some bricks unlaid (§35.13). **The ceiling: a chain of one or two moves lays at most 27 to 37 % of what is left, and only if the lessons in the way may move.** `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings.
+*Lägg det som går* leaves some bricks unlaid (§35.13). **The ceiling: a chain of one or two moves lays at most 27 to 37 % of what is left, and only if the lessons in the way may move.** `scripts/bench/first-schedule-chain.ts` takes what `first-schedule-fill.ts --units --grow --dump` wrote and asks *Gör plats*'s own search (`searchMakeRoom`), one brick at a time and each laid chain standing for the next, for a chain that moves at most one or at most two lessons. The judge has no database here and says yes: these are ceilings. **They are also ceilings for a second reason, found by M15 (§35.26): the chain leaves classes with no lunch break.** The board's lunch rule counts only the lessons Generera would keep, so a lesson handed over counts for nothing in it; with every lesson counted, the board a chain of two leaves on the highest-year-first fill has 11 class days with no break on `n9-g6`, 13 on M10's week, and some on the week in a real school's form as well. The script's own count of classes without a break could only answer 0 until M15, since it asked a world with no lessons in it. The move round of the table below asks the same rule of the same kind of board; its boards were not counted.
 
 | Week, order of the years | Left by the fill | One move | At most two moves |
 |---|---|---|---|
@@ -8451,6 +8453,123 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 **What the list does not read.** A post whose lessons are all placed by hand is not in the request (the gateway sends what is left to place), so a teacher who is only busy on one is not seen as shared.
 
 **Not measured.** More runs of either variant; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
+
+### 35.26 Lay as many lessons as go: optional lessons and a large neighbourhood search (M15, omgång 21, step 0)
+
+**The question.** Generera lays every lesson or answers that it cannot (§35.1–35.10), and the board's fill stops short (§35.11–35.23). M15 asks whether the engine lays more than the board when lessons may be left out, with the board's schedule as its start. Only measurements: nothing in `app/` changes.
+
+**The roads.** A, B and C run a model of their own in `optimization-engine/benchmarks/unplaced.py`, which gives every lesson a literal *placed* and maximises their number. It holds the frames, the closed times, teachers, rooms, groups that share pupils, blocks, the changeover, the lunch and the cap of lessons a day; it does not hold travel, rasts, servings, the dining hall's seats, teacher work rules, distribution, co-teachers, closed times of rooms or classes, locked lessons or pins, none of which these weeks have (a week with one of them is refused by name). It counts rooms by class, the rooms every lesson treats alike; where a class may be asked for both by a lesson of every week and by one of odd or even weeks, each of its rooms is a class of its own, since a lesson of every week needs one room free in both.
+
+- **A**: the whole week as one search, the start as its hint. **C**: A with no hint.
+- **B**: a large neighbourhood search over that model: the start stands, a neighbourhood is freed and laid again with as many lessons as go, up to 4 s a step.
+- **E**: B's search with the **engine's own model** as each step (`benchmarks/unplaced_engine.py`): the rest of the week pinned, the neighbourhood free and one more lesson added, built by `SchedulerSolver._build_model` and searched directly. A step lays all of it or changes nothing. E was measured with the pinned lessons' rooms **free** (as `years.step_request` holds a year) and with their rooms **held**.
+- **E2**, a faster E: several lessons or blocks added a step (one more after a step that finds them, half as many after one proved impossible), one proved not to fit drawn less often, and the rooms **free until two steps in a row that add nothing run out of time**, then held, free rooms tried again later. Holding the rooms throughout had ended 1.7 points behind B on the large week.
+
+**The weeks** are §35.11's whole school's week (724 lessons), `n9-g6-m0-s1` (207), and the week in a real school's form (shares only). Every run in the table has 540 s unless its row says otherwise, and 8 workers on an 8-core laptop, one run at a time. The load from other programs was not under control, so a count is a lower bound.
+
+**The start.** Before L1 the board's fill and chain, run in memory, laid 699 of 724 with class days that have no lunch break (§35.14). The largest part of that which keeps every rule is 693 (95.7 %), and every road starts from it. L1 (#784) is the product's fix. What counts is only a week that both `validate_schedule.py` and the engine, with every lesson pinned, accept. Both are needed: a first run of E that dropped the pairs of groups with no lesson in the step left class days with no lunch break, which the engine refused and `validate_schedule.py` then passed, as it read a class's lunch from the lessons filed under the class alone. Since #788 it reads a class's lunch from every lesson its pupils have, through the groups that share them, and counts the time before and after each lesson; where it is still milder than the engine is written in its module text. The cap of lessons a day (`maxLessonsPerDayPerGroup`) the validator counts itself, for each group a lesson stands on, weekday and odd or even week, as the engine does; the engine's check of pinned lessons alone does not show it, since its cap does not count locked lessons.
+
+| Road | 724 lessons | share | 207 lessons | school's form |
+| --- | --- | --- | --- | --- |
+| start † | 693 | 95.7 % | | 91.2 % |
+| A | 707, 707, 707 | 97.7 % | 207, 207, 207 | |
+| B | 713, 717, 709 | 98.5 % | 207 | 98.7, 98.6, 98.7 % |
+| C | | | 207, 207 | 98.3 % |
+| E, rooms free | 714, 704, 712 | 98.1 % | | 91.2 % |
+| E, rooms held | 701, 701 | 96.8 % | | 96.9, 96.0 % |
+| E2 | 707, 709, 708 | 97.8 % | | 96.1, 96.1, 96.6 % |
+| B, 1 200 s | 716 | 98.9 % | | |
+| E rooms free, 1 200 s | 714 | 98.6 % | | |
+| Generera | | | 207 | |
+
+† The board's schedule laid in memory, cut to the part that keeps every rule, each lesson at its time. On the school's form the fill and chain had laid 97.4 % there. The cut takes what breaks the cap of lessons a day, **which the board does not read**, halves of parallel blocks, which the script in memory does not give the board, and class days with no lunch break (before L1). 91.2 % is not a figure for what the board lays.
+
+The gate was 2 points over the board's end. Against 699 (96.5 %) B's mean above is 1.9 points over, **under the gate** (its runs are 2.5, 1.9 and 1.4 over). An earlier version of this section said that 699 could not be had once L1 was in. That was wrong: in memory, with L1 in, the fill laid 687 and the chain 699, with no class day without a lunch break and both checks passed. The rule was therefore set again, before B's figures, against the board's whole road: *What the rule gives*, below.
+
+**The board's whole road, with L1 in** (2026-12-25). Measured through the judge as in §35.18 to §35.23 (`first-schedule-judge.ts`: the rounds with up to 30 lessons moved, *Lås upp*, *Får flytta*, *Gör plats* by hand with the room field, one press of *Lägg det som blev över*), which gives the school its parallel blocks and its odd and even weeks. Three runs a week, and three more on the school's form (4–6, taken when B's figures fell within 0.5 points of the bar, below), Provskolan seeded anew each time, its rooms with the seed's mixed names. *Laid* is what stands on the board; *valid* is the largest part of it, each lesson at its own time, that both checks accept. *Services* is the time of the proposals and the *Ta in*. *Presses* are a *Föreslå* and a *Ta in* for each round that laid, a *Föreslå* for one that did not, each action of the hand and the one press.
+
+| Run | 724: laid | valid | services | presses | school's form: laid | valid | services | presses |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 694 | 687 | 93 s | 118 | 95.0 % | 91.5 % | 246 s | 118 |
+| 2 | 689 | 685 | 100 s | 151 | 96.5 % | 93.6 % | 157 s | 100 |
+| 3 | 691 | 684 | 91 s | 139 | 97.7 % | 94.4 % | 217 s | 97 |
+| 4 | | | | | 97.4 % | 93.6 % | 123 s | 77 |
+| 5 | | | | | 96.4 % | 92.9 % | 179 s | 104 |
+| 6 | | | | | 96.8 % | 92.2 % | 209 s | 103 |
+| mean | 691 (95.5 %) | 685 (94.7 %) | 95 s | 136 | 96.6 % | 93.0 % | 189 s | 100 |
+
+Most presses are the hand's (*Gör plats*): 95 to 127 of them on the large week for 1.1 points over the chain, 50 to 91 on the school's form for 0.5. Before that the chain adds 3 to 6 lessons on the large week, and 0.5 to 1.6 points on the school's form.
+
+**699 is not what the board's road lays.** 699 came from `first-schedule-chain.ts` in its open world: a chain of one or two moves of its own, over what the fill laid in memory, with no judge and no database, and the script's header calls its figures a ceiling. It is not the product's *Får flytta*. There the chain added 12 lessons; through the judge it adds 3 to 6. How much of the difference is the judge, the search and the limit on moves was not told apart.
+
+**The cap of lessons a day.** The board does not read it (it is sent to the engine only), so its weeks on the school's form break it, and that is nearly all of what lies between laid and valid there. The rule below therefore holds B to what the board **lays** on the school's form: the valid part is too low a bar, since a board that knew the cap would have laid those lessons elsewhere, somewhere between the two figures, and what it lays is its upper bound. No step of the board's road asks the engine (`first-schedule-judge.ts` and the services it runs call none), so these laid figures stand for the same week without the cap too.
+
+**B as the app would run it, from an empty week** (2026-12-25). The first part of the job was written (not merged): the app's own search, 8 workers, 180 s, from nothing. Three variants were fixed before the runs: the rooms counted by class and then exactly (*two parts*), the search judged all the way by the number that got a room (*true count*), and the board's fill laid in memory first and the search from that (*from the fill*; the fill was the board's through the judge, its valid part, 88.9 to 91.9 % of the school's form and 93.8 to 95.7 % of the large week). On the large week no class is asked for both ways, so the first two are the same code there.
+
+**That search's step had no cap of its own.** Its limits were CP-SAT's deterministic time, which does not bind with several workers (a step ran 13 units against a limit of 2), and the whole time left of the job, so one step could take what was left of the budget: 2 to 17 steps in 180 s. With a cap of 4 s of wall time a step, as the measurement model has, it runs 59 to 79. The figures that count are those with the cap, which is the code that would be built; the others stand below them.
+
+**One variant decides**, chosen before seeds 4 to 6 were opened: *two parts*, from an empty week, with the cap. It was chosen for being the simplest and safest to build, not by tenths: the true count needs one more search of its own, and its repair steps never gave anything in any logged run; from the fill needs the gateway to run the board's fill before the job, and that fill does not follow the cap of lessons a day and sometimes lays a lesson in a room of the wrong kind. Its figure is lessons that each have a real room.
+
+With the cap of 4 s (placed, then the one-minute load on 8 cores at the start and the end):
+
+| Seed | 724, two parts | 724, from the fill | form, **two parts** | form, true count | form, from the fill |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 707 (12/22) | 711 (14/21) | 98.3 % (19/12) | 98.3 % (22/14) | 97.7 % (14/14) |
+| 2 | 710 (16/17) | 709 (10/13) | 98.1 % (15/16) | 98.3 % (16/13) | 97.9 % (13/10) |
+| 3 | 703 (7/31) | 710 (9/24) | 98.3 % (9/8) | 98.2 % (29/18) | 98.1 % (18/9) |
+| 4 | | | 98.3 % (11/15) | 97.8 % (15/23) | 97.8 % (22/8) |
+| 5 | | | 97.9 % (7/12) | 98.2 % (12/18) | 98.3 % (18/8) |
+| 6 | | | 98.1 % (8/13) | 98.3 % (13/14) | 98.2 % (14/14) |
+| mean | 706.7 | 710.0 | **98.16 %** | 98.18 % | 98.00 % |
+
+Without the step's cap, seeds 1 to 3:
+
+| Seed | 724, two parts | 724, from the fill | form, two parts | form, true count | form, from the fill |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 686 | 701 | 97.8 % | 98.0 % | 95.6 % |
+| 2 | 691 | 703 | 95.4 % | 96.9 % | 95.8 % |
+| 3 | 640 | 705 | 90.0 % | 93.7 % | 97.6 % |
+
+Every run passed both checks, the cap of lessons a day counted. After 120 s the runs with the step's cap stood at 699 to 707 (two parts) and 707 to 709 (from the fill) on the large week.
+
+**The load did not change what the search got done.** The measurement model's run from the fill, seed 2, the school's form, made 66 to 71 steps before and after these batches, at one-minute loads from 8 to 22, against 68 in the earlier quiet run (7.5 to 8.9).
+
+**What the rule gives.** The rule, set before B's figures: B as the app would run it, from an empty week, 180 s, lays (mean of three runs) at least 2 points more than the board's whole road lays on the school's form, and no fewer than 699 on the large week. A mean within 0.5 points of the bar takes three more runs for both and the mean of six, the bar counted anew from the board's six. A mean under the bar but more than 2 points over the board's valid part takes one measurement more, without the cap of lessons a day, and its outcome stands. The bar was first 96.4 + 2 = 98.4 %, the board's mean of three, and then 96.6 + 2 = 98.6 % from its six. On the large week the deciding variant's mean is 706.7, over 699. On the school's form it is 98.16 %, **under the bar** by 0.46 points, and every other variant is under it too. It is more than 2 points over the board's valid part (93.0 %), so the rule takes one more measurement, without the cap of lessons a day, which the board does not read.
+
+**Without the cap of lessons a day** (the rule's last step). The deciding variant only, six seeds, 180 s, with `maxLessonsPerDayPerGroup` taken out of the week and nothing else changed. The board does not read the cap, so its six runs stand.
+
+| Seed | 1 | 2 | 3 | 4 | 5 | 6 | mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| school's form | 99.0 % | 98.5 % | 98.3 % | 98.6 % | 98.7 % | 98.1 % | **98.54 %** |
+| load, start/end | 8/9 | 9/9 | 9/16 | 16/9 | 9/10 | 10/16 | |
+
+Every run passed both checks. The measurement model's run from the fill made 70 steps before these and 67 after.
+
+**The outcome: B is not built.** The bar is the board's mean of six plus 2, 98.62 %; B's mean without the cap is 98.54 %, 0.08 points under it. The rule said the outcome of this step stands however close, and it does. Two things about how close. The seeds lie 0.9 points apart (98.1 to 99.0 %), so the measurement does not tell B's mean and the bar apart. And the bar counts what stands on the board, as the rule said, the board's lessons with no room among them, while B's figures count only lessons with a room. Counted without those the bar would be 98.50 % and B's mean would pass it. The bar was stated as what the board lays and is kept so.
+
+**E failed on the school's form in its first version.** With the pinned lessons' rooms left free every step ran out of time, also those that added nothing, so the run ended where it started: at each step the engine decides the room of every lesson of the week again, the model growing with every room for each pinned lesson, and one such step takes 8.7 s against the step's 4. A hint of every room changes nothing; with the pinned rooms held the same step takes 0.3 s. Held rooms help there and cost on the large week, where an added lesson then has fewer rooms to go to.
+
+**How fast.** After 30, 120 and 540 s: B 700, 704, 709 (the third run) and E with free rooms 695–698, 700–702, 704–714 on the large week; E2 696–697, 699–702, 707–709. On the school's form B is at 96.5–97.3 % after 30 s and 98.5–98.7 % after 120 s, where it stops; E2 is at 91–92 % after 30 s, 92–94 % after 120 s and 96–97 % at 540 s, still climbing, as E with held rooms is. E gains a lesson or a block a step, B many. E2 gained one lesson a step on the large week, where asking for more never paid, and 1.4 to 1.5 on the school's form, where it held the rooms after half a minute.
+
+**The most the large week can hold is 719, not 724.** One teacher has 24 lessons of 90 minutes in years 4 to 7. With one Friday afternoon closed, the first start at 08:15, the last end at 14:30 (Friday 12:30) and 5 minutes between lessons, at most 19 of them fit (CP-SAT on the teacher alone, and counted by hand: 4 + 4 + 4 + 4 + 3). Provskolan's week is this week. The week check calls it `TIGHT` (one teacher full at 92 %), not impossible: minutes that fit do not say that lessons fit.
+
+**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18, E2 10 to 12).
+
+**What moves.** Of the start's lessons, the share still at its time at the end: large week A 34–52 %, B 31–36 %, E with free rooms 11–12 %, E with held rooms 25–29 %, E2 11 %; school's form B 47–49 %, E with held rooms 28–31 %, E2 27–31 %. At the same time in the same room: large week B 7–9 %, E and E2 2–4 %; school's form B 19 %, E and E2 2–3 %. This is a mode for a first schedule, not for one a school already works with.
+
+**Through the judge.** B's two first results (717 and 713) were laid on Provskolan with *Ta in*: every lesson, none refused, none without a room, no class day without a lunch break, and the database's own week read back and checked.
+
+**Earlier figures.** §35.18 to §35.23 give the board's lessons out of 724, where 719 is the most, and their ends may hold class days with no lunch break (§35.14).
+
+**The room count.** B's first runs counted the rooms by class throughout, so a lesson could be counted as laid with no room free in all its weeks. The dump left such a lesson out, so the weeks of those runs hold both checks, at 99.1–99.5 % on the school's form. With the count above, B ends at 98.6–98.7 % there: the model is larger and the search slower to gain. The table's figures for B are these; C's on the school's form is from before it.
+
+**From an empty week.** Does the job need the board's fill, which lives in the web, as its start? The rule, set before measuring: no, if an empty start is at most 1 point behind the fill on each of the two hard weeks. On the large week, which has no odd or even weeks, B from nothing laid 698, 701 and 709 in 180 s (702.7) against 708, 701 and 707 (705.3) from the fill, 0.4 points behind, on a loaded computer. On the school's form the count above lays only 36–55 % in 180 s from nothing. In two parts it lays 97.9 %: 120 s with the rooms counted by class (`--pooled-rooms`), then 60 s with the count above from what the first part laid (`--hint`), against 98.6 % from the fill in the same 180 s, each run begun at a load under 10; the second part added nothing. **So a job would start empty**, in two parts, and take no fill from the board.
+
+**What it decides.** A is dropped: it is under the gate. The rule for E, set before E2 was measured: the engine's own model if its mean is at most 1 point behind B's on each of the two hard weeks and no run stands still. E2 passes the large week (97.8 against 98.5 %) and fails the school's form (96.3 against 98.7 %, its three runs within half a point of each other). No run stood still. E2 is no better than E was on either week (97.8 against 98.1 % with free rooms, 96.3 against 96.4 % with held ones): what a step costs is the engine's model of the whole week, and asking it for more lessons at a time does not change that.
+
+**E2's counts are lower bounds.** Other programs ran at the same time; the one-minute load on 8 cores, at the start and the end of each run, was 6 and 26, 9 and 14, 5 and 15 on the large week, and 14 and 6, 26 and 9, 14 and 5 on the school's form. B's runs on the large week were loaded in part too; those on the school's form began at a load under 10. No E2 run was made on a quiet computer: the gap on the school's form is 2.4 points, and B has passed E2's mean there after 30 s.
+
+**Decided: B is not built** (*What the rule gives*, above), and E, the engine's own model, fails the school's form (*What it decides*, above), so no such search is added to the engine. The first schedule is taken on the board's road instead: one press, *Lägg ett första schema*, that runs the rounds, the chain and the passes of §35.18 to §35.22. It is not built yet. The figures above stand as measurements; on the large week that road lays 691 of 724 (95.5 %) where B from an empty week lays 706.7.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
