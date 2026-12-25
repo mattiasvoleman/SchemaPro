@@ -194,3 +194,82 @@ class TestThePupilsAreTakenLongerThanTheLesson:
         payload = _payload([_post(FRENCH, FRENCH_7, SARA, minutesAfter=15)])
         assert _meal_lines(payload, [_lesson(FRENCH, "10:00", "11:00")], "11:00", "11:30")
         assert _meal_lines(payload, [_lesson(FRENCH, "10:00", "11:00")], "11:15", "11:45") == []
+
+
+def _placed(start: str, day: int = 1, group: str = CLASS_7A) -> dict[str, object]:
+    return {"studentGroupId": group, "dayOfWeek": day, "startTime": f"{start}:00"}
+
+
+class TestAMealTheSchoolPlacedByHand:
+    """lunchPlacements: the engine keeps the meal where the school put it, in the window or not, and on a lock the school let stand over it."""
+
+    def _lines(self, lock: dict[str, object], pin: str, **extra: object) -> list[str]:
+        payload = _payload([_post(MATHS, CLASS_7A, TOVE)], fixedLessons=[lock], lunchPlacements=[_placed(pin)], **extra)
+        grid = SchedulerSolver(_settings())._grid
+        request = OptimizeScheduleRequest.model_validate(payload)
+        lines = validate(grid, request, [_lesson(MATHS, "08:00", "09:00")])
+        return [line for line in lines if CLASS_7A in line and "day index 0" in line]
+
+    def test_outside_the_window_it_is_the_meal(self) -> None:
+        assert self._lines(_lock(CLASS_7A, "10:30", "13:00"), "13:00") == []
+
+    def test_on_a_lock_let_stand_over_it(self) -> None:
+        assert self._lines(_lock(CLASS_7A, "10:30", "13:00", exemptFromLunch=True), "11:15") == []
+
+    def test_on_any_other_lock_it_is_taken(self) -> None:
+        assert self._lines(_lock(CLASS_7A, "10:30", "13:00"), "11:15") == [f"group {CLASS_7A}, day index 0: the lunch placed by hand is taken"]
+
+    def test_a_lock_let_stand_still_takes_the_window_from_a_meal_nobody_placed(self) -> None:
+        payload = _payload([_post(MATHS, CLASS_7A, TOVE)], fixedLessons=[_lock(CLASS_7A, "11:00", "12:00", exemptFromLunch=True)])
+        assert any(CLASS_7A in line for line in _lunch_lines(payload, [_lesson(MATHS, "08:00", "09:00")]))
+
+    def test_the_meals_of_the_answer_say_the_same(self) -> None:
+        payload = _payload([_post(MATHS, CLASS_7A, TOVE)], fixedLessons=[_lock(FRENCH_7, "10:30", "13:00", exemptFromLunch=True)], lunchPlacements=[_placed("12:45")])
+        grid = SchedulerSolver(_settings())._grid
+        request = OptimizeScheduleRequest.model_validate(payload)
+        meals = [
+            ScheduledLunch(studentGroupId=CLASS_7A, dayOfWeek=day, startTime="12:45:00" if day == 1 else "11:00:00", endTime="13:15:00" if day == 1 else "11:30:00")
+            for day in grid.schedule_days
+        ] + [ScheduledLunch(studentGroupId=CLASS_7B, dayOfWeek=day, startTime="11:00:00", endTime="11:30:00") for day in grid.schedule_days]
+        assert lunch_problems(grid, request, [_lesson(MATHS, "08:00", "09:00")], meals) == []
+
+
+class TestWhatTheTestsAboveLetThrough:
+    """Mutants that survived them: the pair read one way, the walk asked of one weekday or of a stage that holds the whole group, the cap widened to the takers."""
+
+    def test_the_pair_is_read_both_ways(self) -> None:
+        posts = [_post(MATHS, CLASS_7A, TOVE), _post(FRENCH, FRENCH_7, SARA)]
+        lessons = [_lesson(MATHS, "10:00", "11:00"), _lesson(FRENCH, "11:00", "12:00")]
+        lines = _lunch_lines(_payload(posts, groupConflicts=[[FRENCH_7, CLASS_7A]]), lessons)
+        assert any(f"group {CLASS_7A}, day index 0" in line for line in lines)
+
+    @pytest.mark.parametrize(
+        ("years", "weekday"),
+        [((6, 7), None), ((7, 7), 3)],
+        ids=["a frame that holds only some of the group's years", "a frame of another weekday"],
+    )
+    def test_the_walk_of_any_frame_their_years_touch(self, years: tuple[int, int], weekday: int | None) -> None:
+        frame = _frame(15) if weekday is None else {**_frame(15), "dayOfWeek": weekday}
+        posts = [_post(MATHS, CLASS_7A, TOVE, minGradeLevel=years[0], maxGradeLevel=years[1]), _post(FRENCH, FRENCH_7, SARA, minutesPerLesson=20)]
+        lessons = [_lesson(MATHS, "10:00", "11:00"), _lesson(FRENCH, "11:40", "12:00")]
+        assert [line for line in _lunch_lines(_payload(posts, frameTimes=[frame]), lessons) if CLASS_7A in line]
+
+    def test_the_cap_still_counts_the_class_s_own(self) -> None:
+        posts = [_post(MATHS, CLASS_7A, TOVE), _post(FRENCH, FRENCH_7, SARA)]
+        payload = _payload(posts, rules={"maxLessonsPerDayPerGroup": 1})
+        grid = SchedulerSolver(_settings())._grid
+        request = OptimizeScheduleRequest.model_validate(payload)
+        assert validate(grid, request, [_lesson(MATHS, "09:00", "10:00"), _lesson(FRENCH, "13:00", "14:00")]) == []
+
+
+def test_a_day_the_class_is_away_owes_it_no_meal() -> None:
+    away = {"id": str(uuid4()), "resourceKind": "STUDENT_GROUP", "resourceId": CLASS_7A, "dayOfWeek": 1, "startTime": "00:00:00", "endTime": "23:59:00", "kind": "UNAVAILABLE"}
+    grid = SchedulerSolver(_settings())._grid
+    request = OptimizeScheduleRequest.model_validate(_payload([_post(MATHS, CLASS_7A, TOVE)], constraints=[away]))
+    meals = [
+        ScheduledLunch(studentGroupId=owner, dayOfWeek=day, startTime="11:00:00", endTime="11:30:00")
+        for owner in (CLASS_7A, CLASS_7B)
+        for day in grid.schedule_days
+        if (owner, day) != (CLASS_7A, 1)
+    ]
+    assert lunch_problems(grid, request, [_lesson(MATHS, "09:00", "10:00", day=2)], meals) == []
