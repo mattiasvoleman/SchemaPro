@@ -31,6 +31,7 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowLeftRight, Copy, Loader2, Lock, Merge, PanelRight, ParkingSquare, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { withEnd, withStart } from "@/lib/end-follows-start";
 import { runsInWeek, weeksOfYear } from "@/lib/placement-weeks";
 import type { LessonRecurrence, MasterLesson, Person, Room } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -67,6 +68,9 @@ export interface LessonEditDraft {
   dayOfWeek: string;
   startTime: string;
   endTime: string;
+  /** What End follows Start by (lib/end-follows-start.ts). */
+  lengthMinutes?: number;
+  endByHand?: boolean;
   /** A room id, or the page's "no room" value. */
   roomId: string;
   /** A teacher id, or the page's "no teacher" value. */
@@ -307,7 +311,7 @@ export function LessonEditDialog({
               {...marked(marks.time)}
               className={markedClass(marks.time)}
               value={draft.startTime}
-              onChange={(e) => edit({ ...draft, startTime: e.target.value })}
+              onChange={(e) => edit(withStart(draft, e.target.value))}
             />
           </div>
           <div className="space-y-2">
@@ -318,7 +322,7 @@ export function LessonEditDialog({
               {...marked(marks.time)}
               className={markedClass(marks.time)}
               value={draft.endTime}
-              onChange={(e) => edit({ ...draft, endTime: e.target.value })}
+              onChange={(e) => edit(withEnd(draft, e.target.value))}
             />
           </div>
           <div className="space-y-2">

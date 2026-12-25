@@ -17,6 +17,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Lock, Sparkles } from "lucide-react";
+import { withEnd, withProposedTime, withStart } from "@/lib/end-follows-start";
 import type { OpenSlotMatch } from "@/lib/placement-search";
 import type { LessonRecurrence, Person, Room, StudentGroup, Subject } from "@/lib/types";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
@@ -59,9 +60,8 @@ export interface CreateDraft {
   recurrence: LessonRecurrence;
   startDate: string;
   endDate: string;
-  /** The length End follows Start with, in minutes: read from the two clocks the first time Start changes. */
+  /** What End follows Start by (lib/end-follows-start.ts). */
   lengthMinutes?: number;
-  /** End has been written by hand, so it stays where the person put it. */
   endByHand?: boolean;
 }
 
@@ -69,27 +69,6 @@ function minutesToHHMM(minutes: number): string {
   const h = String(Math.floor(minutes / 60)).padStart(2, "0");
   const m = String(minutes % 60).padStart(2, "0");
   return `${h}:${m}`;
-}
-
-/** 600 for "10:00"; null while a time field is empty or half typed. */
-function minutesOfField(value: string): number | null {
-  const match = /^(\d{2}):(\d{2})/.exec(value);
-  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
-}
-
-/**
- * The draft with a new start. End comes along, so that the lesson keeps its length, until End has been written by hand: a start moved from 08:00 to 07:00 under an end that
- * stayed at 09:00 saved a lesson of two hours without saying so.
- */
-function withStart(draft: CreateDraft, startTime: string): CreateDraft {
-  if (draft.endByHand) return { ...draft, startTime };
-  const from = minutesOfField(draft.startTime);
-  const to = minutesOfField(draft.endTime);
-  const lengthMinutes = draft.lengthMinutes ?? (from !== null && to !== null && to > from ? to - from : undefined);
-  const start = minutesOfField(startTime);
-  // A field that is empty or half typed moves nothing, and the length is kept for the next whole clock.
-  if (start === null || lengthMinutes === undefined) return { ...draft, startTime, lengthMinutes };
-  return { ...draft, startTime, lengthMinutes, endTime: minutesToHHMM(Math.min(start + lengthMinutes, 23 * 60 + 59)) };
 }
 
 export interface CreateLessonDialogProps {
@@ -146,16 +125,13 @@ export function CreateLessonDialog({
 
   const applySlot = (match: OpenSlotMatch) => {
     if (!draft) return;
-    onDraftChange({
-      ...draft,
-      dayOfWeek: String(match.dayOfWeek),
-      startTime: minutesToHHMM(match.startMinutes),
-      endTime: minutesToHHMM(match.endMinutes),
-      teacherId: match.teacherId,
-      // A proposed time is a pair of clocks: End follows Start from it again.
-      lengthMinutes: match.endMinutes - match.startMinutes,
-      endByHand: false,
-    });
+    onDraftChange(
+      withProposedTime(
+        { ...draft, dayOfWeek: String(match.dayOfWeek), teacherId: match.teacherId },
+        match.startMinutes,
+        match.endMinutes,
+      ),
+    );
   };
 
   const toggleExtraGroup = (groupId: string) => {
@@ -445,7 +421,7 @@ export function CreateLessonDialog({
                 type="time"
                 value={draft.endTime}
                 onChange={(e) =>
-                  onDraftChange({ ...draft, endTime: e.target.value, endByHand: true })
+                  onDraftChange(withEnd(draft, e.target.value))
                 }
               />
             </div>
