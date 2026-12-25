@@ -333,6 +333,21 @@ function standsAsAsked(row: Row, patch: MassEditPatchDto): boolean {
 }
 
 /**
+ * Whether a change takes a standing lesson out of hours it held: another day or clock, set aside, or an exemption said again. Only such a change can give a class back a break that an earlier
+ * lesson of the request was told is taken. A lesson that stood on the tray held no hours (a park's Ångra frees nothing, and is at its statement budget).
+ */
+function freesItsHours(row: Row, patch: MassEditPatchDto): boolean {
+  if (row.isParked) return false;
+  return (
+    patch.isParked === true ||
+    patch.exempt !== undefined ||
+    (patch.dayOfWeek != null && patch.dayOfWeek !== row.dayOfWeek) ||
+    (patch.startTime != null && minutesOfClock(patch.startTime) !== minutes(row.startTime)) ||
+    (patch.endTime != null && minutesOfClock(patch.endTime) !== minutes(row.endTime))
+  );
+}
+
+/**
  * The refusal of a card's undo whose block has lost a lesson since the move: the lock the move put on is not all that can be taken off, for a lesson of the block has been set aside
  * (g545 L-6). The card is not whole any more, and the sentence says which lesson is missing and what to do. The code is the card's own (BLOCK_CARD_STALE: it does not stand as it was read),
  * with the lesson ids in `params.lessonIds`, which the 409 of a request told to cancel carries on as `missingLessonIds`; it is a refusal of this card and not an end of the request, so `PARK` does not set it aside (a card never is) and `CANCEL` says it in its 409.
@@ -829,8 +844,10 @@ export class MassEditService {
     // finished week (and of the lessons set aside, which is why this stands after them).
     const said = outcome.applied.flatMap(({ item, result }) => (item.card ? ((result as CardWrite | null)?.moved?.warnings ?? []) : ((result as UpdateMasterLessonResult | null)?.warnings ?? [])));
     const lunch = said.filter((warning): warning is LunchWarning => warning.code === LUNCH_BREAK_TAKEN);
-    const lunchWorld = lunch.length === 0 ? null : await lunchWorldOf(tx, user, yearId, requireSchoolId(user));
-    const still = new Set(lunchWorld === null ? [] : (await lunchWarningsThatHold(tx, lunchWorld, lunch)).map((warning) => JSON.stringify(warning.params)));
+    // With no lesson that left its hours, every warning stands as it was told, and nothing is read for them.
+    const freed = parked.length > 0 || outcome.applied.some(({ item }) => freesItsHours(byId.get(item.lessonId)!, item.patch));
+    const lunchWorld = lunch.length === 0 || !freed ? null : await lunchWorldOf(tx, user, yearId, requireSchoolId(user));
+    const still = new Set((lunchWorld === null ? lunch : await lunchWarningsThatHold(tx, lunchWorld, lunch)).map((warning) => JSON.stringify(warning.params)));
     const holding = (warnings: readonly LessonWarning[]): LessonWarning[] => warnings.filter((warning) => warning.code !== LUNCH_BREAK_TAKEN || still.has(JSON.stringify((warning as LunchWarning).params)));
 
     const lessons: MassEditLessonOutcome[] = [

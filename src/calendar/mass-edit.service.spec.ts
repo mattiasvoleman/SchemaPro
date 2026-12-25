@@ -1661,6 +1661,35 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
   });
 });
 
+// A warning is read again only when a lesson of the request left hours it held, which is when an earlier warning can have stopped being true (probe-mangd's budget for a park's Ångra).
+describe('MassEditService: the lunch warnings are read again only when a lesson left its hours (L1b)', () => {
+  const lunch = { code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: '7A', day: 2 } };
+  const told = (patch: Record<string, unknown>, over: Record<string, unknown>) => ({ id: L1, dayOfWeek: 2, startTime: '11:00', endTime: '12:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: false, warnings: [lunch], ...over, ...patch });
+
+  it.each([
+    ['a lesson put back from the tray frees nothing', { isParked: true }, { isParked: false, dayOfWeek: 2, startTime: '11:00', endTime: '12:00' }, false],
+    ['a room or a teacher frees nothing', {}, { teacherId: 't2' }, false],
+    ['the day it already stands on frees nothing', {}, { dayOfWeek: 2 }, false],
+    ['another hour frees its hours', {}, { startTime: '13:00', endTime: '14:00' }, true],
+    ['another day frees its hours', {}, { dayOfWeek: 4 }, true],
+    ['setting it aside frees its hours', {}, { isParked: true }, true],
+  ])('%s', async (_name, rowOver, patch, reads) => {
+    const built = build([row(L1, 8, rowOver)], writes({ [L1]: told(patch, {}) }));
+    const tx = built.tx as unknown as Record<string, Record<string, jest.Mock>>;
+    tx['lunchSetting'] = { findUnique: jest.fn(async () => ({ lunchEnabled: true, lunchStartTime: clock(11), lunchEndTime: clock(13), lunchMinutes: 30 })) };
+    tx['academicYear'] = { findUnique: jest.fn(async () => ({ isActive: true, predecessorId: null })) };
+    const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async () => ({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => [] }) as never);
+    try {
+      const answer = await built.service.edit(dto([{ lessonId: L1, patch }]), { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      expect(read.mock.calls.length > 0).toBe(reads);
+      // Read again and found nothing: the warning is gone. Not read: it stands as it was told.
+      expect(answer.lessons.flatMap((lesson) => lesson.warnings ?? [])).toEqual(reads ? [] : [lunch]);
+    } finally {
+      read.mockRestore();
+    }
+  });
+});
+
 describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () => {
   const FROM = '2026-11-02';
   const changed = (lessonId: string) => ({ lessonId, patch: { teacherId: 't2', expected: { teacherId: 't1' } } });
