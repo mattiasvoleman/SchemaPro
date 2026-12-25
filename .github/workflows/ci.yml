@@ -194,11 +194,15 @@ jobs:
               }
             }
             for (const name of unresolved) problems.push("dist requires " + name + ", which is not in the image");
-            // Every module of the gateway, on the Node of the image. The configuration is read after this, and there is none.
-            try { require("./dist/app.module.js"); } catch (error) { problems.push("dist/app.module.js does not load: " + String(error.message).split("\n")[0]); }
+            // What main.js imports of the gateway, and all that those import, on the Node of the image. main.js itself would start it. The configuration is read later, and there is none.
+            const imported = has("dist/main.js") ? [...fs.readFileSync("dist/main.js", "utf8").matchAll(/\brequire\(\s*"\.\/([^"]+)"\s*\)/g)].map((match) => match[1]) : [];
+            if (!imported.includes("app.module")) problems.push("dist/main.js does not import app.module");
+            for (const name of imported) {
+              try { require("./dist/" + name); } catch (error) { problems.push("dist/" + name + " does not load: " + String(error.message).split("\n")[0]); }
+            }
             if (process.getuid() === 0) problems.push("the image runs as root");
             if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
-            console.log("runtime stage: dist/main.js, every module loads on node " + process.versions.node + ", production dependencies, no dev dependencies, user " + process.getuid());
+            console.log("runtime stage: dist/main.js, " + imported.length + " imports of it load on node " + process.versions.node + ", production dependencies, no dev dependencies, user " + process.getuid());
             process.exit(0);
           '
 
