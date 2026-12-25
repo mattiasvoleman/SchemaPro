@@ -22,7 +22,8 @@ Checks, all derived from the request:
                       pupilGroupId (a lock's pupilGroupIds) when it carries
                       one (Ersättande grupper: 7A's svenska sat by 7A without
                       SvA7, whom SvA may run beside), else its own group;
-                      the lunch and the cap per day stay the class's
+                      the cap per day counts the lessons filed under a
+                      group, and the lunch is the class's (below)
     room overlap      one room, one lesson at a time
     room eligibility  capacity >= group size, and required type matches
     availability      no lesson inside a recurring UNAVAILABLE window — every
@@ -34,7 +35,30 @@ Checks, all derived from the request:
                       names, or every group with requirements when it names
                       none — except where a recurring rule holds that whole
                       window free for the class, which is the school saying
-                      the class is not in the building
+                      the class is not in the building. FREE OF EVERYTHING ITS
+                      PUPILS CAN SIT: its own lessons, those of every group
+                      sharing a pupil with it (groupConflicts: teaching groups,
+                      halves, parallel blocks) and the locked lessons that name
+                      any of them (the class's question, so a lock's
+                      pupilGroupIds is not read). A MEAL THE SCHOOL PLACED BY
+                      HAND (lunchPlacements) is that day's meal wherever it
+                      stands, in the window or not, and may lie on a lock the
+                      school let stand over it (exemptFromLunch). THE PUPILS
+                      ARE TAKEN LONGER THAN THE LESSON: the changing before it (minutesBefore),
+                      the changing after it (minutesAfter) and then the corridor
+                      time (changeoverMinutes) of the ramtider of their years,
+                      each rounded up onto the grid — see _pupil_margins. A
+                      locked lesson takes its own window and no more. WHERE
+                      THIS IS STILL MILDER THAN THE ENGINE, so that a week the
+                      engine refuses may pass here: a reservation of the class
+                      over part of the window is not held against its meal;
+                      neither the sittings (lunchServings) nor the clock times
+                      of the ramtider are read for the meal; the dining hall's
+                      seats (diningSeats) are not counted where only a free
+                      half hour is asked for; and the engine's meal has to do
+                      for odd and even weeks alike, where this asks week by
+                      week. Where both judge a week, the engine
+                      is the stricter of the two
     max per day       lessons per group per day within the configured cap
     distribution      a requirement's own rule (ämnesfördelning): at most its
                       number of lessons on any weekday, and no two weekdays
@@ -128,6 +152,73 @@ def _lock_pupils(fixed) -> set:
     if pupils is not None:
         return set(pupils)
     return {fixed.student_group_id, *fixed.extra_group_ids}
+
+
+def _sharing(request) -> dict:
+    """Each group's partners: the groups it shares a pupil with (groupConflicts), both ways."""
+    partners: dict = defaultdict(set)
+    for first_id, second_id in getattr(request, "group_conflicts", []) or []:
+        partners[first_id].add(second_id)
+        partners[second_id].add(first_id)
+    return partners
+
+
+def _break_takers(requirement, partners: dict) -> set:
+    """The groups whose lunch a lesson of `requirement` stands in the way of.
+
+    The group it is filed under, the pupils who sit it, and every group sharing
+    a pupil with either: 7A cannot be eating while its språkval, its half or its
+    slöjd is taught, though not one of those lessons is filed under 7A.
+    """
+    filed, sits = requirement.student_group_id, _pupils_of(requirement)
+    return {filed, sits, *partners.get(filed, ()), *partners.get(sits, ())}
+
+
+def _placed_meals(request, period=None) -> dict:
+    """(class, weekday) -> the minutes of the day the school put that class's meal at (lunchPlacements).
+
+    A meal placed by hand outranks the window: a Tuesday whose locked lessons
+    fill 10:30-13:00 has its meal at 13:00 or nowhere. It may also lie on a lock
+    the school let stand over it on purpose (FixedLesson.exempt_from_lunch).
+    """
+    return {
+        (meal.student_group_id, meal.day_of_week): _clock(meal.start_time)
+        for meal in getattr(request, "lunch_placements", []) or []
+        if period is None or meal.periods is None or meal.periods[period]
+    }
+
+
+def _pupil_margins(grid, request, requirement) -> tuple[int, int]:
+    """(slots the pupils of a lesson are taken before it, and after it), for the question of when they can eat.
+
+    Before: the changing (minutesBefore). After: the changing back and the
+    shower (minutesAfter), and then the walk. The walk is what the ramtider of
+    the pupils' years ask between two lessons (changeoverMinutes): the widest of
+    those whose years overlap theirs, whichever weekday they name, and none for
+    a group whose years nobody has said. Each is rounded up onto the grid, as
+    a minimum that misses it takes the whole slot.
+    """
+    def slots(minutes: int) -> int:
+        return -(-minutes // grid.slot_minutes)
+
+    low, high = requirement.min_grade_level, requirement.max_grade_level
+    walk = 0
+    if low is not None and high is not None:
+        walk = max(
+            (
+                frame.changeover_minutes
+                for frame in getattr(request, "frame_times", []) or []
+                if frame.min_grade_level <= high and low <= frame.max_grade_level
+            ),
+            default=0,
+        )
+    return slots(requirement.minutes_before), slots(requirement.minutes_after) + slots(walk)
+
+
+def _lock_takes_break_of(fixed, partners: dict) -> set:
+    """The same for a locked lesson: the groups it names and every group sharing a pupil with one of them."""
+    named = {fixed.student_group_id, *fixed.extra_group_ids}
+    return named | {other for group in named for other in partners.get(group, ())}
 
 
 def _lesson_slots(grid, requirement, lesson):
@@ -769,8 +860,9 @@ def _weeks(request):
     here and a line of a response are about the same weeks.
     """
     entries = [*request.requirements, *request.fixed_lessons]
+    placements = getattr(request, "lunch_placements", []) or []
     alternating = any(entry.recurrence for entry in entries)
-    masks = [entry.periods for entry in entries if entry.periods is not None]
+    masks = [entry.periods for entry in [*entries, *placements] if entry.periods is not None]
     if not alternating and not masks:
         return None
     parities = (
@@ -791,7 +883,14 @@ def _weeks(request):
             every_week = {"recurrence": None, "periods": None}
             requirements = [r.model_copy(update=every_week) for r in request.requirements if runs(r)]
             fixed_lessons = [f.model_copy(update=every_week) for f in request.fixed_lessons if runs(f)]
-            key = (tuple(r.id for r in requirements), tuple(f.id for f in fixed_lessons))
+            meals = [
+                m.model_copy(update={"periods": None}) for m in placements
+                if period is None or m.periods is None or m.periods[period]
+            ]
+            key = (
+                tuple(r.id for r in requirements), tuple(f.id for f in fixed_lessons),
+                tuple((m.student_group_id, m.day_of_week, m.start_time) for m in meals),
+            )
             if period is not None and key in seen:
                 continue
             seen.add(key)
@@ -801,7 +900,7 @@ def _weeks(request):
                 ) if part
             )
             weeks.append((label, request.model_copy(update={
-                "requirements": requirements, "fixed_lessons": fixed_lessons,
+                "requirements": requirements, "fixed_lessons": fixed_lessons, "lunch_placements": meals,
                 "teacher_day_limits": _limits_of_period(request, period, week),
                 "period_weeks": None,
             })))
@@ -1101,6 +1200,8 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
     shared_rooms = _shared_rooms_of(request)
     seated: dict[tuple, int] = defaultdict(int)
     per_group_day: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
+    partners = _sharing(request)
+    busy_at_lunch: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
     placed_by_requirement: dict = defaultdict(int)
     placed_lengths: dict = defaultdict(list)
     placed_leads: dict = defaultdict(list)
@@ -1170,6 +1271,10 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
 
         per_group_day[(requirement.student_group_id, day_idx)].append(
             (start_slot, start_slot + duration))
+        before, after = _pupil_margins(grid, request, requirement)
+        for group_id in _break_takers(requirement, partners):
+            busy_at_lunch[(group_id, day_idx)].append(
+                (start_slot - before, start_slot + duration + after))
 
     if request.placement_rules and request.placement_rules.shared_rooms:
         hard = request.placement_rules.shared_rooms.mode == "HARD"
@@ -1306,6 +1411,16 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
             hi = grid.parse_hhmmss(rules.lunch_end_time)
             need = grid.minutes_to_slots(rules.lunch_minutes)
             exempt_days = _lunch_exempt_days(grid, request.constraints, lo, hi)
+            let_stand: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
+            for fixed in request.fixed_lessons:
+                window = _lock_window(grid, fixed)
+                if window is None:
+                    continue
+                day_idx, start, end = window
+                for group_id in _lock_takes_break_of(fixed, partners):
+                    into = let_stand if getattr(fixed, "exempt_from_lunch", False) else busy_at_lunch
+                    into[(group_id, day_idx)].append((start, end))
+            placed = _placed_meals(request)
             for group_id in eating_group_ids:
                 for day_idx in range(len(grid.schedule_days)):
                     # The school held this whole window free for this class,
@@ -1313,7 +1428,16 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
                     # owed on a day nobody eats — see _lunch_exempt_days.
                     if (group_id, day_idx) in exempt_days:
                         continue
-                    spans = per_group_day.get((group_id, day_idx), [])
+                    spans = busy_at_lunch.get((group_id, day_idx), [])
+                    by_hand = placed.get((group_id, grid.schedule_days[day_idx]))
+                    if by_hand is not None:
+                        start = (by_hand - grid.day_start_minutes) // grid.slot_minutes
+                        if not all(start + need <= s or start >= e for s, e in spans):
+                            problems.append(
+                                f"group {group_id}, day index {day_idx}: the lunch placed by hand is taken"
+                            )
+                        continue
+                    spans = [*spans, *let_stand.get((group_id, day_idx), [])]
                     if not any(
                         all(cand + need <= s or cand >= e for s, e in spans)
                         for cand in range(lo, hi - need + 1)
@@ -1340,7 +1464,7 @@ def lunch_problems(grid, request, lessons, lunches) -> list[str]:
     Shares no code with the engine and trusts nothing of how the solver read
     the year: for every period of the request and every class that eats, the
     meals whose `periods` mask holds the period are exactly one a day, lie
-    inside the lunch window, keep clear of every lesson and lock of the class
+    inside the lunch window (or stand where the school placed them), keep clear of every lesson and lock of the class
     that runs in the period (either parity, as the meal is one for both), and
     never seat more pupils at once than the hall has. `validate` asks the
     year's existence question (a free half hour somewhere); this asks of the
@@ -1359,6 +1483,10 @@ def lunch_problems(grid, request, lessons, lunches) -> list[str]:
         else {r.student_group_id: 0 for r in request.requirements}
     )
     periods = len(request.period_weeks) if request.period_weeks else 1
+    partners = _sharing(request)
+    # No sitting is built for a class on a day the school holds the whole window free for it.
+    exempt = _lunch_exempt_days(
+        grid, request.constraints, grid.parse_hhmmss(rules.lunch_start_time), grid.parse_hhmmss(rules.lunch_end_time))
     for period in range(periods):
         def runs(entry, period=period) -> bool:
             return entry.periods is None or entry.periods[period]
@@ -1370,11 +1498,18 @@ def lunch_problems(grid, request, lessons, lunches) -> list[str]:
                 continue
             start = _clock(lesson.start_time)
             end = _clock(lesson.end_time) if lesson.end_time else start + requirement.minutes_per_lesson
-            spans[(requirement.student_group_id, lesson.day_of_week)].append((start, end))
+            before, after = _pupil_margins(grid, request, requirement)
+            for group_id in _break_takers(requirement, partners):
+                spans[(group_id, lesson.day_of_week)].append(
+                    (start - before * grid.slot_minutes, end + after * grid.slot_minutes))
+        let_stand: dict[tuple, list[tuple[int, int]]] = defaultdict(list)
         for fixed in request.fixed_lessons:
             if runs(fixed):
-                spans[(fixed.student_group_id, fixed.day_of_week)].append(
-                    (_clock(fixed.start_time), _clock(fixed.end_time)))
+                for group_id in _lock_takes_break_of(fixed, partners):
+                    into = let_stand if getattr(fixed, "exempt_from_lunch", False) else spans
+                    into[(group_id, fixed.day_of_week)].append(
+                        (_clock(fixed.start_time), _clock(fixed.end_time)))
+        placed = _placed_meals(request, period if request.period_weeks else None)
         seated: dict[tuple, list[tuple[int, int, int]]] = defaultdict(list)
         for group_id, headcount in eating.items():
             for day in grid.schedule_days:
@@ -1384,13 +1519,16 @@ def lunch_problems(grid, request, lessons, lunches) -> list[str]:
                     and (lunch.periods is None or lunch.periods[period])
                 ]
                 where = f"group {group_id}, {day}, period {period}"
+                if not meals and (group_id, grid.day_index(day)) in exempt:
+                    continue
                 if len(meals) != 1:
                     problems.append(f"{where}: {len(meals)} meals")
                     continue
                 start, end = _clock(meals[0].start_time), _clock(meals[0].end_time)
-                if end - start != need or start < lo or end > hi:
+                by_hand = placed.get((group_id, day)) == start
+                if end - start != need or (not by_hand and (start < lo or end > hi)):
                     problems.append(f"{where}: meal {meals[0].start_time}-{meals[0].end_time} is not {need} minutes inside {lo}-{hi}")
-                for lesson_start, lesson_end in spans[(group_id, day)]:
+                for lesson_start, lesson_end in [*spans[(group_id, day)], *([] if by_hand else let_stand[(group_id, day)])]:
                     if start < lesson_end and lesson_start < end:
                         problems.append(f"{where}: meal {meals[0].start_time}-{meals[0].end_time} overlaps a lesson or lock {lesson_start}-{lesson_end}")
                 seated[day].append((start, end, headcount))
