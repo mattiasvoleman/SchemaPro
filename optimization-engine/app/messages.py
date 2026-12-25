@@ -356,7 +356,8 @@ MESSAGES: dict[str, str] = {
     # solved either way; 0, nothing could be measured.
     "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT": (
         "The school rules allow at most {maxPerDay, plural, one {# lesson} other {# lessons}} a "
-        "day for each class and teaching group. {measured, select, 1 {That maximum is what "
+        "day for each class and teaching group. {locked, select, 1 {Locked lessons count toward "
+        "it. } other {}}{measured, select, 1 {That maximum is what "
         "makes the week impossible: without it, a timetable exists that keeps every other rule, "
         "and in it the groups named here have more lessons than that on some day.} 2 {That "
         "maximum makes the week impossible on its own: even with the other rules set aside, the "

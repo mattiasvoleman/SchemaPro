@@ -397,6 +397,60 @@ def _parity(decision: LessonDecision) -> Weeks | None:
     return weeks_of(decision.lesson.requirement)
 
 
+def _class_locks(
+    fixed_lessons: list[FixedLesson], grid: TimeGrid,
+) -> dict[UUID, list[tuple[int, Weeks | None]]]:
+    """Each class's locked lessons as (day index, weeks): what the daily maximum counts beside the lessons it places.
+
+    A lock counts toward the day of every class it names, studentGroupId and
+    extraGroupIds: the maximum is a rule about the class, as it is for a
+    lesson the solver places, so pupilGroupIds is not read. It counts by its
+    DAY and not by its hours: a lesson before or after the day's hours is a
+    lesson of that day too, though it blocks nothing in the grid
+    (_fixed_lesson_window). A day outside the school week has no maximum to
+    count toward.
+    """
+    locks: dict[UUID, list[tuple[int, Weeks | None]]] = defaultdict(list)
+    for fixed in fixed_lessons:
+        if fixed.day_of_week not in grid.schedule_days:
+            continue
+        held = (grid.day_index(fixed.day_of_week), weeks_of(fixed))
+        for group_id in dict.fromkeys((fixed.student_group_id, *fixed.extra_group_ids)):
+            locks[group_id].append(held)
+    return locks
+
+
+def _left_under_maximum(
+    cap: int, locks: list[tuple[int, Weeks | None]], week: Weeks | None, day_count: int,
+) -> list[int]:
+    """How many lessons the daily maximum leaves each day of this week beside the locked ones.
+
+    Never below none: locks alone over the maximum are the school's own and
+    refuse nothing, they only leave that day no room for another lesson.
+    """
+    held = [0] * day_count
+    for day_index, weeks in locks:
+        if meet(weeks, week):
+            held[day_index] += 1
+    return [max(0, cap - count) for count in held]
+
+
+def _names_a_locked_class(
+    fixed_lessons: list[FixedLesson], grid: TimeGrid, group_ids: Iterable[UUID],
+) -> int:
+    """1 when a class named has a locked lesson the daily maximum counts: its line then says locked lessons count."""
+    locks = _class_locks(fixed_lessons, grid)
+    return int(any(locks.get(group_id) for group_id in group_ids))
+
+
+def _most_locked_on_a_day(fixed_lessons: list[FixedLesson], grid: TimeGrid) -> dict[UUID, int]:
+    """Each class's locked lessons on its fullest day, the weeks not told apart: a ceiling for _estimate_model_size."""
+    return {
+        group_id: max(Counter(day_index for day_index, _ in locks).values())
+        for group_id, locks in _class_locks(fixed_lessons, grid).items()
+    }
+
+
 def _grade_span_text(low: int | None, high: int | None) -> str:
     """A year span as a sentence shows it: "7", "4–6", or "" when unknown.
 
@@ -3005,7 +3059,11 @@ class SchedulerSolver:
             details.append(ConflictDetail(
                 category="REQUIREMENT_DEMAND",
                 code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                params={"maxPerDay": maximum, "measured": 0},
+                params={
+                    "maxPerDay": maximum,
+                    "measured": 0,
+                    "locked": _names_a_locked_class(request.fixed_lessons, self._grid, held_back),
+                },
                 resource_ids=held_back,
             ))
         if needed:
@@ -4947,15 +5005,20 @@ class SchedulerSolver:
             twins: dict[frozenset[UUID], list[UUID]] = {}
             for group_id in held_back:
                 twins.setdefault(stage.lessons[group_id], []).append(group_id)
+            named_classes = [
+                next((g for g in alike if stage.headcounts.get(g, 0) > 0), alike[0])
+                for alike in twins.values()
+            ]
             maximum_line = ConflictDetail(
                 # "För många lektioner", as the model's own line files it.
                 category="REQUIREMENT_DEMAND",
                 code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                params={"maxPerDay": rules.max_lessons_per_day_per_group, "measured": 3},
-                resource_ids=[
-                    next((g for g in alike if stage.headcounts.get(g, 0) > 0), alike[0])
-                    for alike in twins.values()
-                ],
+                params={
+                    "maxPerDay": rules.max_lessons_per_day_per_group,
+                    "measured": 3,
+                    "locked": _names_a_locked_class(request.fixed_lessons, self._grid, named_classes),
+                },
+                resource_ids=named_classes,
             )
             dropped = set(short_anyway or ())
             relaxed.update(("lessons", group_id) for group_id in held_back)
@@ -7509,12 +7572,16 @@ class SchedulerSolver:
             ),
         )
         # The daily maximum's count per day (_day_totals) and the literal the
-        # maximum hangs on, for each group with more lessons than the maximum:
-        # the builder's own skip.
+        # maximum hangs on, for each group with more lessons than a day has
+        # left beside its locked ones: the builder's own skip, or more.
         max_per_day = request.rules.max_lessons_per_day_per_group if request.rules else None
+        most_locked = _most_locked_on_a_day(request.fixed_lessons, self._grid)
         daily_count_vars = (
             (day_count + 1)
-            * sum(1 for count in lessons_by_group.values() if count > max_per_day)
+            * sum(
+                1 for group_id, count in lessons_by_group.items()
+                if count > max_per_day - most_locked.get(group_id, 0)
+            )
             if max_per_day is not None
             else 0
         )
@@ -7850,12 +7917,21 @@ class SchedulerSolver:
             for teacher_id in (fixed.teacher_id, fixed.co_teacher_id)
             if teacher_id is not None
         }
-        groups = {r.student_group_id for r in requirements if weeks_of(r) is not None}
+        # A class has a second week's count where its lessons or its locked
+        # lessons alternate (_add_rules_constraints cuts its row by both).
+        groups = {r.student_group_id for r in requirements if weeks_of(r) is not None} | {
+            group_id
+            for fixed in request.fixed_lessons
+            if weeks_of(fixed) is not None
+            for group_id in (fixed.student_group_id, *fixed.extra_group_ids)
+        }
         extra = 0
         max_per_day = request.rules.max_lessons_per_day_per_group if request.rules else None
         if max_per_day is not None:
+            most_locked = _most_locked_on_a_day(request.fixed_lessons, self._grid)
             extra += (day_count + 1) * sum(
-                1 for group_id in groups if lessons_by_group.get(group_id, 0) > max_per_day
+                1 for group_id in groups
+                if lessons_by_group.get(group_id, 0) > max(0, max_per_day - most_locked.get(group_id, 0))
             )
         if self._settings.weight_teacher_gap > 0:
             extra += 5 * day_count * sum(
@@ -10697,7 +10773,13 @@ class SchedulerSolver:
             measured_line = ConflictDetail(
                 category=line.category,
                 code=line.code,
-                params={**line.params, "measured": measured},
+                params={
+                    **line.params,
+                    "measured": measured,
+                    "locked": _names_a_locked_class(
+                        request.fixed_lessons, self._grid, named or line.resource_ids,
+                    ),
+                },
                 requirement_ids=line.requirement_ids,
                 room_ids=line.room_ids,
                 constraint_ids=line.constraint_ids,
@@ -10719,8 +10801,15 @@ class SchedulerSolver:
         )
         if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             # A/B-veckor: a day of a real week, as the model counts it — the
-            # odd week's lessons that day, then the even week's.
-            weeks = each_week(_parity(d) for d in decisions)
+            # odd week's lessons that day, then the even week's. Named where
+            # the lessons placed are more than the maximum leaves beside the
+            # day's locked ones: locks alone over it name nobody.
+            class_locks = _class_locks(request.fixed_lessons, self._grid)
+            day_count = len(self._grid.schedule_days)
+            weeks = each_week([
+                *(_parity(d) for d in decisions),
+                *(weeks_of(fixed) for fixed in request.fixed_lessons),
+            ])
             per_day = Counter(
                 (
                     decision.lesson.requirement.student_group_id,
@@ -10732,7 +10821,8 @@ class SchedulerSolver:
                 if meet(_parity(decision), week)
             )
             return said(1, list(dict.fromkeys(
-                group_id for (group_id, _day, _week), count in per_day.items() if count > cap
+                group_id for (group_id, day, week), count in per_day.items()
+                if count > _left_under_maximum(cap, class_locks.get(group_id, []), week, day_count)[day]
             )))
         if status != cp_model.INFEASIBLE:
             return conflicts
@@ -10788,9 +10878,11 @@ class SchedulerSolver:
         for decision in decisions:
             by_group[decision.lesson.requirement.student_group_id].append(decision)
         slots_per_day = self._grid.slots_per_day
+        day_count = len(self._grid.schedule_days)
+        class_locks = _class_locks(request.fixed_lessons, self._grid)
         whole_day = {
             day_index: [(day_index * slots_per_day, (day_index + 1) * slots_per_day)]
-            for day_index in range(len(self._grid.schedule_days))
+            for day_index in range(day_count)
         }
         held_back = []
         for group_id, everyone in by_group.items():
@@ -10799,9 +10891,12 @@ class SchedulerSolver:
             # without the maximum and not with it, and the whole class fits
             # its weeks without it. One week, None, for a class that does not
             # alternate.
+            locks = class_locks.get(group_id, [])
             if any(
-                self._held_back_in_week(group, cap, whole_day)
-                for _, group in week_parts(everyone, _parity)
+                self._held_back_in_week(
+                    group, _left_under_maximum(cap, locks, week, day_count), whole_day,
+                )
+                for week, group in week_parts(everyone, _parity, others=[held for _, held in locks])
             ) and self._placeable_without_the_maximum(
                 request, everyone, deadline=deadline,
             ):
@@ -10811,12 +10906,15 @@ class SchedulerSolver:
     def _held_back_in_week(
         self,
         group: list[LessonDecision],
-        cap: int,
+        left: list[int],
         whole_day: dict[int, list[tuple[int, int]]],
     ) -> bool:
-        """_held_back_by_the_maximum's arithmetic on one week's lessons of a class."""
+        """_held_back_by_the_maximum's arithmetic on one week's lessons of a class.
+
+        `left` is what the maximum leaves each day beside the locked lessons.
+        """
         slots_per_day = self._grid.slots_per_day
-        if len(group) <= cap:
+        if len(group) <= min(left):
             return False
         fits_by_day: dict[int, int] = defaultdict(int)
         for part in _by_pupils(group):
@@ -10841,8 +10939,8 @@ class SchedulerSolver:
                     fits += 1
                 fits_by_day[day_index] += fits
         capped = uncapped = 0
-        for fits in fits_by_day.values():
-            capped += min(cap, fits)
+        for day_index, fits in fits_by_day.items():
+            capped += min(left[day_index], fits)
             uncapped += fits
         return capped < len(group) <= uncapped
 
@@ -14830,14 +14928,25 @@ class SchedulerSolver:
         max_per_day = rules.max_lessons_per_day_per_group
         if max_per_day is not None:
             day_count = len(self._grid.schedule_days)
+            class_locks = _class_locks(fixed_lessons, self._grid)
+            # One value for every group, so that their lines merge into one;
+            # _daily_maximum_verdict reads it again for the groups it names.
+            any_locked = int(any(class_locks.get(group_id) for group_id in by_group))
             for group_id, group in by_group.items():
                 # A/B-veckor: the maximum is per day of a REAL week, so it
                 # counts each week the class has on its own (week_parts) —
                 # slöjd udda veckor and hemkunskap jämna veckor in one hour
                 # are one lesson that day, in either week. A class with no
                 # alternating lesson has the one week it always had.
-                weeks = week_parts(group, _parity)
-                if all(len(part) <= max_per_day for _, part in weeks):
+                #
+                # THE LOCKED LESSONS COUNT TOO: a lesson is one lesson of the
+                # class's day whether the solver places it or the school did,
+                # so each day takes what the maximum leaves beside its locks,
+                # in that week (_left_under_maximum).
+                locks = class_locks.get(group_id, [])
+                weeks = week_parts(group, _parity, others=[held for _, held in locks])
+                left = [_left_under_maximum(max_per_day, locks, week, day_count) for week, _ in weeks]
+                if all(len(part) <= min(room) for (_, part), room in zip(weeks, left, strict=True)):
                     continue
                 # ONE LITERAL PER GROUP, the way distribution has one per
                 # requirement: the maximum binds each group on its own.
@@ -14860,7 +14969,7 @@ class SchedulerSolver:
                     # its days take at the maximum.
                     category="REQUIREMENT_DEMAND",
                     code="GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT",
-                    params={"maxPerDay": max_per_day, "measured": 0},
+                    params={"maxPerDay": max_per_day, "measured": 0, "locked": any_locked},
                     resource_ids=[group_id],
                 )
                 days = [self._day_var(model, d, day_vars) for d in group]
@@ -14883,8 +14992,8 @@ class SchedulerSolver:
                 # refutes on the week row the weeks it once threw on
                 # (test_solve_guard.py keeps them).
                 position = {decision.lesson.key(): k for k, decision in enumerate(group)}
-                for week, part in weeks:
-                    if len(part) <= max_per_day:
+                for (week, part), room in zip(weeks, left, strict=True):
+                    if len(part) <= min(room):
                         continue
                     on_days: dict[int, cp_model.LinearExpr] = {
                         day_index: sum(
@@ -14896,8 +15005,8 @@ class SchedulerSolver:
                         model, week_tag(f"ondaycount_{group_id}", week), on_days,
                         dict.fromkeys(on_days, len(part)), len(part),
                     )
-                    for count in counts.values():
-                        model.Add(count <= max_per_day).OnlyEnforceIf(daily_literal)
+                    for day_index, count in counts.items():
+                        model.Add(count <= room[day_index]).OnlyEnforceIf(daily_literal)
 
         # --- Guaranteed lunch break per student group per day ---------------
         if _lunch_window_is_set(rules):
