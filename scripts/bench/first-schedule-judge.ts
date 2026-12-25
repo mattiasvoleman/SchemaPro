@@ -38,14 +38,14 @@
  *                       när de är lagda* gör för *Ta in*. Det visar vad handens låsta lektioner kostar kedjan och Gör plats
  *   --again             E20 (a), efter --make-room: *Föreslå det som blev över* igen, som toasten efter en Gör plats erbjuder det: kedjans pass över det som blev över, på brädet som handen lämnade det
  *                       (med --move och --unlock som i första kedjan), tills ett pass inte lägger något
- *   --one-press         E21: efter handen (--make-room), *Lägg det som blev över, pass för pass* som dialogen kör det (web/lib/fill-passes.ts, samma kod): pass efter pass över det som blev kvar, varje
+ *   --one-press         E21: efter handen (--make-room), *Lägg det som blev över, pass för pass* som dialogen kör det (src/board-fill/fill-passes.ts, samma text som web/lib/fill-passes.ts): pass efter pass över det som blev kvar, varje
  *                       omgång frågad ur facket som det står och tagen in med `apply` (och `release` med --unlock), tills ett pass inte lägger något eller högst `--one-press-cap` pass (6). Ett tryck
  *   --one-press-cap N   E21: taket på antalet pass i ett tryck (standard 6, dialogens FILL_PASSES_MAX)
  *   --week <fil>        bygg provskolan ur en annan veckas dokument (se db:seed-provskola); filen läses, och namnges aldrig i utskriften
  *   --label <text>      en etikett på raderna (väljer vilken körning de hör till)
  *   --out rader.jsonl   en rad per förslag och en sammanfattning, som M10:s
  *
- * VAD SOM KÖRS. Det webbens dialog gör med *Hela skolan*: brickorna som går att lägga läses ur facket, `planRounds` (web/lib/fill-rounds.ts, E7c) delar dem i omgångar om
+ * VAD SOM KÖRS. Det webbens dialog gör med *Hela skolan*: brickorna som går att lägga läses ur facket, `planRounds` (src/board-fill/fill-rounds.ts, samma text som dialogens, E7c) delar dem i omgångar om
  * högst 160 brickor, en årskurs i taget med den högsta först, och varje omgång är ett förslag (`scope: BRICKS`), en version och ett *Ta in*. Efter omgångarna kommer *Föreslå det som
  * blev över*: det som finns kvar planeras i omgångar på nytt, tills ett pass inte lägger något. `onward` (fill-dialog.tsx) räknar vidare på samma sätt. Gruppernas år är de
  * facket skickar, som dialogen räknar dem (E15b: en undervisningsgrupp i sina medlemmars klassers år), så en omgång är det en schemaläggare får.
@@ -66,6 +66,8 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
 import { FillReleaseService } from '../../src/board-fill/fill-release.service';
+import { FILL_PASSES_MAX, runFillPasses, type FillPassPorts } from '../../src/board-fill/fill-passes';
+import { bricksOfRound, planRounds, spanOfGroup, type FillRound } from '../../src/board-fill/fill-rounds';
 import { WhatFitsService } from '../../src/calendar/what-fits.service';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
@@ -73,8 +75,6 @@ import { PossibleTimesService } from '../../src/calendar/possible-times.service'
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import { SwapsService } from '../../src/swaps/swaps.service';
-import { FILL_PASSES_MAX, runFillPasses, type FillPassPorts } from '../../web/lib/fill-passes';
-import { bricksOfRound, planRounds, spanOfGroup, type FillRound } from '../../web/lib/fill-rounds';
 
 const flag = (name: string, fallback: string): string => {
   const at = process.argv.indexOf(`--${name}`);
@@ -785,7 +785,7 @@ async function main(): Promise<void> {
     row({ kind: 'again', ...afterAgain });
   }
 
-  // LÄGG DET SOM BLEV ÖVER, PASS FÖR PASS (E21): what the dialog's button runs in one press, by the same code (web/lib/fill-passes.ts) with the services behind its four doors. Each round is asked of the
+  // LÄGG DET SOM BLEV ÖVER, PASS FÖR PASS (E21): what the dialog's button runs in one press, by the same code (src/board-fill/fill-passes.ts, the text of web/lib/fill-passes.ts) with the services behind its four doors. Each round is asked of the
   // tray as it stands and taken in by the apply (and the hand-over with --unlock), as the dialog's Ta in is; the judge is the gateway's own at each apply. A person who presses once a round does
   // the same, round after round, and `presses` counts those: a Föreslå and a Ta in for each round that laid, and a Föreslå for one that did not.
   let afterOnePress: (ReturnType<typeof state> & { laidBy: number; movedBy: number; passes: number; asked: number; tookIn: number; refused: number; refusals: string[]; stopped: string; perPass: unknown; presses: number; proposeMs: number; applyMs: number; failure?: string }) | null = null;

@@ -33,6 +33,11 @@ export interface SwapLesson {
   isGenerated: boolean;
   extraGroupIds: string[];
   studentIds: string[];
+  /**
+   * A run of the school's own doors may not move this lesson, though nobody has locked it (board-fill/run-options.ts): its unit is locked to the searches, as with a lock. `isLocked` is left as it
+   * is, because the lunch rule reads it (lunch-break.ts). Never set by a read: only a run sets it.
+   */
+  frozen?: boolean;
   /** The lesson stands over its class's meal on purpose (Undantag med flit, LUNCH): the engine leaves it out when it asks whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
   /**

@@ -21,6 +21,7 @@ import { readSwapData } from '../swaps/swap-snapshot';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
+import type { RunWrite } from './run-options';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES } from './dto/fill.dto';
 import { fillByMoving, type FillMoveOptions } from './fill-move';
 import * as fillPlanModule from './fill-plan';
@@ -1116,6 +1117,77 @@ describe('BoardFillService', () => {
       tray.writeBrick.mockRejectedValueOnce(new ConflictException({ code: 'MASTER_LESSON_REFUSED' }));
       await expect(service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin)).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
       expect(tray.writeBrick).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a run of the school\'s own doors (F1, run-options.ts)', () => {
+    const L1 = '11111111-1111-4111-8111-111111111111';
+    const items = () => [
+      { key: keyOf(bricks[0]!), dayOfWeek: 2, startTime: '09:00', roomId: null },
+      { key: keyOf(bricks[1]!), dayOfWeek: 3, startTime: '10:15' },
+    ];
+    const basisNow = async (): Promise<string> => (await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).basis;
+    const run = (over: Partial<RunWrite> = {}): RunWrite => ({ frozen: new Set(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined), ...over });
+    const lookedAtTheYear = (): number => tx.$queryRaw.mock.invocationCallOrder[tx.$queryRaw.mock.calls.findIndex((call: unknown[]) => /md5\(/.test((call[0] as { strings: string[] }).strings.join('?')))]!;
+
+    it('saves no version of its own and answers with the run\'s; records what it wrote in the same transaction, after the last write and before the year is read', async () => {
+      const basis = await basisNow();
+      const given = run();
+      const result = await service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin, given);
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+      expect(result.versionId).toBe('version-of-the-run');
+      expect(given.record).toHaveBeenCalledTimes(1);
+      expect(given.record).toHaveBeenCalledWith(tx, { laid: ['lesson-1', 'lesson-2'], moved: [] });
+      const recorded = (given.record as jest.Mock).mock.invocationCallOrder[0]!;
+      expect(recorded).toBeGreaterThan(tray.writeBrick.mock.invocationCallOrder[1]!);
+      expect(recorded).toBeGreaterThan(masters.tellOnce.mock.invocationCallOrder[0]!);
+      // What the run takes the year to be after its write includes what its record did (the hand-over to the engine).
+      expect(lookedAtTheYear()).toBeGreaterThan(recorded);
+    });
+
+    it('fails as a whole when the record fails: the write and the record are one transaction', async () => {
+      const basis = await basisNow();
+      const failure = new Error('the run could not record');
+      await expect(service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin, run({ record: jest.fn(async () => Promise.reject(failure)) }))).rejects.toBe(failure);
+    });
+
+    it('refuses to move a lesson frozen for the run, as it refuses a locked one, with nothing written and nothing recorded', async () => {
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockResolvedValue([
+        { id: L1, isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T10:00:00Z'), roomId: null, studentGroupId: 'g1', subjectId: 's1', extraGroups: [], participants: [] },
+      ]);
+      const [first, second] = items();
+      const moving = [{ ...first!, moves: [{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }] }, second!];
+      const given = run({ frozen: new Set([L1]) });
+      const refused = await service.apply({ academicYearId: YEAR, basis, items: moving }, asAdmin, given).catch((error: unknown) => error);
+      expect((refused as ConflictException).getResponse()).toMatchObject({ code: BOARD_FILL_STALE });
+      expect(masters.updateIn).not.toHaveBeenCalled();
+      expect(tray.writeBrick).not.toHaveBeenCalled();
+      expect(given.record).not.toHaveBeenCalled();
+    });
+
+    it('records the lessons it moved beside the ones it laid, so that the run can hand both over', async () => {
+      const basis = await basisNow();
+      tx['masterLesson']!['findMany']!.mockResolvedValue([
+        { id: L1, isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T10:00:00Z'), roomId: null, studentGroupId: 'g1', subjectId: 's1', extraGroups: [], participants: [] },
+      ]);
+      const [first, second] = items();
+      const moving = [{ ...first!, moves: [{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }] }, second!];
+      const given = run();
+      await service.apply({ academicYearId: YEAR, basis, items: moving }, asAdmin, given);
+      expect(masters.updateIn).toHaveBeenCalledTimes(1);
+      expect(given.record).toHaveBeenCalledWith(tx, { laid: ['lesson-1', 'lesson-2'], moved: [L1] });
+    });
+
+    it('marks what is frozen in the world the proposal searches, and nothing in a proposal with no run', async () => {
+      const stands = { id: L1, subjectId: 's1', subjectName: 'Matematik', studentGroupId: 'c1', groupName: '7A', teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 2, startMinutes: 540, endMinutes: 600, recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [] };
+      (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [stands], posts: [] });
+      const searched = () => ((fillByMoving as jest.Mock).mock.calls.at(-1)![0] as { data: { lessons: Array<{ id: string }> } }).data.lessons.find((lesson) => lesson.id === L1);
+      const asks = { academicYearId: YEAR, scope: 'SCHOOL' as const, mayMove: { max: 4 } };
+      await service.propose(asks, asAdmin, { frozen: new Set([L1]) });
+      expect(searched()).toMatchObject({ frozen: true, isLocked: false });
+      await service.propose(asks, asAdmin);
+      expect(searched()).not.toHaveProperty('frozen');
     });
   });
 });

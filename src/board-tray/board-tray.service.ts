@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readBlockCards } from '../board-fill/read-block-cards';
+import type { RunWrite } from '../board-fill/run-options';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
@@ -167,8 +168,13 @@ export class BoardTrayService {
    * transaction, could never answer differently, so there is none; probe-direkt-fragan.ts (i) holds it against a real database, and a lay that left the
    * hand edit's write would have to ask the question itself.
    */
-  async lay(dto: LayBrickDto, user: AuthenticatedUser): Promise<LayBrickResult> {
-    return this.prisma.withRls(user, (tx) => this.layIn(tx, dto, user));
+  async lay(dto: LayBrickDto, user: AuthenticatedUser, run?: RunWrite): Promise<LayBrickResult> {
+    return this.prisma.withRls(user, async (tx) => {
+      // A run's Lägg (F1: the brick Gör plats found a free place for, with nothing to move) is the machine's choice, and takes no class's lunch break, as its other writes.
+      const result = await this.layIn(tx, dto, user, run !== undefined);
+      await run?.record(tx, { laid: [result.lesson.id], moved: [] });
+      return result;
+    });
   }
 
   /**
