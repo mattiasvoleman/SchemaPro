@@ -1027,6 +1027,12 @@ describe('SwapsService.apply: a swap of two marked lessons, and the moves that m
         .swaps.apply({ ...elsewhere, alsoPicked: [partnerId] }, user)
         .catch(() => undefined);
       expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+      // The moves that make room for a brick are the machine's, whatever a request says was picked (g784 LÅG 10, W03).
+      asked.mockClear();
+      await build(world, applyTx(world).tx)
+        .swaps.apply({ ...request, alsoPicked: [partnerId], forBrick: true }, user)
+        .catch(() => undefined);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
     } finally {
       asked.mockRestore();
     }
