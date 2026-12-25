@@ -8118,7 +8118,11 @@
       lämnar inte 30 minuter ledigt mellan 11:00 och 12:30. Generera får flytta de
       lektioner som inte är låsta, men i schemat som det står har klassen ingen
       rast.</em> Har klassen redan ingen rast en dag sägs ingenting om den, så att
-      brädet inte låser sig.</li>
+      brädet inte låser sig. Samma sak säger de vägar som lägger tillbaka eller
+      skriver in lektioner utan att pröva dem en och en, när hela ändringen är
+      gjord: en återställd version, ett tillämpat parbyte, en ångrad massradering,
+      <span class="ui">Skriv in förläggningarna</span> och <span class="ui">Ångra</span>
+      på brädet.</li>
     <li><strong>Vad som nekas.</strong> En tid som lämnar en klass mindre än
       lunchlängden ledigt i fönstret den dagen. Meddelandet säger klassen, dagen
       och fönstret: <em>7A får ingen lunchrast på måndag: lektionen lämnar inte 30
@@ -8128,7 +8132,15 @@
       (<em>Lägga lunchen själv</em> ovan) nekas med en mening om just den lunchen:
       <em>Tiden ligger på lunchen för 7A</em>. Tar ett förslag rasten bara i veckan
       som den står slutar meningen i stället <em>när alla lektioner på brädet
-      räknas, och ett förslag tar aldrig en klass sista rast.</em></li>
+      räknas, och ett förslag tar aldrig en klass sista rast.</em> <em>Möjliga
+      tider</em> säger då att tiden inte föreslås, och att Enter ändå lägger
+      lektionen, med en varning.</li>
+    <li><strong>Samma tid varje vecka.</strong> Rasten är en måltid på samma tid
+      varje vecka. Lektioner på udda och på jämna veckor räknas därför ihop:
+      11:00–11:45 udda veckor och 11:45–12:30 jämna lämnar ingen rast i fönstret
+      11:00–12:30, fast varje enskild vecka har 45 minuter ledigt. Meningen säger
+      då <em>udda och jämna veckor räknas ihop, för rasten ligger på samma tid
+      varje vecka</em>.</li>
     <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
       stå där de står: låsta lektioner, handlagda, de med en andra klass eller
       namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte: en rad du flyttat efter inskrivningen räknas på sin nya tid, och lektionen som skrevs ur den räknas inte för sig. Förläggningar utan sal, och blockens förläggningar, räknas inte här; Generera håller dem på sin tid när den lägger veckan. En lektion
@@ -8161,14 +8173,17 @@
       Meningen säger <em>delningen</em> eller <em>sammanslagningen</em> i stället för
       <em>lektionen</em> då. En lunch du lagt själv räknas alltid som hela läsårets, också när
       den har datum, för så får motorn den: en lektion som ligger på den nekas i de veckor
-      lektionen gäller. <strong>Vad som inte frågas:</strong> en lektion som
+      lektionen gäller (vid publiceringen räknas lunchen bara i sina veckor). <strong>Vad som inte frågas:</strong> en lektion som
       ligger helt inom ett lov (Generera behåller de veckorna), fler än 53 delar av
       läsåret, och en annan veckodags rast när du ändrar en lektions veckor:
       klippet kan flytta en lektion på udda veckor ut ur eller in i en del en annan
       dag, och Generera säger då klassen och dagen när du genererar.</li>
     <li><strong>Vid publicering.</strong> Kontrollen inför publicering (5.6) räknar
       klassdagarna utan rast på alla lektioner som publiceras, låsta eller inte, och
-      nämner klass och veckodag. Den varnar tills skolan väljer att den stoppar, och
+      nämner klass och veckodag. En lektion räknas när den har en dag i det som
+      publiceras: en lektion på udda veckor räknas inte när bara en jämn vecka
+      publiceras. En lunch du lagt för en del av läsåret räknas här bara i sina
+      veckor, så att en lunch för våren inte räcker för hösten. Den varnar tills skolan väljer att den stoppar, och
       finns bara när lunchen är inställd. Publicerar skolan direkt når en ändring
       kalendern utan någon publiceringsdialog: då är det varningen vid ändringen som
       säger det.</li>
