@@ -40,8 +40,12 @@ Checks, all derived from the request:
                       sharing a pupil with it (groupConflicts: teaching groups,
                       halves, parallel blocks) and the locked lessons that name
                       any of them (the class's question, so a lock's
-                      pupilGroupIds is not read). The minutes a lesson asks of
-                      its pupils before and after it are not read here
+                      pupilGroupIds is not read). THE PUPILS ARE TAKEN LONGER
+                      THAN THE LESSON: the changing before it (minutesBefore),
+                      the changing after it (minutesAfter) and then the corridor
+                      time (changeoverMinutes) of the ramtider of their years,
+                      each rounded up onto the grid — see _pupil_margins. A
+                      locked lesson takes its own window and no more
     max per day       lessons per group per day within the configured cap
     distribution      a requirement's own rule (ämnesfördelning): at most its
                       number of lessons on any weekday, and no two weekdays
@@ -155,6 +159,33 @@ def _break_takers(requirement, partners: dict) -> set:
     """
     filed, sits = requirement.student_group_id, _pupils_of(requirement)
     return {filed, sits, *partners.get(filed, ()), *partners.get(sits, ())}
+
+
+def _pupil_margins(grid, request, requirement) -> tuple[int, int]:
+    """(slots the pupils of a lesson are taken before it, and after it), for the question of when they can eat.
+
+    Before: the changing (minutesBefore). After: the changing back and the
+    shower (minutesAfter), and then the walk. The walk is what the ramtider of
+    the pupils' years ask between two lessons (changeoverMinutes): the widest of
+    those whose years overlap theirs, whichever weekday they name, and none for
+    a group whose years nobody has said. Each is rounded up onto the grid, as
+    a minimum that misses it takes the whole slot.
+    """
+    def slots(minutes: int) -> int:
+        return -(-minutes // grid.slot_minutes)
+
+    low, high = requirement.min_grade_level, requirement.max_grade_level
+    walk = 0
+    if low is not None and high is not None:
+        walk = max(
+            (
+                frame.changeover_minutes
+                for frame in getattr(request, "frame_times", []) or []
+                if frame.min_grade_level <= high and low <= frame.max_grade_level
+            ),
+            default=0,
+        )
+    return slots(requirement.minutes_before), slots(requirement.minutes_after) + slots(walk)
 
 
 def _lock_takes_break_of(fixed, partners: dict) -> set:
@@ -1205,8 +1236,10 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
 
         per_group_day[(requirement.student_group_id, day_idx)].append(
             (start_slot, start_slot + duration))
+        before, after = _pupil_margins(grid, request, requirement)
         for group_id in _break_takers(requirement, partners):
-            busy_at_lunch[(group_id, day_idx)].append((start_slot, start_slot + duration))
+            busy_at_lunch[(group_id, day_idx)].append(
+                (start_slot - before, start_slot + duration + after))
 
     if request.placement_rules and request.placement_rules.shared_rooms:
         hard = request.placement_rules.shared_rooms.mode == "HARD"
@@ -1415,8 +1448,10 @@ def lunch_problems(grid, request, lessons, lunches) -> list[str]:
                 continue
             start = _clock(lesson.start_time)
             end = _clock(lesson.end_time) if lesson.end_time else start + requirement.minutes_per_lesson
+            before, after = _pupil_margins(grid, request, requirement)
             for group_id in _break_takers(requirement, partners):
-                spans[(group_id, lesson.day_of_week)].append((start, end))
+                spans[(group_id, lesson.day_of_week)].append(
+                    (start - before * grid.slot_minutes, end + after * grid.slot_minutes))
         for fixed in request.fixed_lessons:
             if runs(fixed):
                 for group_id in _lock_takes_break_of(fixed, partners):

@@ -138,3 +138,59 @@ class TestTheMealsOfAnAnswer:
         payload["requirements"] = [_post(MATHS, CLASS_7A, TOVE)]
         lines = _meal_lines(payload, [_lesson(MATHS, "09:00", "10:00")], "11:00", "11:30")
         assert any(f"group {CLASS_7A}" in line for line in lines)
+
+
+def _frame(changeover: int, low: int = 7, high: int = 9) -> dict[str, object]:
+    return {"minGradeLevel": low, "maxGradeLevel": high, "startTime": "08:00:00", "endTime": "17:00:00", "changeoverMinutes": changeover}
+
+
+class TestThePupilsAreTakenLongerThanTheLesson:
+    """A 30-minute break inside 11:00-12:00: a lesson that ends 11:15 past its own end, or begins 11:40 before its own start, takes part of it."""
+
+    YEARS = {"minGradeLevel": 7, "maxGradeLevel": 7}
+
+    def _week(self, lessons_of: list[tuple[str, str]], posts_values: dict[str, object], **extra: object) -> list[str]:
+        posts = [_post(MATHS, CLASS_7A, TOVE, lessonsPerWeek=len(lessons_of), minutesPerLesson=60, **posts_values), _post(FRENCH, FRENCH_7, SARA, minutesPerLesson=20)]
+        lessons = [_lesson(MATHS, start, end) for start, end in lessons_of] + [_lesson(FRENCH, "11:40", "12:00")]
+        return [line for line in _lunch_lines(_payload(posts, **extra), lessons) if CLASS_7A in line]
+
+    @pytest.mark.parametrize(
+        ("values", "frames", "lunchless"),
+        [
+            ({}, [], False),
+            ({"minutesAfter": 15}, [], True),
+            ({"minutesAfter": 10}, [], False),
+            (YEARS, [_frame(15)], True),
+            (YEARS, [_frame(10)], False),
+            ({}, [_frame(15)], False),
+            (YEARS, [_frame(15, 4, 6)], False),
+            (YEARS, [_frame(5), _frame(15)], True),
+            ({**YEARS, "minutesAfter": 5}, [_frame(10)], True),
+            ({**YEARS, "minutesAfter": 7}, [_frame(3)], True),
+        ],
+        ids=[
+            "no time asked", "a shower that leaves 25 minutes", "a shower that leaves 30", "a walk that leaves 25", "a walk that leaves 30", "years unknown: no walk",
+            "another stage's walk", "the widest of the walks", "shower and walk together", "each rounded up on its own",
+        ],
+    )
+    def test_after_a_lesson(self, values: dict, frames: list, lunchless: bool) -> None:
+        # 10:00-11:00 and a teaching group's 11:40: free from 11:00 (and what is asked after it) to 11:40.
+        lines = self._week([("10:00", "11:00")], values, frameTimes=frames)
+        assert bool(lines) is lunchless, lines
+
+    @pytest.mark.parametrize(("before", "lunchless"), [(10, False), (15, True)])
+    def test_before_a_lesson(self, before: int, lunchless: bool) -> None:
+        # The class's own lesson 11:45 and nothing else near: free from 11:00 to 11:45 less the changing before it.
+        posts = [_post(MATHS, CLASS_7A, TOVE, minutesPerLesson=15, minutesBefore=before)]
+        payload = _payload(posts, fixedLessons=[_lock(CLASS_7A, "08:00", "11:00")])
+        lines = [line for line in _lunch_lines(payload, [_lesson(MATHS, "11:40", "11:55")]) if CLASS_7A in line]
+        assert bool(lines) is lunchless, lines
+
+    def test_a_locked_lesson_takes_its_own_window_and_no_more(self) -> None:
+        payload = _payload([_post(MATHS, CLASS_7A, TOVE, **self.YEARS)], fixedLessons=[_lock(CLASS_7A, "11:30", "12:00")], frameTimes=[_frame(15)])
+        assert [line for line in _lunch_lines(payload, [_lesson(MATHS, "09:00", "10:00")]) if CLASS_7A in line] == []
+
+    def test_a_meal_is_held_to_the_same(self) -> None:
+        payload = _payload([_post(FRENCH, FRENCH_7, SARA, minutesAfter=15)])
+        assert _meal_lines(payload, [_lesson(FRENCH, "10:00", "11:00")], "11:00", "11:30")
+        assert _meal_lines(payload, [_lesson(FRENCH, "10:00", "11:00")], "11:15", "11:45") == []
