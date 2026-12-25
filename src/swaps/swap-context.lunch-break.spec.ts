@@ -123,6 +123,21 @@ describe('SwapContext and the class that has no lunch break', () => {
     expect(worldOf([lesson('a', '7A', 660, 720, { isLocked: false, isGenerated: true }), moving()]).boardRefusal(landing[0]!, undefined, true)).toBeNull();
   });
 
+  it('judges a whole swap of two marked lessons as the person\'s own, lesson by lesson and as a set: a break only the week as it stands loses is no refusal of the apply', () => {
+    const context = worldOf([lesson('a', '7A', 660, 720, { isLocked: false, isGenerated: true }), moving()]);
+    const moves = [{ lessonId: 'n', from: slot(600, 660), to: slot(720, 780) }];
+    expect(context.boardVerdict(moves)).toBe('LUNCH');
+    expect(context.boardVerdict(moves, true)).toBeNull();
+    // Two lessons that take the break only together: asked as a set too.
+    const two = worldOf([lesson('o', '7A', 660, 690, { isLocked: false, isGenerated: true }), lesson('n1', 'N', 480, 510), lesson('n2', 'N', 540, 570)]);
+    const both = [
+      { lessonId: 'n1', from: slot(480, 510), to: slot(690, 720) },
+      { lessonId: 'n2', from: slot(540, 570), to: slot(720, 750) },
+    ];
+    expect(two.boardVerdict(both)).toBe('LUNCH');
+    expect(two.boardVerdict(both, true)).toBeNull();
+  });
+
   it('takes the lessons that move out of where they stood: the unit and what vacates', () => {
     // 7A has a lock 11:00-11:30 and N stands 12:00-12:30: the break is 11:30-12:00. N moves to 11:30-12:00 and leaves 12:00-12:30: still a break for 7A.
     const context = worldOf([lesson('o', '7A', 660, 690), lesson('n', 'N', 720, 750)]);

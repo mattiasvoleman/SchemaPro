@@ -37,7 +37,7 @@ import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto
 import { SwapContext } from './swap-context';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
 import { blockerOf, type SwapBlocker } from './swap-blockers';
-import { LOG_WALK_ROWS, lockOfSwapTakenBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
+import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 import { removedCalendarLessons } from './swap-calendar';
 import { dayLessonOf, SwapReads } from './swap-reads';
 import { movesOfUnit, searchMakeRoom } from './swap-make-room';
@@ -987,8 +987,10 @@ export class SwapsService {
       // A lesson of a parallel block whose other lessons the swap leaves unlocked is not locked (swap-block-lock.ts): Generera refuses a partly locked block.
       const leftUnlocked = lessonsLeftUnlockedByBlock(data, new Set(moves.map((move) => move.lessonId)));
 
-      // A Byt plats of two marked lessons is the person's own change (the pair's preview told them what it takes of the week); every other set of moves is a proposal of the system's.
-      const board = context.boardVerdict(moves, dto.forBrick !== true && (dto.alsoPicked?.length ?? 0) > 0);
+      // A Byt plats of two marked lessons is the person's own change (the pair's preview told them what it takes of the week), and so is a request that only takes moves back (the log says
+      // each of its lessons returns to where its last move found it): the week as it was before is no proposal of the system's. Every other set of moves is one, and so is a brick's room.
+      const own = dto.forBrick !== true && ((dto.alsoPicked?.length ?? 0) > 0 || takesOnlyMovesBack(moves, logs));
+      const board = context.boardVerdict(moves, own);
       if (board !== null) {
         throw new ConflictException({
           message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',

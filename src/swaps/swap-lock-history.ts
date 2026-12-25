@@ -70,6 +70,30 @@ export function lockOfSwapTakenBack(rows: readonly LoggedRow[], move: { from: Sw
 }
 
 /**
+ * Whether a move takes back the last change of PLACE the lesson's log holds: that change put it at `move.from` and found it at `move.to`. A change since that keeps the place (the lock, the room,
+ * the teacher) is stepped over; a move since, a row that cannot be read and no such row within the walk are not taken back.
+ */
+function lastMoveTakenBack(rows: readonly LoggedRow[], move: { from: SwapSlot; to: SwapSlot }): boolean {
+  for (const row of rows.slice(0, LOG_WALK_ROWS)) {
+    const update = updateOf(row);
+    if (update === null) return false;
+    if (samePlace(update.before, update.after)) continue;
+    return isLoggedAt(update.after, move.from) && isLoggedAt(update.before, move.to);
+  }
+  return false;
+}
+
+/**
+ * Whether a request only takes moves back: EVERY move of it that changes the time reverses the last move of its lesson, whether the lesson was locked before or not. Such a request is the
+ * person's own change and no proposal of the system's (L1, g784: Ångra of a proposed swap was refused where the week had lacked a lunch break before the swap). One lesson taken back beside
+ * another moved anywhere else is a proposal. A move that keeps the time changes the room alone.
+ */
+export function takesOnlyMovesBack(moves: ReadonlyArray<{ lessonId: string; from: SwapSlot; to: SwapSlot }>, logs: ReadonlyMap<string, readonly LoggedRow[]>): boolean {
+  const keepsTheTime = ({ from, to }: { from: SwapSlot; to: SwapSlot }) => from.dayOfWeek === to.dayOfWeek && from.startMinutes === to.startMinutes && from.endMinutes === to.endMinutes;
+  return moves.every((move) => keepsTheTime(move) || lastMoveTakenBack(logs.get(move.lessonId) ?? [], move));
+}
+
+/**
  * Whether an UNLOCKED lesson that a request moves from `move.from` to `move.to` is one whose swap lock was lifted by hand since: the last row that changed the lock or the place unlocked
  * it where it stands (and did not move it), and the one before that is the swap's lock. The request takes the swap back, and the lesson is to stay as the hand left it: unlocked.
  * Without this, an undo locks again a lesson somebody has unlocked on purpose (g505 L-1).

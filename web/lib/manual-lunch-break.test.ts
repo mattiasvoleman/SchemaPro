@@ -93,7 +93,10 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the two questions (L1)", () =>
 
   it("says who is refused and who is warned, as the code decides it: a proposal is asked the board's question, a person's own change Generera's", () => {
     expect(SECTION).toContain("Det systemet föreslår (Lägg det som går och dess Ta in, också kedjan och passen, Gör plats, Möjliga tider, Föreslå byten och förslagen om vad som kan ligga på en tid) tar aldrig en klass sista rast i någon av dem");
-    expect(SECTION).toContain("Din egen ändring (en flytt, ett byte av två lektioner du själv valt, en bricka du själv lägger, Flera på en gång) nekas när Generera skulle vägra");
+    expect(SECTION).toContain("Din egen ändring (en flytt, ett byte av två lektioner du själv valt, en bricka du själv lägger, Flera på en gång, och Ångra av ett byte, som lägger tillbaka varje lektion där bytet tog den) nekas när Generera skulle vägra");
+    // Taking a swap back is told apart by the log, move by move (g784).
+    expect(read("src", "swaps", "swaps.service.ts")).toContain("takesOnlyMovesBack(moves, logs)");
+    expect(read("src", "swaps", "swap-lock-history.ts")).toContain("return moves.every((move) => keepsTheTime(move) || lastMoveTakenBack(logs.get(move.lessonId) ?? [], move));");
     // The proposals say they are proposals, and nothing else does.
     expect(read("src", "board-fill", "board-fill.service.ts")).toContain("proposal: true");
     expect(read("src", "calendar", "possible-times.service.ts")).toContain("proposal: true");
