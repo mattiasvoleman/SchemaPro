@@ -151,7 +151,7 @@ jobs:
   # Which slices this run takes, as a matrix for the job below: tonight's one
   # on the schedule, the ones asked for on a dispatch, or all of them. The
   # script's plan mode imports nothing and reads the number of slices from the
-  # checked-in dealing, but the script as a whole wants Node 22 (fs.globSync),
+  # checked-in dealing, but the script as a whole wants Node 22 or later (fs.globSync),
   # so the job sets it up as the mutation job does.
   #
   # The inputs reach the script through env, never pasted into its text: an
@@ -171,7 +171,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
       # pipefail: a plan that fails must fail the step, and not leave `slices`
       # empty for the next job's matrix to choke on.
       - name: Plan
@@ -222,24 +222,23 @@ jobs:
         with:
           persist-credentials: false
 
-      # Node 22, as in ci.yml's API jobs: the two workflows build and test the
+      # Node 24, as in ci.yml's API jobs: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
-      # the pull-request gate never proved. Change them together.
-      # @supabase/supabase-js 2.110 requires Node >=22 (package.json engines
-      # say the same) because it needs a native WebSocket global, and
-      # SupabaseAdminService calls createClient() in its constructor.
+      # the pull-request gate never proved (src/node-version.spec.ts holds them
+      # to one major).
       #
       # On Node 20 this job failed every night from 2026-08-09 in Stryker's
       # initial test run ("Node.js detected but native WebSocket not found")
-      # and never reached a mutant.
+      # and never reached a mutant. On Node 22 it grew slower with every mutant
+      # from jest 30 (2026-12-08) on: docs/verification-baseline.md says why.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
-      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
-      # differently and produce mutually incompatible lockfiles: an npm 11 lock
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve optional peer
+      # dependencies differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
       # committed lock must be the one CI installs with.
@@ -565,20 +564,18 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22, as in ci.yml's API jobs: the two workflows build and test the
+      # Node 24, as in ci.yml's API jobs: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
-      # the pull-request gate never proved. Change them together.
-      # @supabase/supabase-js 2.110 requires Node >=22 (package.json engines
-      # say the same) because it needs a native WebSocket global, and
-      # SupabaseAdminService calls createClient() in its constructor.
+      # the pull-request gate never proved (src/node-version.spec.ts holds them
+      # to one major).
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
-      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
-      # differently and produce mutually incompatible lockfiles: an npm 11 lock
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve optional peer
+      # dependencies differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
       # committed lock must be the one CI installs with.
