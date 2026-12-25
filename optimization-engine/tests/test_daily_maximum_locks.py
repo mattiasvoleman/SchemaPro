@@ -10,14 +10,18 @@ grid is Monday to Friday from 08:00.
 from __future__ import annotations
 
 import random
+import time
 from collections import Counter
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from ortools.sat.python import cp_model
 
 from app.main import create_app
 from app.schemas.schedule import OptimizeScheduleRequest, OptimizeScheduleResponse
+from app.solver import scheduler_solver as engine
 from app.solver.scheduler_solver import SchedulerSolver, _locks_tighten_the_maximum
 from tests.test_optimize import API_KEY, _settings
 
@@ -338,7 +342,7 @@ def _watched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, bool, float]]:
     return searches
 
 
-def test_the_pass_that_counts_the_locks_searches_on_half_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pass_that_counts_the_locks_searches_on_a_quarter_of_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     group = str(uuid4())
     payload = _week([_requirement(group, 5)], [_lock(group, 1)], 1)
     searches = _watched(monkeypatch)
@@ -349,9 +353,9 @@ def test_the_pass_that_counts_the_locks_searches_on_half_the_budget(monkeypatch:
     assert _gave_way(body) == 1
     first = [seconds for counted, _, seconds in searches if counted]
     second = [seconds for counted, _, seconds in searches if not counted]
-    assert first and max(first) <= 20
+    assert first and max(first) <= 10
     # The first pass proved there is no such week: the second has all the clock
-    # leaves, which here is the whole budget again, not the other half of it.
+    # leaves, which here is the whole budget again, not the rest of it.
     assert second and second[0] >= 39
     assert all(more == counted for counted, more, _ in searches)
 
@@ -465,3 +469,126 @@ def test_the_summary_counts_every_day_over_and_names_the_first_thirty() -> None:
     assert conflicts["summary"] == (
         f"{len(groups)} class days are over the maximum of 1 lessons a day. The locked lessons stay where they are."
     )
+
+
+@pytest.mark.parametrize("road", ["strict", "best effort"])
+@pytest.mark.parametrize(
+    ("budget", "build", "deadline"),
+    [
+        (8, 0.05, None), (30, 1, None), (540, 5, None), (540, 40, None),
+        # The caller waits less than the engine needs, so the clock ends both searches.
+        (60, 0.5, 48), (235, 2, 136), (540, 5, 288),
+    ],
+)
+def test_the_pass_without_the_locks_has_three_quarters_of_the_budget_or_more(
+    monkeypatch: pytest.MonkeyPatch, road: str, budget: int, build: float, deadline: int | None,
+) -> None:
+    """A clock that moves only when a model is built (`build` seconds) or a search runs out its limit."""
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(engine, "time", SimpleNamespace(
+        monotonic=lambda: clock.now, perf_counter=lambda: clock.now, time=time.time,
+    ))
+    budgets: dict[bool, float] = {}
+    searched: dict[bool, float] = {True: 0.0, False: 0.0}
+    counting: list[SchedulerSolver] = []
+    built, given, roaded = SchedulerSolver._build_model, SchedulerSolver._search_budget, SchedulerSolver._solve_road
+
+    def a_build(self: SchedulerSolver, *args: object, **kwargs: object) -> object:
+        clock.now += build
+        return built(self, *args, **kwargs)
+
+    def a_budget(self: SchedulerSolver, request: OptimizeScheduleRequest, started: float) -> float:
+        budgets[self._count_locks] = given(self, request, started)
+        return budgets[self._count_locks]
+
+    def a_road(self: SchedulerSolver, request: OptimizeScheduleRequest, entered: float) -> object:
+        counting[:] = [self]
+        return roaded(self, request, entered)
+
+    def a_search(solver: cp_model.CpSolver, model: object, *, what: str, **_: object) -> int:
+        if "phase 1" in what:
+            limit = solver.parameters.max_time_in_seconds
+            searched[counting[0]._count_locks] += limit
+            clock.now += limit
+        return cp_model.UNKNOWN
+
+    monkeypatch.setattr(SchedulerSolver, "_build_model", a_build)
+    monkeypatch.setattr(SchedulerSolver, "_search_budget", a_budget)
+    monkeypatch.setattr(SchedulerSolver, "_solve_road", a_road)
+    monkeypatch.setattr(SchedulerSolver, "_lay_by_years", lambda *args, **kwargs: None)
+    monkeypatch.setattr(SchedulerSolver, "_note_search", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "_solve_guarded", a_search)
+    group = str(uuid4())
+    requirement = _requirement(group, 5)
+    asked: dict[str, object] = {}
+    if road == "best effort":
+        requirement = _requirement(group, 5, maxLessonsPerDay=1)
+        asked = {"relaxation": {"mode": "BEST_EFFORT"}}
+    if deadline is not None:
+        asked["deadlineSeconds"] = deadline
+    request = OptimizeScheduleRequest.model_validate(_week([requirement], [_lock(group, 1)], 2, **asked))
+
+    response = SchedulerSolver(
+        _settings(SOLVER_MAX_TIME_SECONDS=budget, SOLVER_PROBE_SECONDS=0),
+    ).solve(request)
+
+    assert response.status == "TIMEOUT"
+    assert searched[True] <= budgets[True] / 4 + 1e-6
+    assert budgets[False] >= 0.75 * budgets[True] - 1e-6
+    # Bästa möjliga schema counts its builds in its budget, as it did before the locks were counted.
+    in_budget = 2 * build if road == "best effort" else 0.0
+    assert searched[False] + in_budget >= 0.75 * budgets[True] - 1e-6
+    if deadline is not None:
+        assert budgets[True] < budget  # the clock did cut, or the case says nothing
+    elif budget <= 30:
+        # Where the route's headroom holds the whole first pass it has all a week without locks has: it counts from its
+        # own start, not from the request's arrival.
+        assert searched[False] + in_budget >= budget - 1e-6
+
+
+def _full_day(group: str, day: int) -> list[dict[str, object]]:
+    """Locks that leave the class no time that day (the grid is 08:00 to 18:00)."""
+    return [_lock(group, day, hour) for hour in range(8, 18)]
+
+
+def test_a_week_over_the_limit_is_searched_once_with_the_locks_out_of_the_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = str(uuid4())
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 9)
+    # Ten lessons at two a day is two every day, Monday and its lock included.
+    payload = _week([_requirement(group, 10)], [_lock(group, 1)], 2)
+    searches = _watched(monkeypatch)
+    client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
+
+    body = client.post("/api/v1/optimize", json=payload, headers=_HEADERS).json()
+
+    assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
+    assert {(counted, more) for counted, more, _ in searches} == {(False, False)}
+    assert searches[0][2] == 40
+    conflicts = body["conflicts"]
+    assert conflicts["summaryCode"] == "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY"
+    assert conflicts["summaryParams"] == {"count": 1, "maxPerDay": 2, "limit": 9}
+    assert conflicts["summary"] == (
+        "1 class day is over the maximum of 2 lessons a day. In a week of more than 9 lessons to place, "
+        "the locked lessons are not counted toward the maximum. They stay where they are."
+    )
+    assert [(line["params"]["day"], line["params"]["count"], line["params"]["locked"]) for line in conflicts["conflicts"]] == [(1, 3, 1)]
+
+
+def test_a_week_at_the_limit_is_still_tried_with_the_locks_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    group = str(uuid4())
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 10)
+    body = _solve(_week([_requirement(group, 10)], [_lock(group, 1)], 2))
+
+    assert _gave_way(body) == 1
+
+
+def test_a_day_the_locks_fill_on_their_own_is_not_put_down_to_the_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    group = str(uuid4())
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 7)
+    body = _solve(_week([_requirement(group, 8)], _full_day(group, 1), 2))
+
+    assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
+    assert _days_over(body) == [(group, 1, 10, 10)]
+    assert _gave_way(body) == 0

@@ -277,4 +277,14 @@ describe("the class-days over the maximum", () => {
     expect(engineMessage(real("en", en as typeof sv), summary(1, 0))).toBe("1 class day is over the maximum of 5 lessons a day. The locked lessons stay where they are.");
     expect(engineMessage(real("en", en as typeof sv), summary(2, 1))).toContain("laid without them in the count. 2 class days are over");
   });
+
+  it("says that a week is too large for the locks to be counted, with the size", () => {
+    const tooLarge = { code: "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY", message: "English", params: { count: 3, maxPerDay: 5, limit: 1500 } };
+    expect(engineMessage(real("sv", sv), tooLarge)).toBe(
+      "3 klassdagar går över högsta antal lektioner per dag (5). I en vecka med fler än 1500 lektioner att lägga räknas de låsta lektionerna inte mot taket. De låsta lektionerna ligger kvar.",
+    );
+    expect(engineMessage(real("en", en as typeof sv), tooLarge)).toBe(
+      "3 class days are over the maximum of 5 lessons a day. In a week of more than 1500 lessons to place, the locked lessons are not counted toward the maximum. They stay where they are.",
+    );
+  });
 });
