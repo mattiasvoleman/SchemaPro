@@ -9590,19 +9590,26 @@ administrator who pressed, every read and write under row-level security. The bo
 - **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
   (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
   was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*); a row of the log with no actor is said, with no name. A version does not hold parallel blocks or lunch breaks, and a restore
-  does not write them.
+  does not write them. While *Ångra allt* is offered the read also says whether anything has been published since the version was saved (`publishedSince`: the school's
+  publication mode now, a refill not counted): the lessons then also leave the calendar of pupils and guardians, at once in Direkt, at the next publication in Utkast.
 - **What is left is said by post and reason** (`leftover`): the proposal's own reason; `REFUSED` when the check said no to the *Ta in* that placed the brick;
   `LOCKED_IN_THE_WAY` when a locked lesson is in the way; `STANDING_IN_THE_WAY` when only lessons the run may not move are (the box *Får även flytta* is what helps);
-  `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
+  `BOARD_CHANGED` when the last write that would have placed the brick found the board changed; `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
   that round a class at a time (a parallel block's classes together), and for the rest of that phase goes straight to the classes and leaves what was refused alone.
   A locked lesson is never moved, whatever the box says.
+- **A board that somebody works on.** Every save changes the basis of the proposals counted before it, so a write can find the board changed: nothing is written and
+  nothing is concluded. A round that was missed is asked again at once, a class at a time (a proposal of one class takes about a second, a whole year's about twenty),
+  and *Gör plats* asks the same time again. A publication holds the school's publication lock while it goes: a write, and the start, wait it out (`PUBLISH_IN_PROGRESS`,
+  at most 30 attempts a second apart, a stop read between them). A phase that lays nothing while writes were missed is asked again three times; a fourth ends the run as
+  `FAILED` with `FIRST_SCHEDULE_BOARD_BUSY`, so that *Fortsätt* is there.
 - **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
 - **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
   pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
   the next write; the run stops and the sweep takes the row.
 - **What would replace the whole week is refused while a run holds its lease** (`409 FIRST_SCHEDULE_RUNNING`, asked under the year's lock): Generera, a schema
   candidate's *Tillämpa*, *Skriv in det* for a finished Generera, and *Återställ* of a version. A change by hand goes through, and so does *Ångra allt* of a run that has
-  ended. A run is not started while Generera goes; a start does not look for a Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
+  ended. A version that a live run stands on is not removed (the same code), and a run whose version has been removed is not continued (`409
+  FIRST_SCHEDULE_VERSION_GONE`, `canContinue: false`): what it laid next could not be undone. A run is not started while Generera goes; a start does not look for a Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
   edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
 - **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
   the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
@@ -9613,7 +9620,7 @@ administrator who pressed, every read and write under row-level security. The bo
 
 ### 61.2 What the panel's read costs
 
-4 statements while a run goes (the row alone), 5 once it has ended, 7 after somebody else has written (`scripts/test/probe-forsta-schemat.ts`, fs-h). The hash of the
+4 statements while a run goes (the row alone), 6 once it has ended (7 if something has been published since), 7 after somebody else has written (`scripts/test/probe-forsta-schemat.ts`, fs-h). The hash of the
 year's lessons is taken only of a run that has ended, and at *Ångra allt*.
 
 ### 61.3 Deploy order
@@ -9630,6 +9637,6 @@ stays on the board, and the versions stay in Versioner.
 
 ### 61.5 Tests
 
-`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-l), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p), through the real services as the API role under row-level security, in the Database job. RLS sections of
 `FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
 hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.

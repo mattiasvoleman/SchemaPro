@@ -16,6 +16,11 @@
  *   (fs-i) en låst lektion flyttas aldrig, inte heller med *Får även flytta*; *Gör plats* säger låst när en lektion är låst och står kvar när den bara står;
  *   (fs-j) medan körningen går nekas *Återställ* för hand (FIRST_SCHEDULE_RUNNING), och efter den går *Ångra allt*;
  *   (fs-k) fortsätter en annan administratör pekas ingen av de två ut för körningens egna skrivningar, utan den tredje som skrev emellan.
+ *   (fs-l) en undanlagd lektion behåller sitt lås och sin ägare när körningen lägger tillbaka den;
+ *   (fs-m) en publicering som håller skolans lås väntas ut, och körningen går klart (granskningen av #797, M1);
+ *   (fs-n) ändras brädet före varje annan skrivning läggs ändå allt; ändras det före varje skrivning slutar körningen med FIRST_SCHEDULE_BOARD_BUSY och går att fortsätta (M2);
+ *   (fs-o) körningens version tas inte bort medan den går; är den borttagen efteråt går körningen inte att fortsätta (L2);
+ *   (fs-p) panelens läsning säger att något har publicerats sedan körningens version sparades, också för en läsare, och inte av en påfyllning (L3).
  *
  * Ett eget skolspår (slug `probe-forsta-schemat`) som tas bort.
  */
@@ -152,6 +157,7 @@ async function main() {
     /** The year and its runs as they were before the first run. */
     const reset = async () => {
       await q(`DELETE FROM "FirstScheduleRuns" WHERE "schoolId" = $1`, [a.school]);
+      await q(`DELETE FROM "TimetablePublications" WHERE "schoolId" = $1`, [a.school]);
       await q(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND NOT (id = ANY($2::uuid[]))`, [a.school, [hand, locked]]);
       for (const [id, day, locks] of [[hand, 1, false], [locked, 2, true]] as const) {
         await q(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '09:00', "endTime" = '10:00', "isLocked" = $3, "isGenerated" = false, "isParked" = false WHERE id = $1`, [id, day, locks]);
@@ -489,6 +495,7 @@ async function main() {
           const version = (await q<{ id: string }>(`SELECT id FROM "ScheduleVersions" WHERE "schoolId" = $1`, [a.school]))[0]!.id;
           kept = await board();
           refused = await versions.restore(version, a.caller).then(() => null, refusalCodeOf);
+          assert.equal(await versions.remove(version, a.caller).then(() => null, refusalCodeOf), 'FIRST_SCHEDULE_RUNNING', 'nor is its version removed');
           assert.deepEqual(await board(), kept, 'nothing was restored');
           assert.equal((await versionNames()).length, 1, 'and no safety version was saved');
         }
@@ -558,6 +565,142 @@ async function main() {
       assert.notEqual(unnamed?.at, null);
     });
 
+    /** A person saves a lesson that stands: its lock goes on or off, and every proposal counted before is out of date. */
+    const save = () => q(`UPDATE "MasterLessons" SET "isLocked" = NOT "isLocked", "updatedAt" = clock_timestamp() WHERE id = $1`, [hand]);
+
+    await check('(fs-m) a publication that holds the school\u2019s lock while the run writes is waited out, and the run goes on to the end', async () => {
+      await reset();
+      const apply = fill.apply.bind(fill);
+      const publisher = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
+      await publisher.connect();
+      const refusals: Array<string | null> = [];
+      let holding: Promise<unknown> | null = null;
+      fill.apply = async (dto, user, run) => {
+        if (holding === null) {
+          await publisher.query('BEGIN');
+          await publisher.query(`SELECT pg_advisory_xact_lock(hashtext('publication'), hashtext($1))`, [a.school]);
+          holding = new Promise((resolve) => setTimeout(resolve, 8_000)).then(() => publisher.query('COMMIT'));
+        }
+        try {
+          return await apply(dto, user, run);
+        } catch (error) {
+          refusals.push(refusalCodeOf(error));
+          throw error;
+        }
+      };
+      try {
+        const service = newService();
+        const { runId } = await service.start({ academicYearId: a.year }, a.caller);
+        await ended(service, runId);
+        const row = await runRow(runId);
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        assert.equal(row['laid'], 27);
+        assert.deepEqual([...new Set(refusals)], ['PUBLISH_IN_PROGRESS'], 'the lock was met');
+      } finally {
+        fill.apply = apply;
+        await holding;
+        await publisher.end();
+      }
+    });
+
+    await check('(fs-n) a board saved before every other write is laid all the same; saved before every write the run says so, and Fortsätt lays it', async () => {
+      await reset();
+      const apply = fill.apply.bind(fill);
+      let writes = 0;
+      const refusals: Array<string | null> = [];
+      let every = 2;
+      fill.apply = async (dto, user, run) => {
+        if (writes++ % every === 0) await save();
+        try {
+          return await apply(dto, user, run);
+        } catch (error) {
+          refusals.push(refusalCodeOf(error));
+          throw error;
+        }
+      };
+      let runId = '';
+      try {
+        const service = newService();
+        runId = (await service.start({ academicYearId: a.year }, a.caller)).runId;
+        await ended(service, runId);
+        const row = await runRow(runId);
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        assert.equal(row['laid'], 27);
+        assert.deepEqual(row['leftover'], []);
+        assert.ok(refusals.length >= 3 && refusals.every((code) => code === 'BOARD_FILL_STALE'), JSON.stringify(refusals));
+
+        await reset();
+        every = 1;
+        const busy = newService();
+        runId = (await busy.start({ academicYearId: a.year }, a.caller)).runId;
+        await ended(busy, runId);
+        const failed = await runRow(runId);
+        assert.equal(failed['status'], 'FAILED', JSON.stringify(failed));
+        assert.equal(failed['errorCode'], 'FIRST_SCHEDULE_BOARD_BUSY');
+        assert.equal((await busy.latest(a.year, a.caller)).run!.canContinue, true);
+      } finally {
+        fill.apply = apply;
+      }
+      const service = newService();
+      await service.continueRun(runId, a.caller);
+      await ended(service, runId);
+      const row = await runRow(runId);
+      assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+      assert.equal(row['laid'], 27);
+    });
+
+    await check('(fs-o) a run whose version was removed after it was stopped is not continued, and the panel does not offer it', async () => {
+      await reset();
+      const apply = fill.apply.bind(fill);
+      const service = newService();
+      let runId = '';
+      let stopped = false;
+      fill.apply = async (dto, user, run) => {
+        const applied = await apply(dto, user, run);
+        if (!stopped) {
+          stopped = true;
+          await service.stop(runId, a.caller);
+        }
+        return applied;
+      };
+      try {
+        runId = (await service.start({ academicYearId: a.year }, a.caller)).runId;
+        await ended(service, runId);
+      } finally {
+        fill.apply = apply;
+      }
+      assert.equal((await runRow(runId))['status'], 'STOPPED');
+      assert.equal((await service.latest(a.year, a.caller)).run!.canContinue, true);
+      await versions.remove((await runRow(runId))['versionId'] as string, a.caller);
+      const run = (await service.latest(a.year, a.caller)).run!;
+      assert.deepEqual([run.canContinue, run.canUndo, run.versionId], [false, false, null]);
+      const before = await board();
+      await assert.rejects(service.continueRun(runId, a.caller), (error: { getResponse(): { code: string } }) => error.getResponse().code === 'FIRST_SCHEDULE_VERSION_GONE');
+      assert.deepEqual(await board(), before);
+      assert.equal((await runRow(runId))['attempt'], 1);
+    });
+
+    await check('(fs-p) the read says that something was published since the run\u2019s version was saved, to a reader too, and a refill is no publication', async () => {
+      await reset();
+      const service = newService();
+      const { runId } = await service.start({ academicYearId: a.year }, a.caller);
+      await ended(service, runId);
+      const read = async (who = a.caller) => (await service.latest(a.year, who)).run!;
+      assert.equal((await read()).publishedSince, null);
+      const publish = (kind: string, outcome = 'PUBLISHED') =>
+        q(`INSERT INTO "TimetablePublications" ("schoolId", "academicYearId", kind, outcome, "publishMode", "validFrom", "validTo") VALUES ($1, $2, $3::"PublicationKind", $4::"PublicationOutcome", 'DIRECT', '2027-01-11', '2027-06-11')`, [a.school, a.year, kind, outcome]);
+      await publish('REFILL');
+      await publish('PUBLISH', 'REFUSED');
+      assert.equal((await read()).publishedSince, null, 'neither writes what people see');
+      await publish('PUBLISH');
+      assert.equal((await read()).publishedSince, 'DIRECT');
+      await q(`UPDATE "Users" SET "adminProfile" = 'LASARE' WHERE id = $1`, [a.caller.userId]);
+      assert.equal((await read()).publishedSince, 'DIRECT', 'a reader reads it too');
+      await q(`UPDATE "Users" SET "adminProfile" = 'SCHEMALAGGARE' WHERE id = $1`, [a.caller.userId]);
+      await q(`DELETE FROM "TimetablePublications" WHERE "schoolId" = $1`, [a.school]);
+    });
+
+    // Last: the restore of its Ångra allt lays the school's two lessons anew, so `reset` cannot put them back after it.
     await check('(fs-l) a lesson the school set on the tray keeps its lock and its owner when a run lays it back, and Ångra allt sets it aside again', async () => {
       await reset();
       // One the school had locked and one it had not: a hand-over would open the first and give both to the engine.

@@ -25,11 +25,12 @@ import {
   FIRST_SCHEDULE_NOT_UNDOABLE,
   FIRST_SCHEDULE_NOTHING_TO_LAY,
   FIRST_SCHEDULE_UNDONE,
+  FIRST_SCHEDULE_VERSION_GONE,
   rowFailureOf,
 } from './first-schedule.codes';
 import { recoverOf, refusalCodeOf } from './first-schedule.recover';
 import { layableOf, runFirstSchedule, type FirstScheduleOutcome, type Leftover } from './first-schedule.steps';
-import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, RunGone, type RunControl, type RunState } from './first-schedule.writer';
+import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, RunGone, type RunControl, type RunState, waitedOutPublication } from './first-schedule.writer';
 
 export const FIRST_SCHEDULE_SWEEP_JOB = 'first-schedule-sweep';
 export const FIRST_SCHEDULE_SWEEP_INTERVAL_MS = 60_000;
@@ -81,6 +82,11 @@ export interface FirstScheduleView {
   canUndo: boolean;
   /** Somebody else has written the year's lessons since the run began: when the last such change was, and who made it, as far as the change log says. */
   changed: { at: string | null; by: string | null } | null;
+  /**
+   * Something of the year has been published since the run saved its version, so what *Ångra allt* takes away may stand in the calendar of pupils and guardians: the school's
+   * publication mode now, which says when it leaves it (DIRECT at once, DRAFT at the next publication). Null: nothing published since, or nothing to undo.
+   */
+  publishedSince: 'DIRECT' | 'DRAFT' | null;
 }
 
 export interface FirstScheduleStart {
@@ -239,7 +245,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * *Fortsätt*: the year's latest run that stopped or failed, made active again under a new attempt; it goes on from the tray as it stands, with the same version, so that
-   * *Ångra allt* still goes back to before the whole run. A run that was undone is not continued: a new one is started.
+   * *Ångra allt* still goes back to before the whole run. A run that was undone is not continued, nor one whose version has been removed: a new one is started.
    */
   async continueRun(runId: string, user: AuthenticatedUser): Promise<{ runId: string }> {
     const schoolId = requireSchoolId(user);
@@ -251,6 +257,10 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
         if (row.run.undoneAt !== null) throw new ConflictException({ message: 'Körningen är ångrad. Starta en ny.', code: FIRST_SCHEDULE_UNDONE });
         if (!row.isLatest || (row.run.status !== 'STOPPED' && row.run.status !== 'FAILED')) throw notContinuable();
         await lockYearForRegeneration(tx, row.run.academicYearId, SCHEDULE_BUSY);
+        // Asked under the year's lock, which the removal of a run's version takes too (ScheduleVersionsService.remove).
+        if (row.run.versionId !== null && (await tx.scheduleVersion.findUnique({ where: { id: row.run.versionId }, select: { id: true } })) === null) {
+          throw new ConflictException({ message: 'Versionen Före första schemat är borttagen, så körningen kan inte fortsätta: det den lade till härnäst skulle inte gå att ångra. Starta en ny körning, som sparar en ny.', code: FIRST_SCHEDULE_VERSION_GONE });
+        }
         await this.refuseBesideRuns(tx, row.run.academicYearId);
         await this.refuseUnansweredReach(tx, schoolId, row.run.academicYearId);
         const changed = await tx.$executeRaw(Prisma.sql`
@@ -344,10 +354,12 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       const startedBy = version?.createdById ? await nameOf(tx, version.createdById) : null;
       let canUndo = false;
       let changed: FirstScheduleView['changed'] = null;
+      let publishedSince: FirstScheduleView['publishedSince'] = null;
       if (ended && row.undoneAt === null && version !== null) {
         const differs = row.othersWroteAt !== null || (await grundschemaState(tx, academicYearId)) !== row.boardState;
         canUndo = !differs;
         if (differs) changed = await lastChangeNotTheRuns(tx, row, version.createdAt);
+        else if (await publishedAfter(tx, academicYearId, version.createdAt)) publishedSince = await publishModeOf(tx, requireSchoolId(user));
       }
       return {
         run: {
@@ -374,9 +386,11 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
           undoneAt: row.undoneAt?.toISOString() ?? null,
           versionId: version === null ? null : row.versionId,
           startedBy,
-          canContinue: (status === 'STOPPED' || status === 'FAILED') && row.undoneAt === null,
+          // A run that saved a version needs it still: without it what more it lays could not be taken back.
+          canContinue: (status === 'STOPPED' || status === 'FAILED') && row.undoneAt === null && (row.versionId === null || version !== null),
           canUndo,
           changed,
+          publishedSince,
         },
       };
     });
@@ -486,7 +500,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
   private async begin(state: RunState): Promise<void> {
     for (let tries = 1; ; tries += 1) {
       try {
-        return await this.beginOnce(state);
+        return await waitedOutPublication(() => this.beginOnce(state), () => false);
       } catch (error) {
         if (tries >= BEGIN_TRIES || recoverOf(error) !== 'CHANGED') throw error;
       }
@@ -632,6 +646,11 @@ function stateOf(run: FirstScheduleRun, user: AuthenticatedUser): RunState {
     laid: run.laid,
     lessons: run.total,
   };
+}
+
+/** Whether a publication of the year has written what people see since `since`: a refill writes only what was published before it (PublicationsService.live). */
+async function publishedAfter(tx: PrismaClient, academicYearId: string, since: Date): Promise<boolean> {
+  return (await tx.timetablePublication.count({ where: { academicYearId, outcome: 'PUBLISHED', kind: { not: 'REFILL' }, publishedAt: { gt: since } } })) > 0;
 }
 
 async function nameOf(tx: PrismaClient, userId: string): Promise<string | null> {

@@ -8,6 +8,7 @@ import { BOARD_FILL_TIMED_OUT } from '../common/problems';
 import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
+import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
 import { SWAP_STALE } from '../swaps/swaps.service';
 import { FIRST_SCHEDULE_ERRORS, FIRST_SCHEDULE_FAILED, FIRST_SCHEDULE_INTERRUPTED, rowFailureOf } from './first-schedule.codes';
@@ -16,7 +17,7 @@ import { recoverOf, refusalCodeOf } from './first-schedule.recover';
 const coded = (code: string) => new ConflictException({ message: 'Zebulon är borta.', code });
 
 describe('recoverOf', () => {
-  it.each([BOARD_FILL_STALE, SWAP_STALE, REQUIREMENT_PLACEMENTS_STALE, SCHEDULE_BUSY, WRITE_CONFLICT, BOARD_FILL_TIMED_OUT])('takes %s as a board that changed: nothing written, read again', (code) => {
+  it.each([BOARD_FILL_STALE, SWAP_STALE, REQUIREMENT_PLACEMENTS_STALE, SCHEDULE_BUSY, WRITE_CONFLICT, BOARD_FILL_TIMED_OUT, PUBLISH_IN_PROGRESS])('takes %s as a board that changed: nothing written, read again', (code) => {
     expect(recoverOf(coded(code))).toBe('CHANGED');
   });
 
