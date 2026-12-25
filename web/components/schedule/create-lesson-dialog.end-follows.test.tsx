@@ -105,6 +105,17 @@ describe("Lägg till lektion: End follows Start", () => {
     expect(end().value).toBe("11:00");
   });
 
+  // With Start empty the search was made for End minus midnight: nine hours for 09:00.
+  it("can still look for a free time with Start emptied, by the length the window has kept, and not without one", () => {
+    const search = () => screen.getByRole<HTMLButtonElement>("button", { name: "slotFinderSearch" });
+    show();
+    setStart("");
+    expect(search().disabled).toBe(false);
+    cleanup();
+    show({ ...DRAFT, startTime: "" });
+    expect(search().disabled).toBe(true);
+  });
+
   it("leaves End where the person wrote it, from then on", () => {
     show();
     setEnd("08:45");
@@ -119,6 +130,15 @@ describe("Lägg till lektion: End follows Start", () => {
     setEnd("08:45");
     fireEvent.click(screen.getByRole("button", { name: /10:00/ }));
     expect([start().value, end().value]).toEqual(["10:00", "10:40"]);
+    setStart("11:00");
+    expect(end().value).toBe("11:40");
+  });
+
+  // The length kept from before the proposal is the old one: the proposal's two clocks replace it.
+  it("takes the proposal's length over the one it kept before", () => {
+    show(DRAFT, [{ dayOfWeek: 2, startMinutes: 10 * 60, endMinutes: 10 * 60 + 40, teacherId: "t1", isFallback: false }]);
+    setStart("09:00");
+    fireEvent.click(screen.getByRole("button", { name: /10:00/ }));
     setStart("11:00");
     expect(end().value).toBe("11:40");
   });

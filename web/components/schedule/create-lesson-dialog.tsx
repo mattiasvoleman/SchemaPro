@@ -17,7 +17,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Lock, Sparkles } from "lucide-react";
-import { withEnd, withProposedTime, withStart } from "@/lib/end-follows-start";
+import { searchedLength, withEnd, withProposedTime, withStart } from "@/lib/end-follows-start";
 import type { OpenSlotMatch } from "@/lib/placement-search";
 import type { LessonRecurrence, Person, Room, StudentGroup, Subject } from "@/lib/types";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
@@ -336,7 +336,7 @@ export function CreateLessonDialog({
                 size="sm"
                 variant="outline"
                 onClick={onSearchSlots}
-                disabled={!draft.subjectId || !draft.studentGroupId}
+                disabled={!draft.subjectId || !draft.studentGroupId || searchedLength(draft) === null}
               >
                 {t("slotFinderSearch")}
               </Button>

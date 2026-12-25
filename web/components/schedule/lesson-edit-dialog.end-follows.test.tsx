@@ -97,6 +97,18 @@ describe("Justera lektion: End follows Start", () => {
     expect(end().value).toBe("15:10");
   });
 
+  it("says the other length beside the fields when they differ from the lesson's own, and only then", () => {
+    show();
+    setStart("13:00");
+    expect(screen.queryByText(/min, var/)).toBeNull();
+    setEnd("14:00");
+    expect(screen.getByText("60 min, var 40").id).toBe("edit-length");
+    expect(end().getAttribute("aria-describedby")).toContain("edit-length");
+    setEnd("13:40");
+    expect(screen.queryByText(/min, var/)).toBeNull();
+    expect(end().getAttribute("aria-describedby") ?? "").not.toContain("edit-length");
+  });
+
   it("leaves End where the person wrote it, from then on", () => {
     show();
     setEnd("15:30");

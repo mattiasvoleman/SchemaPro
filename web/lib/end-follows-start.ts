@@ -21,21 +21,34 @@ function minutesOfField(value: string): number | null {
 
 const fieldOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+/** The minutes between the two clocks of a window; null when a field is not a whole clock, or the end is not after the start. */
+export function lengthOfClocks(startTime: string, endTime: string): number | null {
+  const from = minutesOfField(startTime);
+  const to = minutesOfField(endTime);
+  return from !== null && to !== null && to > from ? to - from : null;
+}
+
 /** The draft with a new start: End comes along, unless it has been written by hand. */
 export function withStart<D extends FollowingClocks>(draft: D, startTime: string): D {
-  if (draft.endByHand) return { ...draft, startTime };
-  const from = minutesOfField(draft.startTime);
-  const to = minutesOfField(draft.endTime);
-  const lengthMinutes = draft.lengthMinutes ?? (from !== null && to !== null && to > from ? to - from : undefined);
+  const shown = lengthOfClocks(draft.startTime, draft.endTime);
   const start = minutesOfField(startTime);
-  // A field that is empty or half typed moves nothing, and the length is kept for the next whole clock.
+  // A field that is emptied or half typed moves nothing, and keeps the length the two clocks had.
+  if (draft.endByHand) return start === null && shown !== null ? { ...draft, startTime, lengthMinutes: shown } : { ...draft, startTime };
+  const lengthMinutes = draft.lengthMinutes ?? shown ?? undefined;
   if (start === null || lengthMinutes === undefined) return { ...draft, startTime, lengthMinutes };
   return { ...draft, startTime, lengthMinutes, endTime: fieldOf(Math.min(start + lengthMinutes, 23 * 60 + 59)) };
 }
 
 /** The draft with an end the person wrote: it stays there. */
 export function withEnd<D extends FollowingClocks>(draft: D, endTime: string): D {
-  return { ...draft, endTime, endByHand: true };
+  const shown = lengthOfClocks(draft.startTime, draft.endTime);
+  return minutesOfField(endTime) === null && shown !== null ? { ...draft, endTime, endByHand: true, lengthMinutes: shown } : { ...draft, endTime, endByHand: true };
+}
+
+/** The length a free time is searched for: the two clocks', and with a field empty the one the window has kept; null when there is none. */
+export function searchedLength(draft: FollowingClocks): number | null {
+  if (minutesOfField(draft.startTime) !== null && minutesOfField(draft.endTime) !== null) return lengthOfClocks(draft.startTime, draft.endTime);
+  return draft.lengthMinutes ?? null;
 }
 
 /** The draft with a proposed time, which is a pair of clocks: End follows Start from it again. */
