@@ -28,6 +28,7 @@ import { lockPostsForShares } from '../resources/requirement-shares';
 import { SwapContext } from '../swaps/swap-context';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
+import { frozenFor, type RunSearch, type RunWrite } from './run-options';
 import { dayLessonOf } from '../swaps/swap-reads';
 import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
@@ -282,7 +283,7 @@ export class BoardFillService {
   // The proposal.
   // ---------------------------------------------------------------------------
 
-  async propose(dto: FillProposeDto, user: AuthenticatedUser): Promise<FillProposal> {
+  async propose(dto: FillProposeDto, user: AuthenticatedUser, run?: RunSearch): Promise<FillProposal> {
     return this.prisma.withRls(
       user,
       async (tx) => {
@@ -292,7 +293,7 @@ export class BoardFillService {
         const own = batchOf(tx) === null;
         const batch = own ? beginBatch(tx, { exclusive: false }) : batchOf(tx)!;
         try {
-          return await this.proposeIn(tx, dto, user, batch);
+          return await this.proposeIn(tx, dto, user, batch, run);
         } finally {
           if (own) endBatch(tx);
         }
@@ -302,14 +303,14 @@ export class BoardFillService {
   }
 
   /** The proposal in the transaction it is made in: the way it was, with no batch begun. */
-  private async proposeIn(tx: PrismaClient, dto: FillProposeDto, user: AuthenticatedUser, batch?: WriteBatch): Promise<FillProposal> {
+  private async proposeIn(tx: PrismaClient, dto: FillProposeDto, user: AuthenticatedUser, batch?: WriteBatch, run?: RunSearch): Promise<FillProposal> {
     {
       {
         // One for the whole proposal: the API is one process, and every other request of it waits while this one counts (common/breather.ts).
         const breathe = createBreather();
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         // The teachers of the bricks too: a teacher none of whose lessons stands is ranked by his day limit as well (g567 L-9).
-        const data = await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) });
+        const data = frozenFor(await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) }), run);
         // The snapshot holds every group of the year: the batch need not read them again.
         if (batch) void knowYearGroups(batch, data.academicYearId, data.groups.map((group) => group.id));
         const asked = this.bricksAsked(dto, trayOfYear, data);
@@ -732,9 +733,9 @@ export class BoardFillService {
   // "Ta in".
   // ---------------------------------------------------------------------------
 
-  async apply(dto: FillApplyDto, user: AuthenticatedUser): Promise<FillApplyResult> {
+  async apply(dto: FillApplyDto, user: AuthenticatedUser, run?: RunWrite): Promise<FillApplyResult> {
     try {
-      return await this.applyIn(dto, user);
+      return await this.applyIn(dto, user, run);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       // The transaction was rolled back when its time ran out, so a second try is as safe as the first (a connection that never came free is the filter's 503 DATABASE_BUSY).
@@ -746,7 +747,7 @@ export class BoardFillService {
     }
   }
 
-  private applyIn(dto: FillApplyDto, user: AuthenticatedUser): Promise<FillApplyResult> {
+  private applyIn(dto: FillApplyDto, user: AuthenticatedUser, run?: RunWrite): Promise<FillApplyResult> {
     // The bricks and the lessons moved for them are writes alike, and the time Ta in is given is sized to at most FILL_MAX_WRITES of them: a request with more is refused before it begins.
     if (writesOf(dto) > FILL_MAX_WRITES) {
       throw new BadRequestException({
@@ -811,7 +812,8 @@ export class BoardFillService {
         if (cards.some((card) => new Set(card.bricks.map((brick) => timeOf.get(keyOf(brick)))).size !== 1)) throw stale();
 
         // Before the first write, in THIS transaction: a refused write leaves no version describing a change that never happened.
-        const version = await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före påfyllning', user);
+        // A run (F1) saved one version before its first write, and saves no more.
+        const versionId = run?.versionId ?? (await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före påfyllning', user)).id;
 
         // The school's LOCK rules for rooms, read once for every lesson of this Ta in: a room the proposal names is held to them as to the seats and the type
         // (a client can name any room, and a rule can have changed since the proposal was made).
@@ -844,7 +846,7 @@ export class BoardFillService {
           const byId = new Map(rows.map((row) => [row.id, row]));
           for (const move of moves) {
             const row = byId.get(move.lessonId);
-            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0) throw stale();
+            if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0 || run?.frozen.has(row.id)) throw stale();
             movedRows.set(row.id, { startTime: row.startTime, endTime: row.endTime });
           }
           // A room a move GIVES a lesson is one the generator would put it in, as every room this road chooses is (`roomsByFit`): a request that names another is not the proposal's, and is refused
@@ -918,8 +920,9 @@ export class BoardFillService {
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
+        await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
-        return { academicYearId: dto.academicYearId, versionId: version.id, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
+        return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },
     );

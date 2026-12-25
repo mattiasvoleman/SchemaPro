@@ -172,6 +172,16 @@ describe('SwapsService.apply', () => {
     directReach.facts = [];
   });
 
+  it('in a run (F1), offers no swap that moves a lesson frozen for it', async () => {
+    const { lesson, swap } = await aGoodSwap(world);
+    const other = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const { swaps } = build(world, applyTx(world).tx);
+    const movesOther = async (run?: { frozen: ReadonlySet<string> }) =>
+      (await swaps.suggest({ lessonId: lesson.id, limit: 50 }, user, run)).proposals.filter((proposal) => proposal.moves.some((move) => move.lessonId === other)).length;
+    expect(await movesOther()).toBeGreaterThan(0);
+    expect(await movesOther({ frozen: new Set([other]) })).toBe(0);
+  });
+
   it('writes a proposal as one move: a safety version first, then every lesson, the calendar following, a log row each', async () => {
     const { lesson, swap } = await aGoodSwap(world);
     const { tx, written, changeLog, calls } = applyTx(world);
@@ -1458,6 +1468,38 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     directReach.facts = [];
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('in a run (F1) saves no version of its own, answers with the run’s, and records the moved lessons and the laid brick after the lay, in the same transaction', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, calls } = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockImplementation(async () => {
+      calls.push('lay');
+      return { lesson: laidLesson, noRoom: false };
+    });
+    const record = jest.fn(async () => void calls.push('record'));
+    const { swaps, snapshot } = build(world, tx);
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    const result = await swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(result.versionId).toBe('version-of-the-run');
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(tx, { laid: ['laid-1'], moved: [mover.id] });
+    expect(calls.indexOf('lay')).toBeLessThan(calls.indexOf('record'));
+  });
+
+  it('in a run, is SWAP_STALE for a move of a lesson frozen for it, and writes, lays and records nothing', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const record = jest.fn(async () => undefined);
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    await expect(build(world, tx).swaps.apply(request as never, user, { frozen: new Set([mover.id]), versionId: 'version-of-the-run', record })).rejects.toMatchObject({ response: { code: SWAP_STALE } });
+    expect(written).toHaveLength(0);
+    expect(layIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
 
   it('writes the moves, then lays the brick through Att lägga’s own checks in the SAME transaction, and answers what was laid', async () => {
     const world = makeWorld({ seed: 7 });

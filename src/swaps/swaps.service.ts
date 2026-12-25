@@ -45,6 +45,7 @@ import { makeRoomWorldOf } from './swap-rooms';
 import { lockRoomsOfApply } from './swap-room-lock';
 import { proposalId, searchSwaps } from './swap-search';
 import { readSwapData, type SwapData } from './swap-snapshot';
+import { frozenFor, type RunSearch, type RunWrite } from '../board-fill/run-options';
 import type {
   ExternalTouch,
   HardCode,
@@ -273,17 +274,17 @@ export class SwapsService {
   // Suggest
   // ---------------------------------------------------------------------------
 
-  async suggest(dto: SuggestSwapsDto, user: AuthenticatedUser): Promise<SwapSuggestion> {
+  async suggest(dto: SuggestSwapsDto, user: AuthenticatedUser, run?: RunSearch): Promise<SwapSuggestion> {
     if ((dto.lessonId === undefined) === (dto.brick === undefined)) throw new BadRequestException({ message: 'Name either lessonId or brick, and not both.', code: REQUEST_NOT_VALID, params: { reason: 'LESSON_AND_BRICK' } });
     if (dto.brick !== undefined && dto.makeRoom === undefined) {
       throw new BadRequestException({ message: 'A brick has no place to swap with: ask it with makeRoom.', code: REQUEST_NOT_VALID, params: { reason: 'BRICK_HAS_NO_SWAP' } });
     }
-    if (dto.makeRoom !== undefined) return this.suggestRoom(dto, user);
-    return this.suggestSwaps({ ...dto, lessonId: dto.lessonId! }, user);
+    if (dto.makeRoom !== undefined) return this.suggestRoom(dto, user, run);
+    return this.suggestSwaps({ ...dto, lessonId: dto.lessonId! }, user, run);
   }
 
   /** The swaps and chains of three a lesson can take part in (G1). */
-  private async suggestSwaps(dto: SuggestSwapsDto & { lessonId: string }, user: AuthenticatedUser): Promise<SwapSuggestion> {
+  private async suggestSwaps(dto: SuggestSwapsDto & { lessonId: string }, user: AuthenticatedUser, run?: RunSearch): Promise<SwapSuggestion> {
     const started = Date.now();
     return this.prisma.withRls(user, async (tx) => {
       const picked = await tx.masterLesson.findUnique({
@@ -316,7 +317,7 @@ export class SwapsService {
       if (picked.fromPlacement) return empty('PLACED');
 
       const read = Date.now();
-      const data = await readSwapData(tx, user, picked.academicYearId);
+      const data = frozenFor(await readSwapData(tx, user, picked.academicYearId), run);
       const indexing = Date.now();
       const context = new SwapContext(data);
       const unit = context.unitOf.get(picked.id);
@@ -431,7 +432,7 @@ export class SwapsService {
    * locked as long as it holds, so it is the same wall); the picked lesson itself, when it carries one, is not moved either: moving it would
    * take its exemption away from a proposal nobody asked it of, so it is answered EXEMPT and moved by hand.
    */
-  private async suggestRoom(dto: SuggestSwapsDto, user: AuthenticatedUser): Promise<SwapSuggestion> {
+  private async suggestRoom(dto: SuggestSwapsDto, user: AuthenticatedUser, run?: RunSearch): Promise<SwapSuggestion> {
     const started = Date.now();
     const ask = dto.makeRoom!;
     return this.prisma.withRls(user, async (tx) => {
@@ -463,7 +464,7 @@ export class SwapsService {
       // A brick, or a lesson on the tray, is laid by this answer, so its teachers' day rules are read though none of their lessons stands (g567 L-9, g702 F10, g705 R7): a teacher whose lessons are all
       // out is ranked with no day limit otherwise, and the read of the post is never recorded. As Möjliga tider, Vad kan ligga här, the proposal and the question to the engine read them.
       const alsoTeacherIds = unplaced ? [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null) : [];
-      const data = await readSwapData(tx, user, found.academicYearId, alsoTeacherIds.length > 0 ? { alsoTeacherIds } : {});
+      const data = frozenFor(await readSwapData(tx, user, found.academicYearId, alsoTeacherIds.length > 0 ? { alsoTeacherIds } : {}), run);
       const indexing = Date.now();
       const context = await this.possible.contextOf(tx, data, unplaced ? [lesson] : []);
       const unit = context.unitOf.get(lesson.id);
@@ -835,19 +836,19 @@ export class SwapsService {
   // Apply
   // ---------------------------------------------------------------------------
 
-  async apply(dto: ApplySwapDto, user: AuthenticatedUser): Promise<SwapApplyResult> {
+  async apply(dto: ApplySwapDto, user: AuthenticatedUser, run?: RunWrite): Promise<SwapApplyResult> {
     // A brick is laid by a swap that makes room for one, said before anything is read.
     if (dto.lay !== undefined && dto.forBrick !== true) throw new BadRequestException({ message: 'lay: a brick is laid only by a swap that makes room for one (forBrick).', code: REQUEST_NOT_VALID, params: { reason: 'LAY_WITHOUT_BRICK' } });
     if (dto.forBrick !== true && dto.lessonId === undefined) throw new BadRequestException({ message: 'lessonId: name the lesson the schemaläggare picked.', code: REQUEST_NOT_VALID, params: { reason: 'PICKED_MISSING' } });
     try {
-      return await this.applyIn(dto, user);
+      return await this.applyIn(dto, user, run);
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser): Promise<SwapApplyResult> {
+  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, run?: RunWrite): Promise<SwapApplyResult> {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       const ids = [...new Set(dto.moves.map((move) => move.lessonId))].sort();
@@ -939,6 +940,7 @@ export class SwapsService {
         // room the proposal says it leaves.
         if (
           row.isParked ||
+          run?.frozen.has(row.id) ||
           row.dayOfWeek !== move.from.dayOfWeek ||
           minutesOf(row.startTime) !== move.from.startMinutes ||
           minutesOf(row.endTime) !== move.from.endMinutes ||
@@ -1037,12 +1039,9 @@ export class SwapsService {
 
       // Before the first write, in THIS transaction: a refused apply leaves no
       // version describing a change that never happened.
-      const version = await this.versions.snapshotInTransaction(
-        tx,
-        leader.academicYearId,
-        dto.versionName?.trim() || 'Före byte',
-        user,
-      );
+      // A run (F1) saved one version before its first write, and saves no more.
+      const versionId =
+        run?.versionId ?? (await this.versions.snapshotInTransaction(tx, leader.academicYearId, dto.versionName?.trim() || 'Före byte', user)).id;
 
       const results: MasterLessonResult[] = [];
       const exemptionsEnded: Array<{ lessonId: string; rules: string }> = [];
@@ -1130,7 +1129,7 @@ export class SwapsService {
       const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true);
 
       this.logger.log(
-        `Swap applied [lessons=${moves.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}, version=${version.id}${laid ? ', laid=1' : ''}]`,
+        `Swap applied [lessons=${moves.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}, version=${versionId}${laid ? ', laid=1' : ''}]`,
       );
       this.announce(tx, leader.school.id, mode, ids);
 
@@ -1153,12 +1152,14 @@ export class SwapsService {
         });
       }
 
+      await run?.record(tx, { laid: laid ? [laid.lesson.id] : [], moved: moves.map((move) => move.lessonId) });
+
       return {
         lessons: results,
         propagatedLessons,
         removedCalendarLessons,
         removedWithDayWork,
-        versionId: version.id,
+        versionId,
         undo: moves.map((move) => ({
           lessonId: move.lessonId,
           from: move.to,

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { grundschemaState } from '../calendar/grundschema-state';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -36,6 +37,9 @@ import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 export const BOARD_RELEASE_GENERATE_RUNNING = 'BOARD_RELEASE_GENERATE_RUNNING';
 
 export type { ReleaseKeptReason };
+
+/** What a hand-over did with the lessons it was given. */
+export type FillHandOver = Pick<FillReleaseResult, 'released' | 'already' | 'kept'>;
 
 export interface FillReleaseResult {
   academicYearId: string;
@@ -83,39 +87,64 @@ export class FillReleaseService {
         throw new ConflictException({ message: 'Generera pågår för läsåret. Lås upp när körningen är klar: annars ändras vilka lektioner den ersätter.', code: BOARD_RELEASE_GENERATE_RUNNING });
       }
 
-      const rows = await tx.masterLesson.findMany({
-        where: { id: { in: dto.lessonIds }, academicYearId: dto.academicYearId },
-        select: {
-          id: true,
-          isLocked: true,
-          isGenerated: true,
-          isParked: true,
-          fromPlacement: true,
-          exemptFrom: true,
-          extraGroups: { select: { studentGroupId: true }, take: 1 },
-          participants: { select: { studentId: true }, take: 1 },
-        },
-      });
-      // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
-      if (rows.length !== dto.lessonIds.length) throw stale();
-
-      const kept: FillReleaseResult['kept'] = [];
-      const handedOver: typeof rows = [];
-      let already = 0;
-      for (const row of rows) {
-        // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
-        const reason = releaseKeptReason(row);
-        if (reason !== null) kept.push({ lessonId: row.id, reason });
-        else if (!row.isLocked && row.isGenerated) already += 1;
-        else handedOver.push(row);
-      }
-      if (handedOver.length === 0) return { academicYearId: dto.academicYearId, versionId: null, released: 0, already, kept, after: await grundschemaState(tx, dto.academicYearId) };
-
       // Before the first write, in THIS transaction: a refused write leaves no version describing a change that never happened.
-      const version = await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före överlämning till motorn', user);
-      await tx.masterLesson.updateMany({ where: { id: { in: handedOver.map((row) => row.id) }, academicYearId: dto.academicYearId }, data: { isLocked: false, isGenerated: true } });
-      await this.masters.handedOverIn(tx, requireSchoolId(user), dto.academicYearId, handedOver, user, mode);
-      return { academicYearId: dto.academicYearId, versionId: version.id, released: handedOver.length, already, kept, after: await grundschemaState(tx, dto.academicYearId) };
+      let versionId: string | null = null;
+      const handed = await this.handOver(tx, dto.academicYearId, dto.lessonIds, user, mode, async () => {
+        versionId = (await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före överlämning till motorn', user)).id;
+      });
+      return { academicYearId: dto.academicYearId, versionId, ...handed, after: await grundschemaState(tx, dto.academicYearId) };
     });
+  }
+
+  /**
+   * The hand-over inside a write of a run (F1, `RunWrite.record`): the same lessons, the same rule of which are kept and the same lines in the change log as the button's, with no version of its
+   * own. The caller's transaction has written them: it has entered the grundschema write and holds the year's lock (Ta in exclusively, Gör plats and Lägg shared), so nothing is locked or asked here.
+   */
+  async handOverIn(tx: PrismaClient, academicYearId: string, lessonIds: readonly string[], user: AuthenticatedUser): Promise<FillHandOver> {
+    // The mode the change is announced in; the write's lock is the transaction's already.
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+    return this.handOver(tx, academicYearId, lessonIds, user, mode);
+  }
+
+  private async handOver(
+    tx: PrismaClient,
+    academicYearId: string,
+    lessonIds: readonly string[],
+    user: AuthenticatedUser,
+    mode: 'DIRECT' | 'DRAFT',
+    beforeWrite?: () => Promise<void>,
+  ): Promise<FillHandOver> {
+    const rows = await tx.masterLesson.findMany({
+      where: { id: { in: [...lessonIds] }, academicYearId },
+      select: {
+        id: true,
+        isLocked: true,
+        isGenerated: true,
+        isParked: true,
+        fromPlacement: true,
+        exemptFrom: true,
+        extraGroups: { select: { studentGroupId: true }, take: 1 },
+        participants: { select: { studentId: true }, take: 1 },
+      },
+    });
+    // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
+    if (rows.length !== lessonIds.length) throw stale();
+
+    const kept: FillReleaseResult['kept'] = [];
+    const handedOver: typeof rows = [];
+    let already = 0;
+    for (const row of rows) {
+      // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
+      const reason = releaseKeptReason(row);
+      if (reason !== null) kept.push({ lessonId: row.id, reason });
+      else if (!row.isLocked && row.isGenerated) already += 1;
+      else handedOver.push(row);
+    }
+    if (handedOver.length === 0) return { released: 0, already, kept };
+
+    await beforeWrite?.();
+    await tx.masterLesson.updateMany({ where: { id: { in: handedOver.map((row) => row.id) }, academicYearId }, data: { isLocked: false, isGenerated: true } });
+    await this.masters.handedOverIn(tx, requireSchoolId(user), academicYearId, handedOver, user, mode);
+    return { released: handedOver.length, already, kept };
   }
 }
