@@ -82,6 +82,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
   const t = useTranslations("swaps");
   const tCommon = useTranslations("common");
   const tTray = useTranslations("boardTray");
+  const tEngine = useTranslations("engineMessages");
   const { apply } = useSwaps();
   const message = (error: unknown) => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
 
@@ -99,10 +100,13 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
       const description = [
         result.propagatedLessons > 0 ? t("undoneCalendar", { count: result.propagatedLessons }) : null,
         gone > 0 ? t("undoneNotRestored", { count: gone }) : null,
+        // The same moves back are a change like any other: a class whose break they take is told (LUNCH_BREAK_TAKEN).
+        ...(result.warnings ?? []).map((warning) => warningText(tEngine, warning)),
       ]
         .filter((part) => part !== null)
         .join(" ");
-      if (description) toast.success(t("undone"), { description, duration: UNDO_TOAST_MS });
+      const say = result.warnings?.length ? toast.warning : toast.success;
+      if (description) say(t("undone"), { description, duration: UNDO_TOAST_MS });
       else toast.success(t("undone"));
     } catch (error) {
       toast.error(error instanceof ApiError && error.status === 409 ? t("undoStale") : message(error));
@@ -139,6 +143,8 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
         result.lockedByMove && result.lockedLessonIds?.length ? t(result.laid ? "lockedByMoveKept" : "lockedByMove", { count: result.lockedLessonIds.length }) : null,
         // Undantag med flit (E1b): a lesson moved by hand loses the exemption it stood on, and Ångra does not give it back.
         result.exemptionsEnded?.length ? t("exemptionsEnded", { count: result.exemptionsEnded.length }) : null,
+        // A class the moves leave with no lunch break (LUNCH_BREAK_TAKEN): the preview said it, and the write says it again, since the week may have changed in between.
+        ...(result.warnings ?? []).map((warning) => warningText(tEngine, warning)),
       ]
         .filter((part) => part !== null)
         .join(" ");
@@ -153,7 +159,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
         });
         return;
       }
-      toast.success(t("applied", { count: proposal.moves.length }), {
+      (result.warnings?.length ? toast.warning : toast.success)(t("applied", { count: proposal.moves.length }), {
         ...(description ? { description } : {}),
         duration: UNDO_TOAST_MS,
         action: {

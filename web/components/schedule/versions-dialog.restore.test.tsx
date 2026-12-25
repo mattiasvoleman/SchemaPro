@@ -23,7 +23,7 @@ import sv from "@/messages/sv.json";
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const del = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post, delete: del, patch: vi.fn() } }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -223,6 +223,20 @@ describe("what the restore says it did", () => {
     await pressRestore();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: "I kalendern flyttades 3 lektioner och 1 lektion togs bort." });
+  });
+
+  // A restore is judged by nobody, so the gateway says which classes the restored week leaves without their lunch break (L1b).
+  it("warns, with the sentence after what the calendar did, when the restored week leaves a class without its lunch break", async () => {
+    const warnings = [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }];
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 3, removed: 1, handChanged: 0 }, warnings }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    expect(toast.warning).toHaveBeenCalledWith("2 lektioner återställdes från versionen", {
+      description: expect.stringMatching(/^I kalendern flyttades 3 lektioner och 1 lektion togs bort\. 7A får ingen lunchrast på onsdag/),
+      duration: 12_000,
+    });
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   // A count of none is not read out, and each count has its own singular (g527: the Swedish toast had neither plural nor zero).

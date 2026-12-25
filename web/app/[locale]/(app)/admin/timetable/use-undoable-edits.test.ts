@@ -715,3 +715,41 @@ describe("an undone delete that the judge refuses (E9, granskaren g521)", () => 
     expect(view.result.current.history.steps().done.map((step) => step.label)).toEqual(["delete"]);
   });
 });
+
+describe("what a step back or forward is told (L1b): a class left without its lunch break", () => {
+  const lunch = { code: "LUNCH_BREAK_TAKEN", params: { className: "7A", day: 2 } };
+
+  it("says the gateway's warning after an undo and after a redo of a move, and nothing when there is none", async () => {
+    const { view, updateLesson } = setup();
+    await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { dayOfWeek: 3 })));
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(toasts.warning).toHaveBeenCalledExactlyOnceWith("engine says LUNCH_BREAK_TAKEN", { duration: 12_000 });
+
+    toasts.warning.mockClear();
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(toasts.warning).not.toHaveBeenCalled();
+
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(toasts.warning).not.toHaveBeenCalled();
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(toasts.warning).toHaveBeenCalledExactlyOnceWith("engine says LUNCH_BREAK_TAKEN", { duration: 12_000 });
+  });
+
+  it("says it for a lesson made again by the undo of a delete, and by the redo of a create", async () => {
+    const { view, createLesson } = setup();
+    await act(async () => void (await view.result.current.edits.undoableDelete(lesson)));
+    createLesson.mutateAsync.mockResolvedValueOnce({ id: "again", warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(toasts.warning).toHaveBeenCalledExactlyOnceWith("engine says LUNCH_BREAK_TAKEN", { duration: 12_000 });
+
+    toasts.warning.mockClear();
+    await act(async () => void (await view.result.current.edits.undoableCreate({ studentGroupId: "g" } as never)));
+    await act(async () => void (await view.result.current.history.undo()));
+    createLesson.mutateAsync.mockResolvedValueOnce({ id: "once-more", warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(toasts.warning).toHaveBeenCalledExactlyOnceWith("engine says LUNCH_BREAK_TAKEN", { duration: 12_000 });
+  });
+});

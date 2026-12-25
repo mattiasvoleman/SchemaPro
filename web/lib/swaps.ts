@@ -181,6 +181,8 @@ export interface SwapApplyResult {
    * for. `rules` are the names, comma-joined. Ångra moves the lesson back and does not bring the exemption back.
    */
   exemptionsEnded?: Array<{ lessonId: string; rules: string }>;
+  /** A change of the person's own that takes a class's lunch break (LUNCH_BREAK_TAKEN, E7a/L1b), as the pair's preview said it. */
+  warnings?: StaffingWarning[];
   /**
    * Att lägga in the same transaction (E5a, g514 L-7): the lesson a `lay` of the request made, or the parked lesson it moved back. The gateway's
    * `apply` answers it only for a request that carried a `lay`, which is the apply of a proposal that makes room for a brick or a parked lesson.

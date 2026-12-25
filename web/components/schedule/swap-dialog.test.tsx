@@ -29,12 +29,13 @@ vi.mock("@/lib/swaps", async (importOriginal) => ({
   useSwaps: () => swaps,
 }));
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
-  useTranslations: () => (key: string, values?: Record<string, unknown>) =>
-    values ? `${key}(${Object.values(values).join("|")})` : key,
+  useTranslations: () =>
+    // `has` as the real translator has it: the engine catalogue is asked before a sentence is rendered (lib/engine-message.ts).
+    Object.assign((key: string, values?: Record<string, unknown>) => (values ? `${key}(${Object.values(values).join("|")})` : key), { has: () => true }),
 }));
 
 const slot = (dayOfWeek: number, start: number) => ({ dayOfWeek, startMinutes: start, endMinutes: start + 60 });
@@ -383,6 +384,19 @@ describe("SwapDialog: apply", () => {
     swaps.apply.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, removedCalendarLessons: 0, versionId: "v-2", undo: [] });
     await act(async () => action.onClick());
     expect(toast.success).toHaveBeenLastCalledWith("undone");
+  });
+
+  it("warns, with the gateway's sentence, when the moves leave a class without its lunch break (L1b), after the apply and after its Ångra", async () => {
+    const lunch = { code: "LUNCH_BREAK_TAKEN", params: { className: "7A", day: 2 } };
+    swaps.apply.mutateAsync.mockResolvedValue({ propagatedLessons: 0, removedCalendarLessons: 0, versionId: "v-1", undo: [{ lessonId: "l-a", from: slot(2, 600), to: slot(1, 480) }], warnings: [lunch] });
+    await opened();
+    const [swap] = screen.getAllByRole("listitem").filter((li) => within(li).queryByRole("heading", { name: /^swap/ }));
+    await userEvent.click(within(swap!).getByRole("button", { name: "apply" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("applied(3)", expect.objectContaining({ description: expect.stringContaining("LUNCH_BREAK_TAKEN(") })));
+    expect(toast.success).not.toHaveBeenCalled();
+    const action = (toast.warning as ReturnType<typeof vi.fn>).mock.calls[0]![1].action;
+    await act(async () => action.onClick());
+    expect(toast.warning).toHaveBeenLastCalledWith("undone", expect.objectContaining({ description: expect.stringContaining("LUNCH_BREAK_TAKEN(") }));
   });
 
   it.each([

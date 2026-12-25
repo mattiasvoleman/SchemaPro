@@ -32,6 +32,7 @@ import { problemSentence } from "@/lib/problem-sentences";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
+import { warningText } from "@/lib/staffing-warnings";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
@@ -261,6 +262,7 @@ export function VersionsDialog({
 }: VersionsDialogProps) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
+  const tEngine = useTranslations("engineMessages");
   const locale = useLocale();
   /** When a version was saved, in the app's language — not the browser's. */
   const savedAt = useMemo(
@@ -394,7 +396,10 @@ export function VersionsDialog({
       setConfirmingId(null);
       setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
-      toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
+      // A restore is judged by nobody, so the gateway says which classes the restored week leaves without their lunch break (L1b).
+      const lunch = (result.warnings ?? []).map((warning) => warningText(tEngine, warning));
+      if (lunch.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
+      else toast.warning(t("versionRestored", { count: result.restoredLessons }), { description: [calendarText(result), ...lunch].filter(Boolean).join(" "), duration: 12_000 });
     } catch (error) {
       setConfirmingId(null);
       setHandWork(null);

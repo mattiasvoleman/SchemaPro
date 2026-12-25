@@ -117,6 +117,18 @@ describe("Ta bort on a selection", () => {
     expect(toast.info).toHaveBeenCalledWith("Lektionerna är tillbaka. 3 publicerade lektioner kommer tillbaka när perioden publiceras igen.");
   });
 
+  it("says which classes the lessons put back leave without their lunch break (L1b), and nothing when they take none", async () => {
+    const { pushed } = draw([lesson("a")]);
+    press();
+    confirm();
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    await pushed[0]!.undo();
+    expect(toast.warning).not.toHaveBeenCalled();
+    post.mockImplementationOnce(async () => ({ lessonIds: ["a"], warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }] }));
+    await pushed[0]!.undo();
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("7A får ingen lunchrast på onsdag"), { duration: 12_000 });
+  });
+
   it("says nothing of the calendar when nothing left it", async () => {
     const { pushed } = draw([lesson("a")]);
     press();

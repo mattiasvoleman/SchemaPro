@@ -11,8 +11,8 @@ import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { LESSON_IS_PLACED } from "@/lib/lesson-is-placed";
 import { seenOf } from "@/lib/lesson-expected";
-import { staffingRefusal, refusalText } from "@/lib/staffing-warnings";
-import type { MasterLesson } from "@/lib/types";
+import { staffingRefusal, refusalText, warningText } from "@/lib/staffing-warnings";
+import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import { restorableInput } from "@/lib/lesson-restore";
 import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory, WriteUnanswered } from "@/lib/use-schedule-history";
 import type { MessageLookup } from "@/lib/engine-message";
@@ -67,6 +67,13 @@ export function useUndoableEdits(inputs: {
   const queryClient = useContext(QueryClientContext);
   // The change of a lesson that was refused is offered again from the toast (showError, which is made before undoableUpdate is).
   const offerAgain = useRef<(lesson: MasterLesson, patch: Partial<LessonSnapshot>) => Promise<unknown>>(async () => undefined);
+  /** What an undo's or a redo's write was told (a class left without its lunch break, a post's limit): the save toasts it (savedToast), and the step back is a save too. */
+  const sayWarnings = useCallback(
+    (result: { warnings?: StaffingWarning[] } | undefined) => {
+      if (result?.warnings?.length) toast.warning(result.warnings.map((warning) => warningText(tEngine, warning)).join(" "), { duration: 12_000 });
+    },
+    [tEngine],
+  );
 
   // -------------------------------------------------------------------
   // Undoable mutations
@@ -141,14 +148,14 @@ export function useUndoableEdits(inputs: {
           refusedUndo: (error) => error instanceof ApiError && (error.code === "MASTER_LESSON_REFUSED" || error.code === "LESSON_CHANGED"),
           undo: async () => {
             try {
-              await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
+              sayWarnings(await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written }));
             } catch (error) {
               if (typeof error === "object" && error !== null) undoOfAMove.add(error);
               throw error;
             }
           },
           redo: async () => {
-            await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
+            sayWarnings(await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore }));
           },
         });
         return result;
@@ -161,7 +168,7 @@ export function useUndoableEdits(inputs: {
         throw error;
       }
     },
-    [updateLesson, history, ask],
+    [updateLesson, history, ask, sayWarnings],
   );
   offerAgain.current = undoableUpdate;
 
@@ -179,11 +186,12 @@ export function useUndoableEdits(inputs: {
           redo: async () => {
             const again = await createLesson.mutateAsync(input);
             ref.id = again.id;
+            sayWarnings(again);
           },
         });
         return created;
       }),
-    [createLesson, deleteLesson, history],
+    [createLesson, deleteLesson, history, sayWarnings],
   );
 
   const undoableDelete = useCallback(
@@ -203,6 +211,7 @@ export function useUndoableEdits(inputs: {
               try {
                 const again = await createLesson.mutateAsync(input);
                 ref.id = again.id;
+                sayWarnings(again);
               } catch (error) {
                 if (typeof error === "object" && error !== null) undoOfAMove.add(error);
                 throw error;
@@ -216,7 +225,7 @@ export function useUndoableEdits(inputs: {
         }),
       );
     },
-    [deleteLesson, createLesson, history, ask],
+    [deleteLesson, createLesson, history, ask, sayWarnings],
   );
 
   useHistoryKeyboard(
