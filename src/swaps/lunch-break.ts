@@ -16,9 +16,17 @@ import type { SwapLesson, SwapSlot } from './swap-types';
  * the classes it leaves without a break that had one, and the placed meals it lies on. It is the same reason, LUNCH, so every road that already says LUNCH says it (the
  * judge, Möjliga tider, the swaps, Gör plats, Att lägga, Flera på en gång, Lägg det som går), and Lägg ändå stays what it is.
  *
- * WHICH LESSONS ARE LOCKS. The lessons Generera keeps where they stand (preserved-lessons.ts: not parked, and made by hand, locked, with a second class or with named
- * pupils): they are the engine's fixed lessons. A lesson Generera laid and nobody has taken over is the engine's to lay again around the locks, and takes nothing here. A
- * lesson that lands (a move, a swap, a brick laid) is locked by the landing: that is decision 2 of the manual editing surface, and it is what the fill and Ta in write.
+ * TWO QUESTIONS, ONE RULE (L1). The lessons are asked about in two ways, over the same facts and the same arithmetic:
+ *
+ *   - WOULD GENERERA REFUSE. Only the lessons Generera keeps where they stand count (preserved-lessons.ts: not parked, and made by hand, locked, with a second class or with named pupils):
+ *     they are the engine's fixed lessons. A lesson Generera laid and nobody has taken over is the engine's to lay again around the locks, and takes nothing here (`introducedBy`, `standing`).
+ *   - HAS THE CLASS ITS BREAK IN THE WEEK AS IT STANDS. Every lesson on the board counts, locked or not: it is what the pupils read and what a publication writes (`introducedOnBoard`,
+ *     `standingOnBoard`). A week the engine would lay again is still the school's week until it does: *Lås upp omgången* handed a round back to the engine and the next round took the
+ *     class's last break, the publication asked nothing, and no one was told.
+ *
+ * WHAT ASKS WHICH. A proposal of the machine (the fill, its chain and passes, Gör plats, Möjliga tider, Vad kan ligga här, Ta in) takes a class's break under NEITHER question
+ * (`introducedByProposal`). A person's own edit is refused as before when Generera would refuse it, and when it takes the break only of the board it goes through and is told. A lesson
+ * that lands (a move, a swap, a brick laid) is locked by the landing: that is decision 2 of the manual editing surface, and it is what the fill and Ta in write.
  * A LESSON WITH DATES is a lock in the periods it runs in (E7a, lunchdomaren och datum): the rule asks the engine's question of each period of the läsår on its own, with the locks and the
  * meals that run in it, and a landing that has dates is asked in its own periods and in no other. What a lock runs in is the cut of the läsår by the windows of the world's locks and meals and
  * the landings (optimization/year-periods.ts yearPeriodsOf, the function that makes the masks the engine is sent), so the arithmetic reads masks and not dates (class-lunch.ts).
@@ -32,6 +40,8 @@ export interface LockSource {
   studentGroupId: string;
   extraGroupIds: readonly string[];
   studentIds: readonly string[];
+  /** A pupil is named on the lesson, for a reader that counted them and did not read who (lunch-break-reads.ts). */
+  named?: boolean;
   dayOfWeek: number;
   startMinutes: number;
   endMinutes: number;
@@ -48,8 +58,8 @@ export interface LockSource {
 }
 
 /** Whether Generera keeps the lesson where it stands (preserved-lessons.ts PRESERVED_FROM_REGENERATION, as the swap snapshot's fields say it). */
-export const isKept = (lesson: Pick<LockSource, 'isLocked' | 'isGenerated' | 'extraGroupIds' | 'studentIds'>): boolean =>
-  lesson.isLocked || !lesson.isGenerated || lesson.extraGroupIds.length > 0 || lesson.studentIds.length > 0;
+export const isKept = (lesson: Pick<LockSource, 'isLocked' | 'isGenerated' | 'extraGroupIds' | 'studentIds' | 'named'>): boolean =>
+  lesson.isLocked || !lesson.isGenerated || lesson.extraGroupIds.length > 0 || lesson.studentIds.length > 0 || lesson.named === true;
 
 /** The weeks something runs in: its dates (the läsår's own bounds for a null one) and, for a lesson, its parity. */
 export interface LunchWindow extends HeldWindow {
@@ -57,6 +67,8 @@ export interface LunchWindow extends HeldWindow {
 }
 const OPEN: LunchWindow = { startDate: null, endDate: null };
 const isDated = (window: LunchWindow | undefined): boolean => window !== undefined && (window.startDate !== null || window.endDate !== null);
+/** A landing that runs every week of the läsår. */
+const everyWeek = (landing: { window?: LunchWindow }): boolean => !isDated(landing.window) && (landing.window?.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS';
 
 /** A lock with the weeks it runs in, as dates: the rule makes the periods of them. */
 export type WindowedLock = LunchLock & { window?: LunchWindow };
@@ -70,9 +82,14 @@ export interface CutEntry {
   windows: readonly HeldWindow[];
 }
 
-/** The lock a lesson is, or null when it is not one the arithmetic reads (not kept, or only its förläggning's). A lesson with dates is one, with its window. */
+/** The lock a lesson is, or null when it is not one Generera keeps (not kept, or only its förläggning's). A lesson with dates is one, with its window. */
 export function lockOf(lesson: LockSource): WindowedLock | null {
   if (lesson.placedOnly === true || !isKept(lesson)) return null;
+  return standingLockOf(lesson);
+}
+
+/** The lock a lesson on the board is, whoever keeps it: what the class's day holds as the week stands. */
+export function standingLockOf(lesson: LockSource): WindowedLock {
   const dated = lesson.startDate !== null || lesson.endDate !== null;
   const recurrence = lesson.recurrence ?? null;
   return {
@@ -129,6 +146,11 @@ export interface LunchBreakFacts {
   /** group -> the eating classes its pupils sit in (classesOfGroups). */
   reach: ReadonlyMap<string, readonly string[]>;
   locks: readonly WindowedLock[];
+  /**
+   * The lessons on the board that Generera does not keep (the ones it laid and nobody has taken over, and one written from a förläggning that nothing else keeps): no lock to the engine,
+   * and part of the class's day all the same. Read by the board's question and by no other. Absent or empty: the two questions are one.
+   */
+  unkept?: readonly WindowedLock[];
   /**
    * The minutes after a group's lesson that a break may not start in (changeover.ts: the group's corridor), asked of every lock and of every landing by its first group, the lesson's own.
    * Absent: none, as a school that wrote no changeover.
@@ -189,6 +211,9 @@ export class LunchBreakRule {
   private readonly standing_: Built;
   /** The world after a change, in the cut of the locks that stay and the landings, by the change. */
   private readonly after = new Map<string, Built>();
+  private board_: LunchBreakRule | undefined;
+  /** Every class has its break on the board, and nothing on it is dated (introducedByProposal). */
+  private boardWhole: boolean | undefined;
 
   /** The school's lunch: the window and the break, for the sentence that says which class lacks it. */
   get rule(): ClassLunchRule {
@@ -261,6 +286,37 @@ export class LunchBreakRule {
     return this.standing_.lunch.withoutBreak().map((entry) => this.verdictOf(entry, this.standing_.periods));
   }
 
+  /** The same rule over every lesson on the board, built when first asked. It is this rule when every lesson is one Generera keeps. */
+  private board(): LunchBreakRule {
+    const { unkept, ...facts } = this.facts;
+    if (unkept === undefined || unkept.length === 0) return this;
+    return (this.board_ ??= new LunchBreakRule({ ...facts, locks: [...facts.locks, ...unkept] }));
+  }
+
+  /** The classes that have no break as the week stands, with every lesson on the board counted. */
+  standingOnBoard(): LunchBreakVerdict[] {
+    return this.board().standing();
+  }
+
+  /** What the lessons that land take from the week as it stands. A class that had no break on the board already is blamed for nothing ("låt stå"): the board does not lock up. */
+  introducedOnBoard(landings: readonly LunchLanding[], leaving: ReadonlySet<string>): LunchBreakVerdict[] {
+    return this.board().introducedBy(landings, leaving);
+  }
+
+  /**
+   * What a proposal of the machine is held to: it takes no class's last break on the board, and none that Generera would be refused for. The second is asked only where it can find what the
+   * first did not: a class with no break on the board is blamed for nothing by the first, though the locks may have left it one. With nothing dated, a board on which every class has its
+   * break cannot hide one (the locks are some of the board's lessons).
+   */
+  introducedByProposal(landings: readonly LunchLanding[], leaving: ReadonlySet<string>): LunchBreakVerdict[] {
+    const board = this.board();
+    const found = board.introducedBy(landings, leaving);
+    if (board === this || found.length > 0) return found;
+    this.boardWhole ??= board.standing_.periods === null && board.standing().length === 0;
+    if (this.boardWhole && landings.every(everyWeek)) return found;
+    return this.introducedBy(landings, leaving);
+  }
+
   /**
    * What the lessons that land introduce. `landings` are the lessons as they will stand (each locked where it lands, in the weeks it runs in), `leaving` the ids of the lessons that move:
    * they are gone from where they stood. Empty when the rule is no rule the engine reads (no lunch window, a window the engine refuses by name).
@@ -271,7 +327,7 @@ export class LunchBreakRule {
    * is the change's, whatever the periods are called, and a class that had none is not blamed ("låt stå").
    */
   introducedBy(landings: readonly LunchLanding[], leaving: ReadonlySet<string>): LunchBreakVerdict[] {
-    if (!landings.some((landing) => isDated(landing.window) || (landing.window?.recurrence ?? 'ALL_WEEKS') !== 'ALL_WEEKS') && this.standing_.periods === null) {
+    if (landings.every(everyWeek) && this.standing_.periods === null) {
       const arriving = landings.map((landing): LunchLock => ({
         ...(landing.id === null ? {} : { id: landing.id }),
         dayOfWeek: landing.slot.dayOfWeek,
@@ -397,6 +453,8 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
       }),
       ...data.placementLocks,
     ],
+    // The rest of the board (the snapshot holds the lessons that are not parked).
+    unkept: data.lessons.flatMap((lesson) => (lockOf(lesson) === null ? [standingLockOf(lesson)] : [])),
     // A meal the school placed is read as the engine reads it, whatever its dates: the gateway sends every hand-placed meal for the whole läsår and without periods (the proxy's lunchPlacements), so it pins
     // its class's day in every period and a lock that lies on it is refused in every period the lock runs in.
     meals: data.sittings.flatMap((sitting) =>

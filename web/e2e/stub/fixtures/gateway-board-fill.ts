@@ -87,9 +87,24 @@ function askEngine(context: GatewayContext): unknown {
   };
 }
 
+/** "Lås upp omgången": every lesson named is handed over, none was the engine's already and none is kept. */
+function release(context: GatewayContext): unknown {
+  if (!context.person) return new Reply(401, { message: "Unauthorized" });
+  const body = (context.body ?? {}) as { academicYearId?: string; lessonIds?: string[] };
+  return {
+    academicYearId: body.academicYearId ?? PARKED.academicYearId,
+    versionId: "00000000-0000-4000-8000-0000000000c2",
+    released: body.lessonIds?.length ?? 0,
+    already: 0,
+    kept: [],
+    after: "f".repeat(32),
+  };
+}
+
 export const boardFillRoutes: GatewayRoute[] = [
   route("POST", "/api/v1/board-fill/propose", propose),
   route("POST", "/api/v1/board-fill/apply", apply),
+  route("POST", "/api/v1/board-fill/release", release),
   route("POST", "/api/v1/board-fill/ask-engine", askEngine),
   // Avbryt names the question it lets go of (g747): 204 whether the gateway found one or not.
   route("DELETE", "/api/v1/board-fill/ask-engine/:askId", () => undefined),

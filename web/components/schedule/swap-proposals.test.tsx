@@ -312,6 +312,14 @@ describe("Byt plats: two marked lessons", () => {
     expect(swaps.suggest.mutateAsync).not.toHaveBeenCalled();
   });
 
+  it("says beside the swap which class it leaves without a lunch break, and offers it all the same", async () => {
+    swaps.pair.mutateAsync.mockResolvedValue({ ...pairOk(), warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } }] });
+    list(PAIR);
+    const said = await screen.findByText(/^7A får ingen lunchrast på tisdag: dagens lektioner lämnar inte 30 minuter ledigt mellan 11:00 och 13:00/);
+    expect(said).toHaveTextContent("Generera får flytta de lektioner som inte är låsta, men i schemat som det står har klassen ingen rast.");
+    expect(screen.getByRole("button", { name: "Tillämpa" })).toBeEnabled();
+  });
+
   it("says why it does not go, in the gateway's words, by lesson", async () => {
     swaps.pair.mutateAsync.mockResolvedValue({
       academicYearId: "y-1",

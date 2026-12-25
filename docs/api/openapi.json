@@ -44111,6 +44111,13 @@
               "WARN"
             ]
           },
+          "gateLunchBreak": {
+            "type": "string",
+            "enum": [
+              "REFUSE",
+              "WARN"
+            ]
+          },
           "viewerAudience": {
             "type": "string",
             "enum": [

@@ -65,7 +65,10 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
         const what = params['merged'] !== undefined ? 'sammanslagningen' : params['cut'] !== undefined ? 'delningen' : 'lektionen';
         // `also`: the class's own reservations and the stage's frame take part (class-lunch.ts `causes`), and are said with the lesson.
         const also = ({ closed: ' och klassens stängda timmar', declared: ' och ramtiden', served: ' och sittningarna', closed_declared: ' och klassens stängda timmar och ramtiden', closed_served: ' och klassens stängda timmar och sittningarna', declared_served: ' och ramtiden och sittningarna', closed_declared_served: ' och klassens stängda timmar, ramtiden och sittningarna' } as Record<string, string>)[String(params['also'])] ?? '';
-        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what}${also} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
+        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what}${also} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}${
+          // `board`: only the week as it stands loses it, and the lesson was proposed by the system, which never takes a class's last break (lunch-break.ts).
+          params['board'] !== undefined ? ' när alla lektioner på brädet räknas, och ett förslag tar aldrig en klass sista rast' : '. Generera lägger inte om veckan så länge det är så, också med Lägg ändå'
+        }.`;
       }
       if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}${periodText(params)}.`;
       return 'Lektionen ligger på klassens lunch.';

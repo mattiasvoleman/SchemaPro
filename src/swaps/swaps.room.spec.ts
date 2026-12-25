@@ -297,6 +297,16 @@ describe('POST /swaps/suggest with makeRoom: what has to move for a lesson to st
     expect(plain.proposals.every((proposal) => proposal.kind === 'SWAP' || proposal.kind === 'CHAIN')).toBe(true);
   });
 
+  it('asks the judge of every set as a proposal of the system’s, which takes no class’s lunch break (L1)', async () => {
+    const full = makeWorld({ seed: 7 });
+    const { swaps } = service({ world: full });
+    const answer = await swaps.suggest({ lessonId: full.data.lessons[0]!.id, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 2 } }, user);
+    expect(answer.proposals.length).toBeGreaterThan(0);
+    const calls = (judgeLessons as jest.Mock).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call[4]).toMatchObject({ proposal: true });
+  }, 60_000);
+
   it('judges every proposal through E1’s judge, as one move, and reads the board’s facts through it once per call', async () => {
     const { swaps } = service({ world });
     const picked = world.data.lessons[7]!;
@@ -587,6 +597,26 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     expect(goes).toBeGreaterThan(5);
     expect(refused).toBeGreaterThan(5);
   }, 120_000);
+
+  it('is the person’s own change: it goes through with the judge’s lunch warning, said once for a class and a day (L1)', async () => {
+    const world = shortWorld();
+    const { swaps } = service({ world });
+    const params = { noBreak: 1, className: 'C1', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' };
+    const warned = async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> =>
+      items.map(() => ({ ok: true, refusals: [], conflicts: [], lunchTaken: params }) as unknown as LessonVerdict);
+    const [a] = world.data.lessons as [SwapLesson];
+    const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
+
+    const quiet = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+    expect(quiet).not.toHaveProperty('warnings');
+
+    (judgeLessons as jest.Mock).mockClear().mockImplementation(warned);
+    const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+    expect(answer.ok).toBe(true);
+    expect(answer.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params }]);
+    // Not asked as a proposal: the two lessons are the ones the schemaläggare marked.
+    expect((judgeLessons as jest.Mock).mock.calls[0]![4]).not.toHaveProperty('proposal');
+  });
 
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
     const world = shortWorld();

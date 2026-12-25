@@ -1065,6 +1065,25 @@ MESSAGES: dict[str, str] = {
         "exemption was for the time it had, and ended when the time, the lock or the tray changed. "
         "Answer Add anyway again if it should stand there."
     ),
+    # Sent by the GATEWAY beside a hand edit that takes a class's lunch break of the
+    # week as it stands and not of the lessons Generera keeps (lunch-break.ts): the
+    # engine would lay the unlocked lessons again, so the edit goes through. A
+    # warning, never a refusal; the refusal it would be is LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK.
+    "LUNCH_BREAK_TAKEN": (
+        "{noBreak, select, 1 {{className} has no lunch break {day, select, 1 {on Monday} 2 {on "
+        "Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}{dated, "
+        "select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} "
+        "other { during {periodFrom}–{periodTo}}}} other {}}: the lessons of the day{also, select, "
+        "closed { and the class's closed hours} declared { and the frame time} served { and the "
+        "sittings} closed_declared { and the class's closed hours and the frame time} closed_served "
+        "{ and the class's closed hours and the sittings} declared_served { and the frame time and "
+        "the sittings} closed_declared_served { and the class's closed hours, the frame time and "
+        "the sittings} other {}} leave no {minutes} free minutes between {windowStart} and "
+        "{windowEnd}} other {{className} has a lesson on its lunch sitting{dated, select, 1 "
+        "{{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during "
+        "{periodFrom}–{periodTo}}}} other {}}}}. Generera may move the lessons that are not locked, "
+        "but in the week as it stands the class has no break."
+    ),
     # Sent by the GATEWAY beside a hand edit that leaves a teacher, or the pupils
     # of a lesson, less time between two lessons at different skolområden than
     # the walk between them (master-lessons.service.ts, travel-warnings.ts): a

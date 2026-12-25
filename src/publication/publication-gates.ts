@@ -29,6 +29,7 @@ export const GATE_CODES = [
   'PUB_EXEMPTIONS',
   'PUB_EMPTY_HALF',
   'PUB_DEVIATIONS',
+  'PUB_LUNCH_BREAK',
   'PUB_RANGE_OVERLAP',
   'PUB_RANGE_GAP',
   'PUB_WEEK_SPLIT',
@@ -62,6 +63,7 @@ export interface GatePolicy {
   gateEmptyHalf: GateMode;
   gateOtherSchool: GateMode;
   gateDeviations: GateMode;
+  gateLunchBreak: GateMode;
 }
 
 export const GATE_POLICY_KEYS = [
@@ -82,6 +84,7 @@ export const GATE_POLICY_KEYS = [
   'gateEmptyHalf',
   'gateOtherSchool',
   'gateDeviations',
+  'gateLunchBreak',
 ] as const satisfies readonly (keyof GatePolicy)[];
 
 /** No row: every check WARNs. */
@@ -119,6 +122,9 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   // on a clash and only be reminded of a deviation it accepted itself, or the
   // other way round.
   PUB_DEVIATIONS: 'gateDeviations',
+  // A class with no lunch break on a weekday in the week that is published, every lesson counted: not only the ones Generera keeps (lunch-break.ts). Its own column, beside gateLunch,
+  // which asks whether the school has a lunch rule at all.
+  PUB_LUNCH_BREAK: 'gateLunchBreak',
   PUB_RANGE_OVERLAP: 'gateOverlap',
   PUB_RANGE_GAP: 'gateGap',
   PUB_WEEK_SPLIT: 'gateWeekSplit',

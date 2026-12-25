@@ -2,12 +2,14 @@ import { ConflictException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { EXEMPTION_WORDS, exemptionsOf } from '../calendar/lesson-exemption';
+import { readLunchBreakRule } from '../calendar/lunch-break-reads';
+import { ConflictReads } from '../calendar/conflict-reads';
 import { readClosedWeeks } from '../calendar/school-weeks';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
-import { readHomeClassesOf, readHomePupils, rostersOfYear } from '../year-rollover/projected-rosters';
+import { CURRENT, readHomeClassesOf, readHomePupils, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { GateEntry, GateFinding } from './publication-gates';
 
 /**
@@ -415,6 +417,36 @@ export async function emptyHalfFinding(
     count: empty.length,
     entries: empty.map((half) => ({ label: `${half.name} (halva av ${half.className})` })),
   };
+}
+
+/**
+ * PUB_LUNCH_BREAK: the class-days of the week that is published on which a class has no lunch break (or a lesson on the sitting it is placed in), every lesson that runs in the range counted,
+ * locked or not. The engine's own rule asked of the week as it stands (lunch-break.ts `standingOnBoard`), one statement set per weekday; nothing is asked when the school has no lunch rule
+ * (PUB_LUNCH_NOT_SET says that). Named by class and weekday, once, whichever periods of the läsår lack it: the lessons that lack it in one period of the range all run at one time in it.
+ */
+export async function lunchBreakFinding(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  academicYearId: string,
+  schoolId: string,
+  range: { from: string; to: string },
+): Promise<GateFinding> {
+  let basis: RosterBasis = CURRENT;
+  try {
+    basis = await rostersOfYear(tx, user, academicYearId);
+  } catch (error) {
+    // A year two steps ahead has no roster basis (R6): its classes are read as they stand, as the clash check does.
+    if (!(error instanceof ConflictException)) throw error;
+  }
+  const reads = new ConflictReads();
+  const found = new Map<string, { className: string; dayOfWeek: number }>();
+  for (const weekday of [1, 2, 3, 4, 5]) {
+    const rule = await readLunchBreakRule(tx, { academicYearId, schoolId, basis, weekday, groupIds: [], published: range }, reads, true);
+    if (rule === null) return { code: 'PUB_LUNCH_BREAK', count: 0 };
+    for (const verdict of rule.standingOnBoard()) found.set(`${verdict.classId}|${weekday}`, { className: verdict.className, dayOfWeek: weekday });
+  }
+  const days = [...found.values()].sort((a, b) => a.className.localeCompare(b.className, 'sv') || a.dayOfWeek - b.dayOfWeek);
+  return { code: 'PUB_LUNCH_BREAK', count: days.length, entries: days.map((entry) => ({ label: `${entry.className}, ${WEEKDAY[entry.dayOfWeek]}` })) };
 }
 
 /** PUB_LUNCH_NOT_SET: the publish dialog's old warning, now a named check. */

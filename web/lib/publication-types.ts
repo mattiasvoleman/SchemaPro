@@ -27,6 +27,7 @@ export const GATE_CODES = [
   "PUB_EXEMPTIONS",
   "PUB_EMPTY_HALF",
   "PUB_DEVIATIONS",
+  "PUB_LUNCH_BREAK",
   "PUB_RANGE_OVERLAP",
   "PUB_RANGE_GAP",
   "PUB_WEEK_SPLIT",
@@ -57,6 +58,7 @@ export const GATE_POLICY_KEYS = [
   "gateEmptyHalf",
   "gateOtherSchool",
   "gateDeviations",
+  "gateLunchBreak",
 ] as const;
 export type GatePolicyKey = (typeof GATE_POLICY_KEYS)[number];
 export type GatePolicy = Record<GatePolicyKey, GateMode>;
@@ -80,6 +82,7 @@ export const GATE_OF_POLICY: Record<GatePolicyKey, GateCode> = {
   gateEmptyHalf: "PUB_EMPTY_HALF",
   gateOtherSchool: "PUB_OTHER_SCHOOL",
   gateDeviations: "PUB_DEVIATIONS",
+  gateLunchBreak: "PUB_LUNCH_BREAK",
 };
 
 export type TeacherDisplay = "NONE" | "SIGNATURE" | "NAME";

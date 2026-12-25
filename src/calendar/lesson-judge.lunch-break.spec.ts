@@ -38,8 +38,8 @@ function world(over: { setting?: unknown; meals?: unknown[]; kept?: unknown[] } 
     { studentId: 'p2', studentGroupId: 'N' },
   ]);
   const kept = over.kept ?? [
-    { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(12), extraGroups: [] },
-    { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(12), extraGroups: [] },
+    { id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(12), extraGroups: [], isLocked: true, isGenerated: true, fromPlacement: false, _count: { participants: 0 } },
+    { id: 'l-7b', studentGroupId: '7B', startTime: time(11), endTime: time(12), extraGroups: [], isLocked: true, isGenerated: true, fromPlacement: false, _count: { participants: 0 } },
   ];
   // The locked lessons are Monday's: the query asks for a weekday, and a fake database that ignored it would give Tuesday Monday's.
   tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where?: { dayOfWeek?: number } }) => (args.where?.dayOfWeek === 1 ? kept : []));
@@ -70,17 +70,72 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     expect((await judge(world(), { ...move(12 * 60, 13 * 60), candidate: { dayOfWeek: 2, startMinutes: 12 * 60, endMinutes: 13 * 60, teacherId: null, roomId: null } })).ok).toBe(true);
   });
 
-  it('counts a lesson as a lock only when Generera keeps it: the read asks for the kept lessons of the weekday, with their dates (a lesson with dates is a lock in its periods)', async () => {
+  it('reads every lesson of the weekday that is not parked, with what says whether Generera keeps it and its dates (a lesson with dates is a lock in its periods)', async () => {
     const tx = world();
     await judge(tx, move(12 * 60, 13 * 60));
     expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith({
-      where: {
-        academicYearId: YEAR,
-        dayOfWeek: 1,
-        isParked: false,
-        OR: [{ isGenerated: false }, { isLocked: true, fromPlacement: false }, { extraGroups: { some: {} } }, { participants: { some: {} } }],
+      where: { academicYearId: YEAR, dayOfWeek: 1, isParked: false },
+      select: {
+        id: true,
+        studentGroupId: true,
+        startTime: true,
+        endTime: true,
+        exemptFrom: true,
+        recurrence: true,
+        startDate: true,
+        endDate: true,
+        isLocked: true,
+        isGenerated: true,
+        fromPlacement: true,
+        extraGroups: { select: { studentGroupId: true } },
+        _count: { select: { participants: true } },
       },
-      select: { id: true, studentGroupId: true, startTime: true, endTime: true, exemptFrom: true, recurrence: true, startDate: true, endDate: true, extraGroups: { select: { studentGroupId: true } } },
+    });
+  });
+
+  describe('two questions of one rule (L1): a lesson the generation laid and nobody has taken over takes the break of the week as it stands, and takes none of Generera\'s', () => {
+    const loose = (id: string, group_: string, over: Record<string, unknown> = {}) => ({ id, studentGroupId: group_, startTime: time(11), endTime: time(12), extraGroups: [], isLocked: false, isGenerated: true, fromPlacement: false, _count: { participants: 0 }, ...over });
+    const unkept = [loose('l-7a', '7A'), loose('l-7b', '7B')];
+    const taken = { noBreak: 1, className: '7A', day: 1, minutes: 30, windowStart: '11:00', windowEnd: '12:30' };
+    const ask = async (tx: ReturnType<typeof createTxMock>, item: JudgeItem, proposal = false) => (await judgeLessons(tx as unknown as PrismaClient, nothing, WORLD, [item], { proposal }))[0]!;
+
+    it("lets a person's own move through and says which class and day lose the break", async () => {
+      const verdict = await ask(world({ kept: unkept }), move(12 * 60, 13 * 60));
+      expect(verdict.ok).toBe(true);
+      expect(verdict.refusals).toEqual([]);
+      expect(verdict.lunchTaken).toEqual(taken);
+    });
+
+    it('refuses the same move when the system proposes it, and says the lessons of the whole board are counted', async () => {
+      const verdict = await ask(world({ kept: unkept }), move(12 * 60, 13 * 60), true);
+      expect(verdict.ok).toBe(false);
+      expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { ...taken, board: 1 } }]);
+      expect(verdict.lunchTaken).toBeUndefined();
+    });
+
+    it("says Generera's own refusal of a proposal when the locked lessons take the break", async () => {
+      const verdict = await ask(world(), move(12 * 60, 13 * 60), true);
+      expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: taken }]);
+    });
+
+    it('tells nothing of a class that has no break on the board already: the board does not lock up', async () => {
+      const full = [...unkept, loose('l-7a-2', '7A', { startTime: time(12), endTime: time(12, 30) }), loose('l-7b-2', '7B', { startTime: time(12), endTime: time(12, 30) })];
+      const verdict = await ask(world({ kept: full }), move(12 * 60, 13 * 60), true);
+      expect(verdict.ok).toBe(true);
+      expect((await ask(world({ kept: full }), move(12 * 60, 13 * 60))).lunchTaken).toBeUndefined();
+    });
+
+    it('counts a lesson a pupil is named on as one Generera keeps', async () => {
+      const named = [loose('l-7a', '7A', { _count: { participants: 1 } }), loose('l-7b', '7B')];
+      const verdict = await ask(world({ kept: named }), move(12 * 60, 13 * 60));
+      expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: taken }]);
+    });
+
+    it('does not ask Generera of a lesson that is no lock once it is written (`loose`), and tells the board of it when it moves', async () => {
+      const verdict = await ask(world(), move(12 * 60, 13 * 60, { loose: true, stands: { dayOfWeek: 2, startMinutes: 720, endMinutes: 780, teacherId: null, roomId: null } }));
+      expect(verdict.ok).toBe(true);
+      expect(verdict.lunchTaken).toEqual(taken);
+      expect((await ask(world(), move(12 * 60, 13 * 60, { loose: true, locks: true, stands: move(12 * 60, 13 * 60).candidate }))).lunchTaken).toBeUndefined();
     });
   });
 
@@ -220,6 +275,18 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: null, endDate: null }];
     const verdict = await judge(world({ meals }), move(12 * 60 + 15, 13 * 60));
     expect(verdict.refusals).toEqual([{ reason: 'LUNCH', params: { onMeal: 1, className: '7A', day: 1 } }]);
+  });
+
+  it('warns nothing of a meal it refuses the lesson for, nor of one "Lägg ändå" has answered: the person has been told about the lunch already (L1)', async () => {
+    // A lesson that is no lock once written (`loose`): Generera is not asked of it, the week as it stands is, and the meal is a board rule all the same.
+    const meals = [{ studentGroupId: '7A', dayOfWeek: 1, startTime: time(12), endTime: time(12, 30), startDate: null, endDate: null }];
+    const onMeal = move(12 * 60 + 15, 13 * 60, { loose: true, lesson: { id: 'moving', studentGroupId: '7A', subjectId: 's' } });
+    const refused = await judge(world({ meals }), onMeal);
+    expect(refused.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
+    expect(refused).not.toHaveProperty('lunchTaken');
+    const answered = await judge(world({ meals }), { ...onMeal, exempt: ['LUNCH'] });
+    expect(answered).toMatchObject({ ok: true, exempted: ['LUNCH'] });
+    expect(answered).not.toHaveProperty('lunchTaken');
   });
 
   it('refuses a lesson that lies on a placed meal that has dates, as one that has none: the engine is sent every placed meal for the whole läsår (g602 M-1)', async () => {

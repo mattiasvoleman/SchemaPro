@@ -63,6 +63,10 @@
  *   (fp-ah) what stands in the way is said of the school as the proposal leaves it (E15): a brick the proposal laid holds a time of one it left, and is said as a brick of the proposal.
  *   (fp-ai) what a lesson in the way holds, read from the database (E15): a room the subject's LOCK rule leaves as the only one, and a teacher who stands as a co-teacher.
  *   (fp-ag) a chain of two moves (E15): the lesson in the brick's one hour can only go where a second stands, which goes to a free place; Ta in writes the second first, and nothing clashes.
+ *   (fp-aj) to (fp-al) the class's lunch break (L1): rounds with the hand-over, the chain and the passes take no class's last break, counting every lesson on the board; a Ta in that
+ *     would take one is refused; and the publish check counts what an independent count does, WARN until the school chooses and REFUSE when it has.
+ *   (fp-am) and (fp-an) a person's own move that takes the break only in the week as it stands goes through and is told the class and the day; one Generera would be refused for is
+ *     refused; and of two moves side by side that together take a break, one is told in every round.
  *
  * PROBE_ONLY=(fp-n) runs the checks whose label has the text: the ones from (fp-i) on each have a school of their own, and so a quicker turn.
  *
@@ -95,7 +99,7 @@ import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { seedHogstadium } from '../fixtures/hogstadium-week';
 
-const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah', 'ai'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
+const EXTRA_SLUGS = ['i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', 'aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah', 'ai', 'aj', 'ak', 'al', 'am', 'an'].map((letter) => `probe-lagg-det-som-gar-${letter}`);
 
 const SLUG = 'probe-lagg-det-som-gar';
 /** (fp-z)'s school, of its own. */
@@ -697,6 +701,7 @@ async function main(): Promise<void> {
       assert.equal(Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [seeded_.year]))[0]!.n), standingBefore_, 'nothing of the rolled-back Ta in stands');
       assert.deepEqual(told.filter((entry) => entry.schoolId === seeded_.school), [], 'a transaction that was rolled back after it wrote tells nobody');
     });
+
 
     await check('(fp-o) the new roads send Postgres exactly these statements: a proposal of one and of three bricks, a Ta in of one and of three lessons', async () => {
       const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[6]!, letters: 'AB', pupils: 8 });
@@ -1810,6 +1815,217 @@ async function main(): Promise<void> {
         await holder.query('ROLLBACK').catch(() => undefined);
         await holder.end();
       }
+    });
+
+    /**
+     * Class-days with no break of `minutes` inside the school's lunch window, counted from the rows themselves and apart from the rule under test: EVERY lesson on the board
+     * (not parked), the school's own and the machine's alike, that reaches the class by its group, an extra group or a pupil it shares.
+     */
+    const classDaysWithoutBreak = async (year_: string, window: { from: number; to: number; minutes: number }): Promise<string[]> => {
+      const rows = await q<{ name: string; day: number; spans: Array<[number, number]> }>(
+        `WITH classes AS (SELECT id, name FROM "StudentGroups" WHERE "academicYearId" = $1 AND kind = 'CLASS' AND "halfOfId" IS NULL),
+         reach AS (
+           SELECT c.id AS "classId", c.id AS "groupId" FROM classes c
+           UNION SELECT c.id, m."studentGroupId" FROM classes c JOIN "Users" u ON u."studentGroupId" = c.id JOIN "StudentGroupMembers" m ON m."studentId" = u.id
+         ),
+         hits AS (
+           SELECT r."classId", l."dayOfWeek" AS day, (extract(epoch FROM l."startTime") / 60)::int AS s, (extract(epoch FROM l."endTime") / 60)::int AS e
+             FROM "MasterLessons" l JOIN reach r ON r."groupId" = l."studentGroupId" OR r."groupId" IN (SELECT "studentGroupId" FROM "MasterLessonGroups" WHERE "masterLessonId" = l.id)
+            WHERE l."academicYearId" = $1 AND l."isParked" = false
+         )
+         SELECT c.name, h.day, json_agg(json_build_array(h.s, h.e) ORDER BY h.s, h.e) AS spans FROM classes c JOIN hits h ON h."classId" = c.id GROUP BY c.name, h.day ORDER BY c.name, h.day`,
+        [year_],
+      );
+      return rows.flatMap((row) => {
+        let free = window.from;
+        for (const [start, end] of row.spans) {
+          if (start - free >= window.minutes && free + window.minutes <= window.to) return [];
+          free = Math.max(free, end);
+        }
+        return window.to - free >= window.minutes ? [] : [`${row.name}:${row.day}`];
+      });
+    };
+    const LUNCH = { from: 11 * 60, to: 13 * 60, minutes: 30 };
+    const lunchOn = (school_: string) =>
+      owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '11:00', '13:00', 30, now())`, [school_]);
+
+    await check('(fp-aj) rounds with the hand-over, the chain and the passes never take a class\'s last lunch break, counting every lesson on the board (L1)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[27]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const release = new FillReleaseService(api, masters, versions);
+      await lunchOn(seeded_.school);
+      // Five hours a day, so that a class's week does not fit beside the lunch hours: a fill that does not ask of the break takes it.
+      await owner.query(`UPDATE "FrameTimes" SET "endTime" = '13:00' WHERE "schoolId" = $1`, [seeded_.school]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = ANY($2::uuid[])`, [year_, seeded_.classes.map((entry) => entry.id)]);
+      const before = await classDaysWithoutBreak(year_, LUNCH);
+      assert.deepEqual(before, [], `the week the fill starts from takes no class's break: ${before.join(', ')}`);
+      let laid = 0;
+      const round = async (grade: number, mayMove?: { max: number }): Promise<number> => {
+        const proposal = await fill.propose({ academicYearId: year_, scope: 'GRADE', gradeLevel: grade, ...(mayMove ? { mayMove } : {}) }, admin_);
+        if (proposal.placed.length === 0) return 0;
+        const items = proposal.placed.map((entry) => ({
+          key: entry.key,
+          dayOfWeek: entry.dayOfWeek,
+          startTime: clock(entry.startMinutes),
+          roomId: entry.roomId,
+          moves: proposal.moved.filter((move) => move.forBrick === entry.key).map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock(move.to.startMinutes), ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}) })),
+        }));
+        const applied = await fill.apply({ academicYearId: year_, basis: proposal.basis, items }, admin_);
+        const ids = [...applied.laid.map((entry) => entry.lessonId), ...applied.moved];
+        await release.release({ academicYearId: year_, lessonIds: ids }, admin_);
+        const now = await classDaysWithoutBreak(year_, LUNCH);
+        console.log(`        (fp-aj) grade ${grade}${mayMove ? ' with moves' : ''}: ${applied.laid.length} laid, ${applied.moved.length} moved; class-days without a break ${now.length}`);
+        return applied.laid.length;
+      };
+      for (const grade of [9, 8, 7]) laid += await round(grade);
+      for (let pass = 0; pass < 3; pass += 1) {
+        let inPass = 0;
+        for (const grade of [9, 8, 7]) inPass += await round(grade, { max: 20 });
+        laid += inPass;
+        if (inPass === 0) break;
+      }
+      assert.ok(laid > 80, `the fill laid most of a week of lessons: ${laid}`);
+      const after = await classDaysWithoutBreak(year_, LUNCH);
+      assert.deepEqual(after, [], `no class-day lost its break (${laid} laid): ${after.join(', ')}`);
+    });
+
+    await check('(fp-ak) Ta in refuses the lesson that takes a class\'s last break, when what is left of the window is taken by lessons the machine holds (L1)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[28]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      const first = seeded_.classes[0]!.id;
+      await lunchOn(seeded_.school);
+      // Two of the class's own lessons are bricks; one of them is put back on the machine's side of the window, at 12:00 on a day the class has nothing from 11:00 to 13:00.
+      const own = await q<{ id: string; subjectId: string; teacherId: string; roomId: string }>(`SELECT id, "subjectId", "teacherId", "roomId" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY "subjectId", "dayOfWeek", "startTime"`, [year_, first]);
+      const held = own[0]!;
+      const gone = own.find((row) => row.subjectId !== held.subjectId && row.teacherId !== held.teacherId)!;
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [gone.id]);
+      const busyAt = async (day: number): Promise<boolean> =>
+        Number(
+          (
+            await q<{ n: string }>(
+              `SELECT count(*) AS n FROM "MasterLessons" l WHERE l."academicYearId" = $1 AND l."dayOfWeek" = $2 AND l."startTime" < '13:00' AND l."endTime" > '11:00' AND l.id <> $3
+                 AND (l."studentGroupId" = $4 OR l."teacherId" = ANY($5::uuid[]) OR l."studentGroupId" IN (SELECT m."studentGroupId" FROM "StudentGroupMembers" m JOIN "Users" u ON u.id = m."studentId" WHERE u."studentGroupId" = $4))`,
+              [year_, day, held.id, first, [held.teacherId, gone.teacherId]],
+            )
+          )[0]!.n,
+        ) > 0;
+      let day = 0;
+      for (const candidate of [1, 2, 3, 4, 5]) if (!(await busyAt(candidate))) day = candidate;
+      // The fixture's rules close a teacher at lunch on some days; the two teachers here are opened.
+      await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = ANY($2::uuid[])`, [seeded_.school, [held.teacherId, gone.teacherId]]);
+      assert.ok(day > 0, 'the fixture has a day with the class, its pupils and the two teachers free from 11:00 to 13:00');
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '12:00', "endTime" = '13:00' WHERE id = $1`, [held.id, day]);
+      const name = seeded_.classes[0]!.name;
+      assert.ok(!(await classDaysWithoutBreak(year_, LUNCH)).includes(`${name}:${day}`), 'the class has its break that day as the question starts');
+      const tray_ = await tray.trayOfYear(year_, undefined, admin_);
+      const brick = tray_.bricks.find((entry) => entry.studentGroupId === first && entry.subjectId === gone.subjectId)!;
+      const proposal = await fill.propose({ academicYearId: year_, scope: 'BRICKS', bricks: [{ postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, nth: brick.nth }] }, admin_);
+      assert.equal(proposal.placed.length, 1, `the brick can be laid elsewhere: ${JSON.stringify(proposal.left)}`);
+      const stood = await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [year_]);
+      const item = { key: proposal.placed[0]!.key, dayOfWeek: day, startTime: '11:00', roomId: null };
+      const answer = await fill.apply({ academicYearId: year_, basis: proposal.basis, items: [item] }, admin_).then(
+        () => null,
+        (error: unknown) => (error instanceof HttpException ? (error.getResponse() as { code?: string; params?: { reason?: string } }) : { code: String(error) }),
+      );
+      assert.ok(answer, `Ta in wrote the lesson that takes the break; class-days without one now: ${(await classDaysWithoutBreak(year_, LUNCH)).join(', ')}`);
+      assert.match(JSON.stringify(answer), /LUNCH/, `refused for the lunch: ${JSON.stringify(answer)}`);
+      assert.match(JSON.stringify(answer), /"board":1/, `the sentence says the lessons of the whole board, and not that Generera refuses: ${JSON.stringify(answer)}`);
+      assert.deepEqual(await q(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [year_]), stood, 'and nothing was written');
+    });
+
+    await check('(fp-al) the publication names the class-days with no lunch break, every lesson counted, warns by default and stops when the school chose (L1)', async () => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[29]!, letters: 'AB', pupils: 8 });
+      const admin_ = adminOf(seeded_);
+      const year_ = seeded_.year;
+      await lunchOn(seeded_.school);
+      const dayName = ['', 'mån', 'tis', 'ons', 'tors', 'fre'];
+      // The seeded week with a lunch rule laid on it: some classes have no break on some days, and none of its lessons is locked or laid by hand by this check.
+      const lacking = async () => (await classDaysWithoutBreak(year_, LUNCH)).map((entry) => `${entry.split(':')[0]}, ${dayName[Number(entry.split(':')[1])]}`).sort();
+      const gate = async (range: { validFrom?: string; validTo?: string } = {}) => (await publications.preview({ academicYearId: year_, ...range }, admin_)).gates.find((item) => item.code === 'PUB_LUNCH_BREAK');
+      const expected = await lacking();
+      assert.ok(expected.length > 0, 'the fixture has class-days without a break');
+      const found = await gate();
+      assert.deepEqual(found?.items.map((item) => item.label).sort(), expected, 'every class-day with no break, and no other');
+      assert.equal(found?.count, expected.length);
+      assert.equal(found?.severity, 'WARN');
+      await owner.query(`INSERT INTO "PublicationSettings" ("schoolId", "gateLunchBreak") VALUES ($1, 'REFUSE') ON CONFLICT ("schoolId") DO UPDATE SET "gateLunchBreak" = 'REFUSE'`, [seeded_.school]);
+      assert.equal((await gate())?.severity, 'REFUSE', 'the school made it a stop');
+      // Lessons that run only before the range are not in the week that is published: put all of one class's lessons of one day there, and the day is not named.
+      const [cls, dayText] = (await classDaysWithoutBreak(year_, LUNCH))[0]!.split(':') as [string, string];
+      const year = (await q<{ startDate: string; endDate: string }>(`SELECT to_char("startDate", 'YYYY-MM-DD') AS "startDate", to_char("endDate", 'YYYY-MM-DD') AS "endDate" FROM "AcademicYears" WHERE id = $1`, [year_]))[0]!;
+      const classId = seeded_.classes.find((entry) => entry.name === cls)!.id;
+      await owner.query(
+        `UPDATE "MasterLessons" SET "endDate" = ($3::date + 6) WHERE "academicYearId" = $1 AND "dayOfWeek" = $4 AND ("studentGroupId" = $2 OR "studentGroupId" IN (SELECT m."studentGroupId" FROM "StudentGroupMembers" m JOIN "Users" u ON u.id = m."studentId" WHERE u."studentGroupId" = $2) OR id IN (SELECT "masterLessonId" FROM "MasterLessonGroups" WHERE "studentGroupId" = $2))`,
+        [year_, classId, year.startDate, Number(dayText)],
+      );
+      const later = await gate({ validFrom: (await q<{ d: string }>(`SELECT to_char($1::date + 30, 'YYYY-MM-DD') AS d`, [year.startDate]))[0]!.d, validTo: year.endDate });
+      assert.ok(!later?.items.some((item) => item.label === `${cls}, ${dayName[Number(dayText)]}`), `a lesson that ends before the range takes no break in it: ${JSON.stringify(later?.items.map((item) => item.label))}`);
+    });
+
+    /*
+     * A day of the seeded week cleared for the school, with three of one class's own lessons of three teachers: `held` laid on it by the machine (unlocked) and `first` and `second`, which a person
+     * moves onto it. The window is 11:00–13:00 and the break 30 minutes.
+     */
+    const clearedDay = async (slugIndex: number) => {
+      const seeded_ = await seedHogstadium(owner, { slug: EXTRA_SLUGS[slugIndex]!, letters: 'AB', pupils: 8 });
+      const year_ = seeded_.year;
+      const classId = seeded_.classes[0]!.id;
+      await lunchOn(seeded_.school);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" = 1`, [year_]);
+      const own = await q<{ id: string; teacherId: string; dayOfWeek: number; startTime: string; endTime: string }>(
+        `SELECT id, "teacherId", "dayOfWeek", to_char("startTime", 'HH24:MI') AS "startTime", to_char("endTime", 'HH24:MI') AS "endTime" FROM "MasterLessons" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 ORDER BY "teacherId", "dayOfWeek", "startTime"`,
+        [year_, classId],
+      );
+      const picked = own.filter((row, index) => own.findIndex((other) => other.teacherId === row.teacherId) === index).slice(0, 3);
+      assert.equal(picked.length, 3, 'the class has three lessons of three teachers');
+      const [held, first, second] = picked as [(typeof own)[number], (typeof own)[number], (typeof own)[number]];
+      await owner.query(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1 AND "userId" = ANY($2::uuid[])`, [seeded_.school, picked.map((row) => row.teacherId)]);
+      // Straight to the database: a lesson the machine laid and nobody has taken over, wherever it is put.
+      const lay = async (row: { id: string }, day: number, start: string, end: string, locked = false): Promise<void> => {
+        await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = $3, "endTime" = $4, "isLocked" = $5, "isGenerated" = true, "roomId" = NULL WHERE id = $1`, [row.id, day, start, end, locked]);
+      };
+      const home = async (row: (typeof own)[number]): Promise<void> => lay(row, row.dayOfWeek, row.startTime, row.endTime);
+      return { seeded_, year_, admin_: adminOf(seeded_), className: seeded_.classes[0]!.name, held, first, second, lay, home };
+    };
+    const taken = (answer: { warnings: Array<{ code: string; params: unknown }> }) => answer.warnings.filter((warning) => warning.code === 'LUNCH_BREAK_TAKEN');
+    const to = (start: string, end: string) => ({ dayOfWeek: 1, startTime: start, endTime: end, roomId: null });
+
+    await check("(fp-am) a person's own move that takes the break only of the board goes through and is told the class and the day; one Generera would be refused for is refused; a class with none already is told nothing (L1)", async () => {
+      const day = await clearedDay(30);
+      // The machine's lesson 11:00–12:00; the person's lands 12:00–13:00. Generera may move the machine's: the move goes through, and says what the week as it stands lacks.
+      await day.lay(day.held, 1, '11:00', '12:00');
+      const warned = await masters.update(day.first.id, to('12:00', '13:00'), day.admin_);
+      assert.deepEqual(taken(warned).map((warning) => warning.params), [{ noBreak: 1, className: day.className, day: 1, minutes: 30, windowStart: '11:00', windowEnd: '13:00' }]);
+      // The same with the other lesson locked: now Generera would be refused, and so is the move.
+      await day.home(day.first);
+      await day.lay(day.held, 1, '11:00', '12:00', true);
+      const refused = await masters.update(day.first.id, to('12:00', '13:00'), day.admin_).then(
+        () => null,
+        (error: unknown) => (error instanceof HttpException ? JSON.stringify(error.getResponse()) : String(error)),
+      );
+      assert.match(refused ?? 'written', /"reason":"LUNCH"/);
+      assert.ok(!/"board"/.test(refused ?? ''), `the refusal is Generera's own, and says so: ${refused}`);
+      // A class that has none already: a move within the window that changes nothing about that is told nothing, and the board does not lock up.
+      await day.lay(day.held, 1, '11:00', '12:00');
+      await day.lay(day.second, 1, '12:00', '13:00');
+      const stood = await masters.update(day.second.id, to('12:00', '12:55'), day.admin_);
+      assert.deepEqual(taken(stood), []);
+    });
+
+    await check('(fp-an) two moves side by side that each leave the class its break and together take it: one of them is told, in every round (L1)', async () => {
+      const day = await clearedDay(31);
+      // The machine's lesson 11:30–12:30 leaves 11:00–11:30 and 12:30–13:00: each move takes one of the two.
+      await day.lay(day.held, 1, '11:30', '12:30');
+      const told: number[] = [];
+      for (let round = 0; round < 10; round += 1) {
+        await day.home(day.first);
+        await day.home(day.second);
+        const answers = await Promise.all([masters.update(day.first.id, to('10:30', '11:30'), day.admin_), masters.update(day.second.id, to('12:30', '13:30'), day.admin_)]);
+        told.push(answers.reduce((sum, answer) => sum + taken(answer).length, 0));
+      }
+      assert.deepEqual(told, Array.from({ length: 10 }, () => 1), 'one of the two is told in every round, and never both or neither');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = ANY($1::text[])`, [EXTRA_SLUGS]).catch((error) => console.error('sweep:', error));

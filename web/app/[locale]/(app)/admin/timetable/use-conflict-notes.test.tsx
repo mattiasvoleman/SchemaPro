@@ -66,9 +66,9 @@ describe("useConflictNotes", () => {
     const map = new Map([["a", clash("b")], ["b", clash("a")]]);
     const { result } = renderHook(() => useConflictNotes(inputs(map)));
     await waitFor(() => expect(result.current).toBeDefined());
-    // Reason, then what the sentence is written from: the other lesson, 8B's Kemi, Monday 08:00–09:00, and the eleven params of the break and the period that a clash leaves empty.
-    expect(result.current!.get("a")).toMatch(/^codes\.MASTER_LESSON_REFUSED\(TEACHER\|.*\|8B\|Kemi\|1\|08:00\|09:00\|{13}\)$/);
-    expect(result.current!.get("b")).toMatch(/^codes\.MASTER_LESSON_REFUSED\(TEACHER\|.*\|7A\|Matematik\|1\|08:00\|09:00\|{13}\)$/);
+    // Reason, then what the sentence is written from: the other lesson, 8B's Kemi, Monday 08:00–09:00, and the params of the break and the period that a clash leaves empty.
+    expect(result.current!.get("a")).toMatch(/^codes\.MASTER_LESSON_REFUSED\(TEACHER\|.*\|8B\|Kemi\|1\|08:00\|09:00\|{14}\)$/);
+    expect(result.current!.get("b")).toMatch(/^codes\.MASTER_LESSON_REFUSED\(TEACHER\|.*\|7A\|Matematik\|1\|08:00\|09:00\|{14}\)$/);
   });
 
   it("words a clash with a room's lock, which the gateway has no refusal for, in the page's own sentence", async () => {

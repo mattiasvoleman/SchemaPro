@@ -46,17 +46,36 @@ const DialogContent = React.forwardRef<
    * deleted) is left alone.
    */
   const opener = React.useRef<HTMLElement | null>(null);
+  /*
+   * A dialog that turns non-modal (a drop's Gör plats, which leaves the board in reach) draws its content anew: Radix takes the one away and puts the other in, and each asks for
+   * the focus. Neither is the dialog opening or closing, so the opener is kept: `content` is the node that is there now.
+   */
+  const content = React.useRef<HTMLDivElement | null>(null);
+  const contentRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      content.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
+  );
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={contentRef}
         onOpenAutoFocus={(event) => {
           const active = document.activeElement;
-          opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+          // Not the body: what was focused inside a content that has just been replaced is gone by now, and the opener from before stands.
+          if (active instanceof HTMLElement && active !== document.body) opener.current = active;
           onOpenAutoFocus?.(event);
         }}
         onCloseAutoFocus={(event) => {
+          // The content being replaced: not the dialog closing, so no focus goes anywhere and the opener stands.
+          if (content.current !== null && content.current !== event.target) {
+            event.preventDefault();
+            return;
+          }
           onCloseAutoFocus?.(event);
           const target = opener.current;
           opener.current = null;

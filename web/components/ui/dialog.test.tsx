@@ -256,6 +256,41 @@ describe("Dialog focus return", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("keeps the opener when its content is drawn anew, a dialog that turns non-modal (a drop's Gör plats)", async () => {
+    function Beside() {
+      const [open, setOpen] = useState(false);
+      const [beside, setBeside] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Flytta
+          </button>
+          <Dialog open={open} modal={!beside} onOpenChange={setOpen}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Platsen är upptagen</DialogTitle>
+              {beside ? <button type="button">Tillbaka</button> : null}
+              {beside ? null : (
+                <button type="button" onClick={() => setBeside(true)}>
+                  Gör plats
+                </button>
+              )}
+            </DialogContent>
+          </Dialog>
+        </>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Beside />);
+
+    await user.click(screen.getByRole("button", { name: "Flytta" }));
+    await user.click(screen.getByRole("button", { name: "Gör plats" }));
+    expect(screen.getByRole("button", { name: "Tillbaka" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Flytta" })).toHaveFocus());
+  });
+
   it("still returns focus to its DialogTrigger when it has one", async () => {
     const user = userEvent.setup();
     render(<ExampleDialog />);

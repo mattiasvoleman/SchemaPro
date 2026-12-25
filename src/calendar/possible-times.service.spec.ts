@@ -155,6 +155,8 @@ describe('possible times: what the service reads, asks and says', () => {
     await ask(svc, { lessonId: mover.id, limit: 1 });
     const items = (judgeLessons as jest.Mock).mock.calls.flatMap((call) => call[3] as JudgeItem[]);
     expect(items.length).toBeGreaterThan(10);
+    // A time the page offers is a proposal of the system's, so it takes no class's lunch break (L1, lunch-break.ts).
+    for (const call of (judgeLessons as jest.Mock).mock.calls) expect(call[4]).toMatchObject({ proposal: true });
     for (const item of items) {
       expect(item.lesson).toEqual({ id: mover.id, studentGroupId: mover.studentGroupId, subjectId: mover.subjectId });
       expect(item.excludeIds).toEqual([mover.id]);

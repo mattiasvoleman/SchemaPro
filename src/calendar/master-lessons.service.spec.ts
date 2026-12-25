@@ -512,6 +512,14 @@ describe('MasterLessonsService', () => {
   // create
   // -------------------------------------------------------------------
 
+  /** The params of the warning the judge gives a change that takes a class's lunch break of the week as it stands (L1). */
+  const BREAK_TAKEN = { noBreak: 1, className: '7A', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' };
+  /** The judge as it is, with that warning on every verdict: what each write path does with it is what is asked here. */
+  const judgeThatWarns = () => {
+    const real = judgeModule.judgeLessons;
+    return jest.spyOn(judgeModule, 'judgeLessons').mockImplementation(async (...args) => (await real(...args)).map((verdict) => ({ ...verdict, lunchTaken: BREAK_TAKEN })));
+  };
+
   describe('create', () => {
     const createDto = (
       overrides: Partial<CreateMasterLessonDto> = {},
@@ -576,6 +584,21 @@ describe('MasterLessonsService', () => {
       expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
       expect(prisma.withSystemTransaction).not.toHaveBeenCalled();
       expect(prisma.withServicePrincipal).not.toHaveBeenCalled();
+    });
+
+    it('says the judge’s lunch warning with the lesson it wrote, and asks the judge as of a proposal only when it is told to (L1)', async () => {
+      arrangeCreate();
+      const judged = judgeThatWarns();
+      try {
+        const saved = await service.create(createDto(), testUser());
+        expect(saved.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN }]);
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true }]);
+        judged.mockClear();
+        await service.create(createDto(), testUser(), undefined, { proposal: true });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true, proposal: true }]);
+      } finally {
+        judged.mockRestore();
+      }
     });
 
     it('tells the others which lesson it made once the transaction has committed, and not inside it', async () => {
@@ -3545,6 +3568,22 @@ describe('MasterLessonsService', () => {
       }
     });
 
+    it('says the judge’s lunch warning with the lesson it moved, and asks the judge as of a proposal only when it is told to (L1)', async () => {
+      const judged = judgeThatWarns();
+      try {
+        arrangeUpdate({ isGenerated: true });
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 3 }, testUser());
+        expect(saved.warnings).toContainEqual({ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true }]);
+        judged.mockClear();
+        arrangeUpdate({ isGenerated: true });
+        await service.update(LESSON_ID, { dayOfWeek: 3 }, testUser(), undefined, undefined, { proposal: true });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true, proposal: true }]);
+      } finally {
+        judged.mockRestore();
+      }
+    });
+
     it('leaves ownership where it is when the patch only moves the lesson', async () => {
       arrangeUpdate({ isGenerated: true });
 
@@ -6067,6 +6106,18 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('goes through with the judge’s lunch warning, said once for the card’s lessons (L1)', async () => {
+        const judged = judgeThatWarns();
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          const moved = await move();
+          expect(moved.warnings).toContainEqual({ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN });
+          expect(moved.warnings.filter((warning) => warning.code === 'LUNCH_BREAK_TAKEN')).toHaveLength(1);
+        } finally {
+          judged.mockRestore();
+        }
       });
 
       it('asks the judge as a caller that writes, so that a card moved into the lunch window takes the weekday\'s lunch lock beside a hand edit (g557 L-3, g568)', async () => {
