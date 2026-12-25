@@ -136,6 +136,7 @@ describe("Boka resurs, the teacher's page", () => {
     const [path, body] = api.post.mock.calls[0] as [string, Record<string, unknown>];
     expect(path).toBe("/api/v1/resource-bookings");
     expect(body).toMatchObject({ resourceId: "r-1", title: "NO-lektion", quantity: 12 });
+    expect(Object.keys(body).sort()).toEqual(["endsAt", "quantity", "resourceId", "startsAt", "title"]);
     expect(String(body.startsAt)).toMatch(/T09:00:00\.000Z$/);
     expect(String(body.endsAt)).toMatch(/T10:00:00\.000Z$/);
     expect(toast.success).toHaveBeenCalledWith("Resurs bokad");

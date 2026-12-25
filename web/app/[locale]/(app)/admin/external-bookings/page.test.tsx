@@ -515,6 +515,32 @@ describe("Externa bokningar, a new series", () => {
     expect(end).toHaveValue("20:30");
   });
 
+  it("sends the two clocks alone, previewed and registered, after the start has moved and the end been written", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const dialog = await openNew(user);
+    await fillRule(user);
+    await fillContact(user);
+    fireEvent.change(dialog.getByLabelText("Från klockan"), { target: { value: "17:00" } });
+    fireEvent.change(dialog.getByLabelText("Till klockan"), { target: { value: "19:30" } });
+    const rule = { target: "ROOM", roomId: "room-1", weekdays: [2], intervalWeeks: 1, startDate: "2099-03-02", endDate: "2099-03-16", startTime: "17:00", endTime: "19:30" };
+    await user.click(dialog.getByRole("button", { name: "Förhandsgranska" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/v1/external-bookings/preview", rule));
+    await user.click(dialog.getByRole("button", { name: "Registrera" }));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/api/v1/external-bookings", {
+        ...rule,
+        organisation: "Idrottsföreningen",
+        contactName: "Kim Berg",
+        contactPhone: null,
+        contactEmail: "kim@if.example",
+        purpose: null,
+        note: null,
+        skipConflicts: false,
+      }),
+    );
+  });
+
   it("opens with every field labelled and the usual evening filled in", async () => {
     const user = userEvent.setup();
     renderPage();

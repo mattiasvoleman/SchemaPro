@@ -13,6 +13,7 @@ import TeacherRoomsPage from "./page";
 vi.mock("@/components/profile-context", () => ({
   useProfile: () => ({ profile: { id: "t-1", role: "TEACHER" }, school: null }),
 }));
+const book = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/queries", () => ({
   useRooms: () => ({ data: [{ id: "r-1", name: "Sal 12", requiresApproval: false }], isLoading: false, isError: false }),
   useCalendarLessons: () => ({ data: [], isLoading: false, isError: false }),
@@ -37,7 +38,7 @@ vi.mock("@/lib/queries", () => ({
     isError: false,
   }),
   useRoomBookingActions: () => ({
-    book: { mutateAsync: vi.fn(), isPending: false },
+    book: { mutateAsync: book, isPending: false },
     cancel: { mutateAsync: vi.fn(), isPending: false },
   }),
 }));
@@ -75,5 +76,14 @@ describe("the window of a booking in Lokalbokning", () => {
     fireEvent.change(end, { target: { value: "15:30" } });
     fireEvent.change(start, { target: { value: "12:00" } });
     expect(end).toHaveValue("15:30");
+  });
+
+  it("books the two clocks' window and sends nothing of what keeps the length", async () => {
+    const user = userEvent.setup();
+    render(<TeacherRoomsPage />);
+    fireEvent.change(screen.getByLabelText("teacherRooms.from"), { target: { value: "13:00" } });
+    await user.click(screen.getByRole("button", { name: "common.actionNamed(teacherRooms.book|Sal 12)" }));
+    await waitFor(() => expect(book).toHaveBeenCalled());
+    expect(Object.keys(book.mock.calls[0]![0] as object).sort()).toEqual(["endsAt", "roomId", "startsAt", "title"]);
   });
 });

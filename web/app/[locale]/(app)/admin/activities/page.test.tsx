@@ -528,6 +528,22 @@ describe("/admin/activities", () => {
     expect(end).toHaveValue("14:00");
   });
 
+  it("previews the two clocks alone after the start has moved and the end been written", async () => {
+    post.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "Aktiviteter" });
+    await fillIn(user);
+    fireEvent.change(screen.getByLabelText(/^Från klockan/), { target: { value: "08:00" } });
+    fireEvent.change(screen.getByLabelText(/^Till klockan/), { target: { value: "10:00" } });
+    fireEvent.change(screen.getByLabelText(/^Från klockan/), { target: { value: "09:00" } });
+    await user.click(screen.getByRole("button", { name: "Förhandsgranska" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    const body = post.mock.calls[0]![1] as Record<string, unknown>;
+    expect(body).toMatchObject({ startTime: "09:00", endTime: "10:00" });
+    expect(Object.keys(body).filter((key) => key === "lengthMinutes" || key === "endByHand")).toEqual([]);
+  });
+
   it("opens a change on the activity, reads its credits back, previews by its own route and patches the whole description", async () => {
     post.mockImplementation(async (path: string) => {
       if (path === "/api/v1/schedule-activities/a-1/preview") {

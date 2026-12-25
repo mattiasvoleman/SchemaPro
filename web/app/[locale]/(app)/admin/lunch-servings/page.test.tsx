@@ -569,6 +569,32 @@ describe("saving a sitting", () => {
     expect(createMock).toHaveBeenCalledWith({ minGradeLevel: 4, maxGradeLevel: 6, dayOfWeek: null, startTime: "10:50", endTime: "11:30", seats: null });
   });
 
+  it("leaves an end written by hand where it is, until the next opening", async () => {
+    const user = userEvent.setup();
+    render(<LunchServingsPage />);
+    await open(user);
+    fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "12:00" } });
+    fireEvent.change(screen.getByLabelText("startTime"), { target: { value: "10:50" } });
+    expect(screen.getByLabelText("endTime")).toHaveValue("12:00");
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await open(user);
+    fireEvent.change(screen.getByLabelText("startTime"), { target: { value: "10:50" } });
+    expect(screen.getByLabelText("endTime")).toHaveValue("11:30");
+  });
+
+  it("starts afresh when a row is opened after an end written by hand", async () => {
+    state.servings = { data: [serving("a", 4, 6, null, "11:00", "11:40")], isLoading: false };
+    const user = userEvent.setup();
+    render(<LunchServingsPage />);
+    const openRow = () => user.click(screen.getByRole("button", { name: /^actionNamed\(edit\|/ }));
+    await openRow();
+    fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "12:00" } });
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    await openRow();
+    fireEvent.change(screen.getByLabelText("startTime"), { target: { value: "10:50" } });
+    expect(screen.getByLabelText("endTime")).toHaveValue("11:30");
+  });
+
   it("sends the every-day sitting as null, not as the select's sentinel", async () => {
     const user = userEvent.setup();
     render(<LunchServingsPage />);

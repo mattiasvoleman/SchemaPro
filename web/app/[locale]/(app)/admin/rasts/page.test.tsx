@@ -127,6 +127,23 @@ describe("what the form sends", () => {
     expect(Object.keys(updateMock.mock.calls[0]![0] as object)).not.toContain("lengthMinutes");
   });
 
+  it("starts afresh at the next opening: an end written last time does not stay put", async () => {
+    state.rasts = { data: [rast()], isLoading: false };
+    const user = userEvent.setup();
+    render(<RastsPage />);
+    await user.click(screen.getByRole("button", { name: "editRast(Förmiddagsrast)" }));
+    fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "10:05" } });
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    for (const opener of ["editRast(Förmiddagsrast)", "add"]) {
+      await user.click(screen.getByRole("button", { name: opener }));
+      const [start, end] = [screen.getByLabelText("startTime"), screen.getByLabelText("endTime")];
+      fireEvent.change(start, { target: { value: "09:00" } });
+      expect(end).toHaveValue("09:20");
+      fireEvent.change(end, { target: { value: "09:55" } });
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+    }
+  });
+
   it("leaves it off by default", async () => {
     const user = userEvent.setup();
     render(<RastsPage />);
