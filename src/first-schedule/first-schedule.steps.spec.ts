@@ -251,6 +251,27 @@ describe('runFirstSchedule', () => {
     expect(outcome.leftover.map((line) => [line.studentGroupId, line.reason])).toEqual([['g7', 'REFUSED'], ['g7b', 'REFUSED']]);
   });
 
+  it('asks a round the check has refused a class at a time straight away in the later passes, and not what was refused alone', async () => {
+    const school = new School([brick({ postId: 'pa', nth: 1 }), brick({ postId: 'pa', nth: 2 }), brick({ postId: 'pb', studentGroupId: 'g7b' })]);
+    // Nothing without Får flytta; with it one brick a proposal, so that a phase that may move has a second pass.
+    school.fits = (_bricks, mayMove) => (mayMove ? 1 : 0);
+    // The check refuses whatever is asked together with 7B.
+    school.takeFails = () => (school.asked.at(-1)!.keys.some((key) => key.startsWith('g7b')) ? new Error('refused') : null);
+    const outcome = await runFirstSchedule(school.doors);
+    expect(school.asked.filter((entry) => entry.mayMove).map((entry) => entry.keys)).toEqual([
+      // The first pass: whole, refused, then 7A and 7B apart.
+      ['g7:1', 'g7:2', 'g7b:1'],
+      ['g7:1', 'g7:2'],
+      ['g7b:1'],
+      // The second: 7A alone at once; 7B, refused alone, is left. A third pass has nothing to ask.
+      ['g7:2'],
+      // The phase after the hand is another: asked once again.
+      ['g7b:1'],
+    ]);
+    expect(outcome.laid).toBe(2);
+    expect(outcome.leftover.map((line) => [line.studentGroupId, line.reason])).toEqual([['g7b', 'REFUSED']]);
+  });
+
   it('keeps the classes a parallel block’s cards join together when a round is taken apart', () => {
     const cards = [brick({ studentGroupId: 'g7', blockId: 'b', card: 1 }), brick({ studentGroupId: 'g9', blockId: 'b', card: 1 }), brick({ studentGroupId: 'g7b' })];
     expect(unitsOfRound({ groupIds: ['g7', 'g7b', 'g9'] }, cards)).toEqual([['g7', 'g9'], ['g7b']]);

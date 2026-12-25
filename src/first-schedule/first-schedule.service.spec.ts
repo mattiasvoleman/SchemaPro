@@ -569,6 +569,8 @@ describe('continue', () => {
     await h.done();
     const update = h.tx.$executeRaw.mock.calls.map((call) => call[0] as { strings?: string[]; values?: unknown[] }).find((query) => query.strings?.join('?').includes('"attempt" + 1'))!;
     expect(update.strings!.join('?')).toContain('"drivenBy" = array_append(array_remove("drivenBy", ?::uuid), ?::uuid)');
+    // A run that waits for its turn is PENDING with no phase: the last attempt's is not left on it.
+    expect(update.strings!.join('?')).toContain('"phase" = NULL, "pass" = 0, "round" = 0, "rounds" = 0, "roundGrade" = NULL');
     expect(update.values!.filter((value) => value === user.userId)).toHaveLength(2);
   });
 
@@ -714,7 +716,7 @@ describe('the panel’s read', () => {
     const { h } = await read(rowOf({ status: 'STOPPED', boardState: 'c'.repeat(32), drivenBy: ['admin', 'second'] }), (value) => value.tx.scheduleChangeLog.findFirst.mockResolvedValue(null));
     expect(h.tx.scheduleChangeLog.findFirst.mock.calls[0]![0].where.OR).toEqual([
       { createdAt: { gt: new Date('2026-12-25T10:05:00Z') } },
-      { createdAt: { gt: new Date('2026-12-25T10:00:00Z') }, actorId: { notIn: ['admin', 'second'] } },
+      { createdAt: { gt: new Date('2026-12-25T10:00:00Z') }, OR: [{ actorId: null }, { actorId: { notIn: ['admin', 'second'] } }] },
     ]);
   });
 

@@ -163,9 +163,9 @@ export function unitsOfRound(round: Pick<FillRound, 'groupIds'>, bricks: readonl
   return units;
 }
 
-/** What one round asked: the proposal, and the round and bricks it was asked of. */
+/** What one round asked: the proposal (null: a round to be asked a class at a time, so nothing was asked of it whole), and the round and bricks. */
 interface Asked {
-  proposal: FillProposal;
+  proposal: FillProposal | null;
   round: FillRound;
   bricks: TrayBrick[];
 }
@@ -174,11 +174,17 @@ interface Asked {
  * The passes of one phase, through the same code the dialog's button runs (fill-passes.ts). A failure that no door recovers is thrown.
  *
  * A ROUND THE CHECK REFUSES IS ASKED AGAIN A CLASS AT A TIME (F1b). A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole; a person
- * then picks a class at a time in the dialog, and so does the job. What the check still refuses is a class (or a block's classes) alone, and that is left.
+ * then picks a class at a time in the dialog, and so does the job. What the check still refuses is a class (or a block's classes) alone, and that is left. For the rest of the
+ * phase the classes of a refused round are asked a class at a time straight away, and what was refused alone is not asked again: a round asked whole would take up to the
+ * proposal's whole time to be refused again.
  */
 async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSchedulePhase, mayMove: boolean, cap: number): Promise<void> {
   let asked: { pass: number; round: number; rounds: number; grade: number | null } = { pass: 1, round: 0, rounds: 0, grade: null };
   let planned = 0;
+  /** The groups of the rounds the check has refused in this phase, and the classes (or a block's classes) it refused alone. */
+  const apart = new Set<string>();
+  const refusedUnits = new Set<string>();
+  const unitKey = (groupIds: readonly string[]) => [...groupIds].sort().join(',');
 
   const ask = async (bricks: TrayBrick[]): Promise<FillProposal> => {
     await doors.step({ phase, ...asked });
@@ -198,6 +204,7 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
     const total: StepWritten = { laid: 0, moved: 0 };
     for (const groupIds of units) {
       if (doors.stopAsked()) break;
+      if (refusedUnits.has(unitKey(groupIds))) continue;
       const bricks = bricksOfRound({ ...round, groupIds }, layableOf((await doors.read()).bricks), FILL_MAX_BRICKS);
       if (bricks.length === 0) continue;
       let proposal: FillProposal | null = null;
@@ -210,7 +217,10 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
       } catch (failure) {
         const kind = doors.recover(failure);
         if (kind === null) throw failure;
-        if (kind === 'REFUSED' && proposal !== null) refuse(learnt, proposal);
+        if (kind === 'REFUSED' && proposal !== null) {
+          refuse(learnt, proposal);
+          refusedUnits.add(unitKey(groupIds));
+        }
       }
     }
     return total;
@@ -230,10 +240,15 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
       const bricks = bricksOfRound(round, layableOf(view.bricks), FILL_MAX_BRICKS, passed);
       if (bricks.length === 0) return null;
       asked = { pass: at.pass, round: at.round, rounds: planned, grade: round.grade };
+      const units = unitsOfRound(round, bricks);
+      if (units.every((unit) => refusedUnits.has(unitKey(unit)))) return null;
+      // Refused whole before: nothing is asked here, and `take` asks it a class at a time.
+      if (units.length > 1 && round.groupIds.some((id) => apart.has(id))) return { proposal: { proposal: null, round, bricks }, asked: bricks.length, placed: bricks.length };
       const proposal = await ask(bricks);
       return { proposal: { proposal, round, bricks }, asked: proposal.asked, placed: proposal.placed.length };
     },
     take: async ({ proposal: { proposal, round, bricks } }) => {
+      if (proposal === null) return takeApart(round, unitsOfRound(round, bricks));
       try {
         return await takeIn(proposal);
       } catch (failure) {
@@ -243,6 +258,7 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
           refuse(learnt, proposal);
           throw failure;
         }
+        for (const id of round.groupIds) apart.add(id);
         const total = await takeApart(round, units);
         // Nothing of it could be written: the round is refused as the passes keep it, and is not asked again in this phase.
         if (total.laid === 0 && total.moved === 0) throw failure;

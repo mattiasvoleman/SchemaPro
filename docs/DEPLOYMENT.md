@@ -9589,12 +9589,13 @@ administrator who pressed, every read and write under row-level security. There 
   hand-over of it would take the school's lock away). A process that goes away leaves the steps that finished and nothing of the last.
 - **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
   (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
-  was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*). A version does not hold parallel blocks or lunch breaks, and a restore
+  was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*); a row of the log with no actor is said, with no name. A version does not hold parallel blocks or lunch breaks, and a restore
   does not write them.
 - **What is left is said by post and reason** (`leftover`): the proposal's own reason; `REFUSED` when the check said no to the *Ta in* that placed the brick;
   `LOCKED_IN_THE_WAY` when a locked lesson is in the way; `STANDING_IN_THE_WAY` when only lessons the run may not move are (the box *Får även flytta* is what helps);
   `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
-  that round a class at a time (a parallel block's classes together). A locked lesson is never moved, whatever the box says.
+  that round a class at a time (a parallel block's classes together), and for the rest of that phase goes straight to the classes and leaves what was refused alone.
+  A locked lesson is never moved, whatever the box says.
 - **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
 - **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
   pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
@@ -9606,7 +9607,9 @@ administrator who pressed, every read and write under row-level security. There 
 - **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
   the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
   up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
-  the others wait as `PENDING` with a live lease, can be stopped while they wait, and their three hours count from when they begin.
+  the others wait as `PENDING` with no phase and a live lease (the panel says *väntar på sin tur*, F1c) and can be stopped while they wait. A run's three hours count from
+  when it begins, but the sweep cannot tell a wait from them: one that has waited three hours since the start or *Fortsätt* is ended by the sweep as
+  `FIRST_SCHEDULE_ABANDONED` without having written anything, and can be continued. With two at work that takes a long queue of schools at once.
 
 ### 61.2 What the panel's read costs
 

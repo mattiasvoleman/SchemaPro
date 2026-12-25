@@ -254,6 +254,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
           UPDATE "FirstScheduleRuns"
              SET "status" = 'PENDING', "attempt" = "attempt" + 1, "finishedAt" = NULL, "errorCode" = NULL, "error" = NULL, "errorParams" = NULL,
                  "stopReason" = NULL, "leftover" = NULL, "claimedBy" = ${INSTANCE_NAME}, "heartbeatAt" = now(), "startedAt" = now(),
+                 "phase" = NULL, "pass" = 0, "round" = 0, "rounds" = 0, "roundGrade" = NULL,
                  "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS}),
                  "drivenBy" = array_append(array_remove("drivenBy", ${userId}::uuid), ${userId}::uuid)
            WHERE "id" = ${runId}::uuid AND "attempt" = ${row.run.attempt} AND "status" IN ('STOPPED', 'FAILED') AND "undoneAt" IS NULL`);
@@ -636,7 +637,8 @@ async function nameOf(tx: PrismaClient, userId: string): Promise<string | null> 
 
 /**
  * The latest change of the year's lessons that was not the run's own write: after it ended (by anyone), or while it went by another than those who drove an attempt. The run
- * writes as the one who pressed, so while it goes their changes cannot be told from its own writes, and none of them is pointed at.
+ * writes as the one who pressed, so while it goes their changes cannot be told from its own writes, and none of them is pointed at. A row that names nobody is never the
+ * run's: it is said, with no name.
  */
 async function lastChangeNotTheRuns(
   tx: PrismaClient,
@@ -646,7 +648,11 @@ async function lastChangeNotTheRuns(
   const entry = await tx.scheduleChangeLog.findFirst({
     where: {
       academicYearId: run.academicYearId,
-      OR: [...(run.finishedAt !== null ? [{ createdAt: { gt: run.finishedAt } }] : []), { createdAt: { gt: since }, actorId: { notIn: run.drivenBy } }],
+      OR: [
+        ...(run.finishedAt !== null ? [{ createdAt: { gt: run.finishedAt } }] : []),
+        // `notIn` leaves a NULL actor out, so it is asked for beside it.
+        { createdAt: { gt: since }, OR: [{ actorId: null }, { actorId: { notIn: run.drivenBy } }] },
+      ],
     },
     orderBy: { createdAt: 'desc' },
     select: { actorId: true, createdAt: true },

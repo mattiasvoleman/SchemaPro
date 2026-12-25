@@ -546,6 +546,16 @@ async function main() {
       assert.deepEqual(row['drivenBy'], [a.caller.userId, second.userId]);
       assert.notEqual(row['othersWroteAt'], null);
       assert.equal((await service.latest(a.year, a.caller)).run!.changed?.by, 'third Domaren');
+
+      // A row of the log with no actor, written while the run went: never the run's, so it is said, with no name.
+      await q(`DELETE FROM "ScheduleChangeLogs" WHERE "actorId" = $1`, [third.userId]);
+      await q(
+        `INSERT INTO "ScheduleChangeLogs" ("schoolId", "academicYearId", action, "createdAt") SELECT "schoolId", "academicYearId", 'UPDATE', "finishedAt" - interval '1 millisecond' FROM "FirstScheduleRuns" WHERE id = $1`,
+        [runId],
+      );
+      const unnamed = (await service.latest(a.year, a.caller)).run!.changed;
+      assert.equal(unnamed?.by, null);
+      assert.notEqual(unnamed?.at, null);
     });
 
     await check('(fs-l) a lesson the school set on the tray keeps its lock and its owner when a run lays it back, and Ångra allt sets it aside again', async () => {
