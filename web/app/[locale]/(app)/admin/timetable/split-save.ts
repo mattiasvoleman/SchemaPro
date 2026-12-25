@@ -84,15 +84,17 @@ export async function saveFrom({ lesson, from, to, patch, history, ask, queryCli
       meta: { what: "split", lesson, from, ...(to ? { to } : {}) },
       refusedUndo: final,
       undo: async () => {
-        await api.patch(`/api/v1/master-lessons/${result.middle.id}`, { ...before, expected: written() });
+        const back = await api.patch<Announced>(`/api/v1/master-lessons/${result.middle.id}`, { ...before, expected: written() });
         // A part that was cut off is put back into the lesson; when nothing stood before the week the part is the lesson itself. A period has a part after it too.
         if (result.before !== null) await api.post<MergeResult>("/api/v1/master-lessons/merge", { firstId: lesson.id, secondId: result.middle.id });
         if (result.after !== null) await api.post<MergeResult>("/api/v1/master-lessons/merge", { firstId: lesson.id, secondId: result.after.id });
         readAgain(queryClient);
+        return back;
       },
       redo: async () => {
         result = await send();
         readAgain(queryClient);
+        return result.changed;
       },
     });
     return result;

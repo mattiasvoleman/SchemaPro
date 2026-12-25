@@ -13,6 +13,7 @@ import {
   type TxMock,
 } from '../../test/utils/prisma-mock';
 import * as restoreHalves from './restore-halves';
+import * as lunchReads from './lunch-break-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -598,6 +599,26 @@ describe('ScheduleVersionsService', () => {
         /enter_grundschema_write/.test((query.strings ?? []).join('?')) ? [{ mode: 'DRAFT' }] : [],
       );
     };
+
+    it('says which class-days the restored week took the break of, by the week after against the week it replaced, and none that lacked it already (L1b)', async () => {
+      arrangeRestore();
+      tx.lunchSetting.findUnique.mockResolvedValue({ lunchEnabled: true, lunchStartTime: utcTime(11, 0), lunchEndTime: utcTime(13, 0), lunchMinutes: 30 });
+      const lacking = (day: number, className: string) => ({ classId: className, className, dayOfWeek: day, kind: 'NO_BREAK' as const });
+      let reads = 0;
+      // 7B lacked its Tuesday break before; after the restore 7A lacks Thursday's. The first five reads are of the week as it was, one for each weekday.
+      const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async (_tx, input) => {
+        const after = ++reads > 5;
+        return { rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => (input.weekday === 2 ? [lacking(2, '7B')] : input.weekday === 4 && after ? [lacking(4, '7A')] : []) } as never;
+      });
+      try {
+        const result = await service.restore(VERSION_ID, testUser());
+
+        expect(result.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: expect.objectContaining({ className: '7A', day: 4 }) }]);
+        expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
+      } finally {
+        read.mockRestore();
+      }
+    });
 
     it('404s on an unknown version without touching the timetable', async () => {
       tx.scheduleVersion.findUnique.mockResolvedValue(null);

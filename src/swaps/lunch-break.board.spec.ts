@@ -65,6 +65,21 @@ describe('the question of Generera and the question of the week as it stands', (
     expect(found.map((entry) => entry.kind)).toEqual(['NO_BREAK']);
   });
 
+  it('says that the odd and the even weeks are counted together when both are in the window, and only then (g784 LÅG 3)', () => {
+    const weeks = (recurrence: 'ODD_WEEKS' | 'EVEN_WEEKS') => ({ recurrence });
+    // Each week has 45 minutes free and the two together none: the meal is every week's, so the class has no break.
+    const apart = ruleOf([kept('o', 660, 705, weeks('ODD_WEEKS')), kept('e', 705, 750, weeks('EVEN_WEEKS'))]);
+    expect(apart.standing().map((entry) => [entry.kind, entry.bothWeeks])).toEqual([['NO_BREAK', true]]);
+    // Also when it is the lesson that lands that brings the second sort of week.
+    const landed = ruleOf([kept('o', 660, 705, weeks('ODD_WEEKS'))]);
+    expect(landed.introducedBy([{ ...landing('x', 705, 750), window: { startDate: null, endDate: null, recurrence: 'EVEN_WEEKS' } }], nothing).map((entry) => entry.bothWeeks)).toEqual([true]);
+    // One sort alone, or the other sort outside the window: nothing is counted together, and nothing is said.
+    for (const rest of [[kept('e', 705, 750)], [kept('e', 705, 750), kept('f', 780, 840, weeks('EVEN_WEEKS'))], [kept('e', 705, 750, weeks('ODD_WEEKS'))]]) {
+      const one = ruleOf([kept('o', 660, 705, weeks('ODD_WEEKS')), ...rest]);
+      expect(one.standing().map((entry) => [entry.kind, 'bothWeeks' in entry])).toEqual([['NO_BREAK', false]]);
+    }
+  });
+
   it('counts an unkept lesson that lies on the meal the school placed for the class', () => {
     const meals = [{ groupId: '7A', dayOfWeek: 1, startMinutes: 720 }];
     const placed = ruleOf([], [], { meals });

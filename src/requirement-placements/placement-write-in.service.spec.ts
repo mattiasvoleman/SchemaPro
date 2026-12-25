@@ -10,6 +10,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { roomRefusalsOf } from './placement-room-refusal';
 import { PlacementWriteInService } from './placement-write-in.service';
+import * as lunchReads from '../calendar/lunch-break-reads';
 import type { RequirementPlacementsService } from './requirement-placements.service';
 
 /*
@@ -343,6 +344,30 @@ describe('PlacementWriteInService', () => {
     expect(result.calendarLessonsRemoved).toBe(0);
     expect(regenerationSweepDay).not.toHaveBeenCalled();
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { draft: true });
+  });
+
+  it('says which class-days the written lessons took the break of, by the week after against the week before, and none for a preview or a week that lacked it already (L1b)', async () => {
+    tx['lunchSetting']!['findUnique']!.mockResolvedValue({ lunchEnabled: true, lunchStartTime: time('11:00'), lunchEndTime: time('13:00'), lunchMinutes: 30 });
+    const lacking = (day: number, className: string) => ({ classId: className, className, dayOfWeek: day, kind: 'NO_BREAK' as const });
+    // 7B lacked its Tuesday break before; the written lessons take 7A's Monday.
+    const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async (_tx, input) => {
+      const written = order.includes('create');
+      return { rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => (input.weekday === 2 ? [lacking(2, '7B')] : input.weekday === 1 && written ? [lacking(1, '7A')] : []) } as never;
+    });
+    try {
+      const result = await service.write(YEAR, user);
+      expect(result.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: expect.objectContaining({ className: '7A', day: 1 }) }]);
+      // The week before is read before the version is taken and anything is written.
+      expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
+      // And both are asked of the lessons alone: a förläggning with a room counts as a lesson everywhere else, so the one written would take nothing.
+      expect(read.mock.calls.every((call) => call[1].lessonsOnly === true)).toBe(true);
+      order.length = 0;
+      read.mockClear();
+      expect((await service.preview(YEAR, user)).warnings).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('is a 404 for a year that is not the school\'s, before anything is locked', async () => {

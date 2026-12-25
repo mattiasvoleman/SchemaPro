@@ -305,7 +305,22 @@ describe('BlockCardSplitService', () => {
       { firstId: id(2), secondId: part(2) },
     ]);
     expect(requireDirectReachAnswered).toHaveBeenCalledWith(tx, { academicYearId: YEAR, mode: 'DIRECT', reached: 3 });
-    expect(result).toEqual({ lessonIds: [id(1), id(2)], propagatedLessons: 2, removedCalendarLessons: 1 });
+    expect(result).toEqual({ lessonIds: [id(1), id(2)], propagatedLessons: 2, removedCalendarLessons: 1, warnings: [] });
+  });
+
+  // The way back is a change like any other (MEDEL 2, g789): what the cards' moves were told is answered, a class's missing break once a class and a day whatever card was told of it.
+  it('answers what the cards\' way back was told, each once, and the break once a class and a day', async () => {
+    card = asSplit();
+    const lunch = (over: Record<string, string | number> = {}) => ({ code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: '7A', day: 1, ...over } });
+    const block = { code: 'BLOCK_SPLIT', params: { block: 'Språkval' } };
+    move.mockImplementation(async (_tx: unknown, dto: { lessonIds: string[] }, _user: unknown, _told: unknown, reach: { total: number }) => {
+      reach.total += 3;
+      const warnings = dto.lessonIds.length === 2 ? [lunch({ dated: 1, periodFrom: '2096-01-09', periodTo: '2096-06-10' }), block] : [lunch({ dated: 1, periodFrom: '2095-08-15', periodTo: '2095-10-28' }), block];
+      return { lessons: dto.lessonIds.map((lessonId) => ({ id: lessonId })), propagatedLessons: 0, removedCalendarLessons: 0, removedWithDayWork: 0, warnings, joined: [], followed: [], lockedLessonIds: [] };
+    });
+    const two = undo({ unlock: [], cards: [{ lessonIds: [part(1), part(2)] }, { lessonIds: [part(2)] }] });
+    const result = await service.merge(two, user);
+    expect(result.warnings).toEqual([block, lunch({ dated: 1, periodFrom: '2095-08-15', periodTo: '2096-06-10', periodMany: 1 })]);
   });
 
   // The merge writes the rows of every half it puts together, and of every part it moves back: all of them are held before the first is written (g576 L-1; g692 L-5: a hold of

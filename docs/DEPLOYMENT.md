@@ -9528,7 +9528,7 @@ The board's proposals held a class's lunch break only against the lessons Genere
 
 ### 60.2 Deploy order and operations
 
-**Run the migration before the merge** (§20.2). The API after the release names the column whenever it reads the settings, and without it answers `42703` on the publishing page and the publish dry run. The API before the release does not know the column and keeps working with it.
+**Run the migration before the merge** (§20.2). The API after the release names the column whenever it reads the settings, and without it answers `42703` wherever they are read whole: the publishing page and its settings, the publish and its dry run, and the public links. The API before the release does not know the column and keeps working with it.
 
 Before: `prisma migrate status` lists it as pending after `20270408090000` (or after `20270409090000`, once that release is in); the file's sha256, which Prisma records, is `4c60fe4f0aa3eb4990d420e20e517d55bf15229b5eb92be7fb608b326ff2632d`. After: `SELECT column_default, is_nullable FROM information_schema.columns WHERE table_name = 'PublicationSettings' AND column_name = 'gateLunchBreak'` gives `'WARN'::"PublishGateMode"` and `NO`.
 

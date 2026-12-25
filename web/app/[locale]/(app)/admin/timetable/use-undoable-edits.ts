@@ -67,7 +67,6 @@ export function useUndoableEdits(inputs: {
   const queryClient = useContext(QueryClientContext);
   // The change of a lesson that was refused is offered again from the toast (showError, which is made before undoableUpdate is).
   const offerAgain = useRef<(lesson: MasterLesson, patch: Partial<LessonSnapshot>) => Promise<unknown>>(async () => undefined);
-
   // -------------------------------------------------------------------
   // Undoable mutations
   // -------------------------------------------------------------------
@@ -141,15 +140,13 @@ export function useUndoableEdits(inputs: {
           refusedUndo: (error) => error instanceof ApiError && (error.code === "MASTER_LESSON_REFUSED" || error.code === "LESSON_CHANGED"),
           undo: async () => {
             try {
-              await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
+              return await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
             } catch (error) {
               if (typeof error === "object" && error !== null) undoOfAMove.add(error);
               throw error;
             }
           },
-          redo: async () => {
-            await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
-          },
+          redo: () => updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore }),
         });
         return result;
       };
@@ -179,6 +176,7 @@ export function useUndoableEdits(inputs: {
           redo: async () => {
             const again = await createLesson.mutateAsync(input);
             ref.id = again.id;
+            return again;
           },
         });
         return created;
@@ -203,6 +201,7 @@ export function useUndoableEdits(inputs: {
               try {
                 const again = await createLesson.mutateAsync(input);
                 ref.id = again.id;
+                return again;
               } catch (error) {
                 if (typeof error === "object" && error !== null) undoOfAMove.add(error);
                 throw error;

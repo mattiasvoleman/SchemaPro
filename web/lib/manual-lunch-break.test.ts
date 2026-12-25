@@ -22,8 +22,8 @@ const ENGINE = read("optimization-engine", "app", "solver", "scheduler_solver.py
 const translateCodes = createTranslator({ locale: "sv", messages: sv, namespace: "common.codes" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 // A sentence says `also` only when the school's own hours take part (class-lunch.ts `causes`); the web fills a name the case does not give with 0 (lib/problem-codes.ts).
 // `withMinutes` likewise (g462 L-7): the sentence chooses on it for an ombyte clash, and a translator that is not given a name it mentions says nothing. `board` likewise (L1): said only of a
-// proposal that takes the break in the week as it stands.
-const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, withMinutes: 0, board: 0, ...values });
+// proposal that takes the break in the week as it stands, and `bothWeeks` only when lessons of the odd and the even weeks are counted together (L1b).
+const refused = (key: string, values: Record<string, string | number>): string => translateCodes(key, { also: 0, withMinutes: 0, board: 0, bothWeeks: 0, ...values });
 const dialog = createTranslator({ locale: "sv", messages: sv, namespace: "fillDialog" }) as unknown as (key: string, values: Record<string, string | number>) => string;
 
 describe("anvandarmanual 4.2, the warnings of the class's lunch: the sentences (E7a PR 5 and 6)", () => {
@@ -78,7 +78,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the sentences", () => {
 
 describe("anvandarmanual 5.3, Klassens lunchrast: the two questions (L1)", () => {
   const warnings = createTranslator({ locale: "sv", messages: sv, namespace: "engineMessages" }) as unknown as (key: string, values: Record<string, string | number>) => string;
-  const figures = { noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, periodMany: 0, also: "" };
+  const figures = { noBreak: 1, className: "7A", day: 1, minutes: 30, windowStart: "11:00", windowEnd: "12:30", dated: 0, periodMany: 0, also: "", bothWeeks: 0 };
 
   it("quotes the warning of a person's own change, as the page says it", () => {
     expect(SECTION).toContain(warnings("LUNCH_BREAK_TAKEN", figures));
@@ -119,7 +119,9 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
     // The judge reads every lesson of the weekday that is not parked and tells the ones Generera keeps by the same rule as the board in memory (lunch-break.ts isKept), and no lesson is kept for having
     // been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
-    expect(READS).toContain("dayOfWeek: weekday,\n        isParked: false,");
+    // One weekday at a time for a judgement, and all the days asked in one statement for a change of many lessons (readStandingDays).
+    expect(READS).toContain("where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING");
+    expect(READS).toContain("where: { academicYearId, dayOfWeek: { in: [...weekdays] }, isParked: false }, select: { ...STANDING, dayOfWeek: true }");
     expect(READS).toContain("const unkept = sources.flatMap((source) => (lockOf(source) === null ? [standingLockOf(source)] : []));");
     expect(read("src", "swaps", "lunch-break.ts")).toContain("lesson.isLocked || !lesson.isGenerated || lesson.extraGroupIds.length > 0 || lesson.studentIds.length > 0 || lesson.named === true;");
     expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
@@ -134,7 +136,8 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
   it("reads a lesson with dates in the weeks it holds in, and cuts the läsår by every entry the engine is sent, as the manual says", () => {
     // The judge reads the dated locks of every weekday and the dated posts for the cut (readCut), the lessons of the weekday with their own weeks, and the world in memory the posts' windows.
     expect(READS).toContain("async function readCut(");
-    expect(READS).toContain("...keptMastersWhere(academicYearId), AND: [dated]");
+    expect(READS).toContain("where: { academicYearId, isParked: false, AND: [dated] },");
+    expect(READS).toContain("kept: [...lessons.filter(keptByGenerera).map(entry), ...posts.map(");
     expect(READS).toContain("tx.teachingRequirement.findMany({ where: { academicYearId, AND: [dated] }");
     expect(read("src", "swaps", "lunch-break.ts")).toContain("heldPeriodsOf(periods, mask(index), window?.recurrence)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("window?: { startDate: string | null; endDate: string | null };");

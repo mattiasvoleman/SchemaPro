@@ -298,6 +298,15 @@ describe('a start closed as LUNCH says which (g557 L-6)', () => {
     expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A' } });
     spy.mockRestore();
   });
+
+  it('marks a start that only the week as it stands refuses (`board`), and says when the odd and the even weeks are counted together (L1b)', () => {
+    const world = lunchWorld();
+    const found = { classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' as const, bothWeeks: true as const };
+    // `own` is Generera's question: it finds nothing, the proposal's (both questions) does.
+    const spy = jest.spyOn(world.context, 'lunchVerdicts').mockImplementation((_landings, _leaving, own) => (own ? [] : [found]));
+    expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A', board: 1, bothWeeks: 1 } });
+    spy.mockRestore();
+  });
 });
 
 describe('another room', () => {

@@ -1,7 +1,11 @@
+import { ConflictException } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import * as lunchReads from '../calendar/lunch-break-reads';
+import * as projectedRosters from '../year-rollover/projected-rosters';
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { PUPIL_LIST, WITH_SVA, WITHOUT, type PupilListSchool } from '../../test/utils/pupil-list';
-import { clashFinding, type GateLesson } from './publication-gates.reader';
+import { clashFinding, type GateLesson, lunchBreakFinding, mealStretches } from './publication-gates.reader';
 
 /**
  * PUB_CLASHES over replacing groups (Ersättande grupper), with the reader's
@@ -333,5 +337,47 @@ describe('PUB_CLASHES and the weeks of a lov (school-weeks.ts)', () => {
     expect((await clashFinding(client(), testUser(), YEAR, lessonsMeeting('2027-01-10'))).count).toBe(0);
     arrange([upper], [9, 3]);
     expect((await clashFinding(client(), testUser(), YEAR, lessonsMeeting('2027-01-10'))).count).toBe(2);
+  });
+});
+
+describe('the parts a publication is asked in for the lunch (mealStretches, L1b)', () => {
+  const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+  const range = { from: '2026-08-17', to: '2027-06-11' };
+
+  it('is the whole range with no dated meal, and with meals that start before it and end after it', () => {
+    expect(mealStretches(range, [])).toEqual([range]);
+    expect(mealStretches(range, [{ startDate: day('2026-08-17'), endDate: day('2027-06-11') }, { startDate: day('2026-01-01'), endDate: null }])).toEqual([range]);
+  });
+
+  it('cuts where a meal starts to hold and where it has stopped', () => {
+    expect(mealStretches(range, [{ startDate: day('2027-01-11'), endDate: null }])).toEqual([{ from: '2026-08-17', to: '2027-01-10' }, { from: '2027-01-11', to: '2027-06-11' }]);
+    expect(mealStretches(range, [{ startDate: day('2026-10-05'), endDate: day('2026-10-09') }, { startDate: null, endDate: day('2026-10-09') }])).toEqual([
+      { from: '2026-08-17', to: '2026-10-04' },
+      { from: '2026-10-05', to: '2026-10-09' },
+      { from: '2026-10-10', to: '2027-06-11' },
+    ]);
+    // The meal's last day is the range's first: one day of its own.
+    expect(mealStretches(range, [{ startDate: null, endDate: day('2026-08-17') }])).toEqual([{ from: '2026-08-17', to: '2026-08-17' }, { from: '2026-08-18', to: '2027-06-11' }]);
+  });
+});
+
+describe('PUB_LUNCH_BREAK and a läsår with no roster basis (R6)', () => {
+  const range = { from: '2028-08-21', to: '2029-06-08' };
+  const tx = { lunchSitting: { findMany: jest.fn(async () => []) } } as unknown as PrismaClient;
+  const user = { schoolId: 's1' } as AuthenticatedUser;
+
+  it('reads the classes of a year two steps ahead as they stand, and lets any other failure through', async () => {
+    const rosters = jest.spyOn(projectedRosters, 'rostersOfYear');
+    const rule = jest.spyOn(lunchReads, 'readLunchBreakRule').mockResolvedValue({ standingOnBoard: () => [{ classId: 'c', className: '7A', dayOfWeek: 2, kind: 'NO_BREAK' }] } as never);
+    try {
+      rosters.mockRejectedValue(new ConflictException('two steps ahead'));
+      await expect(lunchBreakFinding(tx, user, 'y', 's1', range)).resolves.toMatchObject({ code: 'PUB_LUNCH_BREAK', count: 5 });
+      expect(rule.mock.calls[0]![1]).toMatchObject({ basis: projectedRosters.CURRENT, published: range });
+      rosters.mockRejectedValue(new Error('the database went away'));
+      await expect(lunchBreakFinding(tx, user, 'y', 's1', range)).rejects.toThrow('the database went away');
+    } finally {
+      rosters.mockRestore();
+      rule.mockRestore();
+    }
   });
 });

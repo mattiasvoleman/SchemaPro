@@ -38,7 +38,7 @@ import {
 import { useAcademicYears, usePeople, useRooms } from "@/lib/queries";
 import { shortDay } from "@/lib/placement-week-note";
 import { weeksOfYear } from "@/lib/placement-weeks";
-import { warningText } from "@/lib/staffing-warnings";
+import { warningSentences } from "@/lib/staffing-warnings";
 import { teachesLike } from "@/lib/teaching-staff";
 import type { MasterLesson } from "@/lib/types";
 import { useProblemCodes } from "@/lib/use-problem-codes";
@@ -204,6 +204,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
   const t = useTranslations("massEdit");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages");
+  const andMore = (count: number) => tCommon("andMore", { count });
   const massEdit = useMassEdit();
   const [days, setDays] = useState("0");
   const [minutes, setMinutes] = useState("0");
@@ -292,7 +293,11 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
       const send = () => massEdit.mutateAsync({ items, versionName: "Före ångra" });
       const back = await (guard ? guard(send) : send());
       onApplied();
-      toast.success(t("undone"), back.told > 0 ? { description: t("told", { count: back.told }) } : undefined);
+      // The way back is a change like any other: a class whose lunch break it takes is told (LUNCH_BREAK_TAKEN), as the write's own toast tells it.
+      const texts = warningSentences(tEngine, andMore, back.lessons.flatMap((lesson) => warningsOf(kind, lesson)));
+      const description = [back.told > 0 ? t("told", { count: back.told }) : null, ...texts].filter((part) => part !== null).join(" ");
+      if (texts.length > 0) toast.warning(t("undone"), { description, duration: UNDO_TOAST_MS });
+      else toast.success(t("undone"), description ? { description } : undefined);
     } catch (error) {
       // The toast that carried Ångra went when it was pressed, and with it the only way back. The sentence of a refusal says what to do and to undo again ("Lägg tillbaka lektionen från
       // Parkering och ångra igen"), and the network or the gateway's being busy is not the next time's: so the sentence stays as long as Ångra did and carries Ångra igen (g553).
@@ -373,7 +378,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
       onApplied();
       onOpenChange(false);
       const warned = result.lessons.filter((lesson) => warningsOf(kind, lesson).length > 0);
-      const texts = [...new Set(warned.flatMap((lesson) => warningsOf(kind, lesson).map((warning) => warningText(tEngine, warning))))].slice(0, 3);
+      const texts = warningSentences(tEngine, andMore, warned.flatMap((lesson) => warningsOf(kind, lesson)));
       const moved = lockedByMoveOf(result);
       // The question is about the timetable as it stood when it was asked. A lesson that clashed then and goes now is written (the gateway does, and says which), and the toast says that it was
       // more than the question said: what was told before is not what was written, and the toast must not pass it for it (g553).
@@ -419,7 +424,7 @@ export function MassEditDialog({ open, onOpenChange, kind, lessons, markedCount,
   const names = new Map(lessons.map((lesson) => [lesson.id, lessonName(lesson)]));
   const anyRing = refused.some((lesson) => lesson.ring);
   const reach = answer ? reachOf(answer, lessons, kind) : null;
-  const reachWarnings = reach ? [...new Set(reach.warned.flatMap((lesson) => warningsOf(kind, lesson).map((warning) => warningText(tEngine, warning))))].slice(0, 3) : [];
+  const reachWarnings = reach ? warningSentences(tEngine, andMore, reach.warned.flatMap((lesson) => warningsOf(kind, lesson))) : [];
   const rest = answer ? answer.clashing - parkable : 0;
   const left = answer && kind === "park" ? blocksLeft(answer) : null;
   // What Lås and Lås upp change, by name, before it is written (there is no question to say it), and what an unlock takes off with the lock.
