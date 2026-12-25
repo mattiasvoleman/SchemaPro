@@ -1453,6 +1453,25 @@ async function main(): Promise<void> {
       });
     });
 
+    await check('(rp7) the other way round: placed and published in the version, on the tray now: the restore leaves every row as it stood, the vikarie with it, and nothing is moved or taken', async () => {
+      await inSchool('p7', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await publish(s, svc);
+        const before = await rowsUnder(s, s.wednesday);
+        await substitute(before[0]!.id, s);
+        const version = await svc.versions.create(s.yearId, 'onsdagen lagd', s.admin);
+        await park(s, svc, s.wednesday);
+        await publish(s, svc);
+
+        const restored = await svc.versions.restore(version.id, s.admin);
+        console.log('     (rp7)', JSON.stringify(restored.calendar));
+        const after = await rowsUnder(s, s.wednesday);
+        assert.deepEqual(after.map((row) => row.id).sort(), before.map((row) => row.id).sort());
+        assert.deepEqual(await whereAre(after.map((row) => row.id)), ['3 10:00:00']);
+        assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [0, 0]);
+      });
+    });
+
     await check('(rf) a lesson that has already happened stays, as an orphan, when the restore takes its lesson; one that begins in an hour does not, and is counted', async () => {
       await inSchool('f', async (s, svc) => {
         await publish(s, svc);
