@@ -24,7 +24,7 @@ import { useClearSecret, useSetSecret } from "./use-ss12000-source";
  * is cleared the moment the gateway has it — on success and on failure, so a
  * refused secret is not left on screen either. A PEM key or certificate is
  * checked by the gateway when saved (SS12000_KEY_PEM_INVALID,
- * SS12000_CERT_PEM_INVALID); the refusal names the kind, never the value.
+ * SS12000_CERT_PEM_INVALID, SS12000_KEY_TOO_SHORT); the refusal names the kind, never the value.
  *
  * A credential is bound to the host it is sent to. When the address changes
  * the gateway clears it, and the row here says it is missing again. One
