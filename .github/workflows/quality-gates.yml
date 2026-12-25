@@ -200,7 +200,11 @@ jobs:
     needs: mutation-plan
     runs-on: ubuntu-latest
     if: (github.event_name == 'schedule' || inputs.run_mutation) && !inputs.latency_floor && !inputs.corpus_only
-    timeout-minutes: 90
+    # 90 until 2026-12-25. The slices were dealt on 2026-11-30 at about 55 minutes each, and the specs have
+    # grown since: of the seven nights from 18 to 24 December three took 67 to 75 minutes and four were
+    # cancelled at 90 (slices 17, 18, 21 and 22). 120 is the longest a job may have (src/workflow-timeouts.spec.ts).
+    # Slice 21 was 47 % done at 90, so it needs a new dealing and not only this.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       # A night is one slice. A dispatch of 'all' is as many jobs as there are
@@ -668,7 +672,7 @@ jobs:
   # A job that meets its time limit is `cancelled` and not failed, and if nothing
   # else failed, so is the whole run. Whoever looks for failed runs does not see
   # it. Seven nightly runs from 11 to 30 November 2026 ended that way, each with
-  # the mutation job cut at its 90 minutes. A run with both a failed and a
+  # the mutation job cut at 90 minutes, its limit then. A run with both a failed and a
   # cancelled job is a failure (46323975660 is one). So this job needs all the
   # others (scripts/mutation-slice.test.mjs holds it to that), starts only if one
   # of them was cancelled, and fails. On other runs it is skipped and takes no
