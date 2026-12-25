@@ -558,6 +558,17 @@ describe("saving a sitting", () => {
   const save = (user: ReturnType<typeof userEvent.setup>) =>
     user.click(screen.getByRole("button", { name: "save" }));
 
+  it("keeps the sitting's length when the start moves, and sends the two clocks alone", async () => {
+    const user = userEvent.setup();
+    render(<LunchServingsPage />);
+    await open(user);
+    const [start, end] = [screen.getByLabelText("startTime"), screen.getByLabelText("endTime")];
+    fireEvent.change(start, { target: { value: "10:50" } });
+    expect(end).toHaveValue("11:30");
+    await save(user);
+    expect(createMock).toHaveBeenCalledWith({ minGradeLevel: 4, maxGradeLevel: 6, dayOfWeek: null, startTime: "10:50", endTime: "11:30", seats: null });
+  });
+
   it("sends the every-day sitting as null, not as the select's sentinel", async () => {
     const user = userEvent.setup();
     render(<LunchServingsPage />);
@@ -643,9 +654,10 @@ describe("saving a sitting", () => {
     render(<LunchServingsPage />);
 
     await open(user);
-    const start = screen.getByLabelText("startTime");
-    await user.clear(start);
-    await user.type(start, "13:00");
+    // Written by hand: a Start moved past End takes End with it.
+    const end = screen.getByLabelText("endTime");
+    await user.clear(end);
+    await user.type(end, "10:00");
 
     expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
     expect(createMock).not.toHaveBeenCalled();

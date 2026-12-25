@@ -8,6 +8,7 @@
  */
 
 import type { TeacherSupervision } from "@/lib/staffing-supervision";
+import type { FollowingClocks } from "@/lib/end-follows-start";
 
 export type { TeacherSupervision };
 
@@ -184,12 +185,10 @@ const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock
 const isClock = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(clockOf(value));
 
 /** A pass as the dialog edits it: clocks and dates as typed. */
-export interface ShiftDraft {
+export interface ShiftDraft extends FollowingClocks {
   areaId: string;
   userId: string;
   dayOfWeek: number;
-  startTime: string;
-  endTime: string;
   validFrom: string;
   validTo: string;
   note: string;

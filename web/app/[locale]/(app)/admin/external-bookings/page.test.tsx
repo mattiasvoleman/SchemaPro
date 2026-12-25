@@ -503,6 +503,18 @@ async function openNew(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Externa bokningar, a new series", () => {
+  it("keeps the booking's length when the start moves, until the end has been written", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const dialog = await openNew(user);
+    const [start, end] = [dialog.getByLabelText("Från klockan"), dialog.getByLabelText("Till klockan")];
+    fireEvent.change(start, { target: { value: "17:00" } });
+    expect(end).toHaveValue("19:00");
+    fireEvent.change(end, { target: { value: "20:30" } });
+    fireEvent.change(start, { target: { value: "16:00" } });
+    expect(end).toHaveValue("20:30");
+  });
+
   it("opens with every field labelled and the usual evening filled in", async () => {
     const user = userEvent.setup();
     renderPage();

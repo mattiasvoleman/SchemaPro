@@ -1,4 +1,5 @@
 import type { BatchScope } from "@/lib/publication-types";
+import type { FollowingClocks } from "@/lib/end-follows-start";
 import type {
   ActivityCreditLine,
   ActivityInput,
@@ -46,13 +47,11 @@ export interface CreditRow {
   minutes: string;
 }
 
-export interface ActivityForm {
+/** `startTime` and `endTime` both "" = whole days; End follows Start (lib/end-follows-start.ts). */
+export interface ActivityForm extends FollowingClocks {
   name: string;
   fromDate: string;
   toDate: string;
-  /** "" = whole days. */
-  startTime: string;
-  endTime: string;
   scope: BatchScope;
   minGradeLevel: number;
   maxGradeLevel: number;
