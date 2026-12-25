@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
 import { SLOT_MINUTES } from '../common/solver-grid';
@@ -10,6 +10,7 @@ import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import type { RosterBasis } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
 import { exemptFromLunch } from './lesson-exemption';
+import { runsBetween } from './lesson-recurrence';
 import { readYearSchoolDays } from './school-weeks';
 
 /*
@@ -119,8 +120,8 @@ export async function readLunchBreakRule(
     /** The lessons the edit moves (their rows are held before the weekday's lock, the order a card's move and a swap hold them in: regeneration-lock.ts, g568). */
     lockRows?: readonly string[];
     /**
-     * What a publication of these dates writes, for its check (publication-gates.reader.ts): the lessons of the board whose weeks reach into the range and no förläggning, which is no lesson
-     * until one is written from it.
+     * What a publication of these dates writes, for its check (publication-gates.reader.ts): the lessons of the board with a date of theirs in the range (their weekday, their dates, odd or even
+     * weeks), the placed meals that hold on one, and no förläggning, which is no lesson until one is written from it.
      */
     published?: { from: string; to: string };
     /**
@@ -140,9 +141,14 @@ export async function readLunchBreakRule(
   const rule = lunchRuleOfSetting(setting);
   if (rule === null) return null;
 
-  const meals = await reads.once(`lunchMeals|${academicYearId}|${weekday}`, async () =>
+  const placedMeals = await reads.once(`lunchMeals|${academicYearId}|${weekday}`, async () =>
     tx.lunchSitting.findMany({ where: { academicYearId, dayOfWeek: weekday, isGenerated: false }, select: { studentGroupId: true, startTime: true, startDate: true, endDate: true } }),
   );
+  // A publication's check reads what holds on a date of the range and nothing else (the judge of a change reads a meal for the whole läsår, as the engine is sent it: below).
+  const range = input.published;
+  const inRange = (row: { startDate: Date | null; endDate: Date | null; recurrence?: LessonRecurrence | null }): boolean =>
+    range === undefined || runsBetween(row, weekday, new Date(`${range.from}T00:00:00.000Z`), new Date(`${range.to}T00:00:00.000Z`));
+  const meals = placedMeals.filter(inRange);
   if (input.landings) {
     // The grid rounds a lock outward by less than a slot: a landing within a slot of the window is asked as one in it.
     const reach = (landing: { startMinutes: number; endMinutes: number }): boolean =>
@@ -170,7 +176,6 @@ export async function readLunchBreakRule(
   const eating = new Set(classes.map((row) => row.id));
 
   // Every lesson on the board that weekday, and the förläggningar with a room, each row a lock of its own whether or not a lesson stands for it (placement-locks.ts).
-  const range = input.published;
   const readStanding = async () =>
     tx.masterLesson.findMany({
       where: {
@@ -197,7 +202,8 @@ export async function readLunchBreakRule(
         _count: { select: { participants: true } },
       },
     });
-  const standing = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
+  const rows = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}${range ? `|${range.from}|${range.to}` : ''}`, readStanding) : await readStanding();
+  const standing = rows.filter(inRange);
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes
   // lessons writes a förläggning. With them, in the same statement, the school's own hours: a class's reservations and the frames (lunch-year-reads.ts), which narrow where a break may start.
   const yearReads = await reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));

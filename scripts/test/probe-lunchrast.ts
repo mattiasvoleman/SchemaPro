@@ -120,6 +120,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { SwapsService } = await import('../../src/swaps/swaps.service');
   const { ScheduleVersionsService } = await import('../../src/calendar/schedule-versions.service');
   const { PlacementWriteInService } = await import('../../src/requirement-placements/placement-write-in.service');
+  const { PublicationsService } = await import('../../src/publication/publications.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const proxy = resolve(OptimizationProxyService);
   const masters = resolve(MasterLessonsService);
@@ -130,6 +131,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const swaps = resolve(SwapsService);
   const versions = resolve(ScheduleVersionsService);
   const writeIn = resolve(PlacementWriteInService);
+  const publications = resolve(PublicationsService);
 
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   const all = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
@@ -550,6 +552,41 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const laid = await writeIn.write(year, admin);
     assert.equal(laid.lessonsWritten, 1, 'the förläggning became a lesson');
     assert.deepEqual(tells(laid), wednesday);
+  });
+
+  await check('(lr-18) the publication counts what has a date of its own in the range: a meal placed for the spring does not stand for the autumn, and a lesson of the odd weeks takes nothing from one even week (L1b, g784 LÅG 3 and 11)', async () => {
+    await clearHours();
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [s]);
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1`, [year]);
+    const lay = async (day: number, from: string, to: string, recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS') =>
+      owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", recurrence, "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9::"LessonRecurrence", false, true, now())`,
+        [s, year, matte, g7a, tMatteA.id, day, from, to, recurrence],
+      );
+    const named = async (validFrom: string, validTo: string): Promise<string[]> =>
+      (await publications.preview({ academicYearId: year, validFrom, validTo } as never, admin)).gates.find((gate) => gate.code === 'PUB_LUNCH_BREAK')?.items.map((item) => item.label) ?? [];
+    // Monday: the window filled all year, and a meal the school placed for 7A at 13:00 from 9 January.
+    await lay(1, '11:00', '12:30', 'ALL_WEEKS');
+    await owner.query(
+      `INSERT INTO "LunchSittings" ("schoolId", "academicYearId", "studentGroupId", "dayOfWeek", "startTime", "endTime", "startDate", "isGenerated", "updatedAt") VALUES ($1, $2, $3, 1, '13:00', '13:30', '2096-01-09', false, now())`,
+      [s, year, g7a],
+    );
+    assert.deepEqual(await named('2095-08-15', '2095-12-18'), ['LR 7A, mån'], 'the autumn has no meal of the spring');
+    assert.deepEqual(await named('2096-01-09', '2096-06-10'), [], 'the spring has its meal');
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), ['LR 7A, mån'], 'the whole year is asked in both');
+
+    // Tuesday: 11:00-11:45 in the odd weeks and 11:45-12:30 in the even ones. The meal is every week's, so the two are counted together where both are published.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1`, [year]);
+    await lay(2, '11:00', '11:45', 'ODD_WEEKS');
+    await lay(2, '11:45', '12:30', 'EVEN_WEEKS');
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), ['LR 7A, tis']);
+    // 15 August 2095 is the Monday of week 33, an odd week.
+    assert.deepEqual(await named('2095-08-15', '2095-08-21'), [], 'one odd week holds the odd lesson alone');
+    assert.deepEqual(await named('2095-08-22', '2095-08-28'), [], 'and one even week the even one alone');
+    assert.deepEqual(await named('2095-08-15', '2095-08-28'), ['LR 7A, tis'], 'two weeks hold both');
   });
 }
 

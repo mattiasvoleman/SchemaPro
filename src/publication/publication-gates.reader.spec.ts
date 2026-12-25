@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { PUPIL_LIST, WITH_SVA, WITHOUT, type PupilListSchool } from '../../test/utils/pupil-list';
-import { clashFinding, type GateLesson } from './publication-gates.reader';
+import { clashFinding, type GateLesson, mealStretches } from './publication-gates.reader';
 
 /**
  * PUB_CLASHES over replacing groups (Ersättande grupper), with the reader's
@@ -333,5 +333,26 @@ describe('PUB_CLASHES and the weeks of a lov (school-weeks.ts)', () => {
     expect((await clashFinding(client(), testUser(), YEAR, lessonsMeeting('2027-01-10'))).count).toBe(0);
     arrange([upper], [9, 3]);
     expect((await clashFinding(client(), testUser(), YEAR, lessonsMeeting('2027-01-10'))).count).toBe(2);
+  });
+});
+
+describe('the parts a publication is asked in for the lunch (mealStretches, L1b)', () => {
+  const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+  const range = { from: '2026-08-17', to: '2027-06-11' };
+
+  it('is the whole range with no dated meal, and with meals that start before it and end after it', () => {
+    expect(mealStretches(range, [])).toEqual([range]);
+    expect(mealStretches(range, [{ startDate: day('2026-08-17'), endDate: day('2027-06-11') }, { startDate: day('2026-01-01'), endDate: null }])).toEqual([range]);
+  });
+
+  it('cuts where a meal starts to hold and where it has stopped', () => {
+    expect(mealStretches(range, [{ startDate: day('2027-01-11'), endDate: null }])).toEqual([{ from: '2026-08-17', to: '2027-01-10' }, { from: '2027-01-11', to: '2027-06-11' }]);
+    expect(mealStretches(range, [{ startDate: day('2026-10-05'), endDate: day('2026-10-09') }, { startDate: null, endDate: day('2026-10-09') }])).toEqual([
+      { from: '2026-08-17', to: '2026-10-04' },
+      { from: '2026-10-05', to: '2026-10-09' },
+      { from: '2026-10-10', to: '2027-06-11' },
+    ]);
+    // The meal's last day is the range's first: one day of its own.
+    expect(mealStretches(range, [{ startDate: null, endDate: day('2026-08-17') }])).toEqual([{ from: '2026-08-17', to: '2026-08-17' }, { from: '2026-08-18', to: '2027-06-11' }]);
   });
 });
