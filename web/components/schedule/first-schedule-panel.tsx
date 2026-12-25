@@ -213,6 +213,7 @@ function Body({
           }}
         />
       ) : null}
+      <p className="max-w-prose text-xs text-muted-foreground">{t("help")}</p>
       {handWork.question}
     </div>
   );

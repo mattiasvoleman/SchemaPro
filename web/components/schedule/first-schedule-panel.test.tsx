@@ -127,6 +127,8 @@ describe("FirstSchedulePanel: starting", () => {
   it("offers a reader of the grundschema no button", async () => {
     mount(null, { writable: false });
     expect(await screen.findByText(sv.firstSchedule.intro)).toBeInTheDocument();
+    // Where the school reads more (F1d): the panel names the handbook's section, as the time-out card's sentence does.
+    expect(screen.getByText(sv.firstSchedule.help)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Starta" })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
@@ -284,7 +286,7 @@ describe("FirstSchedulePanel: when it has ended", () => {
   it.each([
     [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: "Bo Berg" } }, /^Ångra allt går inte längre: Bo Berg ändrade schemat 25 dec\./],
     [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: null } }, /^Ångra allt går inte längre: schemat ändrades 25 dec\./],
-    [{ canUndo: false, changed: { at: null, by: null } }, /någon annan ändrade schemat medan körningen gick/],
+    [{ canUndo: false, changed: { at: null, by: null } }, /något annat än körningen ändrade schemat medan den gick/],
     [{ canUndo: false, versionId: null, placed: 0, moved: 0 }, /^Körningen skrev ingenting/],
     [{ canUndo: false, versionId: null }, /^Versionen Före första schemat har tagits bort/],
     [{ canUndo: false }, /^Ångra allt går inte för den här körningen\.$/],

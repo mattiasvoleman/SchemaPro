@@ -9574,7 +9574,7 @@ Before: `prisma migrate status` lists it as pending after `20270408090000` (or a
 
 `POST /api/v1/first-schedule` (Schemaläggning's alone) answers 202 and the API process that took it goes on: the board's own way through an empty week, in the order
 of §35 (the rounds grade by grade with *Föreslå* and *Ta in*, then passes that may move lessons, then *Gör plats* for what is left, then the passes once more), as the
-administrator who pressed, every read and write under row-level security. There is no page for it yet (F1c). `GET …?academicYearId=` reads the year's latest run,
+administrator who pressed, every read and write under row-level security. The board has its button and panel (F1c; the manual's 3.9). `GET …?academicYearId=` reads the year's latest run,
 `POST …/:id/stop`, `/continue` and `/undo`.
 
 - **The queue entry** is `FirstScheduleRuns` (migration `20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease`, sha256

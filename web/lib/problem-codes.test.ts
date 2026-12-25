@@ -696,7 +696,7 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "ACTIVE" }, "Körningen går fortfarande. Stoppa den först.", "The run is still going. Stop it first."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "UNDONE" }, "Körningen är redan ångrad.", "The run has already been undone."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "NO_VERSION" }, "Versionen Före första schemat har tagits bort, så körningen går inte att ångra.", "The version Before the first timetable has been removed, so the run cannot be undone."],
-    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "OTHERS_WROTE" }, "Någon annan har ändrat schemat sedan körningen, så Ångra allt går inte. Versionen Före första schemat finns i Versioner.", "Somebody else has changed the timetable since the run, so Undo everything is not possible. The version Before the first timetable is under Versions."],
+    ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "OTHERS_WROTE" }, "Schemat har ändrats sedan körningen, så Ångra allt går inte. Versionen Före första schemat finns i Versioner.", "The timetable has changed since the run, so Undo everything is not possible. The version Before the first timetable is under Versions."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "MOVED_ON" }, "Körningen har ändrats sedan du tryckte. Läs om och försök igen.", "The run has changed since you pressed. Reload and try again."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "SOMETHING_NEW" }, "Ångra allt går inte för den här körningen.", "This run cannot be undone."],
   ];
