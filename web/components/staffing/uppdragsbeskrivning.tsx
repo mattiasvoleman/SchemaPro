@@ -11,6 +11,7 @@ import type { LoadModel, TeacherLoad } from "@/lib/teacher-load";
 import type { TeacherDuty } from "@/lib/types";
 import type { TeacherTravel } from "@/lib/staffing-travel";
 import type { TeacherSupervision } from "@/lib/staffing-supervision";
+import { TableScroll } from "@/components/ui/table-scroll";
 import { AnnualCard } from "@/components/staffing/annual-card";
 import { Button } from "@/components/ui/button";
 
@@ -212,64 +213,66 @@ export function Uppdragsbeskrivning({
         {assignments.length === 0 ? (
           <p>{t("noTeaching")}</p>
         ) : (
-          <table className="w-full border-collapse">
-            <caption className="sr-only">{t("teachingCaption")}</caption>
-            <thead>
-              <tr className="border-b text-left">
-                <th scope="col" className="py-1 pr-2 font-medium">
-                  {t("subject")}
-                </th>
-                <th scope="col" className="py-1 pr-2 font-medium">
-                  {t("group")}
-                </th>
-                <th scope="col" className="py-1 pr-2 font-medium">
-                  {t("period")}
-                </th>
-                {factor ? (
-                  <th scope="col" className="py-1 pr-2 text-right font-medium">
-                    {t("minutesTime")}
+          <TableScroll className="print:overflow-visible">
+            <table className="w-full border-collapse">
+              <caption className="sr-only">{t("teachingCaption")}</caption>
+              <thead>
+                <tr className="border-b text-left">
+                  <th scope="col" className="py-1 pr-2 font-medium">
+                    {t("subject")}
                   </th>
-                ) : null}
-                <th scope="col" className="py-1 pr-2 text-right font-medium">
-                  {factor ? t("minutesFactor") : t("minutes")}
-                </th>
-                <th scope="col" className="py-1 text-right font-medium">
-                  {factor ? t("hoursPerYearFactor") : t("hoursPerYear")}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {assignments.map((row) => (
-                <tr key={`${row.requirementId}-${row.role}`} className="border-b border-dashed">
-                  <td className="py-1 pr-2">
-                    {row.subjectName}
-                    {row.role === "CO_TEACHER" ? ` (${t("coTeacher")})` : ""}
-                  </td>
-                  <td className="py-1 pr-2">{row.groupName}</td>
-                  <td className="py-1 pr-2">{periodText(periodOf(row))}</td>
+                  <th scope="col" className="py-1 pr-2 font-medium">
+                    {t("group")}
+                  </th>
+                  <th scope="col" className="py-1 pr-2 font-medium">
+                    {t("period")}
+                  </th>
                   {factor ? (
-                    <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(row.timeMinutesPerWeek)}</td>
+                    <th scope="col" className="py-1 pr-2 text-right font-medium">
+                      {t("minutesTime")}
+                    </th>
                   ) : null}
-                  <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(row.minutesPerWeek)}</td>
-                  <td className="py-1 text-right tabular-nums">{formatPercent(row.hoursPerYear)}</td>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">
+                    {factor ? t("minutesFactor") : t("minutes")}
+                  </th>
+                  <th scope="col" className="py-1 text-right font-medium">
+                    {factor ? t("hoursPerYearFactor") : t("hoursPerYear")}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="font-medium">
-                <th scope="row" colSpan={3} className="py-1 pr-2 text-left">
-                  {t("total")}
-                </th>
-                {factor ? (
-                  <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(timeTotal)}</td>
-                ) : null}
-                <td className="py-1 pr-2 text-right tabular-nums">{load.assignedMinutesPerWeek}</td>
-                <td className="py-1 text-right tabular-nums">
-                  {formatPercent(load.annual.assignedHoursPerYear)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </thead>
+              <tbody>
+                {assignments.map((row) => (
+                  <tr key={`${row.requirementId}-${row.role}`} className="border-b border-dashed">
+                    <td className="py-1 pr-2">
+                      {row.subjectName}
+                      {row.role === "CO_TEACHER" ? ` (${t("coTeacher")})` : ""}
+                    </td>
+                    <td className="py-1 pr-2">{row.groupName}</td>
+                    <td className="py-1 pr-2">{periodText(periodOf(row))}</td>
+                    {factor ? (
+                      <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(row.timeMinutesPerWeek)}</td>
+                    ) : null}
+                    <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(row.minutesPerWeek)}</td>
+                    <td className="py-1 text-right tabular-nums">{formatPercent(row.hoursPerYear)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="font-medium">
+                  <th scope="row" colSpan={3} className="py-1 pr-2 text-left">
+                    {t("total")}
+                  </th>
+                  {factor ? (
+                    <td className="py-1 pr-2 text-right tabular-nums">{formatPercent(timeTotal)}</td>
+                  ) : null}
+                  <td className="py-1 pr-2 text-right tabular-nums">{load.assignedMinutesPerWeek}</td>
+                  <td className="py-1 text-right tabular-nums">
+                    {formatPercent(load.annual.assignedHoursPerYear)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </TableScroll>
         )}
         <p className="text-muted-foreground print:text-foreground">
           {t(factor ? "peakFactor" : "peak", { minutes: load.peakMinutesPerWeek })}
@@ -354,54 +357,56 @@ export function Uppdragsbeskrivning({
           <>
             {/* "Målet ovan är ett snitt" only where there is a target above. */}
             <p>{load.targetMinutesPerWeek === null ? t("postPeriodsIntroNoTarget") : t("postPeriodsIntro")}</p>
-            <table className="w-full border-collapse">
-              <caption className="sr-only">{t("postPeriodsCaption")}</caption>
-              <thead>
-                <tr className="border-b text-left">
-                  <th scope="col" className="py-1 pr-2 font-medium">
-                    {t("period")}
-                  </th>
-                  <th scope="col" className="py-1 pr-2 text-right font-medium">
-                    {t("employmentPercent")}
-                  </th>
-                  <th scope="col" className="py-1 pr-2 text-right font-medium">
-                    {t("reductionPercent")}
-                  </th>
-                  <th scope="col" className="py-1 pr-2 text-right font-medium">
-                    {t("postPeriodTarget")}
-                  </th>
-                  <th scope="col" className="py-1 pr-2 text-right font-medium">
-                    {t("postPeriodCounted")}
-                  </th>
-                  <th scope="col" className="py-1 font-medium">
-                    {t("postPeriodStatus")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {periods.map((period) => (
-                  <tr key={`${period.kind}-${period.from}`} className="border-b border-dashed align-top">
-                    <th scope="row" className="py-1 pr-2 text-left font-normal">
-                      {`${dayOf(period.from)} – ${dayOf(period.to)}`}
+            <TableScroll className="print:overflow-visible">
+              <table className="w-full border-collapse">
+                <caption className="sr-only">{t("postPeriodsCaption")}</caption>
+                <thead>
+                  <tr className="border-b text-left">
+                    <th scope="col" className="py-1 pr-2 font-medium">
+                      {t("period")}
                     </th>
-                    <td className="py-1 pr-2 text-right tabular-nums">{`${formatPercent(period.employmentPercent)} %`}</td>
-                    <td className="py-1 pr-2 text-right tabular-nums">{`${formatPercent(period.reductionPercent)} %`}</td>
-                    <td className="py-1 pr-2 text-right tabular-nums">{period.targetMinutesPerWeek ?? "—"}</td>
-                    <td className="py-1 pr-2 text-right tabular-nums">
-                      {isJudged(period) ? period.countedMinutesPerWeek : "—"}
-                    </td>
-                    <td className="py-1">
-                      {/* A stretch with no taught week has no verdict to print. */}
-                      {isJudged(period)
-                        ? tStaffing(`status${period.status}`)
-                        : period.effectiveFrom === null
-                          ? tStaffing("periodNoWeek")
-                          : tStaffing("periodNoTeachingWeek")}
-                    </td>
+                    <th scope="col" className="py-1 pr-2 text-right font-medium">
+                      {t("employmentPercent")}
+                    </th>
+                    <th scope="col" className="py-1 pr-2 text-right font-medium">
+                      {t("reductionPercent")}
+                    </th>
+                    <th scope="col" className="py-1 pr-2 text-right font-medium">
+                      {t("postPeriodTarget")}
+                    </th>
+                    <th scope="col" className="py-1 pr-2 text-right font-medium">
+                      {t("postPeriodCounted")}
+                    </th>
+                    <th scope="col" className="py-1 font-medium">
+                      {t("postPeriodStatus")}
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {periods.map((period) => (
+                    <tr key={`${period.kind}-${period.from}`} className="border-b border-dashed align-top">
+                      <th scope="row" className="py-1 pr-2 text-left font-normal">
+                        {`${dayOf(period.from)} – ${dayOf(period.to)}`}
+                      </th>
+                      <td className="py-1 pr-2 text-right tabular-nums">{`${formatPercent(period.employmentPercent)} %`}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">{`${formatPercent(period.reductionPercent)} %`}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">{period.targetMinutesPerWeek ?? "—"}</td>
+                      <td className="py-1 pr-2 text-right tabular-nums">
+                        {isJudged(period) ? period.countedMinutesPerWeek : "—"}
+                      </td>
+                      <td className="py-1">
+                        {/* A stretch with no taught week has no verdict to print. */}
+                        {isJudged(period)
+                          ? tStaffing(`status${period.status}`)
+                          : period.effectiveFrom === null
+                            ? tStaffing("periodNoWeek")
+                            : tStaffing("periodNoTeachingWeek")}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableScroll>
           </>
         ) : null}
       </section>
