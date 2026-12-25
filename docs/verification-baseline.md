@@ -185,11 +185,11 @@ Why slices 2, 5 and 16 lost their runner is not shown: 2 and 5 left no log, and 
 | 20 | 18 | 2 min 40 s | cancelled at 90 minutes, 7,083 of 7,246 done |
 | 21 | 19 | 1 min 44 s | green, 73 minutes |
 | 22 | 20 | 4 min 8 s | green, 74 minutes |
-| 23 | 21 | 3 min 30 s | cancelled at 90 minutes, 47 % of the work done by Stryker's own estimate |
-| 24 | 22 | 3 min 20 s | cancelled at 90 minutes, 74 % done |
+| 23 | 21 | 3 min 30 s | cancelled at 90 minutes, 2,752 of 6,934 mutants done (47 % of the work by Stryker's own estimate) |
+| 24 | 22 | 3 min 20 s | cancelled at 90 minutes, 4,221 of 7,471 mutants done (74 % of the work by Stryker's own estimate) |
 | 25 | 23 | over 5 min | stopped in the dry run: Stryker's default limit is 5 minutes |
 
-Since the dealing 61 files are new, and the unit specs have grown by some 35,000 lines. The job's limit is now 120 minutes and the dry run's 15 (`dryRunTimeoutMinutes`). That should let slices 17, 18 and 22 finish, going by their progress; slice 23 is not measured, and slice 21 will still be cut. The answer to all of them is a new dealing, made from a measurement of every file, for which a slice has to finish: deal into more and smaller slices for the measurement first.
+Since the dealing 61 files are new, and the unit specs have grown by some 35,000 lines. The job's limit is now 120 minutes and the dry run's 15 (`dryRunTimeoutMinutes`). Slices 10 and 14 were cancelled at 90 too, on the 12th and the 16th. The growth is not all of it: from 1 to 7 December a night took 0.8 to 1.2 times what its slice took on 30 November (run 46400044024, 23 to 60 minutes), and from 8 December 1.5 times or more, in most runs with the later mutants much slower than the earlier ones. Jest 30 came in between those two nights (13e777c07); whether it is the cause is not measured. The new limit should let slices 14, 17 and 18 finish, going by their progress. Slices 10, 21 and 22 are expected to be cut still (22 had run 56 % of its mutants at 86 minutes), and slice 23 is not measured. The answer to all of them is a new dealing, made from a measurement of every file, for which a slice has to finish: deal into more and smaller slices for the measurement first.
 
 **What the score leaves out.** Three things, and they are in every floor:
 

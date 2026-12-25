@@ -203,7 +203,8 @@ jobs:
     # 90 until 2026-12-25. The slices were dealt on 2026-11-30 at about 55 minutes each, and the specs have
     # grown since: of the seven nights from 18 to 24 December three took 67 to 75 minutes and four were
     # cancelled at 90 (slices 17, 18, 21 and 22). 120 is the longest a job may have (src/workflow-timeouts.spec.ts).
-    # Slice 21 was 47 % done at 90, so it needs a new dealing and not only this.
+    # Slices 10 (cancelled on the 12th), 21 and 22 are expected to pass 120 too, so they need a new dealing and
+    # not only this (docs/verification-baseline.md).
     timeout-minutes: 120
     strategy:
       fail-fast: false
