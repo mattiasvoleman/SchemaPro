@@ -512,6 +512,38 @@ describe("/admin/activities", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Ämnet räknas som undervisningstid, så dagens minuter skulle räknas två gånger.");
   });
 
+  it("keeps the activity's hours together when the start moves, until the end has been written", async () => {
+    listed = [{ ...ACTIVITY, startTime: "08:00", endTime: "10:00" }];
+    const user = userEvent.setup();
+    renderPage();
+    const row = (await screen.findByText("Friluftsdag")).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "Ändra Friluftsdag" }));
+    const dialog = await screen.findByRole("dialog", { name: "Ändra Friluftsdag" });
+    const start = await within(dialog).findByLabelText(/^Från klockan/);
+    const end = within(dialog).getByLabelText(/^Till klockan/);
+    fireEvent.change(start, { target: { value: "09:00" } });
+    expect(end).toHaveValue("11:00");
+    fireEvent.change(end, { target: { value: "14:00" } });
+    fireEvent.change(start, { target: { value: "10:00" } });
+    expect(end).toHaveValue("14:00");
+  });
+
+  it("previews the two clocks alone after the start has moved and the end been written", async () => {
+    post.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("heading", { level: 1, name: "Aktiviteter" });
+    await fillIn(user);
+    fireEvent.change(screen.getByLabelText(/^Från klockan/), { target: { value: "08:00" } });
+    fireEvent.change(screen.getByLabelText(/^Till klockan/), { target: { value: "10:00" } });
+    fireEvent.change(screen.getByLabelText(/^Från klockan/), { target: { value: "09:00" } });
+    await user.click(screen.getByRole("button", { name: "Förhandsgranska" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    const body = post.mock.calls[0]![1] as Record<string, unknown>;
+    expect(body).toMatchObject({ startTime: "09:00", endTime: "10:00" });
+    expect(Object.keys(body).filter((key) => key === "lengthMinutes" || key === "endByHand")).toEqual([]);
+  });
+
   it("opens a change on the activity, reads its credits back, previews by its own route and patches the whole description", async () => {
     post.mockImplementation(async (path: string) => {
       if (path === "/api/v1/schedule-activities/a-1/preview") {

@@ -349,4 +349,32 @@ describe("DutiesCard", () => {
     await user.click(within(dialog).getByRole("button", { name: "delete" }));
     expect(remove).toHaveBeenCalledWith("d-apt");
   });
+
+  it("keeps a slot's length when its start moves, until its end has been written, and sends the two clocks alone", async () => {
+    duties.data = [rastvakt];
+    update.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(screen.getByRole("button", { name: "editDuty(Rastvakt)" }));
+    const [start] = screen.getAllByLabelText("dutyStart");
+    const [end] = screen.getAllByLabelText("dutyEnd");
+    fireEvent.change(start!, { target: { value: "09:40" } });
+    expect(end).toHaveValue("10:00");
+    fireEvent.change(end!, { target: { value: "10:15" } });
+    fireEvent.change(start!, { target: { value: "09:45" } });
+    expect(end).toHaveValue("10:15");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(update.mock.calls[0]![0].slots[0]).toStrictEqual({ dayOfWeek: 1, startTime: "09:45", endTime: "10:15" });
+  });
+
+  it("gives an added time its own End: the one written on the row before does not stay put on the copy", async () => {
+    duties.data = [apt];
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(screen.getByRole("button", { name: "editDuty(APT)" }));
+    fireEvent.change(screen.getByLabelText("dutyEnd"), { target: { value: "16:00" } });
+    await user.click(screen.getByRole("button", { name: "dutyAddSlot" }));
+    fireEvent.change(screen.getAllByLabelText("dutyStart")[1]!, { target: { value: "14:00" } });
+    expect(screen.getAllByLabelText("dutyEnd")[1]).toHaveValue("15:00");
+  });
 });
