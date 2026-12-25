@@ -1,4 +1,5 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import type { Breathe } from '../common/breather';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
@@ -465,6 +466,11 @@ export async function judgeLessons(
      * Left out, they are a person's own edit: refused when Generera would be, told when only the week as it stands loses it (lunch-break.ts).
      */
     proposal?: boolean;
+    /**
+     * Gives the event loop back between items (common/breather.ts), for a caller that asks about many at once from memory: the awaits below are answered without a turn of the loop. A
+     * caller that writes leaves it out, so that its transaction is not stretched.
+     */
+    breathe?: Breathe;
   } = {},
 ): Promise<LessonVerdict[]> {
   // 0. The school day, a question about the day alone and the heaviest there is, as the förläggning asks it first. The engine reads
@@ -490,6 +496,7 @@ export async function judgeLessons(
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
+    await options.breathe?.();
     if (item.lockOnly === true) {
       hits.push([]);
       continue;
@@ -588,6 +595,7 @@ export async function judgeLessons(
     // The lessons the edit moves: their rows are held before the first weekday lock, whatever weekday it is (regeneration-lock.ts lockLunchDays, g568).
     const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
     for (const index of byWeekday) {
+      await options.breathe?.();
       const item = items[index]!;
       // A lesson that is no lock once written (`loose`) is nothing to Generera and on the board all the same, so it is asked when it moves and not when it only stands.
       if (!moved[index] && (item.locks !== true || item.loose === true)) continue;
@@ -596,6 +604,7 @@ export async function judgeLessons(
       if (answer.taken) lunchTaken.set(index, answer.taken);
     }
     for (const index of boardItems) {
+      await options.breathe?.();
       const item = items[index]!;
       const broken = brokenBoardRules(
         boards.get(item.candidate.dayOfWeek)!,

@@ -569,6 +569,14 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 
 **What a start writes.** Railway keeps **500 log lines a second** for each replica and drops the rest ("Messages dropped"). The API wrote one line for every route, controller and module at start, 782 of the 792 lines of its first second (counted 2026-12-10 on a local start of the built API), so every start lost some, whatever they said. Those three are now counted and told in one line, after "Rastra API running": `Mapped <n> routes of <m> controllers and initialised <k> modules (…)`. Errors, warnings and every other line are written as before.
 
+### 5.5 A fill proposal gives the event loop back, and a stall of the loop is logged
+
+**The API is one process** (one replica in production), so whatever holds its event loop holds every request that waits for it. *Lägg det som går* is counting: the planners, *Gör plats*' candidates, and what stands in the way of a brick that is left. The judge answers most of its questions from memory, so the awaits never let a waiting request in. Measured on Provskolan's week before the change (2026-12-25, one Mac, the database beside it): the longest stretch with no turn of the loop was 1.5 s in a proposal without moves and 4.4 s in one with moves, and longer on a week of a real school's form.
+
+**Now** each proposal has one *breather* (`src/common/breather.ts`): between its units of work (a brick, a day, a card, a question to the judge, a candidate) it gives the loop back with `setImmediate` once it has held it 50 ms since the last time. Nothing is reordered, only paused: the same week gives the same proposals, compared on both weeks, and on random worlds the planners give the same answers and ask the judge the same questions in the same order as before. A single proposal's longest stretch is under 200 ms with and without moves, and it takes no measurably longer. *Gör plats* on the board and the swap suggestions go through the same search (`src/swaps/swap-make-room.ts`). `src/board-fill/breathing.spec.ts` counts turns of the loop, not time, and fails when a planner stops giving it back. A new planner, or a new long loop in one, calls the breather too.
+
+**The log line** `Event loop stalled for 1.4 s` (`src/common/loop-stall.ts`, started in `src/main.ts`) is written for a stretch of more than a second without a turn, at most once a minute, with the time and nothing about a school, a person or a request. It says whether this happens in production, and whether something other than a proposal does it.
+
 ## 6. Deploy the web app
 
 On Vercel: import the repo, set the **root directory to `web/`**, and add:

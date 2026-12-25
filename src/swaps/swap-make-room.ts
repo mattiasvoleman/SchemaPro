@@ -1,3 +1,4 @@
+import { createBreather, type Breathe } from '../common/breather';
 import { slotKey } from './swap-units';
 import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from './swap-types';
 
@@ -113,6 +114,8 @@ export interface MakeRoomInput {
   /** How many sets are costed before the event loop is given back (and the budget looked at). */
   costSlice?: number;
   now?: () => number;
+  /** Gives the event loop back between units of work (common/breather.ts): the caller's, or the search's own. */
+  breathe?: Breathe;
 }
 
 export interface MakeRoomProposal {
@@ -183,6 +186,7 @@ function unitsOfLessons(lessons: readonly SwapLesson[], unitOf: ReadonlyMap<stri
 
 export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResult> {
   const now = input.now ?? Date.now;
+  const breathe = input.breathe ?? createBreather();
   const started = now();
   const { picked, world } = input;
   const depth = Math.max(1, Math.min(3, input.depth));
@@ -233,7 +237,8 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
    * One level of displacement at a time. `queue` is the units of this level that still need a landing, `assigned` the placements
    * so far (the picked unit's first), `next` the units the landings so far put in the way, which are one level deeper.
    */
-  const lay = (level: number, queue: readonly SwapUnit[], assigned: readonly Placement[], levels: ReadonlyMap<string, number>, next: ReadonlyMap<string, SwapUnit>): void => {
+  const lay = async (level: number, queue: readonly SwapUnit[], assigned: readonly Placement[], levels: ReadonlyMap<string, number>, next: ReadonlyMap<string, SwapUnit>): Promise<void> => {
+    await breathe();
     if (candidates.length >= maxCandidates) {
       truncated = true;
       return;
@@ -248,7 +253,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
       const deeper = [...next.values()].sort(byId);
       const nextLevels = new Map(levels);
       for (const unit of deeper) nextLevels.set(unit.id, level + 1);
-      lay(level + 1, deeper, assigned, nextLevels, new Map());
+      await lay(level + 1, deeper, assigned, nextLevels, new Map());
       return;
     }
     const unit = queue[0]!;
@@ -310,7 +315,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
       }
       const nextMap = new Map(next);
       for (const other of option.found) nextMap.set(other.id, other);
-      lay(level, rest, [...assigned, option.placement], levels, nextMap);
+      await lay(level, rest, [...assigned, option.placement], levels, nextMap);
     }
   };
 
@@ -320,7 +325,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   for (const start of [...viable].sort((a, b) => a.blockers.length - b.blockers.length)) {
     const firstLevels = new Map<string, number>([[picked.id, 0]]);
     for (const unit of start.blockers) firstLevels.set(unit.id, 1);
-    lay(start.blockers.length > 0 ? 1 : 0, start.blockers, [{ unit: picked, to: pickedAt, ...(start.way.rooms ? { rooms: start.way.rooms } : {}) }], firstLevels, new Map());
+    await lay(start.blockers.length > 0 ? 1 : 0, start.blockers, [{ unit: picked, to: pickedAt, ...(start.way.rooms ? { rooms: start.way.rooms } : {}) }], firstLevels, new Map());
   }
 
   // Costed, ordered, then judged in that order until the list is full.
@@ -342,6 +347,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
         break;
       }
     }
+    await breathe();
     const moves = candidate.placements.flatMap((placement) => movesOfUnit(placement.unit, placement.to, placement.rooms));
     const { costs, score } = input.soft(moves);
     costed.push({ ...candidate, moves, soft: costs, score });

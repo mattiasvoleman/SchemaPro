@@ -75,6 +75,18 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
   });
 
+  it('asks the judge with the proposal’s breather, for the bricks and for the moves: a set asked about at once is answered from memory, and would hold the event loop', async () => {
+    (fillByMoving as jest.Mock).mockImplementation(async (_world, _window, _laid, left, options) => {
+      await options.judge([[]], {}, new Set());
+      return { placed: [], moved: [], left, cut: false, stats: {} };
+    });
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+    const calls = (judgeLessons as jest.Mock).mock.calls as unknown[][];
+    // Two bricks asked one at a time, and the set of moves.
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const call of calls) expect(call[4]).toHaveProperty('breathe', expect.any(Function));
+  });
+
   it('records nothing when no teacher of a costed brick has a limit on the post', async () => {
     (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, lessons: [], posts: [], postLimited: new Set<string>() });
     await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);

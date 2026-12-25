@@ -1,4 +1,5 @@
 import { costOf, roomsByFit, type PossibleSubject, type PossibleWorld } from '../calendar/possible-times';
+import { createBreather, type Breathe } from '../common/breather';
 import { searchMakeRoom, type MakeRoomProposal, type Placement } from '../swaps/swap-make-room';
 import { makeRoomWorldOf } from '../swaps/swap-rooms';
 import { SwapContext } from '../swaps/swap-context';
@@ -82,6 +83,8 @@ export interface FillMoveOptions {
   /** The time Gör plats is given at each target. */
   searchMs?: number;
   now?: () => number;
+  /** As FillOptions.breathe: the proposal's own. */
+  breathe?: Breathe;
 }
 
 export interface FillMoveResult {
@@ -158,6 +161,7 @@ export async function fillByMoving(
   options: FillMoveOptions,
 ): Promise<FillMoveResult> {
   const now = options.now ?? Date.now;
+  const breathe = options.breathe ?? createBreather();
   const began = now();
   const standing: SwapLesson[] = laid.map(standingOf);
   /** The lessons moved so far, as they stand now. */
@@ -168,10 +172,12 @@ export async function fillByMoving(
   const stats = { bricksTried: 0, targetsTried: 0, judged: 0, elapsedMs: 0, thrown: { size: 0, notAlone: 0, notOrderable: 0 } };
   let cut = false;
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  await breathe();
   const targetsMax = options.targets ?? 6;
   const searchMax = Math.max(targetsMax, options.searchTargets ?? 30);
 
   for (const entry of left) {
+    await breathe();
     // The lessons that may still be moved: what the cap leaves, and what the writes leave once the brick itself is one.
     const room = Math.min(options.maxMoved - moved.length, options.maxWrites === undefined ? Number.POSITIVE_INFINITY : options.maxWrites - laid.length - placed.length - moved.length - 1);
     if (!MOVABLE_REASONS.has(entry.reason) || room <= 0) {
@@ -193,6 +199,7 @@ export async function fillByMoving(
     const lesson: SwapLesson = { ...brick.lesson, roomId: allowed[0]?.id ?? null };
     const data = { ...world.data, lessons: [...world.data.lessons.map((other) => relocated.get(other.id) ?? other), ...standing] };
     const context = new SwapContext(data, { unplaced: [lesson], closedWeeks: world.closedWeeks, sharedRooms: world.sharedRooms });
+    await breathe();
     const possible: PossibleWorld = { context, rooms: world.rooms, wishes: world.wishes, needsOf: world.needsOf, ...(world.lockedRoomsOf ? { lockedRoomsOf: world.lockedRoomsOf } : {}) };
     const unit = context.unitOf.get(lesson.id);
     if (!unit || unit.members.length !== 1) {
@@ -209,6 +216,7 @@ export async function fillByMoving(
     const targets: Array<{ dayOfWeek: number; startMinutes: number; inTheWay: number; score: number }> = [];
     for (const dayOfWeek of window.days) {
       for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
+        await breathe();
         const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
         const own = roomWorld.inTheWay(unit, to);
         const other = roomWorld.otherRoom?.(unit, to);
@@ -231,6 +239,7 @@ export async function fillByMoving(
         break;
       }
       stats.targetsTried += 1;
+      await breathe();
       const result = await searchMakeRoom({
         picked: unit,
         placed: false,
@@ -252,6 +261,7 @@ export async function fillByMoving(
         perUnit: 8,
         maxCandidates: 300,
         now,
+        breathe,
       });
       for (const proposal of result.proposals) {
         const count = proposal.moves.filter((move) => move.lessonId !== lesson.id).length;
