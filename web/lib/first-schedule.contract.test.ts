@@ -35,9 +35,9 @@ describe("Lägg ett första schema: the web's types are the gateway's", () => {
 
   it("has a sentence for every reason the run can leave a lesson with: the proposal's and the job's own", () => {
     const steps = gateway("first-schedule.steps.ts");
-    const own = [/export const NOT_TRIED = '([A-Z_]+)'/, /export const REFUSED_BRICK = '([A-Z_]+)'/].map((pattern) => pattern.exec(steps)?.[1]);
+    const own = [/export const NOT_TRIED = '([A-Z_]+)'/, /export const REFUSED_BRICK = '([A-Z_]+)'/, /export const BOARD_CHANGED = '([A-Z_]+)'/].map((pattern) => pattern.exec(steps)?.[1]);
     const stuck = [...steps.matchAll(/'((?:STANDING|LOCKED)_IN_THE_WAY)'/g)].map((match) => match[1]!);
-    expect(own).toEqual(["NOT_TRIED", "REFUSED"]);
+    expect(own).toEqual(["NOT_TRIED", "REFUSED", "BOARD_CHANGED"]);
     expect([...new Set(stuck)].sort()).toEqual(["LOCKED_IN_THE_WAY", "STANDING_IN_THE_WAY"]);
     for (const reason of [...FILL_LEFT_REASONS, ...(own as string[]), ...stuck]) expect(LEFT_REASONS as readonly string[]).toContain(reason);
     for (const messages of [sv, en]) for (const reason of [...LEFT_REASONS, "OTHER"]) expect(messages.firstSchedule.reasons[reason as keyof typeof sv.firstSchedule.reasons]).toBeTruthy();
@@ -47,7 +47,7 @@ describe("Lägg ett första schema: the web's types are the gateway's", () => {
     const codes = gateway("first-schedule.codes.ts");
     const all = [...codes.matchAll(/export const (FIRST_SCHEDULE_[A-Z_]+) = '(FIRST_SCHEDULE_[A-Z_]+)'/g)].map((match) => match[2]!);
     expect(all.length).toBeGreaterThan(10);
-    const ofARow = ["FIRST_SCHEDULE_ABANDONED", "FIRST_SCHEDULE_INTERRUPTED", "FIRST_SCHEDULE_FAILED"];
+    const ofARow = ["FIRST_SCHEDULE_ABANDONED", "FIRST_SCHEDULE_INTERRUPTED", "FIRST_SCHEDULE_BOARD_BUSY", "FIRST_SCHEDULE_FAILED"];
     for (const code of all.filter((code) => !ofARow.includes(code))) expect(Object.keys(PROBLEM_CODES)).toContain(code);
     for (const messages of [sv, en]) for (const code of ofARow) expect(messages.firstSchedule.failed[code as keyof typeof sv.firstSchedule.failed]).toBeTruthy();
   });

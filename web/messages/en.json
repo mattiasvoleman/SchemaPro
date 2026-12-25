@@ -146,6 +146,7 @@
       "FIRST_SCHEDULE_NOT_FOUND": "The run does not exist.",
       "FIRST_SCHEDULE_NOT_CONTINUABLE": "The run cannot be continued. Only the school year’s latest run, if it was stopped or broken off, can continue.",
       "FIRST_SCHEDULE_UNDONE": "The run has been undone. Start a new one.",
+      "FIRST_SCHEDULE_VERSION_GONE": "The version Before the first timetable has been removed, so the run cannot continue: what it laid next could not be undone. Start a new run, which saves a new one.",
       "FIRST_SCHEDULE_NOT_ACTIVE": "The run is no longer going.",
       "FIRST_SCHEDULE_NOT_UNDOABLE": "{reason, select, NOT_LATEST {Only the school year’s latest run can be undone} ACTIVE {The run is still going. Stop it first} UNDONE {The run has already been undone} NO_VERSION {The version Before the first timetable has been removed, so the run cannot be undone} OTHERS_WROTE {The timetable has changed since the run, so Undo everything is not possible. The version Before the first timetable is under Versions} MOVED_ON {The run has changed since you pressed. Reload and try again} other {This run cannot be undone}}.",
       "FIRST_SCHEDULE_RUNNING": "A first timetable is being laid for the year and writes in it. Wait until it has finished, or stop it.",
@@ -14015,6 +14016,7 @@
     "retry": "Try again",
     "intro": "The run lays the lessons of the timplan on the board: first year by year, then what was left, and then it makes room for what did not fit. What already stands on the board stays.",
     "introUndo": "You can leave the page while it runs. Everything can be taken back with Undo everything as long as the timetable is as the run left it.",
+    "busyNote": "If somebody works on the board at the same time, the run takes longer.",
     "help": "More about the run, and what each reason means, is in the manual (in Swedish), section 3.9 Ditt första schema.",
     "mayMove": "May also move lessons that already stood",
     "mayMoveHint": "Without the tick the run moves only lessons it has laid itself. Locked lessons are never moved.",
@@ -14040,6 +14042,7 @@
     "failed": {
       "FIRST_SCHEDULE_INTERRUPTED": "The service restarted while the run was going. What has been laid stays. Press Continue for the rest.",
       "FIRST_SCHEDULE_ABANDONED": "The run ended before it was done, or waited too long for its turn. What has been laid stays. Press Continue for the rest.",
+      "FIRST_SCHEDULE_BOARD_BUSY": "The board kept changing while the run was writing, so it gave up. What has been laid stays. Press Continue when it is quieter.",
       "FIRST_SCHEDULE_FAILED": "An error broke off the run. What has been laid stays. Press Continue to try again.",
       "DIRECT_REACH_UNANSWERED": "The school’s publishing mode changed while the run was going. Press Continue and answer the question.",
       "OTHER": "The run was broken off ({code}). What has been laid stays."
@@ -14060,6 +14063,7 @@
       "REFUSED": "The check refused to lay them. Lay one card by hand to see what the check says.",
       "STANDING_IN_THE_WAY": "Lessons that already stood are in the way. Tick “May also move lessons that already stood” and start a new run.",
       "LOCKED_IN_THE_WAY": "Locked lessons are in the way. Unlock them if they may move, tick “May also move lessons that already stood” and start a new run.",
+      "BOARD_CHANGED": "The board changed just as they were about to be laid. Run again for the rest.",
       "NOT_TRIED": "The run was stopped before they were tried.",
       "OTHER": "A reason the page has no words for yet. Reload the page."
     },
@@ -14068,6 +14072,8 @@
     "undo": "Undo everything",
     "undoTitle": "Undo everything?",
     "undoBody": "The timetable goes back to how it was before the run ({time}). {placed, plural, one {# lesson the run laid is} other {# lessons the run laid are}} taken off the board{moved, plural, =0 {} other {, and what the run moved is put back}}. Lunch breaks and parallel blocks are not changed.",
+    "undoPublishedDirect": "The timetable has been published since the run began, so what the run laid also leaves the calendar of pupils and guardians, at once.",
+    "undoPublishedDraft": "The timetable has been published since the run began, so what the run laid also leaves the calendar of pupils and guardians at the next publication.",
     "undoConfirm": "Undo everything",
     "undone": "The timetable is as it was before the run.",
     "undoNotDone": "Nothing was restored.",
@@ -14076,6 +14082,7 @@
     "noUndoChangedWhile": "Undo everything is no longer possible: something other than the run changed the timetable while it was going. The version Before the first timetable is under Versions, but restoring it removes those changes too.",
     "noUndoNothing": "The run wrote nothing, so there is nothing to undo.",
     "noUndoNoVersion": "The version Before the first timetable has been removed, so the run cannot be undone.",
+    "noUndoNoVersionContinue": "The version Before the first timetable has been removed, so the run can neither be undone nor continued. A new run saves a new version.",
     "noUndoOther": "This run cannot be undone."
   }
 }

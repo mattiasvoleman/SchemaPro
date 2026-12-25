@@ -45,6 +45,8 @@ export interface FirstScheduleRun {
   canContinue: boolean;
   canUndo: boolean;
   changed: { at: string | null; by: string | null } | null;
+  /** Something of the year has been published since the run began, so *Ångra allt* takes it out of the calendar too: at once (DIRECT) or at the next publication (DRAFT). */
+  publishedSince: "DIRECT" | "DRAFT" | null;
 }
 
 export const FIRST_SCHEDULE_KEY = "firstSchedule";
@@ -110,6 +112,7 @@ export const LEFT_REASONS = [
   "REFUSED",
   "STANDING_IN_THE_WAY",
   "LOCKED_IN_THE_WAY",
+  "BOARD_CHANGED",
   "NOT_TRIED",
 ] as const;
 export type LeftReason = (typeof LEFT_REASONS)[number] | "OTHER";

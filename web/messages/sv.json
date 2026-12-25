@@ -146,6 +146,7 @@
       "FIRST_SCHEDULE_NOT_FOUND": "Körningen finns inte.",
       "FIRST_SCHEDULE_NOT_CONTINUABLE": "Körningen går inte att fortsätta. Bara läsårets senaste körning, som har stoppats eller avbrutits, kan fortsätta.",
       "FIRST_SCHEDULE_UNDONE": "Körningen är ångrad. Starta en ny.",
+      "FIRST_SCHEDULE_VERSION_GONE": "Versionen Före första schemat är borttagen, så körningen kan inte fortsätta: det den lade till härnäst skulle inte gå att ångra. Starta en ny körning, som sparar en ny.",
       "FIRST_SCHEDULE_NOT_ACTIVE": "Körningen går inte längre.",
       "FIRST_SCHEDULE_NOT_UNDOABLE": "{reason, select, NOT_LATEST {Bara läsårets senaste körning kan ångras} ACTIVE {Körningen går fortfarande. Stoppa den först} UNDONE {Körningen är redan ångrad} NO_VERSION {Versionen Före första schemat har tagits bort, så körningen går inte att ångra} OTHERS_WROTE {Schemat har ändrats sedan körningen, så Ångra allt går inte. Versionen Före första schemat finns i Versioner} MOVED_ON {Körningen har ändrats sedan du tryckte. Läs om och försök igen} other {Ångra allt går inte för den här körningen}}.",
       "FIRST_SCHEDULE_RUNNING": "Lägg ett första schema pågår för läsåret och skriver i schemat. Vänta tills körningen är klar, eller stoppa den.",
@@ -14015,6 +14016,7 @@
     "retry": "Försök igen",
     "intro": "Körningen lägger timplanens lektioner på brädet: först årskurs för årskurs, sedan det som blev över, och sedan görs plats för det som inte fick plats. Det som redan ligger på brädet står kvar.",
     "introUndo": "Du kan lämna sidan medan körningen går. Allt kan tas tillbaka med Ångra allt så länge schemat är som körningen lämnade det.",
+    "busyNote": "Arbetar någon på brädet samtidigt tar körningen längre tid.",
     "help": "Mer om körningen, och vad varje skäl betyder, står i handboken, avsnitt 3.9 Ditt första schema.",
     "mayMove": "Får även flytta lektioner som redan låg",
     "mayMoveHint": "Utan krysset flyttar körningen bara lektioner som den själv har lagt. Låsta lektioner flyttas aldrig.",
@@ -14040,6 +14042,7 @@
     "failed": {
       "FIRST_SCHEDULE_INTERRUPTED": "Tjänsten startades om medan körningen gick. Det som lagts står kvar. Tryck Fortsätt för resten.",
       "FIRST_SCHEDULE_ABANDONED": "Körningen slutade innan den var klar, eller väntade för länge på sin tur. Det som lagts står kvar. Tryck Fortsätt för resten.",
+      "FIRST_SCHEDULE_BOARD_BUSY": "Brädet ändrades hela tiden medan körningen skrev, så den gav upp. Det som lagts står kvar. Tryck Fortsätt när det är lugnare.",
       "FIRST_SCHEDULE_FAILED": "Ett fel avbröt körningen. Det som lagts står kvar. Tryck Fortsätt för att försöka igen.",
       "DIRECT_REACH_UNANSWERED": "Skolans publiceringsläge ändrades medan körningen gick. Tryck Fortsätt och svara på frågan.",
       "OTHER": "Körningen avbröts ({code}). Det som lagts står kvar."
@@ -14060,6 +14063,7 @@
       "REFUSED": "Kontrollen nekade att lägga dem. Lägg en bricka för hand för att se vad kontrollen säger.",
       "STANDING_IN_THE_WAY": "Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.",
       "LOCKED_IN_THE_WAY": "Låsta lektioner står i vägen. Lås upp dem om de får flyttas, kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.",
+      "BOARD_CHANGED": "Brädet ändrades just när de skulle läggas. Kör igen för resten.",
       "NOT_TRIED": "Körningen stoppades innan de prövades.",
       "OTHER": "En orsak som sidan inte har ord för än. Ladda om sidan."
     },
@@ -14068,6 +14072,8 @@
     "undo": "Ångra allt",
     "undoTitle": "Ångra allt?",
     "undoBody": "Schemat blir som det var före körningen ({time}). {placed, plural, one {# lektion som körningen lade tas} other {# lektioner som körningen lade tas}} bort från brädet{moved, plural, =0 {} other {, och det körningen flyttade läggs tillbaka}}. Lunchraster och parallella block ändras inte.",
+    "undoPublishedDirect": "Schemat har publicerats sedan körningen började, så det körningen lade försvinner också direkt ur kalendern för elever och vårdnadshavare.",
+    "undoPublishedDraft": "Schemat har publicerats sedan körningen började, så det körningen lade försvinner också ur kalendern för elever och vårdnadshavare vid nästa publicering.",
     "undoConfirm": "Ångra allt",
     "undone": "Schemat är som före körningen.",
     "undoNotDone": "Inget återställdes.",
@@ -14076,6 +14082,7 @@
     "noUndoChangedWhile": "Ångra allt går inte längre: något annat än körningen ändrade schemat medan den gick. Versionen Före första schemat finns i Versioner, men återställer du den försvinner även de ändringarna.",
     "noUndoNothing": "Körningen skrev ingenting, så det finns inget att ångra.",
     "noUndoNoVersion": "Versionen Före första schemat har tagits bort, så körningen går inte att ångra.",
+    "noUndoNoVersionContinue": "Versionen Före första schemat har tagits bort, så körningen går varken att ångra eller fortsätta. En ny körning sparar en ny version.",
     "noUndoOther": "Ångra allt går inte för den här körningen."
   }
 }

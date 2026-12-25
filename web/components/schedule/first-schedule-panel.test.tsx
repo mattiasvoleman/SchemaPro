@@ -46,6 +46,7 @@ const run = (over: Partial<FirstScheduleRun> = {}): FirstScheduleRun => ({
   canContinue: false,
   canUndo: true,
   changed: null,
+  publishedSince: null,
   ...over,
 });
 
@@ -187,6 +188,15 @@ describe("FirstSchedulePanel: while it goes", () => {
     expect((await screen.findByTestId("first-schedule-phase")).textContent).toBe(sentence);
   });
 
+  it("says that a board somebody works on makes the run take longer, before it is started and while it goes", async () => {
+    mount(null);
+    expect(await screen.findByText(sv.firstSchedule.busyNote)).toBeInTheDocument();
+    cleanup();
+    mount(run({ status: "RUNNING", phase: "ROOM", round: 1, rounds: 2, finishedAt: null, canUndo: false }));
+    await screen.findByTestId("first-schedule-phase");
+    expect(screen.getByText(new RegExp(sv.firstSchedule.busyNote))).toHaveTextContent(`${sv.firstSchedule.leaveNote} ${sv.firstSchedule.busyNote}`);
+  });
+
   it("offers no second stop while it stops, and no button to a reader", async () => {
     mount(run({ status: "STOPPING", finishedAt: null }));
     expect(await screen.findByRole("button", { name: "Stoppa" })).toBeDisabled();
@@ -232,6 +242,43 @@ describe("FirstSchedulePanel: when it has ended", () => {
     cleanup();
     mount(run({ status: "FAILED", errorCode: "SOMETHING_ELSE", canContinue: true }));
     expect(await screen.findByText("Körningen avbröts (SOMETHING_ELSE). Det som lagts står kvar.")).toBeInTheDocument();
+  });
+
+  it("says of a run the board was too busy for that it can be continued, and of a brick whose write was missed that the board changed", async () => {
+    mount(run({ status: "FAILED", errorCode: "FIRST_SCHEDULE_BOARD_BUSY", canContinue: true }));
+    expect(await screen.findByText(sv.firstSchedule.failed.FIRST_SCHEDULE_BOARD_BUSY)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fortsätt" })).toBeInTheDocument();
+    cleanup();
+    mount(run({ status: "STOPPED", laid: 39, canContinue: true, leftover: [{ postId: "p", studentGroupId: "g1", subjectId: "ma", reason: "BOARD_CHANGED", count: 1 }] }));
+    expect(await screen.findByText("Brädet ändrades just när de skulle läggas. Kör igen för resten.")).toBeInTheDocument();
+  });
+
+  it("offers no *Fortsätt* to a stopped or broken-off run whose version is removed, and says why neither way is there", async () => {
+    for (const status of ["STOPPED", "FAILED"] as const) {
+      mount(run({ status, canContinue: false, canUndo: false, versionId: null }));
+      expect((await screen.findByTestId("first-schedule-no-undo")).textContent).toBe(sv.firstSchedule.noUndoNoVersionContinue);
+      expect(screen.queryByRole("button", { name: "Fortsätt" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Ny körning" })).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it.each([
+    ["DIRECT", "sv", sv.firstSchedule.undoPublishedDirect],
+    ["DRAFT", "sv", sv.firstSchedule.undoPublishedDraft],
+    ["DIRECT", "en", en.firstSchedule.undoPublishedDirect],
+    ["DRAFT", "en", en.firstSchedule.undoPublishedDraft],
+  ] as const)("says before *Ångra allt* that what was published (%s, %s) leaves the calendar too", async (publishedSince, locale, sentence) => {
+    mount(run({ publishedSince }), {}, locale);
+    const words = locale === "sv" ? sv : en;
+    fireEvent.click(await screen.findByRole("button", { name: words.firstSchedule.undo }));
+    expect((await screen.findByRole("dialog")).textContent).toContain(` ${sentence}`);
+  });
+
+  it("says nothing of the calendar when nothing was published since the run began", async () => {
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    expect((await screen.findByRole("dialog")).textContent).not.toContain("kalendern");
   });
 
   it("continues a run that can be, through the question of Direkt", async () => {

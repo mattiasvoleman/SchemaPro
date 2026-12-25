@@ -37,7 +37,7 @@ import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 const BOARD_READS = ["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"];
 
 /** The errors the panel words itself for a run that was broken off; the row keeps a code and never a sentence in the reader's language. */
-const BROKEN = ["FIRST_SCHEDULE_ABANDONED", "FIRST_SCHEDULE_INTERRUPTED", "FIRST_SCHEDULE_FAILED", "DIRECT_REACH_UNANSWERED"] as const;
+const BROKEN = ["FIRST_SCHEDULE_ABANDONED", "FIRST_SCHEDULE_INTERRUPTED", "FIRST_SCHEDULE_BOARD_BUSY", "FIRST_SCHEDULE_FAILED", "DIRECT_REACH_UNANSWERED"] as const;
 
 type Guard = <T>(run: () => Promise<T>, options?: { change?: DirectReachChange; academicYearId?: string }) => Promise<T>;
 
@@ -205,7 +205,12 @@ function Body({
           open={confirming}
           onOpenChange={setConfirming}
           title={t("undoTitle")}
-          description={t("undoBody", { time: runInstant(run.createdAt, locale), placed: run.placed, moved: run.moved })}
+          description={[
+            t("undoBody", { time: runInstant(run.createdAt, locale), placed: run.placed, moved: run.moved }),
+            run.publishedSince === null ? null : t(run.publishedSince === "DIRECT" ? "undoPublishedDirect" : "undoPublishedDraft"),
+          ]
+            .filter(Boolean)
+            .join(" ")}
           confirmLabel={t("undoConfirm")}
           onConfirm={() => {
             setConfirming(false);
@@ -226,6 +231,7 @@ function StartForm({ mayMove, onMayMove, onStart, busy, writable, before }: { ma
       {before}
       <p className="max-w-prose text-sm">{t("intro")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
+      <p className="max-w-prose text-sm text-muted-foreground">{t("busyNote")}</p>
       {writable ? (
         <div data-writes="SCHEMALAGGNING" className="space-y-2">
           <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-0">
@@ -282,7 +288,9 @@ function Progress({ run, onStop, busy, writable }: { run: FirstScheduleRun; onSt
         </>
       ) : null}
       <p className="text-xs text-muted-foreground">{run.startedBy ? t("startedBy", { time, name: run.startedBy }) : t("startedAt", { time })}</p>
-      <p className="max-w-prose text-xs text-muted-foreground">{t("leaveNote")}</p>
+      <p className="max-w-prose text-xs text-muted-foreground">
+        {t("leaveNote")} {t("busyNote")}
+      </p>
       {writable ? (
         <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy || run.status === "STOPPING"} onClick={onStop} data-writes="SCHEMALAGGNING">
           {t("stop")}
@@ -382,6 +390,10 @@ function whyNoUndo(t: Words, run: FirstScheduleRun, locale: string): string | nu
     if (at === null) return t("noUndoChangedWhile");
     return by === null ? t("noUndoChangedUnnamed", { time: runInstant(at, locale) }) : t("noUndoChanged", { time: runInstant(at, locale), name: by });
   }
-  if (run.versionId === null) return run.placed === 0 && run.moved === 0 ? t("noUndoNothing") : t("noUndoNoVersion");
+  if (run.versionId === null) {
+    // A stopped or broken-off run that cannot be continued either has had its version removed: the button that is not there is said too.
+    if (!run.canContinue && (run.status === "STOPPED" || run.status === "FAILED")) return t("noUndoNoVersionContinue");
+    return run.placed === 0 && run.moved === 0 ? t("noUndoNothing") : t("noUndoNoVersion");
+  }
   return t("noUndoOther");
 }
