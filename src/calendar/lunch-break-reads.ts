@@ -182,7 +182,6 @@ export async function readLunchBreakRule(
         academicYearId,
         dayOfWeek: weekday,
         isParked: false,
-        ...(range ? { AND: [{ OR: [{ startDate: null }, { startDate: { lte: new Date(`${range.to}T00:00:00.000Z`) } }] }, { OR: [{ endDate: null }, { endDate: { gte: new Date(`${range.from}T00:00:00.000Z`) } }] }] } : {}),
       },
       select: {
         id: true,
@@ -202,7 +201,7 @@ export async function readLunchBreakRule(
         _count: { select: { participants: true } },
       },
     });
-  const rows = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}${range ? `|${range.from}|${range.to}` : ''}`, readStanding) : await readStanding();
+  const rows = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
   const standing = rows.filter(inRange);
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes
   // lessons writes a förläggning. With them, in the same statement, the school's own hours: a class's reservations and the frames (lunch-year-reads.ts), which narrow where a break may start.

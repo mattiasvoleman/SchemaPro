@@ -587,6 +587,23 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.deepEqual(await named('2095-08-15', '2095-08-21'), [], 'one odd week holds the odd lesson alone');
     assert.deepEqual(await named('2095-08-22', '2095-08-28'), [], 'and one even week the even one alone');
     assert.deepEqual(await named('2095-08-15', '2095-08-28'), ['LR 7A, tis'], 'two weeks hold both');
+
+    // A lesson that ends before the range, or starts after it, is not in it.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await lay(3, '11:00', '12:30', 'ALL_WEEKS');
+    await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-10-03', "endDate" = '2095-10-28' WHERE "academicYearId" = $1`, [year]);
+    assert.deepEqual(await named('2095-08-15', '2095-10-02'), [], 'before the lesson starts');
+    assert.deepEqual(await named('2095-10-29', '2096-06-10'), [], 'after it has ended');
+    assert.deepEqual(await named('2095-10-26', '2095-11-30'), ['LR 7A, ons'], 'its last Wednesday is in the range');
+    // A förläggning with a room is no lesson until one is written from it, and the publication writes none.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(
+      `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt")
+       SELECT $1, id, 3, '11:15', 60, $2, now() FROM "TeachingRequirements" WHERE "academicYearId" = $3 AND "studentGroupId" = $4 AND "subjectId" = $5`,
+      [s, room, year, g7a, matte],
+    );
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), [], 'the förläggning alone takes no break of the publication');
+    await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [s]);
   });
 }
 
