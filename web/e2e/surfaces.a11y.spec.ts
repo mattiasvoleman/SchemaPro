@@ -175,6 +175,11 @@ const SURFACES: Surface[] = [
       await mark(page, SWEDISH_7B);
     },
     trigger: (page, locale) => page.getByRole("button", { name: say(locale, "timetable.bulkSwap"), exact: true }),
+    // As in gor-plats below: the preview comes with a request after the dialog, and the tree is read with it in.
+    state: async (page, dialog, locale) => {
+      await expect(dialog.getByRole("list", { name: say(locale, "swaps.pair.title"), exact: true })).toBeVisible();
+      return dialog;
+    },
     tree: true,
   },
   {
@@ -194,6 +199,8 @@ const SURFACES: Surface[] = [
       await page.keyboard.press("Enter");
       const room = page.getByRole("dialog", { name: say(locale, "swaps.dropOffers.roomTitle"), exact: true });
       await expect(room).toBeVisible();
+      // The proposals come with a request after the dialog: the tree is read with them in (read before them, it lacked all 41 of their lines on a busy machine).
+      await expect(room.getByRole("list", { name: say(locale, "swaps.room.title"), exact: true })).toBeVisible();
       return room;
     },
     tree: true,
