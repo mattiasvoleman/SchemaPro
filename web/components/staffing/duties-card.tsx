@@ -42,6 +42,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { withEnd, withStart } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /** Radix Select cannot hold "": the "none" choice of the two optional pickers. */
@@ -494,7 +495,7 @@ export function DutiesCard({
                         type="time"
                         step={300}
                         value={slot.startTime}
-                        onChange={(event) => patchSlot(index, { startTime: event.target.value })}
+                        onChange={(event) => patchSlot(index, withStart(slot, event.target.value))}
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -504,7 +505,7 @@ export function DutiesCard({
                         type="time"
                         step={300}
                         value={slot.endTime}
-                        onChange={(event) => patchSlot(index, { endTime: event.target.value })}
+                        onChange={(event) => patchSlot(index, withEnd(slot, event.target.value))}
                       />
                     </div>
                     <Button
@@ -528,7 +529,8 @@ export function DutiesCard({
                     // The next weekday at the same time: the rastvakt on
                     // Monday, Wednesday and Friday is two clicks and two days.
                     const next = String(Math.min(7, Number(last.dayOfWeek) + 1));
-                    patch({ slots: [...draft.slots, { ...last, dayOfWeek: next }] });
+                    // The clocks alone: a new row is a new time, so its End follows its Start (lib/end-follows-start.ts).
+                    patch({ slots: [...draft.slots, { dayOfWeek: next, startTime: last.startTime, endTime: last.endTime }] });
                   }}
                 >
                   <Plus />

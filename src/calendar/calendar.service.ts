@@ -29,6 +29,7 @@ import {
 import { rastsForSpan } from './rasts-for-span';
 import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
 import { asModelError } from './materialise-refusals';
+import { createBreather } from '../common/breather';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
@@ -517,7 +518,10 @@ export class CalendarService {
       });
     }
 
+    // A läsår is a couple of hundred dates and every lesson, meal and rast of a date is converted to the school's time zone: given back between dates, or nobody else is answered meanwhile.
+    const breathe = createBreather();
     for (const date of iterateDates(fromDate, toDate)) {
+      await breathe();
       const weekday = isoWeekday(date);
 
       for (const { sitting, window } of sittingsByWeekday.get(weekday) ?? []) {

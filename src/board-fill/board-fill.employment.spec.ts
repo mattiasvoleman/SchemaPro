@@ -7,9 +7,11 @@ import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.servi
 import type { PrismaService } from '../database/prisma.service';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
+import * as breather from '../common/breather';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { BoardFillService } from './board-fill.service';
 import { fillByMoving } from './fill-move';
+import { FillReads } from './fill-reads';
 
 /*
  * A proposal ranks every start by a cost that counts a teacher's days and stretch against the limits of their post, which is HR data (access-log.ts: a teacher's
@@ -73,6 +75,40 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
     const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
     expect(proposal.placed.length).toBe(2);
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
+  });
+
+  it('asks the judge with the proposal’s breather, for the bricks and for the moves: a set asked about at once is answered from memory, and would hold the event loop', async () => {
+    (fillByMoving as jest.Mock).mockImplementation(async (_world, _window, _laid, left, options) => {
+      await options.judge([[]], {}, new Set());
+      return { placed: [], moved: [], left, cut: false, stats: {} };
+    });
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+    const calls = (judgeLessons as jest.Mock).mock.calls as unknown[][];
+    // Two bricks asked one at a time, and the set of moves.
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const call of calls) expect(call[4]).toHaveProperty('breathe', expect.any(Function));
+  });
+
+  it('gives the loop back between the steps that build the world, before any planner counts: those are the long stretches outside the loops', async () => {
+    const order: string[] = [];
+    const spy = jest.spyOn(breather, 'createBreather').mockReturnValue(async () => {
+      order.push('pause');
+    });
+    const possible = (service as unknown as { possible: { worldFactsOf: jest.Mock; worldOf: jest.Mock } }).possible;
+    possible.worldFactsOf.mockImplementation(async () => {
+      order.push('facts');
+      return { closedWeeks: null, sharedRooms: new Set<string>() };
+    });
+    possible.worldOf.mockImplementation(async () => {
+      order.push('world');
+      return { rooms: [], wishes: [], needsOf: () => null };
+    });
+    (FillReads.prototype.warm as jest.Mock).mockImplementation(async () => {
+      order.push('warm');
+    });
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
+    spy.mockRestore();
+    expect(order.slice(0, 6)).toEqual(['pause', 'facts', 'pause', 'world', 'pause', 'warm']);
   });
 
   it('records nothing when no teacher of a costed brick has a limit on the post', async () => {

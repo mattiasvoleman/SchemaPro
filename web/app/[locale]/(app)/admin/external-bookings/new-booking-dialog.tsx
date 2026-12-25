@@ -35,6 +35,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { ContactFields } from "./contact-fields";
 import { DayTable } from "./day-table";
+import { withEnd, withStart } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /*
@@ -293,10 +294,10 @@ function NewBookingForm({ onClose }: { onClose: () => void }) {
             />
           </FormField>
           <FormField id="ext-start-time" label={t("startTime")} error={ruleError("startTime")}>
-            <Input type="time" className="tabular-nums" value={form.startTime} onChange={(event) => set({ startTime: event.target.value })} />
+            <Input type="time" className="tabular-nums" value={form.startTime} onChange={(event) => set(withStart(form, event.target.value))} />
           </FormField>
           <FormField id="ext-end-time" label={t("endTime")} error={ruleError("endTime")}>
-            <Input type="time" className="tabular-nums" value={form.endTime} onChange={(event) => set({ endTime: event.target.value })} />
+            <Input type="time" className="tabular-nums" value={form.endTime} onChange={(event) => set(withEnd(form, event.target.value))} />
           </FormField>
         </div>
       </fieldset>

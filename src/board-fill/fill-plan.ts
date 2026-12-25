@@ -1,5 +1,6 @@
 import { byScore, costOf, lockLeavesNoRoom, prepare, probeAt, roomsByFit, type CostedStart, type PossibleSubject, type PossibleWorld, type RoomFact, type WishRow } from '../calendar/possible-times';
 import type { ClosedWeeks } from '../calendar/school-weeks';
+import { createBreather, type Breathe } from '../common/breather';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { widestCorridor } from '../swaps/changeover';
 import { SwapContext } from '../swaps/swap-context';
@@ -83,6 +84,8 @@ export interface FillOptions {
    * constraints and meals name, and a class gets a lesson at the start of its day and one that ends at its end, and no lesson beside them. Absent: no (the call as it was).
    */
   growStarts?: boolean;
+  /** Gives the event loop back between units of work (common/breather.ts): one for the whole proposal. Absent: the planner's own. */
+  breathe?: Breathe;
   /** After this long no new brick is begun: the rest are `left` with the reason TIME. Absent: no limit. */
   budgetMs?: number;
   /**
@@ -381,6 +384,7 @@ const SCARCE_ROOMS = 3;
  */
 export async function planFill(world: FillWorld, bricks: readonly FillBrick[], window: { days: readonly number[]; fromMinutes: number; toMinutes: number }, options: FillOptions): Promise<FillPlan> {
   const now = options.now ?? Date.now;
+  const breathe = options.breathe ?? createBreather();
   const began = now();
   const stats: FillPlan['stats'] = { bricks: bricks.length, worlds: 0, elapsedMs: 0, worldMs: 0, probeMs: 0, costMs: 0, judgeMs: 0, orderingProbes: 0 };
   const placed: FillPlaced[] = [];
@@ -404,20 +408,22 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   const refused: Array<{ entry: FillLeft; asked: Set<string> }> = [];
 
   /** The judge's word on a start of a brick (true when there is no judge: the prune's word stands). */
-  const accepts = async (brick: FillBrick, start: Start): Promise<boolean> =>
-    options.judge
+  const accepts = async (brick: FillBrick, start: Start): Promise<boolean> => {
+    await breathe();
+    return options.judge
       ? await options.judge({ brick, dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, endMinutes: start.startMinutes + lengthOf(brick), roomId: start.roomId })
       : true;
+  };
 
   /** The starts of a brick, best first: the written cost in the world given, or the order they come in when the choice is the earliest. */
-  const rankStarts = (world: PossibleWorld, subject: PossibleSubject, brick: FillBrick, starts: readonly Start[]): Array<{ start: Start; costed: CostedStart | null }> => {
+  const rankStarts = async (world: PossibleWorld, subject: PossibleSubject, brick: FillBrick, starts: readonly Start[]): Promise<Array<{ start: Start; costed: CostedStart | null }>> => {
     if (options.choice === 'EARLIEST') return starts.map((start) => ({ start, costed: null }));
-    return starts
-      .map((start) => ({
-        start,
-        costed: costOf(world, subject, { dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, rooms: new Map([[brick.lesson.id, start.roomId]]), roomChanged: false }),
-      }))
-      .sort((a, b) => byScore(a.costed!, b.costed!));
+    const ranked: Array<{ start: Start; costed: CostedStart | null }> = [];
+    for (const start of starts) {
+      await breathe();
+      ranked.push({ start, costed: costOf(world, subject, { dayOfWeek: start.dayOfWeek, startMinutes: start.startMinutes, rooms: new Map([[brick.lesson.id, start.roomId]]), roomChanged: false }) });
+    }
+    return ranked.sort((a, b) => byScore(a.costed!, b.costed!));
   };
   const startKey = (start: Start): string => `${start.dayOfWeek}|${start.startMinutes}|${start.roomId ?? ''}`;
 
@@ -461,6 +467,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     stats.worldMs += now() - started;
     return built;
   };
+  await breathe();
   let possible = build();
 
   /** The free starts each brick had when it was last counted (the incremental order and KEEP_OPEN read them). */
@@ -478,7 +485,10 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
 
   // The static orders are settled before anything is laid; the incremental one counts once here and again for the bricks a laid lesson touches.
   if (options.order === 'FEWEST_ONCE') {
-    for (const brick of remaining) counts.set(brick.key, count(brick, true));
+    for (const brick of remaining) {
+      await breathe();
+      counts.set(brick.key, count(brick, true));
+    }
     remaining.sort(byCount);
   }
   const needs = new Map<string, Needs>();
@@ -487,6 +497,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   const everyBrickTouched = options.order === 'FEWEST' && world.data.groups.some((group) => group.replacesSubjectId !== null);
   if (options.order === 'FEWEST') {
     for (const brick of remaining) {
+      await breathe();
       const own = possible.needsOf(brick.lesson);
       const allowed = own === null ? [] : roomsByFit(possible.rooms, own, undefined, possible.lockedRoomsOf?.(brick.lesson, own) ?? null);
       needs.set(brick.key, {
@@ -498,11 +509,12 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     }
   }
   /** After a lesson is laid: the bricks it can have taken a start from are counted again. */
-  const recountAfter = (lesson: SwapLesson): void => {
+  const recountAfter = async (lesson: SwapLesson): Promise<void> => {
     const teachers = new Set([lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null));
     const reach = new Set<string>();
     for (const groupId of [lesson.studentGroupId, ...lesson.extraGroupIds]) for (const other of related!.get(groupId) ?? [groupId]) reach.add(other);
     for (const brick of remaining) {
+      await breathe();
       const own = needs.get(brick.key)!;
       const touched =
         everyBrickTouched ||
@@ -514,6 +526,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
   };
 
   while (remaining.length > 0) {
+    await breathe();
     if (options.budgetMs !== undefined && now() - began > options.budgetMs) {
       for (const brick of remaining) left.push({ brick, reason: 'TIME', freeStarts: -1 });
       remaining = [];
@@ -521,7 +534,10 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     }
     let next: FillBrick;
     if (options.order === 'FEWEST_EXACT') {
-      for (const brick of remaining) counts.set(brick.key, count(brick, true));
+      for (const brick of remaining) {
+        await breathe();
+        counts.set(brick.key, count(brick, true));
+      }
       next = [...remaining].sort(byCount)[0]!;
     } else if (options.order === 'FEWEST') {
       next = [...remaining].sort(byCount)[0]!;
@@ -542,7 +558,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     }
 
     probeStart = now();
-    let ordered = rankStarts(possible, subject, next, starts);
+    let ordered = await rankStarts(possible, subject, next, starts);
     if (options.choice === 'KEEP_OPEN' && options.order === 'FEWEST') {
       const reach = new Set<string>();
       for (const groupId of [next.lesson.studentGroupId, ...next.lesson.extraGroupIds]) for (const other of related!.get(groupId) ?? [groupId]) reach.add(other);
@@ -590,7 +606,8 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     const lesson = lay(next, chosen, starts.length);
     if (remaining.length > 0) {
       possible = build();
-      if (options.order === 'FEWEST') recountAfter(lesson);
+      await breathe();
+      if (options.order === 'FEWEST') await recountAfter(lesson);
     }
   }
 
@@ -606,6 +623,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     let roundProbeMs = 0;
     const timeIsOut = (): boolean => now() - began >= options.budgetMs!;
     remaining = refused.map((item) => item.entry.brick);
+    await breathe();
     possible = build();
     const patience = Math.max(1, options.secondRoundPatience ?? 8);
     const teacherPatience = Math.max(1, options.secondRoundTeacherPatience ?? 3);
@@ -614,6 +632,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
     /** Bricks in a row that were asked about all they could be, and none let through. */
     let fruitless = 0;
     for (const item of refused) {
+      await breathe();
       if (timeIsOut()) break;
       const brick = item.entry.brick;
       // A refusal is held against the people the brick has, not against its teacher alone: a brick of a teacher with a co-teacher is asked of the judge with both, and what the judge
@@ -623,7 +642,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
       if (teacher !== null && (teacherFruitless.get(teacher) ?? 0) >= teacherPatience) continue;
       const probedAt = now();
       const { subject, starts } = freeStartsOf(possible, brick, window, options.stepMinutes, points, true);
-      const ordered = rankStarts(possible, subject, brick, starts);
+      const ordered = await rankStarts(possible, subject, brick, starts);
       roundProbeMs += now() - probedAt;
       let found: { start: Start; costed: CostedStart | null; rank: number } | null = null;
       let questions = 0;
@@ -645,6 +664,7 @@ export async function planFill(world: FillWorld, bricks: readonly FillBrick[], w
       if (found !== null) {
         left.splice(left.indexOf(item.entry), 1);
         lay(brick, found, starts.length);
+        await breathe();
         possible = build();
         fruitless = 0;
         if (teacher !== null) teacherFruitless.set(teacher, 0);

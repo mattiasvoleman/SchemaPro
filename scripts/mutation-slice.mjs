@@ -814,8 +814,8 @@ export function exitCodeFor({ status, summary, ran, expected, floor, untested = 
 }
 
 /**
- * The minutes of Stryker from which a slice is warned about: two thirds of the mutation job's
- * 90 (quality-gates.yml). A job that goes past 90 is cancelled, and a cancelled night has no
+ * The minutes of Stryker from which a slice is warned about: half of the mutation job's
+ * 120 (quality-gates.yml). A job that goes past 120 is cancelled, and a cancelled night has no
  * score, no report and no measurement to make a new dealing from. The workflow's `interrupted`
  * job makes such a night red.
  */
@@ -824,7 +824,7 @@ export const SLOW_MINUTES = 60;
 /** The warning for a slice that took `minutes`, or null. */
 export function slowNote(n, minutes) {
   if (minutes < SLOW_MINUTES) return null;
-  return `Slice ${n} took ${Math.round(minutes)} minutes of mutation testing, over ${SLOW_MINUTES}, and the job is cancelled at 90: make a new dealing with --deal while its nights still finish.`;
+  return `Slice ${n} took ${Math.round(minutes)} minutes of mutation testing, over ${SLOW_MINUTES}, and the job is cancelled at 120: make a new dealing with --deal while its nights still finish.`;
 }
 
 /** What the summary says about how tonight's slice differs from the dealing. */
@@ -927,10 +927,11 @@ export const codeOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /**
  * What in stryker.conf.json only says which files are run, what is copied to the
- * sandbox and what becomes of the result. A setting that is new to this script
- * counts as one that can move a verdict or a time.
+ * sandbox and what becomes of the result, and dryRunTimeoutMinutes, which decides
+ * whether a run gets past its dry run and not what a run that did has measured. A
+ * setting that is new to this script counts as one that can move a verdict or a time.
  */
-const NOT_A_SETTING = new Set(['$schema', 'packageManager', 'mutate', 'ignorePatterns', 'thresholds', 'plugins', 'reporters', 'htmlReporter', 'jsonReporter', 'tempDirName']);
+const NOT_A_SETTING = new Set(['$schema', 'packageManager', 'mutate', 'ignorePatterns', 'thresholds', 'plugins', 'reporters', 'htmlReporter', 'jsonReporter', 'tempDirName', 'dryRunTimeoutMinutes']);
 
 /** The settings a score and a time are measured with: stryker.conf.json's, without its comments and NOT_A_SETTING. */
 export const settingsOf = (config) => Object.fromEntries(Object.entries(config).filter(([key]) => !NOT_A_SETTING.has(key) && !key.endsWith('_comment')));

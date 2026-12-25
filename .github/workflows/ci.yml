@@ -54,15 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -193,9 +194,16 @@ jobs:
               }
             }
             for (const name of unresolved) problems.push("dist requires " + name + ", which is not in the image");
+            // What main.js imports of the gateway, and all that those import, on the Node of the image. main.js itself would start it. The configuration is read later, and there is none.
+            const imported = has("dist/main.js") ? [...fs.readFileSync("dist/main.js", "utf8").matchAll(/\brequire\(\s*"\.\/([^"]+)"\s*\)/g)].map((match) => match[1]) : [];
+            if (!imported.includes("app.module")) problems.push("dist/main.js does not import app.module");
+            for (const name of imported) {
+              try { require("./dist/" + name); } catch (error) { problems.push("dist/" + name + " does not load: " + String(error.message).split("\n")[0]); }
+            }
             if (process.getuid() === 0) problems.push("the image runs as root");
             if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
-            console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
+            console.log("runtime stage: dist/main.js, " + imported.length + " imports of it load on node " + process.versions.node + ", production dependencies, no dev dependencies, user " + process.getuid());
+            process.exit(0);
           '
 
       # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
@@ -301,20 +309,19 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 24, not 20 like the other jobs: the Vitest suite runs jsdom 30,
-      # whose undici 8 does an unguarded
+      # Node 24, as every other job. The Vitest suite needs 22.10 at the least:
+      # jsdom 30's undici 8 does an unguarded
       #   const { markAsUncloneable } = require('node:worker_threads')
-      # at import time. That binding only exists from Node 22.10, so on Node 20
-      # every jsdom worker dies with "webidl.util.markAsUncloneable is not a
-      # function" before a single test runs. 24 is the active LTS and the
-      # version the suite is developed against.
+      # at import time, and without it every jsdom worker dies with
+      # "webidl.util.markAsUncloneable is not a function" before a test runs.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -399,20 +406,20 @@ jobs:
           path: web/playwright-report/
           retention-days: 14
 
-  # WCAG 2.1 AA (§2), zero automated violations: the `a11y` project of web/playwright.config.ts, in two halves of its own (A11y-2: with every button pressed it was 38 of the web job's
-  # 65 minutes). `--shard` deals out the project's tests by their number, not their time, so the halves do not take as long as each other; that they are together the whole project is
-  # Playwright's doing, and src/ci-a11y-shards.spec.ts holds that nothing here makes them less than that. The name begins with "Web — " as the job they came from: the merge chain
-  # reads the checks by their families.
+  # WCAG 2.1 AA (§2), zero automated violations: the `a11y` project of web/playwright.config.ts, in three shards of its own (A11y-2: with every button pressed it was 38 of the web job's
+  # 65 minutes). `--shard` deals out the project's tests by their number, not their time, in the order of the files: the crawl of every page's buttons, which is most of the time, is three
+  # files, one in each shard's part of the list (web/e2e/overlays-crawl.ts, A11y-3). That the shards are together the whole project is Playwright's doing, and
+  # src/ci-a11y-shards.spec.ts holds that nothing here makes them less than that. The name begins with "Web — " as the job they came from: the merge chain reads the checks by their families.
   a11y:
-    name: Web — accessibility (${{ matrix.shard }}/2)
+    name: Web — accessibility (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # A limit for a hang. Measured on the first run of the two halves (2026-12-25): 1/2 takes 8.6 minutes and 2/2, which has the crawl, 29.5.
+    # A limit for a hang. Two shards took 9 and 43 minutes with the whole crawl in the second (2026-12-25); the three are to stay under 30.
     timeout-minutes: 60
     strategy:
-      # Both halves report: one that fails does not cancel the other.
+      # Every shard reports: one that fails does not cancel the others.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -434,12 +441,12 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: web
 
-      # Playwright builds the app itself (playwright.config.ts: in CI mode its web server is `npm run build && npm run start`), so each half tries a production build of this commit,
-      # as the one job did. Built here and not once in a job before: the halves start at once, and no build is carried between machines.
+      # Playwright builds the app itself (playwright.config.ts: in CI mode its web server is `npm run build && npm run start`), so each shard tries a production build of this commit,
+      # as the one job did. Built here and not once in a job before: the shards start at once, and no build is carried between machines.
       # --global-timeout is Playwright's own end of the run (50 minutes), before the job's, so that a hang is reported: a crawl test may take 22 minutes and is tried three times, and a job cut
-      # off at its limit may leave no report. One retry less would not do: the crawl's tests start up to minute 25 of the slower half.
+      # off at its limit may leave no report. One retry less would not do: the crawl's tests start late in the second shard.
       - name: Accessibility (axe-core)
-        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/2 --global-timeout=3000000
+        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/3 --global-timeout=3000000
         working-directory: web
 
       - name: Upload Playwright report
@@ -524,15 +531,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -1054,15 +1062,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -1708,15 +1717,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -1812,11 +1822,12 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever

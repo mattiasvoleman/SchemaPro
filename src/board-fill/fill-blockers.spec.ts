@@ -57,44 +57,83 @@ const closed = (teacher: string, day: number): SwapData['constraints'][number] =
   startMinutes: 0,
   endMinutes: 1440,
 });
-const said = (world: FillWorld, brick: FillBrick, proposed: string[] = []) => whatStandsInTheWay(world, WINDOW, [brick], new Set(proposed), { stepMinutes: 60 }).get(brick.key)!;
-const told = (times: ReturnType<typeof said>) => times.map((time) => [time.dayOfWeek, time.startMinutes, time.by.map((blocker) => [blocker.lessonId, blocker.what, blocker.locked])]);
+const said = async (world: FillWorld, brick: FillBrick, proposed: string[] = []) => (await whatStandsInTheWay(world, WINDOW, [brick], new Set(proposed), { stepMinutes: 60 })).get(brick.key)!;
+const told = (times: Awaited<ReturnType<typeof said>>) => times.map((time) => [time.dayOfWeek, time.startMinutes, time.by.map((blocker) => [blocker.lessonId, blocker.what, blocker.locked])]);
 
 describe('what stands in the way of a brick that was left (E15)', () => {
-  it('begins on no brick once its time is spent: the bricks it did not reach have no row, and the ones before have theirs', () => {
+  it('begins on no brick once its time is spent: the bricks it did not reach have no row, and the ones before have theirs', async () => {
     const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
     let clock = 0;
     // The clock moves one tick each time it is read: the first brick is begun on, the second is not.
-    const out = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 1, now: () => clock++ });
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 1, now: () => clock++ });
     expect([...out.keys()]).toEqual(['k1']);
     expect(told(out.get('k1')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
   });
 
-  it('says the lesson that holds a time and what it holds: the teacher first, then the room, else the class', () => {
+  it('spends its time on its own counting, not on what it waited for other requests', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    let clock = 0;
+    let away = 0;
+    // Every pause is a hundred ticks of other requests' work: the budget of fifty is not touched by them.
+    const breathe = Object.assign(
+      async () => {
+        clock += 100;
+        away += 100;
+      },
+      { away: () => away },
+    );
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 50, now: () => clock, breathe });
+    expect([...out.keys()]).toEqual(['k1', 'k2']);
+  });
+
+  it('waits for other requests ten seconds at most, so that the proposal’s transaction still ends', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    let clock = 0;
+    let away = 0;
+    const breathe = Object.assign(
+      async () => {
+        clock += 4_000;
+        away += 4_000;
+      },
+      { away: () => away },
+    );
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U'), brickOf('k3', 'c1', 'V')], new Set(), { stepMinutes: 60, deadline: 50, now: () => clock, breathe });
+    // Every pause is four seconds of others' work. Before the first brick 8 s have been waited, all left out; while it is told of far more, of which 10 s are: the time is up at the second.
+    expect([...out.keys()]).toEqual(['k1']);
+  });
+
+  it('leaves out its own waiting and not what the breather had waited before the sentences began', async () => {
+    const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
+    const breathe = Object.assign(async () => {}, { away: () => 1_000 });
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T')], new Set(), { stepMinutes: 60, deadline: 50, now: () => 100, breathe });
+    expect(out.size).toBe(0);
+  });
+
+  it('says the lesson that holds a time and what it holds: the teacher first, then the room, else the class', async () => {
     const room = { id: 'r1', name: 'Sal 1', capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null, building: null };
     const needs = { studentGroupSize: 3, minGradeLevel: 7, maxGradeLevel: 7, requiredRoomTypeId: null };
     // Monday 08:00 the brick's teacher teaches another class; Monday 09:00 another class holds the only room; Tuesday 08:00 the brick's class has a lesson.
     const world = { ...worldWith([lessonOf('A', 'c2', 1, 480, { teacherId: 'T', roomId: 'r9' }), lessonOf('B', 'c3', 1, 540, { roomId: 'r1' }), lessonOf('C', 'c1', 2, 480)], { constraints: [] }), rooms: [room], needsOf: () => needs };
-    const all = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T')], new Set(), { stepMinutes: 60 }).get('k1')!;
+    const all = (await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T')], new Set(), { stepMinutes: 60 })).get('k1')!;
     expect(all).toHaveLength(FILL_BLOCKED_TIMES);
-    const each = [1, 2].flatMap((day) => [480, 540].map((start) => ({ day, start }))).map(({ day, start }) => {
+    const each = await Promise.all([1, 2].flatMap((day) => [480, 540].map((start) => ({ day, start }))).map(async ({ day, start }) => {
       // Each time on its own, by shutting the teacher out of the others.
       const only = { ...world, data: { ...world.data, lessons: world.data.lessons.filter((lesson) => lesson.dayOfWeek === day && lesson.startMinutes === start) } };
-      return told(said(only, brickOf('k1', 'c1', 'T')));
-    });
+      return told(await said(only, brickOf('k1', 'c1', 'T')));
+    }));
     expect(each).toEqual([[[1, 480, [['A', 'TEACHER', false]]]], [[1, 540, [['B', 'ROOM', false]]]], [[2, 480, [['C', 'CLASS', false]]]], []]);
   });
 
-  it('counts a co-teacher on either side as the teacher', () => {
+  it('counts a co-teacher on either side as the teacher', async () => {
     const lessons = [lessonOf('A', 'c2', 1, 480, { teacherId: 'x', coTeacherId: 'T' }), lessonOf('B', 'c3', 1, 540, { teacherId: 'Y' })];
     const world = worldWith(lessons, { constraints: [closed('T', 2), closed('Y', 2)] });
-    expect(told(said(world, brickOf('k1', 'c1', 'T', { coTeacherId: 'Y' })))).toEqual([
+    expect(told(await said(world, brickOf('k1', 'c1', 'T', { coTeacherId: 'Y' })))).toEqual([
       [1, 480, [['A', 'TEACHER', false]]],
       [1, 540, [['B', 'TEACHER', false]]],
     ]);
   });
 
-  it('says the times with the fewest lessons in the way first, then those with the fewest locked, and no more than two', () => {
+  it('says the times with the fewest lessons in the way first, then those with the fewest locked, and no more than two', async () => {
     const lessons = [
       // Monday 08:00: two lessons (the class's and the teacher's). Monday 09:00: one locked. Tuesday 08:00: one not locked. Tuesday 09:00: one not locked.
       lessonOf('A', 'c1', 1, 480),
@@ -103,30 +142,30 @@ describe('what stands in the way of a brick that was left (E15)', () => {
       lessonOf('U', 'c1', 2, 480),
       lessonOf('V', 'c1', 2, 540),
     ];
-    const times = said(worldWith(lessons), brickOf('k1', 'c1', 'T'));
+    const times = await said(worldWith(lessons), brickOf('k1', 'c1', 'T'));
     expect(times).toHaveLength(2);
     expect(times.map((time) => time.by.map((blocker) => blocker.lessonId))).toEqual([['U'], ['V']]);
     // With one unlocked time only, the locked one is said before the one with two lessons.
-    expect(said(worldWith(lessons.filter((lesson) => lesson.id !== 'V'), { constraints: [] }), brickOf('k1', 'c1', 'T')).map((time) => time.by.map((blocker) => [blocker.lessonId, blocker.locked]))).toEqual([[['U', false]], [['L', true]]]);
+    expect((await said(worldWith(lessons.filter((lesson) => lesson.id !== 'V'), { constraints: [] }), brickOf('k1', 'c1', 'T'))).map((time) => time.by.map((blocker) => [blocker.lessonId, blocker.locked]))).toEqual([[['U', false]], [['L', true]]]);
   });
 
-  it('lists no time a rule shuts and none that nobody holds', () => {
+  it('lists no time a rule shuts and none that nobody holds', async () => {
     const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [closed('T', 2)] });
     // Monday 09:00 is free and Tuesday is shut: Monday 08:00 alone is held.
-    expect(told(said(world, brickOf('k1', 'c1', 'T')))).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
-    expect(said(worldWith([], { constraints: [closed('T', 1), closed('T', 2)] }), brickOf('k1', 'c1', 'T'))).toEqual([]);
+    expect(told(await said(world, brickOf('k1', 'c1', 'T')))).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
+    expect(await said(worldWith([], { constraints: [closed('T', 1), closed('T', 2)] }), brickOf('k1', 'c1', 'T'))).toEqual([]);
   });
 
-  it('gives a brick of the proposal no lesson id, and keeps its subject and class', () => {
+  it('gives a brick of the proposal no lesson id, and keeps its subject and class', async () => {
     const world = worldWith([lessonOf('fill:other', 'c1', 1, 480, { isLocked: true })], { constraints: [closed('T', 2)] });
-    expect(said(world, brickOf('k1', 'c1', 'T'), ['fill:other'])[0]!.by).toEqual([{ lessonId: null, subjectId: 's-fill:other', studentGroupId: 'c1', what: 'CLASS', locked: true }]);
+    expect((await said(world, brickOf('k1', 'c1', 'T'), ['fill:other']))[0]!.by).toEqual([{ lessonId: null, subjectId: 's-fill:other', studentGroupId: 'c1', what: 'CLASS', locked: true }]);
   });
 
-  it('answers each brick beside the same lessons, none of the bricks standing, and nothing for no bricks', () => {
+  it('answers each brick beside the same lessons, none of the bricks standing, and nothing for no bricks', async () => {
     const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
-    const two = whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60 });
+    const two = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60 });
     expect([...two.keys()]).toEqual(['k1', 'k2']);
     expect(told(two.get('k2')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
-    expect(whatStandsInTheWay(world, WINDOW, [], new Set(), { stepMinutes: 60 }).size).toBe(0);
+    expect((await whatStandsInTheWay(world, WINDOW, [], new Set(), { stepMinutes: 60 })).size).toBe(0);
   });
 });

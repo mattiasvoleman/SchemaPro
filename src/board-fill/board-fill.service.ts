@@ -12,6 +12,7 @@ import { grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { recordRead } from '../access-log/access-log';
+import { createBreather, type Breathe } from '../common/breather';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
@@ -304,6 +305,8 @@ export class BoardFillService {
   private async proposeIn(tx: PrismaClient, dto: FillProposeDto, user: AuthenticatedUser, batch?: WriteBatch): Promise<FillProposal> {
     {
       {
+        // One for the whole proposal: the API is one process, and every other request of it waits while this one counts (common/breather.ts).
+        const breathe = createBreather();
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         // The teachers of the bricks too: a teacher none of whose lessons stands is ranked by his day limit as well (g567 L-9).
         const data = await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) });
@@ -336,10 +339,13 @@ export class BoardFillService {
         // named on it and the weeks it runs. The proposal must ask the judge the same, or Ta in refuses (409) what the proposal said fitted.
         const own = await this.ownOfLessons(tx, bricks);
         const fillBricks: FillBrick[] = bricks.map((brick) => ({ key: keyOf(brick), lesson: withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')) }));
+        await breathe();
         const facts = await this.possible.worldFactsOf(tx, data);
         const initial = new SwapContext(data, { unplaced: fillBricks.map((brick) => brick.lesson), ...facts });
+        await breathe();
         const possible = await this.possible.worldOf(tx, data, initial, fillBricks.map((brick) => brick.lesson));
         const reads = new FillReads(data.lessons);
+        await breathe();
         await reads.warm(tx, data);
         const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
 
@@ -357,7 +363,8 @@ export class BoardFillService {
                 stepMinutes: 5,
                 starts: 'POINTS',
                 budgetMs: this.budgetMs,
-                judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads),
+                breathe,
+                judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
                 onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
               });
         const aroundBlocks = blocks.standing.length === 0 ? world : { ...world, data: { ...data, lessons: [...data.lessons, ...blocks.standing] } };
@@ -368,7 +375,8 @@ export class BoardFillService {
           starts: 'POINTS',
           growStarts: true,
           budgetMs: this.budgetMs - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
-          judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads),
+          breathe,
+          judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
           onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
         });
         const around = units.standing.length === 0 ? aroundBlocks : { ...aroundBlocks, data: { ...aroundBlocks.data, lessons: [...aroundBlocks.data.lessons, ...units.standing] } };
@@ -381,7 +389,8 @@ export class BoardFillService {
           growStarts: true,
           // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
           budgetMs: this.budgetMs - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
-          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true }))[0]!.ok,
+          breathe,
+          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true, breathe }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
@@ -397,7 +406,8 @@ export class BoardFillService {
             deadline: proposalStart + this.budgetMs,
             stepMinutes: 5,
             starts: 'POINTS',
-            judge: (sets, context, unplacedIds) => this.judgeMoves(tx, judgeWorld, context, sets, reads, unplacedIds),
+            breathe,
+            judge: (sets, context, unplacedIds) => this.judgeMoves(tx, judgeWorld, context, sets, reads, unplacedIds, breathe),
             onPlaced: (laidNow, movedNow) => {
               for (const change of movedNow) reads.relocate(change.before, change.after);
               reads.add({ ...laidNow.brick.lesson, dayOfWeek: laidNow.dayOfWeek, startMinutes: laidNow.startMinutes, endMinutes: laidNow.endMinutes, roomId: laidNow.roomId, isLocked: true });
@@ -435,12 +445,12 @@ export class BoardFillService {
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
         let inTheWay = new Map<string, FillBlockedTime[]>();
         try {
-          inTheWay = whatStandsInTheWay(
+          inTheWay = await whatStandsInTheWay(
             { ...around, data: { ...around.data, lessons: after } },
             window,
             leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
             proposed,
-            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS },
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS, breathe },
           );
         } catch (error) {
           Logger.warn(`Vad som står i vägen kunde inte läsas för förslaget: ${error instanceof Error ? error.message : String(error)}`, BoardFillService.name);
@@ -475,13 +485,14 @@ export class BoardFillService {
     card: readonly FillCandidate[],
     blockSoFar: readonly FillPlaced[],
     reads: FillReads,
+    breathe?: Breathe,
   ): Promise<boolean> {
     const beside = [...blockSoFar, ...card].map((entry) => ({ entry, lesson: { ...entry.brick.lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId } }));
     const items = card.map((candidate) => ({
       ...this.judgeItemOf(candidate),
       alongside: beside.filter((other) => other.entry !== candidate && other.lesson.dayOfWeek === candidate.dayOfWeek).map((other) => dayLessonOf(other.lesson)),
     }));
-    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true })).every((verdict) => verdict.ok);
+    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) })).every((verdict) => verdict.ok);
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -561,6 +572,7 @@ export class BoardFillService {
     sets: ReadonlyArray<readonly SwapMove[]>,
     reads: FillReads,
     unplacedIds: ReadonlySet<string>,
+    breathe?: Breathe,
   ): Promise<boolean[]> {
     const owner: number[] = [];
     const items = sets.flatMap((moves, index) => {
@@ -568,7 +580,7 @@ export class BoardFillService {
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true });
+    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) });
     const ok = sets.map(() => true);
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;

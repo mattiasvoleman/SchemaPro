@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import RastsPage from "./page";
@@ -108,6 +108,40 @@ describe("what the form sends", () => {
     expect(createMock).toHaveBeenCalledWith(
       expect.objectContaining({ requiresLessonBefore: true, dayOfWeek: null }),
     );
+  });
+
+  it("keeps the rast's length when the start moves, until the end has been written", async () => {
+    state.rasts = { data: [rast()], isLoading: false };
+    const user = userEvent.setup();
+    render(<RastsPage />);
+    await user.click(screen.getByRole("button", { name: "editRast(Förmiddagsrast)" }));
+    const [start, end] = [screen.getByLabelText("startTime"), screen.getByLabelText("endTime")];
+    fireEvent.change(start, { target: { value: "09:30" } });
+    expect(end).toHaveValue("09:50");
+    fireEvent.change(end, { target: { value: "10:05" } });
+    fireEvent.change(start, { target: { value: "09:00" } });
+    expect(end).toHaveValue("10:05");
+    await user.click(screen.getByRole("button", { name: "save" }));
+    expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({ startTime: "09:00", endTime: "10:05" }));
+    // What the window keeps of the length stays in the window.
+    expect(Object.keys(updateMock.mock.calls[0]![0] as object)).not.toContain("lengthMinutes");
+  });
+
+  it("starts afresh at the next opening: an end written last time does not stay put", async () => {
+    state.rasts = { data: [rast()], isLoading: false };
+    const user = userEvent.setup();
+    render(<RastsPage />);
+    await user.click(screen.getByRole("button", { name: "editRast(Förmiddagsrast)" }));
+    fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "10:05" } });
+    await user.click(screen.getByRole("button", { name: "cancel" }));
+    for (const opener of ["editRast(Förmiddagsrast)", "add"]) {
+      await user.click(screen.getByRole("button", { name: opener }));
+      const [start, end] = [screen.getByLabelText("startTime"), screen.getByLabelText("endTime")];
+      fireEvent.change(start, { target: { value: "09:00" } });
+      expect(end).toHaveValue("09:20");
+      fireEvent.change(end, { target: { value: "09:55" } });
+      await user.click(screen.getByRole("button", { name: "cancel" }));
+    }
   });
 
   it("leaves it off by default", async () => {

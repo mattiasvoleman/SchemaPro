@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { createBreather } from '../common/breather';
 import { PrismaService } from '../database/prisma.service';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
@@ -223,7 +224,8 @@ export class ScheduleVersionCheckService {
         this.masters,
         { academicYearId: version.academicYearId, schoolId: version.schoolId, basis },
         items,
-        { reads: new ConflictReads() },
+        // Answered from memory, one lesson after the other: without the pause the whole version is one stretch of the event loop.
+        { reads: new ConflictReads(), breathe: createBreather() },
       );
 
       // What the database does NOT refuse among the three it is said to (D1 compares overlapping times of a class, a teacher and a room that holds one lesson at a time):
