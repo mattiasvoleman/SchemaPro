@@ -114,6 +114,34 @@ interface BlockedTime {
 /** What the dialog's `layableAmong` does for the whole school: the bricks the fill lays (a block's cards whole, never a brick with no teacher). */
 const layableOf = (bricks: readonly Brick[]): Brick[] => bricks.filter((brick) => (brick.card !== undefined ? true : !brick.cannotPlace));
 
+/**
+ * How long the process could not answer anything else: the API would be the same process, so a stretch of pure counting holds up every other request. A timer every 20 ms notes how late it came;
+ * stretches over 250 ms are counted. `stop` answers the figures with the processor seconds the run took.
+ */
+function watchTheLoop(): () => { longestStallMs: number; stallsOver250ms: number; stalledMs: number; cpuSeconds: number } {
+  const step = 20;
+  let last = Date.now();
+  let longest = 0;
+  let count = 0;
+  let total = 0;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const late = now - last - step;
+    last = now;
+    if (late > longest) longest = late;
+    if (late > 250) {
+      count += 1;
+      total += late;
+    }
+  }, step);
+  const before = process.cpuUsage();
+  return () => {
+    clearInterval(timer);
+    const used = process.cpuUsage(before);
+    return { longestStallMs: longest, stallsOver250ms: count, stalledMs: total, cpuSeconds: Math.round((used.user + used.system) / 1e6) };
+  };
+}
+
 async function main(): Promise<void> {
   const ownerUrl = process.env['PROBE_OWNER_URL'] ?? process.env['DIRECT_URL'];
   if (!ownerUrl || !process.env['DATABASE_URL']) throw new Error('Set DIRECT_URL (or PROBE_OWNER_URL) to the table owner and DATABASE_URL to app_authenticated.');
@@ -191,6 +219,7 @@ async function main(): Promise<void> {
   const readTray = async (): Promise<Tray> => (await tray.trayOfYear(yearId, undefined, user, { withGrades: true })) as unknown as Tray;
   const named = (list: readonly Brick[]) => list.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth }));
 
+  const stopWatch = watchTheLoop();
   const first = await readTray();
   const all = first.tally.lessons;
   console.log(`# första schemat genom domaren ${new Date().toISOString()} label=${label} budget=${budgetMs} move=${moveCap} unlock=${unlock} makeRoom=${makeRoom} lektioner=${all} brickor=${first.bricks.length}`);
@@ -290,7 +319,7 @@ async function main(): Promise<void> {
   const blockedOf = new Map<string, BlockedTime[]>();
   const partOf = (brick: Pick<Brick, 'postId' | 'teacherId' | 'minutes'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}`;
   const row = (record: Record<string, unknown>): void => {
-    if (out) appendFileSync(out, `${JSON.stringify({ label, ...record })}\n`);
+    if (out) appendFileSync(out, `${JSON.stringify({ label, at: Date.now(), ...record })}\n`);
   };
 
   /** The most passes over what is left that may have been made: a run again (--again) is given as many as the first. */
@@ -791,7 +820,9 @@ async function main(): Promise<void> {
         totalProposeMs += ms;
         proposals += 1;
         pressLog.presses += 1;
-        row({ kind: 'one-press-round', pass: passBefore + at.pass, round: at.round, asked: proposal.asked, placed: proposal.placed.length, left: proposal.left.length, proposeMs: ms, load: uptime() });
+        const reasons: Record<string, number> = {};
+        for (const entry of proposal.left) reasons[entry.reason] = (reasons[entry.reason] ?? 0) + 1;
+        row({ kind: 'one-press-round', pass: passBefore + at.pass, round: at.round, asked: proposal.asked, placed: proposal.placed.length, left: proposal.left.length, reasons, truncated: proposal.truncated, proposeMs: ms, load: uptime() });
         return { proposal: { proposal, round }, asked: proposal.asked, placed: proposal.placed.length };
       },
       take: async (answer, at) => {
@@ -944,6 +975,8 @@ async function main(): Promise<void> {
     movedTotal,
     roomlessTotal,
     release: { released: releasedTotal, kept: keptFromRelease, ms: releaseMs },
+    // The process's own, the report's proposals included.
+    loop: stopWatch(),
     load: uptime(),
   };
   console.log(`# ${JSON.stringify(summary)}`);
