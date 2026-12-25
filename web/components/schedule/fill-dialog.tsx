@@ -710,17 +710,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       return false;
     } finally {
       setReleasing(null);
-      setHandedOverFor({ round: entry.versionId, ofAll });
+      // For all the rounds the caller says where the focus goes, once, when the last has answered.
+      if (!ofAll) setHandedOverFor({ round: entry.versionId, ofAll });
     }
   };
 
   /** "Lås upp omgången" for what stands locked in the way: every round's lessons that are still the school's, one round after the other. A move is then allowed, and the reader asks again. */
   const unlockRounds = async () => {
     setMayMove(true);
-    let all = true;
-    for (const entry of unreleased) all = (await handOverRound(entry, true)) && all;
+    let refused: string | null = null;
+    for (const entry of unreleased) if (!(await handOverRound(entry, true))) refused ??= entry.versionId;
+    // Refused: the focus goes back to the button for all of them, and when a later round that went through has taken that button with it, to the button of the first round that was refused.
+    setHandedOverFor({ round: refused ?? unreleased.at(-1)!.versionId, ofAll: true });
     // The proposal on the screen was made with the lessons locked: it says "locked" of lessons that no longer are, and the unlock has changed the board it was made on. The reader asks again.
-    if (all) show(null);
+    if (refused === null) show(null);
   };
 
   /**

@@ -16,7 +16,7 @@ import sv from "../messages/sv.json";
  * axe in both themes, fitting the phone, and, in Swedish at a desk, with the tree a screen reader is told held against e2e/aria-baselines/dialog-*.yml. Escape closes it and the focus is
  * back where it was opened from.
  *
- * What opens on a plain press, anywhere in the app, is tried by every page's own test (`overlays.a11y.spec.ts`); these are the ones that need the page put in a state first. The
+ * What opens on a plain press, anywhere in the app, is tried by every page's own test (`overlays-crawl.ts`); these are the ones that need the page put in a state first. The
  * same states are drawn and measured in the smoke specs (timetable-*.smoke.spec.ts, placement-write-in.smoke.spec.ts); what is asked here is only what the keyboard and the tree say.
  */
 

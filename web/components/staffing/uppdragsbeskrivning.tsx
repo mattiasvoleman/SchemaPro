@@ -213,7 +213,7 @@ export function Uppdragsbeskrivning({
         {assignments.length === 0 ? (
           <p>{t("noTeaching")}</p>
         ) : (
-          <TableScroll className="print:overflow-visible">
+          <TableScroll label={t("teachingCaption")} className="print:overflow-visible">
             <table className="w-full border-collapse">
               <caption className="sr-only">{t("teachingCaption")}</caption>
               <thead>
@@ -357,7 +357,7 @@ export function Uppdragsbeskrivning({
           <>
             {/* "Målet ovan är ett snitt" only where there is a target above. */}
             <p>{load.targetMinutesPerWeek === null ? t("postPeriodsIntroNoTarget") : t("postPeriodsIntro")}</p>
-            <TableScroll className="print:overflow-visible">
+            <TableScroll label={t("postPeriodsCaption")} className="print:overflow-visible">
               <table className="w-full border-collapse">
                 <caption className="sr-only">{t("postPeriodsCaption")}</caption>
                 <thead>
