@@ -518,16 +518,18 @@ export class SwapContext {
     if (this.lunchRule === null || landings.length === 0) return [];
     // What this context proposes is the machine's (the swap search, Gör plats, Möjliga tider, the fill): it takes no class's break on the board, and none Generera would be refused for. `own`: a
     // Byt plats of two lessons the person marked, their own edit, held to what Generera would be refused for and told the rest (the pair's preview).
-    const asked = landings.map(({ lesson, to }) => ({
-        id: lesson.id,
-        groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
-        slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes },
-        // The weeks it runs in are the lesson's own: a move changes the hour and not the weeks.
-        ...(lesson.startDate !== null || lesson.endDate !== null || (lesson.recurrence !== undefined && lesson.recurrence !== 'ALL_WEEKS')
-          ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
-          : {}),
-      }));
+    const asked = asLandings(landings);
     return own ? this.lunchRule.introducedBy(asked, leaving) : this.lunchRule.introducedByProposal(asked, leaving);
+  }
+
+  /** What the moves, all landed, take of the week as it stands: what a person's own change is told beside the write (lesson-judge.ts LUNCH_BREAK_TAKEN). A proposal that passed takes nothing. */
+  lunchTakenOnBoard(moves: readonly SwapMove[]) {
+    if (this.lunchRule === null) return [];
+    const landings = moves.flatMap((move): Landing[] => {
+      const lesson = this.standingAt(move);
+      return lesson ? [{ lesson, to: move.to }] : [];
+    });
+    return this.lunchRule.introducedOnBoard(asLandings(landings), new Set(moves.map((move) => move.lessonId)));
   }
 
   /** The rule the engine's lunch refusal is, for a caller that names the class and the figures (the judge's sentence). */
@@ -614,6 +616,18 @@ export class SwapContext {
     // ...and the set as one: a class whose break two of the landings take between them is refused by neither alone.
     return landings.length > 1 && this.lunchBreakBroken(landings, leaving, own) ? 'LUNCH' : null;
   }
+}
+
+/** The landings as the lunch rule asks them: who the lesson is for, where it comes to stand, and the weeks it runs in, which are the lesson's own (a move changes the hour and not the weeks). */
+function asLandings(landings: readonly Landing[]) {
+  return landings.map(({ lesson, to }) => ({
+    id: lesson.id,
+    groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
+    slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes },
+    ...(lesson.startDate !== null || lesson.endDate !== null || (lesson.recurrence !== undefined && lesson.recurrence !== 'ALL_WEEKS')
+      ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
+      : {}),
+  }));
 }
 
 /** group -> the other groups holding at least one of its pupils, from the rosters the clash rule reads. */

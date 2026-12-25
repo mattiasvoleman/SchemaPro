@@ -123,6 +123,11 @@ export async function readLunchBreakRule(
      * until one is written from it.
      */
     published?: { from: string; to: string };
+    /**
+     * The förläggningar are not counted, the lessons of the board alone: what Skriv in förläggningarna asks of the week before and after it (L1b). A förläggning with a room is a lesson to
+     * Generera and counted everywhere else, so with it in the "before" the lesson written from it would take nothing, though the week the school sees had its break until then.
+     */
+    lessonsOnly?: boolean;
   },
   reads: ConflictReads,
   /** The weekday's locked lessons are read once for `reads` (a caller whose laid lessons are not in the database), not again every time (a caller that writes between judgements). */
@@ -196,7 +201,7 @@ export async function readLunchBreakRule(
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes
   // lessons writes a förläggning. With them, in the same statement, the school's own hours: a class's reservations and the frames (lunch-year-reads.ts), which narrow where a break may start.
   const yearReads = await reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));
-  const placements = range ? [] : yearReads.placements.filter((row) => row.dayOfWeek === weekday);
+  const placements = range || input.lessonsOnly ? [] : yearReads.placements.filter((row) => row.dayOfWeek === weekday);
   const reservations = yearReads.reservations.flatMap((row): ClassReservation[] =>
     eating.has(row.groupId) && (row.dayOfWeek === null || row.dayOfWeek === weekday) ? [{ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
   );

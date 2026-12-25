@@ -19,8 +19,7 @@ import { beginReadMemo } from './read-memo';
 import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { markAsQuestion, readsOfTransaction } from './lunch-break-reads';
-import { frameRowsOf, LUNCH_BREAK_TAKEN, lunchWarningsThatHold, type LunchWarning } from './lesson-judge';
-import { rostersOfYear } from '../year-rollover/projected-rosters';
+import { frameRowsOf, LUNCH_BREAK_TAKEN, lunchLackingOnBoard, lunchTakenBy, lunchWarningsThatHold, lunchWorldOf, type LunchWarning } from './lesson-judge';
 import { widestCorridor } from '../swaps/changeover';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
@@ -554,7 +553,7 @@ export class MassEditService {
    * published lessons are theirs again; in Direkt those that were removed come back when the calendar is next published. Refused, with nothing written, when one stands
    * already, when anything has happened to one since the version but its removal, when the version does not hold one, and when a time is taken.
    */
-  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+  async createMany(dto: MassRestoreDto, user: AuthenticatedUser): Promise<{ lessonIds: string[]; warnings?: LunchWarning[] }> {
     const ids = dto.lessonIds.map((id) => id.toLowerCase());
     this.holdToDeleteCap(ids.length, 'läggs tillbaka');
     if (new Set(ids).size !== ids.length) throw new BadRequestException({ message: 'lessonIds: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
@@ -572,11 +571,17 @@ export class MassEditService {
           const own = since.filter((entry) => entry.masterLessonId === id);
           return own.length === 1 && own[0]!.action === 'DELETE';
         });
+        // No judge puts a lesson back, so the break the lessons take from their weekdays is said by the finished week against the week before them.
+        const back = new Set(ids);
+        const days = (version.lessons as unknown as Array<{ id: string; dayOfWeek: number }>).filter((lesson) => back.has(lesson.id)).map((lesson) => lesson.dayOfWeek);
+        const lunchWorld = await lunchWorldOf(tx, user, version.academicYearId, version.schoolId);
+        const before = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, days);
         if (!latest || !(await this.versions.putBackInTransaction(tx, version, ids))) {
           throw restoreRefused(RESTORE_VERSION_OUTDATED, 'Lektionerna har ändrats sedan de togs bort, så Ångra går inte. Versionen ”Före borttagning” i Versioner har dem.');
         }
         await this.masters.recreatedIn(tx, version.schoolId, ids, user, mode);
-        return { lessonIds: ids };
+        const warnings = lunchWorld === null ? [] : lunchTakenBy(before, await lunchLackingOnBoard(tx, lunchWorld, days));
+        return { lessonIds: ids, ...(warnings.length > 0 ? { warnings } : {}) };
       });
     } catch (error) {
       // D1's rule is asked when the transaction is to be confirmed, so it arrives here and not from a statement.
@@ -824,7 +829,8 @@ export class MassEditService {
     // finished week (and of the lessons set aside, which is why this stands after them).
     const said = outcome.applied.flatMap(({ item, result }) => (item.card ? ((result as CardWrite | null)?.moved?.warnings ?? []) : ((result as UpdateMasterLessonResult | null)?.warnings ?? [])));
     const lunch = said.filter((warning): warning is LunchWarning => warning.code === LUNCH_BREAK_TAKEN);
-    const still = new Set(lunch.length === 0 ? [] : (await lunchWarningsThatHold(tx, { academicYearId: yearId, schoolId: requireSchoolId(user), basis: await rostersOfYear(tx, user, yearId) }, lunch)).map((warning) => JSON.stringify(warning.params)));
+    const lunchWorld = lunch.length === 0 ? null : await lunchWorldOf(tx, user, yearId, requireSchoolId(user));
+    const still = new Set(lunchWorld === null ? [] : (await lunchWarningsThatHold(tx, lunchWorld, lunch)).map((warning) => JSON.stringify(warning.params)));
     const holding = (warnings: readonly LessonWarning[]): LessonWarning[] => warnings.filter((warning) => warning.code !== LUNCH_BREAK_TAKEN || still.has(JSON.stringify((warning as LunchWarning).params)));
 
     const lessons: MassEditLessonOutcome[] = [

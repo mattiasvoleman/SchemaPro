@@ -11,7 +11,7 @@ import {
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
-import { judgeLessons, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
+import { judgeLessons, lunchParamsOf, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
 import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
@@ -195,6 +195,8 @@ export interface SwapApplyResult {
   undo: SwapMove[];
   /** `lay`: the lesson the brick became (or the parked lesson that was moved back), written in the same transaction as the moves. */
   laid?: LayBrickResult;
+  /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it. */
+  warnings?: LunchWarning[];
   /**
    * Undantag med flit: a moved lesson that stood against a rule of the board on purpose lost it (MasterLessons_exemption_ends: an exemption is for the
    * time it was given for). `rules` are the names, comma-joined, as on a PATCH's EXEMPTION_ENDED. Empty when no moved lesson had one.
@@ -1001,6 +1003,9 @@ export class SwapsService {
           rule: board,
         });
       }
+      // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
+      const lunch = context.lunchBreakRule;
+      const warnings = lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);
@@ -1156,6 +1161,7 @@ export class SwapsService {
         lockedLessonIds,
         ...(lockedLessonIds.length > 0 ? { lockedByMove: true as const } : {}),
         ...(laid ? { laid } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     });
   }

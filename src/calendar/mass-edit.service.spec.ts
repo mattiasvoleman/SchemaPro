@@ -1556,6 +1556,8 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     const tx = built.tx as unknown as Record<string, Record<string, jest.Mock>>;
     tx['masterLesson']!['findMany'] = jest.fn(async () => (over.standing ?? []).map((id) => ({ id })));
     tx['scheduleVersion'] = { findUnique: jest.fn(async () => version) };
+    // A school with no lunch rule, unless a case gives it one: nothing is asked of a class's break then.
+    tx['lunchSetting'] = { findUnique: jest.fn(async () => null) };
     tx['scheduleChangeLog'] = { findMany: jest.fn(async () => over.log ?? [{ masterLessonId: L1, action: 'DELETE' }, { masterLessonId: L2, action: 'DELETE' }]) };
     const versions = built.versions as unknown as { putBackInTransaction: jest.Mock };
     versions.putBackInTransaction = jest.fn(async () => over.held ?? true);
@@ -1578,6 +1580,30 @@ describe('MassEditService: the Ångra of Ta bort i mängd, from the version save
     expect(built.versions.putBackInTransaction).toHaveBeenCalledWith(built.tx, expect.objectContaining({ academicYearId: YEAR }), [L1, L2]);
     expect(built.masters.recreatedIn).toHaveBeenCalledWith(built.tx, 's1', [L1, L2], user, 'DIRECT');
     expect(mocksOf(built, 'scheduleChangeLog')['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { masterLessonId: { in: [L1, L2] }, createdAt: { gte: savedAt } } }));
+  });
+
+  it('says which class-days the put-back took the break of, by the week after against the week before, and none that lacked it already (L1b)', async () => {
+    const lessons = [{ id: L1, dayOfWeek: 2 }, { id: L2, dayOfWeek: 4 }, { id: 'another', dayOfWeek: 5 }];
+    const built = world({ version: { schoolId: 's1', academicYearId: YEAR, createdAt: savedAt, lessons } });
+    mocksOf(built, 'lunchSetting')['findUnique']!.mockResolvedValue({ lunchEnabled: true, lunchStartTime: clock(11), lunchEndTime: clock(13), lunchMinutes: 30 });
+    (built.tx as unknown as Record<string, unknown>)['academicYear'] = { findUnique: jest.fn(async () => ({ isActive: true, predecessorId: null })) };
+    const lacking = (day: number, className: string) => ({ classId: className, className, dayOfWeek: day, kind: 'NO_BREAK' as const });
+    let putBack = false;
+    built.masters.recreatedIn.mockImplementation(async () => {
+      putBack = true;
+    });
+    const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async (_tx, input) =>
+      // 7B lacked its break on the Tuesday before the lessons were back, 7A lacks it on the Thursday once they are.
+      ({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => (input.weekday === 2 ? [lacking(2, '7B')] : input.weekday === 4 && putBack ? [lacking(4, '7A')] : []) }) as never,
+    );
+    try {
+      const answer = await built.service.createMany({ versionId: VERSION, lessonIds: [L1, L2] }, { ...user, role: 'SCHOOL_ADMIN' } as AuthenticatedUser);
+      expect(answer.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: expect.objectContaining({ className: '7A', day: 4 }) }]);
+      // The weekdays of the lessons put back, and no others: each asked of the week before and of the week after.
+      expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([2, 4, 2, 4]);
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('refuses when one of them stands already', async () => {
