@@ -284,6 +284,7 @@ describe('the rollover registry', () => {
       'ScheduleCandidate',
       // Lärarval F3 (20270227090000): a search made against the old year's week, kept a day.
       'StaffingSearchRun',
+      'FirstScheduleRun',
       'LessonLog',
       'LessonSubstituteNote',
       'SupervisionShift',

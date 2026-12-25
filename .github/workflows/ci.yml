@@ -828,6 +828,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-utlaggning-samtidig.ts
 
+      # Lägg ett första schema (F1b) through the real services as the API role under row security: a whole run, Ångra allt, what a refusal leaves in the run's row, an
+      # administrator who loses the right to write mid-run, a restart, the flags of the lessons a run moves, and what the panel's read costs. Its own school
+      # (slug probe-forsta-schemat), dropped after. About 10 s.
+      - name: Första schemat probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-forsta-schemat.ts
+
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
       # back in through the real services under row security, the refusals by

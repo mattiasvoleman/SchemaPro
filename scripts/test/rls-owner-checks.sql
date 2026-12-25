@@ -9953,3 +9953,81 @@ BEGIN
   RAISE NOTICE 'ut 608o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 614: the owner's side of the table FirstScheduleRuns and its sweep (20270411090000; the API's side is sections 610-613 of rls-policies.sql). The helpers are
+-- section 554's (vo_tick, vo_expect, vo_try, vo_did, vo_as_role). What the API's role cannot ask of itself: every role by name past the claims; a school removed takes
+-- its runs, a year removed takes the year's and nothing else; no run names another school's year.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tbl constant regclass := '"FirstScheduleRuns"'::regclass;
+  teacher_sub text := '00000000-0000-4000-8000-000000000111';
+  admin_sub text := '00000000-0000-4000-8000-000000000105';
+  role_name text;
+  roller uuid;
+  yr uuid;
+  run uuid;
+  ins text;
+  stop constant text := $q$UPDATE "FirstScheduleRuns" SET "status" = 'STOPPING'$q$;
+  school uuid;
+  y1 uuid;
+  y2 uuid;
+  n bigint;
+BEGIN
+  SELECT id INTO roller FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF roller IS NULL THEN RAISE EXCEPTION 'fs 614: the matrix school is missing; the fixtures did not run'; END IF;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (roller, 'fs 614 matrix', '2071-08-15', '2072-06-10', false, now()) RETURNING id INTO yr;
+  INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId", status) VALUES (roller, yr, 'RUNNING') RETURNING id INTO run;
+  ins := format($q$INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId", status, "finishedAt") VALUES (%L, %L, 'SUCCEEDED', now())$q$, roller, yr);
+
+  FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    PERFORM pg_temp.vo_expect('614 ' || role_name || ' SELECT', pg_temp.vo_as_role(role_name, admin_sub, $q$SELECT count(*) FROM "FirstScheduleRuns"$q$), '42501');
+    PERFORM pg_temp.vo_expect('614 ' || role_name || ' INSERT', pg_temp.vo_as_role(role_name, admin_sub, ins), '42501');
+    PERFORM pg_temp.vo_expect('614 ' || role_name || ' UPDATE', pg_temp.vo_as_role(role_name, admin_sub, stop), '42501');
+    PERFORM pg_temp.vo_expect('614 ' || role_name || ' DELETE', pg_temp.vo_as_role(role_name, admin_sub, $q$DELETE FROM "FirstScheduleRuns"$q$), '42501');
+    PERFORM pg_temp.vo_expect('614 ' || role_name || ' runs the sweep: no', pg_temp.vo_as_role(role_name, NULL, 'SELECT app.first_schedule_sweep()'), '42501');
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    PERFORM pg_temp.vo_expect('614 service_role SELECT', pg_temp.vo_as_role('service_role', NULL, $q$SELECT count(*) FROM "FirstScheduleRuns"$q$), 'ok');
+    PERFORM pg_temp.vo_expect('614 service_role INSERT', pg_temp.vo_as_role('service_role', NULL, ins), '42501');
+    PERFORM pg_temp.vo_expect('614 service_role UPDATE', pg_temp.vo_as_role('service_role', NULL, stop), '42501');
+    PERFORM pg_temp.vo_expect('614 service_role DELETE', pg_temp.vo_as_role('service_role', NULL, $q$DELETE FROM "FirstScheduleRuns"$q$), '42501');
+    PERFORM pg_temp.vo_expect('614 service_role runs the sweep: no', pg_temp.vo_as_role('service_role', NULL, 'SELECT app.first_schedule_sweep()'), '42501');
+  END IF;
+  FOREACH role_name IN ARRAY ARRAY['no principal', 'a teacher'] LOOP
+    PERFORM set_config('request.jwt.claims', CASE role_name WHEN 'a teacher' THEN json_build_object('sub', teacher_sub)::text ELSE '' END, true);
+    SET LOCAL ROLE app_authenticated;
+    SELECT count(*) INTO n FROM "FirstScheduleRuns";
+    PERFORM pg_temp.vo_expect('614 the API''s role as ' || role_name || ' reads no row', n::text, '0');
+    PERFORM pg_temp.vo_expect('614 the API''s role as ' || role_name || ' INSERT', pg_temp.vo_try(ins), '42501 rls');
+    PERFORM pg_temp.vo_expect('614 the API''s role as ' || role_name || ' UPDATE reaches no row', pg_temp.vo_did(stop), '0');
+    PERFORM pg_temp.vo_expect('614 the API''s role as ' || role_name || ' DELETE reaches no row', pg_temp.vo_did($q$DELETE FROM "FirstScheduleRuns"$q$), '0');
+    RESET ROLE;
+  END LOOP;
+  PERFORM pg_temp.vo_expect('614 the run is still running', (SELECT status::text FROM "FirstScheduleRuns" WHERE id = run), 'RUNNING');
+  PERFORM pg_temp.vo_expect('614 the API''s role runs the sweep with no login', pg_temp.vo_as_role('app_authenticated', NULL, 'SELECT app.first_schedule_sweep()'), 'ok');
+  PERFORM pg_temp.vo_expect('614 the API''s role is refused with a login on it', pg_temp.vo_as_role('app_authenticated', admin_sub, 'SELECT app.first_schedule_sweep()'), 'FS403');
+  PERFORM set_config('request.jwt.claims', '', true);
+
+  PERFORM pg_temp.vo_expect('614 the key to the school is ON UPDATE CASCADE', (SELECT confupdtype::text FROM pg_constraint WHERE conrelid = tbl AND conname = 'FirstScheduleRuns_schoolId_fkey'), 'c');
+  PERFORM pg_temp.vo_expect('614 the key to the year is ON UPDATE NO ACTION', (SELECT confupdtype::text FROM pg_constraint WHERE conrelid = tbl AND conname = 'FirstScheduleRuns_academicYearId_schoolId_fkey'), 'a');
+
+  INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('fs 614 skola', 'fs-614-skola', 'Europe/Stockholm', now()) RETURNING id INTO school;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (school, 'fs 614 år 1', '2031-08-15', '2032-06-15', true, now()) RETURNING id INTO y1;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (school, 'fs 614 år 2', '2032-08-15', '2033-06-15', false, now()) RETURNING id INTO y2;
+  INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId") VALUES (school, y1);
+  INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId", status, "finishedAt") VALUES (school, y1, 'STOPPED', now());
+  INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId") VALUES (school, y2);
+  DELETE FROM "AcademicYears" WHERE id = y1;
+  PERFORM pg_temp.vo_expect('614 a year removed takes its runs and no other', (SELECT format('%s %s', count(*), count(*) FILTER (WHERE "academicYearId" = y2)) FROM "FirstScheduleRuns" WHERE "schoolId" = school), '1 1');
+  DELETE FROM "Schools" WHERE id = school;
+  PERFORM pg_temp.vo_expect('614 a school removed takes its runs', (SELECT count(*) FROM "FirstScheduleRuns" WHERE "schoolId" = school)::text, '0');
+  PERFORM pg_temp.vo_expect('614 no run names another school''s year',
+    (SELECT count(*) FROM "FirstScheduleRuns" r JOIN "AcademicYears" a ON a.id = r."academicYearId" WHERE a."schoolId" <> r."schoolId")::text, '0');
+  RAISE NOTICE 'fs 614: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;

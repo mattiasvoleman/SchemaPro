@@ -140,6 +140,7 @@
       "FAMILY_ROLE_CANNOT_REPORT": "Your role cannot report absence.",
       "FAMILY_STUDENT_ONLY_SELF": "A student can only report absence for themselves.",
       "FIELD_WHOLE_MINUTES": "Give the time in whole minutes ({field}): the timetable does not count seconds.",
+      "FIRST_SCHEDULE_RUNNING": "A first timetable is being laid for the year and writes in it. Wait until it has finished, or stop it.",
       "FRAME_TIME_NOT_FOUND": "The frame time no longer exists. Reload the page.",
       "GRADES_REVERSED": "The lowest grade ({min}) cannot come after the highest ({max}).",
       "GUARDIAN_LINK_NOT_FOUND": "The link between guardian and student does not exist.",

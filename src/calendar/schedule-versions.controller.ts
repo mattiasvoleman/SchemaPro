@@ -100,7 +100,7 @@ export class ScheduleVersionsController {
    * with the snapshot. An automatic safety snapshot of the current state is
    * taken first, so a restore can always be reverted. In Direkt the restore is carried to the published lessons in the same transaction, and a
    * restore that would take lessons somebody had worked on is refused (409 RESTORE_LOSES_HAND_WORK) until the body says how many it knows of.
-   * The staff room is told (realtime) that the timetable was replaced once the restore has committed.
+   * The staff room is told (realtime) that the timetable was replaced once the restore has committed. 409 FIRST_SCHEDULE_RUNNING while Lägg ett första schema holds the year.
    */
   // The body is optional: a restore that has taken no lesson somebody worked on needs none, and a client from before the question (a web that sends nothing) is
   // taken as before. The document says so (the generated one says "required" of a body parameter that may be left out).
