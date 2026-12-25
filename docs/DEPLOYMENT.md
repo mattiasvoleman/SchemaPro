@@ -9584,8 +9584,9 @@ administrator who pressed, every read and write under row-level security. There 
   they ended. It runs every minute (`first-schedule-sweep`, switched with `CANDIDATES_BACKGROUND`), and every start, *Fortsätt* and *Ångra allt* sweeps first.
 - **A school in Direkt that has not answered** the question about published lessons is asked at the click, at the start and at *Fortsätt* (`409
   DIRECT_REACH_UNANSWERED`): a run cannot answer it. One that meets the question mid-way (the school changed its mode) ends with that code.
-- **The board is the run's state.** Each step is one transaction that writes the lessons, hands them to the engine (unlocked, `isGenerated`) and writes the row. A lesson a
-  step moves that the run had not laid keeps the flags it had before that write. A process that goes away leaves the steps that finished and nothing of the last.
+- **The board is the run's state.** Each step is one transaction that writes the lessons, hands the ones it made to the engine (unlocked, `isGenerated`) and writes the
+  row. A lesson that was there before the step keeps the lock and the owner it had: one the step moves, and one it lays back from the tray (parking keeps a lock, so a
+  hand-over of it would take the school's lock away). A process that goes away leaves the steps that finished and nothing of the last.
 - **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
   (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
   was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*). A version does not hold parallel blocks or lunch breaks, and a restore
@@ -9626,6 +9627,6 @@ stays on the board, and the versions stay in Versioner.
 
 ### 61.5 Tests
 
-`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-k), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-l), through the real services as the API role under row-level security, in the Database job. RLS sections of
 `FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
 hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.

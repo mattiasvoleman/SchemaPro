@@ -298,11 +298,14 @@ export class FirstScheduleWriter {
   /** Inside the write, after its last lesson: the flags, the hand-over, what the year holds now, and the row. */
   private async record(state: RunState, tx: PrismaClient, before: GrundschemaDigests, written: RunWritten): Promise<Pending> {
     const schoolId = requireSchoolId(state.user);
-    // What stood keeps the lock and the owner it had before the write (read above, in this transaction): a move locks, and a run locks nothing of the school's.
+    // A lesson the write laid that stood before it is one taken back from the tray: the school's own, as a moved one is. Only what the write made is the run's to hand over.
+    const made = written.laid.filter((id) => !before.lessons.has(id));
+    // What was there keeps the lock and the owner it had before the write (read above, in this transaction): a move and a lay both lock, and a run locks and unlocks nothing of the school's.
     const mode = await enterGrundschemaWrite(tx, schoolId);
-    await this.masters.putFlagsBackIn(tx, schoolId, state.academicYearId, before.lessons, new Set(written.laid), state.user, mode);
-    // What the run laid is the engine's to move, as a person's *Lås upp omgången* leaves it, so that a run cut off between two writes leaves no lock the school did not set.
-    if (written.laid.length > 0) await this.release.handOverIn(tx, state.academicYearId, written.laid, state.user);
+    await this.masters.putFlagsBackIn(tx, schoolId, state.academicYearId, before.lessons, new Set(made), state.user, mode);
+    // What the run made is the engine's to move, as a person's *Lås upp omgången* leaves it, so that a run cut off between two writes leaves no lock the school did not set. None of it has another
+    // class, a named pupil or an exemption, so the hand-over keeps none of it.
+    if (made.length > 0) await this.release.handOverIn(tx, state.academicYearId, made, state.user);
 
     const after = await grundschemaDigests(tx, state.academicYearId);
     const others = before.state !== state.boardState || strangersBeside(before, after, written);

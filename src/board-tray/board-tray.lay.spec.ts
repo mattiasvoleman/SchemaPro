@@ -139,6 +139,16 @@ describe('BoardTrayService: lägg en bricka', () => {
     expect(record).toHaveBeenCalledTimes(1);
   });
 
+  it('in a run (F1) enters before it lays, and what the run refuses there lays and records nothing', async () => {
+    const refusal = new Error('Generera goes');
+    const record = jest.fn(async () => undefined);
+    const run = { frozen: new Set<string>(), versionId: 'version-of-the-run', enter: jest.fn(async () => Promise.reject(refusal)), record };
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), run)).rejects.toBe(refusal);
+    expect(run.enter).toHaveBeenCalledWith(tx);
+    expect(masters.createIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it('lays a brick as a locked lesson of the post: its class, subject, teacher, medlärare and weeks, the minute it was asked for and the room it was given', async () => {
     const result = await service.lay(request({ partKey: await keyNow() }), testUser());
     expect(masters.createIn).toHaveBeenCalledTimes(1);

@@ -1145,6 +1145,17 @@ describe('BoardFillService', () => {
       expect(lookedAtTheYear()).toBeGreaterThan(recorded);
     });
 
+    it('enters before it moves or lays anything, and what the run refuses there writes and records nothing (Generera under way)', async () => {
+      const basis = await basisNow();
+      const refusal = new Error('Generera goes');
+      const given = run({ enter: jest.fn(async () => Promise.reject(refusal)) });
+      await expect(service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin, given)).rejects.toBe(refusal);
+      expect(given.enter).toHaveBeenCalledWith(tx);
+      expect(masters.updateIn).not.toHaveBeenCalled();
+      expect(tray.writeBrick).not.toHaveBeenCalled();
+      expect(given.record).not.toHaveBeenCalled();
+    });
+
     it('fails as a whole when the record fails: the write and the record are one transaction', async () => {
       const basis = await basisNow();
       const failure = new Error('the run could not record');

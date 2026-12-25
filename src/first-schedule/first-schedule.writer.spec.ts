@@ -131,6 +131,27 @@ describe('the writes of a run', () => {
     expect(state.moved).toBe(1);
   });
 
+  it('gives a lesson laid back from the tray the flags it had, and hands over only what the write made', async () => {
+    // Locked by the school, then set aside: the lay locks it, and a hand-over of it would take the school's lock away.
+    const before = digests('before', { parked: lesson('1', true, false) });
+    const after = digests('after', { parked: lesson('2', true, false), made: lesson('3') });
+    const h = primed(before, after);
+    const state = stateOf();
+    const { write, commit } = h.writer.writeOf(state);
+    await enterAndRecord(write, { laid: ['parked', 'made'], moved: [] }, h.tx);
+    expect(h.masters.putFlagsBackIn).toHaveBeenCalledWith(h.tx, state.user.schoolId, 'year', before.lessons, new Set(['made']), state.user, 'DIRECT');
+    expect(h.release.handOverIn).toHaveBeenCalledWith(h.tx, 'year', ['made'], state.user);
+    commit();
+    expect([...state.own.keys()].sort()).toEqual(['made', 'parked']);
+  });
+
+  it('hands nothing over when all it laid was on the tray', async () => {
+    const h = primed(digests('before', { parked: lesson('1') }), digests('after', { parked: lesson('2') }));
+    const { write } = h.writer.writeOf(stateOf());
+    await enterAndRecord(write, { laid: ['parked'], moved: [] }, h.tx);
+    expect(h.release.handOverIn).not.toHaveBeenCalled();
+  });
+
   it('keeps a lesson the run laid as its own when a later write moves it', async () => {
     const before = digests('before', { mine: lesson('1') });
     const after = digests('after', { mine: lesson('2') });
@@ -273,6 +294,17 @@ describe('the doors', () => {
     expect(bare).toEqual({ proposal: null, stuck: 'LOCKED_IN_THE_WAY' });
     expect(h.swaps.suggest.mock.calls[1]![0].brick).not.toHaveProperty('roomId');
     expect(h.swaps.suggest.mock.calls[1]![0].brick).not.toHaveProperty('teacherId');
+  });
+
+  it('asks Gör plats about the brick and never about a lesson, also for one on the tray: nothing that stands is asked to be moved aside for itself', async () => {
+    const h = harness();
+    h.whatFits.roomChoices.mockResolvedValue({ rooms: [] });
+    h.swaps.suggest.mockResolvedValue({ proposals: [], makeRoom: {} });
+    const doors = h.writer.doorsFor(stateOf({ frozen: new Set(['parked']) }), control());
+    await doors.makeRoom({ ...brick, lessonId: 'parked' }, { dayOfWeek: 1, startMinutes: 480 } as never);
+    const asked = h.swaps.suggest.mock.calls[0]![0];
+    expect(asked).not.toHaveProperty('lessonId');
+    expect(asked.brick).not.toHaveProperty('lessonId');
   });
 
   it('lays with nothing to move through Lägg, and moves first through Tillämpa', async () => {

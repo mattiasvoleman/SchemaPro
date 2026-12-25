@@ -154,7 +154,7 @@ async function main() {
       await q(`DELETE FROM "FirstScheduleRuns" WHERE "schoolId" = $1`, [a.school]);
       await q(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND NOT (id = ANY($2::uuid[]))`, [a.school, [hand, locked]]);
       for (const [id, day, locks] of [[hand, 1, false], [locked, 2, true]] as const) {
-        await q(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '09:00', "endTime" = '10:00', "isLocked" = $3, "isGenerated" = false WHERE id = $1`, [id, day, locks]);
+        await q(`UPDATE "MasterLessons" SET "dayOfWeek" = $2, "startTime" = '09:00', "endTime" = '10:00', "isLocked" = $3, "isGenerated" = false, "isParked" = false WHERE id = $1`, [id, day, locks]);
       }
       await q(`DELETE FROM "ScheduleVersions" WHERE "schoolId" = $1`, [a.school]);
       await q(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1`, [a.school]);
@@ -546,6 +546,32 @@ async function main() {
       assert.deepEqual(row['drivenBy'], [a.caller.userId, second.userId]);
       assert.notEqual(row['othersWroteAt'], null);
       assert.equal((await service.latest(a.year, a.caller)).run!.changed?.by, 'third Domaren');
+    });
+
+    await check('(fs-l) a lesson the school set on the tray keeps its lock and its owner when a run lays it back, and Ångra allt sets it aside again', async () => {
+      await reset();
+      // One the school had locked and one it had not: a hand-over would open the first and give both to the engine.
+      await q(`UPDATE "MasterLessons" SET "isParked" = true WHERE id = ANY($1::uuid[])`, [[hand, locked]]);
+      // What the two hold, without their ids: a restore lays a lesson that has changed anew.
+      const content = () => q(
+        `SELECT "studentGroupId"::text AS class, "subjectId"::text AS subject, "teacherId"::text AS teacher, "roomId"::text AS room, "dayOfWeek" AS day, "startTime"::text AS start, "endTime"::text AS "end",
+                "isParked", "isLocked", "isGenerated" FROM "MasterLessons" WHERE "schoolId" = $1 ORDER BY "studentGroupId", "subjectId", "dayOfWeek", "startTime"`,
+        [a.school],
+      );
+      const parked = await content();
+      const flags = async () => q<{ id: string; isParked: boolean; isLocked: boolean; isGenerated: boolean }>(
+        `SELECT id::text AS id, "isParked", "isLocked", "isGenerated" FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id`,
+        [[hand, locked]],
+      );
+      const of = async () => Object.fromEntries((await flags()).map((row) => [row.id, [row.isParked, row.isLocked, row.isGenerated]]));
+      assert.deepEqual(await of(), { [hand]: [true, false, false], [locked]: [true, true, false] });
+      const service = newService();
+      const { runId } = await service.start({ academicYearId: a.year }, a.caller);
+      await ended(service, runId);
+      assert.equal((await runRow(runId))['status'], 'SUCCEEDED', JSON.stringify(await runRow(runId)));
+      assert.deepEqual(await of(), { [hand]: [false, false, false], [locked]: [false, true, false] });
+      await service.undo(runId, {}, a.caller);
+      assert.deepEqual(await content(), parked);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
