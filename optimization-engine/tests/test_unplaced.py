@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
 
 import unplaced  # noqa: E402
+import unplaced_engine  # noqa: E402
 
 MONDAY_TO_FRIDAY = (1, 2, 3, 4, 5)
 
@@ -147,3 +148,20 @@ def test_what_is_kept_counts_the_time_and_then_the_room_too():
     after = [{"requirementId": "a", "dayOfWeek": 1, "startMinutes": 480, "roomId": "y"}, {"requirementId": "a", "dayOfWeek": 3, "startMinutes": 480, "roomId": "x"}]
     kept = unplaced.kept(before, after)
     assert (kept["sameTime"]["lessons"], kept["sameTime"]["of"], kept["sameTimeAndRoom"]["lessons"]) == (1, 2, 0)
+
+
+def test_road_e_keeps_the_lunch_of_a_class_whose_lessons_are_all_in_teaching_groups():
+    # 7a has no lesson of its own: what bounds its day is the lessons of the two groups its pupils sit in. A step that kept only the pairs of groups with a lesson of
+    # their own laid ten here, and the class had no lunch on any day.
+    document = week_of(
+        [post("french", group="fr7", teacher="u", lessons=5), post("german", group="ge7", teacher="u", lessons=5)],
+        closes="10:00:00",
+        conflicts=[("7a", "fr7"), ("7a", "ge7")],
+        rules={"lunchStartTime": "08:00:00", "lunchEndTime": "10:00:00", "lunchMinutes": 30},
+    )
+    document["request"]["groups"] = [{"id": made_up("group/7a"), "lunchHeadcount": 20, "minGradeLevel": 7, "maxGradeLevel": 7}]
+    lessons, info = unplaced_engine.search(document, [], budget=60.0, workers=1, seed=1, each=2.0, rounds=40)
+    assert len(lessons) == 5  # two hours and a lunch: one of the class's lessons a day
+    assert (info["start"], sum(info["gains"].values())) == (0, 5)
+    verdict = unplaced.check(document, lessons, engine_seconds=20.0)
+    assert (verdict["problems"], verdict["engine"]) == (0, "OPTIMAL")

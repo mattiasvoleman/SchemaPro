@@ -7689,6 +7689,8 @@ This section is the measuring stick that tells a school, and the nightly gate, w
 | `optimization-engine/benchmarks/corpus_trajectory.py`, `scripts/bench/solve-corpus-calibrate.mjs` | The calibration of a running engine's processor (§35.5); no result of it is in the repository. |
 | `scripts/bench/first-schedule-export.py`, `scripts/bench/first-schedule-fill.ts`, `scripts/bench/first-schedule-engine.py` | M10's measurement of the roads to a first timetable on the school's form (§35.11); run by hand. |
 | `scripts/bench/first-schedule-chain.ts` | E15's measurement of what a chain of one or two moves lays of what the fill leaves (§35.14); run by hand. |
+| `optimization-engine/benchmarks/unplaced.py`, `optimization-engine/benchmarks/unplaced_engine.py` | M15's measurement of how many lessons a week can be laid when some may be left out, by a model of its own and by the engine's (§35.26); run by hand. |
+| `scripts/bench/first-schedule-lay.ts` | M15: lays a finished schedule on Provskolan through *Ta in*, the board's judge (§35.26); run by hand. |
 | `scripts/bench/unit-engine.py` | E16's measurement of a subject's groups at one time, written as parallel blocks in the engine's request (§35.17); run by hand. |
 
 Two modes. **`clock`** is how production runs: every core, wall-clock seconds, comparable only on one machine at one load (every result carries the load average). **`count`** is one worker and a
@@ -8451,6 +8453,50 @@ In all 37 rows the number of posts that could be given a teacher and the number 
 **What the list does not read.** A post whose lessons are all placed by hand is not in the request (the gateway sends what is left to place), so a teacher who is only busy on one is not seen as shared.
 
 **Not measured.** More runs of either variant; any other week than this one; a school with closed times; a longer budget; and any of these runs on an idle machine.
+
+### 35.26 Lay as many lessons as go: optional lessons and a large neighbourhood search (M15, omgång 21, step 0)
+
+**The question.** Generera lays every lesson or answers that it cannot (§35.1–35.10), and the board's fill stops short (§35.11–35.23). M15 asks whether the engine lays more than the board when lessons may be left out, with the board's schedule as its start. Only measurements: nothing in `app/` changes.
+
+**The roads.** A, B and C run a model of their own in `optimization-engine/benchmarks/unplaced.py`, which gives every lesson a literal *placed* and maximises their number. It holds the frames, the closed times, teachers, rooms, groups that share pupils, blocks, the changeover, the lunch and the cap of lessons a day; it does not hold travel, rasts, servings, teacher work rules, distribution, locked lessons or pins, none of which these weeks have.
+
+- **A**: the whole week as one search, the start as its hint. **C**: A with no hint.
+- **B**: a large neighbourhood search over that model: the start stands, a neighbourhood is freed and laid again with as many lessons as go, up to 4 s a step.
+- **E**: B's search with the **engine's own model** as each step (`benchmarks/unplaced_engine.py`): the rest of the week pinned, the neighbourhood free and one more lesson added, built by `SchedulerSolver._build_model` and searched directly. A step lays all of it or changes nothing. E was measured with the pinned lessons' rooms **free** (as `years.step_request` holds a year) and with their rooms **held**.
+
+**The weeks** are §35.11's whole school's week (724 lessons), `n9-g6-m0-s1` (207), and the week in a real school's form (shares only). Every run has 540 s and 8 workers on an 8-core laptop, one run at a time. The load from other programs was not under control, so a count is a lower bound.
+
+**The start.** The board's fill and chain lay 699 of 724, but with class days that have no lunch break (§35.14). The largest part of it that keeps every rule is 693 (95.7 %), and every road starts from that. L1 (#784) is the product's fix. What counts is only a week that both `validate_schedule.py` and the engine, with every lesson pinned, accept. Both are needed: a first run of E that dropped the pairs of groups with no lesson in the step left class days with no lunch break, which the engine refused and `validate_schedule.py` passed, as it reads a class's lunch from the lessons filed under the class alone.
+
+| Road | 724 lessons | share | 207 lessons | school's form |
+| --- | --- | --- | --- | --- |
+| start | 693 | 95.7 % | | 91.2 % |
+| A | 707, 707, 707 | 97.7 % | 207, 207, 207 | |
+| B | 713, 717, 709 | 98.5 % | 207 | 99.1, 99.1, 99.5 % |
+| C | | | 207, 207 | 98.3 % |
+| E, rooms free | 714, 704, 712 | 98.1 % | | 91.2 % |
+| E, rooms held | 701, 701 | 96.8 % | | 96.9, 96.0 % |
+| B, 1 200 s | 716 | 98.9 % | | |
+| E rooms free, 1 200 s | 714 | 98.6 % | | |
+| Generera | | | 207 | |
+
+The gate was 2 points over the board's end. Against the end that keeps every rule (95.7 %) B is 2.8 points over, E with free rooms 2.4 and A 1.9.
+
+**E stands still on the school's form with free rooms.** One step there, ten lessons freed and none added, needs 8.7 s, over the step's 4 s: with every pinned lesson's room open the engine has some twenty thousand room literals to decide. A hint of every room changes nothing (8.7 s). With the pinned rooms held the same step takes 0.3 s. So every step of the free-room run timed out, the ones that added nothing too. Held rooms help there and cost on the large week, where a lesson then has fewer rooms to go to.
+
+**How fast.** After 30, 120 and 540 s: B 700, 704, 709 (the third run) and E with free rooms 695–698, 700–702, 704–714 on the large week; on the school's form B is above 98.5 % after 30 s, and E with held rooms is still climbing at 540 s. E gains a lesson or a block a step, B many.
+
+**The most the large week can hold is 719, not 724.** One teacher has 24 lessons of 90 minutes in years 4 to 7. With one Friday afternoon closed, the first start at 08:15, the last end at 14:30 (Friday 12:30) and 5 minutes between lessons, at most 19 of them fit (CP-SAT on the teacher alone, and counted by hand: 4 + 4 + 4 + 4 + 3). Provskolan's week is this week. The week check calls it `TIGHT` (one teacher full at 92 %), not impossible: minutes that fit do not say that lessons fit.
+
+**What is left** on the large week is the five lessons that teacher cannot hold, and lessons of years 8 and 9: of teaching groups with pupils from several classes, and of classes whose pupils have little or no free time left (besides the five, B leaves 2 to 10, E with free rooms 5 to 15, E with held rooms 18). On the school's form too it is in the upper years, mostly such teaching groups.
+
+**What moves.** Of the start's lessons, the share still at its time at the end: large week A 34–52 %, B 31–36 %, E with free rooms 11–12 %; school's form B 23–25 %, E with held rooms 28–31 %. In the same room too it is far less. This is a mode for a first schedule, not for one a school already works with.
+
+**Through the judge.** B's two first results (717 and 713) were laid on Provskolan with *Ta in*: every lesson, none refused, none without a room, no class day without a lunch break, and the database's own week read back and checked.
+
+**Earlier figures.** §35.18 to §35.23 give the board's lessons out of 724, where 719 is the most, and their ends may hold class days with no lunch break (§35.14).
+
+**What it decides.** A is dropped: it is under the gate. On the large week E with free rooms is 0.4 of a point behind B, inside the point that was set for choosing the engine's own model. On the school's form it is not: 2.7 points behind with held rooms and 8 with free ones.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 

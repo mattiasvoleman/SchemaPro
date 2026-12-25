@@ -9,10 +9,11 @@ refused by name (`refuse_unbuilt`).
     python benchmarks/unplaced.py lock <week.json> <laid.json>                       # does the model, held to a laid schedule, say what the schedule's maker says?
     python benchmarks/unplaced.py trim <week.json> <laid.json> [--dump valid.json]    # the largest valid part of a laid schedule, every lesson kept at its time
     python benchmarks/unplaced.py check <week.json> <laid.json>                      # is a laid schedule valid? (the independent check, and the engine on it as pins)
-    python benchmarks/unplaced.py run <week.json> --road a|b|c|g [--hint laid.json] [--budget 540] [--seed 1] [--workers 8] [--out rows.jsonl] [--dump best.json]
+    python benchmarks/unplaced.py run <week.json> --road a|b|c|e|g [--hint laid.json] [--budget 540] [--seed 1] [--workers 8] [--out rows.jsonl] [--dump best.json]
 
 `a`: the whole week at once, with the hint as a complete starting solution. `c`: the same with no hint. `g`: the engine's own answer (Generera today), for comparison. `b`: a large neighbourhood search of its own over the same model:
 free a part, keep the rest where it stands, solve for a few seconds, keep the answer when it lays no fewer, and again until the budget is spent.
+`e`: the same search with the engine's own model as each step (unplaced_engine.py); it needs `--hint`.
 
 `<week.json>` is a document of first-schedule-export.py (or form_week.py); `<laid.json>` is what first-schedule-fill.ts --dump or first-schedule-chain.ts --dump wrote.
 """
@@ -967,7 +968,7 @@ def main() -> int:
     parser.add_argument("command", choices=("check", "lock", "trim", "run", "explain", "ceiling"))
     parser.add_argument("week")
     parser.add_argument("laid", nargs="?")
-    parser.add_argument("--road", choices=("a", "b", "c", "g"), default="a")
+    parser.add_argument("--road", choices=("a", "b", "c", "e", "g"), default="a")
     parser.add_argument("--hint")
     parser.add_argument("--budget", type=float, default=540.0)
     parser.add_argument("--each", type=float, default=4.0)
@@ -1018,6 +1019,12 @@ def main() -> int:
     began = time.monotonic()
     if args.road == "g":
         lessons, info = todays(document, args.budget)
+    elif args.road == "e":
+        if not args.hint:
+            raise SystemExit("road e starts from a laid schedule: give --hint")
+        import unplaced_engine
+
+        lessons, info = unplaced_engine.search(document, laid_of(args.hint), budget=args.budget, workers=args.workers, seed=args.seed, each=args.each)
     elif args.road == "b":
         state, info = search(week, start_state, args.budget, args.workers, args.seed, each=args.each)
         lessons = lessons_of(week, state)
