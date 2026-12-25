@@ -2784,6 +2784,46 @@ export class MasterLessonsService {
     this.announce(tx, schoolId, mode, lessons.map((lesson) => lesson.id));
   }
 
+  /**
+   * The lock and the owner of the lessons of a year, put back as they were before a write of a run (F1): a move locks a lesson and takes it from the generation, and a card that
+   * lands beside its block gives the block's other lessons its owner, and a run has no right to either for a lesson of the school's. `was` is what the write read before it began;
+   * the lessons in `except` (those the run laid, handed over to the engine by their own write) keep what they have. One line in the change log for each lesson changed back.
+   */
+  async putFlagsBackIn(
+    tx: PrismaClient,
+    schoolId: string,
+    academicYearId: string,
+    was: ReadonlyMap<string, { isLocked: boolean; isGenerated: boolean }>,
+    except: ReadonlySet<string>,
+    user: AuthenticatedUser,
+    mode: 'DIRECT' | 'DRAFT',
+  ): Promise<void> {
+    const rows = await tx.masterLesson.findMany({ where: { academicYearId }, select: { id: true, isLocked: true, isGenerated: true } });
+    const changed = rows.filter((row) => {
+      const before = was.get(row.id);
+      return before !== undefined && !except.has(row.id) && (row.isLocked !== before.isLocked || row.isGenerated !== before.isGenerated);
+    });
+    if (changed.length === 0) return;
+    for (const isLocked of [false, true]) {
+      for (const isGenerated of [false, true]) {
+        const ids = changed.filter((row) => was.get(row.id)!.isLocked === isLocked && was.get(row.id)!.isGenerated === isGenerated).map((row) => row.id);
+        if (ids.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: ids } }, data: { isLocked, isGenerated } });
+      }
+    }
+    await tx.scheduleChangeLog.createMany({
+      data: changed.map((row) => ({
+        schoolId,
+        academicYearId,
+        masterLessonId: row.id,
+        actorId: user.userId ?? null,
+        action: 'UPDATE' as const,
+        before: { isLocked: row.isLocked, isGenerated: row.isGenerated },
+        after: { isLocked: was.get(row.id)!.isLocked, isGenerated: was.get(row.id)!.isGenerated },
+      })),
+    });
+    this.announce(tx, schoolId, mode, changed.map((row) => row.id));
+  }
+
   // ---------------------------------------------------------------------
   // Delete
   // ---------------------------------------------------------------------

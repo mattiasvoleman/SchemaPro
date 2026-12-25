@@ -140,6 +140,7 @@
       "FAMILY_ROLE_CANNOT_REPORT": "Din roll kan inte anmäla frånvaro.",
       "FAMILY_STUDENT_ONLY_SELF": "En elev kan bara anmäla frånvaro för sig själv.",
       "FIELD_WHOLE_MINUTES": "Ange tiden i hela minuter ({field}): schemat räknar inte sekunder.",
+      "FIRST_SCHEDULE_RUNNING": "Lägg ett första schema pågår för läsåret och skriver i schemat. Vänta tills körningen är klar, eller stoppa den.",
       "FRAME_TIME_NOT_FOUND": "Ramtiden finns inte längre. Ladda om sidan.",
       "GRADES_REVERSED": "Den lägsta årskursen ({min}) kan inte ligga efter den högsta ({max}).",
       "GUARDIAN_LINK_NOT_FOUND": "Kopplingen mellan vårdnadshavare och elev finns inte.",

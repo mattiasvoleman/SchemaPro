@@ -1,0 +1,341 @@
+import { ConflictException, Injectable } from '@nestjs/common';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { BoardFillService, type FillProposal } from '../board-fill/board-fill.service';
+import { FILL_MAX_MOVED } from '../board-fill/dto/fill.dto';
+import { FillReleaseService } from '../board-fill/fill-release.service';
+import { spanOfGroup } from '../board-fill/fill-rounds';
+import type { RunWrite, RunWritten } from '../board-fill/run-options';
+import { BoardTrayService, type TrayBrick } from '../board-tray/board-tray.service';
+import type { FillBlockedTime } from '../board-fill/fill-blockers';
+import { grundschemaDigests, type GrundschemaDigests } from '../calendar/grundschema-state';
+import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { WhatFitsService } from '../calendar/what-fits.service';
+import { requireSchoolId } from '../common/utils/request-context';
+import { PrismaService } from '../database/prisma.service';
+import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
+import { abandonedAt } from '../optimization/generate-runs';
+import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { SwapsService, type SwapProposalView } from '../swaps/swaps.service';
+import { recoverOf } from './first-schedule.recover';
+import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
+import type { BoardView, FirstScheduleDoors, MakeRoomAnswer, StepAt, StepWritten } from './first-schedule.steps';
+
+/** The run's own time for a proposal: it is a job and no web request waits for it. The web's 20 s is not touched (M10, f1-steg0). */
+export const JOB_PROPOSAL_MS = 60_000;
+/** The lease a sign of life gives: well over the longest step (a *Ta in* of a whole round took 30 s at 20 ms a statement). */
+export const FIRST_SCHEDULE_LEASE_SECONDS = 180;
+
+/** What a run carries from step to step. The row is what survives the process; this is what the steps between two writes of it need. */
+export interface RunState {
+  runId: string;
+  attempt: number;
+  user: AuthenticatedUser;
+  academicYearId: string;
+  versionId: string;
+  mayMoveStanding: boolean;
+  /** grundschemaState as the run left the year: another value before a write is somebody else's writing. */
+  boardState: string;
+  /** The lessons that are the run's own, each with the digest of its row as the run left it. A row that is another is the school's from then on. */
+  own: Map<string, string>;
+  /** The lessons the run may not move (RunSearch.frozen). Refreshed at every write, in the same set. */
+  frozen: Set<string>;
+  moved: number;
+  /** As the tray last said: for the row's progress. */
+  laid: number;
+  lessons: number;
+}
+
+/** What the outside tells the run: stop (the school), or the run is no longer this process's. */
+export interface RunControl {
+  stopping: boolean;
+  lost: boolean;
+  interrupted: boolean;
+}
+
+/** A write found that the row is not this attempt's any more (given up, shut down, continued by another): the write is taken back with it. */
+export class RunGone extends Error {
+  constructor() {
+    super('The run is no longer this attempt');
+  }
+}
+
+/** The lessons the run may not move, from what stands: all but its own that are as it left them; none when the school said it may move what stood. */
+export function frozenOf(state: Pick<RunState, 'mayMoveStanding' | 'own' | 'frozen'>, now: GrundschemaDigests): void {
+  for (const [id, digest] of state.own) if (now.lessons.get(id)?.digest !== digest) state.own.delete(id);
+  state.frozen.clear();
+  if (state.mayMoveStanding) return;
+  for (const id of now.lessons.keys()) if (!state.own.has(id)) state.frozen.add(id);
+}
+
+/** Whether a lesson the write did not name is another than before it, or a new one stands: somebody else wrote while the write went (a writer that takes no lock on the year). */
+export function strangersBeside(before: GrundschemaDigests, after: GrundschemaDigests, written: RunWritten): boolean {
+  const named = new Set([...written.laid, ...written.moved]);
+  for (const [id, lesson] of before.lessons) if (!named.has(id) && after.lessons.get(id)?.digest !== lesson.digest) return true;
+  for (const id of after.lessons.keys()) if (!before.lessons.has(id) && !named.has(id)) return true;
+  return false;
+}
+
+/** What one write left, kept aside until its transaction has committed. */
+interface Pending {
+  boardState: string;
+  own: Map<string, string>;
+  moved: number;
+}
+
+/**
+ * THE DOORS OF A RUN (first-schedule.steps.ts), over the board's own services: a proposal and *Ta in* (BoardFillService), *Gör plats* (SwapsService), *Lägg*
+ * (BoardTrayService), the field's room (WhatFitsService) and the hand-over (FillReleaseService). Everything runs as the administrator who pressed, under row-level security.
+ *
+ * EVERY WRITE IS ONE TRANSACTION: the lessons, the hand-over of what the run laid to the engine, the flags of what it moved, and the run's row. The row is written LAST,
+ * conditioned on the attempt and on the run being active: a run given up, shut down or continued meanwhile takes the whole write back. The row is not held before that, so a
+ * stop and a sign of life never wait for a long *Ta in*.
+ */
+@Injectable()
+export class FirstScheduleWriter {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tray: BoardTrayService,
+    private readonly fill: BoardFillService,
+    private readonly swaps: SwapsService,
+    private readonly whatFits: WhatFitsService,
+    private readonly release: FillReleaseService,
+    private readonly masters: MasterLessonsService,
+  ) {}
+
+  /** The doors of one run. `control` is read between steps; `state` is updated as writes commit. */
+  doorsFor(state: RunState, control: RunControl): FirstScheduleDoors {
+    const groups = new Map<string, { name: string; gradeLevel: number | null; own: number | null }>();
+    const search = () => ({ frozen: state.frozen, budgetMs: JOB_PROPOSAL_MS });
+    return {
+      read: () => this.read(state, groups),
+      propose: (bricks, mayMove) =>
+        this.fill.propose(
+          {
+            academicYearId: state.academicYearId,
+            scope: 'BRICKS',
+            bricks: bricks.map(({ postId, teacherId, minutes, nth }) => ({ postId, teacherId, minutes, nth })),
+            ...(mayMove ? { mayMove: { max: FILL_MAX_MOVED } } : {}),
+          },
+          state.user,
+          search(),
+        ),
+      take: (proposal) => this.take(state, proposal),
+      makeRoom: (brick, time) => this.makeRoom(state, brick, time),
+      writeRoom: (brick, proposal) => this.writeRoom(state, brick, proposal),
+      recover: recoverOf,
+      stopAsked: () => control.stopping || control.lost || control.interrupted,
+      step: (at) => this.step(state, control, at),
+      now: () => Date.now(),
+    };
+  }
+
+  private async read(state: RunState, groups: Map<string, { name: string; gradeLevel: number | null; own: number | null }>): Promise<BoardView> {
+    const tray = await this.tray.trayOfYear(state.academicYearId, undefined, state.user, { withGrades: true });
+    const unknown = tray.groups.filter((group) => !groups.has(group.studentGroupId));
+    if (unknown.length > 0) {
+      const rows = await this.prisma.withRls(state.user, (tx) =>
+        tx.studentGroup.findMany({ where: { id: { in: unknown.map((group) => group.studentGroupId) } }, select: { id: true, name: true, gradeLevel: true } }),
+      );
+      for (const row of rows) groups.set(row.id, { name: row.name, gradeLevel: null, own: row.gradeLevel });
+    }
+    const view = new Map<string, { name: string; gradeLevel: number | null }>();
+    for (const group of tray.groups) {
+      const known = groups.get(group.studentGroupId);
+      view.set(group.studentGroupId, { name: known?.name ?? '', gradeLevel: spanOfGroup(group.gradeSpan, known?.own)?.max ?? null });
+    }
+    state.laid = tray.tally.laid;
+    state.lessons = tray.tally.lessons;
+    return { bricks: tray.bricks, lessons: tray.tally.lessons, laid: tray.tally.laid, groups: view };
+  }
+
+  private async take(state: RunState, proposal: FillProposal): Promise<StepWritten> {
+    const { write, commit } = this.writeOf(state);
+    const applied = await this.fill.apply(
+      {
+        academicYearId: state.academicYearId,
+        basis: proposal.basis,
+        items: proposal.placed.map((entry) => {
+          const moves = proposal.moved.filter((move) => move.forBrick === entry.key);
+          return {
+            key: entry.key,
+            dayOfWeek: entry.dayOfWeek,
+            startTime: clockOf(entry.startMinutes),
+            roomId: entry.roomId,
+            ...(moves.length > 0
+              ? {
+                  moves: moves.map((move) => ({
+                    lessonId: move.lessonId,
+                    dayOfWeek: move.to.dayOfWeek,
+                    startTime: clockOf(move.to.startMinutes),
+                    ...(move.to.roomId !== null && move.to.roomId !== move.from.roomId ? { roomId: move.to.roomId } : {}),
+                  })),
+                }
+              : {}),
+          };
+        }),
+      },
+      state.user,
+      write,
+    );
+    commit();
+    return { laid: applied.laid.length, moved: applied.moved.length };
+  }
+
+  /** *Gör plats* as the lay form asks it: the room the field shows (the best free one at the time) goes with the brick, and the other rooms may be used. */
+  private async makeRoom(state: RunState, brick: TrayBrick, time: FillBlockedTime): Promise<MakeRoomAnswer> {
+    const startTime = clockOf(time.startMinutes);
+    const choices = await this.whatFits.roomChoices({ brick: subjectOf(state.academicYearId, brick), dayOfWeek: time.dayOfWeek, startTime }, state.user);
+    const roomId = choices.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId ?? null;
+    const answer = await this.swaps.suggest(
+      {
+        brick: { ...subjectOf(state.academicYearId, brick), ...(roomId !== null ? { roomId } : {}) },
+        limit: 8,
+        makeRoom: { dayOfWeek: time.dayOfWeek, startTime, otherRooms: true },
+      },
+      state.user,
+      { frozen: state.frozen },
+    );
+    return { proposal: answer.proposals[0] ?? null, ...(answer.makeRoom?.stuck ? { stuck: answer.makeRoom.stuck } : {}) };
+  }
+
+  private async writeRoom(state: RunState, brick: TrayBrick, proposal: SwapProposalView): Promise<StepWritten> {
+    const lay = proposal.lay!;
+    const body = {
+      academicYearId: state.academicYearId,
+      postId: brick.postId,
+      teacherId: brick.teacherId,
+      minutes: brick.minutes,
+      partKey: brick.partKey,
+      ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}),
+      dayOfWeek: lay.slot.dayOfWeek,
+      startTime: clockOf(lay.slot.startMinutes),
+      roomId: lay.roomId,
+    };
+    const { write, commit } = this.writeOf(state);
+    if (proposal.moves.length === 0) {
+      // Nothing stands in the way: Tillämpa takes at least one move, so the brick is laid as a person lays it on a free time.
+      await this.tray.lay(body, state.user, write);
+    } else {
+      const slot = (value: { dayOfWeek: number; startMinutes: number; endMinutes: number }) => ({ dayOfWeek: value.dayOfWeek, startTime: clockOf(value.startMinutes), endTime: clockOf(value.endMinutes) });
+      await this.swaps.apply(
+        {
+          forBrick: true,
+          moves: proposal.moves.map((move) => ({ lessonId: move.lessonId, from: slot(move.from), to: slot(move.to), ...(move.room ? { room: { from: move.room.from, to: move.room.to } } : {}) })),
+          lay: body,
+        },
+        state.user,
+        write,
+      );
+    }
+    commit();
+    return { laid: 1, moved: proposal.moves.length };
+  }
+
+  /** The row's progress, and a sign of life; reads the school's stop off the row. A row that is not this attempt's any more ends the run. */
+  private async step(state: RunState, control: RunControl, at: StepAt): Promise<void> {
+    const rows = await this.prisma.withRls(state.user, (tx) =>
+      tx.$queryRaw<Array<{ status: string }>>(Prisma.sql`
+        UPDATE "FirstScheduleRuns"
+           SET "phase" = ${at.phase}, "pass" = ${at.pass}, "round" = ${at.round}, "rounds" = ${at.rounds}, "roundGrade" = ${at.grade},
+               "total" = ${state.lessons}, "laid" = ${state.laid}, "moved" = ${state.moved},
+               "heartbeatAt" = now(), "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS})
+         WHERE "id" = ${state.runId}::uuid AND "attempt" = ${state.attempt} AND "status" IN ('RUNNING', 'STOPPING')
+        RETURNING "status"::text AS "status"`),
+    );
+    if (rows.length === 0) control.lost = true;
+    else if (rows[0]!.status === 'STOPPING') control.stopping = true;
+  }
+
+  /** The hooks of one write (RunWrite), and what commits them to the run's state once the write's transaction has committed. */
+  writeOf(state: RunState): { write: RunWrite; commit: () => void } {
+    let before: GrundschemaDigests | null = null;
+    let pending: Pending | null = null;
+    const write: RunWrite = {
+      frozen: state.frozen,
+      budgetMs: JOB_PROPOSAL_MS,
+      versionId: state.versionId,
+      enter: async (tx) => {
+        before = await this.enter(state, tx);
+      },
+      record: async (tx, written) => {
+        // Every door calls `enter` before its first write; a door that did not would leave the run unable to say what stood.
+        if (before === null) throw new Error('A run\u2019s write was recorded that was never entered');
+        pending = await this.record(state, tx, before, written);
+      },
+    };
+    const commit = () => {
+      if (pending === null) return;
+      state.boardState = pending.boardState;
+      state.own = pending.own;
+      state.moved += pending.moved;
+      pending = null;
+    };
+    return { write, commit };
+  }
+
+  /**
+   * Under the year's lock EXCLUSIVE, before the door takes its own (a share of the same lock is the holder's own): what stands now. Nobody else writes the year's lessons
+   * through the board until the write has committed, and what somebody wrote since the last one is read here.
+   */
+  private async enter(state: RunState, tx: PrismaClient): Promise<GrundschemaDigests> {
+    // The school's publication lock first, the year's after it: the order every writer takes them in (a door that has entered already holds it, and this is its share again).
+    await enterGrundschemaWrite(tx, requireSchoolId(state.user));
+    await lockYearForRegeneration(tx, state.academicYearId, SCHEDULE_BUSY);
+    const jobs = await tx.optimizationJob.findMany({ where: { academicYearId: state.academicYearId, status: { in: ['PENDING', 'RUNNING'] } }, select: { status: true, leaseUntil: true, createdAt: true } });
+    if (jobs.some((job) => abandonedAt(job, new Date()) === null)) {
+      throw new ConflictException({ message: 'Generera pågår för läsåret.', code: FIRST_SCHEDULE_GENERATE_RUNNING });
+    }
+    const now = await grundschemaDigests(tx, state.academicYearId);
+    frozenOf(state, now);
+    return now;
+  }
+
+  /** Inside the write, after its last lesson: the flags, the hand-over, what the year holds now, and the row. */
+  private async record(state: RunState, tx: PrismaClient, before: GrundschemaDigests, written: RunWritten): Promise<Pending> {
+    const schoolId = requireSchoolId(state.user);
+    // What stood keeps the lock and the owner it had before the write (read above, in this transaction): a move locks, and a run locks nothing of the school's.
+    const mode = await enterGrundschemaWrite(tx, schoolId);
+    await this.masters.putFlagsBackIn(tx, schoolId, state.academicYearId, before.lessons, new Set(written.laid), state.user, mode);
+    // What the run laid is the engine's to move, as a person's *Lås upp omgången* leaves it, so that a run cut off between two writes leaves no lock the school did not set.
+    if (written.laid.length > 0) await this.release.handOverIn(tx, state.academicYearId, written.laid, state.user);
+
+    const after = await grundschemaDigests(tx, state.academicYearId);
+    const others = before.state !== state.boardState || strangersBeside(before, after, written);
+    const own = new Map(state.own);
+    for (const id of written.laid) {
+      const lesson = after.lessons.get(id);
+      if (lesson) own.set(id, lesson.digest);
+    }
+    for (const id of written.moved) {
+      const lesson = after.lessons.get(id);
+      if (lesson && own.has(id)) own.set(id, lesson.digest);
+    }
+    const changed = await tx.$executeRaw(Prisma.sql`
+      UPDATE "FirstScheduleRuns"
+         SET "boardState" = ${after.state}, "ownLessons" = ${JSON.stringify(Object.fromEntries(own))}::jsonb,
+             "othersWroteAt" = CASE WHEN ${others} THEN coalesce("othersWroteAt", now()) ELSE "othersWroteAt" END,
+             "moved" = "moved" + ${written.moved.length},
+             "heartbeatAt" = now(), "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS})
+       WHERE "id" = ${state.runId}::uuid AND "attempt" = ${state.attempt} AND "status" IN ('RUNNING', 'STOPPING')`);
+    if (changed !== 1) throw new RunGone();
+    return { boardState: after.state, own, moved: written.moved.length };
+  }
+}
+
+const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** The brick as a question about a time asks of it (the lay form's own). */
+function subjectOf(academicYearId: string, brick: TrayBrick) {
+  return {
+    academicYearId,
+    studentGroupId: brick.studentGroupId,
+    subjectId: brick.subjectId,
+    minutes: brick.minutes,
+    ...(brick.teacherId !== null ? { teacherId: brick.teacherId } : {}),
+    ...(brick.coTeacherId !== null ? { coTeacherId: brick.coTeacherId } : {}),
+    recurrence: brick.recurrence,
+    ...(brick.startDate !== null ? { startDate: brick.startDate } : {}),
+    ...(brick.endDate !== null ? { endDate: brick.endDate } : {}),
+  };
+}

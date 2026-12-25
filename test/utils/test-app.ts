@@ -44,6 +44,7 @@ import { BoardFillModule } from '../../src/board-fill/board-fill.module';
 import { RequirementPlacementsModule } from '../../src/requirement-placements/requirement-placements.module';
 import { CalendarModule } from '../../src/calendar/calendar.module';
 import { SwapsModule } from '../../src/swaps/swaps.module';
+import { FirstScheduleModule } from '../../src/first-schedule/first-schedule.module';
 import { UsersModule } from '../../src/users/users.module';
 import { ImportModule } from '../../src/import/import.module';
 import { ImportTemplatesModule } from '../../src/import-templates/import-templates.module';
@@ -194,6 +195,7 @@ export const FEATURE_MODULES = [
   UsersModule,
   CalendarModule,
   SwapsModule,
+  FirstScheduleModule,
   RoomBookingsModule,
   LocalModule,
   StaffingModule,

@@ -335,9 +335,10 @@ export class ScheduleVersionsService {
     });
   }
 
-  async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}): Promise<RestoreResult> {
+  /** `also`: what the caller writes in the restore's own transaction, after it (F1's Ångra allt marks its run). What it throws takes the restore back. */
+  async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}, also?: (tx: PrismaClient) => Promise<void>): Promise<RestoreResult> {
     try {
-      return await this.restoreInTransaction(versionId, user, accepted);
+      return await this.restoreInTransaction(versionId, user, accepted, also);
     } catch (error) {
       // The 5 s of lockYearForRegeneration holds for the rest of the transaction, the COMMIT too: the constraint that refuses a double booking takes the
       // year's lock for the lessons there (ML409, 20270331090000), and a confirmation in progress that holds it past the 5 s ends the restore with
@@ -347,7 +348,7 @@ export class ScheduleVersionsService {
     }
   }
 
-  private restoreInTransaction(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance): Promise<RestoreResult> {
+  private restoreInTransaction(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance, also?: (tx: PrismaClient) => Promise<void>): Promise<RestoreResult> {
     return this.prisma.withRls(user, async (tx) => {
       // The publication lock and the mode, first (publish-mode.ts). In DRAFT the
       // delete below records the published rows of the replaced masters for the
@@ -378,7 +379,9 @@ export class ScheduleVersionsService {
       await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
       // The 5 s holds for the rest of the transaction; a row a hand edit holds past it is the same answer, said by restore() above, which also
       // meets the wait at the COMMIT.
-      return this.replaceWithVersion(tx, version, user, mode, accepted);
+      const restored = await this.replaceWithVersion(tx, version, user, mode, accepted);
+      await also?.(tx);
+      return restored;
     }, { timeoutMs: RESTORE_TIMEOUT_MS });
   }
 

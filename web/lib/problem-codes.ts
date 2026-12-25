@@ -136,6 +136,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   FAMILY_ROLE_CANNOT_REPORT: [],
   FAMILY_STUDENT_ONLY_SELF: [],
   FIELD_WHOLE_MINUTES: ["field"],
+  FIRST_SCHEDULE_RUNNING: [],
   FRAME_TIME_NOT_FOUND: [],
   GRADES_REVERSED: ["min", "max"],
   GUARDIAN_LINK_NOT_FOUND: [],
