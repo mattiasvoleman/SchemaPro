@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { APP_ROUTES } from "./app-routes";
-import { DESKTOP, setScheme } from "./axe";
-import { axeReport, checkOverlay, factsOf, markSeen, NOT_PRESSED, opened } from "./overlays";
+import { DESKTOP, PHONE, setScheme } from "./axe";
+import { axeReport, checkOverlay, factsOf, fitsThePhone, markSeen, NOT_PRESSED, opened, pressAndAwait, sidewaysOf } from "./overlays";
 import { freezeClock, settle, signIn } from "./signed-in";
 import { STUB_ORIGIN } from "./stub/sessions";
 
@@ -10,29 +10,26 @@ import { STUB_ORIGIN } from "./stub/sessions";
  *
  * Each page is opened as the role its layout lets in, and every button in its main part is focused and pressed with Enter, as the keyboard presses it: what that opens is
  * a dialog, a confirmation, a menu or a list. Each of those must have a name, take the focus, close on Escape and hand the focus back, hold the Tab when it is modal, and pass
- * axe with it open. What opened is then opened again in the dark theme and in English (axe and the same checks), so that the names are checked in both languages. A button that is no
- * overlay's is left as it is. The surfaces that need a state to be reached (a selection on the board, a proposal in a dialog) are the next file's (`surfaces.a11y.spec.ts`).
+ * axe with it open. What opened is then opened again in the dark theme and in English (axe and the same checks), so that the names are checked in both languages. Then every button is pressed
+ * once more at a phone's width, where a page draws other controls, and what opens has also to fit the phone (A11y-2). A button that is no overlay's is left as it is. The surfaces that need a state to be reached (a selection on the board, a proposal in a dialog) are the next file's (`surfaces.a11y.spec.ts`).
  *
  * It is the automated half of the claim in the tillgänglighetsredogörelse and nothing more: not a manual assessment, and not a screen reader's.
  */
 
-/** The most buttons of one page that are pressed, counted from the top; the board's lesson cards are many and are the next file's. */
-const CAP = 30;
-
-/**
- * And past those, the buttons that are not one row's of a list or a table: a card's or a toolbar's own (Lägg till skolenhet on a page of thirty rows of groups), of which there is one, each name
- * once and at most this many more. A row's buttons repeat what the first rows' already are.
- */
-const EXTRA = 20;
-
 /** The most overlays of a page that axe scans in one pass, told apart by role and name (a list of choices by what opened it): the rest are checked for names, focus and keys, and not by axe. */
 const MAX_AXE = 25;
 
-/** The longest one pass over a page takes: a page whose every button leaves it (and is opened again) is not pressed for ever; what is left is said, not failed. */
-const PASS_BUDGET_MS = 120_000;
+/**
+ * The most of what opened that is opened again in the dark theme and in English: a row's button repeats what the rows above it open, so the first ones stand for them. Every button is pressed
+ * in the first pass and in the phone's.
+ */
+const REOPEN = 30;
 
-/** The longest a page's test takes: three passes and the margin between the last one's budget and the end. */
-const TEST_TIMEOUT_MS = 3 * PASS_BUDGET_MS + 120_000;
+/** The longest one pass over a page takes: a pass that runs out leaves buttons unpressed, and the test says which and fails. */
+const PASS_BUDGET_MS = 300_000;
+
+/** The longest a page's test takes: four passes and the margin between the last one's budget and the end. */
+const TEST_TIMEOUT_MS = 4 * PASS_BUDGET_MS + 120_000;
 
 /** The pages whose buttons are being pressed now. */
 const PRESSING = new WeakSet<Page>();
@@ -69,35 +66,22 @@ const triggersOf = (page: Page, scope: string) =>
   );
 
 /**
- * Numbers the buttons that are pressed, by their place on the page as it has just loaded: the first CAP, and then the ones past them that are no row's of a list or table, one for each name
- * (EXTRA at most). A later pass (dark, English) presses the buttons that opened something by this number: counted again from the page as an earlier press left it, the same number was
- * another button (a press that expands, filters or sorts moves every button after it). Answers how many are numbered.
+ * Numbers the buttons that are pressed by their place on the page as it has just loaded: a later pass (dark, English) presses the buttons that opened something by this number, and counted
+ * again from the page as an earlier press left it, the same number was another button (a press that expands, filters or sorts moves every button after it). Answers how many are numbered.
  */
 async function tag(page: Page, scope: string): Promise<number> {
-  return triggersOf(page, scope).evaluateAll(
-    (elements, [cap, extra]) => {
-      for (const old of document.querySelectorAll("[data-crawl-index]")) old.removeAttribute("data-crawl-index");
-      const nameOf = (element: Element) => (element.getAttribute("aria-label") || element.textContent || "").replace(/\s+/g, " ").trim();
-      const chosen = elements.slice(0, cap);
-      const names = new Set(chosen.map(nameOf));
-      for (const element of elements.slice(cap)) {
-        if (chosen.length >= cap + extra) break;
-        if (element.closest('tbody tr, li, [role="row"], [role="listitem"]') || names.has(nameOf(element))) continue;
-        names.add(nameOf(element));
-        chosen.push(element);
-      }
-      chosen.forEach((element, index) => element.setAttribute("data-crawl-index", String(index)));
-      return chosen.length;
-    },
-    [CAP, EXTRA] as const,
-  );
+  return triggersOf(page, scope).evaluateAll((elements) => {
+    for (const old of document.querySelectorAll("[data-crawl-index]")) old.removeAttribute("data-crawl-index");
+    elements.forEach((element, index) => element.setAttribute("data-crawl-index", String(index)));
+    return elements.length;
+  });
 }
 
 /**
  * Presses the page's buttons one by one with the keyboard and tries what opens. `only` limits it to the places a first pass found an overlay at, `axe` to scan the page with
  * each distinct overlay open.
  */
-async function crawl(page: Page, url: string, scope: string, label: string, options: { only?: number[]; axe: boolean }): Promise<Crawl> {
+async function crawl(page: Page, url: string, scope: string, label: string, options: { only?: number[]; axe: boolean; phone?: boolean }): Promise<Crawl> {
   const result: Crawl = { problems: [], reports: [], hit: [], pressed: 0, distinct: 0, scanned: 0 };
   const seen = new Set<string>();
   const met = new Set<string>();
@@ -107,7 +91,7 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
   for (let index = 0; index < total; index += 1) {
     if (options.only && !options.only.includes(index)) continue;
     if (Date.now() > until) {
-      console.log(`${label}: out of time at button #${index} of ${total}`);
+      result.problems.push(`${label}: out of time at button #${index} of ${total}: the rest were not pressed`);
       break;
     }
     const trigger = page.locator(`[data-crawl-index="${index}"]`).first();
@@ -123,6 +107,7 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
     const where = `${label} › "${name}" (#${index})`;
     const before = new URL(page.url()).pathname;
     await markSeen(page);
+    const sideways = options.phone ? await sidewaysOf(page) : 0;
     try {
       await trigger.focus({ timeout: 1_500 });
     } catch {
@@ -130,9 +115,8 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
       continue;
     }
     await trigger.evaluate((element) => element.setAttribute("data-overlay-trigger", "")).catch(() => undefined);
-    await page.keyboard.press("Enter");
+    await pressAndAwait(page);
     result.pressed += 1;
-    await page.waitForTimeout(300);
     if (new URL(page.url()).pathname !== before) {
       await page.goto(url);
       await settle(page);
@@ -150,6 +134,7 @@ async function crawl(page: Page, url: string, scope: string, label: string, opti
       seen.add(key);
       result.reports.push(...(await axeReport(page, `${where}, the ${facts.role} open`)));
     }
+    if (options.phone) result.problems.push(...(await fitsThePhone(page, overlay, where, sideways)));
     result.problems.push(...(await checkOverlay(page, overlay, where)));
     // What is left open or has moved the page is put right before the next press.
     if ((await overlay.count()) > 0 && (await overlay.isVisible().catch(() => false))) {
@@ -202,7 +187,7 @@ async function tryPage(page: Page, url: string, scope: string, label: string) {
   const first = await crawl(page, `/sv${url}`, scope, `sv ${label}`, { axe: true });
   const problems = [...first.problems];
   const reports = [...first.reports];
-  const only = first.hit.map((entry) => entry.index);
+  const only = first.hit.slice(0, REOPEN).map((entry) => entry.index);
   if (only.length > 0) {
     // What opened is opened again in the dark theme and in English: the same checks, and axe.
     await openPage(page, url, "sv");
@@ -216,7 +201,15 @@ async function tryPage(page: Page, url: string, scope: string, label: string) {
     reports.push(...english.reports);
     problems.push(...english.problems);
   }
-  return { problems, reports, opened: first.hit.length, pressed: first.pressed, distinct: first.distinct, scanned: first.scanned };
+  // Every button again at a phone's width, where a page draws other controls (a menu, a card for a row) and a dialog has to fit.
+  await page.setViewportSize(PHONE);
+  await openPage(page, url, "sv");
+  await setScheme(page, "light", true);
+  const phone = await crawl(page, `/sv${url}`, scope, `sv phone ${label}`, { axe: true, phone: true });
+  reports.push(...phone.reports);
+  problems.push(...phone.problems);
+  await page.setViewportSize(DESKTOP);
+  return { problems, reports, opened: first.hit.length, pressed: first.pressed, distinct: first.distinct, scanned: first.scanned, phoneOpened: phone.hit.length, phonePressed: phone.pressed };
 }
 
 for (const route of APP_ROUTES) {
@@ -228,7 +221,7 @@ for (const route of APP_ROUTES) {
       await refuseWrites(page);
       await page.setViewportSize(DESKTOP);
       const done = await tryPage(page, route.url, SCOPE_MAIN, route.page);
-      console.log(`overlays ${persona} ${route.page}: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct`);
+      console.log(`overlays ${persona} ${route.page}: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct; phone ${done.phoneOpened} of ${done.phonePressed}`);
       expect.soft(done.problems, "what the keyboard meets in the dialogs, menus and lists this page opens").toEqual([]);
       expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with an overlay open").toBe("");
     });
@@ -244,7 +237,7 @@ for (const persona of ["admin", "teacher", "student", "guardian"] as const) {
     await refuseWrites(page);
     await page.setViewportSize(DESKTOP);
     const done = await tryPage(page, "/notifications", SCOPE_SHELL, "shell");
-    console.log(`overlays ${persona} shell: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct`);
+    console.log(`overlays ${persona} shell: ${done.opened} of ${done.pressed} presses opened one; axe scanned ${done.scanned} of ${done.distinct} distinct; phone ${done.phoneOpened} of ${done.phonePressed}`);
     expect.soft(done.problems, "what the keyboard meets in the shell's menus").toEqual([]);
     expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with a shell menu open").toBe("");
   });

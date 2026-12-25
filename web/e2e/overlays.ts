@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Request } from "@playwright/test";
 import { format, scan, setScheme, type Violation } from "./axe";
 import { settle } from "./signed-in";
 
@@ -16,8 +16,63 @@ import { settle } from "./signed-in";
  */
 export const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-menu-content]';
 
+/** How many px the page is wider than the window: what it scrolls sideways. */
+export const sidewaysOf = (page: Page): Promise<number> => page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+
+/**
+ * What a phone needs of an open dialog: inside its width and its height (a taller one scrolls inside itself), and no more sideways scroll of the page than it had without it (`before`: a page whose
+ * own table is wider than a phone scrolls already, which is the page's matter and not the dialog's). Measured where it comes to rest: a sheet slides and zooms in, and a spinner turns for ever.
+ */
+export async function fitsThePhone(page: Page, overlay: Locator, where: string, before = 0): Promise<string[]> {
+  await overlay.evaluate((element) =>
+    Promise.all(
+      element
+        .getAnimations({ subtree: true })
+        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => undefined)),
+    ),
+  );
+  const box = await overlay.boundingBox();
+  const { width, height } = page.viewportSize()!;
+  const problems: string[] = [];
+  if (box && (box.x < -0.5 || box.x + box.width > width + 0.5)) problems.push(`${where}: it is ${Math.round(box.width)} px wide at x ${Math.round(box.x)}, outside the phone's ${width}`);
+  if (box && (box.y < -0.5 || box.y + box.height > height + 0.5)) problems.push(`${where}: it is ${Math.round(box.height)} px tall at y ${Math.round(box.y)}, outside the phone's ${height}`);
+  const sideways = await sidewaysOf(page);
+  if (sideways > before) problems.push(`${where}: the page scrolls sideways by ${sideways} px under it (${before} px without)`);
+  return problems;
+}
+
 /** A press that is no business of a crawl: it ends the session or leaves the page. */
 export const NOT_PRESSED = /logga ut|sign out|log out/i;
+
+/**
+ * Presses Enter and waits for what the press opens to be there. A dialog whose code is fetched on its first press is not up after 300 ms on a busy machine: the crawl then went on, and the late
+ * dialog was taken for the next button's ("Versioner" was judged with Lägg till lektion's dialog open, and told that the focus went back to the wrong button). So the scripts the press asks for
+ * are waited for, and 300 ms after the last one (React holds a fallback that long before it draws what came). A press that fetches no script waits the 300 ms and no more.
+ */
+export async function pressAndAwait(page: Page, ms = 10_000) {
+  const waiting = new Set<Request>();
+  let asked = 0;
+  const onAsk = (request: Request) => {
+    if (request.resourceType() !== "script") return;
+    asked += 1;
+    waiting.add(request);
+  };
+  const onAnswer = (request: Request) => waiting.delete(request);
+  page.on("request", onAsk).on("requestfinished", onAnswer).on("requestfailed", onAnswer);
+  try {
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    const until = Date.now() + ms;
+    for (let waitedFor = 0; asked > waitedFor && Date.now() < until; ) {
+      waitedFor = asked;
+      while (waiting.size > 0 && Date.now() < until) await page.waitForTimeout(50);
+      await page.waitForTimeout(300);
+    }
+  } finally {
+    page.off("request", onAsk).off("requestfinished", onAnswer).off("requestfailed", onAnswer);
+  }
+}
 
 /** Marks what is on the page already, so that what a press opens is told from it. */
 export async function markSeen(page: Page) {

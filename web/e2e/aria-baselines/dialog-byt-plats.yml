@@ -1,0 +1,27 @@
+- dialog "Byt plats":
+  - heading "Byt plats" [level=2]
+  - paragraph: "De två markerade lektionerna byter plats: var och en tar den andras dag och starttid och behåller sin längd. Förslaget prövas mot samma regler som en handflytt, och du ser vad det kostar innan något ändras."
+  - status
+  - status: 1 förslag, de bästa först
+  - list "Byt plats":
+    - listitem:
+      - 'heading "Byte : Matematik 7A, Svenska 7B" [level=3]'
+      - button "Visas på brädet"
+      - button "Tillämpa"
+      - list:
+        - listitem: Matematik 7A Måndag 09:25–10:25 → Måndag 10:40–11:40 (Vald)
+        - listitem: Svenska 7B Måndag 10:40–11:40 → Måndag 09:25–10:25 (Vald)
+      - paragraph: "Hårda regler som hålls: ingen dubbelbokning av lärare, sal eller elever, och inga stängda tider; ramtiderna; klassernas lunch"
+      - term: Elevernas håltimmar
+      - definition: 60 min → 30 min
+      - term: Lärarnas håltimmar
+      - definition: 0 min → 0 min
+      - term: Ämnesfördelning
+      - definition: inga brott → inga brott
+      - term: Lärarens dag
+      - definition: inga brott → inga brott
+      - term: Lektioner som flyttas
+      - definition: 2 lektioner
+  - paragraph: Förslagen prövar inte korridortiden i ramtiderna och inte restiden mellan skolområden.
+  - button "Stäng"
+  - button "Stäng"

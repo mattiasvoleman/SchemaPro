@@ -1791,6 +1791,7 @@
   },
   "timplan": {
     "title": "Timplan",
+    "gridRegion": "The timplan's minutes per subject and year",
     "subtitle": "The school's local timplan: minutes per week in every subject and year, set against the Education Ordinance's hours per stage",
     "planLabel": "Local timplan",
     "newPlan": "New timplan",

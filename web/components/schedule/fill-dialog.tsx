@@ -319,6 +319,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     const active = document.activeElement;
     if (active === null || active === document.body) resultLine.current?.focus();
   }, [proposal]);
+  // Lås upp omgången: the button is disabled while it hands over, which takes the focus off it, and gone when it has. The focus goes to the round's own line, which says it was handed to the
+  // engine, or back to the button when the hand-over was refused (A11y-2). Only when the focus was lost.
+  const roundLines = useRef(new Map<string, HTMLLIElement>());
+  const unlockButtons = useRef(new Map<string, HTMLButtonElement>());
+  const [handedOverFor, setHandedOverFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (handedOverFor === null || releasing !== null) return;
+    const active = document.activeElement;
+    if (active === null || active === document.body) (unlockButtons.current.get(handedOverFor) ?? roundLines.current.get(handedOverFor))?.focus();
+    setHandedOverFor(null);
+  }, [handedOverFor, releasing]);
   const askingEngineNow = phase === "engine";
   useEffect(() => {
     if (askingEngineNow) cancelAskButton.current?.focus();
@@ -696,6 +707,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       return false;
     } finally {
       setReleasing(null);
+      setHandedOverFor(entry.versionId);
     }
   };
 
@@ -1182,12 +1194,24 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           <div className="grid gap-1 text-sm">
             <ul className="list-none text-muted-foreground">
               {run.taken.map((entry) => (
-                <li key={entry.versionId}>
+                <li
+                  key={entry.versionId}
+                  tabIndex={-1}
+                  ref={(element) => {
+                    if (element) roundLines.current.set(entry.versionId, element);
+                    else roundLines.current.delete(entry.versionId);
+                  }}
+                  className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   {t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}
                   {entry.released ? (
                     <span> {t("roundHandedOver")}</span>
                   ) : entry.ids.length > 0 ? (
                     <Button
+                      ref={(element) => {
+                        if (element) unlockButtons.current.set(entry.versionId, element);
+                        else unlockButtons.current.delete(entry.versionId);
+                      }}
                       type="button"
                       size="sm"
                       variant="ghost"
