@@ -7,7 +7,7 @@ export class FirstScheduleStartDto {
   @IsNotEmpty()
   academicYearId!: string;
 
-  @ApiPropertyOptional({ description: 'Whether the run may move the lessons that already stand, the locked ones too. Off: it moves only what it laid itself.' })
+  @ApiPropertyOptional({ description: 'Whether the run may also move the lessons that already stand. A locked lesson is never moved. Off: it moves only what it laid itself.' })
   @IsOptional()
   @IsBoolean()
   mayMoveStanding?: boolean;

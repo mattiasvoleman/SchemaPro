@@ -9567,24 +9567,34 @@ administrator who pressed, every read and write under row-level security. There 
 `POST …/:id/stop`, `/continue` and `/undo`.
 
 - **The queue entry** is `FirstScheduleRuns` (migration `20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease`, sha256
-  `f7f07f9d8cac53a19928fff3ee7099852d23743f66d26494f4b3db840bfaa99e`): `claimedBy`, `attempt`, `heartbeatAt`, `leaseUntil` (180 s, renewed every five seconds, which is also
+  `4c19c77ec3ec88bba89f8a867b9e22b0e1afd80c5a10369db1b31d2bd9f421f7`): `claimedBy`, `attempt`, `heartbeatAt`, `leaseUntil` (180 s, renewed every five seconds, which is also
   when a stop is seen), one active run per year (a partial unique index, `409 FIRST_SCHEDULE_ALREADY_RUNNING`), and `app.first_schedule_sweep()`: a job door that takes
   no login (`FS403`), fails a run whose lease has run out or whose attempt began more than three hours ago (`FIRST_SCHEDULE_ABANDONED`) and deletes runs 30 days after
   they ended. It runs every minute (`first-schedule-sweep`, switched with `CANDIDATES_BACKGROUND`), and every start, *Fortsätt* and *Ångra allt* sweeps first.
+- **A school in Direkt that has not answered** the question about published lessons is asked at the click, at the start and at *Fortsätt* (`409
+  DIRECT_REACH_UNANSWERED`): a run cannot answer it. One that meets the question mid-way (the school changed its mode) ends with that code.
 - **The board is the run's state.** Each step is one transaction that writes the lessons, hands them to the engine (unlocked, `isGenerated`) and writes the row. A lesson a
   step moves that the run had not laid keeps the flags it had before that write. A process that goes away leaves the steps that finished and nothing of the last.
 - **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
-  (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). A version does not hold parallel blocks or lunch
-  breaks, and a restore does not write them.
+  (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
+  was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*). A version does not hold parallel blocks or lunch breaks, and a restore
+  does not write them.
+- **What is left is said by post and reason** (`leftover`): the proposal's own reason; `REFUSED` when the check said no to the *Ta in* that placed the brick;
+  `LOCKED_IN_THE_WAY` when a locked lesson is in the way; `STANDING_IN_THE_WAY` when only lessons the run may not move are (the box *Får även flytta* is what helps);
+  `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
+  that round a class at a time (a parallel block's classes together). A locked lesson is never moved, whatever the box says.
 - **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
 - **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
   pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
   the next write; the run stops and the sweep takes the row.
-- **Generera is refused while a run holds its lease** (`409 FIRST_SCHEDULE_RUNNING`), and a run is not started while Generera goes. A start does not look for a
-  Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
+- **What would replace the whole week is refused while a run holds its lease** (`409 FIRST_SCHEDULE_RUNNING`, asked under the year's lock): Generera, a schema
+  candidate's *Tillämpa*, *Skriv in det* for a finished Generera, and *Återställ* of a version. A change by hand goes through, and so does *Ångra allt* of a run that has
+  ended. A run is not started while Generera goes; a start does not look for a Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
   edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
-- **Time.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica: the counting releases the
-  event loop as a proposal's does (§35), and the run's statements share the request pool.
+- **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
+  the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
+  up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
+  the others wait as `PENDING` with a live lease, can be stopped while they wait, and their three hours count from when they begin.
 
 ### 61.2 What the panel's read costs
 
@@ -9605,6 +9615,6 @@ stays on the board, and the versions stay in Versioner.
 
 ### 61.5 Tests
 
-`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-h), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-k), through the real services as the API role under row-level security, in the Database job. RLS sections of
 `FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
 hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.

@@ -12,11 +12,15 @@
  *   (fs-e) tappar administratören skrivrätten eller stängs av mitt i skrivs inget mer på brädet, loopen slutar, och städningen tar raden;
  *   (fs-f) en omstart (SIGTERM) avslutar körningen genast som avbruten, och *Fortsätt* lägger resten med samma version;
  *   (fs-g) en lektion som körningen lagt och flyttar senare är fortfarande körningens och får tillbaka sina flaggor; låser skolan den emellan är den skolans;
- *   (fs-h) panelens läsning: satser, under körningen och efter.
+ *   (fs-h) panelens läsning: satser, under körningen och efter;
+ *   (fs-i) en låst lektion flyttas aldrig, inte heller med *Får även flytta*; *Gör plats* säger låst när en lektion är låst och står kvar när den bara står;
+ *   (fs-j) medan körningen går nekas *Återställ* för hand (FIRST_SCHEDULE_RUNNING), och efter den går *Ångra allt*;
+ *   (fs-k) fortsätter en annan administratör pekas ingen av de två ut för körningens egna skrivningar, utan den tredje som skrev emellan.
  *
  * Ett eget skolspår (slug `probe-forsta-schemat`) som tas bort.
  */
 import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
 import { Client } from 'pg';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
@@ -445,6 +449,103 @@ async function main() {
       assert.ok(during > 0 && during <= 4, `while running: ${during}`);
       assert.ok(after <= 8, `after: ${after}`);
       assert.ok(changed <= 9, `after a change: ${changed}`);
+    });
+
+    await check('(fs-i) a locked lesson is never moved, with Får även flytta too; Gör plats says locked of a lock and standing of a lesson that only stands', async () => {
+      await reset();
+      const trayNow = await tray.trayOfYear(a.year, undefined, a.caller);
+      const brickOf = (classKey: string, subject: string) => trayNow.bricks.find((entry) => entry.studentGroupId === a.classId.get(classKey) && entry.subjectId === a.subjectId.get(subject))!;
+      const doorsWith = (frozen: string[]) => {
+        const run: RunState = { runId: '00000000-0000-4000-8000-000000000000', attempt: 1, user: a.caller, academicYearId: a.year, versionId: '', mayMoveStanding: frozen.length === 0, boardState: '', own: new Map(), frozen: new Set(frozen), moved: 0, laid: 0, lessons: 27 };
+        return writer.doorsFor(run, { stopping: false, lost: false, interrupted: false });
+      };
+      // 8A's locked lesson stands on Tuesday at nine; 7A's by hand (not locked) on Monday at nine.
+      for (const [label, doors] of [['the box off', doorsWith([hand, locked])], ['the box on', doorsWith([])]] as const) {
+        const atLock = await doors.makeRoom(brickOf('8A', 'Matematik'), { dayOfWeek: 2, startMinutes: 540, endMinutes: 600 } as never);
+        assert.deepEqual([atLock.proposal, atLock.stuck], [null, 'LOCKED_IN_THE_WAY'], `${label}: ${JSON.stringify(atLock)}`);
+      }
+      const atStanding = await doorsWith([hand, locked]).makeRoom(brickOf('7A', 'Svenska'), { dayOfWeek: 1, startMinutes: 540, endMinutes: 600 } as never);
+      assert.deepEqual([atStanding.proposal, atStanding.stuck], [null, 'STANDING_IN_THE_WAY'], JSON.stringify(atStanding));
+      const freed = await doorsWith([]).makeRoom(brickOf('7A', 'Svenska'), { dayOfWeek: 1, startMinutes: 540, endMinutes: 600 } as never);
+      assert.ok(freed.proposal?.lay, `with the box on the standing lesson gives way: ${JSON.stringify(freed)}`);
+      assert.ok((freed.proposal!.moves as Array<{ lessonId: string }>).every((move) => move.lessonId !== locked));
+
+      const service = newService();
+      const { runId } = await service.start({ academicYearId: a.year, mayMoveStanding: true }, a.caller);
+      await ended(service, runId);
+      assert.equal((await runRow(runId))['status'], 'SUCCEEDED');
+      assert.deepEqual((await board()).find((lesson) => lesson.id === locked), original.find((lesson) => lesson.id === locked), 'the locked lesson is as it was');
+    });
+
+    await check('(fs-j) while the run goes a restore by hand is refused; once it has ended Ångra allt goes', async () => {
+      await reset();
+      const apply = fill.apply.bind(fill);
+      const service = newService();
+      let refused: string | null | undefined;
+      let kept: BoardRow[] | null = null;
+      fill.apply = async (dto, user, run) => {
+        const applied = await apply(dto, user, run);
+        if (refused === undefined) {
+          const version = (await q<{ id: string }>(`SELECT id FROM "ScheduleVersions" WHERE "schoolId" = $1`, [a.school]))[0]!.id;
+          kept = await board();
+          refused = await versions.restore(version, a.caller).then(() => null, refusalCodeOf);
+          assert.deepEqual(await board(), kept, 'nothing was restored');
+          assert.equal((await versionNames()).length, 1, 'and no safety version was saved');
+        }
+        return applied;
+      };
+      let runId = '';
+      try {
+        runId = (await service.start({ academicYearId: a.year }, a.caller)).runId;
+        await ended(service, runId);
+      } finally {
+        fill.apply = apply;
+      }
+      assert.equal(refused, 'FIRST_SCHEDULE_RUNNING');
+      await service.undo(runId, {}, a.caller);
+      assert.deepEqual(await board(), original);
+    });
+
+    await check('(fs-k) another administrator presses Fortsätt: neither of the two is pointed at for the run\u2019s writes, the third who wrote between is', async () => {
+      await reset();
+      const administrator = async (name: string) => {
+        const authId = randomUUID();
+        const [row] = await q<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "adminProfile", "updatedAt") VALUES ($1, $2, $3, 'Domaren', 'SCHOOL_ADMIN', $4, true, 'SCHEMALAGGARE', now()) RETURNING id`,
+          [a.school, `${SLUG}-${name}@example.invalid`, name, authId],
+        );
+        return { ...a.caller, userId: row!.id, authId };
+      };
+      const second = await administrator('second');
+      const third = await administrator('third');
+      const apply = fill.apply.bind(fill);
+      let service = newService();
+      let held = false;
+      fill.apply = async (dto, user, run) => {
+        const applied = await apply(dto, user, run);
+        if (!held) {
+          held = true;
+          await service.onModuleDestroy();
+        }
+        return applied;
+      };
+      let runId = '';
+      try {
+        runId = (await service.start({ academicYearId: a.year }, a.caller)).runId;
+        for (let waited = 0; waited < 200 && !held; waited += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      } finally {
+        fill.apply = apply;
+      }
+      await masters.remove((await board()).find((lesson) => lesson.id !== hand && lesson.id !== locked)!.id, third);
+      service = newService();
+      await service.continueRun(runId, second);
+      await ended(service, runId);
+      const row = await runRow(runId);
+      assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+      assert.deepEqual(row['drivenBy'], [a.caller.userId, second.userId]);
+      assert.notEqual(row['othersWroteAt'], null);
+      assert.equal((await service.latest(a.year, a.caller)).run!.changed?.by, 'third Domaren');
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);

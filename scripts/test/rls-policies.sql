@@ -71750,7 +71750,7 @@ BEGIN
     FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
    WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped;
   want := E'id uuid NN gen_random_uuid()\nschoolId uuid NN -\nacademicYearId uuid NN -\n'
-       || E'status "FirstScheduleRunStatus" NN ''PENDING''::"FirstScheduleRunStatus"\nmayMoveStanding boolean NN false\nattempt integer NN 1\n'
+       || E'status "FirstScheduleRunStatus" NN ''PENDING''::"FirstScheduleRunStatus"\nmayMoveStanding boolean NN false\ndrivenBy uuid[] NN ''{}''::uuid[]\nattempt integer NN 1\n'
        || E'versionId uuid N -\nboardState text N -\nothersWroteAt timestamp(6) with time zone N -\nundoneAt timestamp(6) with time zone N -\n'
        || E'ownLessons jsonb NN ''{}''::jsonb\nphase text N -\npass integer NN 0\nround integer NN 0\nrounds integer NN 0\nroundGrade integer N -\n'
        || E'total integer NN 0\nlaid integer NN 0\nmoved integer NN 0\nleftover jsonb N -\nstopReason text N -\nerror text N -\nerrorCode text N -\n'
@@ -71779,9 +71779,10 @@ BEGIN
     PERFORM pg_temp.vo_expect('610 key ' || k.name, got, format('%s>"%s"(%s) del %s upd %s validated', k.cols, k.ref, k.refcols, k.del, k.upd));
   END LOOP;
   PERFORM pg_temp.vo_expect('610 the table has those two keys and no other', (SELECT count(*) FROM pg_constraint WHERE conrelid = tbl AND contype = 'f')::text, '2');
-  -- No person on the row at all: no key to Users and no column that would hold one.
-  PERFORM pg_temp.vo_expect('610 no column of the table names a person',
-    (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped AND a.attname ~* '(user|teacher|student|actor|by$|byid$)' AND a.attname <> 'claimedBy')::text, '0');
+  -- No key to Users and one column that holds ids of persons: drivenBy, the administrators who pressed start or Fortsätt (claimedBy is a process's name).
+  PERFORM pg_temp.vo_expect('610 the columns of the table that name a person',
+    (SELECT string_agg(a.attname, ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped AND a.attname ~* '(user|teacher|student|actor|by$|byid$)'),
+    'drivenBy,claimedBy');
   PERFORM pg_temp.vo_expect('610 no key names the table', (SELECT count(*) FROM pg_constraint WHERE confrelid = tbl)::text, '0');
 
   SELECT string_agg(conname || ' ' || contype::text, E'\n' ORDER BY conname COLLATE "C") INTO got FROM pg_constraint WHERE conrelid = tbl;
@@ -72093,7 +72094,7 @@ BEGIN
     pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['heartbeatAt', $q$'2031-01-01 10:00:00+00'$q$, 'leaseUntil', $q$'2031-01-01 11:00:00+00'$q$]), 'ok');
   PERFORM pg_temp.vo_case('612 claimedBy of 101 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['claimedBy', quote_literal(repeat('c', 101))]), '23514 ' || n || 'claimedBy_is_short');
   PERFORM pg_temp.vo_case('612 claimedBy empty', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['claimedBy', $q$''$q$]), '23514 ' || n || 'claimedBy_is_short');
-  FOR c IN SELECT * FROM (VALUES ('academicYearId'), ('status'), ('mayMoveStanding'), ('attempt'), ('ownLessons'), ('pass'), ('round'), ('rounds'), ('total'), ('laid'), ('moved'),
+  FOR c IN SELECT * FROM (VALUES ('academicYearId'), ('status'), ('mayMoveStanding'), ('drivenBy'), ('attempt'), ('ownLessons'), ('pass'), ('round'), ('rounds'), ('total'), ('laid'), ('moved'),
       ('heartbeatAt'), ('leaseUntil'), ('createdAt'), ('startedAt'), ('id')) v(col) LOOP
     PERFORM pg_temp.vo_case('612 ' || c.col || ' NULL', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, 'NULL']), '23502');
   END LOOP;
@@ -72101,11 +72102,11 @@ BEGIN
   fresh := pg_temp.vo_year('612 defaults');
   PERFORM pg_temp.vo_case('612 a run with the two columns that must be given', pg_temp.fs_ins(s, fresh), 'ok');
   PERFORM pg_temp.vo_expect('612 its defaults',
-    (SELECT format('%s %s %s %s %s %s %s %s %s %s', status, "mayMoveStanding", attempt, "ownLessons", pass + round + rounds + total + laid + moved,
+    (SELECT format('%s %s %s %s %s %s %s %s %s %s %s', status, "mayMoveStanding", attempt, "ownLessons", "drivenBy", pass + round + rounds + total + laid + moved,
                    ("versionId" IS NULL AND "boardState" IS NULL AND "othersWroteAt" IS NULL AND "undoneAt" IS NULL)::text, (leftover IS NULL AND "finishedAt" IS NULL)::text,
                    ("heartbeatAt" = now() AND "startedAt" = now() AND "createdAt" = now())::text, ("leaseUntil" = now() + interval '5 minutes')::text, ("claimedBy" IS NULL)::text)
        FROM "FirstScheduleRuns" WHERE "academicYearId" = fresh),
-    'PENDING f 1 {} 0 true true true true true');
+    'PENDING f 1 {} {} 0 true true true true true');
 
   PERFORM pg_temp.vo_case('612 a second active run in the year', pg_temp.fs_ins(s, fresh), '23505 ' || n || 'one_active_per_year');
   PERFORM pg_temp.vo_case('612 a STOPPING one beside the PENDING', pg_temp.fs_ins(s, fresh, 'status', $q$'STOPPING'$q$), '23505 ' || n || 'one_active_per_year');

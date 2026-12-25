@@ -268,7 +268,7 @@ describe('the doors', () => {
     expect(h.swaps.suggest.mock.calls[0]![2]).toEqual({ frozen: state.frozen });
 
     h.whatFits.roomChoices.mockResolvedValue({ rooms: [] });
-    h.swaps.suggest.mockResolvedValue({ proposals: [], makeRoom: { stuck: 'LOCKED_IN_THE_WAY' } });
+    h.swaps.suggest.mockResolvedValue({ proposals: [], makeRoom: { stuck: 'LOCKED_IN_THE_WAY', blockers: [{ lockedLessonIds: ['l1'] }, { lockedLessonIds: [] }] } });
     const bare = await doors.makeRoom({ ...brick, teacherId: null, coTeacherId: null, startDate: null, endDate: null }, { dayOfWeek: 1, startMinutes: 480 } as never);
     expect(bare).toEqual({ proposal: null, stuck: 'LOCKED_IN_THE_WAY' });
     expect(h.swaps.suggest.mock.calls[1]![0].brick).not.toHaveProperty('roomId');

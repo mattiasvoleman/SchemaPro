@@ -3564,6 +3564,8 @@ model FirstScheduleRun {
   status          FirstScheduleRunStatus @default(PENDING)
   /// "Får även flytta lektioner som redan låg".
   mayMoveStanding Boolean                @default(false)
+  /// The users who pressed start or Fortsätt, the last one last. No key. Read only so that none of them is named as somebody else who changed the schedule.
+  drivenBy        String[]               @default([]) @db.Uuid
   /// 1 at the start, one more at each Fortsätt: every write of the row by a running process is conditioned on the attempt it was started with.
   attempt         Int                    @default(1)
   /// The version saved in the transaction of the run's first write (Ångra allt goes back to it). No key: the school may remove the version.

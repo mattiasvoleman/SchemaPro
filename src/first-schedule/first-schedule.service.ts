@@ -6,12 +6,13 @@ import { BoardTrayService } from '../board-tray/board-tray.service';
 import { grundschemaDigests, grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService, type RestoreResult } from '../calendar/schedule-versions.service';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
-import { requireSchoolId } from '../common/utils/request-context';
+import { requireSchoolId, requireUserId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner } from '../jobs/job-runner';
 import { abandonedAt, INSTANCE_NAME, isUniqueViolation } from '../optimization/generate-runs';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { directReachUnanswered, mustAsk, readDirectReachFacts } from '../publication/direct-reach';
+import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
 import {
   FIRST_SCHEDULE_ABANDONED,
   FIRST_SCHEDULE_ALREADY_RUNNING,
@@ -38,6 +39,11 @@ export const FIRST_SCHEDULE_HEARTBEAT_MS = 5_000;
 export const FIRST_SCHEDULE_VERSION_NAME = 'Före första schemat';
 /** How many times the start of a run waits out a hand edit that holds the year. */
 const BEGIN_TRIES = 3;
+/**
+ * The runs this process works on at once; the others wait as PENDING with a live lease. A proposal of the job holds one of the request pool's connections for as long as it
+ * counts (up to 90 s: 60 s of counting, and the reads around it), so each run at work takes one of the pool's ten from everybody else (DEPLOYMENT §61).
+ */
+export const FIRST_SCHEDULE_CONCURRENT = 2;
 
 const ACTIVE: FirstScheduleRunStatus[] = ['PENDING', 'RUNNING', 'STOPPING'];
 const FINISHED: FirstScheduleRunStatus[] = ['SUCCEEDED', 'STOPPED', 'FAILED'];
@@ -83,6 +89,10 @@ interface Flight {
   state: RunState;
   control: RunControl;
   timer?: ReturnType<typeof setInterval>;
+  /** A heartbeat is on its way: the next one is skipped. */
+  renewing?: boolean;
+  /** Set while the run waits for its turn; calling it takes the run out of the queue (stopped, lost or shut down). */
+  leave?: () => void;
 }
 
 /**
@@ -99,6 +109,11 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FirstScheduleService.name);
   private readonly inFlight = new Map<string, Flight>();
   private sweeping: Promise<void> | null = null;
+  /** onModuleDestroy has run: a start that comes in before the server has closed is ended at once. */
+  private closing = false;
+  /** The runs at work (at most FIRST_SCHEDULE_CONCURRENT), and those waiting for a turn in the order they came. */
+  private working = 0;
+  private readonly waiting: Array<() => void> = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -119,11 +134,13 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
    * can be continued, instead of waiting out the lease. A write that is on its way finds the row no longer active and is taken back whole.
    */
   async onModuleDestroy(): Promise<void> {
+    this.closing = true;
     this.jobs?.unregister(FIRST_SCHEDULE_SWEEP_JOB);
     const flights = [...this.inFlight.values()];
     for (const flight of flights) {
       flight.control.interrupted = true;
       if (flight.timer) clearInterval(flight.timer);
+      flight.leave?.();
     }
     this.inFlight.clear();
     await Promise.allSettled(flights.map((flight) => this.fail(flight.state, FIRST_SCHEDULE_INTERRUPTED)));
@@ -171,10 +188,12 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * A run, inserted PENDING, and its task started. Refused here, before the 202: 409 FIRST_SCHEDULE_ALREADY_RUNNING beside an active run of the year (and on the unique
-   * index, for two starts at once), 409 FIRST_SCHEDULE_GENERATE_RUNNING while Generera goes, 409 FIRST_SCHEDULE_NOTHING_TO_LAY when the tray has nothing the fill lays.
+   * index, for two starts at once), 409 FIRST_SCHEDULE_GENERATE_RUNNING while Generera goes, 409 DIRECT_REACH_UNANSWERED for a school in Direkt that has not answered the
+   * question about published lessons (asked at the click, as Generera's: a run cannot answer it), 409 FIRST_SCHEDULE_NOTHING_TO_LAY when the tray has nothing the fill lays.
    */
   async start(dto: FirstScheduleStart, user: AuthenticatedUser): Promise<{ runId: string }> {
     const schoolId = requireSchoolId(user);
+    const userId = requireUserId(user);
     const { academicYearId } = dto;
     await this.sweepBeforeStart();
     const runId = await this.prisma
@@ -183,11 +202,12 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
         // The year's lock exclusive: a start of Generera takes it shared, so that neither begins beside the other unseen.
         await lockYearForRegeneration(tx, academicYearId, SCHEDULE_BUSY);
         await this.refuseBesideRuns(tx, academicYearId);
+        await this.refuseUnansweredReach(tx, schoolId, academicYearId);
         if (layableOf((await this.tray.trayIn(tx, academicYearId, undefined)).bricks).length === 0) {
           throw new ConflictException({ message: 'Det finns ingenting att lägga: alla timplanens lektioner ligger redan, eller går inte att lägga för sig.', code: FIRST_SCHEDULE_NOTHING_TO_LAY });
         }
         const row = await tx.firstScheduleRun.create({
-          data: { schoolId, academicYearId, mayMoveStanding: dto.mayMoveStanding === true, claimedBy: INSTANCE_NAME },
+          data: { schoolId, academicYearId, mayMoveStanding: dto.mayMoveStanding === true, claimedBy: INSTANCE_NAME, drivenBy: [userId] },
           select: { id: true },
         });
         return row.id;
@@ -219,6 +239,8 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
    * *Ångra allt* still goes back to before the whole run. A run that was undone is not continued: a new one is started.
    */
   async continueRun(runId: string, user: AuthenticatedUser): Promise<{ runId: string }> {
+    const schoolId = requireSchoolId(user);
+    const userId = requireUserId(user);
     await this.sweepBeforeStart();
     const state = await this.prisma
       .withRls(user, async (tx) => {
@@ -227,11 +249,13 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
         if (!row.isLatest || (row.run.status !== 'STOPPED' && row.run.status !== 'FAILED')) throw notContinuable();
         await lockYearForRegeneration(tx, row.run.academicYearId, SCHEDULE_BUSY);
         await this.refuseBesideRuns(tx, row.run.academicYearId);
+        await this.refuseUnansweredReach(tx, schoolId, row.run.academicYearId);
         const changed = await tx.$executeRaw(Prisma.sql`
           UPDATE "FirstScheduleRuns"
              SET "status" = 'PENDING', "attempt" = "attempt" + 1, "finishedAt" = NULL, "errorCode" = NULL, "error" = NULL, "errorParams" = NULL,
                  "stopReason" = NULL, "leftover" = NULL, "claimedBy" = ${INSTANCE_NAME}, "heartbeatAt" = now(), "startedAt" = now(),
-                 "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS})
+                 "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS}),
+                 "drivenBy" = array_append(array_remove("drivenBy", ${userId}::uuid), ${userId}::uuid)
            WHERE "id" = ${runId}::uuid AND "attempt" = ${row.run.attempt} AND "status" IN ('STOPPED', 'FAILED') AND "undoneAt" IS NULL`);
         if (changed !== 1) throw notContinuable();
         return stateOf(row.run, user);
@@ -255,7 +279,10 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       if (row.status !== 'STOPPING') throw new ConflictException({ message: 'Körningen går inte längre.', code: FIRST_SCHEDULE_NOT_ACTIVE });
     });
     const flight = this.inFlight.get(runId);
-    if (flight) flight.control.stopping = true;
+    if (flight) {
+      flight.control.stopping = true;
+      flight.leave?.();
+    }
   }
 
   /**
@@ -316,7 +343,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       if (ended && row.undoneAt === null && version !== null) {
         const differs = row.othersWroteAt !== null || (await grundschemaState(tx, academicYearId)) !== row.boardState;
         canUndo = !differs;
-        if (differs) changed = await lastChangeBySomebodyElse(tx, row, version);
+        if (differs) changed = await lastChangeNotTheRuns(tx, row, version.createdAt);
       }
       return {
         run: {
@@ -354,6 +381,13 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
   // The task
 
   private launch(state: RunState): void {
+    // A start that came in while the process was shutting down: ended at once, so that the panel offers *Fortsätt* and no lease is waited out.
+    if (this.closing) {
+      void this.fail(state, FIRST_SCHEDULE_INTERRUPTED).catch((error: unknown) => {
+        this.logger.warn(`First schedule could not be marked interrupted [runId=${state.runId}, ${errorName(error)}]`);
+      });
+      return;
+    }
     const flight: Flight = { state, control: { stopping: false, lost: false, interrupted: false } };
     this.inFlight.set(state.runId, flight);
     flight.timer = setInterval(() => void this.renew(flight), FIRST_SCHEDULE_HEARTBEAT_MS);
@@ -368,8 +402,58 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       });
   }
 
-  /** Never throws past its own error handling: the row says how it ended, or the sweep will. */
+  /** Waits for the run's turn (FIRST_SCHEDULE_CONCURRENT at a time) and works it. */
   private async run(flight: Flight): Promise<void> {
+    if (!(await this.turn(flight))) return this.leftBeforeItsTurn(flight);
+    try {
+      await this.work(flight);
+    } finally {
+      const next = this.waiting.shift();
+      // The turn passes on: the number at work is the same.
+      if (next) next();
+      else this.working -= 1;
+    }
+  }
+
+  /** True when the run has its turn; false when it left the queue without one. */
+  private turn(flight: Flight): Promise<boolean> {
+    if (this.working < FIRST_SCHEDULE_CONCURRENT) {
+      this.working += 1;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const go = () => {
+        flight.leave = undefined;
+        resolve(true);
+      };
+      this.waiting.push(go);
+      flight.leave = () => {
+        const at = this.waiting.indexOf(go);
+        if (at >= 0) this.waiting.splice(at, 1);
+        flight.leave = undefined;
+        resolve(false);
+      };
+    });
+  }
+
+  /** Stopped while it waited: ended as the school asked, with nothing read or written of the board. A run lost or shut down is ended by whoever took it. */
+  private async leftBeforeItsTurn(flight: Flight): Promise<void> {
+    const { state, control } = flight;
+    if (control.lost || control.interrupted) return;
+    try {
+      await this.prisma.withRls(state.user, (tx) =>
+        tx.firstScheduleRun.updateMany({
+          where: { id: state.runId, attempt: state.attempt, status: 'STOPPING' },
+          data: { status: 'STOPPED', stopReason: 'ASKED', finishedAt: new Date() },
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(`First schedule could not be marked stopped [runId=${state.runId}, ${errorName(error)}]`);
+    }
+  }
+
+  /** Never throws past its own error handling: the row says how it ended, or the sweep will. */
+  private async work(flight: Flight): Promise<void> {
     const { state, control } = flight;
     try {
       await this.begin(state);
@@ -416,7 +500,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       const changed = await tx.$executeRaw(Prisma.sql`
         UPDATE "FirstScheduleRuns"
            SET "status" = CASE WHEN "status" = 'STOPPING' THEN "status" ELSE 'RUNNING' END, "versionId" = ${versionId}::uuid, "boardState" = ${boardState},
-               "claimedBy" = ${INSTANCE_NAME}, "heartbeatAt" = now(), "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS})
+               "claimedBy" = ${INSTANCE_NAME}, "startedAt" = now(), "heartbeatAt" = now(), "leaseUntil" = now() + make_interval(secs => ${FIRST_SCHEDULE_LEASE_SECONDS})
          WHERE "id" = ${state.runId}::uuid AND "attempt" = ${state.attempt} AND "status" IN ('PENDING', 'STOPPING')`);
       if (changed !== 1) throw new RunGone();
       return { versionId, boardState, now };
@@ -428,7 +512,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
 
   private async finish(state: RunState, outcome: FirstScheduleOutcome): Promise<void> {
     const status: FirstScheduleRunStatus = outcome.ended === 'ASKED' ? 'STOPPED' : 'SUCCEEDED';
-    await this.prisma.withRls(state.user, (tx) =>
+    const written = await this.prisma.withRls(state.user, (tx) =>
       tx.firstScheduleRun.updateMany({
         where: { id: state.runId, attempt: state.attempt, status: { in: ['RUNNING', 'STOPPING'] } },
         data: {
@@ -441,7 +525,8 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
         },
       }),
     );
-    this.logger.log(`First schedule ended [runId=${state.runId}, ${outcome.ended}, laid=${outcome.laid}/${outcome.lessons}]`);
+    if (written.count === 1) this.logger.log(`First schedule ended [runId=${state.runId}, ${outcome.ended}, laid=${outcome.laid}/${outcome.lessons}]`);
+    else this.logger.warn(`First schedule was taken from this process before it could say how it ended [runId=${state.runId}]`);
   }
 
   private async fail(state: RunState, code: string | null): Promise<void> {
@@ -457,6 +542,9 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
   /** A sign of life, and the school's stop read back. A row that is not this attempt's any more ends the run; a failure to write is logged, and the next step finds out. */
   private async renew(flight: Flight): Promise<void> {
     const { state, control } = flight;
+    // A slow database: a beat is skipped while the last one is out, or they queue against the pool.
+    if (flight.renewing) return;
+    flight.renewing = true;
     try {
       const rows = await this.prisma.withRls(state.user, (tx) =>
         tx.$queryRaw<Array<{ status: string }>>(Prisma.sql`
@@ -467,8 +555,11 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
       );
       if (rows.length === 0) control.lost = true;
       else if (rows[0]!.status === 'STOPPING') control.stopping = true;
+      if (control.lost || control.stopping) flight.leave?.();
     } catch (error) {
       this.logger.warn(`First schedule heartbeat failed [runId=${state.runId}, ${errorName(error)}]`);
+    } finally {
+      flight.renewing = false;
     }
   }
 
@@ -490,6 +581,14 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
   private async refuseBesideRuns(tx: PrismaClient, academicYearId: string): Promise<void> {
     await this.refuseBesideGenerate(tx, academicYearId);
     if ((await tx.firstScheduleRun.count({ where: { academicYearId, status: { in: ACTIVE } } })) > 0) throw alreadyRunning();
+  }
+
+  /** Generera's question at the click (requireDirectReachBeforeRegeneration), asked of a school in Direkt: a run cannot answer it. */
+  private async refuseUnansweredReach(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+    const mode = await publishModeOf(tx, schoolId);
+    if (mode !== 'DIRECT') return;
+    const facts = await readDirectReachFacts(tx, academicYearId);
+    if (mustAsk(mode, facts)) throw directReachUnanswered(facts!);
   }
 
   private async latestOfItsYear(tx: PrismaClient, runId: string): Promise<{ run: FirstScheduleRun; isLatest: boolean }> {
@@ -535,19 +634,19 @@ async function nameOf(tx: PrismaClient, userId: string): Promise<string | null> 
   return user ? `${user.firstName} ${user.lastName}`.trim() : null;
 }
 
-/** The latest change of the year's lessons that was not the run's: after it ended, or by another than who pressed while it went. */
-async function lastChangeBySomebodyElse(
+/**
+ * The latest change of the year's lessons that was not the run's own write: after it ended (by anyone), or while it went by another than those who drove an attempt. The run
+ * writes as the one who pressed, so while it goes their changes cannot be told from its own writes, and none of them is pointed at.
+ */
+async function lastChangeNotTheRuns(
   tx: PrismaClient,
-  run: Pick<FirstScheduleRun, 'academicYearId' | 'finishedAt'>,
-  version: { createdById: string | null; createdAt: Date },
+  run: Pick<FirstScheduleRun, 'academicYearId' | 'finishedAt' | 'drivenBy'>,
+  since: Date,
 ): Promise<{ at: string | null; by: string | null }> {
   const entry = await tx.scheduleChangeLog.findFirst({
     where: {
       academicYearId: run.academicYearId,
-      OR: [
-        ...(run.finishedAt !== null ? [{ createdAt: { gt: run.finishedAt } }] : []),
-        ...(version.createdById !== null ? [{ createdAt: { gt: version.createdAt }, actorId: { not: version.createdById } }] : []),
-      ],
+      OR: [...(run.finishedAt !== null ? [{ createdAt: { gt: run.finishedAt } }] : []), { createdAt: { gt: since }, actorId: { notIn: run.drivenBy } }],
     },
     orderBy: { createdAt: 'desc' },
     select: { actorId: true, createdAt: true },

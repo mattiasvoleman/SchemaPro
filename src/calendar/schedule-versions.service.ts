@@ -10,6 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { grundschemaState } from './grundschema-state';
+import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
@@ -377,6 +378,9 @@ export class ScheduleVersionsService {
       // 409 SCHEDULE_BUSY with nothing written. The version is read first only
       // because it is what names the year; versions are never edited.
       await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
+      // Not while Lägg ett första schema holds the year (asked under the year's lock, which its start takes too): the run would go on on top of a week it has not
+      // reckoned with, and lay again what was just taken away. Its own *Ångra allt* comes here only once it has ended.
+      if (await yearHasRunningFirstSchedule(tx, version.academicYearId)) throw firstScheduleRunning();
       // The 5 s holds for the rest of the transaction; a row a hand edit holds past it is the same answer, said by restore() above, which also
       // meets the wait at the COMMIT.
       const restored = await this.replaceWithVersion(tx, version, user, mode, accepted);

@@ -47,6 +47,7 @@ const rowOf = (over: Record<string, unknown> = {}) => ({
   errorCode: null,
   error: null,
   errorParams: null,
+  drivenBy: ['admin'],
   claimedBy: INSTANCE_NAME,
   heartbeatAt: new Date(),
   leaseUntil: new Date(Date.now() + 60_000),
@@ -166,7 +167,7 @@ describe('start', () => {
     const h = harness();
     await expect(h.service.start({ academicYearId: 'year', mayMoveStanding: true }, user)).resolves.toEqual({ runId: 'run-1' });
     await h.done();
-    expect(h.tx.firstScheduleRun.create.mock.calls[0]![0].data).toEqual({ schoolId: user.schoolId, academicYearId: 'year', mayMoveStanding: true, claimedBy: INSTANCE_NAME });
+    expect(h.tx.firstScheduleRun.create.mock.calls[0]![0].data).toEqual({ schoolId: user.schoolId, academicYearId: 'year', mayMoveStanding: true, claimedBy: INSTANCE_NAME, drivenBy: [user.userId] });
     expect(h.versions.snapshotInTransaction).toHaveBeenCalledWith(h.tx, 'year', FIRST_SCHEDULE_VERSION_NAME, user);
     expect(h.states[0]).toMatchObject({ runId: 'run-1', attempt: 1, versionId: 'version', boardState: 'b'.repeat(32), mayMoveStanding: true });
     const finished = writes(h).at(-1)!;
@@ -199,6 +200,143 @@ describe('start', () => {
     await expect(h.service.start({ academicYearId: 'year' }, user)).resolves.toEqual({ runId: 'run-1' });
     await h.done();
     expect(sweep).toHaveBeenCalled();
+  });
+});
+
+describe('a school in Direkt that has not answered', () => {
+  /** The year has a publication that still holds, and the school's answer is `answered`. */
+  const reach = (h: Harness, mode: 'DIRECT' | 'DRAFT', answered: boolean) => {
+    const otherwise = h.tx.$queryRaw.getMockImplementation()!;
+    h.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => {
+      const sql = query.strings?.join('?') ?? '';
+      if (sql.includes('school_publish_mode')) return [{ mode }];
+      if (sql.includes('direct_reach_facts')) return [{ publishedAt: new Date(), validFrom: new Date('2027-01-11'), validTo: new Date('2027-06-11'), acknowledgedAt: null, answered }];
+      return otherwise(query);
+    });
+  };
+  const stoppedRun = (h: Harness) => {
+    h.tx.firstScheduleRun.findUnique.mockResolvedValue(rowOf({ status: 'STOPPED' }));
+    h.tx.firstScheduleRun.findFirst.mockResolvedValue({ id: 'run-1' });
+  };
+
+  it('is asked at the start and at Fortsätt, before anything is made', async () => {
+    const h = harness();
+    reach(h, 'DIRECT', false);
+    await expect(codeOf(h.service.start({ academicYearId: 'year' }, user))).resolves.toBe('DIRECT_REACH_UNANSWERED');
+    expect(h.tx.firstScheduleRun.create).not.toHaveBeenCalled();
+    stoppedRun(h);
+    await expect(codeOf(h.service.continueRun('run-1', user))).resolves.toBe('DIRECT_REACH_UNANSWERED');
+    expect(h.tx.$executeRaw.mock.calls.some((call) => (call[0] as { strings?: string[] }).strings?.join('?').includes('"attempt" + 1'))).toBe(false);
+    expect(h.writer.doorsFor).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['in Direkt and has answered', 'DIRECT', true],
+    ['in Utkast', 'DRAFT', false],
+  ] as const)('is not asked of a school that is %s', async (_label, mode, answered) => {
+    const h = harness();
+    reach(h, mode, answered);
+    await expect(h.service.start({ academicYearId: 'year' }, user)).resolves.toEqual({ runId: 'run-1' });
+    stoppedRun(h);
+    await h.done();
+    await expect(h.service.continueRun('run-1', user)).resolves.toEqual({ runId: 'run-1' });
+    await h.done();
+  });
+});
+
+describe('two runs at a time', () => {
+  /** Three years' runs started one after the other: the third waits for a turn. */
+  const three = async (h: Harness, board: ReturnType<typeof gate>) => {
+    (h.doors.read as jest.Mock).mockImplementation(board.read);
+    for (const id of ['run-1', 'run-2', 'run-3']) {
+      h.tx.firstScheduleRun.create.mockResolvedValueOnce({ id });
+      await h.service.start({ academicYearId: `year-of-${id}` }, user);
+    }
+    await board.held();
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(h.states.map((state) => state.runId)).toEqual(['run-1', 'run-2']);
+    expect(h.service.running).toEqual(['run-1', 'run-2', 'run-3']);
+  };
+  const view = { bricks: [], lessons: 1, laid: 1, groups: new Map() };
+
+  it('works two and lets the third wait, pending and alive, until one is done', async () => {
+    const h = harness();
+    const board = gate(view);
+    await three(h, board);
+    board.open();
+    await h.done();
+    expect(h.states.map((state) => state.runId)).toEqual(['run-1', 'run-2', 'run-3']);
+  });
+
+  it('ends a waiting run that is stopped at once, with nothing read of the board', async () => {
+    const h = harness();
+    const board = gate(view);
+    await three(h, board);
+    await h.service.stop('run-3', user);
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(h.service.running).toEqual(['run-1', 'run-2']);
+    expect(writes(h).at(-1)).toEqual({ where: { id: 'run-3', attempt: 1, status: 'STOPPING' }, data: { status: 'STOPPED', stopReason: 'ASKED', finishedAt: expect.any(Date) } });
+    expect(h.writer.doorsFor).toHaveBeenCalledTimes(2);
+    board.open();
+    await h.done();
+  });
+
+  it('leaves a waiting run the heartbeat finds gone, and says nothing when a stop cannot be written', async () => {
+    const h = harness();
+    const board = gate(view);
+    await three(h, board);
+    const flights = (h.service as unknown as { inFlight: Map<string, unknown> }).inFlight;
+    const renew = (h.service as unknown as { renew(flight: unknown): Promise<void> }).renew.bind(h.service);
+    const before = writes(h).length;
+    h.tx.$queryRaw.mockResolvedValueOnce([]);
+    await renew(flights.get('run-3'));
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(h.service.running).toEqual(['run-1', 'run-2']);
+    expect(writes(h)).toHaveLength(before);
+    board.open();
+    await h.done();
+    expect(h.writer.doorsFor).toHaveBeenCalledTimes(2);
+
+    const failing = harness();
+    const held = gate(view);
+    await three(failing, held);
+    failing.tx.firstScheduleRun.updateMany.mockRejectedValueOnce(new Error('down'));
+    failing.tx.firstScheduleRun.updateMany.mockRejectedValueOnce(new Error('down'));
+    failing.tx.firstScheduleRun.updateMany.mockResolvedValueOnce({ count: 1 });
+    const warn = jest.spyOn((failing.service as unknown as { logger: { warn(message: string): void } }).logger, 'warn');
+    failing.tx.firstScheduleRun.updateMany.mockReset().mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(new Error('down')).mockResolvedValue({ count: 1 });
+    await failing.service.stop('run-3', user);
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be marked stopped [runId=run-3'));
+    held.open();
+    await failing.done();
+  });
+
+  it('fails the waiting run with the others on SIGTERM, and never starts it', async () => {
+    const h = harness();
+    const board = gate(view);
+    await three(h, board);
+    await h.service.onModuleDestroy();
+    expect(writes(h).filter((write) => write.data.errorCode === FIRST_SCHEDULE_INTERRUPTED).map((write) => write.where.id)).toEqual(['run-1', 'run-2', 'run-3']);
+    board.open();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.writer.doorsFor).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends a start that comes in after the shutdown at once', async () => {
+    const h = harness();
+    await h.service.onModuleDestroy();
+    await expect(h.service.start({ academicYearId: 'year' }, user)).resolves.toEqual({ runId: 'run-1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(writes(h).at(-1)!.data).toMatchObject({ status: 'FAILED', errorCode: FIRST_SCHEDULE_INTERRUPTED });
+    expect(h.service.running).toEqual([]);
+    expect(h.writer.doorsFor).not.toHaveBeenCalled();
+
+    h.tx.firstScheduleRun.updateMany.mockRejectedValue(new Error('down'));
+    const warn = jest.spyOn((h.service as unknown as { logger: { warn(message: string): void } }).logger, 'warn');
+    await h.service.start({ academicYearId: 'year' }, user);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be marked interrupted'));
   });
 });
 
@@ -317,8 +455,33 @@ describe('the task', () => {
     expect(flight.control.lost).toBe(true);
     h.tx.$queryRaw.mockRejectedValueOnce(new Error('down'));
     await expect(renew(flight)).resolves.toBeUndefined();
+
+    // A beat that is still out: the next is skipped, or a slow database collects them.
+    let answer: (rows: unknown[]) => void = () => undefined;
+    h.tx.$queryRaw.mockClear();
+    h.tx.$queryRaw.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const slow = renew(flight);
+    await new Promise((resolve) => setImmediate(resolve));
+    await renew(flight);
+    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(1);
+    answer([{ status: 'RUNNING' }]);
+    await slow;
+    await renew(flight);
+    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(2);
     board.open();
     await h.done();
+  });
+
+  it('says that a run ended only when its row was still this process’s to end', async () => {
+    const h = harness();
+    const logger = (h.service as unknown as { logger: { log(message: string): void; warn(message: string): void } }).logger;
+    const log = jest.spyOn(logger, 'log');
+    const warn = jest.spyOn(logger, 'warn');
+    h.tx.firstScheduleRun.updateMany.mockResolvedValue({ count: 0 });
+    await h.service.start({ academicYearId: 'year' }, user);
+    await h.done();
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining('First schedule ended'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('taken from this process'));
   });
 });
 
@@ -398,12 +561,26 @@ describe('stop', () => {
 describe('continue', () => {
   const stopped = (over: Record<string, unknown> = {}) => rowOf({ status: 'STOPPED', ownLessons: { a: 'd' }, attempt: 3, ...over });
 
+  it('adds who pressed to the run’s drivers', async () => {
+    const h = harness();
+    h.tx.firstScheduleRun.findUnique.mockResolvedValue(stopped());
+    h.tx.firstScheduleRun.findFirst.mockResolvedValue({ id: 'run-1' });
+    await h.service.continueRun('run-1', user);
+    await h.done();
+    const update = h.tx.$executeRaw.mock.calls.map((call) => call[0] as { strings?: string[]; values?: unknown[] }).find((query) => query.strings?.join('?').includes('"attempt" + 1'))!;
+    expect(update.strings!.join('?')).toContain('"drivenBy" = array_append(array_remove("drivenBy", ?::uuid), ?::uuid)');
+    expect(update.values!.filter((value) => value === user.userId)).toHaveLength(2);
+  });
+
   it('starts a new attempt with the same version and state, and saves no other', async () => {
     const h = harness();
     h.tx.firstScheduleRun.findUnique.mockResolvedValue(stopped({ mayMoveStanding: true }));
     h.tx.firstScheduleRun.findFirst.mockResolvedValue({ id: 'run-1' });
     // The lesson the run owns stands as it left it.
-    h.tx.$queryRaw.mockResolvedValue([{ id: 'a', digest: 'd', isLocked: false, isGenerated: true, state: 'b'.repeat(32) }]);
+    const otherwise = h.tx.$queryRaw.getMockImplementation()!;
+    h.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) =>
+      query.strings?.join('?').includes('WITH lesson') ? [{ id: 'a', digest: 'd', isLocked: false, isGenerated: true, state: 'b'.repeat(32) }] : otherwise(query),
+    );
     await h.service.continueRun('run-1', user);
     await h.done();
     expect(h.versions.snapshotInTransaction).not.toHaveBeenCalled();
@@ -531,6 +708,14 @@ describe('the panel’s read', () => {
     expect(result.run).toMatchObject({ canUndo: false, canContinue: true, changed: { at: at.toISOString(), by: 'Alva Ek' } });
     const where = h.tx.scheduleChangeLog.findFirst.mock.calls[0]![0].where;
     expect(where.OR).toHaveLength(2);
+  });
+
+  it('leaves everybody who drove an attempt out of what was changed while the run went, since its writes are in their names', async () => {
+    const { h } = await read(rowOf({ status: 'STOPPED', boardState: 'c'.repeat(32), drivenBy: ['admin', 'second'] }), (value) => value.tx.scheduleChangeLog.findFirst.mockResolvedValue(null));
+    expect(h.tx.scheduleChangeLog.findFirst.mock.calls[0]![0].where.OR).toEqual([
+      { createdAt: { gt: new Date('2026-12-25T10:05:00Z') } },
+      { createdAt: { gt: new Date('2026-12-25T10:00:00Z') }, actorId: { notIn: ['admin', 'second'] } },
+    ]);
   });
 
   it('says that somebody did, without a name or a time the log does not hold', async () => {

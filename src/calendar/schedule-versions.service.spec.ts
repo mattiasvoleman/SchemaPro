@@ -2127,6 +2127,20 @@ describe('ScheduleVersionsService', () => {
         expect(lockedAt).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
       });
 
+      it('answers 409 FIRST_SCHEDULE_RUNNING while Lägg ett första schema holds the year, and writes nothing', async () => {
+        arrangeRestore();
+        tx.firstScheduleRun.count.mockResolvedValue(1);
+
+        const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
+
+        expect((error as ConflictException).getResponse()).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+        expect(tx.firstScheduleRun.count).toHaveBeenCalledWith({
+          where: { academicYearId: YEAR_ID, status: { in: ['PENDING', 'RUNNING', 'STOPPING'] }, leaseUntil: { gt: expect.any(Date) } },
+        });
+        expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      });
+
       it('answers 409 SCHEDULE_BUSY when an apply or a generate holds the year, and writes nothing', async () => {
         arrangeRestore();
         tx.$executeRaw = jest.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(lockTimeout());

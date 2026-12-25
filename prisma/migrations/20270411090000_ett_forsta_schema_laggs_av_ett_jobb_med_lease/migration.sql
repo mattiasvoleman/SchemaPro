@@ -21,6 +21,8 @@
 -- ## Vad raden bär
 --
 --   "mayMoveStanding"  kryssrutan "Får även flytta lektioner som redan låg"
+--   "drivenBy"         användarnas id för dem som tryckt Starta eller Fortsätt, den senaste sist. Ingen nyckel. Läses bara så att ingen av dem pekas ut som någon annan
+--                      som har ändrat schemat: körningen skriver som den som tryckte.
 --   "versionId"        versionen *Före första schemat*, sparad i samma transaktion som den första skrivningen. Ingen nyckel: skolan får ta bort versionen, och då erbjuds
 --                      inte *Ångra allt*.
 --   "boardState"       grundschemaState (32 hex) efter körningens senaste skrivning. Före nästa skrivning jämförs brädet med den, under årets exklusiva lås.
@@ -31,7 +33,7 @@
 --   räknarna           "total", "laid", "moved", och var i körningen den är: "phase", "pass", "round", "rounds", "roundGrade"
 --   "leftover"         det som blev över: [{postId, studentGroupId, subjectId, reason, count}], id:n och tal
 --
--- Inga namn och ingen person: raden har ingen kolumn för vem som startade körningen (det står på versionen och i ändringsloggen, rad för rad).
+-- Inga namn: av personerna bär raden bara id:n, i "drivenBy" (vem som skrev vad står i ändringsloggen, rad för rad).
 --
 -- ## Gallring
 --
@@ -92,6 +94,7 @@ CREATE TABLE "FirstScheduleRuns" (
     "academicYearId"  UUID NOT NULL,
     "status"          "FirstScheduleRunStatus" NOT NULL DEFAULT 'PENDING',
     "mayMoveStanding" BOOLEAN NOT NULL DEFAULT false,
+    "drivenBy"        UUID[] NOT NULL DEFAULT '{}',
     "attempt"         INTEGER NOT NULL DEFAULT 1,
     "versionId"       UUID,
     "boardState"      TEXT,
@@ -168,6 +171,8 @@ COMMENT ON TABLE "FirstScheduleRuns" IS
   'Lägg ett första schema (F1b, 20270411090000): a run of the board''s own fill in the background of one API process, with a lease (claimedBy, attempt, heartbeatAt, leaseUntil), one active run per year. Every step is one transaction that writes the lessons and this row together. Ids and counts only. Finished rows are removed 30 days after they ended by app.first_schedule_sweep().';
 COMMENT ON COLUMN "FirstScheduleRuns"."attempt" IS
   'F1b (20270411090000): 1 at the start, one more at each Fortsätt; every write of the row by a running process is conditioned on the attempt it was started with.';
+COMMENT ON COLUMN "FirstScheduleRuns"."drivenBy" IS
+  'F1b: the users who pressed start or Fortsätt, the last one last; no key. Read so that none of them is named as somebody else who changed the schedule.';
 COMMENT ON COLUMN "FirstScheduleRuns"."versionId" IS
   'F1b: the schedule version saved in the transaction of the run''s first write, the one Ångra allt goes back to. No key: the school may remove the version.';
 COMMENT ON COLUMN "FirstScheduleRuns"."boardState" IS

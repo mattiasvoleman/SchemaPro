@@ -20,7 +20,7 @@ describe('recoverOf', () => {
     expect(recoverOf(coded(code))).toBe('CHANGED');
   });
 
-  it.each([MASTER_LESSON_REFUSED, BOARD_ROOM_NOT_ALLOWED, DIRECT_REACH_UNANSWERED, BOARD_BRICK_CANNOT_BE_LAID, 'SWAP_BREAKS_BOARD_RULE', 'SWAP_SPLITS_PARALLEL', 'SWAP_LOCKED'])(
+  it.each([MASTER_LESSON_REFUSED, BOARD_ROOM_NOT_ALLOWED, BOARD_BRICK_CANNOT_BE_LAID, 'SWAP_BREAKS_BOARD_RULE', 'SWAP_SPLITS_PARALLEL', 'SWAP_LOCKED'])(
     'takes %s as a no of a check: the step is left',
     (code) => {
       expect(recoverOf(coded(code))).toBe('REFUSED');
@@ -36,6 +36,8 @@ describe('recoverOf', () => {
 
   it('ends the run on anything else: an unknown code, a row-security refusal, a plain error', () => {
     expect(recoverOf(coded('BOARD_FILL_GENERATE_RUNNING'))).toBeNull();
+    // A question for a person: the run ends with its code instead of rolling back write after write.
+    expect(recoverOf(coded(DIRECT_REACH_UNANSWERED))).toBeNull();
     expect(recoverOf(new ForbiddenException())).toBeNull();
     expect(recoverOf(new Error('new row violates row-level security policy'))).toBeNull();
   });

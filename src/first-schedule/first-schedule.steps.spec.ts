@@ -3,7 +3,9 @@ import type { FillBlockedTime } from '../board-fill/fill-blockers';
 import type { FillProposal } from '../board-fill/board-fill.service';
 import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { SwapProposalView } from '../swaps/swaps.service';
-import { layableOf, leftoverOf, NOT_TRIED, partOf, runFirstSchedule, type BoardView, type FirstScheduleDoors, type MakeRoomAnswer, type StepAt } from './first-schedule.steps';
+import { DIRECT_REACH_UNANSWERED, directReachUnanswered } from '../publication/direct-reach';
+import { recoverOf } from './first-schedule.recover';
+import { layableOf, leftoverOf, NOT_TRIED, partOf, runFirstSchedule, unitsOfRound, type BoardView, type FirstScheduleDoors, type MakeRoomAnswer, type StepAt } from './first-schedule.steps';
 
 const brick = (over: Partial<TrayBrick> = {}): TrayBrick => ({
   postId: 'p1',
@@ -51,7 +53,7 @@ class School {
   room: (entry: TrayBrick, at: FillBlockedTime) => MakeRoomAnswer = () => ({ proposal: null });
   takeFails: (attempt: number) => Error | null = () => null;
   private takes = 0;
-  private pending: TrayBrick[] = [];
+  pending: TrayBrick[] = [];
 
   constructor(bricks: TrayBrick[], readonly clock = { now: 0 }) {
     this.bricks = bricks;
@@ -70,6 +72,7 @@ class School {
       laid: this.lessons - this.bricks.length,
       groups: new Map([
         ['g7', { name: '7A', gradeLevel: 7 }],
+        ['g7b', { name: '7B', gradeLevel: 7 }],
         ['g9', { name: '9A', gradeLevel: 9 }],
       ]),
     }),
@@ -123,6 +126,7 @@ describe('partOf, layableOf and leftoverOf', () => {
     const lines = leftoverOf([brick(), brick({ nth: 2 }), brick({ postId: 'p2', studentGroupId: 'g9', cannotPlace: 'NO_TEACHER' }), brick({ postId: 'p3' })], {
       reasons: new Map([['p1|t|60', 'NO_ROOM']]),
       locked: new Set(),
+      standing: new Set(),
     });
     expect(lines).toEqual([
       { postId: 'p1', studentGroupId: 'g7', subjectId: 's', reason: 'NO_ROOM', count: 2 },
@@ -131,8 +135,12 @@ describe('partOf, layableOf and leftoverOf', () => {
     ]);
   });
 
-  it('names a locked lesson in the way before the reason the fill gave', () => {
-    expect(leftoverOf([brick()], { reasons: new Map([['p1|t|60', 'JUDGE']]), locked: new Set(['p1|t|60']) })[0]!.reason).toBe('LOCKED_IN_THE_WAY');
+  it('names a locked lesson in the way before the reason the fill gave, and only standing ones before a lock', () => {
+    const reasons = new Map([['p1|t|60', 'JUDGE']]);
+    expect(leftoverOf([brick()], { reasons, locked: new Set(['p1|t|60']), standing: new Set() })[0]!.reason).toBe('LOCKED_IN_THE_WAY');
+    // One time holds a lock and another only lessons the run may not move: the box helps at the second.
+    expect(leftoverOf([brick()], { reasons, locked: new Set(['p1|t|60']), standing: new Set(['p1|t|60']) })[0]!.reason).toBe('STANDING_IN_THE_WAY');
+    expect(leftoverOf([brick()], { reasons, locked: new Set(), standing: new Set(['p1|t|60']) })[0]!.reason).toBe('STANDING_IN_THE_WAY');
   });
 });
 
@@ -174,6 +182,15 @@ describe('runFirstSchedule', () => {
     expect(outcome).toEqual({ ended: 'NOTHING_MORE', leftover: [{ postId: 'p1', studentGroupId: 'g7', subjectId: 's', reason: 'LOCKED_IN_THE_WAY', count: 1 }], laid: 0, lessons: 1 });
   });
 
+  it('says that only lessons the run may not move are in the way, when none of them is locked', async () => {
+    const school = new School([brick()]);
+    school.fits = () => 0;
+    school.left = { 'p1|t|60': { reason: 'NO_FREE_START', times: [time(1)] } };
+    school.room = () => ({ proposal: null, stuck: 'STANDING_IN_THE_WAY' });
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome.leftover.map((line) => line.reason)).toEqual(['STANDING_IN_THE_WAY']);
+  });
+
   it('gives Gör plats its own cap and goes on to the last passes', async () => {
     const school = new School([brick()]);
     school.fits = () => 0;
@@ -197,6 +214,57 @@ describe('runFirstSchedule', () => {
       const outcome = await runFirstSchedule(school.doors);
       expect(outcome.ended).toBe('ALL_LAID');
     }
+  });
+
+  it('says REFUSED of the bricks a refused Ta in placed, not that nobody tried them', async () => {
+    const school = new School([brick()]);
+    school.takeFails = () => new Error('refused');
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome.leftover).toEqual([{ postId: 'p1', studentGroupId: 'g7', subjectId: 's', reason: 'REFUSED', count: 1 }]);
+    // One class alone is not taken apart: the rounds ask it once, and each later phase once.
+    expect(school.asked).toHaveLength(3);
+  });
+
+  it('asks a refused round of two classes a class at a time: what the check takes is laid, and the other class alone is left', async () => {
+    const school = new School([brick({ postId: 'pa' }), brick({ postId: 'pb', studentGroupId: 'g7b' })]);
+    school.takeFails = () => (school.pending.some((entry) => entry.studentGroupId === 'g7b') ? new Error('refused') : null);
+    const outcome = await runFirstSchedule(school.doors);
+    expect(school.asked.slice(0, 3).map((entry) => entry.keys)).toEqual([['g7:1', 'g7b:1'], ['g7:1'], ['g7b:1']]);
+    expect(outcome.laid).toBe(1);
+    expect(outcome.leftover).toEqual([{ postId: 'pb', studentGroupId: 'g7b', subjectId: 's', reason: 'REFUSED', count: 1 }]);
+  });
+
+  it('does not ask a round again in the same phase when the check took none of its classes', async () => {
+    const school = new School([
+      brick({ postId: 'pn', studentGroupId: 'g9', nth: 1 }),
+      brick({ postId: 'pn', studentGroupId: 'g9', nth: 2 }),
+      brick({ postId: 'pa' }),
+      brick({ postId: 'pb', studentGroupId: 'g7b' }),
+    ]);
+    // Year 9 lays one brick a proposal once it may move, so the passes have a second pass; year 7 is refused however it is asked.
+    school.fits = (bricks, mayMove) => (bricks[0]!.studentGroupId !== 'g9' ? bricks.length : mayMove ? 1 : 0);
+    school.takeFails = () => (school.pending.some((entry) => entry.studentGroupId !== 'g9') ? new Error('refused') : null);
+    const outcome = await runFirstSchedule(school.doors);
+    const sevens = school.asked.filter((entry) => entry.mayMove && entry.keys.some((key) => key.startsWith('g7')));
+    // Two phases that may move, each: the round, then its two classes. The second pass of the first phase leaves it alone.
+    expect(sevens.map((entry) => entry.keys)).toEqual([['g7:1', 'g7b:1'], ['g7:1'], ['g7b:1'], ['g7:1', 'g7b:1'], ['g7:1'], ['g7b:1']]);
+    expect(outcome.leftover.map((line) => [line.studentGroupId, line.reason])).toEqual([['g7', 'REFUSED'], ['g7b', 'REFUSED']]);
+  });
+
+  it('keeps the classes a parallel block’s cards join together when a round is taken apart', () => {
+    const cards = [brick({ studentGroupId: 'g7', blockId: 'b', card: 1 }), brick({ studentGroupId: 'g9', blockId: 'b', card: 1 }), brick({ studentGroupId: 'g7b' })];
+    expect(unitsOfRound({ groupIds: ['g7', 'g7b', 'g9'] }, cards)).toEqual([['g7', 'g9'], ['g7b']]);
+    expect(unitsOfRound({ groupIds: ['g7', 'g7b'] }, [brick(), brick({ studentGroupId: 'g7b' })])).toEqual([['g7'], ['g7b']]);
+    // Two blocks that share a class are one unit.
+    const chained = [...cards, brick({ studentGroupId: 'g9', blockId: 'c', card: 1 }), brick({ studentGroupId: 'g7b', blockId: 'c', card: 1 })];
+    expect(unitsOfRound({ groupIds: ['g7', 'g7b', 'g9'] }, chained)).toEqual([['g7', 'g9', 'g7b']]);
+  });
+
+  it('ends the run on a question only a person can answer, met while it goes', async () => {
+    const school = new School([brick()]);
+    school.takeFails = () => directReachUnanswered({ validFrom: '2027-01-11', validTo: '2027-06-11' });
+    await expect(runFirstSchedule({ ...school.doors, recover: recoverOf })).rejects.toMatchObject({ response: { code: DIRECT_REACH_UNANSWERED } });
+    expect(school.calls.filter((call) => call === 'take')).toHaveLength(1);
   });
 
   it('keeps going through Gör plats when a write of it is refused', async () => {

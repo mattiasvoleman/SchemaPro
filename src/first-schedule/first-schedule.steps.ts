@@ -36,10 +36,13 @@ export interface StepWritten {
   moved: number;
 }
 
-/** What *Gör plats* answered for a brick at a time: a way to lay it, or why there is none when that is known. */
+/**
+ * What *Gör plats* answered for a brick at a time: a way to lay it, or why there is none when that is known. `STANDING_IN_THE_WAY` is the job's own: every lesson in the way
+ * is one that stood when the run began and that it may not move, and none of them is locked. The box *Får även flytta* is what helps there; `LOCKED_IN_THE_WAY` is a lock.
+ */
 export interface MakeRoomAnswer {
   proposal: SwapProposalView | null;
-  stuck?: 'CLOSED' | 'LOCKED_IN_THE_WAY' | 'TOO_MANY';
+  stuck?: 'CLOSED' | 'LOCKED_IN_THE_WAY' | 'STANDING_IN_THE_WAY' | 'TOO_MANY';
 }
 
 /** Where the run is, for the row and the panel. */
@@ -98,6 +101,8 @@ const MAKE_ROOM_PER_PART = 40;
 const TIMES_PER_PART = 2;
 /** A brick no question was ever asked about (the school stopped before it came to it). */
 export const NOT_TRIED = 'NOT_TRIED';
+/** A brick a proposal placed and the check then said no to (*Ta in* refused), until it is laid. */
+export const REFUSED_BRICK = 'REFUSED';
 
 /** The part a brick is of: its post, teacher and length. A proposal's key is this and the brick's place in it. */
 export const partOf = (brick: Pick<TrayBrick, 'postId' | 'teacherId' | 'minutes'>): string => `${brick.postId}|${brick.teacherId ?? '-'}|${brick.minutes}`;
@@ -112,6 +117,8 @@ interface Learnt {
   times: Map<string, FillBlockedTime[]>;
   /** The parts *Gör plats* found a locked lesson in the way of: what the school can free. */
   locked: Set<string>;
+  /** The parts *Gör plats* found only lessons the run may not move in the way of, none of them locked. */
+  standing: Set<string>;
 }
 
 function learnFrom(proposal: FillProposal, learnt: Learnt): void {
@@ -122,11 +129,94 @@ function learnFrom(proposal: FillProposal, learnt: Learnt): void {
   }
 }
 
-/** The passes of one phase, through the same code the dialog's button runs (fill-passes.ts). A failure that no door recovers is thrown. */
+/** A *Ta in* the check said no to: the bricks the proposal placed have that reason, whatever *Gör plats* said of them before. */
+function refuse(learnt: Learnt, proposal: FillProposal): void {
+  for (const { key } of proposal.placed) {
+    const part = partOfKey(key);
+    learnt.reasons.set(part, REFUSED_BRICK);
+    learnt.locked.delete(part);
+    learnt.standing.delete(part);
+  }
+}
+
+/** A *Ta in* that was written: a part some bricks of are now laid is no longer refused. */
+function settle(learnt: Learnt, proposal: FillProposal): void {
+  for (const { key } of proposal.placed) {
+    const part = partOfKey(key);
+    if (learnt.reasons.get(part) === REFUSED_BRICK) learnt.reasons.delete(part);
+  }
+}
+
+/** A round's classes apart, in the round's order: the groups a parallel block's cards join stay together, since the block is laid whole or not at all. */
+export function unitsOfRound(round: Pick<FillRound, 'groupIds'>, bricks: readonly TrayBrick[]): string[][] {
+  const blocks = new Map<string, Set<string>>();
+  for (const brick of bricks) {
+    if (brick.card === undefined || brick.blockId === null) continue;
+    blocks.set(brick.blockId, (blocks.get(brick.blockId) ?? new Set()).add(brick.studentGroupId));
+  }
+  let units = round.groupIds.map((id) => [id]);
+  for (const groups of blocks.values()) {
+    const joined = units.filter((unit) => unit.some((id) => groups.has(id)));
+    if (joined.length < 2) continue;
+    units = units.flatMap((unit) => (unit === joined[0] ? [joined.flat()] : joined.includes(unit) ? [] : [unit]));
+  }
+  return units;
+}
+
+/** What one round asked: the proposal, and the round and bricks it was asked of. */
+interface Asked {
+  proposal: FillProposal;
+  round: FillRound;
+  bricks: TrayBrick[];
+}
+
+/**
+ * The passes of one phase, through the same code the dialog's button runs (fill-passes.ts). A failure that no door recovers is thrown.
+ *
+ * A ROUND THE CHECK REFUSES IS ASKED AGAIN A CLASS AT A TIME (F1b). A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole; a person
+ * then picks a class at a time in the dialog, and so does the job. What the check still refuses is a class (or a block's classes) alone, and that is left.
+ */
 async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSchedulePhase, mayMove: boolean, cap: number): Promise<void> {
   let asked: { pass: number; round: number; rounds: number; grade: number | null } = { pass: 1, round: 0, rounds: 0, grade: null };
   let planned = 0;
-  const ports: FillPassPorts<FillProposal> = {
+
+  const ask = async (bricks: TrayBrick[]): Promise<FillProposal> => {
+    await doors.step({ phase, ...asked });
+    const proposal = await doors.propose(bricks, mayMove);
+    learnFrom(proposal, learnt);
+    return proposal;
+  };
+
+  const takeIn = async (proposal: FillProposal): Promise<StepWritten> => {
+    const written = await doors.take(proposal);
+    settle(learnt, proposal);
+    return written;
+  };
+
+  /** The refused round's classes one by one, each asked of the tray as it stands then. */
+  const takeApart = async (round: FillRound, units: readonly string[][]): Promise<StepWritten> => {
+    const total: StepWritten = { laid: 0, moved: 0 };
+    for (const groupIds of units) {
+      if (doors.stopAsked()) break;
+      const bricks = bricksOfRound({ ...round, groupIds }, layableOf((await doors.read()).bricks), FILL_MAX_BRICKS);
+      if (bricks.length === 0) continue;
+      let proposal: FillProposal | null = null;
+      try {
+        proposal = await ask(bricks);
+        if (proposal.placed.length === 0) continue;
+        const written = await takeIn(proposal);
+        total.laid += written.laid;
+        total.moved += written.moved;
+      } catch (failure) {
+        const kind = doors.recover(failure);
+        if (kind === null) throw failure;
+        if (kind === 'REFUSED' && proposal !== null) refuse(learnt, proposal);
+      }
+    }
+    return total;
+  };
+
+  const ports: FillPassPorts<Asked> = {
     cancelled: () => doors.stopAsked(),
     recover: (failure) => doors.recover(failure),
     plan: async () => {
@@ -137,15 +227,28 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
     },
     propose: async (round: FillRound, passed, at) => {
       const view = await doors.read();
-      const list = bricksOfRound(round, layableOf(view.bricks), FILL_MAX_BRICKS, passed);
-      if (list.length === 0) return null;
+      const bricks = bricksOfRound(round, layableOf(view.bricks), FILL_MAX_BRICKS, passed);
+      if (bricks.length === 0) return null;
       asked = { pass: at.pass, round: at.round, rounds: planned, grade: round.grade };
-      await doors.step({ phase, ...asked });
-      const proposal = await doors.propose(list, mayMove);
-      learnFrom(proposal, learnt);
-      return { proposal, asked: proposal.asked, placed: proposal.placed.length };
+      const proposal = await ask(bricks);
+      return { proposal: { proposal, round, bricks }, asked: proposal.asked, placed: proposal.placed.length };
     },
-    take: ({ proposal }) => doors.take(proposal),
+    take: async ({ proposal: { proposal, round, bricks } }) => {
+      try {
+        return await takeIn(proposal);
+      } catch (failure) {
+        if (doors.recover(failure) !== 'REFUSED') throw failure;
+        const units = unitsOfRound(round, bricks);
+        if (units.length < 2) {
+          refuse(learnt, proposal);
+          throw failure;
+        }
+        const total = await takeApart(round, units);
+        // Nothing of it could be written: the round is refused as the passes keep it, and is not asked again in this phase.
+        if (total.laid === 0 && total.moved === 0) throw failure;
+        return total;
+      }
+    },
   };
   const result = await runFillPasses(ports, cap);
   if (result.stopped === 'FAILED') throw result.failure;
@@ -172,6 +275,7 @@ async function makeRoom(doors: FirstScheduleDoors, learnt: Learnt, deadline: num
           const answer = await doors.makeRoom(brick, time);
           if (!answer.proposal?.lay) {
             if (answer.stuck === 'LOCKED_IN_THE_WAY') learnt.locked.add(part);
+            if (answer.stuck === 'STANDING_IN_THE_WAY') learnt.standing.add(part);
             continue;
           }
           await doors.writeRoom(brick, answer.proposal);
@@ -187,11 +291,13 @@ async function makeRoom(doors: FirstScheduleDoors, learnt: Learnt, deadline: num
 }
 
 /** What is left on the tray, a line for each post and reason. */
-export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'reasons' | 'locked'>): Leftover[] {
+export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'reasons' | 'locked' | 'standing'>): Leftover[] {
   const lines = new Map<string, Leftover>();
+  // Where one time holds a locked lesson and another only standing ones, the second is said: the school has a box to tick.
+  const inTheWay = (part: string) => (learnt.standing.has(part) ? 'STANDING_IN_THE_WAY' : learnt.locked.has(part) ? 'LOCKED_IN_THE_WAY' : null);
   for (const brick of bricks) {
     const part = partOf(brick);
-    const reason = brick.cannotPlace !== null && brick.card === undefined ? brick.cannotPlace : learnt.locked.has(part) ? 'LOCKED_IN_THE_WAY' : (learnt.reasons.get(part) ?? NOT_TRIED);
+    const reason = brick.cannotPlace !== null && brick.card === undefined ? brick.cannotPlace : (inTheWay(part) ?? learnt.reasons.get(part) ?? NOT_TRIED);
     const key = `${brick.postId}|${brick.studentGroupId}|${brick.subjectId}|${reason}`;
     const line = lines.get(key);
     if (line) line.count += 1;
@@ -203,7 +309,7 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
 /** The whole way. Throws what a door throws and does not recover; what was written before it stands. */
 export async function runFirstSchedule(doors: FirstScheduleDoors, options: { passCap?: number; makeRoomMs?: number } = {}): Promise<FirstScheduleOutcome> {
   const passCap = options.passCap ?? FILL_PASSES_MAX;
-  const learnt: Learnt = { reasons: new Map(), times: new Map(), locked: new Set() };
+  const learnt: Learnt = { reasons: new Map(), times: new Map(), locked: new Set(), standing: new Set() };
   const phases: Array<() => Promise<void>> = [
     () => passes(doors, learnt, 'ROUNDS', false, 1),
     () => passes(doors, learnt, 'PASSES', true, passCap),

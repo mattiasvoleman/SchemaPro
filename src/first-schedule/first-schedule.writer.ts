@@ -196,7 +196,11 @@ export class FirstScheduleWriter {
       state.user,
       { frozen: state.frozen },
     );
-    return { proposal: answer.proposals[0] ?? null, ...(answer.makeRoom?.stuck ? { stuck: answer.makeRoom.stuck } : {}) };
+    const room = answer.makeRoom;
+    // A frozen lesson holds a time as a locked one does (swap-units.ts), but the school has a box for it: none of the lessons in the way is locked.
+    const onlyStanding = room?.stuck === 'LOCKED_IN_THE_WAY' && room.blockers.every((blocker) => blocker.lockedLessonIds.length === 0);
+    const stuck = onlyStanding ? 'STANDING_IN_THE_WAY' : room?.stuck;
+    return { proposal: answer.proposals[0] ?? null, ...(stuck ? { stuck } : {}) };
   }
 
   private async writeRoom(state: RunState, brick: TrayBrick, proposal: SwapProposalView): Promise<StepWritten> {
