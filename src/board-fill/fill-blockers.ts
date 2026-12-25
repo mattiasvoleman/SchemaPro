@@ -57,6 +57,14 @@ const whatOf = (brick: SwapLesson, blocker: SwapLesson, roomId: string | null): 
 };
 
 /**
+ * The most the sentences wait for other requests before they give up all the same. The longest a proposal can then take, on the wall: the planners stop at their budget of 20 s,
+ * waiting included (FILL_BUDGET_MS), and the sentences after them at their own 3 s (FILL_BLOCKED_BUDGET_MS) and these 10 s, each plus the brick in hand. That is 33 s besides the
+ * reads before the planners, in a transaction of 50 s (the budget and 30 s more). The web's fetch sets no limit of its own, and Railway closes a request after 5 minutes with
+ * nothing sent.
+ */
+const FILL_BLOCKED_WAIT_MS = 10_000;
+
+/**
  * `world` is the school as the proposal leaves it; `proposed` the ids of the lessons in it that are bricks of the proposal. The answer has a row for each brick by its key,
  * with no times when a rule shuts every one of them.
  */
@@ -68,6 +76,8 @@ export async function whatStandsInTheWay(
   options: FillBlockedOptions,
 ): Promise<Map<string, FillBlockedTime[]>> {
   const breathe = options.breathe ?? createBreather();
+  // The budget is this sentence's own counting, not the other requests' that ran while it waited; capped, so that the proposal's transaction still ends.
+  const awayBefore = breathe.away?.() ?? 0;
   const out = new Map<string, FillBlockedTime[]>();
   if (bricks.length === 0) return out;
   const roomOf = (lesson: SwapLesson): string | null => {
@@ -85,7 +95,7 @@ export async function whatStandsInTheWay(
   const now = options.now ?? Date.now;
   for (const { key, lesson } of lessons) {
     await breathe();
-    if (options.deadline !== undefined && now() >= options.deadline) break;
+    if (options.deadline !== undefined && now() - Math.min((breathe.away?.() ?? 0) - awayBefore, FILL_BLOCKED_WAIT_MS) >= options.deadline) break;
     const unit = context.unitOf.get(lesson.id);
     if (!unit) continue;
     const subject: PossibleSubject = { unit, lesson, unplaced: true };

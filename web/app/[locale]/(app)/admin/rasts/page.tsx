@@ -52,6 +52,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { withEnd, withStart, type FollowingClocks } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /**
@@ -73,13 +74,11 @@ import { apiErrorText } from "@/lib/api-error-text";
 /** The select's stand-in for `dayOfWeek: null`, which a Select cannot hold. */
 const EVERY_DAY = "all";
 
-interface RastForm {
+interface RastForm extends FollowingClocks {
   name: string;
   minGradeLevel: number;
   maxGradeLevel: number;
   dayOfWeek: string;
-  startTime: string;
-  endTime: string;
   requiresLessonBefore: boolean;
 }
 
@@ -370,14 +369,14 @@ export default function RastsPage() {
                 <Input
                   type="time"
                   value={form.startTime}
-                  onChange={(e) => setForm({ ...form, startTime: e.target.value })}
+                  onChange={(e) => setForm(withStart(form, e.target.value))}
                 />
               </FormField>
               <FormField id="rast-end" label={t("endTime")}>
                 <Input
                   type="time"
                   value={form.endTime}
-                  onChange={(e) => setForm({ ...form, endTime: e.target.value })}
+                  onChange={(e) => setForm(withEnd(form, e.target.value))}
                 />
               </FormField>
             </div>

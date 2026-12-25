@@ -1,5 +1,6 @@
 "use client";
 
+import { withProposedTime } from "@/lib/end-follows-start";
 import { clockOf } from "@/lib/possible-times";
 import type { LessonEditDraft } from "@/components/schedule/lesson-edit-dialog";
 import { PossibleTimesChoices } from "@/components/schedule/possible-times-choices";
@@ -31,13 +32,7 @@ export function LessonPossibleTimes({
       onChoose={(option) => {
         // The room the gateway put the lesson in, when that is another than its own: the field says it, and the judge asks about it.
         const room = option.roomChanged ? (option.lessons.find((entry) => entry.lessonId === lesson.id)?.roomId ?? null) : null;
-        onDraftChange({
-          ...draft,
-          dayOfWeek: String(option.dayOfWeek),
-          startTime: clockOf(option.startMinutes),
-          endTime: clockOf(option.endMinutes),
-          ...(room !== null ? { roomId: room } : {}),
-        });
+        onDraftChange(withProposedTime({ ...draft, dayOfWeek: String(option.dayOfWeek), ...(room !== null ? { roomId: room } : {}) }, option.startMinutes, option.endMinutes));
       }}
     />
   );

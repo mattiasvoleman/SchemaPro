@@ -102,7 +102,7 @@ export function isSameProcess(record: { startedAt: string }, startedNow: string 
 }
 
 /** Lägsta Node som repot kräver (`engines` i package.json). */
-export const NODE_MINIMUM = [22, 12] as const;
+export const NODE_MINIMUM = [24, 0] as const;
 
 export function nodeVersionOk(version: string): boolean {
   const match = /^v?(\d+)\.(\d+)/.exec(version.trim());

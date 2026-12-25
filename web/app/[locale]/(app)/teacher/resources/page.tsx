@@ -24,6 +24,7 @@ import {
 } from "@/lib/local-queries";
 import { BOOKING_STATUS_VARIANT } from "@/lib/status-variants";
 import { toDateString } from "@/lib/utils";
+import { withEnd, withStart, type FollowingClocks } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /**
@@ -45,8 +46,9 @@ export default function TeacherResourcesPage() {
   // The reader's own day, not UTC's: before 02:00 in Sweden UTC is still yesterday.
   const today = toDateString(new Date());
   const [date, setDate] = useState(today);
-  const [start, setStart] = useState("09:00");
-  const [end, setEnd] = useState("10:00");
+  // End follows Start (lib/end-follows-start.ts).
+  const [clocks, setClocks] = useState<FollowingClocks>({ startTime: "09:00", endTime: "10:00" });
+  const { startTime: start, endTime: end } = clocks;
   const [quantity, setQuantity] = useState("1");
   const [title, setTitle] = useState("");
   const [bookingId, setBookingId] = useState<string | null>(null);
@@ -126,7 +128,7 @@ export default function TeacherResourcesPage() {
             type="time"
             className="w-32 tabular-nums"
             value={start}
-            onChange={(event) => event.target.value && setStart(event.target.value)}
+            onChange={(event) => event.target.value && setClocks(withStart(clocks, event.target.value))}
           />
         </FilterField>
         <FilterField id="resource-end" label={t("to")}>
@@ -137,7 +139,7 @@ export default function TeacherResourcesPage() {
             value={end}
             aria-invalid={!slot || undefined}
             aria-describedby={!slot ? "resource-window-error" : undefined}
-            onChange={(event) => event.target.value && setEnd(event.target.value)}
+            onChange={(event) => event.target.value && setClocks(withEnd(clocks, event.target.value))}
           />
         </FilterField>
         <FilterField id="resource-quantity" label={t("quantity")}>

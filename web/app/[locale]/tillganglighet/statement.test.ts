@@ -141,11 +141,17 @@ describe("tillgänglighetsredogörelsen", () => {
       expect(measure).toContain("box.x + box.width > width + 0.5");
       expect(measure).toContain("box.y + box.height > height + 0.5");
       expect(text).toContain("alla knappar trycks en gång till i mobilbredd");
-      expect(text).toContain("det som då öppnades (de trettio första) prövas om");
+      expect(text).toContain("det som då öppnades (de trettio första, och tio av dem som framtagna knappar öppnade) prövas om");
       expect(text).toContain("axe högst tjugofem olika per sida");
-      expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar, länkar och knappar som kommer fram först efter ett annat tryck.");
-      const spec = readFileSync(path.join(WEB, "e2e/overlays.a11y.spec.ts"), "utf8");
+      expect(text).toContain("Tar ett sådant tryck direkt fram knappar med andra namn än de som fanns på sidan när den laddades trycks också de, en nivå ned och en av varje namn.");
+      expect(text).toContain("Inte tryckta är formulärens skickaknappar, flikar, avstängda knappar, länkar, knapparna inuti det som har öppnats, knappar som kommer fram först efter två tryck, knappar som kommer fram först när sidan har läst in något efter trycket och knappar som finns först när det som öppnades har stängts.");
+      // The crawl is one module, run in thirds by three files of the project: every page is in one of them.
+      for (const [file, call] of [["0-overlays", "crawlPages(0);"], ["a11y-overlays", "crawlPages(1);"], ["overlays", "crawlPages(2);"]] as const) expect(readFileSync(path.join(WEB, `e2e/${file}.a11y.spec.ts`), "utf8")).toContain(call);
+      expect(readFileSync(path.join(WEB, "e2e/overlays.a11y.spec.ts"), "utf8")).toContain("crawlShell();");
+      const spec = readFileSync(path.join(WEB, "e2e/overlays-crawl.ts"), "utf8");
+      expect(spec).toContain("if (at++ % 3 !== part) continue;");
       expect(spec).toContain("const REOPEN = 30;");
+      expect(spec).toContain("const REOPEN_BELOW = 10;");
       expect(spec).toContain("await page.setViewportSize(PHONE);");
       expect(spec).toContain("const MAX_AXE = 25;");
       expect(spec).toContain("const PASS_BUDGET_MS = 300_000;");

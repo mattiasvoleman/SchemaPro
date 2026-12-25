@@ -1,28 +1,28 @@
 # =============================================================================
 # SchemaPro API (NestJS gateway) — multi-stage build
 #
-# Node 22, not 20: @supabase/supabase-js constructs a RealtimeClient inside
-# createClient(), which requires a native WebSocket global — added in Node 22.
-# SupabaseAdminService calls createClient() in its CONSTRUCTOR, so on Node 20 a
+# Node 24, which every CI job tests on too (src/node-version.spec.ts holds them to
+# one major). Never below 22: @supabase/supabase-js constructs a RealtimeClient
+# inside createClient(), which requires a native WebSocket global — added in Node
+# 22. SupabaseAdminService calls createClient() in its CONSTRUCTOR, so on Node 20 a
 # deployment with Supabase configured throws at boot:
 #   "Node.js detected but native WebSocket not found."
-# Verified directly against node:20-slim and node:22-slim. Do not lower this
-# without checking that call path.
 #
 # Both stages pin the same digest, which is what actually decides the bytes —
-# `22-slim` moves with every upstream patch release, so two builds of the same
+# `24-bookworm-slim` moves with every upstream patch release, so two builds of the same
 # commit would otherwise not be the same image. The tag stays in front of the
 # digest so a reader can see what is pinned. Refresh both lines together, and
 # deliberately (a pin also freezes base-image CVE fixes until someone moves it):
-#   docker buildx imagetools inspect node:22-slim --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect node:24-bookworm-slim --format '{{.Manifest.Digest}}'
 #
 # Take a build that is at least seven days old, as for a package: the tag may
 # have been rebuilt since, and the digests it has had are in the history of
 # docker-library/repo-info (repos/node/remote/<tag>.md).
 #
-# Pinned 2026-12-23 → node 22.24.0, Debian bookworm (the image built 2026-12-09).
+# Pinned 2026-12-25 → node 24.24.0, Debian bookworm (the image built 2026-12-09).
+# The tag names the Debian: `24-slim` is bookworm today and need not stay so.
 # =============================================================================
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS builder
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS builder
 
 # OpenSSL is required by Prisma's schema engine, which `prisma migrate deploy`
 # runs (the compose `migrate` service uses this image). Prisma 7 has no Rust
@@ -32,12 +32,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl \
 
 WORKDIR /build
 
-# npm 11, as CI installs with and package.json's engines ask for. The image's own
-# npm is 10 (10.9.9 in node 22.24.0), which reads the lock's overrides
-# differently: with 10.9.8 (node 22.23.2), after jest 30 (2026-12-07), `npm ci`
-# stopped at "Missing: glob@13.0.7 from lock file", and Railway kept the previous
-# image. This stage only: the runtime
-# stage keeps the image's npm, which the compose `migrate` service runs
+# npm 11, as CI installs with and package.json's engines ask for, and not whichever
+# the image has (11.21.3 too in node 24.24.0). With npm 10.9.8 (node 22.23.2), which
+# reads the lock's overrides differently, `npm ci` stopped at "Missing: glob@13.0.7
+# from lock file" after jest 30 (2026-12-07), and Railway kept the previous image.
+# This stage only: the runtime stage keeps the image's npm, which the compose `migrate` service runs
 # `npx prisma migrate deploy` with, and which reads no lock.
 #
 # Pinned like the base image, to the newest 11.x on 2026-12-07. CI's own
@@ -69,7 +68,7 @@ RUN npm run build \
 # Runtime
 # =============================================================================
 # Same digest as the builder stage above — see the note there before changing it.
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS runtime
 
 ENV NODE_ENV=production
 

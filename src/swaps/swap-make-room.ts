@@ -111,7 +111,7 @@ export interface MakeRoomInput {
   maxCandidates?: number;
   /** How many sets the judge is asked about in one call. */
   chunk?: number;
-  /** How many sets are costed before the event loop is given back (and the budget looked at). */
+  /** How many sets are costed between looks at the budget. */
   costSlice?: number;
   now?: () => number;
   /** Gives the event loop back between units of work (common/breather.ts): the caller's, or the search's own. */
@@ -211,7 +211,14 @@ function unitsOfLessons(lessons: readonly SwapLesson[], unitOf: ReadonlyMap<stri
 export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResult> {
   const now = input.now ?? Date.now;
   const breathe = input.breathe ?? createBreather();
+  const awayBefore = breathe.away?.() ?? 0;
   const started = now();
+  // The budget is the search's own counting: what ran while it waited for its turn is not taken from it, up to twice the budget, so that the request's transaction still ends.
+  // The longest wall time that leaves: the building of the sets (not timed, waiting and all: at most `maxCandidates` of them), then `budgetMs` of its own and 2 × `budgetMs` of waiting, and the
+  // slice of sets or the chunk in hand when the time is up. For Gör plats (`budgetMs` 1.5 s) that is 4.5 s past the building, in a transaction of 15 s (PrismaService.withRls'
+  // default, which swaps.service takes); for one search of the proposal's move round (400 ms) 1.2 s, inside the round's own deadline. The web's fetch sets no limit of its
+  // own, and Railway closes a request after 5 minutes with nothing sent.
+  const spent = (): number => now() - started - Math.min((breathe.away?.() ?? 0) - awayBefore, 2 * input.budgetMs);
   const { picked, world } = input;
   const depth = Math.max(1, Math.min(3, input.depth));
   const maxUnits = Math.max(1, input.maxUnits);
@@ -362,18 +369,16 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   }
   // Costing is the heavy half of the search (soft.evaluate of every set, 0.2 to 0.9 ms a set on a school of some six hundred lessons, so over
   // a second for the 1 200 the cap allows) and it is one stretch of the event loop, which every other request of the process waits for.
-  // So it gives the loop back every `costSlice` sets, and stops at the budget like the judging after it (g514).
+  // So it asks the breather before every set, and looks at the budget every `costSlice` sets, and stops at it like the judging after it (g514).
   const costSlice = Math.max(1, input.costSlice ?? 64);
   const costed: Costed[] = [];
   for (const candidate of candidates) {
-    if (costed.length > 0 && costed.length % costSlice === 0) {
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      if (now() - started > input.budgetMs) {
-        truncated = true;
-        break;
-      }
-    }
+    // The breather is the one road that gives the loop back: its turns are queued with the other requests', and the wait is left out of the budget.
     await breathe();
+    if (costed.length > 0 && costed.length % costSlice === 0 && spent() > input.budgetMs) {
+      truncated = true;
+      break;
+    }
     const moves = candidate.placements.flatMap((placement) => movesOfUnit(placement.unit, placement.to, placement.rooms));
     const { costs, score } = input.soft(moves);
     costed.push({ ...candidate, moves, soft: costs, score });
@@ -397,7 +402,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
   let refused = 0;
   for (let at = 0; at < costed.length && proposals.length < input.limit; at += chunk) {
     // The first chunk is always judged: a slow host gets a short list, never an empty one.
-    if (at > 0 && judged >= input.limit && now() - started > input.budgetMs) {
+    if (at > 0 && judged >= input.limit && spent() > input.budgetMs) {
       truncated = true;
       break;
     }

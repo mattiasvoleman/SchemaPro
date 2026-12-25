@@ -387,7 +387,8 @@ test('stryker.conf.json keeps what the floors in scripts/mutation-slices.json we
   // Stryker's own factor is 1.5, with which a slow survivor was called a Timeout, which counts as detected: 98.13 % against 81.60 % for swap-make-room.ts.
   assert.equal(conf.timeoutFactor, 3);
   assert.equal(conf.timeoutMS, 10_000);
-  assert.deepEqual(conf.testRunnerNodeArgs, ['--max-old-space-size=2560']);
+  // The second is not a setting of the measurement: V8 in Node 24 otherwise keeps the module graph of every spec file a process has run (nodejs/node#66490), which costs memory and time and no verdict.
+  assert.deepEqual(conf.testRunnerNodeArgs, ['--max-old-space-size=2560', '--retain-maps-for-n-gc=0']);
   assert.equal(conf.ignoreStatic, true);
   assert.equal(conf.coverageAnalysis, 'perTest');
   assert.equal(conf.concurrency, 4);

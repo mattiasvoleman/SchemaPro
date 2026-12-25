@@ -1,4 +1,5 @@
 import { wholeNumber } from "@/lib/staffing-forms";
+import type { FollowingClocks } from "@/lib/end-follows-start";
 import type { TeacherDuty, TeacherDutyKind } from "@/lib/types";
 
 /*
@@ -38,12 +39,9 @@ export const DUTY_KINDS: TeacherDutyKind[] = [
 ];
 
 /** One fixed time as the form holds it. */
-export interface SlotDraft {
+export interface SlotDraft extends FollowingClocks {
   /** "1".."7", Monday first, as AvailabilityConstraints count. */
   dayOfWeek: string;
-  /** HH:MM, as `<input type="time">` writes it. */
-  startTime: string;
-  endTime: string;
 }
 
 export const EMPTY_SLOT_DRAFT: SlotDraft = { dayOfWeek: "1", startTime: "", endTime: "" };
