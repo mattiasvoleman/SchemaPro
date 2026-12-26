@@ -1,0 +1,57 @@
+import { ArrayMaxSize, IsArray, IsOptional, IsUUID, Matches } from 'class-validator';
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** More posts, uppdrag or passes than one teacher has; only holds the size of what is looked at. */
+export const HANDOVER_ITEMS_MAX = 2000;
+
+/**
+ * Pröva en överlämning (V2a): who leaves, who takes over, from which day. Each list chooses what goes along, by id; absent means all of it and an empty list none. Two successors are two
+ * handovers, one after the other, each with its own choice.
+ */
+export class HandoverPreviewDto {
+  @IsUUID('4')
+  academicYearId!: string;
+
+  @IsUUID('4')
+  fromTeacherId!: string;
+
+  @IsUUID('4')
+  toTeacherId!: string;
+
+  @Matches(DAY, { message: 'fromDate: ett datum som ÅÅÅÅ-MM-DD, utan klockslag' })
+  fromDate!: string;
+
+  /** The timplanspost (TeachingRequirement) ids whose teaching changes hands; the grundschema lessons follow their posts. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  requirementIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  dutyIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  supervisionShiftIds?: string[];
+
+  /** The classes (StudentGroup ids) whose klasslärarskap goes along. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  classGroupIds?: string[];
+
+  /** The exams whose tentamensvakt goes along. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  examIds?: string[];
+}

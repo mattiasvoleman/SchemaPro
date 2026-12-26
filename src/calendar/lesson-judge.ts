@@ -353,7 +353,7 @@ const holdMinutes = (time: string): number => Number(time.slice(0, 2)) * 60 + Nu
 const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
 
 /** The sentences findConflicts gives an AVAILABILITY hit, one per resource it names. */
-function availabilityResourceOf(message: string): 'TEACHER' | 'ROOM' | 'GROUP' {
+export function availabilityResourceOf(message: string): 'TEACHER' | 'ROOM' | 'GROUP' {
   if (/\bteacher\b/i.test(message)) return 'TEACHER';
   if (/\broom\b/i.test(message)) return 'ROOM';
   return 'GROUP';
