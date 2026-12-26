@@ -432,7 +432,7 @@ describe('pröva en överlämning', () => {
     await expect(handover.preview(dto({ toTeacherId: FROM }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SAME_TEACHER' } });
     await expect(handover.preview(dto({ fromDate: '2027-02-30' }), admin)).rejects.toMatchObject({ response: { code: 'DATE_INVALID' } });
     await expect(handover.preview(dto({ fromDate: '2027-06-12' }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_DATE_AFTER_YEAR' } });
-    await expect(handover.preview(dto({ requirementIds: ['r4'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SELECTION_UNKNOWN', params: { kind: 'POSTS' } } });
+    await expect(handover.preview(dto({ requirementIds: ['r4'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SELECTION_UNKNOWN' } });
     await expect(handover.preview(dto({ dutyIds: ['d3'] }), admin)).rejects.toBeInstanceOf(BadRequestException);
   });
 

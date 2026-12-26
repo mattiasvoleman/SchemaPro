@@ -17,6 +17,7 @@ const SAFE_PARAM_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const REASON_TOKEN = /^[A-Z][A-Z0-9_]{2,39}$/;
 const PARAMS_OF: Readonly<Record<string, readonly string[]>> = {
   ACADEMIC_YEAR_ENDS_TOO_LATE: ['name', 'date'], ACADEMIC_YEAR_STARTS_TOO_EARLY: ['name', 'date'],
+  TEACHER_HANDOVER_DATE_AFTER_YEAR: ['end'],
   ACADEMIC_YEAR_STRANDS_ROWS: ['requirements', 'breaks', 'duties', 'periods', 'shifts', 'start', 'end'], BLOCK_NAME_INVALID: ['max'], BLOCK_PLACEMENT_TWO_ROOMS: ['row'],
   BLOCK_POSTS_OTHER_YEAR: ['names'], BLOCK_POSTS_UNKNOWN: ['count'], CAREER_SHARES_ABOVE_WHOLE: ['first', 'lecturer'], CLOCK_OFF_GRID: ['which', 'slot', 'example', 'next'],
   CLOCK_OUT_OF_DAY: ['field'], CLOCK_WHOLE_MINUTES: ['which', 'slot'], CONSTRAINT_RESOURCE_MISMATCH: ['resourceType'], DATE_INVALID: ['value', 'kind'],

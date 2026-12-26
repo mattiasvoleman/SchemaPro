@@ -318,7 +318,7 @@ export class TeacherHandoverService {
 
     // ------------------------------------------------------------------ posts
     const mine = input.requirements.filter((row) => postRoles(row, fromTeacher.id).length > 0);
-    const chosenPosts = chosen(dto.requirementIds, mine.map((row) => row.id), 'POSTS');
+    const chosenPosts = chosen(dto.requirementIds, mine.map((row) => row.id));
     const blocks = await tx.teachingRequirement.findMany({
       where: { academicYearId: dto.academicYearId },
       select: { id: true, studentGroupId: true, subjectId: true, block: { select: { name: true, _count: { select: { requirements: true } } } } },
@@ -349,7 +349,7 @@ export class TeacherHandoverService {
       orderBy: [{ label: 'asc' }, { id: 'asc' }],
     });
     const dutyRows = bothDutyRows.filter((row) => row.userId === fromTeacher.id);
-    const chosenDuties = chosen(dto.dutyIds, dutyRows.map((row) => row.id), 'DUTIES');
+    const chosenDuties = chosen(dto.dutyIds, dutyRows.map((row) => row.id));
     const shiftRows = await tx.supervisionShift.findMany({
       where: { academicYearId: dto.academicYearId, userId: { in: teachers } },
       include: { area: { select: { name: true, countsAsTeaching: true } } },
@@ -357,7 +357,7 @@ export class TeacherHandoverService {
     });
     const leavingShifts = shiftRows.filter((row) => row.userId === fromTeacher.id);
     const successorShifts = shiftRows.filter((row) => row.userId === toTeacher.id);
-    const chosenShifts = chosen(dto.supervisionShiftIds, leavingShifts.map((row) => row.id), 'SHIFTS');
+    const chosenShifts = chosen(dto.supervisionShiftIds, leavingShifts.map((row) => row.id));
     const appointments = await tx.classTeacherAppointment.findMany({
       where: { academicYearId: dto.academicYearId, userId: { in: teachers } },
       select: { userId: true, studentGroupId: true },
@@ -369,14 +369,14 @@ export class TeacherHandoverService {
       ).map((group) => [group.id, group.name]),
     );
     const leavingClasses = appointments.filter((row) => row.userId === fromTeacher.id);
-    const chosenClasses = chosen(dto.classGroupIds, leavingClasses.map((row) => row.studentGroupId), 'CLASSES');
+    const chosenClasses = chosen(dto.classGroupIds, leavingClasses.map((row) => row.studentGroupId));
     const invigilations = await tx.examInvigilator.findMany({
       where: { teacherId: { in: teachers }, sitting: { exam: { academicYearId: dto.academicYearId, windowTo: { gte: new Date(`${fromDate}T00:00:00.000Z`) } } } },
       select: { teacherId: true, examId: true, sitting: { select: { exam: { select: { name: true, windowFrom: true, windowTo: true } } } } },
     });
     const leavingExams = [...new Map(invigilations.filter((row) => row.teacherId === fromTeacher.id).map((row) => [row.examId, row.sitting.exam])).entries()];
     const successorExams = new Set(invigilations.filter((row) => row.teacherId === toTeacher.id).map((row) => row.examId));
-    const chosenExams = chosen(dto.examIds, leavingExams.map(([id]) => id), 'EXAMS');
+    const chosenExams = chosen(dto.examIds, leavingExams.map(([id]) => id));
 
     // ------------------------------------------------------------------ lessons
     const bothLessons = await tx.masterLesson.findMany({
@@ -762,11 +762,11 @@ export class TeacherHandoverService {
 }
 
 /** The ids a choice names: all of `own` when the choice is absent; an id that is not the leaving teacher's refuses the request. */
-function chosen(ids: readonly string[] | undefined, own: readonly string[], kind: string): Set<string> {
+function chosen(ids: readonly string[] | undefined, own: readonly string[]): Set<string> {
   if (ids === undefined) return new Set(own);
   const known = new Set(own);
   if (ids.some((id) => !known.has(id))) {
-    throw new BadRequestException({ message: 'Valet nämner något som inte är den lärarens.', code: TEACHER_HANDOVER_SELECTION_UNKNOWN, params: { kind } });
+    throw new BadRequestException({ message: 'Valet nämner något som inte är den lärarens.', code: TEACHER_HANDOVER_SELECTION_UNKNOWN });
   }
   return new Set(ids);
 }
