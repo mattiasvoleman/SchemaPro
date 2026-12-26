@@ -76,7 +76,7 @@ import {
 import { readsHr } from '../staffing/hr-visibility';
 import { recordRead } from '../access-log/access-log';
 import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/site-travel';
-import { travelWarningsOf, type TravelDayLesson, type TravelWarning } from './travel-warnings';
+import { travelWalksOf, type FoundWalk, type TravelDayLesson, type TravelWarning } from './travel-warnings';
 import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
@@ -2260,7 +2260,8 @@ export class MasterLessonsService {
 
   /**
    * The walks between sites a new teacher of some lessons would have too little time for, before any lesson is written (Pröva en överlämning): the day is read as it stands, with the lessons
-   * given as they would stand, and only the new teacher's own walks are asked, since the pupils' stood before the change.
+   * given as they would stand, and only the new teacher's own walks are asked, since the pupils' stood before the change. Each walk is said once, with its weekday: both of its lessons may be
+   * going over, and the list is of the whole week.
    */
   async walksAfterTeacherChange(tx: PrismaClient, basis: RosterBasis, schoolId: string, teacherId: string, lessons: readonly LessonAsItWouldStand[]): Promise<TravelWarning[]> {
     if (lessons.length === 0) return [];
@@ -2295,7 +2296,7 @@ export class MasterLessonsService {
     const targets = edited.filter(
       (lesson) => !lesson.isParked && lesson.roomId !== null && map.siteOfRoom.has(lesson.roomId),
     );
-    const warnings: TravelWarning[] = [];
+    const found: Array<FoundWalk & { dayOfWeek: number }> = [];
     for (const key of new Set(targets.map((lesson) => `${lesson.academicYearId}|${lesson.dayOfWeek}`))) {
       const [academicYearId, dayOfWeek] = key.split('|') as [string, string];
       const read = await tx.masterLesson.findMany({
@@ -2384,15 +2385,17 @@ export class MasterLessonsService {
       };
       for (const lesson of targets.filter((l) => `${l.academicYearId}|${l.dayOfWeek}` === key)) {
         const target = day.find((row) => row.id === lesson.id);
-        if (target) warnings.push(...travelWarningsOf(context, target, day));
+        if (target) found.push(...travelWalksOf(context, target, day).map((walk) => ({ ...walk, dayOfWeek: Number(dayOfWeek) })));
       }
     }
+    // The same sentence is said once. Of a change of teacher so is the same walk: found from its other end it names the other lesson, and reads as a second one.
     const seen = new Set<string>();
-    return warnings.filter((warning) => {
-      const signature = JSON.stringify(warning.params);
-      if (seen.has(signature)) return false;
-      seen.add(signature);
-      return true;
+    return found.flatMap(({ warning, fromLessonId, toLessonId, dayOfWeek }): TravelWarning[] => {
+      const params = as ? { ...warning.params, dayOfWeek } : warning.params;
+      const keys = [JSON.stringify(params), ...(as ? [`${params.party}|${params.name}|${fromLessonId}|${toLessonId}`] : [])];
+      const said = keys.some((key) => seen.has(key));
+      for (const key of keys) seen.add(key);
+      return said ? [] : [{ ...warning, params }];
     });
   }
 

@@ -97,7 +97,10 @@ export type HandoverNoteCode =
   | 'TRAVEL_TIME_SHORT'
   /** Dated lessons from the date that fall in an absence of the successor's: they go over, and the school needs a vikarie. */
   | 'SUCCESSOR_ABSENT'
-  /** A reader without HR-läs was told no on the load or the ordinance's span, judged over the whole year: somebody who may see the employments may get another answer. */
+  /**
+   * A reader without HR-läs was told no on the load or the ordinance's span, judged over the whole year: somebody who may see the employments may get another answer.
+   * The date says nothing of the tjänst to such a reader. The choice of posts can still show which term a period lies in, since the load is judged stretch by stretch: that is accepted.
+   */
   | 'REFUSED_ON_WHOLE_YEAR'
   /** A class would have no lunch break left on paper once the lesson is the school's own, which Generera keeps: told, not refused (the params are LUNCH_BREAK_TAKEN's). */
   | 'LUNCH_BREAK_TAKEN'
@@ -856,11 +859,21 @@ export class TeacherHandoverService {
       ),
       fromDate,
     };
-    // Without HR-läs the load is the year's as a handover on its first day would leave it: every chosen post, uppdrag and pass whole on the successor, also those over before the date. A
-    // figure that moved with the date would move a verdict where one of the tjänst's periods ends, and say when that is.
-    // Not by the post's status: one that the database would refuse reads ENDED once it is over, and would count from that date on.
-    const chosenForYear = new Set(mine.filter((row) => chosenPosts.has(row.id) && !twiceOnPost(handoverPost(row, fromTeacher.id, toTeacher.id))).map((row) => row.id));
-    const after = handoverInput(showsPeriods ? loadArgs : { ...loadArgs, requirementIds: chosenForYear, fromDate: yearStart });
+    // Without HR-läs the load is the year's as a handover on its first day would leave it: the chosen posts, uppdrag and passes that change hands, whole on the successor. A figure that moved
+    // with the date would move a verdict where one of the tjänst's periods ends, and say when that is. What is over before the date changes hands to nobody and is not counted: its end is a
+    // date the reader sees, so leaving it out says nothing a choice by id would not. movedPosts has no post that is over. An uppdrag and a pass are judged by their end date alone: a pass
+    // with no weekday left before the year ends is still counted, as that would otherwise move the figure in the year's last week.
+    const stillOn = (end: string | null | undefined): boolean => !end || end >= fromDate;
+    const after = handoverInput(
+      showsPeriods
+        ? loadArgs
+        : {
+            ...loadArgs,
+            dutyIds: new Set(loadArgs.duties.filter((duty) => chosenDuties.has(duty.id) && stillOn(duty.validTo)).map((duty) => duty.id)),
+            shiftIds: new Set(loadArgs.shifts.filter((shift) => chosenShifts.has(shift.id) && stillOn(shift.validTo)).map((shift) => shift.id)),
+            fromDate: yearStart,
+          },
+    );
     const figuresOf = (userId: string): HandoverFigures => ({
       before: loadFigureOf(input, userId, showsPeriods),
       year: loadFigureOf(after, userId, showsPeriods),
@@ -869,10 +882,7 @@ export class TeacherHandoverService {
     });
     const scoped = { toId: toTeacher.id, requirementIds: movedPosts, policy, ...(scopeVersions ? { scopeVersions } : {}) };
     const notQualified = (finding: { code: string }): boolean => finding.code.startsWith('STAFF_TEACHER_NOT_QUALIFIED');
-    const yearFindings = judgeHandover({ before: input, after, ...scoped, ...(showsPeriods ? {} : { requirementIds: chosenForYear }) }).filter(
-      // A behörighet is asked of a post that changes hands, which one that is over does not; a load and a span are asked of everything counted.
-      (finding) => showsPeriods || !notQualified(finding) || finding.requirementIds.every((id) => movedPosts.has(id)),
-    );
+    const yearFindings = judgeHandover({ before: input, after, ...scoped });
     const judged = judgeHandover({
       before: fromDateInput(input, fromDate),
       after: fromDateInput(after, fromDate),

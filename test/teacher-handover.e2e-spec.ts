@@ -76,6 +76,8 @@ describe('pröva en överlämning (e2e)', () => {
       { ...body, requirementIds: 'r1' },
       { ...body, lessonIds: ['l1'] },
       { ...body, extra: true },
+      // A list is left out or given: null is neither.
+      ...['requirementIds', 'lessonIds', 'dutyIds', 'supervisionShiftIds', 'classGroupIds', 'examIds'].map((list) => ({ ...body, [list]: null })),
     ]) {
       await http().post(URL).set('x-test-user', admin()).send(wrong).expect(400);
     }
