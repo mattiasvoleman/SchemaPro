@@ -7,7 +7,7 @@ import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
 import { effectiveDistribution } from '../common/subject-distribution';
-import { releaseKeptReason } from '../board-fill/fill-release-kept';
+import { answeringTogether, releaseKeptReason } from '../board-fill/fill-release-kept';
 import { exemptFromLunch } from '../calendar/lesson-exemption';
 import type { SchoolDays } from '../calendar/school-weeks';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
@@ -183,7 +183,6 @@ export async function readSwapData(
           recurrence: true,
           startDate: true,
           endDate: true,
-          splitOfId: true,
           subject: { select: { name: true } },
           studentGroup: { select: { name: true } },
           extraGroups: { select: { studentGroupId: true } },
@@ -197,6 +196,7 @@ export async function readSwapData(
           studentGroupId: true,
           subjectId: true,
           blockId: true,
+          recurrence: true,
           startDate: true,
           endDate: true,
           minutesBefore: true,
@@ -256,8 +256,8 @@ export async function readSwapData(
   // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
   const lunchYear = lunch === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
   const placementLocks = lunchYear?.placements ?? [];
-  // The lessons another one on the board is cut from: parts of a cut, which Lås upp keeps with the school (releaseKeptReason, CUT).
-  const cutFrom = new Set(lessonRows.map((row) => row.splitOfId));
+  // The lessons that answer their post only together, which Lås upp keeps with the school (releaseKeptReason, CUT): the same rule over the same rows as the write's.
+  const together = answeringTogether(lessonRows, postRows);
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
     .map((row) => ({
@@ -287,7 +287,7 @@ export async function readSwapData(
       ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 ? { placedOnly: true as const } : {}),
       // What Lås upp would leave with the school (a parked lesson is not in this snapshot): the button that hands over the lessons in the way of Gör plats is offered only for the others (E20).
       ...(() => {
-        const kept = releaseKeptReason({ ...row, partOfCut: row.splitOfId !== null || cutFrom.has(row.id) });
+        const kept = releaseKeptReason({ ...row, answersWithOthers: together.has(row.id) });
         return kept !== null && kept !== 'PARKED' ? { releaseKept: kept } : {};
       })(),
     }));

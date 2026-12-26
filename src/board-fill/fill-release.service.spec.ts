@@ -32,16 +32,18 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
   exemptFrom: [] as string[],
   extraGroups: [] as unknown[],
   participants: [] as unknown[],
-  splitOfId: null as string | null,
-  halves: [] as unknown[],
+  studentGroupId: 'g',
+  subjectId: 's',
   ...over,
 });
 
-function service(rows: ReturnType<typeof row>[], opts: { year?: boolean; runs?: unknown[] } = {}) {
+function service(rows: ReturnType<typeof row>[], opts: { year?: boolean; runs?: unknown[]; board?: unknown[]; posts?: unknown[] } = {}) {
   const tx = {
     academicYear: { findUnique: jest.fn(async () => (opts.year === false ? null : { id: YEAR })) },
     optimizationJob: { findMany: jest.fn(async () => opts.runs ?? []) },
-    masterLesson: { findMany: jest.fn(async () => rows), updateMany: jest.fn(async () => ({ count: 0 })) },
+    // The named lessons are read by id; every lesson of their posts on the board by class and subject.
+    masterLesson: { findMany: jest.fn(async (args: { where: { id?: unknown } }) => (args.where.id ? rows : (opts.board ?? []))), updateMany: jest.fn(async () => ({ count: 0 })) },
+    teachingRequirement: { findMany: jest.fn(async () => opts.posts ?? []) },
   };
   const prisma = { withRls: (_user: unknown, run: (tx: unknown) => unknown) => run(tx) };
   const masters = { handedOverIn: jest.fn(async () => undefined) };
@@ -93,17 +95,22 @@ describe('FillReleaseService: what it hands over', () => {
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
   });
 
-  it('leaves every part of a lesson cut from a week: the one that was cut off and the one it was cut from', async () => {
-    const { release, tx } = service([row(1), row(2, { splitOfId: id(9) }), row(3, { halves: [{ id: id(9) }] })]);
-    const answer = await release.release(ask([1, 2, 3]), user);
-    expect(answer.released).toBe(1);
-    expect(answer.kept).toEqual([
-      { lessonId: id(2), reason: 'CUT' },
-      { lessonId: id(3), reason: 'CUT' },
-    ]);
+  it('leaves every lesson that answers its post only together with another, asked of all the lessons of the named posts on the board', async () => {
+    const clock = (hour: number) => new Date(Date.UTC(1970, 0, 1, hour));
+    const stands = (n: number, startDate: Date | null, endDate: Date | null) => ({ ...row(n), teacherId: 't', startTime: clock(8), endTime: clock(9), recurrence: 'ALL_WEEKS', startDate, endDate });
+    const autumn = stands(2, null, new Date('2026-12-20T00:00:00.000Z'));
+    const spring = stands(3, new Date('2026-12-21T00:00:00.000Z'), null);
+    const { release, tx } = service([row(1), row(2)], {
+      board: [stands(1, null, null), autumn, spring],
+      posts: [{ studentGroupId: 'g', subjectId: 's', recurrence: 'ALL_WEEKS', startDate: null, endDate: null }],
+    });
+    // The spring's lesson is not named, and it is what makes the autumn's a part.
+    const answer = await release.release(ask([1, 2]), user);
+    expect(answer).toMatchObject({ released: 1, kept: [{ lessonId: id(2), reason: 'CUT' }] });
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
-    // A half on the tray holds nothing of the week, so it makes no part of the lesson it was cut from: the read asks for those on the board.
-    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ splitOfId: true, halves: { where: { isParked: false }, select: { id: true }, take: 1 } }) }));
+    const where = { academicYearId: YEAR, studentGroupId: { in: ['g'] }, subjectId: { in: ['s'] } };
+    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...where, isParked: false } }));
+    expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith({ where, select: { studentGroupId: true, subjectId: true, recurrence: true, startDate: true, endDate: true } });
   });
 
   it('counts a lesson that is the machine’s and unlocked already, and writes nothing and makes no version when that is all there is', async () => {

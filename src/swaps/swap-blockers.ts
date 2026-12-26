@@ -7,7 +7,7 @@ import type { SwapUnit } from './swap-types';
  * is what stops the search (`LOCKED_IN_THE_WAY`). What the button *Lämna de låsta till motorn* hands over is smaller than the unit, and the answer says which lessons it is:
  *
  *   `lockedLessonIds`      the members that are locked (a lesson from a förläggning is locked here as in every swap: the next Generera puts it back)
- *   `releasableLessonIds`  those of them that *Lås upp* gives to the engine (`releaseKeptReason`): not one a förläggning keeps, one with an exemption, one with another class or named pupils, or a part of a cut lesson
+ *   `releasableLessonIds`  those of them that *Lås upp* gives to the engine (`releaseKeptReason`): not one a förläggning keeps, one with an exemption, one with another class or named pupils, or one of several that run their post's weeks between them
  *
  * A member that stands beside a locked one and is not locked itself is in neither list: it is not the school's to lose by a button that says "the locked lessons".
  */

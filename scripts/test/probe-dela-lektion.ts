@@ -17,6 +17,8 @@
  *   (sj) brickorna: en halva som parkerats är bricka med sina egna veckor (ingen ny lektion för postens alla veckor), och lagd tillbaka fullbordar den posten;
  *   (sk) en genererad, olåst lektion som delas från en vecka eller i en period (med annan lärare, sal eller tid, eller oförändrad): Generera tar inte bort någon del och
  *        ombeds inte lägga fler; (sk2) Lås upp lämnar ingen del av en delad lektion till motorn, och den hela lektionen igen;
+ *        (sk3) regeln är Genereras egen: två terminer lagda för hand och delar utan band stannar, en del vars andra hälft är parkerad eller borta går att lämna;
+ *        (sk4) över slumpade brickor: ingen vecka har fler lektioner efter Lås upp och Generera än efter Generera ensam, och brädet säger samma som skrivningen;
  *   (sh) SS12000: en delning är en delning (aktiviteten A ändras, B är ny, de flyttade händelserna har en ny version) och ingen gravsten, också när måndagen är innevarande
  *        veckas och rader redan hållits (närvaro och logg står kvar på sina rader).
  */
@@ -43,7 +45,8 @@ import type { ConfigService } from '@nestjs/config';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
-import { PRESERVED_FROM_REGENERATION } from '../../src/optimization/preserved-lessons';
+import { keptMastersWhere, PRESERVED_FROM_REGENERATION } from '../../src/optimization/preserved-lessons';
+import { readSwapData } from '../../src/swaps/swap-snapshot';
 import { FillReleaseService } from '../../src/board-fill/fill-release.service';
 
 type Owner = PrismaClient;
@@ -675,6 +678,171 @@ async function main(): Promise<void> {
       const whole = await release.release({ academicYearId: s.yearId, lessonIds: [a] } as never, s.admin);
       assert.deepEqual([whole.released, whole.kept], [1, []], 'one lesson again, it is the engine\'s to take');
       assert.deepEqual(await demand(), [3], 'and all three are asked for, this one with them');
+    });
+
+    // (sk3) and (sk4): Lås upp keeps what Generera counts only together (answeringTogether), whatever band the lessons have.
+    const handOver = () => {
+      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
+      const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
+      const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
+      const release = new FillReleaseService(api, masters, versions);
+      return {
+        demand: async (s: School) => {
+          const sent = await api.withRls(s.admin, (tx) => proxy.prepareSchedule(tx, s.yearId, s.admin));
+          assert.equal(sent.ready, true);
+          return (sent.demand ?? []).reduce((sum, entry) => sum + entry.lessonsPerWeek, 0);
+        },
+        release: async (s: School, ids: string[]) => {
+          const answer = await release.release({ academicYearId: s.yearId, lessonIds: ids } as never, s.admin);
+          return { released: answer.released, kept: new Map(answer.kept.map((entry) => [entry.lessonId, entry.reason])) };
+        },
+        // What the list that offers the hand-over says of each lesson on the board (Gör plats).
+        board: async (s: School) => new Map((await api.withRls(s.admin, (tx) => readSwapData(tx, s.admin, s.yearId))).lessons.map((lesson) => [lesson.id, lesson.releaseKept])),
+      };
+    };
+    const postOf = async (s: School, lessonsPerWeek: number, window: { startDate: string | null; endDate: string | null } = { startDate: null, endDate: null }) => {
+      await owner.teachingRequirement.deleteMany({ where: { schoolId: s.schoolId } });
+      await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "startDate", "endDate", "updatedAt")
+        VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, ${lessonsPerWeek}::int, 60, 'ALL_WEEKS'::"LessonRecurrence", ${window.startDate}::date, ${window.endDate}::date, now())`;
+    };
+
+    await check('(sk3) the rule is Generera\'s own: a term each by hand and parts with no band stay, a part whose other half is parked or removed is handed over, and then the engine is asked for all three', async () => {
+      const s = await givenSchool(owner, 'k10');
+      const run = handOver();
+      const world = async () => {
+        await owner.masterLesson.deleteMany({ where: { academicYearId: s.yearId } });
+        await postOf(s, 3);
+      };
+      const hand = { isLocked: true };
+
+      await world();
+      const autumn = await lessonOf(s, { dayOfWeek: 3, endDate: plusDays(MONDAYS[20]!, -1), extra: hand, rows: false });
+      const spring = await lessonOf(s, { dayOfWeek: 4, startDate: MONDAYS[20]!, teacherId: s.secondTeacherId, extra: hand, rows: false });
+      assert.equal(await run.demand(s), 2, 'a term each is one of the three to Generera');
+      for (const ids of [[autumn], [spring], [autumn, spring]]) {
+        assert.deepEqual(await run.release(s, ids), { released: 0, kept: new Map(ids.map((id) => [id, 'CUT'])) }, 'a term each by hand stays');
+      }
+      assert.deepEqual([...(await run.board(s)).values()], ['CUT', 'CUT'], 'and the board says the same');
+
+      await world();
+      let a = await lessonOf(s, { dayOfWeek: 3, extra: hand });
+      let cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { splitOfId: null } });
+      assert.deepEqual(await run.release(s, [cut.middle.id]), { released: 0, kept: new Map([[cut.middle.id, 'CUT']]) }, 'a part with no band, as after a file import');
+
+      for (const parked of ['the second', 'the first'] as const) {
+        await world();
+        a = await lessonOf(s, { dayOfWeek: 3, extra: hand });
+        cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+        const [set, stays] = parked === 'the second' ? [cut.middle.id, a] : [a, cut.middle.id];
+        await owner.masterLesson.update({ where: { id: set }, data: { isParked: true } });
+        assert.deepEqual(await run.release(s, [stays]), { released: 1, kept: new Map() }, `${parked} half on the tray: the other is handed over`);
+        assert.equal(await run.demand(s), 3, 'and all three are asked for, none of them beside it');
+      }
+
+      await world();
+      a = await lessonOf(s, { dayOfWeek: 3, extra: hand });
+      cut = await splits.split(a, { from: MONDAYS[9]! }, s.admin);
+      const last = await splits.split(cut.middle.id, { from: MONDAYS[20]! }, s.admin);
+      const all = [a, cut.middle.id, last.middle.id];
+      assert.equal((await run.release(s, all)).released, 0, 'the whole chain named at once stays: handed over together, what the school cut for would be gone');
+      await owner.masterLesson.delete({ where: { id: cut.middle.id } });
+      assert.deepEqual(await run.release(s, [a, last.middle.id]), { released: 2, kept: new Map() }, 'the middle removed: a gap, no chain, both handed over');
+      assert.equal(await run.demand(s), 3);
+    });
+
+    await check('(sk4) over random boards of one post: no week has more lessons after Lås upp and Generera than after Generera alone, and the board says what the write says', async () => {
+      const s = await givenSchool(owner, 'k11');
+      const run = handOver();
+      // mulberry32: the same boards on every run.
+      let state = Number(process.env['PROBE_SEED'] ?? 20261226);
+      const random = () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+      };
+      const whole = (below: number) => Math.floor(random() * below);
+      const chance = (share: number) => random() < share;
+      const tally = { boards: 0, released: 0, kept: 0, fewer: 0 };
+
+      for (let world = 0; world < 60; world += 1) {
+        await owner.masterLesson.deleteMany({ where: { academicYearId: s.yearId } });
+        const period = chance(0.3);
+        const first = period ? whole(8) : 0;
+        const end = period ? 28 + whole(14) : MONDAYS.length;
+        const window = { startDate: period ? MONDAYS[first]! : null, endDate: period ? plusDays(MONDAYS[end]!, -1) : null };
+        await postOf(s, 1 + whole(4), window);
+        const ids: string[] = [];
+        const plant = async (dayOfWeek: number, from: string | null, to: string | null, recurrence: 'ALL_WEEKS' | 'ODD_WEEKS', firstOfChain?: string) => {
+          // Mostly the school's own (by hand, locked or not); some the machine's, unlocked or locked.
+          const owned = chance(0.85) ? { isLocked: chance(0.5) } : { isGenerated: true, isLocked: chance(0.5) };
+          const id = await lessonOf(s, {
+            dayOfWeek,
+            startDate: from,
+            endDate: to,
+            recurrence,
+            teacherId: chance(0.7) ? s.teacherId : s.secondTeacherId,
+            extra: { ...owned, endTime: time(chance(0.8) ? '11:00' : '10:40'), isParked: chance(0.12), ...(firstOfChain && chance(0.5) ? { splitOfId: firstOfChain } : {}) },
+            rows: false,
+          });
+          ids.push(id);
+          return id;
+        };
+        const things = 1 + whole(3);
+        for (let thing = 0; thing < things; thing += 1) {
+          const dayOfWeek = 1 + thing;
+          const recurrence = chance(0.12) ? 'ODD_WEEKS' : 'ALL_WEEKS';
+          const kind = random();
+          if (kind < 0.65) {
+            const cuts = [...new Set(Array.from({ length: 1 + whole(3) }, () => first + 1 + whole(end - first - 2)))].sort((a, b) => a - b);
+            const edges = [first, ...cuts, end];
+            let firstPart: string | undefined;
+            for (let part = 0; part + 1 < edges.length; part += 1) {
+              // A removed part leaves a gap.
+              if (chance(0.12)) continue;
+              const from = part === 0 ? window.startDate : MONDAYS[edges[part]!]!;
+              const to = part + 2 === edges.length ? window.endDate : plusDays(MONDAYS[edges[part + 1]!]!, -1);
+              const id = await plant(dayOfWeek, from, to, recurrence, firstPart);
+              firstPart ??= id;
+            }
+          } else if (kind < 0.85) {
+            await plant(dayOfWeek, window.startDate, window.endDate, recurrence);
+          } else {
+            const from = first + whole(end - first - 4);
+            await plant(dayOfWeek, MONDAYS[from]!, plusDays(MONDAYS[from + 1 + whole(3)]!, -1), recurrence);
+          }
+        }
+        if (ids.length === 0) continue;
+        tally.boards += 1;
+
+        // The lessons of each week: what Generera keeps and runs that week, and what it asks the engine to lay in every week of the post.
+        const weeks = async () => {
+          const kept = await owner.masterLesson.findMany({ where: keptMastersWhere(s.yearId), select: { dayOfWeek: true, recurrence: true, startDate: true, endDate: true } });
+          const demand = await run.demand(s);
+          return MONDAYS.map((monday, week) => kept.filter((lesson) => runsOn(lesson, day(plusDays(monday, lesson.dayOfWeek - 1)))).length + (week >= first && week < end ? demand : 0));
+        };
+        const before = await weeks();
+        const listed = await run.board(s);
+        const everyone = chance(0.4);
+        const asked = ids.filter(() => everyone || chance(0.5));
+        if (asked.length === 0) asked.push(ids[whole(ids.length)]!);
+        const answer = await run.release(s, asked);
+        const after = await weeks();
+        for (const [week, count] of after.entries()) {
+          assert.ok(count <= before[week]!, `board ${world}: the week of ${MONDAYS[week]} has ${count} lessons after Lås upp and ${before[week]} without (asked ${asked.length} of ${ids.length})`);
+        }
+        for (const id of asked) {
+          if (!listed.has(id)) continue;
+          assert.equal(listed.get(id), answer.kept.get(id), `board ${world}: the list and the write say the same of a lesson`);
+        }
+        tally.released += answer.released;
+        tally.kept += [...answer.kept.values()].filter((reason) => reason === 'CUT').length;
+        tally.fewer += after.some((count, week) => count < before[week]!) ? 1 : 0;
+      }
+      console.log(`     ${tally.boards} boards: ${tally.released} lessons handed over, ${tally.kept} kept as CUT, ${tally.fewer} boards with a week that lost a surplus lesson`);
+      assert.ok(tally.boards >= 50 && tally.released >= 40 && tally.kept >= 40, 'the draw reaches both answers');
     });
 
     // (sj): the half on the tray (E6-2b).

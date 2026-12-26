@@ -11,7 +11,7 @@ import { abandonedAt } from '../optimization/generate-runs';
 import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { stale } from './board-fill.service';
-import { releaseKeptReason, type ReleaseKeptReason } from './fill-release-kept';
+import { answeringTogether, releaseKeptReason, type ReleaseKeptReason } from './fill-release-kept';
 import type { FillReleaseDto } from './dto/fill-release.dto';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
@@ -29,7 +29,8 @@ import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
  * lesson, and no lesson stands anywhere else afterwards. What it gives away is what Generera may do with them: a run that begins from the start of the week replaces them.
  *
  * WHAT IS NOT HANDED OVER, and said by name: a lesson on the tray (it occupies nothing), one written from a förläggning (its post keeps it), one with an exemption (it stands
- * against a rule on purpose), and one with another class or named pupils (preserved-lessons.ts keeps those whatever their flags say, so the flags would change and nothing else).
+ * against a rule on purpose), one with another class or named pupils (preserved-lessons.ts keeps those whatever their flags say, so the flags would change and nothing else),
+ * and one of several that run their post's weeks between them, a cut lesson's parts above all (let one go and Generera lays the post's lesson again beside the rest).
  * A lesson that is already the machine's and unlocked is counted and left as it is.
  */
 
@@ -125,19 +126,20 @@ export class FillReleaseService {
         exemptFrom: true,
         extraGroups: { select: { studentGroupId: true }, take: 1 },
         participants: { select: { studentId: true }, take: 1 },
-        splitOfId: true,
-        halves: { where: { isParked: false }, select: { id: true }, take: 1 },
+        studentGroupId: true,
+        subjectId: true,
       },
     });
     // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
     if (rows.length !== lessonIds.length) throw stale();
 
+    const together = await this.togetherAmong(tx, academicYearId, rows);
     const kept: FillReleaseResult['kept'] = [];
     const handedOver: typeof rows = [];
     let already = 0;
     for (const row of rows) {
       // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
-      const reason = releaseKeptReason({ ...row, partOfCut: row.splitOfId !== null || row.halves.length > 0 });
+      const reason = releaseKeptReason({ ...row, answersWithOthers: together.has(row.id) });
       if (reason !== null) kept.push({ lessonId: row.id, reason });
       else if (!row.isLocked && row.isGenerated) already += 1;
       else handedOver.push(row);
@@ -148,5 +150,31 @@ export class FillReleaseService {
     await tx.masterLesson.updateMany({ where: { id: { in: handedOver.map((row) => row.id) }, academicYearId }, data: { isLocked: false, isGenerated: true } });
     await this.masters.handedOverIn(tx, requireSchoolId(user), academicYearId, handedOver, user, mode);
     return { released: handedOver.length, already, kept };
+  }
+
+  /** Which lessons of the named lessons' posts answer them only together (answeringTogether), from every lesson of those posts on the board and not from the named ones. */
+  private async togetherAmong(tx: PrismaClient, academicYearId: string, named: ReadonlyArray<{ studentGroupId: string; subjectId: string }>): Promise<Set<string>> {
+    const where = { academicYearId, studentGroupId: { in: [...new Set(named.map((row) => row.studentGroupId))] }, subjectId: { in: [...new Set(named.map((row) => row.subjectId))] } };
+    const lessons = await tx.masterLesson.findMany({
+      where: { ...where, isParked: false },
+      select: {
+        id: true,
+        studentGroupId: true,
+        subjectId: true,
+        teacherId: true,
+        startTime: true,
+        endTime: true,
+        recurrence: true,
+        startDate: true,
+        endDate: true,
+        isLocked: true,
+        isGenerated: true,
+        fromPlacement: true,
+        extraGroups: { select: { studentGroupId: true }, take: 1 },
+        participants: { select: { studentId: true }, take: 1 },
+      },
+    });
+    const posts = await tx.teachingRequirement.findMany({ where, select: { studentGroupId: true, subjectId: true, recurrence: true, startDate: true, endDate: true } });
+    return answeringTogether(lessons, posts);
   }
 }

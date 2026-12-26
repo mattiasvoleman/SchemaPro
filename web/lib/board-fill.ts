@@ -139,7 +139,7 @@ export interface FillReleased {
   /** The lessons handed over now, and the ones that were the machine's and unlocked already. */
   released: number;
   already: number;
-  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, with other classes or named pupils, or a part of a lesson cut from a week). */
+  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, with other classes or named pupils, or sharing its post's weeks with another lesson). */
   kept: Array<{ lessonId: string; reason: string }>;
   /** What this left the year as: the Ångra of the round before it restores only while the year still holds this. */
   after: string;
