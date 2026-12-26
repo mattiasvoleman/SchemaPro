@@ -15,7 +15,7 @@ import {
 } from './tray-rows';
 
 /**
- * What the statements do is asked of a real database (scripts/test/probe-aterstallning-direkt.ts (t1)-(t17) and -utkast (um)-(ur)). Here: what is asked at
+ * What the statements do is asked of a real database (scripts/test/probe-aterstallning-direkt.ts (t1)-(t22) and -utkast (um)-(ur)). Here: what is asked at
  * all, how the weeks are said, and when the board's Ångra is refused.
  */
 const NOW = new Date('2096-08-20T08:00:00.000Z');

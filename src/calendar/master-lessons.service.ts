@@ -896,6 +896,8 @@ export class MasterLessonsService {
     told?: MasterLessonResult[],
     options?: LessonWriteOptions,
   ): Promise<UpdateMasterLessonResult> {
+    // The hand edit's own request, not a write inside a transaction another caller holds (updateIn). Said here: `held` means something else further down.
+    const ownRequest = held === undefined;
     return this.inTransaction(user, held, async (tx) => {
       // A Ta in's transaction keeps what no lesson it writes can change, and the year's lessons as it changes them (write-batch.ts); a hand edit has no batch and reads as it always did.
       const batch = batchOf(tx);
@@ -1252,7 +1254,7 @@ export class MasterLessonsService {
       // which weeks (the board's Ångra of the lift) keeps those rows and no others: taken now in Direkt, before the rows are moved, and by the next publication in Utkast.
       // Read only for the hand edit's own request: a caller that writes inside its own transaction (Flera på en gång, Ta in, the split) has no Ångra to send them back,
       // and a read for each of its lessons is a statement of the mass edit's budget.
-      const liftedWeeks = held === undefined && lesson.isParked && dto.isParked === false ? ((await trayWeeksOf(tx, [id])).get(id) ?? []) : undefined;
+      const liftedWeeks = ownRequest && lesson.isParked && dto.isParked === false ? ((await trayWeeksOf(tx, [id])).get(id) ?? []) : undefined;
       const backToTray = !batch && dto.isParked === true && !lesson.isParked && dto.trayWeeks !== undefined && dto.propagate !== false;
       let trayTaken = { removed: 0, handChanged: 0 };
       if (backToTray && mode === 'DIRECT') {
