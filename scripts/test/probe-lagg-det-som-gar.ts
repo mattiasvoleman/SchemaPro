@@ -124,8 +124,10 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // One more than before the class's lunch break was asked (class-lunch.ts): the school's lunch rule (LunchSetting) is read once for the proposal, and this school has none, so nothing else
   // of it is read. A school WITH a lunch rule reads, once more for the proposal, its classes, the lessons Generera keeps on the weekdays asked, the meals it placed and who sits in
   // which group; the pin is of the school without, as the other pins are.
-  'propose 1 brick': 66,
-  'propose 3 bricks': 68,
+  // Two more since L2a: the school's rasts, read once in the snapshot the proposal is made from (swap-snapshot.ts, where the fill asks them) and once for the judge
+  // (day-rules-judge.ts), neither of them once for each brick. "Max lektioner per dag" stands on the lunch setting's row and costs no statement of its own.
+  'propose 1 brick': 68,
+  'propose 3 bricks': 70,
   // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, the school's LOCK rules for rooms (once, whatever the number
   // of lessons: the same rules go to the question each lesson's room is asked) and then the write of each lesson through the tray (writeBrick, which is createIn): 39 or
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
@@ -138,7 +140,8 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // is the range. A hand edit has no memory and sends what it always sent: (z) of the adapter probe and projected-rosters.budget.spec.ts say so.
   // 74 since E7c: one statement more a Ta in, after its last write, reads what it left the year as (grundschema-state.ts), which its Ångra sends back.
   // 75 since g697: and one before its first, the year's runs of Generera, beside which no Ta in writes.
-  'Ta in 1 lesson': 75,
+  // 76 since L2a: the school's rasts, read once for the transaction and not once for each lesson written.
+  'Ta in 1 lesson': 76,
 };
 /**
  * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
