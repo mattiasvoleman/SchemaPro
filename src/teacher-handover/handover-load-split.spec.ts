@@ -97,6 +97,13 @@ describe('a handed-over post in the load report', () => {
     expect(Math.abs(co.assignedMinutesPerWeek - whole.teachers[0]!.assignedMinutesPerWeek)).toBeLessThanOrEqual(1);
   });
 
+  it('applies a teacher set on the post by hand from the date, also when it was set before the date arrived', () => {
+    // The post carries no time for its change: what the post says is what holds from the last handover's date.
+    const { current, past } = splitAtHandovers(post({ teacherId: 'teacher-c' }), [handover]);
+    expect([current.teacherId, current.startDate]).toEqual(['teacher-c', '2027-01-11']);
+    expect(past.map((row) => [row.teacherId, row.endDate])).toEqual([[A, '2027-01-10']]);
+  });
+
   it('wants no teacher for weeks nobody taught before the date', () => {
     const rows = split(post(), { ...handover, beforeTeacherId: null });
     expect(buildTeacherLoadReport(rows).unstaffedRequirements).toEqual([]);
