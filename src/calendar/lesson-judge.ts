@@ -14,7 +14,8 @@ import { ConflictException } from '@nestjs/common';
 import { CURRENT, rostersOfYear, type RosterBasis, type RosterViewer } from '../year-rollover/projected-rosters';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import { ConflictReads } from './conflict-reads';
-import { readLunchBreakRule, readStandingDays, readsOfTransaction } from './lunch-break-reads';
+import { DAY_CAP_PASSED, dayRulesOfItems, LESSON_ON_RAST, type DayRuleWarning } from './day-rules-judge';
+import { LUNCH_SETTING_SELECT, readLunchBreakRule, readStandingDays, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
 
@@ -79,6 +80,9 @@ export type LessonRefusalReason =
   /** Only the corridor between two lessons (the ramtid's `changeoverMinutes`, F1): no overlap, and Generera keeps the minutes. */
   | 'CHANGEOVER'
   | BoardCode
+  /** A rast of the class's years, and "Max lektioner per dag": the machine's proposals are refused them, a person's own change is told (day-rules-judge.ts). */
+  | 'RAST'
+  | 'DAY_CAP'
   | 'OTHER_SCHOOL';
 
 /** Flat, as the exception filter forwards it: strings and numbers only. */
@@ -110,6 +114,8 @@ export interface LessonVerdict {
   lunchTaken?: LessonRefusalParams;
   /** The other class-days the same lesson takes: a lesson of a group that sits in several classes can take more than one. Absent with one. */
   lunchAlsoTaken?: LessonRefusalParams[];
+  /** A person's own edit that goes through and lays the lesson on a rast, or brings a day past "Max lektioner per dag": what the edit is told. A proposal is refused instead. */
+  dayRules?: DayRuleWarning[];
 }
 
 /** The warning a person's own edit is told when it takes a class's lunch break that Generera would not be refused for. */
@@ -169,7 +175,7 @@ export function oneAClassDay(warnings: readonly LunchWarning[]): LunchWarning[] 
  */
 export async function lunchWorldOf(tx: PrismaClient, viewer: RosterViewer, academicYearId: string, schoolId: string): Promise<JudgeWorld | null> {
   const setting = await readsOfTransaction(tx).once(`lunchSetting|${schoolId}`, async () =>
-    tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }),
+    tx.lunchSetting.findUnique({ where: { schoolId }, select: LUNCH_SETTING_SELECT }),
   );
   if (lunchRuleOfSetting(setting) === null) return null;
   try {
@@ -574,6 +580,8 @@ export async function judgeLessons(
      * Left out, they are a person's own edit: refused when Generera would be, told when only the week as it stands loses it (lunch-break.ts).
      */
     proposal?: boolean;
+    /** A change of many lessons counts "Max lektioner per dag" over the finished week itself: the judge reads no day for it. */
+    capByCaller?: boolean;
     /**
      * Gives the event loop back between items (common/breather.ts), for a caller that asks about many at once from memory: the awaits below are answered without a turn of the loop. A
      * caller that writes leaves it out, so that its transaction is not stretched.
@@ -648,10 +656,11 @@ export async function judgeLessons(
   const lunchAlsoTaken = new Map<number, LessonRefusalParams[]>();
   const moved = items.map((item) => !item.stands || placementChanged(item.candidate, item.stands));
   const boardItems = items.flatMap((item, index) => (moved[index] || item.locks === true || (item.exempt?.length ?? 0) > 0 ? [index] : []));
+  const boardsOfDays = new Map<number, BoardFacts>();
   if (boardItems.length > 0) {
     const gradeNumbering = world.gradeNumbering ?? (await gradeNumberingOf(tx, world.academicYearId));
     const days = [...new Set(boardItems.map((index) => items[index]!.candidate.dayOfWeek))];
-    const boards = new Map<number, BoardFacts>();
+    const boards = boardsOfDays;
     for (const day of days) {
       const groupIds = [
         ...new Set(
@@ -742,6 +751,29 @@ export async function judgeLessons(
     }
   }
 
+  // 2b. The rasts and the day cap, after the board's three: a proposal of the machine's is refused them and a person's own change is told (day-rules-judge.ts).
+  const dayRules = new Map<number, DayRuleWarning[]>();
+  if (boardItems.length > 0) {
+    const found = await dayRulesOfItems({
+      tx,
+      world,
+      items,
+      indexes: boardItems.filter((index) => moved[index]),
+      spansOf: (item) => boardsOfDays.get(item.candidate.dayOfWeek)!.spans,
+      reads: options.reads ?? readsOfTransaction(tx),
+      held: options.reads,
+      ...(options.capByCaller === true ? { capByCaller: true } : {}),
+    });
+    for (const [index, { rast, dayCap }] of found) {
+      if (options.proposal === true) {
+        if (rast) refusals[index]!.push({ reason: 'RAST', params: rast });
+        for (const params of dayCap ?? []) refusals[index]!.push({ reason: 'DAY_CAP', params });
+      } else {
+        dayRules.set(index, [...(rast ? [{ code: LESSON_ON_RAST, params: rast } as const] : []), ...(dayCap ?? []).map((params) => ({ code: DAY_CAP_PASSED, params }) as const)]);
+      }
+    }
+  }
+
   // 3. The other schools' hold on the teachers and the room. A hold has no weeks: the generator keeps
   // a shared teacher out of every week of the plan for a lesson elsewhere in odd weeks only, so a lesson
   // of any weeks meets it, and the judge is no looser than the engine.
@@ -763,6 +795,7 @@ export async function judgeLessons(
     exemptable: found.length > 0 && found.every((refusal) => isExemptable(refusal.reason)),
     // Told of a write that goes through, and not of one the answer yes is given for: the person has said that about the lunch already.
     ...(found.length === 0 && !exempted[index]!.includes('LUNCH') && lunchTaken.has(index) ? { lunchTaken: lunchTaken.get(index)!, ...(lunchAlsoTaken.has(index) ? { lunchAlsoTaken: lunchAlsoTaken.get(index)! } : {}) } : {}),
+    ...(found.length === 0 && dayRules.has(index) ? { dayRules: dayRules.get(index)! } : {}),
   }));
 }
 

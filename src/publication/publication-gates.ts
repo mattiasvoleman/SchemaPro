@@ -30,6 +30,8 @@ export const GATE_CODES = [
   'PUB_EMPTY_HALF',
   'PUB_DEVIATIONS',
   'PUB_LUNCH_BREAK',
+  'PUB_RAST',
+  'PUB_DAY_CAP',
   'PUB_RANGE_OVERLAP',
   'PUB_RANGE_GAP',
   'PUB_WEEK_SPLIT',
@@ -125,6 +127,9 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   // A class with no lunch break on a weekday in the week that is published, every lesson counted: not only the ones Generera keeps (lunch-break.ts). Its own column, beside gateLunch,
   // which asks whether the school has a lunch rule at all.
   PUB_LUNCH_BREAK: 'gateLunchBreak',
+  // Lessons on a rast, and days over Max lektioner per dag: they follow the lunch break's choice, being the other two things the school's day must hold (no column of their own).
+  PUB_RAST: 'gateLunchBreak',
+  PUB_DAY_CAP: 'gateLunchBreak',
   PUB_RANGE_OVERLAP: 'gateOverlap',
   PUB_RANGE_GAP: 'gateGap',
   PUB_WEEK_SPLIT: 'gateWeekSplit',
@@ -141,6 +146,8 @@ export interface GateEntry {
   /** What the admin reads: "Matematik · 7B, mån 08:00", never a pupil. */
   label: string;
   masterLessonId?: string;
+  /** The class or group the entry is about: the page links it to that group's week on the board. */
+  groupId?: string;
   requirementId?: string;
   teacherId?: string;
   calendarLessonId?: string;

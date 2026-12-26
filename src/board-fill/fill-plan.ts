@@ -1,7 +1,9 @@
 import { byScore, costOf, lockLeavesNoRoom, prepare, probeAt, roomsByFit, type CostedStart, type PossibleSubject, type PossibleWorld, type RoomFact, type WishRow } from '../calendar/possible-times';
 import type { ClosedWeeks } from '../calendar/school-weeks';
 import { createBreather, type Breathe } from '../common/breather';
+import { SLOT_MINUTES } from '../common/solver-grid';
 import type { RoomNeeds } from '../optimization/room-eligibility';
+import { minutesOfTime } from '../swaps/board-rules';
 import { widestCorridor } from '../swaps/changeover';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapData } from '../swaps/swap-snapshot';
@@ -262,6 +264,11 @@ export function pointsOf(data: SwapData, window: { fromMinutes: number; toMinute
   for (const sitting of data.sittings) {
     points.add(sitting.startMinutes);
     points.add(sitting.endMinutes);
+  }
+  // A rast shuts a stretch: the first start after it and the last lesson that ends before it (rounded outward to the grid, as the board and the engine read it: calendar/board-rasts.ts).
+  for (const rast of data.rasts ?? []) {
+    points.add(Math.floor(minutesOfTime(rast.startTime) / SLOT_MINUTES) * SLOT_MINUTES);
+    points.add(Math.ceil(minutesOfTime(rast.endTime) / SLOT_MINUTES) * SLOT_MINUTES);
   }
   for (const row of data.constraints) {
     points.add(row.startMinutes);

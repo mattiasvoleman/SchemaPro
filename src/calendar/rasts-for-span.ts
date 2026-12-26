@@ -8,8 +8,10 @@
  * pupil to read. What must never differ is the answer, so all three carry the
  * same two rules and the same wording for them.
  *
- *   MATCHING IS OVERLAP. Here the caller has a single year rather than a span,
- *   which is the same test with min === max: a class is in one year.
+ *   MATCHING IS OVERLAP. A class is in one year, which is the same test with
+ *   min === max; a teaching group's years are a span (board-rasts.ts), and it is
+ *   matched whole, as the engine matches a requirement, so that a row of one year
+ *   can shadow an every-day row of another inside the span.
  *
  *   A DAY-SPECIFIC ROW SHADOWS ONLY THE EVERY-DAY ROWS IT OVERLAPS. Not all of
  *   them, which is what the lunch servings do — several rasts a day is the
@@ -39,11 +41,12 @@ function overlaps(a: RastRow, b: RastRow): boolean {
 
 export function rastsForSpan(
   rasts: RastRow[],
-  grade: number,
+  years: number | { min: number; max: number },
   dayOfWeek: number,
 ): RastRow[] {
+  const { min, max } = typeof years === 'number' ? { min: years, max: years } : years;
   const matching = rasts.filter(
-    (rast) => grade >= rast.minGradeLevel && grade <= rast.maxGradeLevel,
+    (rast) => max >= rast.minGradeLevel && min <= rast.maxGradeLevel,
   );
   const today = matching.filter((rast) => rast.dayOfWeek === dayOfWeek);
   const everyDay = matching.filter(

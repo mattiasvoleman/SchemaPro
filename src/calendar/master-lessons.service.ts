@@ -79,6 +79,7 @@ import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/
 import { travelWarningsOf, type TravelDayLesson, type TravelWarning } from './travel-warnings';
 import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings';
 import { storedSharesOf } from '../resources/requirement-shares';
+import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
@@ -310,6 +311,8 @@ export type TeacherDayWarning =
  */
 export interface LessonWriteOptions {
   proposal?: boolean;
+  /** A change of many lessons counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts). */
+  capByCaller?: boolean;
 }
 
 /**
@@ -331,7 +334,8 @@ export type LessonWarning =
   | BlockSplitWarning
   | TeacherDayWarning
   | TravelWarning
-  | LunchWarning;
+  | LunchWarning
+  | DayRuleWarning;
 
 export interface CreateMasterLessonResult extends MasterLessonResult {
   /**
@@ -686,7 +690,7 @@ export class MasterLessonsService {
       // Read after the write, from the week as it now stands: the new lesson
       // is in it, and a breach it is no part of is not this edit's to report.
       const post = created.isParked ? null : await this.postOf(tx, created);
-      const warnings: LessonWarning[] = lunchWarningsOf([verdict!]);
+      const warnings: LessonWarning[] = [...lunchWarningsOf([verdict!]), ...dayRuleWarningsOf([verdict!])];
       warnings.push(...(await this.distributionWarnings(tx, created, post)));
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
@@ -1017,7 +1021,8 @@ export class MasterLessonsService {
       };
       // The rules the request answered yes to that the time really breaks (the judge's `exempted`): what is saved on the lesson.
       let granted: ExemptableRule[] = [];
-      let lunchTaken: LunchWarning[] = [];
+      // What the judge lets through and says all the same: the lunch break taken, a rast, a day past the cap.
+      let judgedWarnings: LessonWarning[] = [];
 
       // A lesson being set aside occupies nothing, so there is nothing for it
       // to clash with — the whole point of the tray is that A can leave slot X
@@ -1112,12 +1117,12 @@ export class MasterLessonsService {
               ...(looseAfter || onlyItsRowKeepsIt(lesson) ? { loose: true } : {}),
             },
           ],
-          { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}) },
+          { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}), ...(options?.capByCaller === true ? { capByCaller: true } : {}) },
         );
         // The exception filter forwards `message` as the problem detail, and a code with flat params beside it.
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
         granted = verdict!.exempted;
-        lunchTaken = lunchWarningsOf([verdict!]);
+        judgedWarnings = [...lunchWarningsOf([verdict!]), ...dayRuleWarningsOf([verdict!])];
       }
       if (granted.length > 0 && dto.isLocked === false) throw new BadRequestException({ message: EXEMPTION_NEEDS_LOCK, code: EXEMPT_NEEDS_LOCK });
       /*
@@ -1162,7 +1167,7 @@ export class MasterLessonsService {
               }),
             )
           : [];
-      warnings.push(...lunchTaken);
+      warnings.push(...judgedWarnings);
 
       /*
        * A PARALLEL BLOCK'S LESSON MOVED BY HAND (block-lessons.ts, blockMoveOf).
@@ -1996,7 +2001,7 @@ export class MasterLessonsService {
       let removedCalendarLessons = 0;
       let removedWithDayWork = 0;
       // The members of a card take the same class's break at the same hour: told once for the card.
-      const warnings: LessonWarning[] = lunchWarningsOf(verdicts);
+      const warnings: LessonWarning[] = [...lunchWarningsOf(verdicts), ...dayRuleWarningsOf(verdicts)];
       // The school's sites, once for the card, and the walks of all its members at once, below.
       const sites = leader.school._count.siteTravelTimes > 0 ? await readSiteMap(tx, leader.school.id) : EMPTY_SITE_MAP;
       const movedMembers: LessonRecord[] = [];

@@ -104,6 +104,7 @@ function tx(over: Record<string, unknown> = {}) {
     lunchSetting: {
       findUnique: jest.fn(async () => ({ lunchEnabled: true, lunchStartTime: clock(11), lunchEndTime: clock(13), lunchMinutes: 30 })),
     },
+    rast: { findMany: jest.fn(async () => []) },
     // The förläggningar with a room, joined to their posts: the world's one raw read (placement-locks.ts).
     $queryRaw: jest.fn(async () => []),
     lunchSitting: {

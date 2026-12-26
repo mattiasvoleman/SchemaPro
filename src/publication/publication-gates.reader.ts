@@ -2,13 +2,17 @@ import { ConflictException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { EXEMPTION_WORDS, exemptionsOf } from '../calendar/lesson-exemption';
+import { capWeeksFor, capWeeksOfYear, isDatedLesson, mostOnDay, type CapWeek } from '../calendar/board-day-cap';
+import { rastBlocksOf, rastHit } from '../calendar/board-rasts';
+import { gradeNumberingOf } from '../calendar/lesson-judge';
 import { readLunchBreakRule } from '../calendar/lunch-break-reads';
 import { ConflictReads } from '../calendar/conflict-reads';
-import { addDays, dayOf, parseDay, readClosedWeeks } from '../calendar/school-weeks';
+import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
+import { readBoardFacts } from '../swaps/board-rules';
 import { CURRENT, readHomeClassesOf, readHomePupils, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { GateEntry, GateFinding } from './publication-gates';
 
@@ -25,6 +29,8 @@ const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
 
 const clock = (value: Date): string => value.toISOString().slice(11, 16);
 const day = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
+const minutes = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
+const clockOfMinutes = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
 
 /** The year's master lessons as the gates read them, names included. */
 export interface GateLesson {
@@ -460,6 +466,115 @@ export async function lunchBreakFinding(
   }
   const days = [...found.values()].sort((a, b) => a.className.localeCompare(b.className, 'sv') || a.dayOfWeek - b.dayOfWeek);
   return { code: 'PUB_LUNCH_BREAK', count: days.length, entries: days.map((entry) => ({ label: `${entry.className}, ${WEEKDAY[entry.dayOfWeek]}` })) };
+}
+
+/**
+ * PUB_RAST and PUB_DAY_CAP: the lessons of the week that is published that lie on a rast of their class's years, and the class-days that hold more lessons than the school's Max lektioner per
+ * dag. Each lesson and each day is named with its group, so that the page can open that group's week. A locked lesson counts as any other: Generera does not move it, and says nothing of a rast.
+ * The board's reading of both rules (board-rasts.ts, board-day-cap.ts), of the lessons a publication writes and no förläggning, as the lunch break's check reads them. A school with no rast
+ * and no maximum is asked nothing more than those two questions.
+ */
+export async function dayRulesFindings(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  academicYearId: string,
+  schoolId: string,
+  range: { from: string; to: string },
+): Promise<GateFinding[]> {
+  const rasts = await tx.rast.findMany({ where: { schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true } });
+  const cap = (await tx.lunchSetting.findUnique({ where: { schoolId }, select: { maxLessonsPerDayPerGroup: true } }))?.maxLessonsPerDayPerGroup ?? null;
+  if (rasts.length === 0 && cap === null) return [];
+
+  const rows = await tx.masterLesson.findMany({
+    where: { academicYearId, isParked: false },
+    select: {
+      id: true,
+      dayOfWeek: true,
+      startTime: true,
+      endTime: true,
+      startDate: true,
+      endDate: true,
+      recurrence: true,
+      studentGroupId: true,
+      studentGroup: { select: { name: true } },
+      subject: { select: { name: true } },
+      extraGroups: { select: { studentGroupId: true, studentGroup: { select: { name: true } } } },
+    },
+  });
+  // What this publication writes: a lesson with a window of its own that does not reach the range is not in it.
+  const lessons = rows
+    .map((row) => ({
+      id: row.id,
+      day: row.dayOfWeek,
+      start: minutes(row.startTime),
+      end: minutes(row.endTime),
+      startDate: day(row.startDate),
+      endDate: day(row.endDate),
+      recurrence: row.recurrence,
+      subject: row.subject.name,
+      groups: [{ id: row.studentGroupId, name: row.studentGroup.name }, ...row.extraGroups.map((extra) => ({ id: extra.studentGroupId, name: extra.studentGroup.name }))],
+    }))
+    .filter((lesson) => (lesson.startDate === null || lesson.startDate <= range.to) && (lesson.endDate === null || lesson.endDate >= range.from))
+    .sort((a, b) => a.day - b.day || a.start - b.start || a.groups[0]!.name.localeCompare(b.groups[0]!.name, 'sv') || (a.id < b.id ? -1 : 1));
+
+  const findings: GateFinding[] = [];
+  if (rasts.length > 0 && lessons.length > 0) {
+    let basis: RosterBasis = CURRENT;
+    try {
+      basis = await rostersOfYear(tx, user, academicYearId);
+    } catch (error) {
+      if (!(error instanceof ConflictException)) throw error;
+    }
+    const { spans } = await readBoardFacts(tx, {
+      academicYearId,
+      schoolId,
+      basis,
+      gradeNumbering: await gradeNumberingOf(tx, academicYearId),
+      groupIds: [...new Set(lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)))],
+      weekday: 1,
+    });
+    const entries: GateEntry[] = [];
+    for (const lesson of lessons) {
+      for (const group of lesson.groups) {
+        const span = spans.get(group.id);
+        const hit = span ? rastHit(rastBlocksOf(rasts, { min: span[0], max: span[1] }, lesson.day), lesson.start, lesson.end) : null;
+        if (!hit) continue;
+        entries.push({ label: `${lesson.subject} · ${group.name}, ${WEEKDAY[lesson.day]} ${clockOfMinutes(lesson.start)} (${hit.name} ${hit.from}–${hit.to})`, masterLessonId: lesson.id, groupId: group.id });
+        break;
+      }
+    }
+    findings.push({ code: 'PUB_RAST', count: entries.length, entries });
+  }
+
+  if (cap !== null) {
+    const byDay = new Map<string, { groupId: string; name: string; day: number; lessons: typeof lessons }>();
+    for (const lesson of lessons) {
+      for (const group of lesson.groups) {
+        const key = `${group.id}|${lesson.day}`;
+        const held = byDay.get(key) ?? { groupId: group.id, name: group.name, day: lesson.day, lessons: [] };
+        held.lessons.push(lesson);
+        byDay.set(key, held);
+      }
+    }
+    const full = [...byDay.values()].filter((held) => held.lessons.length > cap);
+    // The läsår's weeks are read only where a lesson of a fuller day has dates: the odd and the even week say the rest.
+    const year = full.some((held) => held.lessons.some(isDatedLesson)) ? await readYearSchoolDays(tx, academicYearId) : null;
+    const weeks: CapWeek[] | null = year ? capWeeksOfYear(year) : null;
+    const entries = full
+      .map((held) => ({
+        ...held,
+        count: mostOnDay(
+          held.lessons,
+          held.day,
+          capWeeksFor(held.lessons, () => weeks?.filter((week) => week.monday === null || dayOf(addDays(parseDay(week.monday), held.day - 1)) >= range.from && dayOf(addDays(parseDay(week.monday), held.day - 1)) <= range.to) ?? null),
+        ),
+      }))
+      .filter((held) => held.count > cap)
+      .sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.day - b.day)
+      .map((held): GateEntry => ({ label: `${held.name}, ${WEEKDAY[held.day]}: ${held.count} lektioner (högst ${cap})`, groupId: held.groupId }));
+    findings.push({ code: 'PUB_DAY_CAP', count: entries.length, entries });
+  }
+  return findings;
 }
 
 /** PUB_LUNCH_NOT_SET: the publish dialog's old warning, now a named check. */

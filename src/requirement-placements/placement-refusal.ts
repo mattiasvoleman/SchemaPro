@@ -74,6 +74,10 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return 'Lektionen ligger på klassens lunch.';
     case 'GRADE_RULE':
       return 'Skolan har stängt den här tiden för klassens årskurs.';
+    case 'RAST':
+      return `${params?.['className'] ?? 'Klassen'} har rast då${params?.['rast'] ? ` (${params['rast']} ${params['start']}–${params['end']})` : ''}.`;
+    case 'DAY_CAP':
+      return `${params?.['className'] ?? 'Klassen'} har redan så många lektioner den dagen som skolan tillåter${params?.['cap'] ? ` (${params['cap']} per dag)` : ''}.`;
     case 'OTHER_SCHOOL':
       return `Läraren eller salen är upptagen vid ${params?.['schools'] ?? 'en annan skola'} den här tiden.`;
   }
