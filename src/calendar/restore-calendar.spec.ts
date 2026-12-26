@@ -502,11 +502,11 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       expect(planMoves([bare], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([]);
     });
 
-    it('is not put a second time on a row the restored teacher already has a place on', () => {
+    it('takes the lead of a row the restored teacher stands on as co-teacher: the write takes that place first', () => {
       const row = monday('r1', '2026-11-09', {
         teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-2', role: 'CO_TEACHER' }],
       });
-      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([{ id: 'r1', teacherId: null }]);
+      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([{ id: 'r1', teacherId: 'teacher-2' }]);
     });
   });
 

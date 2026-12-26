@@ -593,6 +593,10 @@ describe('reversePlan and a template that moved', () => {
       const plan = await planOf();
       await applyReinstatement(client(), 'EVENT', plan);
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', teacherId: { not: 'teacher-new' } } });
+      // The new lead's own co-teacher assignment goes too, except on a row a vikarie holds.
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
+        where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', teacherId: 'teacher-new', calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } },
+      });
       expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
       const [strings, ...values] = tx.$executeRaw.mock.calls[0]!;
       const sql = (strings as string[]).join('?');

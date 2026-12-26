@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
-import { capKindOf, capOfKind, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MIXED_CAP, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MASS_DELETE_CAP, MassDeleteDto, MassEditDto, MassRestoreDto, tooManyLessonsSentence } from './mass-edit.dto';
+import { capKindOf, capOfKind, isLockOnly, MASS_EDIT_CAPS, MASS_EDIT_MIXED_CAP, MASS_EDIT_MIXED_CO_CAP, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_REQUEST_GUARD, MASS_EDIT_STATEMENT_BUDGET, MASS_DELETE_CAP, MassDeleteDto, MassEditDto, MassRestoreDto, tooManyLessonsSentence } from './mass-edit.dto';
 
 const A = '55555555-5555-4555-8555-555555555555';
 const B = '66666666-6666-4666-8666-666666666666';
@@ -75,6 +75,15 @@ describe('MassEditDto (E5b)', () => {
     expect(capOfKind('room')).toBe(MASS_EDIT_CAPS.room);
     // It is held lower than every kind it is made of, since it costs what both do.
     expect(MASS_EDIT_MIXED_CAP).toBeLessThan(Math.min(...Object.values(MASS_EDIT_CAPS)));
+  });
+
+  it('holds a co-teacher changed with a time, a room or a parking to a lower cap still, and a lead and a co-teacher alone to a teacher\'s', () => {
+    expect(capKindOf({ teacherId: A, coTeacherId: B })).toBe('teacher');
+    expect(capKindOf({ coTeacherId: B, roomId: B })).toBe('mixedCo');
+    expect(capKindOf({ teacherId: A, coTeacherId: B, dayOfWeek: 2, roomId: B })).toBe('mixedCo');
+    expect(capKindOf({ coTeacherId: null, isParked: true })).toBe('mixedCo');
+    expect(capOfKind('mixedCo')).toBe(MASS_EDIT_MIXED_CO_CAP);
+    expect(MASS_EDIT_MIXED_CO_CAP).toBeLessThan(MASS_EDIT_MIXED_CAP);
   });
 
   it('knows a patch that changes the lock and nothing else: the lock, and how and what the page saw (propagate, expected) and the exemption the undo says again', () => {
