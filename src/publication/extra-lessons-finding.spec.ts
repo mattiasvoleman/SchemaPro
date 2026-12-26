@@ -92,7 +92,7 @@ describe('extraLessonsFinding', () => {
   it('names them in the order of their labels', async () => {
     const autumn = { endDate: '2026-12-18' };
     const lessons = [lesson('b', { dayOfWeek: 3, startTime: '13:00', endTime: '14:00', ...autumn }), lesson('whole'), lesson('a', { dayOfWeek: 3, startTime: '09:00', endTime: '10:00', ...autumn })];
-    const labels = (await finding(lessons)).entries.map((entry) => entry.label);
+    const labels = ((await finding(lessons)).entries ?? []).map((entry) => entry.label);
 
     expect(labels).toHaveLength(2);
     expect(labels).toEqual([...labels].sort((one, other) => one.localeCompare(other, 'sv')));
