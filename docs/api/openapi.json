@@ -38806,6 +38806,13 @@
               "format": "uuid"
             }
           },
+          "lessonIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "dutyIds": {
             "type": "array",
             "items": {

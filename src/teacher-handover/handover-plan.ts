@@ -55,6 +55,23 @@ export function datedAction(validFrom: string | null, validTo: string | null, fr
   return (validFrom ?? yearStart) >= fromDate ? 'MOVE' : 'SPLIT';
 }
 
+/**
+ * How a rastvakt takes the change. It is dated by its weekday and not by the day (SupervisionShifts_dates_on_the_weekday): it changes hands at its first pass on or after the date, and
+ * that is the date the page says. No pass before that one: the whole row moves; passes on both sides of it: the row is cut there; none from the date on: it stays.
+ */
+export function shiftChange(
+  validFrom: string | null,
+  validTo: string | null,
+  fromDate: string,
+  year: { startDate: string; endDate: string },
+  weekday: number,
+): { action: DatedAction; changesFrom: string | null } {
+  const begins = validFrom ?? year.startDate;
+  const changesFrom = firstDateOnOrAfter(begins > fromDate ? begins : fromDate, weekday);
+  if (changesFrom > (validTo ?? year.endDate)) return { action: 'ENDED', changesFrom: null };
+  return { action: firstDateOnOrAfter(begins, weekday) >= changesFrom ? 'MOVE' : 'SPLIT', changesFrom };
+}
+
 /** The day before a 'YYYY-MM-DD'. */
 export const dayBefore = (day: string): string => dayOf(addDays(parseDay(day), -1));
 
@@ -100,6 +117,7 @@ export interface HandoverRow {
   startsAt: Date;
   masterLessonId: string | null;
   hasAttendance: boolean;
+  cancelled: boolean;
   teachers: ReadonlyArray<{ teacherId: string; role: 'LEAD' | 'ASSISTANT' | 'SUBSTITUTE' }>;
 }
 
@@ -116,6 +134,8 @@ export type RowClass =
   | 'MANUAL'
   /** The leaving teacher stands in for another on it: it needs a new vikarie, the handover does not move it. */
   | 'LEAVING_SUBSTITUTES'
+  /** A cancelled lesson ahead: it changes teacher with the rest, and is counted on its own. */
+  | 'CANCELLED'
   /** Nothing to change: the leaving teacher is not on it. */
   | 'UNTOUCHED';
 
@@ -129,13 +149,17 @@ export function classifyRow(
   // Nobody's: neither a lesson being handed over nor one the leaving teacher is on.
   if (!mine && !leaving) return null;
   if (row.startsAt.getTime() <= args.now.getTime() || row.hasAttendance) return 'PASSED';
-  if (leaving?.role === 'SUBSTITUTE') return 'LEAVING_SUBSTITUTES';
-  if (successor?.role === 'SUBSTITUTE' && (mine || leaving)) return 'BECOMES_ORDINARY';
-  if (mine && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
-  if (!leaving) return 'UNTOUCHED';
-  if (mine) return 'TAKEN_OVER';
-  // A row the leaving teacher was added to for one date. With the whole tjänst it goes along; with a chosen part it belongs to the other handover.
-  return args.everything ? 'MANUAL' : 'UNTOUCHED';
+  // A cancelled lesson the leaving teacher stands in on needs no new vikarie.
+  if (leaving?.role === 'SUBSTITUTE') return row.cancelled ? 'UNTOUCHED' : 'LEAVING_SUBSTITUTES';
+  const changes = ((): RowClass => {
+    if (successor?.role === 'SUBSTITUTE' && (mine || leaving)) return 'BECOMES_ORDINARY';
+    if (mine && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
+    if (!leaving) return 'UNTOUCHED';
+    if (mine) return 'TAKEN_OVER';
+    // A row the leaving teacher was added to for one date. With the whole tjänst it goes along; with a chosen part it belongs to the other handover.
+    return args.everything ? 'MANUAL' : 'UNTOUCHED';
+  })();
+  return row.cancelled && changes !== 'UNTOUCHED' ? 'CANCELLED' : changes;
 }
 
 /** Two dated windows ('YYYY-MM-DD' or null for open) share a day. */

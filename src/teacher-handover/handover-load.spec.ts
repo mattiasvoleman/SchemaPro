@@ -1,3 +1,4 @@
+import * as assignmentScope from '../staffing/assignment-scope';
 import { STAFF_TEACHER_NOT_QUALIFIED, type CheckPolicy } from '../staffing/staffing-checks';
 import { DEFAULT_LOAD_POLICY, type LoadEmployment, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
 import { fromDateInput, handoverInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverShiftRow } from './handover-load';
@@ -204,6 +205,30 @@ describe('what the handover is told', () => {
     const scoped = { toId: TO, requirementIds: new Set(['a']), policy: { ...policy, qualificationMode: 'OFF' as const } };
     expect(judgeHandover({ before: changed, after: changedAfter, ...scoped })).toHaveLength(1);
     expect(judgeHandover({ before: fromDateInput(changed, '2027-01-11'), after: fromDateInput(changedAfter, '2027-01-11'), ...scoped })).toEqual([]);
+  });
+
+  it('names no figure to a reader without the periods, also from a date after the last of them', () => {
+    const changed = input({
+      employments: [employment(FROM), employment(TO, { periods: [{ validFrom: '2026-08-17', validTo: '2027-01-10', employmentPercent: 25, reductionPercent: 0, teachingTargetMinutesPerWeek: 150 }] })],
+    });
+    const later = handoverInput(args({ input: changed }));
+    const scoped = { toId: TO, requirementIds: new Set(['a', 'b']), policy: { ...policy, qualificationMode: 'OFF' as const, showsPeriods: false } };
+    const findings = judgeHandover({ before: fromDateInput(changed, '2027-01-11'), after: fromDateInput(later, '2027-01-11'), ...scoped, hiddenStretches: true });
+    expect(findings.map((finding) => finding.code)).toEqual(['STAFF_TEACHER_OVER_TARGET_HIDDEN']);
+    expect(findings[0]!.params).not.toHaveProperty('target');
+    expect(findings[0]!.params).not.toHaveProperty('limit');
+  });
+
+  it('says the successor would teach more than the ordinance’s span allows, when the school checks it', () => {
+    const scopeOf = jest.spyOn(assignmentScope, 'scopeOfTeacher').mockImplementation((asked) => {
+      const after = asked.requirements.some((row) => row.id === 'a' && row.teacherId === TO);
+      return { verdict: after ? 'OVER_MAX' : 'WITHIN', teachingHours: after ? 700 : 100, unregulatedHours: 0, unknownGradeHours: 0, ordinanceHighestHours: 600, assessment: null } as never;
+    });
+    const judged = { before: input(), after, toId: TO, requirementIds: new Set(['a', 'b']), scopeVersions: [], policy: { ...policy, qualificationMode: 'OFF' as const, overAllocationMode: 'OFF' as const, assignmentScopeMode: 'WARN' as const } };
+    expect(judgeHandover(judged).map((finding) => [finding.code, finding.mode, finding.userId, finding.requirementIds])).toEqual([['STAFF_TEACHER_OVER_SCOPE', 'WARN', TO, ['a', 'b']]]);
+    // No versions read (the school does not check, or the reader may not), nothing asked.
+    expect(judgeHandover({ ...judged, scopeVersions: undefined })).toEqual([]);
+    scopeOf.mockRestore();
   });
 
   it('asks the ordinance’s span only when the school checks it', () => {

@@ -149,6 +149,11 @@ export function judgeHandover(args: {
   requirementIds: ReadonlySet<string>;
   policy: CheckPolicy;
   scopeVersions?: readonly ScopeVersion[];
+  /**
+   * The successor's post changes during the WHOLE year and the reader may not see how: judge by the stretches also when the years given here begin after the last change. The plain finding
+   * names the target, which is the tjänst %, and where it appears says when the period ended.
+   */
+  hiddenStretches?: boolean;
 }): HandoverFinding[] {
   const { before, after, toId, policy } = args;
   const findings: HandoverFinding[] = [];
@@ -178,7 +183,7 @@ export function judgeHandover(args: {
   const employment = after.employments.find((row) => row.userId === toId) ?? null;
   if (policy.overAllocationMode !== 'OFF') {
     const load =
-      employment !== null && changesDuringYear(employment, after.year)
+      employment !== null && (args.hiddenStretches === true || changesDuringYear(employment, after.year))
         ? overTargetFindingByStretch({ policy, employment, userId: toId, role: 'TEACHER', before: stretchLoads(before, employment), after: stretchLoads(after, employment) })
         : overTargetFinding({
             policy,

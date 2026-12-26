@@ -9,6 +9,7 @@ import {
   firstDateOnOrAfter,
   handoverPost,
   postRoles,
+  shiftChange,
   weekdayOf,
   type HandoverRow,
 } from './handover-plan';
@@ -60,6 +61,17 @@ describe('a dated row', () => {
     expect(datedAction('2027-01-11', null, '2027-01-11', year.startDate)).toBe('MOVE');
     expect(datedAction(null, '2027-01-10', '2027-01-11', year.startDate)).toBe('ENDED');
     expect(datedAction(null, '2027-01-11', '2027-01-11', year.startDate)).toBe('SPLIT');
+  });
+
+  it('says when a pass really changes hands, its weekday at a time', () => {
+    // 2027-01-11 is a Monday: a Thursday pass changes on the 14th.
+    expect(shiftChange(null, null, '2027-01-11', year, 4)).toEqual({ action: 'SPLIT', changesFrom: '2027-01-14' });
+    expect(shiftChange('2027-01-11', null, '2027-01-11', year, 4)).toEqual({ action: 'MOVE', changesFrom: '2027-01-14' });
+    expect(shiftChange(null, null, year.startDate, year, 4)).toEqual({ action: 'MOVE', changesFrom: '2026-08-20' });
+    expect(shiftChange(null, '2027-01-14', '2027-01-11', year, 4)).toEqual({ action: 'SPLIT', changesFrom: '2027-01-14' });
+    expect(shiftChange(null, '2027-01-13', '2027-01-11', year, 4)).toEqual({ action: 'ENDED', changesFrom: null });
+    // A pass that starts later changes from its own first day.
+    expect(shiftChange('2027-03-01', null, '2027-01-11', year, 1)).toEqual({ action: 'MOVE', changesFrom: '2027-03-01' });
   });
 
   it('ends the day before', () => {
@@ -118,6 +130,7 @@ describe('a dated lesson from the date', () => {
     startsAt: new Date('2027-01-12T08:00:00.000Z'),
     masterLessonId: 'master',
     hasAttendance: false,
+    cancelled: false,
     teachers: [{ teacherId: 'from', role: 'LEAD' }],
     ...over,
   });
@@ -144,6 +157,14 @@ describe('a dated lesson from the date', () => {
 
   it('says which of the leaving teacher’s own vikariat need a new vikarie', () => {
     expect(classifyRow(row({ masterLessonId: null, teachers: [{ teacherId: 'from', role: 'SUBSTITUTE' }] }), args)).toBe('LEAVING_SUBSTITUTES');
+  });
+
+  it('counts a cancelled coming lesson for itself, and needs no vikarie for one the leaving teacher stands in on', () => {
+    expect(classifyRow(row({ cancelled: true }), args)).toBe('CANCELLED');
+    expect(classifyRow(row({ cancelled: true, teachers: [{ teacherId: 'to', role: 'SUBSTITUTE' }] }), args)).toBe('CANCELLED');
+    expect(classifyRow(row({ cancelled: true, masterLessonId: null, teachers: [{ teacherId: 'from', role: 'SUBSTITUTE' }] }), args)).toBe('UNTOUCHED');
+    expect(classifyRow(row({ cancelled: true, teachers: [{ teacherId: 'x', role: 'LEAD' }] }), args)).toBe('UNTOUCHED');
+    expect(classifyRow(row({ cancelled: true, startsAt: now }), args)).toBe('PASSED');
   });
 
   it('counts nothing that is nobody’s', () => {

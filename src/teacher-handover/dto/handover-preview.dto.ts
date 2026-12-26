@@ -29,6 +29,16 @@ export class HandoverPreviewDto {
   @IsUUID('4', { each: true })
   requirementIds?: string[];
 
+  /**
+   * The lessons that belong to none of the leaving teacher's posts (answered as `postless`): given by hand, or of another teacher's post. Absent: they go when every post does, the whole
+   * tjänst. A second handover, when no post is left, chooses them here.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(HANDOVER_ITEMS_MAX)
+  @IsUUID('4', { each: true })
+  lessonIds?: string[];
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
