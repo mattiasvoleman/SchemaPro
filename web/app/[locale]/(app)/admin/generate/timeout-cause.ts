@@ -15,6 +15,10 @@ import type { ConflictDetail, TimeoutReport } from "@/lib/queries";
  *   SLOW_SETUP      the checks and the model builds took a large part of the run: a fact about this run
  *   NOTHING_FOUND   none of the above: said as exactly that, never guessed at
  *
+ * AFTER TWO PASSES (lockedPassSeconds: the daily maximum with the locked lessons counted, then without) neither SHORT_CLOCK nor SLOW_SETUP is said.
+ * The second pass's budget is short by what the first took and the setup is two searches' builds: both are how the week was asked, and neither is a
+ * fault for whoever runs the service to mend (L-3 of the review of #798).
+ *
  * THE FIGURES OF A TIGHT WEEK ARE LOWER BOUNDS, and nothing here ranks them. The count stops where it has decided whether a
  * year is above the threshold, so "94 %" may be where it stopped and not the year's own least week, and two years' percentages
  * are not comparable: the years are listed in grade order, never by weight, and a text never calls one the tightest. A year
@@ -177,7 +181,8 @@ export function timeoutAccountOf(report: TimeoutReport, conflicts: readonly Conf
   const years = tightYearsOf(conflicts);
   if (years.length > 0) causes.push({ kind: "TIGHT_WEEK", years, fullTeachers: fullTeachersOf(conflicts) });
 
-  if (report.configuredBudgetSeconds - report.budgetSeconds >= SHORT_CLOCK_MIN_SECONDS) {
+  const twoPasses = typeof report.lockedPassSeconds === "number";
+  if (!twoPasses && report.configuredBudgetSeconds - report.budgetSeconds >= SHORT_CLOCK_MIN_SECONDS) {
     causes.push({
       kind: "SHORT_CLOCK",
       budgetSeconds: report.budgetSeconds,
@@ -189,7 +194,7 @@ export function timeoutAccountOf(report: TimeoutReport, conflicts: readonly Conf
   const setupSeconds = report.stages
     .filter((stage) => SETUP_STAGES.includes(stage.stage))
     .reduce((sum, stage) => sum + stage.seconds, 0);
-  if (report.totalSeconds > 0 && setupSeconds >= SLOW_SETUP_MIN_SECONDS && setupSeconds / report.totalSeconds >= SLOW_SETUP_SHARE) {
+  if (!twoPasses && report.totalSeconds > 0 && setupSeconds >= SLOW_SETUP_MIN_SECONDS && setupSeconds / report.totalSeconds >= SLOW_SETUP_SHARE) {
     causes.push({ kind: "SLOW_SETUP", setupSeconds: Math.round(setupSeconds * 10) / 10, totalSeconds: report.totalSeconds });
   }
 

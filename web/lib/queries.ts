@@ -920,6 +920,8 @@ export interface TimeoutReport {
   configuredBudgetSeconds: number;
   /** How long the caller said it waits; null when it did not say. */
   callerWaitSeconds: number | null;
+  /** A first pass with the locked lessons counted went before and took this long; `budgetSeconds` is then the second pass's alone. */
+  lockedPassSeconds?: number;
   stages: {
     stage: "PRECHECKS" | "START" | "BUILD" | "SITES" | "SEARCH_CLEAN" | "YEARS" | "SEARCH_CLONE" | "PROBE";
     seconds: number;

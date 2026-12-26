@@ -272,6 +272,23 @@ describe("a search that was given less than it is set to have", () => {
     ]);
   });
 
+  it("is not said after two passes, and neither is a slow setup: both are how the week was asked (#798)", () => {
+    const two = report({
+      budgetSeconds: 94,
+      callerWaitSeconds: null,
+      lockedPassSeconds: 80,
+      totalSeconds: 200,
+      stages: [
+        { stage: "BUILD", seconds: 60 },
+        { stage: "SEARCH_CLEAN", seconds: 120 },
+      ],
+    });
+    expect(timeoutAccountOf(two, []).causes).toEqual([{ kind: "NOTHING_FOUND" }]);
+    // The same report without the first pass says both, so the test above is about the field.
+    const { lockedPassSeconds: _first, ...one } = two;
+    expect(timeoutAccountOf(one, []).causes.map((cause) => cause.kind)).toEqual(["SHORT_CLOCK", "SLOW_SETUP"]);
+  });
+
   it("is no cause for a second or two, which is rounding", () => {
     expect(timeoutAccountOf(report({ budgetSeconds: 176 }), []).causes).toEqual([{ kind: "NOTHING_FOUND" }]);
   });
