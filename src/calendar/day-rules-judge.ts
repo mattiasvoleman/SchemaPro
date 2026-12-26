@@ -81,7 +81,7 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
   const found = new Map<number, DayRuleFinding>();
   if (indexes.length === 0) return found;
 
-  const rasts = await reads.once(`rasts|${world.schoolId}`, async () =>
+  const rasts = await reads.rastsOfSchool(world.schoolId, async () =>
     tx.rast.findMany({ where: { schoolId: world.schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true } }),
   );
   const cap = input.capByCaller ? null : await dayCapOf(tx, world.schoolId, reads);

@@ -50,5 +50,7 @@ export class FillReads extends ConflictReads {
     await this.groupsInPlay(tx, groupIds, { subjectIds, academicYearId: data.academicYearId });
     await this.halvesOfClasses(tx, data.groups.filter((group) => group.kind === 'CLASS').map((group) => group.id));
     await this.pupilsOf(tx, data.basis, groupIds);
+    const { rasts } = data;
+    if (rasts) await this.rastsOfSchool(data.schoolId, async () => rasts);
   }
 }

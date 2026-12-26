@@ -1,5 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { FillReads } from '../board-fill/fill-reads';
+import { SwapReads } from '../swaps/swap-reads';
 import { CURRENT } from '../year-rollover/projected-rosters';
 import { ConflictReads } from './conflict-reads';
 import { DAY_CAP_PASSED, dayCapBrought, dayCapOf, dayRulesOfItems, dayRuleWarningsOf, LESSON_ON_RAST, readCapDays, type DayRuleInput, type DayRuleWarning } from './day-rules-judge';
@@ -102,6 +104,11 @@ describe('the rasts', () => {
     expect(await rastClasses(tx(), added)).toEqual(['9A']);
   });
 
+  it('tells nothing to a class the lesson had been given to already, moved within the day onto less of the rast', async () => {
+    const shorter = item(at(9, 30), at(10, 10), { extra: ['9A'], stands: stood(at(9, 30), at(10, 20), 1, ['9A']) });
+    expect(await rastClasses(tx(), shorter)).toEqual([]);
+  });
+
   it('tells nothing when the class given to it has no rast there: what the old class broke is not said again', async () => {
     const added = item(at(9, 30), at(10, 30), { extra: ['9A'], stands: stood(at(9, 30), at(10, 30)) });
     expect(await rastClasses(world({ rasts: [BOTH[0]] }), added)).toEqual([]);
@@ -136,6 +143,21 @@ describe('the rasts', () => {
     const room = item(at(9, 30), at(10, 30), { stands: stood(at(9, 30), at(10, 30)) });
     expect(await rastClasses(tx(), room)).toEqual([]);
     expect(await rastClasses(tx(), room, { proposal: true })).toEqual([]);
+  });
+});
+
+describe('the reading of the rasts in a request of the board', () => {
+  it('is not made again by the judge where the board\'s snapshot has made it: the warming of the reads hands the rasts over', async () => {
+    for (const reads of [new SwapReads([]), new FillReads([])]) {
+      jest.spyOn(reads, 'groupsInPlay').mockResolvedValue([]);
+      jest.spyOn(reads, 'halvesOfClasses').mockResolvedValue([]);
+      jest.spyOn(reads, 'pupilsOf').mockResolvedValue({ home: [], teaching: [] });
+      await reads.warm({} as PrismaClient, { schoolId: SCHOOL, rasts: BOTH, lessons: [], groups: [], basis: CURRENT } as never);
+      const tx = world();
+      const found = await ask(tx, [item(at(10, 0), at(10, 40))], { reads });
+      expect(found.get(0)!.rasts!.map((params) => params['className'])).toEqual(['7A']);
+      expect(tx['rast']!['findMany']).not.toHaveBeenCalled();
+    }
   });
 });
 
