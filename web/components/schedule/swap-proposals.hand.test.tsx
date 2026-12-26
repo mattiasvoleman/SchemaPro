@@ -206,7 +206,7 @@ describe("Gör plats stops on a locked lesson: the hand may give it to the engin
     const placed = { lessonIds: ["p-1"], subjectName: "Matematik", groupName: "7A", isLocked: true, lockedLessonIds: ["p-1"], releasableLessonIds: [] };
     swaps.suggest.mutateAsync.mockResolvedValue(stuck([placed]));
     const only = list();
-    await screen.findByText(/Lektioner som är förlagda, har ett undantag, fler klasser eller namngivna elever kan inte lämnas över härifrån, och en sådan lektion står i vägen/);
+    await screen.findByText(/Lektioner som är förlagda, har ett undantag, fler klasser eller namngivna elever, eller delar postens veckor med en annan lektion, kan inte lämnas över härifrån, och en sådan lektion står i vägen/);
     expect(screen.queryByRole("button", { name: /Lämna/ })).not.toBeInTheDocument();
     only.unmount();
 

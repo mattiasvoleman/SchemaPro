@@ -1,6 +1,7 @@
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
+import { keptByGenerera } from '../optimization/preserved-lessons';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
 import { minutesOfTime } from '../swaps/board-rules';
@@ -58,9 +59,8 @@ export function readsOfTransaction(tx: object): ConflictReads {
   return reads;
 }
 
-/** Whether Generera keeps a row read with the counts of its lists (preserved-lessons.ts): what `lockOf` says of the same lesson read whole (lunch-break-reads.cut.spec.ts holds the two together). */
-export const keptByGenerera = (row: { isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; _count: { participants: number; extraGroups: number } }): boolean =>
-  !row.isGenerated || (row.isLocked && !row.fromPlacement) || row._count.extraGroups > 0 || row._count.participants > 0;
+/** Whether Generera keeps a row read with the counts of its lists: preserved-lessons.ts's, which `lockOf` says the same as of the lesson read whole (lunch-break-reads.cut.spec.ts holds the two together). */
+export { keptByGenerera };
 
 /**
  * What cuts the läsår besides the weekday's own lessons (CutEntry): the dated lessons of every weekday and the dated posts, whose windows a förläggning's are. The two questions cut it apart:
