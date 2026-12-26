@@ -30,6 +30,7 @@ export interface HandoverEntry {
 /**
  * Where the load's standardvecka splits a post: the Monday of the date's week for a date from Monday to Wednesday, the Monday after for Thursday to Sunday.
  * The standardvecka counts a week that a dated row covers any day of WHOLE (teaching-weeks.ts), so a split in the middle of a week would charge that week to both.
+ * The week goes to whoever has the most school days in it. The posts of employment (employment-periods.ts) differ: there a week belongs to what applies on its Monday.
  */
 export function loadBoundary(date: string): string {
   const monday = mondayOf(parseDay(date));

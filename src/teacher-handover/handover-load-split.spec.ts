@@ -1,6 +1,10 @@
+import { createTxMock } from '../../test/utils/prisma-mock';
+import * as rooms from '../optimization/room-eligibility';
+import { readLoadInput } from '../staffing/load-input';
 import { mergeRequirement } from '../staffing/staffing-enforcement';
 import { slotPercentOf } from '../staffing/scheduled-load';
 import { buildTeacherLoadReport, countedMinutesByTeacher, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
+import * as projected from '../year-rollover/projected-rosters';
 import { splitAtHandovers, type HandoverEntry } from './handover-history';
 
 /*
@@ -129,5 +133,82 @@ describe('the percentage of a lesson’s teacher on a split post', () => {
   it('charges the earlier teacher by the earlier version, and a teacher in both once', () => {
     expect(slotPercentOf(['7a'], 'ma', 'LEAD', A, rows)).toBe(100);
     expect(slotPercentOf(['7a'], 'ma', 'ASSISTANT', CO, rows)).toBe(50);
+  });
+});
+
+describe('the split of a handed-over post keeps the year’s total (V2b1)', () => {
+  // A lov of three weeks, 2026-12-21 to 2027-01-08: a date inside it, a date on a Monday, a Thursday and the first day after it.
+  const dates = ['2026-12-23', '2026-12-28', '2027-01-07', '2027-01-11', '2027-03-04'];
+  const recurrences = ['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'] as const;
+
+  it.each(recurrences.flatMap((recurrence) => dates.map((fromDate) => [recurrence, fromDate] as const)))(
+    'counts for a post of %s weeks handed over on %s what the whole year counted for one teacher',
+    (recurrence, fromDate) => {
+      const counted = countedMinutesByTeacher(split(post({ recurrence }), { ...handover, fromDate }));
+      const whole = countedMinutesByTeacher(input([post({ teacherId: A, recurrence })]));
+      expect((counted.get(A) ?? 0) + (counted.get(B) ?? 0)).toBeCloseTo(whole.get(A)!, 6);
+      expect(counted.get(B)!).toBeGreaterThan(0);
+    },
+  );
+});
+
+describe('a handover’s date outside the läsår, as it is when the year’s dates were changed after it (V2b1)', () => {
+  const minutes = (fromDate: string) => {
+    const counted = countedMinutesByTeacher(split(post(), { ...handover, fromDate }));
+    return [Math.round(counted.get(A) ?? 0), Math.round(counted.get(B) ?? 0)];
+  };
+  const whole = Math.round(countedMinutesByTeacher(input([post({ teacherId: A })])).get(A)!);
+
+  it('charges the successor the whole year when the date is before it, and the earlier teacher when it is after', () => {
+    expect(minutes('2026-06-01')).toEqual([0, whole]);
+    expect(minutes('2027-08-02')).toEqual([whole, 0]);
+  });
+});
+
+describe('readLoadInput on a handed-over post (a DATED reader)', () => {
+  const YEAR_ID = '99999999-9999-4999-8999-999999999999';
+  const stored = (handoverPosts: number) => ({
+    id: 'post-1',
+    subjectId: 'ma',
+    studentGroupId: '7a',
+    teacherId: B,
+    coTeacherId: null,
+    lessonsPerWeek: 3,
+    minutesPerLesson: 60,
+    lessonLengths: [],
+    teacherLoadPercent: 100,
+    coTeacherLoadPercent: 100,
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    subject: { name: 'Matematik' },
+    studentGroup: { name: '7A', gradeLevel: 7 },
+    _count: { handoverPosts },
+    shares: [],
+  });
+
+  beforeEach(() => {
+    jest.spyOn(projected, 'rostersOfYear').mockResolvedValue({} as never);
+    jest.spyOn(rooms, 'loadRosters').mockResolvedValue({} as never);
+    jest.spyOn(rooms, 'gradeSpanOf').mockReturnValue({ min: 7, max: 7 });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const read = async (handoverPosts: number) => {
+    const tx = createTxMock();
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ startDate: new Date('2026-08-17'), endDate: new Date('2027-06-11'), isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG', _count: { supervisionShifts: 0 } });
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([stored(handoverPosts)]);
+    tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([{ requirementId: 'post-1', fromDate: new Date('2027-01-11'), fromTeacherId: A, toTeacherId: B, beforeTeacherId: A, beforeCoTeacherId: null, shares: [] }]);
+    return (await readLoadInput(tx as never, { role: 'SCHOOL_ADMIN' } as never, YEAR_ID, 'school-1'))!.input;
+  };
+
+  it('splits the post with a row and leaves it whole without one', async () => {
+    const without = await read(0);
+    expect(without.requirements).toEqual([expect.objectContaining({ teacherId: B, startDate: null, endDate: null })]);
+    expect(without.pastRequirements).toBeUndefined();
+
+    const withRow = await read(1);
+    expect(withRow.requirements).toEqual([expect.objectContaining({ teacherId: B, startDate: '2027-01-11' })]);
+    expect(withRow.pastRequirements).toEqual([expect.objectContaining({ teacherId: A, endDate: '2027-01-10' })]);
   });
 });

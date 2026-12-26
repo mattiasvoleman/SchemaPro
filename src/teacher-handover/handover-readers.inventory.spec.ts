@@ -10,7 +10,8 @@ import { join, relative } from 'node:path';
  * reads src/ (not the specs) and fails on
  *
  *  1. a file that reads or writes "TeachingRequirements" that nobody has classified below;
- *  2. a file classified DATED that does not read the history;
+ *  2. a file classified DATED that does not read the history, or that names no `proof`: a spec that asks it the same school with and without a row in
+ *     "TeacherHandoverPosts" and gets another answer;
  *  3. a file classified HANDS_ON that does not select the history's count, which the DATED reader it hands the posts to asks by;
  *  4. a file that counts lessons against posts (coveringGroups and the rest) that nobody has classified among the counters.
  *
@@ -24,12 +25,12 @@ const SRC = join(ROOT, 'src');
 
 type Basis = 'DATED' | 'HANDS_ON' | 'CURRENT' | 'NONE' | 'WRITES';
 
-const POSTS: Record<string, { basis: Basis; why: string }> = {
-  'src/staffing/load-input.ts': { basis: 'DATED', why: 'the one reader of the load: a handed-over post is split at its dates (requirements and pastRequirements)' },
-  'src/optimization/optimization-proxy.service.ts': { basis: 'DATED', why: 'Generera and Håll resten count the preserved lessons against their posts: a half before the date is the successor’s place' },
-  'src/requirement-placements/requirement-placements.service.ts': { basis: 'DATED', why: 'the week of förläggningar, a post’s read and save, and the block judge’s locks count the kept lessons the same way' },
-  'src/board-tray/board-tray.service.ts': { basis: 'DATED', why: 'the tray’s bricks are the post’s lessons less the ones standing, a half before the date among them' },
-  'src/calendar/master-lessons.service.ts': { basis: 'DATED', why: 'the shared post’s warning counts its lessons by teacher; the other reads are the post’s block, rules and names' },
+const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
+  'src/staffing/load-input.ts': { basis: 'DATED', why: 'the one reader of the load: a handed-over post is split at its dates (requirements and pastRequirements)', proof: 'src/teacher-handover/handover-load-split.spec.ts' },
+  'src/optimization/optimization-proxy.service.ts': { basis: 'DATED', why: 'Generera and Håll resten count the preserved lessons against their posts: a half before the date is the successor’s place', proof: 'src/optimization/optimization-proxy.start.spec.ts' },
+  'src/requirement-placements/requirement-placements.service.ts': { basis: 'DATED', why: 'the week of förläggningar, a post’s read and save, and the block judge’s locks count the kept lessons the same way', proof: 'src/requirement-placements/requirement-placements.service.spec.ts' },
+  'src/board-tray/board-tray.service.ts': { basis: 'DATED', why: 'the tray’s bricks are the post’s lessons less the ones standing, a half before the date among them', proof: 'src/board-tray/board-tray.service.spec.ts' },
+  'src/calendar/master-lessons.service.ts': { basis: 'DATED', why: 'the shared post’s warning counts its lessons by teacher; the other reads are the post’s block, rules and names', proof: 'src/calendar/master-lessons.service.spec.ts' },
 
   'src/requirement-placements/block-placement-judge.ts': { basis: 'HANDS_ON', why: 'a block’s members, whose lessons RequirementPlacementsService.locksOf counts' },
 
@@ -40,7 +41,7 @@ const POSTS: Record<string, { basis: Basis; why: string }> = {
   'src/staffing/engine-release.service.ts': { basis: 'NONE', why: 'releases a post to the motor’s choice by its id' },
   'src/optimization/staffing-proposal.service.ts': { basis: 'WRITES', why: 'locks and writes the teachers it proposes; what it plans on is readLoadInput’s split posts' },
   'src/optimization/schedule-candidates.service.ts': { basis: 'CURRENT', why: 'names the lessons a candidate would lay, which are laid with today’s teachers' },
-  'src/cover/cover-suggestions.service.ts': { basis: 'CURRENT', why: 'the class’s teachers are ranked first as vikarie: the ones who have the class now' },
+  'src/cover/cover-suggestions.service.ts': { basis: 'CURRENT', why: 'the class’s teachers are ranked first as vikarie: the ones who have the class now. For a day before a handover’s date that is the successor, not who has the class then; it only orders the list' },
   'src/cover/supervision-cover.service.ts': { basis: 'CURRENT', why: 'who teaches in the area’s years now, for the rastvakt’s cover' },
   'src/calendar/calendar-lessons.service.ts': { basis: 'CURRENT', why: 'the substitute picker offers the subject’s teachers of today, the class’s own first' },
   'src/school-export/lists.ts': { basis: 'CURRENT', why: 'hela skolans data exports the post as it is: the successor' },
@@ -73,9 +74,18 @@ const POSTS: Record<string, { basis: Basis; why: string }> = {
   'src/swaps/swap-snapshot.ts': { basis: 'NONE', why: 'the posts’ blocks and weeks; the lessons are moved as they are, with their own teachers' },
 };
 
-/** A read or write of the posts: a delegate, raw SQL naming the table, or a relation select or filter of them. */
-const READS_POSTS =
-  /teachingRequirement\.(find[A-Za-z]*|groupBy|count|aggregate|create[A-Za-z]*|update[A-Za-z]*|upsert|delete[A-Za-z]*)\b|(FROM|JOIN|UPDATE|INTO)\s+"TeachingRequirements"|\brequirements?:\s*\{\s*(select|include|where|some|none|every)\b/;
+/**
+ * A read or write of the posts or their shares: a delegate, raw SQL naming either table, or a relation selected, filtered or taken whole (by `true`, or by a
+ * constant that holds the select) under any of the names the schema has for them.
+ */
+const READS_POSTS = new RegExp(
+  [
+    String.raw`teachingRequirement(Share)?\.(find[A-Za-z]*|groupBy|count|aggregate|create[A-Za-z]*|update[A-Za-z]*|upsert|delete[A-Za-z]*)\b`,
+    String.raw`(FROM|JOIN|UPDATE|INTO)\s+"TeachingRequirements"`,
+    String.raw`"TeachingRequirementShares"`,
+    String.raw`\b(requirements?|teachingRequirements|coTeachingRequirements|requirementShares|teachingRequirementShares):\s*(true\b|[A-Z][A-Z0-9_]{2,}\b|\{\s*(select|include|where|some|none|every)\b)`,
+  ].join('|'),
+);
 
 /** Counting lessons against posts: whoever calls one of these hands it the lessons, and must hand them as they count today. */
 const COUNTS = /\b(coveringGroups|coveringLessons|coveringLocksOf|demandLeftOf|judgeDemandOf|chooseHeldLessons|shareBreaches|boardPostOf)\(/;
@@ -117,6 +127,10 @@ describe('who reads a post’s teacher', () => {
 
   it.each(of('DATED'))('%s reads the history', (path) => {
     expect(files.get(path)).toMatch(/readHandover(History|Entries)\(/);
+  });
+
+  it.each(of('DATED'))('%s has a proof that a row changes its answer', (path) => {
+    expect(readFileSync(join(ROOT, POSTS[path]!.proof!), 'utf8')).toMatch(/teacherHandoverPost/);
   });
 
   it.each(of('HANDS_ON'))('%s selects the history’s count with the posts', (path) => {

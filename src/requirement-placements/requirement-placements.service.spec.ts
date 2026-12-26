@@ -749,6 +749,36 @@ describe('RequirementPlacementsService.boardOfYear', () => {
     return made;
   }
 
+  it('counts the half before a handover as the successor’s share, and without the row as somebody else’s lesson (V2b1)', async () => {
+    // Cilla had one of the two lessons until the date and Bo from it: the share is Bo's now, and Cilla's lesson was cut in two.
+    const CILLA = '12121212-1212-4121-8121-121212121212';
+    const parts = async (handoverPosts: number) => {
+      const { tx, service } = board({
+        posts: [boardPost({ shares: [{ teacherId: BO, lessons: 1, minutes: 60 }], _count: { handoverPosts } })],
+        kept: [
+          keptLesson({ id: 'before', teacherId: CILLA, endDate: new Date('2026-11-01T00:00:00.000Z') }),
+          keptLesson({ id: 'after', teacherId: BO, startDate: new Date('2026-11-02T00:00:00.000Z') }),
+        ],
+      });
+      tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([
+        {
+          requirementId: REQ,
+          fromDate: new Date('2026-11-02T00:00:00.000Z'),
+          fromTeacherId: CILLA,
+          toTeacherId: BO,
+          beforeTeacherId: TEACHER,
+          beforeCoTeacherId: null,
+          shares: [{ teacherId: CILLA, lessons: 1, minutes: 60 }],
+        },
+      ]);
+      const week = await service.boardOfYear(YEAR, user);
+      return week.posts[0]!.parts.map((part) => [part.teacherId, part.left]);
+    };
+    // Without the row the lesson is nobody's the post names, so it answers the huvudlärare's and Bo's is the one left.
+    expect(await parts(0)).toEqual([[TEACHER, 0], [BO, 1]]);
+    expect(await parts(1)).toEqual([[TEACHER, 1], [BO, 0]]);
+  });
+
   it('answers 404 for a year the caller cannot see, and reads nothing else', async () => {
     const { tx, service } = board({ year: null });
     await expect(service.boardOfYear(YEAR, user)).rejects.toBeInstanceOf(NotFoundException);

@@ -2964,6 +2964,34 @@ describe('OptimizationProxyService', () => {
         }),
       );
 
+    describe('a handed-over post (V2b1)', () => {
+      it('sends every fixed lesson with the teacher who has it in those weeks, not the successor the post is counted by', async () => {
+        const SUCCESSOR = '44444444-aaaa-4aaa-8aaa-444444444445';
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        const FROM = new Date('2026-11-02T00:00:00.000Z');
+        // The leaver has the post's Tuesday until the date and another class's lesson at the same time from it: two different weeks, no clash.
+        arrange({
+          requirements: [requirement({ teacherId: SUCCESSOR, lessonsPerWeek: 2, _count: { handoverPosts: 1 } })],
+          lockedLessons: [
+            lockedLesson({ id: 'before', endDate: UNTIL }),
+            lockedLesson({ id: 'after', teacherId: SUCCESSOR, startDate: FROM }),
+            lockedLesson({ id: 'other', subjectId: '22222222-aaaa-4aaa-8aaa-222222222223', studentGroupId: EXTRA_GROUP_ID, startDate: FROM }),
+          ],
+        });
+        tx.teacherHandoverPost.findMany.mockResolvedValue([
+          { requirementId: REQ_ID, fromDate: FROM, fromTeacherId: TEACHER_ID, toTeacherId: SUCCESSOR, beforeTeacherId: TEACHER_ID, beforeCoTeacherId: null, shares: [] },
+        ]);
+        echoEngine();
+
+        await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+
+        const [before, after, other] = postedPayload().fixedLessons!;
+        expect(before!.teacherId).not.toBe(after!.teacherId);
+        expect(before!.teacherId).toBe(other!.teacherId);
+        expect(postedPayload().requirements.map((entry) => entry.teacherId)).toEqual([after!.teacherId]);
+      });
+    });
+
     describe('Restid i generatorn', () => {
       const SITE_N = '55555555-aaaa-4aaa-8aaa-555555555551';
       const SITE_S = '55555555-aaaa-4aaa-8aaa-555555555552';
