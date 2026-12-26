@@ -591,4 +591,18 @@ describe("the posts that change teacher from a date ahead", () => {
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(10);
     expect(within(dialog).getByText("weekCheck.handover.more(3)")).toBeInTheDocument();
   });
+
+  it.each([
+    [10, null],
+    [11, "weekCheck.handover.more(1)"],
+  ])("lists ten and says nothing of more until there are more: %i posts", (count, more) => {
+    const many = Array.from({ length: count }, (_, n) => ({ groupName: `7${n}`, subjectName: "Matematik", from: "2027-01-11" }));
+    render(<WeekCheckPanel {...props(result({ handovers: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(10);
+    const said = within(dialog).queryByText(/^weekCheck\.handover\.more/);
+    if (more === null) expect(said).toBeNull();
+    else expect(said).toHaveTextContent(more);
+  });
 });
