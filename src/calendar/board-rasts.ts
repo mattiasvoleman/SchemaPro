@@ -44,3 +44,18 @@ export function rastBlocksOf(rasts: readonly RastRow[], years: { min: number; ma
 export function rastHit(blocks: readonly RastBlock[], start: number, end: number): RastBlock | null {
   return blocks.find((block) => start < block.end && block.start < end) ?? null;
 }
+
+interface Hours {
+  startMinutes: number;
+  endMinutes: number;
+}
+
+const minutesOnBlock = (block: RastBlock, { startMinutes, endMinutes }: Hours): number => Math.max(0, Math.min(endMinutes, block.end) - Math.max(startMinutes, block.start));
+
+/**
+ * The first block a lesson at `now` lies on more than it did `before` (the same class's lesson on the same day; null: the lesson is new there), or null. What a person's own change is told
+ * is what it brings in: a lesson that stood on a rast already and takes no more of it says nothing new. A proposal is refused any block it lies on (rastHit).
+ */
+export function rastTaken(blocks: readonly RastBlock[], now: Hours, before: Hours | null): RastBlock | null {
+  return blocks.find((block) => minutesOnBlock(block, now) > (before ? minutesOnBlock(block, before) : 0)) ?? null;
+}

@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, isDatedLesson, type CapLesson, type CapWeek } from './board-day-cap';
-import { rastBlocksOf, rastHit, type RastBlock } from './board-rasts';
+import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from './board-rasts';
 import type { ConflictReads } from './conflict-reads';
 import type { JudgeItem, JudgeWorld, LessonRefusalParams } from './lesson-judge';
 import { LUNCH_SETTING_SELECT, readDayEntries, type DayEntry } from './lunch-break-reads';
@@ -27,8 +27,8 @@ export interface DayRuleWarning {
 }
 
 export interface DayRuleFinding {
-  /** The rast the lesson lies on: className, day, rast, start, end (the school's own clock). */
-  rast?: LessonRefusalParams;
+  /** The rasts the lesson lies on: className, day, rast, start, end (the school's own clock). The first only for a proposal, which is refused for it; every class the change brings on one for a person. */
+  rasts?: LessonRefusalParams[];
   /** Every group the change brings past the cap: className, day, count, cap. */
   dayCap?: LessonRefusalParams[];
 }
@@ -47,9 +47,18 @@ export interface DayRuleInput {
   held?: ConflictReads | undefined;
   /** The caller counts "Max lektioner per dag" itself (mass-edit.service.ts, board-fill.service.ts), so no day is read for it here. */
   capByCaller?: boolean;
+  /** The place is the machine's: it is refused the first rast it lies on, whether or not the lesson lay there before. A person's change is told only what it brings in. */
+  proposal?: boolean;
 }
 
 const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
+
+/** Where the class had the lesson on the day the change lays it on, or null: it is new to the class's day. */
+function heldBefore(item: JudgeItem, groupId: string): JudgeItem['stands'] | null {
+  const { candidate, stands } = item;
+  if (!stands || stands.dayOfWeek !== candidate.dayOfWeek) return null;
+  return groupId === item.lesson.studentGroupId || (stands.extraGroupIds ?? []).includes(groupId) ? stands : null;
+}
 
 /** A change that lays the lesson somewhere a rast can be: new, or moved in the day, or given a group it did not have. */
 function takesTheHour(item: JudgeItem): boolean {
@@ -91,10 +100,11 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
       for (const groupId of groups) {
         const span = spans.get(groupId);
         if (!span) continue;
-        const hit = rastHit(rastBlocksOf(rasts, { min: span[0], max: span[1] }, day), candidate.startMinutes, candidate.endMinutes);
+        const blocks = rastBlocksOf(rasts, { min: span[0], max: span[1] }, day);
+        const hit = input.proposal === true ? rastHit(blocks, candidate.startMinutes, candidate.endMinutes) : rastTaken(blocks, candidate, heldBefore(item, groupId) ?? null);
         if (!hit) continue;
         hits.push({ index, groupId, rast: hit });
-        break;
+        if (input.proposal === true) break;
       }
     }
 
@@ -131,7 +141,7 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
     const day = items[hit.index]!.candidate.dayOfWeek;
     const className = names.get(hit.groupId) ?? '';
     const finding = found.get(hit.index) ?? {};
-    if (hit.rast) finding.rast = { className, day, rast: hit.rast.name, start: hit.rast.from, end: hit.rast.to };
+    if (hit.rast) (finding.rasts ??= []).push({ className, day, rast: hit.rast.name, start: hit.rast.from, end: hit.rast.to });
     else (finding.dayCap ??= []).push({ className, day, count: hit.count!, cap: cap! });
     found.set(hit.index, finding);
   }

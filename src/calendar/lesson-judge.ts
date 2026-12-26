@@ -758,18 +758,20 @@ export async function judgeLessons(
       tx,
       world,
       items,
-      indexes: boardItems.filter((index) => moved[index]),
+      // A change of the weeks alone moves nothing and still brings the lesson to weeks it was not in: the day maximum of those weeks is asked (`placementChanged` reads the dates, not odd or even weeks).
+      indexes: boardItems.filter((index) => moved[index] || items[index]!.candidate.recurrence !== items[index]!.stands!.recurrence),
       spansOf: (item) => boardsOfDays.get(item.candidate.dayOfWeek)!.spans,
       reads: options.reads ?? readsOfTransaction(tx),
       held: options.reads,
       ...(options.capByCaller === true ? { capByCaller: true } : {}),
+      ...(options.proposal === true ? { proposal: true } : {}),
     });
-    for (const [index, { rast, dayCap }] of found) {
+    for (const [index, { rasts, dayCap }] of found) {
       if (options.proposal === true) {
-        if (rast) refusals[index]!.push({ reason: 'RAST', params: rast });
+        for (const params of rasts ?? []) refusals[index]!.push({ reason: 'RAST', params });
         for (const params of dayCap ?? []) refusals[index]!.push({ reason: 'DAY_CAP', params });
       } else {
-        dayRules.set(index, [...(rast ? [{ code: LESSON_ON_RAST, params: rast } as const] : []), ...(dayCap ?? []).map((params) => ({ code: DAY_CAP_PASSED, params }) as const)]);
+        dayRules.set(index, [...(rasts ?? []).map((params) => ({ code: LESSON_ON_RAST, params }) as const), ...(dayCap ?? []).map((params) => ({ code: DAY_CAP_PASSED, params }) as const)]);
       }
     }
   }

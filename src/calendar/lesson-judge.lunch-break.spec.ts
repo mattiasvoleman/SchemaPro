@@ -84,6 +84,7 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       select: {
         id: true,
         studentGroupId: true,
+        subjectId: true,
         startTime: true,
         endTime: true,
         exemptFrom: true,

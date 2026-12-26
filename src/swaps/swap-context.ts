@@ -1,11 +1,12 @@
 import { toNioarigSpan } from '../common/grade-numbering';
+import { placementKey } from '../common/placement-locks';
 import { hasDistributionRule } from '../common/subject-distribution';
 import { pupilCohortsOf, lockMarginOf } from '../optimization/pupil-cohorts';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, type CapLesson, type CapWeek } from '../calendar/board-day-cap';
-import { rastBlocksOf, rastHit, type RastBlock } from '../calendar/board-rasts';
+import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from '../calendar/board-rasts';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
 import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
@@ -178,11 +179,15 @@ export class SwapContext {
     }
 
     // A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts).
-    const written = new Set(data.lessons.filter((lesson) => lesson.placedOnly === true).map((lesson) => `${lesson.studentGroupId}|${lesson.dayOfWeek}|${lesson.startMinutes}|${lesson.endMinutes}|${lesson.recurrence}`));
+    const written = new Set(
+      data.lessons
+        .filter((lesson) => lesson.placedOnly === true)
+        .map((lesson) => `${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`),
+    );
     for (const row of data.maxLessonsPerDay == null ? [] : data.placementLocks) {
       const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
       for (const groupId of row.groupIds) {
-        if (written.has(`${groupId}|${row.dayOfWeek}|${row.startMinutes}|${row.endMinutes}|${recurrence}`)) continue;
+        if (written.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, recurrence, row.window?.startDate, row.window?.endDate)}`)) continue;
         const key = `${groupId}|${row.dayOfWeek}`;
         const list = this.rowsByGroupDay.get(key) ?? [];
         list.push({ startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
@@ -550,18 +555,31 @@ export class SwapContext {
    * A group whose years are unknown is reached by none, as by no frame.
    */
   rastAt(groups: readonly string[], to: SwapSlot): { groupId: string; rast: RastBlock } | null {
-    const rasts = this.data.rasts;
-    if (!rasts || rasts.length === 0) return null;
     for (const groupId of groups) {
-      const span = this.spans.get(groupId);
-      if (!span) continue;
-      const key = `${span[0]}-${span[1]}|${to.dayOfWeek}`;
-      let blocks = this.rastBlocks.get(key);
-      if (!blocks) this.rastBlocks.set(key, (blocks = rastBlocksOf(rasts, { min: span[0], max: span[1] }, to.dayOfWeek)));
-      const rast = rastHit(blocks, to.startMinutes, to.endMinutes);
+      const rast = rastHit(this.rastBlocksFor(groupId, to.dayOfWeek), to.startMinutes, to.endMinutes);
       if (rast) return { groupId, rast };
     }
     return null;
+  }
+
+  /** For a person's own change: every class of the lesson the move lays on a rast, or on more of one, than it had (rastTaken). */
+  rastsTakenBy(lesson: SwapLesson, to: SwapSlot): Array<{ groupId: string; rast: RastBlock }> {
+    const now = this.unplacedIds.has(lesson.id) ? undefined : this.lessonById.get(lesson.id);
+    const before = now && now.dayOfWeek === to.dayOfWeek ? now : null;
+    return [...new Set([lesson.studentGroupId, ...lesson.extraGroupIds])].flatMap((groupId) => {
+      const rast = rastTaken(this.rastBlocksFor(groupId, to.dayOfWeek), to, before);
+      return rast ? [{ groupId, rast }] : [];
+    });
+  }
+
+  private rastBlocksFor(groupId: string, dayOfWeek: number): RastBlock[] {
+    const rasts = this.data.rasts;
+    const span = this.spans.get(groupId);
+    if (!rasts || rasts.length === 0 || !span) return [];
+    const key = `${span[0]}-${span[1]}|${dayOfWeek}`;
+    let blocks = this.rastBlocks.get(key);
+    if (!blocks) this.rastBlocks.set(key, (blocks = rastBlocksOf(rasts, { min: span[0], max: span[1] }, dayOfWeek)));
+    return blocks;
   }
 
   /**

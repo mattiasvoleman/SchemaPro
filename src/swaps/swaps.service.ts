@@ -219,7 +219,7 @@ const WEEKDAY_MAX = 7;
 type ClashOf = MasterLessonConflict & { requirement: string; groupIds: string[]; slot: SwapSlot };
 
 /**
- * The rasts a person's own change lays a lesson on, and the days it brings past "Max lektioner per dag" (LESSON_ON_RAST, DAY_CAP_PASSED): the preview's and the apply's one reading. A proposal
+ * The rasts a person's own change brings a lesson onto, and the days it brings past "Max lektioner per dag" (LESSON_ON_RAST, DAY_CAP_PASSED): the preview's and the apply's one reading. A proposal
  * that passed lays none (SwapContext.boardRefusal refuses it), so only an own change has anything to say.
  */
 function dayRulesTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): DayRuleWarning[] {
@@ -228,12 +228,11 @@ function dayRulesTakenByMoves(context: SwapContext, moves: readonly SwapMove[]):
     return lesson ? [{ lesson, to: move.to }] : [];
   });
   const leaving = new Set(moves.map((move) => move.lessonId));
-  const rasts = landings.flatMap(({ lesson, to }): DayRuleWarning[] => {
-    const stands = context.lessonById.get(lesson.id)!;
-    if (stands.dayOfWeek === to.dayOfWeek && stands.startMinutes === to.startMinutes && stands.endMinutes === to.endMinutes) return [];
-    const found = context.rastAt([lesson.studentGroupId, ...lesson.extraGroupIds], to);
-    return found ? [{ code: LESSON_ON_RAST, params: { className: context.groupName(found.groupId), day: to.dayOfWeek, rast: found.rast.name, start: found.rast.from, end: found.rast.to } }] : [];
-  });
+  const rasts = landings.flatMap(({ lesson, to }) =>
+    context
+      .rastsTakenBy(lesson, to)
+      .map(({ groupId, rast }): DayRuleWarning => ({ code: LESSON_ON_RAST, params: { className: context.groupName(groupId), day: to.dayOfWeek, rast: rast.name, start: rast.from, end: rast.to } })),
+  );
   const caps = context
     .dayCapPassedBy(landings, leaving)
     .map(({ groupId, dayOfWeek, count, cap }): DayRuleWarning => ({ code: DAY_CAP_PASSED, params: { className: context.groupName(groupId), day: dayOfWeek, count, cap } }));

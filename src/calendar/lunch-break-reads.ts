@@ -1,6 +1,7 @@
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
+import { placementKey } from '../common/placement-locks';
 import { keptByGenerera } from '../optimization/preserved-lessons';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
@@ -110,6 +111,7 @@ export const LUNCH_SETTING_SELECT = { lunchEnabled: true, lunchStartTime: true, 
 const STANDING = {
   id: true,
   studentGroupId: true,
+  subjectId: true,
   startTime: true,
   endTime: true,
   exemptFrom: true,
@@ -161,16 +163,17 @@ export async function readDayEntries(tx: PrismaClient, input: { academicYearId: 
     endDate: day(row.endDate),
     recurrence: row.recurrence ?? null,
   }));
-  // A lesson written from a förläggning and kept by nothing else stands for its row: the two are one lesson of the day.
+  // A lesson written from a förläggning and kept by nothing else stands for its row: the two are one lesson of the day. Its subject and its weeks are its post's, so that a row of another
+  // post at the same time (the spring term's beside the autumn's) is a lesson of its own.
   const written = new Set(
     rows
       .filter((row) => row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && (row._count?.participants ?? 0) === 0)
-      .map((row) => `${row.studentGroupId}|${hold(row.startTime)}|${hold(row.endTime)}|${row.recurrence ?? 'ALL_WEEKS'}`),
+      .map((row) => placementKey(row.studentGroupId, row.subjectId, hold(row.startTime), hold(row.endTime), row.recurrence, day(row.startDate), day(row.endDate))),
   );
   for (const row of placements) {
     if (row.dayOfWeek !== weekday) continue;
     const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
-    if (row.groupIds.every((groupId) => written.has(`${groupId}|${row.startMinutes}|${row.endMinutes}|${recurrence}`))) continue;
+    if (row.groupIds.every((groupId) => written.has(placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, recurrence, row.window?.startDate, row.window?.endDate)))) continue;
     entries.push({ id: row.id, groupIds: [...row.groupIds], startMinutes: row.startMinutes, endMinutes: row.endMinutes, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
   }
   return entries;
