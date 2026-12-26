@@ -197,6 +197,7 @@ describe('mergedBackHalves: a half that was published and has been taken away, a
     extraGroupIds: [],
     studentIds: [],
     teacherId: 'other',
+    coTeacherId: null,
     roomId: null,
     dayOfWeek: 3,
     startTime: new Date('1970-01-01T10:00:00.000Z'),
@@ -255,7 +256,7 @@ describe('mergedBackHalves: a half that was published and has been taken away, a
 
 describe('takeBackHalfRows', () => {
   const entry = (id: string, donor: string, start: string | null, end: string | null): Parameters<typeof takeBackHalfRows>[1][number] => ({
-    half: { masterLessonId: id, splitOfId: donor, subjectId: 's', studentGroupId: 'c', extraGroupIds: [], studentIds: [], teacherId: null, roomId: null, dayOfWeek: 3, startTime: new Date(0), endTime: new Date(0), recurrence: 'ALL_WEEKS', startDate: day(start), endDate: day(end), isParked: false },
+    half: { masterLessonId: id, splitOfId: donor, subjectId: 's', studentGroupId: 'c', extraGroupIds: [], studentIds: [], teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 3, startTime: new Date(0), endTime: new Date(0), recurrence: 'ALL_WEEKS', startDate: day(start), endDate: day(end), isParked: false },
     donor: master(donor),
   });
 

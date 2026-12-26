@@ -676,6 +676,16 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-dela-lektion-aterstall.ts
 
+      # A CO-TEACHER changed, added or removed reaches the rows ahead (lesson-teacher-rows.ts), in Direkt and in Utkast with a publication: the swap and the
+      # promotion keep a lead, a vikarie's row and a marked one stand, the day's own room and a co-teacher taken off for the day too, Ångra, the split from a
+      # week, a lesson remade under a new id, and a co-teacher named as lead is on the row once, so the school can publish on. It builds its own schools
+      # (slug probe-medlarare-*) and drops them.
+      - name: Medlärare probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-medlarare.ts
+
       # propagateTemplateChange skriver raderna som mängduttalanden (E9, satserna per rad): the old function (a copy of it as it was) and the new one run on the same random
       # worlds, each rolled back, and the whole tables of the school are compared row by row (a vikarie, a room for the day, a note, a log, attendance, a cancellation, a
       # clock that has come apart, a LEAD that is not the template's, the past, closures of the teacher and the room, lov); and the statements of a change do not depend

@@ -1,5 +1,5 @@
 import { zonedTimeToUtc } from '../common/utils/time';
-import { crossesWeekEdge, settlePendingRemovals } from './draft-publish';
+import { adoptedRowsFollowTheirLesson, crossesWeekEdge, settlePendingRemovals, type LessonPlace } from './draft-publish';
 
 describe('crossesWeekEdge (PUB_WEEK_SPLIT)', () => {
   const MON = 1;
@@ -191,5 +191,61 @@ describe('settlePendingRemovals in a big school', () => {
     expect(result).toMatchObject({ adopted: 0, removed: 25 });
     expect(sent.filter((sql) => /DELETE FROM "CalendarLessons" c\s+WHERE c."id" = ANY/.test(sql))).toHaveLength(1);
     expect(sent.filter((sql) => /FROM "LessonPupilMoves"/.test(sql))).toHaveLength(1);
+  });
+});
+
+describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
+  const place = (coTeacherId: string | null, teacherId = 'lead'): LessonPlace => ({ roomId: null, teacherId, coTeacherId });
+  const window = { schoolId: 'school', now: new Date('2026-10-01T06:00:00.000Z') };
+
+  /** The transaction: `freed` is what the DELETE of the published co-teacher answers. Answers the statements sent, as [first words, values]. */
+  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>, freed: string[]) => {
+    const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
+    const take = (query: { strings: readonly string[]; values: unknown[] }) => {
+      const text = query.strings.join('?').trim().replace(/\s+/g, ' ');
+      sent.push({ head: text.split(' ').slice(0, 3).join(' '), text, values: query.values });
+      return text;
+    };
+    const tx = {
+      $queryRaw: jest.fn(async (query: never) => (take(query).startsWith('DELETE') ? freed.map((id) => ({ id })) : [])),
+      $executeRaw: jest.fn(async (query: never) => {
+        take(query);
+        return 0;
+      }),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    };
+    await adoptedRowsFollowTheirLesson(tx as never, window, adopted);
+    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers'));
+  };
+
+  it('takes the published co-teacher off and puts the new one on the rows it came off, and on those of a lesson that had none', async () => {
+    const [removed, given, ...rest] = await run(
+      [
+        { id: 'had', was: place('b'), now: place('c') },
+        { id: 'kept', was: place('b'), now: place('c') },
+        { id: 'none', was: place(null), now: place('c') },
+      ],
+      ['had'],
+    );
+    expect(removed!.head).toBe('DELETE FROM "CalendarLessonTeachers"');
+    expect(removed!.values).toEqual(expect.arrayContaining([['had', 'kept'], ['b', 'b']]));
+    expect(given!.head).toBe('INSERT INTO "CalendarLessonTeachers"');
+    // 'kept' had somebody else, or nobody, beside since it was published: it is left as it is.
+    expect(given!.values).toEqual(expect.arrayContaining([['had', 'none'], ['c', 'c']]));
+    expect(given!.text).toContain("'ASSISTANT'");
+    expect(rest).toEqual([]);
+  });
+
+  it('only takes off a co-teacher the lesson has no longer, and sends nothing about the lead', async () => {
+    const sent = await run([{ id: 'had', was: place('b'), now: place(null) }], ['had']);
+    expect(sent.map((statement) => statement.head)).toEqual(['DELETE FROM "CalendarLessonTeachers"']);
+  });
+
+  it('takes a new lead\'s co-teacher assignment off before it is put there as lead', async () => {
+    const sent = await run([{ id: 'had', was: place(null, 'a'), now: place(null, 'b') }], ['had']);
+    const deleted = sent.findIndex((statement) => statement.text.includes('t."role" = \'ASSISTANT\''));
+    const inserted = sent.findIndex((statement) => statement.head === 'INSERT INTO "CalendarLessonTeachers"');
+    expect(deleted).toBeGreaterThanOrEqual(0);
+    expect(inserted).toBeGreaterThan(deleted);
   });
 });

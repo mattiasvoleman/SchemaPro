@@ -90,6 +90,11 @@ describe('carryDraft: the lessons it holds before its first write', () => {
     expect(await heldBy([moved, same], [snapshotOf(master('a')), snapshotOf(same)])).toEqual(['a']);
   });
 
+  it('holds a lesson whose co-teacher alone the draft has changed: its rows are given the new one', async () => {
+    const taught = master('e', { coTeacherId: 'beside' });
+    expect(await heldBy([taught], [snapshotOf(master('e'))])).toEqual(['e']);
+  });
+
   it('holds a lesson whose extra classes or named pupils alone have changed: its rows are rewritten', async () => {
     const audience = master('c', { extraGroups: [{ studentGroupId: 'other' }] });
     expect(await heldBy([audience], [snapshotOf(master('c'))])).toEqual(['c']);

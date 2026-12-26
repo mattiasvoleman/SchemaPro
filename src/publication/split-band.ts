@@ -180,6 +180,7 @@ export interface SnapshotHalf {
   extraGroupIds: readonly string[];
   studentIds: readonly string[];
   teacherId: string | null;
+  coTeacherId: string | null;
   roomId: string | null;
   dayOfWeek: number;
   startTime: Date;

@@ -2,6 +2,9 @@
  * propagateTemplateChange AS IT WAS before the writes became set statements (E9, satserna per rad): a copy of the function WITH g551's patches 01 (onlyDrift leaves a klasslärare's OCCASION_MOVE) and 03 (dayMoved), kept to be held against the new one.
  * probe-propagera.ts runs both on the same random worlds and compares the whole tables, row by row. Not used by the product. When the rules of the function change on
  * purpose, change this copy the same way, so that the probe still says what it is meant to: that the set statements write what the single ones did.
+ *
+ * Changed since, the same way (the co-teacher follows, lesson-teacher-rows.ts): a row's assignments are written one statement at a time, by the rules as they stand there, but
+ * from this copy's own reading of them.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { zonedTimeToUtc } from '../../src/common/utils/time';
@@ -101,6 +104,45 @@ export async function propagateTemplateChangeLegacy(
     });
   };
 
+  const coChanged = before.coTeacherId !== undefined && after.coTeacherId !== undefined && before.coTeacherId !== after.coTeacherId;
+  /** 'update': the rows written by the loop, whose teachers were written with them. */
+  const written = new Set<string>();
+  /** 'update': the lesson's teachers on one row no vikarie holds; whether its co-teacher assignment changed. */
+  const teach = async (calendarLessonId: string): Promise<boolean> => {
+    if ((await tx.calendarLessonTeacher.count({ where: { calendarLessonId, role: 'SUBSTITUTE' } })) > 0) return false;
+    let changed = 0;
+    if (coChanged) {
+      const others = after.coTeacherId ? { teacherId: { not: after.coTeacherId } } : {};
+      changed += (await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId, role: 'ASSISTANT', ...others } })).count;
+    }
+    if (after.teacherId !== before.teacherId) {
+      // The new lead's own co-teacher assignment goes with the old lead's.
+      await tx.calendarLessonTeacher.deleteMany({
+        where: { calendarLessonId, OR: [{ role: 'LEAD' }, ...(after.teacherId ? [{ role: 'ASSISTANT' as const, teacherId: after.teacherId }] : [])] },
+      });
+      if (after.teacherId) {
+        await tx.$executeRaw`
+          INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+          SELECT ${schoolId}::uuid, ${calendarLessonId}::uuid, ${after.teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
+           WHERE NOT EXISTS (
+                   SELECT 1 FROM "CalendarLessonTeachers" x
+                    WHERE x."calendarLessonId" = ${calendarLessonId}::uuid
+                      AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${after.teacherId}::uuid))
+        `;
+      }
+    }
+    if (coChanged && after.coTeacherId) {
+      changed += await tx.$executeRaw`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+        SELECT ${schoolId}::uuid, ${calendarLessonId}::uuid, ${after.coTeacherId}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
+         WHERE NOT EXISTS (
+                 SELECT 1 FROM "CalendarLessonTeachers" x
+                  WHERE x."calendarLessonId" = ${calendarLessonId}::uuid AND x."teacherId" = ${after.coTeacherId}::uuid)
+      `;
+    }
+    return changed > 0;
+  };
+
   for (const calendarLesson of futureLessons) {
     const newDate = new Date(calendarLesson.date);
     const shift = publishing
@@ -163,31 +205,9 @@ export async function propagateTemplateChangeLegacy(
       // Only a row that changes day can land on one an avbokning holds.
       if (dateString !== calendarLesson.date.toISOString().slice(0, 10)) landedOn.push(dateString);
 
-      // Keep the LEAD teacher assignment in sync with the template — except
-      // on a lesson a vikarie has been assigned to. assignSubstitute replaced
-      // every row of that lesson with one SUBSTITUTE row; writing the new
-      // lead beside it put two teachers on a lesson one person held, and the
-      // staffing reconciliation would credit both (it now reads such a LEAD
-      // as DISPLACED, for rows written before this). And when the new lead IS
-      // the vikarie, the unique (calendarLessonId, teacherId) made the whole
-      // PATCH a P2002. So the LEAD is written only when the lesson has no
-      // SUBSTITUTE row and the new teacher no row of their own on it: one
-      // statement, as the create it replaces.
-      if (after.teacherId !== before.teacherId) {
-        await tx.calendarLessonTeacher.deleteMany({
-          where: { calendarLessonId: calendarLesson.id, role: 'LEAD' },
-        });
-        if (after.teacherId) {
-          await tx.$executeRaw`
-            INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-            SELECT ${schoolId}::uuid, ${calendarLesson.id}::uuid, ${after.teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
-             WHERE NOT EXISTS (
-                     SELECT 1 FROM "CalendarLessonTeachers" x
-                      WHERE x."calendarLessonId" = ${calendarLesson.id}::uuid
-                        AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${after.teacherId}::uuid))
-          `;
-        }
-      }
+      // Keep the teacher assignments in sync with the template — except on a lesson a vikarie has been assigned to (`teach`).
+      written.add(calendarLesson.id);
+      if (after.teacherId !== before.teacherId || coChanged) await teach(calendarLesson.id);
       continue;
     }
 
@@ -240,17 +260,40 @@ export async function propagateTemplateChangeLegacy(
 
     const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
     const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
+    const assistants = row.teachers.filter((teacher) => teacher.role === 'ASSISTANT').map((teacher) => teacher.teacherId);
+    const coFollows = !substituted && coChanged && (before.coTeacherId === null ? assistants.length === 0 : assistants.includes(before.coTeacherId!));
+    if (coFollows && before.coTeacherId) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: before.coTeacherId } });
+    }
     if (
       after.teacherId !== before.teacherId &&
       !substituted &&
       (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId)
     ) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
-      if (after.teacherId && !row.teachers.some((teacher) => teacher.teacherId === after.teacherId)) {
+      await tx.calendarLessonTeacher.deleteMany({
+        where: { calendarLessonId: row.id, OR: [{ role: 'LEAD' }, ...(after.teacherId ? [{ role: 'ASSISTANT' as const, teacherId: after.teacherId }] : [])] },
+      });
+      if (after.teacherId) {
         await tx.calendarLessonTeacher.create({
           data: { schoolId, calendarLessonId: row.id, teacherId: after.teacherId, role: 'LEAD' },
         });
       }
+    }
+    if (coFollows && after.coTeacherId) {
+      await tx.$executeRaw`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+        SELECT ${schoolId}::uuid, ${row.id}::uuid, ${after.coTeacherId}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
+         WHERE NOT EXISTS (
+                 SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = ${row.id}::uuid AND x."teacherId" = ${after.coTeacherId}::uuid)
+      `;
+    }
+  }
+
+  // 'update': a new co-teacher is written on the rows the loop left as they were (onlyDrift), and each it changes is counted.
+  if (!publishing && coChanged) {
+    const taken = new Set(stale);
+    for (const calendarLesson of futureLessons) {
+      if (!written.has(calendarLesson.id) && !taken.has(calendarLesson.id) && (await teach(calendarLesson.id))) moved++;
     }
   }
 
