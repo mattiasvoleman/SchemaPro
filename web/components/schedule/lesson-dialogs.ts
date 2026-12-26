@@ -47,6 +47,8 @@ export { TrayHead, TrayPanel } from "@/components/schedule/tray";
 export { ViewControls } from "@/components/schedule/view-controls";
 // Lägg det som går (E7a): the button in the board's toolbar, drawn beside the tray's head. The dialog it opens is its own import, fetched when the button is first pressed.
 export { FillHead } from "@/components/schedule/fill-head";
+// Lägg ett första schema (F1c): the button in the board's toolbar, which follows a run whether or not the panel is open. The panel is its own import (timetable-lazy.ts).
+export { FirstScheduleHead } from "@/components/schedule/first-schedule-head";
 // The sentence of a refusal (lib/use-api-error-text.ts). The dialogs above already carry lib/api-error-text.ts and the tables it speaks from (form-field, publication-messages), and a chunk Turbopack builds on
 // request copies what the page does not carry: a second import of it from the page's hooks was a second copy, fetched twice on every visit. From here the page has it in the one.
 export { apiErrorText } from "@/lib/api-error-text";

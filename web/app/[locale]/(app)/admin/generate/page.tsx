@@ -1342,6 +1342,16 @@ export default function GeneratePage() {
             </p>
           ) : null}
 
+          {/* The other way on after a time-out (F1c): the board lays the lessons one at a time, itself. */}
+          {solverStatus === "TIMEOUT" ? (
+            <p className="max-w-prose text-sm text-foreground" data-testid="generate-first-schedule" data-writes="SCHEMALAGGNING">
+              {t("firstScheduleOffer")}{" "}
+              <Link href={`${boardHref}${boardHref.includes("?") ? "&" : "?"}first=1`} className="font-medium underline underline-offset-4">
+                {t("firstScheduleLink")}
+              </Link>
+            </p>
+          ) : null}
+
           {offersBestEffort ? (
             <p className="max-w-prose text-sm text-foreground">
               {t("bestEffortOffer")}{" "}

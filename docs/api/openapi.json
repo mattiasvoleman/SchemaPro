@@ -11312,7 +11312,11 @@
         },
         "x-roles": [
           "SCHOOL_ADMIN"
-        ]
+        ],
+        "x-rate-limit": {
+          "limit": 6000,
+          "ttlSeconds": 60
+        }
       },
       "post": {
         "tags": [
