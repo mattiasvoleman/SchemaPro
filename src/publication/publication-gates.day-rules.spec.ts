@@ -49,7 +49,7 @@ const given = ({ rasts = [] as unknown[], cap = null as number | null, lessons =
   tx.masterLesson.findMany.mockResolvedValue(lessons.map(row) as never);
 };
 
-const ask = () => dayRulesFindings(tx as unknown as PrismaClient, testUser(), 'y26', 'school', RANGE);
+const ask = (range = RANGE) => dayRulesFindings(tx as unknown as PrismaClient, testUser(), 'y26', 'school', range);
 
 beforeEach(() => {
   tx = createTxMock();
@@ -121,5 +121,37 @@ describe('dayRulesFindings, PUB_DAY_CAP', () => {
     given({});
     await expect(ask()).resolves.toEqual([]);
     expect(tx.masterLesson.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ISO week 34 of 2026 (from 17 August) is even, week 35 odd: a publication of one week counts that week's lessons alone (g805 F5).
+describe('a range of one week counts the odd or the even lessons of that week only', () => {
+  const even = { from: '2026-08-17', to: '2026-08-21' };
+  const odd = { from: '2026-08-24', to: '2026-08-28' };
+  const lessons: LessonSeed[] = [
+    { id: 'a', start: '08:00', end: '09:00' },
+    { id: 'b', start: '10:00', end: '11:00' },
+    { id: 'c', start: '13:00', end: '14:00', recurrence: 'EVEN_WEEKS' },
+  ];
+  const counts = async (range: { from: string; to: string }) => Object.fromEntries((await ask(range)).map((finding) => [finding.code, finding.count]));
+
+  it('PUB_DAY_CAP', async () => {
+    given({ cap: 2, lessons });
+    await expect(counts(odd)).resolves.toEqual({ PUB_DAY_CAP: 0 });
+    await expect(counts(even)).resolves.toEqual({ PUB_DAY_CAP: 1 });
+    await expect(counts({ from: even.from, to: odd.to })).resolves.toEqual({ PUB_DAY_CAP: 1 });
+  });
+
+  it('PUB_RAST', async () => {
+    given({ rasts: [RAST], lessons: [{ id: 'on', start: '09:00', end: '10:00', recurrence: 'EVEN_WEEKS' }] });
+    // A week with no lesson at all has nothing to say of a rast.
+    await expect(counts(odd)).resolves.toEqual({});
+    await expect(counts(even)).resolves.toEqual({ PUB_RAST: 1 });
+  });
+
+  it('a lesson of a weekday the range does not reach is not in it', async () => {
+    given({ rasts: [RAST], lessons: [{ id: 'on', day: 5, start: '09:00', end: '10:00' }] });
+    await expect(counts({ from: odd.from, to: '2026-08-27' })).resolves.toEqual({});
+    await expect(counts(odd)).resolves.toEqual({ PUB_RAST: 1 });
   });
 });

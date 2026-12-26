@@ -5,6 +5,7 @@ import { EXEMPTION_WORDS, exemptionsOf } from '../calendar/lesson-exemption';
 import { capWeeksFor, capWeeksOfYear, isDatedLesson, mostOnDay, type CapWeek } from '../calendar/board-day-cap';
 import { rastBlocksOf, rastHit } from '../calendar/board-rasts';
 import { gradeNumberingOf } from '../calendar/lesson-judge';
+import { runsBetween } from '../calendar/lesson-recurrence';
 import { readLunchBreakRule } from '../calendar/lunch-break-reads';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
@@ -565,8 +566,11 @@ export async function dayRulesFindings(
       extraGroups: { select: { studentGroupId: true, studentGroup: { select: { name: true } } } },
     },
   });
-  // What this publication writes: a lesson with a window of its own that does not reach the range is not in it.
+  // What this publication writes: the lessons with a date of theirs in the range (their weekday, their dates, odd or even weeks), as the lunch break's check reads them.
+  const from = new Date(`${range.from}T00:00:00.000Z`);
+  const to = new Date(`${range.to}T00:00:00.000Z`);
   const lessons = rows
+    .filter((row) => runsBetween(row, row.dayOfWeek, from, to))
     .map((row) => ({
       id: row.id,
       day: row.dayOfWeek,
@@ -578,7 +582,6 @@ export async function dayRulesFindings(
       subject: row.subject.name,
       groups: [{ id: row.studentGroupId, name: row.studentGroup.name }, ...row.extraGroups.map((extra) => ({ id: extra.studentGroupId, name: extra.studentGroup.name }))],
     }))
-    .filter((lesson) => (lesson.startDate === null || lesson.startDate <= range.to) && (lesson.endDate === null || lesson.endDate >= range.from))
     .sort((a, b) => a.day - b.day || a.start - b.start || a.groups[0]!.name.localeCompare(b.groups[0]!.name, 'sv') || (a.id < b.id ? -1 : 1));
 
   const findings: GateFinding[] = [];
