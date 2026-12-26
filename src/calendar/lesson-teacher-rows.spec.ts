@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   addFollow,
   appendWrites,
@@ -46,7 +46,15 @@ describe('teacherFollow: what a publication changes among one row\'s teachers', 
     ['the co-teacher takes over as lead', [lead('a'), co('b')], of('a', 'b'), of('b'), ['b:LEAD']],
     ['only the lead changed', [lead('a'), co('b')], of('a', 'b'), of('c', 'b'), ['b:ASSISTANT', 'c:LEAD']],
     ['a lesson that had no teacher gets both', [], of(null), of('a', 'c'), ['a:LEAD', 'c:ASSISTANT']],
-    ['the co-teacher was taken off the row for its day: it stays so', [lead('a')], of('a', 'b'), of('a', 'c'), ['a:LEAD']],
+    ['the co-teacher was taken off the row for its day, and the lesson gets another: the new one takes the day, as Direkt writes it', [lead('a')], of('a', 'b'), of('a', 'c'), ['a:LEAD', 'c:ASSISTANT']],
+    ['the lead was taken off the row for its day, and the lesson gets another: the new one takes the day', [co('b')], of('a', 'b'), of('c', 'b'), ['b:ASSISTANT', 'c:LEAD']],
+    ['taken off, and the lesson keeps its teacher: the day stays without', [co('b')], of('a', 'b'), of('a', 'c'), ['c:ASSISTANT']],
+    ['the co-teacher holds a day without its lead and is dropped with nobody in their place: they stay', [co('b')], of('a', 'b'), of('a'), ['b:ASSISTANT']],
+    ['and also when the lesson names its lead for both', [co('b')], of('a', 'b'), of('a', 'a'), ['b:ASSISTANT']],
+    ['the one so held gives way when the lesson names a co-teacher again', [co('b')], of('a'), of('a', 'c'), ['c:ASSISTANT']],
+    ['and when the lesson has named its lead for both in between', [co('b')], of('a', 'a'), of('a', 'c'), ['c:ASSISTANT']],
+    ['but not when the lesson has a new lead, who takes the day', [co('b')], of('a', 'b'), of('c'), ['c:LEAD']],
+    ['nor when the lesson has no lead any more', [co('b')], of('a', 'b'), of(null), []],
     ['the row was given another co-teacher for its day: it keeps them', [lead('a'), co('x')], of('a', 'b'), of('a', 'c'), ['a:LEAD', 'x:ASSISTANT']],
     ['a lesson without a co-teacher leaves a row that has one as it is', [lead('a'), co('x')], of('a'), of('a', 'c'), ['a:LEAD', 'x:ASSISTANT']],
     ['the row was given another lead for its day: it keeps them, and the co-teacher follows', [lead('x'), co('b')], of('a', 'b'), of('c', 'd'), ['d:ASSISTANT', 'x:LEAD']],
@@ -57,6 +65,8 @@ describe('teacherFollow: what a publication changes among one row\'s teachers', 
     ['the lead moves on from a lesson that named them for both: the co-teacher is put back', [lead('b')], of('b', 'b'), of('a', 'b'), ['a:LEAD', 'b:ASSISTANT']],
     ['and to somebody else', [lead('b')], of('b', 'b'), of('c', 'b'), ['b:ASSISTANT', 'c:LEAD']],
     ['a new co-teacher beside one who was named for both', [lead('c')], of('c', 'c'), of('c', 'd'), ['c:LEAD', 'd:ASSISTANT']],
+    ['the co-teacher takes over on a day whose lead a decision took off: they are put there as lead', [co('b')], of('a', 'b'), of('b'), ['b:LEAD']],
+    ['the two change places on such a day: the one who had it keeps it, as lead', [co('b')], of('a', 'b'), of('b', 'a'), ['a:ASSISTANT', 'b:LEAD']],
     ['the lead becomes the co-teacher too: the co-teacher is not listed twice', [lead('a'), co('b')], of('a', 'b'), of('b', 'b'), ['b:LEAD']],
   ];
 
@@ -69,6 +79,10 @@ describe('teacherFollow: what a publication changes among one row\'s teachers', 
     expect(followsNothing(teacherFollow([sub('v')], of('a', 'b'), of('c', 'd')))).toBe(true);
     expect(followsNothing(teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'c')))).toBe(false);
     expect(followsNothing(teacherFollow([lead('a')], of('a'), of(null)))).toBe(false);
+    // A row that has nobody in a role the lesson drops is not counted as changed.
+    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of(null, 'b')))).toBe(true);
+    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of('a')))).toBe(true);
+    expect(followsNothing(teacherFollow([lead('a')], of('a', 'b'), of('a')))).toBe(true);
   });
 });
 
@@ -125,7 +139,7 @@ describe('the writes of many rows', () => {
     it('writes the co-teacher alone in two statements, past every row a vikarie holds, and answers the rows that changed', async () => {
       const client = tx();
       client.$queryRaw.mockResolvedValueOnce([{ id: 'r1' }]).mockResolvedValueOnce([{ id: 'r1' }, { id: 'r2' }]);
-      const changed = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1', 'r2'], null, { to: 'c' });
+      const changed = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1', 'r2'], null, { to: 'c' }, true);
       expect([...changed].sort()).toEqual(['r1', 'r2']);
       expect(client.$executeRaw).not.toHaveBeenCalled();
       expect(client.$queryRaw).toHaveBeenCalledTimes(2);
@@ -133,14 +147,38 @@ describe('the writes of many rows', () => {
 
     it('takes the co-teacher off without putting one there', async () => {
       const client = tx();
-      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], null, { to: null });
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], null, { to: null }, true);
       expect(client.$queryRaw).toHaveBeenCalledTimes(1);
       expect(client.$executeRaw).not.toHaveBeenCalled();
     });
 
+    it('asks in every statement that writes for a register saved since the rows were read, and for a vikarie', async () => {
+      const client = tx();
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: 'd' }, { to: 'c' }, true);
+      const written = [...client.$queryRaw.mock.calls, ...client.$executeRaw.mock.calls].map(([statement]) => (statement as Prisma.Sql).strings.join('?'));
+      expect(written).toHaveLength(4);
+      for (const statement of written) {
+        expect(statement).toContain('NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = ');
+        expect(statement).toContain(`'SUBSTITUTE'`);
+      }
+    });
+
+    it('keeps the co-teacher on a day without its lead, only when they are dropped with nobody in their place and the lesson keeps its lead', async () => {
+      const statement = async (lead: { to: string | null } | null, co: { to: string | null }, lessonHasLead: boolean): Promise<string> => {
+        const client = tx();
+        await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], lead, co, lessonHasLead);
+        return (client.$queryRaw.mock.calls[0]![0] as Prisma.Sql).strings.join('?');
+      };
+      const onlyWhereLed = /AND EXISTS \(SELECT 1 FROM "CalendarLessonTeachers" l WHERE l\."calendarLessonId" = t\."calendarLessonId" AND l\."role" = 'LEAD'\)/;
+      expect(await statement(null, { to: null }, true)).toMatch(onlyWhereLed);
+      expect(await statement(null, { to: 'c' }, true)).not.toMatch(onlyWhereLed);
+      expect(await statement({ to: 'd' }, { to: null }, true)).not.toMatch(onlyWhereLed);
+      expect(await statement(null, { to: null }, false)).not.toMatch(onlyWhereLed);
+    });
+
     it('takes the lead off without putting one there, and names nobody to take beside', async () => {
       const client = tx();
-      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: null }, null);
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: null }, null, false);
       expect(sentBy(client)).toHaveLength(1);
       expect(sentBy(client)[0]!.strings.join('?')).not.toContain(`'ASSISTANT'`);
       expect(client.$queryRaw).not.toHaveBeenCalled();

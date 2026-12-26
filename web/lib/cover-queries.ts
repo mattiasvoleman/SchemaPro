@@ -86,11 +86,16 @@ export interface CoverAnswer {
   unnotified?: string[];
   /** Lessons an undo gave another teacher than the one the decision took off, the lesson having changed hands since. */
   reassigned?: string[];
+  /** Lessons an undo left with nobody, the lesson having no teacher any more. */
+  untaught?: string[];
+  /** Who an undo gave a lesson although they teach another then. */
+  doubleBooked?: Array<{ lessonId: string; teacherId: string }>;
 }
 
 /**
  * The decision is made and stands. Where the class, the guardians and the colleagues of some lessons were not told, the person who decided is told so, for it is they who have to tell them
- * another way: a notice that is lost must not be lost silently. And an undo that could not put the absent back, because the lesson has another teacher now, says who the day got.
+ * another way: a notice that is lost must not be lost silently. And an undo that could not put the absent back, because the lesson has another teacher now, says who the day got, that the
+ * lesson has nobody, or that the one who got it has another lesson then.
  */
 export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => void {
   const t = useTranslations("coverBoard");
@@ -99,6 +104,10 @@ export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => v
     if (unnotified > 0) toast.warning(t("unnotified", { count: unnotified }), { duration: 20_000 });
     const reassigned = result?.reassigned?.length ?? 0;
     if (reassigned > 0) toast.warning(t("reassigned", { count: reassigned }), { duration: 20_000 });
+    const untaught = result?.untaught?.length ?? 0;
+    if (untaught > 0) toast.warning(t("untaught", { count: untaught }), { duration: 20_000 });
+    const doubled = new Set((result?.doubleBooked ?? []).map((entry) => entry.lessonId)).size;
+    if (doubled > 0) toast.warning(t("doubleBooked", { count: doubled }), { duration: 20_000 });
   };
 }
 

@@ -4,7 +4,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService } from './cover.service';
+import { CoverService, emptyEffects } from './cover.service';
 import { ABSENCE_REPORTED_MAIL_BODY, ABSENCE_REPORTED_MAIL_SUBJECT, fieldsOf, periodOf, TeacherAbsencesService } from './teacher-absences.service';
 
 const TZ = 'Europe/Stockholm';
@@ -339,6 +339,26 @@ describe('TeacherAbsencesService', () => {
       const before = sent.slice(0, lesson);
       expect(before.every((statement) => statement.sql.includes('cover-teacher'))).toBe(true);
       expect(before.map((statement) => statement.values[0])).toEqual([LOW, ME]);
+    });
+
+    it.each([
+      ['withdraw', () => service.withdraw(ABSENCE, true, admin)],
+      ['end', () => service.end(ABSENCE, { at: '2026-10-15T00:00:00Z', undoDecisions: true }, admin)],
+      ['update', () => service.update(ABSENCE, { to: '2026-10-15', undoDecisionsOutside: true }, admin)],
+    ] as const)('%s with undo says which days did not simply come back: another\'s, nobody\'s, and a teacher with two lessons', async (_name, run) => {
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([
+        { id: 'd-1', absenceId: ABSENCE, calendarLessonId: 'l-ahead', absentTeacherId: ME, removedTeachers: [{ teacherId: ME, role: 'LEAD' }], decision: 'SUBSTITUTE', substituteId: null, previousNote: null, decidedAt: NOW },
+      ]);
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: 'l-ahead', startsAt: new Date('2026-10-16T08:00:00Z'), endsAt: new Date('2026-10-16T09:00:00Z') }]);
+      const doubled = { lessonId: 'l-ahead', teacherId: REASON };
+      jest.spyOn(cover, 'undoInTransaction').mockResolvedValue({
+        ...emptyEffects(),
+        reassigned: ['l-ahead', 'l-ahead'],
+        untaught: ['l-nobody'],
+        doubleBooked: [doubled, { ...doubled }],
+      });
+      await expect(run()).resolves.toMatchObject({ reassigned: ['l-ahead'], untaught: ['l-nobody'], doubleBooked: [doubled] });
     });
 
     describe('a rastvaktspass decided on (Rastvakt i vardagen)', () => {

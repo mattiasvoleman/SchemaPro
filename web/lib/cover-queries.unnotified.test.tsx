@@ -84,4 +84,17 @@ describe("a cover write that gave a day to another teacher than the one it had t
     expect(warning).toHaveBeenCalledTimes(4);
     expect(warning.mock.calls.every(([text]) => String(text).startsWith("En lektion har bytt lärare sedan beslutet"))).toBe(true);
   });
+
+  it("says that a lesson has nobody, and that whoever got a day has another lesson then", async () => {
+    const cover = renderHook(() => useCoverActions(), { wrapper });
+    api.delete.mockResolvedValue({ untaught: ["a"], doubleBooked: [{ lessonId: "b", teacherId: "t" }, { lessonId: "b", teacherId: "u" }] });
+    await act(async () => {
+      await cover.result.current.undo.mutateAsync({ lessonId: "l", absenceId: "a" });
+    });
+    await waitFor(() => expect(warning).toHaveBeenCalledTimes(2));
+    expect(warning.mock.calls.map(([text]) => text)).toEqual([
+      "En lektion har ingen lärare längre, så ingen fick dagen.",
+      "Läraren som fick dagen har två lektioner samtidigt den dagen. En av dem behöver en vikarie.",
+    ]);
+  });
 });

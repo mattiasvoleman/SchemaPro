@@ -116,7 +116,9 @@ export async function propagateTemplateChangeLegacy(
     let changed = 0;
     if (coChanged) {
       const others = coIs ? { teacherId: { not: coIs } } : {};
-      changed += (await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId, role: 'ASSISTANT', ...others } })).count;
+      // Dropped with nobody in their place, the co-teacher stays on a day whose lead a decision took off.
+      const holds = coIs === null && after.teacherId !== null && after.teacherId === before.teacherId && (await tx.calendarLessonTeacher.count({ where: { calendarLessonId, role: 'LEAD' } })) === 0;
+      if (!holds) changed += (await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId, role: 'ASSISTANT', ...others } })).count;
     }
     if (after.teacherId !== before.teacherId) {
       // The new lead's own co-teacher assignment goes with the old lead's.
@@ -264,15 +266,17 @@ export async function propagateTemplateChangeLegacy(
     const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
     const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
     const assistants = row.teachers.filter((teacher) => teacher.role === 'ASSISTANT').map((teacher) => teacher.teacherId);
-    const coFollows = !substituted && coChanged && (coWas === null ? assistants.length === 0 : assistants.includes(coWas!));
+    const leadGoes = !substituted && after.teacherId !== before.teacherId && (lead === undefined || lead.teacherId === before.teacherId);
+    const holdsTheDay = lead === undefined && !leadGoes && after.teacherId !== null && coIs === null;
+    const heldOver = lead === undefined && !coWas && !!coIs;
+    const coFollows = !substituted && coChanged && !holdsTheDay && (assistants.length === 0 || heldOver || (coWas != null && assistants.includes(coWas)));
     if (coFollows && coWas) {
       await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: coWas } });
     }
-    if (
-      after.teacherId !== before.teacherId &&
-      !substituted &&
-      (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId)
-    ) {
+    if (coFollows && heldOver) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT' } });
+    }
+    if (leadGoes) {
       await tx.calendarLessonTeacher.deleteMany({
         where: { calendarLessonId: row.id, OR: [{ role: 'LEAD' }, ...(after.teacherId ? [{ role: 'ASSISTANT' as const, teacherId: after.teacherId }] : [])] },
       });

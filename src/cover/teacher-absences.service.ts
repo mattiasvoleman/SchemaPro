@@ -20,7 +20,7 @@ import { pairsStatement, toBoardItem, type PairRow } from './cover-board';
 import { asDay, dayDate, localDateOf, schoolTimezone, shiftDay } from './cover-context';
 import { decisionsOn, lockLessons, lockTeachers } from './cover-decisions';
 import { ABSENCE_OVERLAPS, ABSENCE_SELF_REPORT_OFF, rethrowCoverError } from './cover-errors';
-import { CoverService, emptyEffects, merge, reassignedIn, unsaid, type CoverEffects, type NoticeReport } from './cover.service';
+import { CoverService, emptyEffects, merge, undoneDaysIn, unsaid, type CoverEffects, type NoticeReport, type UndoneDays } from './cover.service';
 import { passSummaryOf, type PassSummary } from './supervision-board';
 import { coversOfAbsence, readPassBoard, type CoverRow } from './supervision-cover-reads';
 import { undoCover } from './supervision-cover.service';
@@ -202,7 +202,7 @@ export class TeacherAbsencesService {
     return viewOf(row, now, undefined);
   }
 
-  async update(id: string, dto: UpdateAbsenceDto, user: AuthenticatedUser): Promise<AbsenceView & { reassigned?: string[] } & Partial<NoticeReport>> {
+  async update(id: string, dto: UpdateAbsenceDto, user: AuthenticatedUser): Promise<AbsenceView & UndoneDays & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const now = this.cover.now();
     let before: { startsAt: Date; endsAt: Date } | null = null;
@@ -250,7 +250,7 @@ export class TeacherAbsencesService {
       span && span.startsAt < row.startsAt ? span.startsAt : row.startsAt,
       span && span.endsAt > row.endsAt ? span.endsAt : row.endsAt,
     );
-    return { ...viewOf(row, now, undefined), ...reassignedIn(effects), ...unsaid(report) };
+    return { ...viewOf(row, now, undefined), ...undoneDaysIn(effects), ...unsaid(report) };
   }
 
   /**
@@ -258,7 +258,7 @@ export class TeacherAbsencesService {
    * started ("came back yesterday"); a teacher not before now. Never later
    * than it was.
    */
-  async end(id: string, dto: EndAbsenceDto, user: AuthenticatedUser): Promise<AbsenceView & { reassigned?: string[] } & Partial<NoticeReport>> {
+  async end(id: string, dto: EndAbsenceDto, user: AuthenticatedUser): Promise<AbsenceView & UndoneDays & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const isAdmin = user.role === Role.SCHOOL_ADMIN;
     const now = this.cover.now();
@@ -300,7 +300,7 @@ export class TeacherAbsencesService {
     const report = await this.cover.afterCommit(user, effects);
     this.logger.log(`Absence ended early [absence=${id}]`);
     await this.boardChanged(user, row.endsAt, (before as Date | null) ?? row.endsAt);
-    return { ...viewOf(row, now, undefined), ...reassignedIn(effects), ...unsaid(report) };
+    return { ...viewOf(row, now, undefined), ...undoneDaysIn(effects), ...unsaid(report) };
   }
 
   /**
@@ -309,7 +309,7 @@ export class TeacherAbsencesService {
    * decision sits on a lesson already held (use Avsluta), and only with
    * `undoDecisions` when decisions sit on lessons still ahead.
    */
-  async withdraw(id: string, undoDecisions: boolean, user: AuthenticatedUser): Promise<AbsenceView & { reassigned?: string[] } & Partial<NoticeReport>> {
+  async withdraw(id: string, undoDecisions: boolean, user: AuthenticatedUser): Promise<AbsenceView & UndoneDays & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const me = requireUserId(user);
     const isAdmin = user.role === Role.SCHOOL_ADMIN;
@@ -360,7 +360,7 @@ export class TeacherAbsencesService {
     const report = await this.cover.afterCommit(user, effects);
     this.logger.log(`Absence withdrawn [absence=${id}]`);
     await this.boardChanged(user, row.startsAt, row.endsAt);
-    return { ...viewOf(row, now, undefined), ...reassignedIn(effects), ...unsaid(report) };
+    return { ...viewOf(row, now, undefined), ...undoneDaysIn(effects), ...unsaid(report) };
   }
 
   // ---------------------------------------------------------------------

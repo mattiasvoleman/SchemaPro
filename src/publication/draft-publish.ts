@@ -759,39 +759,38 @@ export async function adoptedRowsFollowTheirLesson(
   const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
   const stamp = new Date().toISOString();
   // The co-teacher by the lead's rule, its assignment taken off before the lead is given (whoever takes over as lead is then not on the row twice) and the new one put there
-  // after it (whoever stops being lead is then free to be it). The rows that may have none put there: those freed here, and those of a lesson that had none.
-  const coFreed = new Set<string>();
-  await inChunks(coTeacher.filter((item) => item.was.coTeacherId !== null), (chunk) =>
-    withoutNestedLoops(tx, async () => {
+  // after it (whoever stops being lead is then free to be it). The statements that put someone there ask whether the place is empty, as teacherFollow does: the one taken off
+  // here, and one a day's decision had emptied. Dropped with nobody in their place, a co-teacher stays on a row whose lead a decision took off (they may be holding it), and
+  // gives way there when the lesson names one again (no `was`: whoever stands beside on a row without a lead).
+  await inChunks(coTeacher, (chunk) =>
+    withoutNestedLoops(tx, () => {
       const ids = chunk.map((item) => item.id);
-      const freed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      const holds = chunk.map((item) => item.now.coTeacherId === null && item.now.teacherId !== null && item.was.teacherId === item.now.teacherId);
+      return tx.$executeRaw(Prisma.sql`
         DELETE FROM "CalendarLessonTeachers" t
-         USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
-         WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT' AND t."teacherId" = v."was"
+         USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[], ${holds}::boolean[]) AS v("id", "was", "holds"), "CalendarLessons" c
+         WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT'
+           AND (t."teacherId" = v."was" OR (v."was" IS NULL AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" h WHERE h."calendarLessonId" = t."calendarLessonId" AND h."role" = 'LEAD')))
            AND c."id" = v."id" AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
-        RETURNING t."calendarLessonId" AS "id"
+           AND (NOT v."holds" OR EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = c."id" AND l."role" = 'LEAD'))
       `);
-      for (const row of freed) coFreed.add(row.id);
     }),
   );
   await inChunks(teacher, (chunk) =>
     withoutNestedLoops(tx, async () => {
       const ids = chunk.map((item) => item.id);
-      const freed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      await tx.$executeRaw(Prisma.sql`
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.teacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'LEAD' AND t."teacherId" = v."was"
            AND c."id" = v."id" AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
-        RETURNING t."calendarLessonId" AS "id"
       `);
-      // A row that had no lead, of a lesson that had no teacher, is given the lesson's.
-      const bare = new Set(chunk.filter((item) => item.was.teacherId === null).map((item) => item.id));
-      const freedIds = new Set(freed.map((row) => row.id));
-      const give = chunk.filter((item) => item.now.teacherId !== null && (freedIds.has(item.id) || bare.has(item.id)));
+      // The new lead takes every place no lead holds (the statements below ask); another lead given for the day stays.
+      const give = chunk.filter((item) => item.now.teacherId !== null);
       if (give.length === 0) return;
       // Who takes over as lead is listed once: their co-teacher assignment goes (a lesson whose two teachers changed places has had it taken above).
       await tx.$executeRaw(Prisma.sql`
@@ -813,8 +812,7 @@ export async function adoptedRowsFollowTheirLesson(
       `);
     }),
   );
-  const given = coTeacher.filter((item) => item.now.coTeacherId !== null && (item.was.coTeacherId === null || coFreed.has(item.id)));
-  await inChunks(given, (chunk) =>
+  await inChunks(coTeacher.filter((item) => item.now.coTeacherId !== null), (chunk) =>
     withoutNestedLoops(tx, () =>
       tx.$executeRaw(Prisma.sql`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")

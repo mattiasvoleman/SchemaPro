@@ -475,8 +475,8 @@ describe('propagateTemplateChange, the set statements (E9, satserna per rad): wh
     }
   });
 
-  it("'publish' writes no statement for the LEAD when no row has the old lead, or when the teacher is the same, however the rows move", async () => {
-    tx.calendarLesson.findMany.mockResolvedValue([publishRow('r1', '2026-10-13', [{ teacherId: 'somebody-else', role: 'LEAD' }]), publishRow('r2', '2026-10-20', [])]);
+  it("'publish' writes no statement for the LEAD when every row has another lead given for its day, or when the teacher is the same, however the rows move", async () => {
+    tx.calendarLesson.findMany.mockResolvedValue([publishRow('r1', '2026-10-13', [{ teacherId: 'somebody-else', role: 'LEAD' }]), publishRow('r2', '2026-10-20', [{ teacherId: 'somebody-else', role: 'LEAD' }])]);
     await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options('publish'));
     expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['r1', 'r2']);
     expect(statementsLike(tx, /CalendarLessonTeachers/)).toEqual([]);
@@ -1135,11 +1135,15 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
         ahead: [
           row('has-the-old-one', '2096-10-09', { teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: 'co-old', role: 'ASSISTANT' }] }),
           row('lost-its-co-teacher-for-the-day', '2096-10-16'),
+          row('has-another-for-its-day', '2096-10-23', { teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: 'co-of-the-day', role: 'ASSISTANT' }] }),
         ],
       },
     );
-    expect(result).toMatchObject({ moved: 1, movedIds: ['has-the-old-one'] });
-    expect(writes).toMatchObject({ unassist: [{ id: 'has-the-old-one', teacherId: 'co-old' }], assist: [{ id: 'has-the-old-one', teacherId: 'co-new' }] });
+    expect(result).toMatchObject({ moved: 2, movedIds: ['has-the-old-one', 'lost-its-co-teacher-for-the-day'] });
+    expect(writes).toMatchObject({
+      unassist: [{ id: 'has-the-old-one', teacherId: 'co-old' }],
+      assist: [{ id: 'has-the-old-one', teacherId: 'co-new' }, { id: 'lost-its-co-teacher-for-the-day', teacherId: 'co-new' }],
+    });
   });
 
   it('asks the lesson logs again of a row it takes: one may have been written since the rows were read', async () => {

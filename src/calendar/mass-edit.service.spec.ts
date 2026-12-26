@@ -1904,6 +1904,10 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     const items = ids.map((id) => ({ ...changed(id), patch: { ...changed(id).patch, coTeacherId: 'a4000000-0000-4000-8000-000000000001' } }));
     await expect(built.service.edit(dto(items, { from: FROM }), user)).rejects.toThrow(`högst ${MASS_EDIT_FROM_CO_CAP} lektioner`);
     expect(built.prisma.withRls).not.toHaveBeenCalled();
+    // One co-teacher among the changes is enough for the lower cap.
+    const oneOfThem = ids.map((id, index) => (index === 0 ? items[0]! : changed(id)));
+    await expect(built.service.edit(dto(oneOfThem, { from: FROM }), user)).rejects.toThrow(`högst ${MASS_EDIT_FROM_CO_CAP} lektioner`);
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 });
 

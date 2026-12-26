@@ -184,6 +184,16 @@ describe('settlePendingRemovals in a big school', () => {
     await expect(settlePendingRemovals(tx as never, window as never, [])).rejects.toBe(refusal);
   });
 
+  it('reads a lesson that names one person for both as having nobody beside, published and now: adopted unchanged, its rows\' teachers are not written', async () => {
+    const { tx, sent } = transaction(3);
+    const publishedLesson = { findMany: jest.fn().mockResolvedValue([{ masterLessonId: 'old', roomId: null, teacherId: 't', coTeacherId: 't' }]) };
+    const both = { ...(master as object), coTeacherId: 't' };
+    const result = await settlePendingRemovals({ ...tx, publishedLesson } as never, { ...window, masters: [both] } as never, [{ publicationId: 'p1', from: '2096-08-13', to: '2097-06-11' }]);
+    expect(result).toMatchObject({ adopted: 3 });
+    expect(publishedLesson.findMany).toHaveBeenCalled();
+    expect(sent.filter((sql) => /(DELETE FROM|INSERT INTO) "CalendarLessonTeachers"/.test(sql.trim().slice(0, 40)))).toEqual([]);
+  });
+
   it('takes what nobody adopts as sets too, with the day operations asked once for all of them', async () => {
     const { tx, sent } = transaction(25);
     // No master: nobody adopts, and every row is scheduled and ahead, so every row is taken.
@@ -198,8 +208,8 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
   const place = (coTeacherId: string | null, teacherId = 'lead'): LessonPlace => ({ roomId: null, teacherId, coTeacherId });
   const window = { schoolId: 'school', now: new Date('2026-10-01T06:00:00.000Z') };
 
-  /** The transaction: `freed` is what the DELETE of the published co-teacher answers. Answers the statements sent, as [first words, values]. */
-  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>, freed: string[]) => {
+  /** The transaction. Answers the statements sent, as [first words, values]. */
+  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>) => {
     const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
     const take = (query: { strings: readonly string[]; values: unknown[] }) => {
       const text = query.strings.join('?').trim().replace(/\s+/g, ' ');
@@ -207,7 +217,10 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
       return text;
     };
     const tx = {
-      $queryRaw: jest.fn(async (query: never) => (take(query).startsWith('DELETE') ? freed.map((id) => ({ id })) : [])),
+      $queryRaw: jest.fn(async (query: never) => {
+        take(query);
+        return [];
+      }),
       $executeRaw: jest.fn(async (query: never) => {
         take(query);
         return 0;
@@ -218,31 +231,40 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
     return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers'));
   };
 
-  it('takes the published co-teacher off and puts the new one on the rows it came off, and on those of a lesson that had none', async () => {
-    const [removed, given, ...rest] = await run(
-      [
-        { id: 'had', was: place('b'), now: place('c') },
-        { id: 'kept', was: place('b'), now: place('c') },
-        { id: 'none', was: place(null), now: place('c') },
-      ],
-      ['had'],
-    );
+  it('takes the published co-teacher off and puts the new one wherever nobody stands beside', async () => {
+    const [removed, given, ...rest] = await run([
+      { id: 'had', was: place('b'), now: place('c') },
+      { id: 'none', was: place(null), now: place('c') },
+    ]);
     expect(removed!.head).toBe('DELETE FROM "CalendarLessonTeachers"');
-    expect(removed!.values).toEqual(expect.arrayContaining([['had', 'kept'], ['b', 'b']]));
+    expect(removed!.values).toEqual(expect.arrayContaining([['had', 'none'], ['b', null], [false, false]]));
+    // Where nobody was published beside, only one held on a row without its lead goes.
+    expect(removed!.text).toContain('(t."teacherId" = v."was" OR (v."was" IS NULL AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" h');
     expect(given!.head).toBe('INSERT INTO "CalendarLessonTeachers"');
-    // 'kept' had somebody else, or nobody, beside since it was published: it is left as it is.
     expect(given!.values).toEqual(expect.arrayContaining([['had', 'none'], ['c', 'c']]));
-    expect(given!.text).toContain("'ASSISTANT'");
+    // One given another for the day keeps them: the statement asks for an empty place.
+    expect(given!.text).toContain(`s."role" IN ('ASSISTANT', 'SUBSTITUTE')`);
     expect(rest).toEqual([]);
   });
 
+  it('asks that a lead stands on the row before it takes off a co-teacher dropped with nobody in their place, and only then', async () => {
+    const [removed] = await run([
+      { id: 'dropped', was: place('b'), now: place(null) },
+      { id: 'dropped-and-new-lead', was: place('b', 'a'), now: place(null, 'c') },
+      { id: 'dropped-and-no-lead', was: place('b', 'a'), now: { roomId: null, teacherId: null, coTeacherId: null } },
+      { id: 'replaced', was: place('b'), now: place('c') },
+    ]);
+    expect(removed!.values).toEqual(expect.arrayContaining([['dropped', 'dropped-and-new-lead', 'dropped-and-no-lead', 'replaced'], [true, false, false, false]]));
+    expect(removed!.text).toContain('AND (NOT v."holds" OR EXISTS');
+  });
+
   it('only takes off a co-teacher the lesson has no longer, and sends nothing about the lead', async () => {
-    const sent = await run([{ id: 'had', was: place('b'), now: place(null) }], ['had']);
+    const sent = await run([{ id: 'had', was: place('b'), now: place(null) }]);
     expect(sent.map((statement) => statement.head)).toEqual(['DELETE FROM "CalendarLessonTeachers"']);
   });
 
   it('takes a new lead\'s co-teacher assignment off before it is put there as lead', async () => {
-    const sent = await run([{ id: 'had', was: place(null, 'a'), now: place(null, 'b') }], ['had']);
+    const sent = await run([{ id: 'had', was: place(null, 'a'), now: place(null, 'b') }]);
     const deleted = sent.findIndex((statement) => statement.text.includes('t."role" = \'ASSISTANT\''));
     const inserted = sent.findIndex((statement) => statement.head === 'INSERT INTO "CalendarLessonTeachers"');
     expect(deleted).toBeGreaterThanOrEqual(0);

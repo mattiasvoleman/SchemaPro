@@ -453,10 +453,11 @@ describe('CoverService', () => {
       ['the same co-teacher comes back, and nothing is said', { teacherId: A, coTeacherId: B }, [lead(A)], [co(B)], [`${B}:ASSISTANT`], false],
       ['the co-teacher has been changed: the day gets the new one', { teacherId: A, coTeacherId: T }, [lead(A)], [co(B)], [`${T}:ASSISTANT`], true],
       ['the new co-teacher is on the day already', { teacherId: A, coTeacherId: T }, [lead(A), co(T)], [co(B)], [], true],
-      ['the lesson has no co-teacher any more', { teacherId: A, coTeacherId: null }, [lead(A)], [co(B)], [], true],
-      ['one person named for both is nobody beside the lead', { teacherId: A, coTeacherId: A }, [lead(A)], [co(B)], [], true],
+      ['the lesson has no co-teacher any more: nobody gets the day, and nothing is said', { teacherId: A, coTeacherId: null }, [lead(A)], [co(B)], [], false],
+      ['one person named for both is nobody beside the lead', { teacherId: A, coTeacherId: A }, [lead(A)], [co(B)], [], false],
       ['the lead has been changed: the day gets the new one', { teacherId: T, coTeacherId: B }, [co(B)], [lead(A)], [`${T}:LEAD`], true],
-      ['the lesson has no teacher any more', { teacherId: null, coTeacherId: B }, [co(B)], [lead(A)], [], true],
+      ['the lesson has no lead any more, and the one beside holds the day already', { teacherId: null, coTeacherId: B }, [co(B)], [lead(A)], [], false],
+      ['the new lead stands beside on the day already: they are put there as its lead', { teacherId: B, coTeacherId: A }, [co(B)], [lead(A)], [`${B}:LEAD`], true],
       ['the two have changed places, both taken off: each comes back in the other role', { teacherId: B, coTeacherId: A }, [], [lead(A), co(B)], [`${B}:LEAD`, `${A}:ASSISTANT`], true],
       ['the one taken off has the day as lead already, after a change of places', { teacherId: B, coTeacherId: A }, [lead(B)], [co(B)], [`${A}:ASSISTANT`], true],
       ['another stands as co-teacher on the day, though the lesson still has the one taken off', { teacherId: A, coTeacherId: B }, [lead(A), co(T)], [co(B)], [], true],
@@ -469,11 +470,73 @@ describe('CoverService', () => {
       expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
     });
 
-    it('asks nothing of a teacher who is given the day instead, and asks the one put back whether they teach elsewhere then', async () => {
+    it('puts whoever has the lesson now on the day also when they teach elsewhere then, and says who (the one put back is refused instead: COVER_UNDO_CLASH)', async () => {
       changedHands({ teacherId: A, coTeacherId: T }, [lead(A)], [co(B)]);
       tx.calendarLesson.findFirst.mockResolvedValue({ id: 'elsewhere' });
-      await cover.undo(LESSON, ABSENCE, testUser());
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
       expect(putOnTheDay()).toEqual([`${T}:ASSISTANT`]);
+      expect(answer.doubleBooked).toEqual([{ lessonId: LESSON, teacherId: T }]);
+    });
+
+    it('asks of each who is put on the day, and says nothing when they are free', async () => {
+      changedHands({ teacherId: T, coTeacherId: S }, [], [lead(A), co(B)]);
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.calendarLesson.findFirst).toHaveBeenCalledTimes(2);
+      expect(answer.doubleBooked).toBeUndefined();
+    });
+
+    it('says that the lesson has no teacher when nobody is left to have the day', async () => {
+      changedHands({ teacherId: null, coTeacherId: null }, [], [lead(A)]);
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([]);
+      expect(answer).toEqual({ lessonId: LESSON, absenceId: ABSENCE, untaught: [LESSON] });
+    });
+
+    it('takes off the co-teacher who held the day after the lesson had dropped them, when its lead comes back', async () => {
+      changedHands({ teacherId: A, coTeacherId: null }, [co(B)], [lead(A)]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${A}:LEAD`]);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: LESSON, teacherId: { in: [B] }, role: 'ASSISTANT' } });
+    });
+
+    it('takes them off also when the lesson has given the day its lead since', async () => {
+      changedHands({ teacherId: T, coTeacherId: null }, [lead(T), co(B)], [lead(A)]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([]);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: LESSON, teacherId: { in: [B] }, role: 'ASSISTANT' } });
+    });
+
+    it('leaves them while another decision holds a lead off the day', async () => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [lead(T), co(B)] }, [
+        decision({ id: 'dec-0', absenceId: 'other', absentTeacherId: S, decision: 'SUPERVISED_STUDY', substituteId: null, removedTeachers: [lead(S)], decidedAt: new Date('2026-10-01T00:00:00.000Z') }),
+        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [lead(A)], decidedAt: new Date('2026-10-02T00:00:00.000Z') }),
+      ]);
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: T, coTeacherId: null }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.calendarLessonTeacher.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('leaves the co-teacher the lesson still has', async () => {
+      changedHands({ teacherId: A, coTeacherId: B }, [co(B)], [lead(A)]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${A}:LEAD`]);
+      expect(tx.calendarLessonTeacher.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('does not tell a vikarie that the cover is withdrawn when they have the day anyway, the lesson being theirs since', async () => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [decision({ removedTeachers: [lead(A)] })]);
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: S, coTeacherId: null }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      // The vikarie's row goes first, and they are put on the day as its lead: without that order the day was left with nobody.
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: LESSON, teacherId: S, role: 'SUBSTITUTE' } });
+      expect(putOnTheDay()).toEqual([`${S}:LEAD`]);
+      expect(notifications.notifyUsers.mock.calls.map(([, arg]) => (arg as { type: string }).type)).not.toContain('LESSON_COVER_WITHDRAWN');
+    });
+
+    it('puts a removed vikarie back as they were, whoever has the lesson now', async () => {
+      changedHands({ teacherId: T, coTeacherId: null }, [], [{ teacherId: S, role: 'SUBSTITUTE' }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${S}:SUBSTITUTE`]);
     });
 
     it('asks the published lesson in Utkast, not the draft', async () => {

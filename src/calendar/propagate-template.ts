@@ -938,6 +938,7 @@ export async function propagateTemplateChange(
         ids,
         after.teacherId !== before.teacherId ? { to: after.teacherId } : null,
         coChanged ? { to: coTeacherOf(after) ?? null } : null,
+        after.teacherId !== null,
       );
       moved += [...retaught].filter((id) => !written.has(id)).length;
     }

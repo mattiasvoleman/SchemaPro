@@ -8,10 +8,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *
  *   - a row a vikarie holds, for whichever of them, is left as it is;
  *   - a teacher who becomes the lead and was listed as co-teacher on the row is listed once, as the lead. Without this a swap of the two, or the
- *     co-teacher taking over, left the row with no lead: the old one was removed and the new one, already on the row, was not added.
+ *     co-teacher taking over, left the row with no lead: the old one was removed and the new one, already on the row, was not added;
+ *   - a co-teacher dropped from the lesson with nobody in their place stays on a day whose lead a decision took off (they may be holding it), and
+ *     gives way there when the lesson names a co-teacher again.
  *
- * Which rows follow differs between the two as it did for the lead before the co-teacher was carried: Direkt writes the lesson's teachers on every
- * row, a publication only where the row still has the teacher the lesson was published with, so that one given or taken off for a day stays.
+ * The two give the same rows. A publication asks who the row has: one given for a day, another than the lesson was published with, stays. A role a day's
+ * decision has emptied is the lesson's new teacher's in both, and stays empty while the lesson keeps its teacher in that role.
  */
 
 const WRITE_CHUNK = 5000;
@@ -54,13 +56,22 @@ export const followsNothing = (follow: TeacherFollow): boolean =>
 export function teacherFollow(teachers: ReadonlyArray<TeacherRow>, before: LessonTeachers, after: LessonTeachers): TeacherFollow {
   if (teachers.some((row) => row.role === 'SUBSTITUTE')) return { dropLead: false, lead: null, unassist: [], assist: null };
   const lead = teachers.find((row) => row.role === 'LEAD');
-  const dropLead = after.teacherId !== before.teacherId && (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId);
-  const newLead = dropLead ? after.teacherId : null;
+  // The lesson's new lead takes the published one's place, and a place nobody holds: a day whose lead a decision took off is the new one's, as Direkt writes it. Another lead given for the
+  // day stays.
+  const leadGoes = after.teacherId !== before.teacherId && (lead === undefined || lead.teacherId === before.teacherId);
+  const dropLead = leadGoes && (lead !== undefined || before.teacherId === null);
+  const newLead = leadGoes ? after.teacherId : null;
   const assistants = teachers.filter((row) => row.role === 'ASSISTANT').map((row) => row.teacherId);
   const was = coTeacherOf(before);
-  const coFollows = coTeacherChanged(before, after) && (was === null ? assistants.length === 0 : assistants.includes(was!));
+  // The co-teacher by the same rule. Dropped with nobody in their place, the one who holds a day whose lead a decision took off stays on it, as a vikarie does: the day would be left with
+  // nobody, and nothing would say so.
+  const holdsTheDay = lead === undefined && newLead === null && after.teacherId !== null && coTeacherOf(after) === null;
+  // And the one so held gives way when the lesson names a co-teacher again: on such a day, a lesson that had none beside has nobody else's to keep.
+  const heldOver = lead === undefined && was === null && coTeacherOf(after) != null;
+  const coFollows = coTeacherChanged(before, after) && !holdsTheDay && (assistants.length === 0 || heldOver || (was != null && assistants.includes(was)));
   const unassist = new Set<string>();
-  if (coFollows && was) unassist.add(was);
+  if (coFollows && was != null && assistants.includes(was)) unassist.add(was);
+  if (coFollows && heldOver) for (const held of assistants) unassist.add(held);
   if (newLead !== null && assistants.includes(newLead)) unassist.add(newLead);
   // Who is on the row when the removals are made and the new lead is in.
   const stays = new Set(
@@ -156,7 +167,8 @@ const OF_ROW = Prisma.sql`t."id"`;
 
 /**
  * Direkt's edit, in set statements: the lesson's teachers written on `ids`, except where a vikarie holds the row. `lead` and `co` are given when that
- * one changed, with who it is now. Answers the rows whose co-teacher assignment changed, which an edit of the co-teacher alone counts as reached.
+ * one changed, with who it is now; `lessonHasLead` says whether the lesson has a teacher once written. Answers the rows whose co-teacher assignment
+ * changed, which an edit of the co-teacher alone counts as reached.
  */
 export async function writeTeachersOfEdit(
   tx: PrismaClient,
@@ -164,17 +176,23 @@ export async function writeTeachersOfEdit(
   ids: readonly string[],
   lead: { to: string | null } | null,
   co: { to: string | null } | null,
+  lessonHasLead: boolean,
 ): Promise<Set<string>> {
   const coChanged = new Set<string>();
   const note = (rows: Array<{ id: string }> | undefined) => {
     for (const row of rows ?? []) coChanged.add(row.id);
   };
   if (co) {
+    // Dropped with nobody in their place, the co-teacher stays on a day whose lead a decision took off (teacherFollow says why).
+    const notHolding =
+      co.to === null && lead === null && lessonHasLead
+        ? Prisma.sql`AND EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = t."calendarLessonId" AND l."role" = 'LEAD')`
+        : Prisma.empty;
     for (const chunk of chunks(ids)) {
       note(
         await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
           DELETE FROM "CalendarLessonTeachers" t
-           WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND t."role" = 'ASSISTANT' AND t."teacherId" IS DISTINCT FROM ${co.to}::uuid AND ${NO_VIKARIE} AND ${noRegister(OF_ASSIGNMENT)}
+           WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND t."role" = 'ASSISTANT' AND t."teacherId" IS DISTINCT FROM ${co.to}::uuid AND ${NO_VIKARIE} AND ${noRegister(OF_ASSIGNMENT)} ${notHolding}
           RETURNING t."calendarLessonId" AS "id"
         `),
       );
