@@ -65,6 +65,7 @@ describe("DirectReachDialog", () => {
     ["edit", "en", "who can get a notice"],
     ["rooms", "en", "who can get a notice"],
     ["regenerate", "en", "who see the timetable"],
+    ["firstSchedule", "sv", "som ser schemat"],
   ] as const)("counts the audience of a %s change in %s as '%s'", (change, locale, phrase) => {
     mount({}, locale, change);
     expect(screen.getByTestId("direct-reach-audience").textContent).toContain(phrase);
@@ -81,6 +82,16 @@ describe("DirectReachDialog", () => {
     cleanup();
     mount({}, "en", "regenerate");
     expect(screen.getByRole("dialog").textContent).toContain("No notice is sent");
+  });
+
+  it("says what a first timetable does in Direkt: new lessons wait for a publication, and only a run allowed to move what stood can reach somebody", () => {
+    mount({}, "sv", "firstSchedule");
+    expect(screen.getByRole("dialog").textContent).toContain("Nya lektioner visas i kalendern först när du publicerar igen");
+    expect(screen.getByRole("dialog").textContent).toContain("Får även flytta");
+    cleanup();
+    mount({}, "en", "firstSchedule");
+    expect(screen.getByRole("dialog").textContent).toContain("New lessons appear in the calendar only when you publish again");
+    expect(screen.getByRole("dialog").textContent).toContain("May also move");
   });
 
   it("still asks without a period or an audience, and says no sentence about a period it was not sent", () => {

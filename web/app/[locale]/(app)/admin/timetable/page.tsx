@@ -83,6 +83,8 @@ import {
   resetVersionsDialog,
   LessonTimePanel,
   resetLessonTimePanel,
+  FirstSchedulePanel,
+  resetFirstSchedulePanel,
   SelectionBar,
   resetSelectionBar,
   ViewControls,
@@ -334,6 +336,7 @@ export default function TimetablePage() {
     TrayHead,
     TrayPanel,
     FillHead,
+    FirstScheduleHead,
   } = lazyDialogs;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   /*
@@ -545,6 +548,15 @@ export default function TimetablePage() {
   // Att lägga: open or not (the panel's code arrives with the lesson dialogs' chunk, the head's with it), and whether the head failed to.
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayFailed, setTrayFailed] = useState(false);
+  // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
+  const [firstOpen, setFirstOpen] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("first") !== "1") return;
+    url.searchParams.delete("first");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    setFirstOpen(true);
+  }, []);
   const toggleLessonTime = () => {
     const open = !lessonTimeOpen;
     setLessonTimeOpen(open);
@@ -566,6 +578,8 @@ export default function TimetablePage() {
   const lunchMode = placingLunch && canPlaceLunch;
   const trayRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<TimetableGridHandle>(null);
+  /** The board's own box, which the first schedule's list of what was left scrolls to. */
+  const boardRef = useRef<HTMLDivElement>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
   // Optional, as in the undoable edits: only the change from a week reads it.
@@ -1465,6 +1479,7 @@ export default function TimetablePage() {
             <Suspense fallback={null}>
               <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
+              <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
@@ -1539,6 +1554,35 @@ export default function TimetablePage() {
           </span>
         ) : null}
       </FilterBar>
+
+      {firstOpen && shownYear ? (
+        <DialogLoadBoundary
+          onError={(error) => {
+            showError(error);
+            resetFirstSchedulePanel();
+            setFirstOpen(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <FirstSchedulePanel
+              key={shownYear.id}
+              yearId={shownYear.id}
+              yearName={shownYear.name}
+              writable={!readOnly}
+              groupById={groupById}
+              subjectById={subjectById}
+              onShowGroup={(groupId) => {
+                pickFilter(setGroupFilters)([groupId]);
+                // The board is under the panel's list, often far under it: the class's week is brought into view.
+                boardRef.current?.scrollIntoView({ block: "start" });
+              }}
+              onClose={() => setFirstOpen(false)}
+              guard={directReach.ask}
+              onRestored={afterRestore}
+            />
+          </Suspense>
+        </DialogLoadBoundary>
+      ) : null}
 
       {trayOpen && shownYear && !trayFailed ? (
         <DialogLoadBoundary onError={() => setTrayFailed(true)}>
@@ -1705,7 +1749,7 @@ export default function TimetablePage() {
         {besideSaid}
       </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
-      <div className="min-w-0 space-y-4">
+      <div ref={boardRef} className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -1726,7 +1770,7 @@ export default function TimetablePage() {
         />
       ) : lessonsFailed && lessons === undefined ? (
         <LoadError title={t("loadFailed")} hint={t("loadFailedHint")} headingLevel={2} />
-      ) : !lessons || lessons.length === 0 ? (
+      ) : !lessons || (lessons.length === 0 && !proposalShown) ? (
         <EmptyState
           icon={CalendarDays}
           headingLevel={2}
@@ -1744,6 +1788,10 @@ export default function TimetablePage() {
                 >
                   {t("emptyAction")}
                 </Link>
+              </Button>
+              {/* The other way to a first week (F1c): the board's own, lesson by lesson, and it says as it goes. */}
+              <Button variant="outline" aria-expanded={firstOpen} aria-controls="first-schedule" onClick={() => setFirstOpen(true)} data-writes="SCHEMALAGGNING">
+                {t("emptyFirstSchedule")}
               </Button>
               {/* The week where lessons are laid by hand before Generera (Förlägg i veckan); Planering's. */}
               <Button asChild variant="outline" data-writes="PLANERING">

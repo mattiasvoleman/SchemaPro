@@ -1956,7 +1956,7 @@
       förlagt lektioner skriver <span class="ui">Skriv in förläggningarna</span>
       (4.2) dem till grundschemat utan att fråga motorn. Går det
       inte med Generera, och hur du då lägger ett första schema med brädet,
-      står i 3.9.
+      står i 3.9. Brädet kan lägga det åt dig, i bakgrunden.
     </p>
   </div>
   <table>
@@ -1970,7 +1970,7 @@
       <tr><td class="k">6</td><td>Kontrollera grunddatan</td><td>Öppna <span class="path">Grunddata › Vad kom in</span>. Sidan räknar skolans grunddata mot det Generera och stegen efter det kräver, och länkar till sidan som äger varje lucka (se nedan). Försök också välja klass, ämne och lärare i rullistorna under <span class="path">Planering › Timplansposter</span> (3.6).</td><td>Inget kort har märket <span class="ui">Stoppar Generera</span>, och rullistorna har det du lagt in. Saknas något i en lista är motsvarande steg i <span class="ui">Kom igång</span> ofullständigt.</td></tr>
       <tr><td class="k">7</td><td>Planering</td><td>Timplan (4.1): skapa planen, besluta den och välj den för läsåret under <span class="ui">Timplan per årskurs</span>. Läsåret följer inte planen förrän du har valt den, och först då kan <span class="ui">Skapa timplansposter</span> lägga in posterna klasserna saknar; annars skriver du posterna själv. Sedan timplansposter (4.2), tjänstefördelning (4.3), tillgänglighet (4.4) och raster (4.5), och ramtiderna under <span class="path">Planering › Ramtider</span>. Utan ramtider använder motorn en standarddag och binder ingen årskurs till sina tider.</td><td>Under <span class="ui">Förutsättningar</span> på Generera-sidan är läsår, timplansposter, lärare och salar uppfyllda, och <span class="ui">Alla timplansposter har lärare</span> är det eller står som en varning (5.2).</td></tr>
       <tr><td class="k">8</td><td>Kontrollera veckan</td><td>Under <span class="path">Schemaläggning › Generera schema</span>: tryck <span class="ui">Kontrollera veckan</span> först. Den räknar på veckan med motorns snabba förkontroller och lägger inget schema (5.2).</td><td>Svaret säger att inget hittades som stoppar veckan, att den är trång, eller att den inte går att lägga. Ett <em>inget hittades</em> är ingen garanti.</td></tr>
-      <tr><td class="k">9</td><td>Generera</td><td>Tryck <span class="ui">Generera schema</span>. Motorn arbetar i bakgrunden, och en körning kan pågå i minuter (5.2). Vänta tills den har avslutats.</td><td>Resultatet är ett av fyra: optimal lösning, fungerande schema, inget giltigt schema möjligt eller att lösaren inte hann klart. Vad vart och ett betyder och vad du gör härnäst står i 5.2, och tog tiden slut säger 3.9 hur du ändå får ett första schema.</td></tr>
+      <tr><td class="k">9</td><td>Generera</td><td>Tryck <span class="ui">Generera schema</span>. Motorn arbetar i bakgrunden, och en körning kan pågå i minuter (5.2). Vänta tills den har avslutats.</td><td>Resultatet är ett av fyra: optimal lösning, fungerande schema, inget giltigt schema möjligt eller att lösaren inte hann klart. Vad vart och ett betyder och vad du gör härnäst står i 5.2, och tog tiden slut säger 3.9 hur du ändå får ett första schema: brädet kan lägga det åt dig.</td></tr>
       <tr><td class="k">10</td><td>Granska och spara</td><td>Granska grundschemat (5.3) och spara en version (5.5).</td><td>Varje klass och lärare har ett schema du kan läsa.</td></tr>
       <tr><td class="k">11</td><td>Publicera och bjud in</td><td>Publicera schemat (5.6). Bjud in personerna först nu (3.5): då ser de ett schema när de loggar in.</td><td>En lärare du bjudit in ser sitt eget schema.</td></tr>
     </tbody>
@@ -2297,10 +2297,187 @@
     eftermiddagar är inte mätt. Hur mycket som behöver frigöras är alltså inte
     mätt för en skola, och det går inte att säga att veckan då går att lägga.
   </p>
-  <h4>Ett utgångsläge på brädet: lägg det som går</h4>
+  <h4 id="lagg-forsta">Lägg ett första schema: brädet lägger medan du gör annat</h4>
   <p>
-    Går veckan ändå inte att generera, eller vill skolan ha ett utgångsläge nu,
-    kan brädet lägga det som går, en årskurs i taget (5.3):
+    Går veckan inte att generera, eller vill skolan ha ett utgångsläge att arbeta
+    vidare på, lägger brädet det åt dig. <span class="ui">Lägg ett första
+    schema</span> lägger timplanens lektioner i en körning i bakgrunden: först
+    årskurs för årskurs, den högsta först, sedan det som blev över i nya varv,
+    sedan görs plats för det som inte fick plats genom att lektioner flyttas, och
+    till sist går den igenom det som ligger kvar en gång till. Du trycker inte omgång för omgång och sidan behöver
+    inte vara öppen.
+  </p>
+  <p>
+    <strong>Det här ska vara klart innan.</strong> Körningen lägger det
+    <span class="ui">Att lägga</span> visar (5.3), så den behöver det brickorna
+    kommer av:
+  </p>
+  <ul>
+    <li><strong>Timplansposter</strong> för läsåret (4.2): klass eller grupp,
+      ämne, antal lektioner och längd. Utan dem finns det ingenting att lägga.</li>
+    <li><strong>Tjänster</strong> (4.3): en lektion utan lärare läggs inte.</li>
+    <li><strong>Salar</strong> med kapacitet, och salstyp på de salar som ämnen
+      kräver (3.3). En lektion får den bästa lediga salen. Passar ingen sal
+      klassen alls läggs den utan sal.</li>
+    <li><strong>Ramtider</strong> under
+      <span class="path">Planering › Ramtider</span>. Körningen lägger lektioner
+      på de dagar och tider de anger. Har skolan inga ramtider alls lägger den
+      måndag till fredag mellan 07.00 och 18.00.</li>
+    <li><strong>Raster, lunch, tillgänglighet och marginalen mellan
+      lektioner</strong> (4.4, 4.5): varje plats prövas mot samma kontroll som en
+      flytt för hand.</li>
+  </ul>
+  <p>
+    <span class="ui">Kontrollera veckan</span> på Generera-sidan (5.2) säger i
+    förväg om veckan är trång. Säger den det är det värt att frigöra tid först,
+    som ovan.
+  </p>
+  <ol>
+    <li><strong>Öppna brädet</strong> under
+      <span class="path">Schemaläggning › Grundschema</span> och tryck
+      <span class="ui">Första schemat</span> i verktygsraden. På ett tomt bräde
+      finns också knappen <span class="ui">Lägg ett första schema</span>, och
+      samma länk står på Generera-sidan när tiden tog slut. Panelen öppnas ovanför
+      brädet.</li>
+    <li><strong>Ta ställning till krysset.</strong>
+      <span class="ui">Får även flytta lektioner som redan låg</span> är av från
+      början. Utan det flyttar körningen bara lektioner den själv har lagt: det
+      som låg på brädet när den startade står kvar. Med krysset får den också
+      flytta det, för att göra plats. Låsta och förlagda lektioner flyttas aldrig,
+      med eller utan krysset, och en flyttad lektion behåller sitt lås och sin
+      ägare.</li>
+    <li><strong>Tryck <span class="ui">Starta</span>.</strong> Rektor, en
+      fullständig administratör och schemaläggaren kan starta. Läsaren ser hur en
+      körning går men har inga knappar. Har en skola i Direkt inte svarat på
+      frågan om ändringar som når familjerna ställs den här, som vid Generera
+      (5.7). I utkastläge når körningen ingen förrän utkastet publiceras.</li>
+  </ol>
+  <p>
+    <strong>Medan den går</strong> säger panelen var den är (omgång, årskurs,
+    varv eller att den gör plats) och hur många lektioner som ligger av hur många,
+    och brädet läses om medan den skriver. Du kan lämna sidan, stänga panelen
+    eller öppna den på en annan dator: körningen går vidare i tjänsten. Står det
+    att den väntar på sin tur så kör tjänsten redan två körningar, och din börjar
+    när en av dem är klar. <span class="ui">Stoppa</span> stoppar efter det steg
+    som skriver; det som redan lagts står kvar. Flyttar du en lektion för hand
+    medan den skriver kan ändringen nekas en kort stund: försök igen. Generera,
+    att tillämpa ett schemaförslag, att skriva in en generering och att återställa
+    en version går inte för läsåret förrän körningen är klar eller stoppad. Ett
+    läsår har en körning åt gången, och panelen säger vilket läsår den gäller.
+    Går det inte att läsa läget säger panelen det, och när det du ser lästes.
+  </p>
+  <p>
+    Brädets <span class="ui">Ångra</span> (5.3) töms varje gång körningen har
+    skrivit på brädet: det du har flyttat för hand under tiden går då inte att
+    ta tillbaka med den.
+  </p>
+  <p>
+    <strong>Arbetar någon på brädet samtidigt</strong> går det bra, men körningen
+    tar längre tid: det som räknades före en sparning får räknas om, klass för
+    klass. I en mätning med en sparning var tolfte sekund tog den ungefär dubbelt
+    så lång tid. En publicering väntar körningen ut. Kan den inte skriva något
+    alls, för att brädet ändras hela tiden, avbryts den och säger det. Det som
+    lagts står kvar, och <span class="ui">Fortsätt</span> lägger resten när det
+    är lugnare.
+  </p>
+  <p>
+    <strong>Hur lång tid det tar</strong> lovar Rastra Schema inte. I en mätning
+    med en databas lika långt bort som i drift tog en körning omkring tio minuter,
+    både på en konstruerad skolvecka med trettio klasser och omkring 700 lektioner
+    och på en byggd på en skolas form. Tjänsten går på en annan dator än den som
+    mättes. Ett förslag får räkna i högst en
+    minut och att göra plats i högst fyra minuter sammanlagt. En körning som har
+    gått eller väntat i tre timmar avslutas; det som lagts står kvar. Startas
+    tjänsten om mitt i en körning avbryts den, och <span class="ui">Fortsätt</span>
+    lägger resten.
+  </p>
+  <p>
+    <strong>Körningen rör aldrig</strong> en låst eller förlagd lektion, och utan
+    krysset ingen lektion den inte har lagt själv. En lektion som du ändrar för
+    hand medan den går är din. Timplansposter, tjänster, salar, ramtider,
+    lunchraster och parallella block ändras inte. Körningen publicerar ingenting:
+    nya lektioner når kalendern när du publicerar (5.6). Står skolan i Direkt och
+    flyttar körningen en redan publicerad lektion, vilket kräver krysset, når den
+    flytten kalendern på en gång, som en flytt för hand.
+  </p>
+  <h5>Det som inte lades</h5>
+  <p>
+    När körningen är klar säger panelen hur många lektioner som ligger, hur många
+    den lade och hur många flyttningar den gjorde. Det som inte gick att lägga
+    står under <span class="ui">Det som inte lades</span>: en rad för varje klass,
+    ämne och skäl, med en knapp som visar klassens vecka. Lektionerna ligger kvar
+    som brickor i <span class="ui">Att lägga</span>.
+  </p>
+  <table class="delbar">
+    <thead><tr><th style="width:30%">Skälet</th><th style="width:30%">Vad det betyder</th><th>Vad du gör</th></tr></thead>
+    <tbody>
+      <tr data-reason="NO_FREE_START"><td class="k"><em>Ingen ledig tid med det som ligger.</em></td><td>Läraren, klassen eller en regel håller varje tid.</td><td>Vidga ramtiderna, se över lärarens stängda tider, eller fördela om tjänsterna. Lägger du brickan för hand och tiden inte går erbjuds <span class="ui">Gör plats</span>, som visar vad som står i vägen (5.3).</td></tr>
+      <tr data-reason="NO_ROOM"><td class="k"><em>Tid finns, men ingen ledig sal.</em></td><td>Salarna räcker inte de tider som annars går.</td><td>Lägg in fler salar, öppna fler salar för ämnet, eller lägg brickan <em>Utan sal</em> för hand.</td></tr>
+      <tr data-reason="JUDGE"><td class="k"><em>Kontrollen släppte inte igenom någon tid.</em></td><td>Varje tid som var ledig bryter mot en regel.</td><td>Lägg en bricka för hand: nekandet säger vilken regel det är.</td></tr>
+      <tr data-reason="LOCK_NO_ROOM"><td class="k"><em>Skolans regel för salar pekar på ingen sal som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet).</em></td><td>En regel låser ämnet till salar som inte finns eller är för små.</td><td>Rätta regeln (4.4) och kör igen.</td></tr>
+      <tr data-reason="TIME"><td class="k"><em>Hann inte prövas. Kör igen för resten.</em></td><td>Förslagets tid tog slut före de brickorna.</td><td>Starta en ny körning.</td></tr>
+      <tr data-reason="BLOCK"><td class="k"><em>Ligger i ett parallellt block och läggs med blocket.</em></td><td>Blocket går inte att lägga i ett stycke: det delar tider med ett annat block, är förlagt, har en delad post, en olåst lektion som Generera har lagt, eller poster som saknar olika många lektioner.</td><td>Förlägg blocket (4.2), eller lägg det med Generera.</td></tr>
+      <tr data-reason="NO_TEACHER"><td class="k"><em>Saknar lärare.</em></td><td>Posten har ingen lärare.</td><td>Bemanna posten (4.3) och kör igen.</td></tr>
+      <tr data-reason="REFUSED"><td class="k"><em>Kontrollen nekade att lägga dem. Lägg en bricka för hand för att se vad kontrollen säger.</em></td><td>Förslaget fann en tid, men kontrollen sa nej när det skulle skrivas.</td><td>Lägg en av brickorna för hand och läs skälet.</td></tr>
+      <tr data-reason="STANDING_IN_THE_WAY"><td class="k"><em>Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Bara lektioner som körningen inte fick flytta står i vägen, och ingen av dem är låst.</td><td>Får de flyttas: kryssa i rutan och tryck <span class="ui">Starta</span> efter <span class="ui">Ny körning</span>.</td></tr>
+      <tr data-reason="LOCKED_IN_THE_WAY"><td class="k"><em>Låsta lektioner står i vägen. Lås upp dem om de får flyttas, kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Det som står i vägen är låst.</td><td>Lås upp det som får flyttas (5.3). Kryssa sedan i rutan i den nya körningen: en upplåst lektion som redan låg flyttas inte utan krysset.</td></tr>
+      <tr data-reason="BOARD_CHANGED"><td class="k"><em>Brädet ändrades just när de skulle läggas. Kör igen för resten.</em></td><td>Någon sparade eller publicerade medan körningen skulle skriva de brickorna.</td><td>Kör igen när det är lugnare: <span class="ui">Fortsätt</span> om körningen stoppades, annars <span class="ui">Ny körning</span>.</td></tr>
+      <tr data-reason="NOT_TRIED"><td class="k"><em>Hann inte prövas: körningen slutade först, eller så tillkom de medan den gick.</em></td><td>Körningen stoppades innan den kom till de brickorna, eller så lades posterna till medan den gick.</td><td><span class="ui">Fortsätt</span> om körningen stoppades, annars <span class="ui">Ny körning</span>.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Efter en körning finns <span class="ui">Fortsätt</span> om den stoppades eller
+    avbröts: den lägger resten av det som ligger kvar, med samma version som
+    förut. <span class="ui">Ny körning</span> lägger det som saknas med brädet som
+    det är nu och sparar en ny version. För den är allt som ligger, också det den
+    förra lade, lektioner som redan låg, och den förra går inte längre att ångra
+    härifrån. Panelen säger det innan du startar den, och
+    <span class="ui">Tillbaka</span> går tillbaka till den förra körningens
+    besked. Versionen <em>Före första schemat</em> går inte att ta bort medan
+    körningen går. Tas den bort efteråt går körningen varken att ångra eller
+    fortsätta.
+  </p>
+  <h5>Ångra allt</h5>
+  <p>
+    Före den första ändringen sparar körningen versionen <em>Före första
+    schemat</em>. <span class="ui">Ångra allt</span> går tillbaka till den, och
+    säger först hur många lektioner som tas bort. Det körningen har flyttat
+    läggs tillbaka, och en flyttad lektion som är publicerad flyttas tillbaka
+    även i kalendern. Har en skola i Direkt inte svarat på frågan om ändringar
+    som når familjerna ställs den här också (5.7). Knappen finns för läsårets
+    senaste körning när den har slutat, och bara så länge grundschemat är som
+    körningen lämnade det: har någon, också du, ändrat en lektion för hand under
+    eller efter körningen erbjuds den inte, och panelen säger varför, och vem och
+    när om det går att säga. Har schemat publicerats sedan körningen började säger
+    frågan före <span class="ui">Ångra allt</span> också att det körningen lade
+    försvinner ur kalendern för elever och vårdnadshavare: direkt för en skola i
+    Direkt, annars vid nästa publicering. Versionen finns då kvar under
+    <span class="ui">Versioner</span> (5.5), men återställer du den försvinner
+    också de ändringarna. Efter 30 dagar städas körningen bort, med knappen och
+    listan; versionen ligger kvar tills skolan tar bort den. En ångrad körning går
+    inte att fortsätta. Brädets <span class="ui">Ångra</span> tar inte tillbaka
+    något körningen har skrivit; det gör bara <span class="ui">Ångra allt</span>.
+  </p>
+  <p>
+    <strong>Efter körningen.</strong> Lektionerna den lade är olåsta och räknas
+    som motorns: en ny Generera lägger om dem om du inte väljer
+    <span class="ui">Håll resten</span> (5.2). Det du flyttar för hand blir låst,
+    som alltid.
+  </p>
+  <h5>Vilken väg, och när</h5>
+  <table>
+    <thead><tr><th style="width:24%">Väg</th><th style="width:44%">Vad den gör</th><th>Välj den när</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="ui">Generera schema</span></td><td>Motorn löser hela veckan på en gång. Du får ett schema eller inget.</td><td>Alltid först. Får du ett schema är du klar.</td></tr>
+      <tr><td class="k"><span class="ui">Lägg ett första schema</span></td><td>Brädet lägger lektion för lektion i bakgrunden, säger vad som blev över, och går att stoppa, fortsätta och ångra.</td><td>Generera hann inte klart, eller du vill ha ett utgångsläge att arbeta vidare på.</td></tr>
+      <tr><td class="k"><span class="ui">Lägg det som går</span></td><td>Du ser varje förslag innan det skrivs och väljer klass, årskurs eller markerade brickor (5.3). Det du tar in blir låst.</td><td>Du vill se och bestämma varje omgång, eller bara lägga en del.</td></tr>
+      <tr><td class="k">För hand</td><td>En bricka i taget, med <em>Möjliga tider</em> och <span class="ui">Gör plats</span> (5.3).</td><td>Det sista som blev över.</td></tr>
+    </tbody>
+  </table>
+  <h4>Omgång för omgång: lägg det som går</h4>
+  <p>
+    Vill du se varje förslag innan det skrivs gör du samma väg själv, en årskurs i
+    taget (5.3):
   </p>
   <ol>
     <li><strong>Öppna brädet.</strong> Gå till
@@ -7254,7 +7431,9 @@
     <span class="label">Efter en timeout eller en vägran: brädet och Håll resten</span>
     <p>
       Efter en timeout, och efter en vägran som motorn har gjort, står under
-      resultatet en rad och länken <span class="ui">Öppna brädet</span>. Det motorn
+      resultatet en rad och länken <span class="ui">Öppna brädet</span>. Efter en
+      timeout står där också länken <span class="ui">Lägg ett första schema</span>,
+      som öppnar brädet med panelen för det (3.9). Det motorn
       inte lade går att lägga där: varje lektion som saknas ligger som en bricka
       i <span class="ui">Att lägga</span>, och <span class="ui">Lägg det som
       går</span> och <span class="ui">Fråga motorn</span> lägger många på en gång
@@ -7597,6 +7776,7 @@
       <tr><td class="k"><span class="ui">Färg</span></td><td>Filterraden</td><td><span class="ui">Efter ämne</span> (förvalet), <span class="ui">Efter lärare</span> eller <span class="ui">Efter sal</span>: vad korten färgas efter (avsnittet om adressen och färgen). Efter lärare eller sal står en färgförklaring ovanför brädet.</td></tr>
       <tr><td class="k"><span class="ui">Placera lunch</span>, <span class="ui">Klar med lunchen</span></td><td>Filterraden</td><td>Visas när precis en klass är vald och skolan har lunch på: lägger klassens lunch för hand (avsnittet om att lägga lunchen själv).</td></tr>
       <tr><td class="k"><span class="ui">Att lägga</span>, <span class="ui">Lägg det som går</span></td><td>Filterraden</td><td>Det första är lektionerna som saknas i grundschemat, med antalet som är kvar (avsnittet om att lägga lektioner som saknas i grundschemat); det andra lägger det som går att lägga av dem (avsnittet om att lägga det som går). Lägg det som går visas bara för den som får ändra.</td></tr>
+      <tr><td class="k"><span class="ui">Första schemat</span></td><td>Filterraden</td><td>Panelen <em>Lägg ett första schema</em> (3.9): starta, följa, stoppa och ångra en körning som lägger veckan i bakgrunden. Medan en körning går står antalet lagda i knappen. Den som bara får läsa ser knappen först när det finns en körning att titta på.</td></tr>
       <tr><td class="k"><span class="ui">Veckor</span></td><td>Filterraden</td><td>En vecka av läsåret, eller <span class="ui">Till och med</span> en period; <span class="ui">Visa bara veckan</span> går tillbaka.</td></tr>
       <tr><td class="k"><span class="ui">Lektionstid</span></td><td>Filterraden</td><td>Panelen som jämför veckans minuter med timplansposterna (avsnittet om lektionstid mot timplansposterna).</td></tr>
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
@@ -8649,6 +8829,8 @@
     gäller först från nästa Generera, och inget i grundschemat flyttas.
   </p>
   <p>
+    Vill du att brädet lägger hela veckan själv, utan att du tar in omgång för
+    omgång, finns <span class="ui">Lägg ett första schema</span> (3.9).
     <span class="ui">Lägg det som går</span> är knappen bredvid. Den lägger
     brickorna åt dig som ett <strong>förslag</strong>: ingenting skrivs förrän du
     tar in det, och ingenting som redan ligger flyttas, om du inte själv väljer
@@ -9419,11 +9601,13 @@
     lektionerna flyttats, och förslag med sal står före förslag utan sal; finns
     ingen ledig sal står det <em>utan sal</em>. Har du valt <em>Utan sal</em> i fältet
     får brickan ingen. Meddelandet säger att
-    lektionen är lagd och låst och hur många lektioner som bytte tid. Det har
-    <strong>ingen Ångra</strong>, eftersom Ångra inte tar bort en lagd lektion.
-    Vägen tillbaka är versionen <em>Före byte</em> under
+    lektionen är lagd och låst och hur många lektioner som bytte tid. På det står
+    <span class="ui">Ångra</span>, som återställer versionen <em>Före byte</em>:
+    brickan läggs tillbaka i <span class="ui">Att lägga</span> och det som
+    flyttades går tillbaka. Det går så länge ingen annan lektion i grundschemat
+    har ändrats sedan dess; annars säger sidan det, och versionen finns under
     <span class="ui">Versioner</span> (5.5). Grundschemats ångra-historik töms,
-    som vid ett byte. På meddelandet står <span class="ui">Föreslå det som blev
+    som vid ett byte. På meddelandet står också <span class="ui">Föreslå det som blev
     över</span>: den öppnar <em>Lägg det som går</em> på hela skolan, eftersom
     schemat har ändrats under det som blev över, och ett nytt förslag kan lägga
     några brickor till.
@@ -9630,7 +9814,7 @@
     <em>Publicering 2026-08-17–2026-12-18</em> (en version vid varje
     publicering, med datumen den gäller; en publicering av en enda dag heter
     bara dagen), <em>Före byte</em>, <em>Före ångra</em> (när du ångrar ett
-    byte), <em>Före salsoptimering</em>, <em>Före påfyllning</em> (med klassen,
+    byte), <em>Före första schemat</em> (3.9), <em>Före salsoptimering</em>, <em>Före påfyllning</em> (med klassen,
     årskursen eller <em>hela skolan</em> efter ett kolon) och
     <em>Före återställning av ”…”</em>. De får döpas om och tas bort som
     andra.

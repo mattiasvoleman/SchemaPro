@@ -6,11 +6,11 @@ import { lazy } from "react";
  * load does not need is fetched here when it is asked for. React's own lazy(),
  * not next/dynamic — see the first comment below.
  *
- * Six of them are `let`, and exported as live bindings: a lazy() keeps a
+ * Seven of them are `let`, and exported as live bindings: a lazy() keeps a
  * rejected fetch for good, so retrying takes a new wrapper, and the page reads
  * the binding again on its next render (resetLessonDialogs, resetLessonTimePanel,
  * resetSelectionBar, resetRoomOptimizationDialog, resetVersionsDialog,
- * resetSwapDialog). Kept at module level between failures so a later visit in
+ * resetSwapDialog, resetFirstSchedulePanel). Kept at module level between failures so a later visit in
  * the same tab renders the already resolved ones without suspending.
  */
 /*
@@ -77,6 +77,20 @@ export function resetSwapDialog(): void {
   SwapDialog = lazySwapDialog();
 }
 /*
+ * Lägg ett första schema (F1c), the panel under the toolbar: fetched when it is first opened, which is when a school sets a year up or a run is going. The button that
+ * opens it and follows the run is in the lesson dialogs' chunk (components/schedule/first-schedule-head.tsx).
+ */
+const lazyFirstSchedulePanel = () =>
+  lazy(() =>
+    import("@/components/schedule/first-schedule-panel").then((module) => ({
+      default: module.FirstSchedulePanel,
+    })),
+  );
+export let FirstSchedulePanel = lazyFirstSchedulePanel();
+export function resetFirstSchedulePanel(): void {
+  FirstSchedulePanel = lazyFirstSchedulePanel();
+}
+/*
  * The lesson dialogs — Lägg till, Justera, Publicera and the shared-move and
  * placement questions after a drag — fetched as one chunk right after the page
  * mounts (see components/schedule/lesson-dialogs.ts for why one). Justera,
@@ -116,6 +130,7 @@ const lazyLessonDialogs = () => ({
   TrayHead: lazy(() => loadLessonDialogs().then((module) => ({ default: module.TrayHead }))),
   TrayPanel: lazy(() => loadLessonDialogs().then((module) => ({ default: module.TrayPanel }))),
   FillHead: lazy(() => loadLessonDialogs().then((module) => ({ default: module.FillHead }))),
+  FirstScheduleHead: lazy(() => loadLessonDialogs().then((module) => ({ default: module.FirstScheduleHead }))),
 });
 export let lessonDialogs = lazyLessonDialogs();
 /** A fresh set after a dialog failed to load or draw; the page reads `lessonDialogs` again. */

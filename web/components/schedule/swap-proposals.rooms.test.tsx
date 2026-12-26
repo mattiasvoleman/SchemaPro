@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { swapPreview } from "@/lib/swap-store";
+import { ApiError } from "@/lib/api";
 import type { TrayBrick } from "@/lib/board-tray";
 import type { SwapProposal, SwapSuggestion } from "@/lib/swaps";
 import { SwapProposals, type ProposalAsk } from "./swap-dialog";
@@ -23,7 +24,9 @@ vi.mock("@/lib/swaps", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/swaps")>()),
   useSwaps: () => swaps,
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() } }));
+const restore = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/board-fill", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/board-fill")>()), undoFill: restore }));
 vi.mock("next-intl", async () => {
   const { createTranslator } = await import("use-intl");
   const sv = (await import("@/messages/sv.json")).default;
@@ -368,7 +371,7 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(within(proposal!).queryByText("(Vald)")).not.toBeInTheDocument();
   });
 
-  it("applies the moves for a brick with the lay in the same request, in the time and the room the proposal says, and offers no Ångra", async () => {
+  it("applies the moves for a brick with the lay in the same request, in the time and the room the proposal says, and offers no Ångra to a gateway that says nothing of what it left", async () => {
     const user = userEvent.setup();
     swaps.suggest.mutateAsync.mockResolvedValue(suggestion([LAYS]));
     swaps.apply.mutateAsync.mockResolvedValue({
@@ -401,10 +404,10 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(sent["moves"]).toEqual([{ lessonId: "l-b", from: { dayOfWeek: 2, startTime: "10:00", endTime: "11:00" }, to: { dayOfWeek: 4, startTime: "09:00", endTime: "10:00" } }]);
     expect(onApplied).toHaveBeenCalledTimes(1);
     expect(onDone).toHaveBeenCalledTimes(1);
-    // One Ångra would send the moves alone, onto the time the laid lesson now holds: the toast says where the way back is instead.
+    // Without what the write left (`after`) no restore can be held to it, and the moves alone would land on the laid lesson: the toast says where the way back is.
     const [text, options] = vi.mocked(toast.success).mock.calls[0]! as unknown as [string, { action?: { label: string; onClick: () => void }; description?: string }];
     expect(text).toMatch(/^Lektionen är lagd och låst, och 1 lektion bytte tid för att göra plats\./);
-    expect(text).toContain("återställer");
+    expect(text).toContain("går att återställa");
     // Where the way back is, as the stale-undo text says it (undoStale): the version's name and the place that lists it (g526).
     expect(text).toContain("”Före byte”");
     expect(text).toContain("under Versioner");
@@ -412,6 +415,84 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(options.action?.label).toBe("Föreslå det som blev över");
     // The lock the move put on the lesson is said without "Ångra tar låset av": there is no Ångra here to take it off.
     expect(options.description).toBe("Lektionen är låst, så nästa Generera lägger inte om den.");
+  });
+
+  const LAID = {
+    propagatedLessons: 0,
+    removedCalendarLessons: 2,
+    versionId: "v-1",
+    undo: [{ lessonId: "l-b", from: slot(4, 540), to: slot(2, 600) }],
+    lockedByMove: true,
+    lockedLessonIds: ["l-b"],
+    after: "f".repeat(32),
+    laid: { lesson: { id: "new-1", dayOfWeek: 2, startTime: "10:00", endTime: "11:00", roomId: "r-3" }, noRoom: false },
+  };
+  type ToastOptions = { action?: { label: string; onClick: () => void }; cancel?: { label: string; onClick: () => void }; description?: string };
+  const apply = async (askHandWork?: (work: { removed: number; moved: number; handChanged: number }) => Promise<boolean>) => {
+    const user = userEvent.setup();
+    swaps.suggest.mutateAsync.mockResolvedValue(suggestion([LAYS]));
+    swaps.apply.mutateAsync.mockResolvedValue(LAID);
+    render(<SwapProposals ask={ask()} teacherName={() => null} roomName={roomName} onApplied={onApplied} onDone={onDone} askHandWork={askHandWork} />);
+    await screen.findByText("1 förslag, de bästa först");
+    await user.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    return vi.mocked(toast.success).mock.calls[0]![1] as unknown as ToastOptions;
+  };
+
+  it("offers an Ångra of a laid brick that restores the version before it, held to what the write left, and keeps *Föreslå det som blev över* beside it", async () => {
+    restore.mockResolvedValue({ restoredLessons: 3, safetyVersionId: "v-2", calendar: { removed: 0, moved: 1, told: 0 } });
+    const options = await apply();
+    expect(options.action?.label).toBe("Ångra");
+    expect(options.cancel?.label).toBe("Föreslå det som blev över");
+    expect(options.description).toContain("Ångra tar låset av.");
+    options.action!.onClick();
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("v-1", undefined, "f".repeat(32)));
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(2));
+    const [text, said] = vi.mocked(toast.success).mock.calls[1]! as unknown as [string, ToastOptions];
+    expect(text).toBe("Ångrat. Schemat är som före bytet, och lektionen ligger kvar att lägga.");
+    // The calendar lessons the swap removed do not come back, and the lesson moved back is said.
+    expect(said.description).toContain("1 publicerad lektion i kalendern flyttades tillbaka.");
+    expect(said.description).toContain("2 kalenderlektioner som togs bort kommer inte tillbaka");
+    expect(swaps.apply.mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Ångra on a toast of its own when *Föreslå det som blev över* takes the one it stood on", async () => {
+    restore.mockResolvedValue({ restoredLessons: 3, safetyVersionId: "v-2" });
+    const options = await apply();
+    expect(toast.message).not.toHaveBeenCalled();
+    options.cancel!.onClick();
+    const [text, kept] = vi.mocked(toast.message).mock.calls[0]! as unknown as [string, ToastOptions & { duration?: number }];
+    expect(text).toBe("Bytet går fortfarande att ångra.");
+    expect(kept.action?.label).toBe("Ångra");
+    expect(kept.duration).toBeGreaterThan(60_000);
+    kept.action!.onClick();
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("v-1", undefined, "f".repeat(32)));
+  });
+
+  it("says where the way back is when the year has been changed since, and asks about hand work before it takes published lessons", async () => {
+    restore.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_CHANGED_SINCE"));
+    const changed = await apply();
+    changed.action!.onClick();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Schemat har ändrats sedan bytet, så det går inte att ångra härifrån. Återställ versionen ”Före byte” under Versioner."));
+    expect(onApplied).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the count of hand work back when it is accepted, and restores nothing when it is not", async () => {
+    const work = new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 1, moved: 0, handChanged: 4 });
+    restore.mockRejectedValueOnce(work).mockResolvedValue({ restoredLessons: 1, safetyVersionId: "v-2" });
+    const asked = vi.fn(async () => true);
+    const accepted = await apply(asked);
+    accepted.action!.onClick();
+    await waitFor(() => expect(restore).toHaveBeenLastCalledWith("v-1", 4, "f".repeat(32)));
+    expect(asked).toHaveBeenCalledWith({ removed: 1, moved: 0, handChanged: 4 });
+  });
+
+  it("says nothing was restored when the reader says no to the question of hand work", async () => {
+    restore.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 1, moved: 0, handChanged: 4 }));
+    const refused = await apply(async () => false);
+    refused.action!.onClick();
+    await waitFor(() => expect(toast.message).toHaveBeenCalledWith("Inget återställdes. Versionen ”Före byte” ligger kvar i Versioner."));
+    expect(restore).toHaveBeenCalledTimes(1);
   });
 
   it("a lesson on the tray is laid back by its own id, and a brick laid without a room says so", async () => {

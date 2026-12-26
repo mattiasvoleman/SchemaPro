@@ -37,11 +37,13 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import { warningSentences, warningText } from "@/lib/staffing-warnings";
 import { DirectReachDeclined } from "@/lib/direct-reach";
-import { releaseFill } from "@/lib/board-fill";
+import { handWorkOf, releaseFill, RESTORE_CHANGED_SINCE, undoFill, type HandWork } from "@/lib/board-fill";
 import { markedBricks } from "@/lib/marked-bricks";
 
 /** How long the applied toast, and with it Ångra, stays up (as after the room optimisation). */
 const UNDO_TOAST_MS = 15_000;
+/** How long Ångra stands on its own after *Föreslå det som blev över* took the toast it stood on: the fill's dialog is over it meanwhile. */
+const UNDO_KEPT_MS = 120_000;
 
 /** The soft rules in the order a school feels them: the pupils' day first. */
 const SOFT_ORDER = ["PUPIL_GAPS", "TEACHER_GAPS", "DISTRIBUTION", "TEACHER_DAY"] as const;
@@ -71,14 +73,16 @@ interface Applying {
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   /** The proposals no longer describe the timetable: ask again. */
   again: () => void;
+  /** The question of hand work before an Ångra in Direkt takes published lessons somebody has worked on. Held by whoever outlives the toast (the tray's panel). */
+  askHandWork?: (work: HandWork) => Promise<boolean>;
 }
 
 /**
  * Applying a proposal and taking it back, the one way for every list of them (Föreslå byten, Byt plats, Gör plats): the gateway's own sentence
- * for every 409, an Ångra on the toast that sends the same moves reversed, and what was said of the calendar. `done` runs when the apply went
+ * for every 409, an Ångra on the toast that sends the same moves reversed (for a brick laid in the room made, a restore of the version before), and what was said of the calendar. `done` runs when the apply went
  * through, before the toast, so that the list that asked can close.
  */
-function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
+function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: Applying) {
   const t = useTranslations("swaps");
   const tCommon = useTranslations("common");
   const tTray = useTranslations("boardTray");
@@ -114,6 +118,38 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
     }
   };
 
+  /**
+   * A swap that laid a brick is taken back by restoring the version it saved first: the moves reversed would land on the laid lesson. The gateway restores only while the
+   * year still holds what the write left (`after`), so that nothing done since is lost.
+   */
+  const undoLaid = async (versionId: string, after: string, removedBySwap: number) => {
+    try {
+      let confirmed: number | undefined;
+      let result: Awaited<ReturnType<typeof undoFill>>;
+      for (;;) {
+        try {
+          result = await undoFill(versionId, confirmed, after);
+          break;
+        } catch (failure) {
+          const work = handWorkOf(failure);
+          if (work === null || !askHandWork) throw failure;
+          if (!(await askHandWork(work))) {
+            toast.message(t("undoneLaidNot"));
+            return;
+          }
+          confirmed = work.handChanged;
+        }
+      }
+      onApplied(true);
+      const moved = result.calendar?.moved ?? 0;
+      const gone = removedBySwap + (result.calendar?.removed ?? 0);
+      const description = [moved > 0 ? t("undoneCalendar", { count: moved }) : null, gone > 0 ? t("undoneNotRestored", { count: gone }) : null].filter((part) => part !== null).join(" ");
+      toast.success(t("undoneLaid"), description ? { description, duration: UNDO_TOAST_MS } : undefined);
+    } catch (error) {
+      toast.error(error instanceof ApiError && error.code === RESTORE_CHANGED_SINCE ? t("undoStale") : message(error));
+    }
+  };
+
   const run = async (proposal: SwapProposal, how: ApplyHow, done: () => void) => {
     try {
       // A brick is laid where the proposal says and in the room it says (the room the brick was asked in, or the one the search found for it).
@@ -139,9 +175,8 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
             ? t("calendarRemoved", { count: result.removedCalendarLessons })
             : [t("calendarRemovedCount", { count: result.removedCalendarLessons }), result.removedWithDayWork > 0 ? t("calendarRemovedCarried", { count: result.removedWithDayWork, removed: result.removedCalendarLessons }) : null].filter((part) => part !== null).join(" ")
           : null,
-        // Låset vid en flytt (E4): the swap locked what it moved, and Ångra takes the lock off with it.
-        // A swap that laid a brick has no Ångra to take the lock off with (see below).
-        result.lockedByMove && result.lockedLessonIds?.length ? t(result.laid ? "lockedByMoveKept" : "lockedByMove", { count: result.lockedLessonIds.length }) : null,
+        // Låset vid en flytt (E4): the swap locked what it moved, and Ångra takes the lock off with it. A laid brick's Ångra restores the version before, which does too.
+        result.lockedByMove && result.lockedLessonIds?.length ? t(result.laid && result.after === undefined ? "lockedByMoveKept" : "lockedByMove", { count: result.lockedLessonIds.length }) : null,
         // Undantag med flit (E1b): a lesson moved by hand loses the exemption it stood on, and Ångra does not give it back.
         result.exemptionsEnded?.length ? t("exemptionsEnded", { count: result.exemptionsEnded.length }) : null,
         // A class the moves leave with no lunch break (LUNCH_BREAK_TAKEN): the preview said it, and the write says it again, since the week may have changed in between.
@@ -149,14 +184,30 @@ function useApplyProposal({ onApplied, guard, again, othersLeft }: Applying) {
       ]
         .filter((part) => part !== null)
         .join(" ");
-      // A swap that laid a brick is taken back in two steps (the lesson laid, then the moves), and the one Ångra of the toast would send the moves
-      // alone, onto the time the laid lesson now holds: it is not offered, and the toast says where the way back is.
+      // A swap that laid a brick is taken back as a whole, by the version before it (undoLaid), and only while nothing else has changed the year since.
       if (result.laid) {
         // The board has changed under what the fill left over (E20): the toast offers *Föreslå det som blev över* again, which lays 0 to 9 more each time (DEPLOYMENT §35.18), on the whole school.
+        const after = result.after;
+        // Sonner closes a toast when its second button is pressed, and Ångra with it: the Ångra is put back on a toast of its own (a Ta in that follows makes it stale, which the gateway says).
+        const takeBack = after === undefined ? null : { label: t("undo"), onClick: () => void undoLaid(result.versionId, after, result.removedCalendarLessons) };
+        const askLeftOver =
+          othersLeft !== false && how.brick
+            ? {
+                label: t("askLeftOver"),
+                onClick: () => {
+                  markedBricks.askLeftOver(how.brick!.yearId);
+                  if (takeBack) toast.message(t("undoKept"), { duration: UNDO_KEPT_MS, action: takeBack });
+                },
+              }
+            : null;
         toast.success(t(result.laid.noRoom ? "appliedAndLaidNoRoom" : "appliedAndLaid", { count: proposal.moves.length }), {
           ...(description ? { description } : {}),
           duration: UNDO_TOAST_MS,
-          ...(othersLeft !== false && how.brick ? { action: { label: t("askLeftOver"), onClick: () => markedBricks.askLeftOver(how.brick!.yearId) } } : {}),
+          ...(takeBack
+            ? { action: takeBack, ...(askLeftOver ? { cancel: askLeftOver } : {}) }
+            : askLeftOver
+              ? { action: askLeftOver }
+              : {}),
         });
         return;
       }
@@ -590,6 +641,8 @@ export interface SwapProposalsProps extends SwapNames {
   onDone: () => void;
   /** Whether the tray holds more bricks than the one a Gör plats lays (E20): the toast offers *Föreslå det som blev över* only then. Absent: it does. */
   othersLeft?: boolean;
+  /** See Applying: only the brick's host has a lay to take back, and it outlives the toast. */
+  askHandWork?: (work: HandWork) => Promise<boolean>;
 }
 
 /**
@@ -599,7 +652,7 @@ export interface SwapProposalsProps extends SwapNames {
  * It decides nothing: the gateway judges every proposal by the one judge of the hand edit as one move (src/swaps), and what is shown is what
  * it said, in its words. Nothing is applied by showing.
  */
-export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, guard, onDone, othersLeft }: SwapProposalsProps) {
+export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, guard, onDone, othersLeft, askHandWork }: SwapProposalsProps) {
   const t = useTranslations("swaps");
   const tFill = useTranslations("fillDialog");
   const tCommon = useTranslations("common");
@@ -707,7 +760,7 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
     swapPreview.set(redrawn);
   }, [roomNamesKey]);
 
-  const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search(), othersLeft });
+  const { run, applying } = useApplyProposal({ onApplied, guard, again: () => void search(), othersLeft, askHandWork });
 
   // A locked lesson stands in the way and no automat moves it (LOCKED_IN_THE_WAY): what a lay and a move have locked is the hand's, and the person may hand it to the engine, as *Lås upp omgången*
   // does for a round (E20, DEPLOYMENT §35.21). Nothing is handed over until the person presses it, and the question is asked again once it is. The gateway keeps what it does not hand over (the tray,

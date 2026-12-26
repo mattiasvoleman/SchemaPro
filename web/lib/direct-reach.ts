@@ -37,7 +37,7 @@ export const DIRECT_REACH_KEY = PUBLICATION_KEYS.directReach;
  * a schemaförslag's "Tillämpa" ("regenerate") and a run's kept answer ("kept") take the coming published lessons of what they replace off the calendar, a run of Håll resten
  * ("holdRest") only those of the lessons it lets go, and a salsoptimering changes rooms ("rooms") and tells the families as a hand edit does; the other three send no notice. A kept answer cannot be written in another mode than it was solved in, so "kept" offers no utkast.
  */
-export type DirectReachChange = "edit" | "regenerate" | "holdRest" | "kept" | "rooms";
+export type DirectReachChange = "edit" | "regenerate" | "holdRest" | "kept" | "rooms" | "firstSchedule" | "firstScheduleUndo";
 
 /** The cached state of a year, or of the active one. */
 export const directReachKey = (academicYearId?: string): readonly string[] =>

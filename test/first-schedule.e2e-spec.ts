@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { PER_LOGIN_RUN_READS } from '../src/first-schedule/first-schedule-throttler.guard';
 import { FirstScheduleService } from '../src/first-schedule/first-schedule.service';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 
@@ -108,4 +109,27 @@ describe('Lägg ett första schema (e2e)', () => {
     expect(harness.tx['optimizationJob']!['create']).not.toHaveBeenCalled();
     expect(harness.tx['firstScheduleRun']!['count']!.mock.calls[0]![0].where).toMatchObject({ academicYearId: YEAR_ID, leaseUntil: { gt: expect.any(Date) } });
   });
+});
+
+describe('Lägg ett första schema, the reads of a run (e2e, the throttler on)', () => {
+  let harness: TestHarness;
+  const read = (user: string) => request(harness.app.getHttpServer()).get('/api/v1/first-schedule').query({ academicYearId: YEAR_ID }).set('x-test-user', user);
+
+  beforeAll(async () => {
+    harness = await createTestApp({ throttle: true });
+    harness.tx['firstScheduleRun']!['findFirst']!.mockResolvedValue(null);
+  });
+
+  afterAll(async () => {
+    await harness.close();
+  });
+
+  it('answers past the hundred and twenty a minute of one address, and stops one login past its own limit and only that one', async () => {
+    const one = asUser({});
+    const another = asUser({ authId: '99999999-9999-4999-8999-999999999999', userId: '88888888-8888-4888-8888-888888888888' });
+    for (let n = 0; n < PER_LOGIN_RUN_READS.limit; n += 1) await read(one).expect(200);
+    const refused = await read(one).expect(429);
+    expect(Number(refused.headers['retry-after'])).toBeGreaterThan(0);
+    await read(another).expect(200);
+  }, 120_000);
 });
