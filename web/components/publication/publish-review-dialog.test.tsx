@@ -248,7 +248,7 @@ describe("PublishReviewDialog", () => {
     renderDialog();
     expect(await screen.findByText("1 nya, 0 ändrade och 0 borttagna lektioner.")).toBeInTheDocument();
     expect(screen.getByText("Matematik · 7A · Tisdag 09:00–09:50 · Anna Berg · Sal 12")).toBeInTheDocument();
-    expect(await screen.findByText("Utkastet flyttar 1, tar bort 0 och behåller dagsändringar på 4 lektioner.")).toBeInTheDocument();
+    expect(await screen.findByText("Utkastet ändrar 1, tar bort 0 och behåller dagsändringar på 4 lektioner.")).toBeInTheDocument();
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         "/api/v1/publications/preview",

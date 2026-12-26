@@ -61,3 +61,27 @@ describe("a cover write that could not tell everybody", () => {
     expect(warning.mock.calls.every(([text]) => String(text).includes("gick inte iväg för en lektion eller ett rastvaktspass"))).toBe(true);
   });
 });
+
+describe("a cover write that gave a day to another teacher than the one it had taken off", () => {
+  it("says it for an Ångra, for a bulk and for the three changes of an absence, beside what could not be told", async () => {
+    const cover = renderHook(() => useCoverActions(), { wrapper });
+    const absence = renderHook(() => useAbsenceActions(), { wrapper });
+    api.post.mockResolvedValue({ reassigned: ["a"] });
+    api.patch.mockResolvedValue({ reassigned: ["a"] });
+    api.delete.mockResolvedValue({ reassigned: ["a", "b"], unnotified: ["a"] });
+    await act(async () => {
+      await cover.result.current.undo.mutateAsync({ lessonId: "l", absenceId: "a" });
+    });
+    await waitFor(() => expect(warning).toHaveBeenCalledTimes(2));
+    expect(warning.mock.calls[1]![0]).toBe("2 lektioner har bytt lärare sedan beslutet: dagen fick den som har lektionen nu, inte den frånvarande.");
+    warning.mockClear();
+    await act(async () => {
+      await cover.result.current.bulk.mutateAsync({ action: "UNDO", items: [] } as never);
+      await absence.result.current.update.mutateAsync({ id: "x", patch: {} as never });
+      await absence.result.current.end.mutateAsync({ id: "x", at: "2026-10-14T10:00:00Z" });
+      await absence.result.current.withdraw.mutateAsync({ id: "x" });
+    });
+    expect(warning).toHaveBeenCalledTimes(4);
+    expect(warning.mock.calls.every(([text]) => String(text).startsWith("En lektion har bytt lärare sedan beslutet"))).toBe(true);
+  });
+});
