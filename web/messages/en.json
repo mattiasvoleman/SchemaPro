@@ -8068,9 +8068,9 @@
       "PUB_FROM_IN_PAST": "The validity starts before today, so days that have passed may get lessons afterwards.",
       "PUB_LUNCH_NOT_SET": "Lunch is not set up, so no meals are published.",
       "PUB_DEVIATIONS": "{count, plural, one {# rule gave way} other {# rules gave way}} in the latest applied timetable proposal (Best possible timetable). The list shows which. Change the rule or move the lessons to remove the deviation, or publish anyway.",
-      "PUB_LUNCH_BREAK": "{count, plural, one {# class day has} other {# class days have}} no lunch break in the timetable being published, with every lesson counted, locked or not. The list shows the class and the weekday. Move a lesson out of the lunch time, or publish anyway.",
-      "PUB_RAST": "{count, plural, one {# lesson lies} other {# lessons lie}} on a break of the class's year, locked ones included. The list names the lesson and the break. Move the lesson, or publish anyway.",
-      "PUB_DAY_CAP": "{count, plural, one {# class day has} other {# class days have}} more lessons than the school's maximum per day. The list names the class, the weekday and the count. Move a lesson to another day, or publish anyway.",
+      "PUB_LUNCH_BREAK": "{count, plural, one {# class day has} other {# class days have}} no lunch break in the timetable being published, with every lesson counted, locked or not. The list shows the class and the weekday. Move a lesson out of the lunch time{severity, select, REFUSE {} other {, or publish anyway}}.",
+      "PUB_RAST": "{count, plural, one {# lesson lies} other {# lessons lie}} on a break of the class's year, locked ones included. The list names the lesson and the break. Move the lesson{severity, select, REFUSE {} other {, or publish anyway}}.",
+      "PUB_DAY_CAP": "{count, plural, one {# class day has} other {# class days have}} more lessons than the school's maximum per day. The list names the class, the weekday and the count. Move a lesson to another day{severity, select, REFUSE {} other {, or publish anyway}}.",
       "PUB_NOTHING_TO_PUBLISH": "There is nothing new to publish."
     },
     "reviewTitle": "Publish the timetable",

@@ -168,3 +168,24 @@ describe("the checks PUB_RAST and PUB_DAY_CAP (L2a)", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 });
+
+// "Or publish anyway" is true only of a warning: a school that refuses on the check offers no such thing (g805 F10).
+describe.each([
+  ["PUB_LUNCH_BREAK", "Flytta en lektion ur lunchtiden", "Move a lesson out of the lunch time"],
+  ["PUB_RAST", "Flytta lektionen", "Move the lesson"],
+  ["PUB_DAY_CAP", "Flytta en lektion till en annan dag", "Move a lesson to another day"],
+] as const)("what %s says to do", (code, swedish, english) => {
+  it.each([
+    ["sv", "Kontroller", swedish, `${swedish}, eller publicera ändå.`],
+    ["en", "Checks", english, `${english}, or publish anyway.`],
+  ] as const)("follows the level in %s", (locale, list, alone, anyway) => {
+    const warned = renderGates(locale, [gate(code, "WARN", 1)]);
+    expect(screen.getByRole("list", { name: list }).textContent).toContain(anyway);
+    warned.unmount();
+
+    renderGates(locale, [gate(code, "REFUSE", 1)]);
+    const text = screen.getByRole("list", { name: list }).textContent ?? "";
+    expect(text).toContain(`${alone}.`);
+    expect(text).not.toMatch(/publicera ändå|publish anyway/);
+  });
+});

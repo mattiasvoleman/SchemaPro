@@ -8068,9 +8068,9 @@
       "PUB_FROM_IN_PAST": "Giltigheten börjar före i dag, så dagar som redan varit kan få lektioner i efterhand.",
       "PUB_LUNCH_NOT_SET": "Lunch är inte inställd, så inga måltider publiceras.",
       "PUB_DEVIATIONS": "{count, plural, one {# regel gav vika} other {# regler gav vika}} i det senast tillämpade schemaförslaget (Bästa möjliga schema). Listan visar vilka. Ändra regeln eller flytta lektionerna för att få bort avsteget, eller publicera ändå.",
-      "PUB_LUNCH_BREAK": "{count, plural, one {# klassdag har} other {# klassdagar har}} ingen lunchrast i schemat som publiceras, med alla lektioner räknade, låsta eller inte. Listan visar klass och veckodag. Flytta en lektion ur lunchtiden, eller publicera ändå.",
-      "PUB_RAST": "{count, plural, one {# lektion ligger} other {# lektioner ligger}} på en rast för klassens årskurs, låsta medräknade. Listan visar lektionen och rasten. Flytta lektionen, eller publicera ändå.",
-      "PUB_DAY_CAP": "{count, plural, one {# klassdag har} other {# klassdagar har}} fler lektioner än skolans högsta antal per dag. Listan visar klass, veckodag och antal. Flytta en lektion till en annan dag, eller publicera ändå.",
+      "PUB_LUNCH_BREAK": "{count, plural, one {# klassdag har} other {# klassdagar har}} ingen lunchrast i schemat som publiceras, med alla lektioner räknade, låsta eller inte. Listan visar klass och veckodag. Flytta en lektion ur lunchtiden{severity, select, REFUSE {} other {, eller publicera ändå}}.",
+      "PUB_RAST": "{count, plural, one {# lektion ligger} other {# lektioner ligger}} på en rast för klassens årskurs, låsta medräknade. Listan visar lektionen och rasten. Flytta lektionen{severity, select, REFUSE {} other {, eller publicera ändå}}.",
+      "PUB_DAY_CAP": "{count, plural, one {# klassdag har} other {# klassdagar har}} fler lektioner än skolans högsta antal per dag. Listan visar klass, veckodag och antal. Flytta en lektion till en annan dag{severity, select, REFUSE {} other {, eller publicera ändå}}.",
       "PUB_NOTHING_TO_PUBLISH": "Det finns inget nytt att publicera."
     },
     "reviewTitle": "Publicera schemat",

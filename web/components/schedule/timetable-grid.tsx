@@ -1510,7 +1510,7 @@ function TimetableGridInner({
         {/* Header row: the days, or on a phone the buttons that choose one */}
         {narrow ? (
           keys ? (
-            <keys.DayTabs lessons={lessons} dayCount={dayCount} shown={shownDay} onChoose={setChosenDay} />
+            <keys.DayTabs lessons={lessons} dayCount={dayCount} shown={shownDay} onChoose={setChosenDay} notes={dayNotes} />
           ) : (
             <div className="min-h-11 border-b" />
           )
