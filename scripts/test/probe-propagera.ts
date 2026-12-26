@@ -9,6 +9,9 @@
  * The function used to write a lesson's rows one at a time: an UPDATE for each row and, for a new teacher, a delete and an insert more (43 rows were 129 statements; a
  * bulk change of twenty lessons was 3 121, 15.6 s at 5 ms a statement). It now decides row by row in memory, by the same rules, and writes the rows together.
  *
+ * The copy is the loop as it was, with the same rules written row by row: it shows that the set statements do what the loop does, not that the rule is right. A rule
+ * written wrong in both passes here; what the calendar is to hold after a change of co-teacher is said by probe-medlarare.
+ *
  *   (pa) the same on random worlds: the old function (legacy-propagate-template.ts, a copy of it as it was) and the new one are run on the same world, each in a
  *        transaction that is rolled back, and the WHOLE tables of the school are compared row by row after each (CalendarLessons, CalendarLessonTeachers), with what the
  *        function answers (moved, removed, cancelled, the ids, the day operations a removed row carried: in 'publish' as the old function says them, in 'update' (Direkt, g641 L-6)

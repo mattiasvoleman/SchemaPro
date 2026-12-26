@@ -8,12 +8,15 @@
 //   mc-b  ombytta platser, och medläraren blir huvudlärare: varje tillfälle har en huvudlärare
 //   mc-c  ett tillfälle med vikarie lämnas som det är, och ett med närvaro också
 //   mc-d  ett rum som ändrats för en dag står kvar när bara medläraren byts
-//   mc-e  ett tillfälle där medläraren tagits bort för dagen: Direkt ger det den nya, Utkast lämnar det; Ångra ger aldrig två medlärare
+//   mc-e  ett tillfälle där medläraren tagits bort för dagen: Direkt ger det den nya, Utkast lämnar det; Ångra tar bort beslutet och ger dagen den som har lektionen nu
 //   mc-f  delning från en vecka med ny medlärare: före snittet den gamla, från snittet den nya
 //   mc-g  familjerna får besked som vid byte av huvudlärare, lärarna inget (som för huvudläraren)
 //   mc-h  ett andra byte, bara medläraren, publicerat eller sparat för sig: följer med, och familjen får besked
-//   mc-i  Utkast: en lektion som gjorts om under nytt id behåller sina rader, och de får de nya lärarna
+//   mc-i  Utkast: en lektion som gjorts om under nytt id behåller sina rader, och de får de nya lärarna, utom raderna med närvaro, vikarie eller borttagen medlärare
 //   mc-j  medläraren väljs som huvudlärare utan att medlärarfältet nämns (brädets dialog): personen står en gång, och kalendern går att publicera vidare
+//   mc-k  samma person har varit både lärare och medlärare: medläraren är kvar när huvudläraren går vidare (dialogen, Byt lärare och Ångra, från en vecka, delad post)
+//   mc-l  ny medlärare från en vecka och sedan Ångra: familjen får besked, och halvan som slås ihop ger raderna den gamla medläraren igen
+//   mc-m  Direkt: en avbokad lektion vars två lärare byter plats och som flyttas, och sedan ångras avbokningen: den kommer tillbaka med huvudläraren
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-medlarare-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -23,7 +26,9 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import { CancellationBatchesService } from '../../src/publication/cancellation-batches.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
+import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
@@ -79,6 +84,8 @@ async function main(): Promise<void> {
   const reach = new DirectReachService(api);
   const masters = new MasterLessonsService(api, realtime as never, notifications);
   const splits = new LessonSplitService(api, realtime as never, masters);
+  const mass = new MassEditService(api, masters, versions, splits);
+  const batches = new CancellationBatchesService(api, realtime as never, notifications);
 
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
@@ -94,8 +101,8 @@ async function main(): Promise<void> {
       const admin: AuthenticatedUser = { authId: adminRow.authId, userId: adminRow.id, schoolId: S, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' };
       const id: Record<string, string> = {};
       const names = new Map<string, string>();
-      // A, B, C huvud- och medlärare, V vikarie.
-      for (const key of ['A', 'B', 'C', 'V']) {
+      // A, B, C, D huvud- och medlärare, V och W vikarier.
+      for (const key of ['A', 'B', 'C', 'D', 'V', 'W']) {
         const row = await person(key, 'TEACHER');
         id[key] = row.id;
         names.set(row.id, key);
@@ -132,6 +139,15 @@ async function main(): Promise<void> {
         gjordOm: await lesson('A', 'B'),
         gjordOmOmbytt: await lesson('A', 'B'),
         somHuvud: await lesson('A', 'B'),
+        // Samma person i båda rollerna på vägen (mc-k).
+        ochTillbaka: await lesson('A', 'B'),
+        vidare: await lesson('A', 'B'),
+        bytOchAngra: await lesson('A', 'B'),
+        franEnVecka: await lesson('A', 'B'),
+        dubbel: await lesson('C', 'C'),
+        sedanMed: await lesson('A', 'B'),
+        medFranVecka: await lesson('A', 'B'),
+        avbokad: await lesson('A', 'B'),
       };
       await publications.legacyPublish({ academicYearId: year.id, fromDate: YEAR_START, toDate: PUBLISHED_TO } as never, admin);
       await reach.acknowledge(admin);
@@ -164,6 +180,13 @@ async function main(): Promise<void> {
       await cover.decide(awayRow.id, { absenceId: absence.id, kind: 'CO_TEACHER', expected: 'OPEN' } as never, admin);
       assert.equal(await shapeOn(l.borttagenForDagen.id, away), 'A:LEAD');
 
+      // Det skolan har gjort med dagar på lektionen som sedan görs om (mc-i).
+      const omDay = (week: number) => rowOn(l.gjordOm.id, dateOf(l.gjordOm.dayOfWeek, week));
+      const omRows = { held: (await omDay(1)).id, forMed: (await omDay(2)).id, utanMed: (await omDay(3)).id, forHuvud: (await omDay(4)).id };
+      await owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: omRows.held, studentId: pupil.id, status: 'PRESENT' } });
+      await calendarLessons.assignSubstitute(omRows.forMed, { teacherId: id['V']!, replacesTeacherId: id['B']! } as never, admin);
+      await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: omRows.utanMed, role: 'ASSISTANT' } });
+      await calendarLessons.assignSubstitute(omRows.forHuvud, { teacherId: id['W']!, replacesTeacherId: id['A']! } as never, admin);
       if (mode === 'DRAFT') await drafts.switchMode('DRAFT', admin);
       await owner.notification.deleteMany({ where: { schoolId: S } });
 
@@ -220,16 +243,13 @@ async function main(): Promise<void> {
         assert.equal((await rowOn(l.rum.id, moved)).roomId, rooms[1]!.id);
         assert.equal(await shapeOn(l.rum.id, moved), 'A:LEAD+C:ASSISTANT');
       });
-      await check(`${mode} mc-e: medläraren borttagen för dagen, och Ångra`, async () => {
+      await check(`${mode} mc-e: medläraren borttagen för dagen, och Ångra ger dagen den som är medlärare nu`, async () => {
         const expected = mode === 'DIRECT' ? 'A:LEAD+C:ASSISTANT' : 'A:LEAD';
         assert.equal(await shapeOn(l.borttagenForDagen.id, away), expected);
-        if (mode === 'DIRECT') {
-          await assert.rejects(cover.undo(awayRow.id, absence.id, admin), (error: { response?: { code?: string } }) => error.response?.code === 'COVER_UNDO_CONFLICT');
-          assert.equal(await shapeOn(l.borttagenForDagen.id, away), 'A:LEAD+C:ASSISTANT');
-        } else {
-          await cover.undo(awayRow.id, absence.id, admin);
-          assert.equal(await shapeOn(l.borttagenForDagen.id, away), 'A:LEAD+B:ASSISTANT');
-        }
+        const answer = await cover.undo(awayRow.id, absence.id, admin);
+        assert.deepEqual(answer.reassigned, [awayRow.id]);
+        assert.equal(await shapeOn(l.borttagenForDagen.id, away), 'A:LEAD+C:ASSISTANT');
+        assert.equal(await owner.teacherAbsenceCover.count({ where: { calendarLessonId: awayRow.id } }), 0, 'beslutet är borta');
       });
       await check(`${mode} mc-f: delning från en vecka med ny medlärare`, async () => {
         const rows = await owner.calendarLesson.findMany({ where: { masterLessonId: { in: [l.delad.id, split.middle.id] } }, include: { teachers: true } });
@@ -249,8 +269,14 @@ async function main(): Promise<void> {
             const rows = await owner.calendarLesson.findMany({ where: { masterLessonId: entry.id }, select: { id: true } });
             const ids = new Set(rows.map((row) => row.id));
             assert.ok(entry.before.every((before) => ids.has(before)), 'raderna är de gamla');
-            assert.deepEqual(await shapes(entry.id), [shape]);
+            const own: string[] = entry === remade.gjordOm ? Object.values(omRows) : [];
+            assert.deepEqual([...new Set((await owner.calendarLesson.findMany({ where: { masterLessonId: entry.id, id: { notIn: own } }, include: { teachers: true } })).map((row) => shapeOf(row.teachers)))], [shape]);
           }
+          const kept = async (rowId: string) => shapeOf(await owner.calendarLessonTeacher.findMany({ where: { calendarLessonId: rowId } }));
+          assert.deepEqual(
+            [await kept(omRows.held), await kept(omRows.forMed), await kept(omRows.utanMed), await kept(omRows.forHuvud)],
+            ['A:LEAD+B:ASSISTANT', 'A:LEAD+V:SUBSTITUTE', 'A:LEAD', 'B:ASSISTANT+W:SUBSTITUTE'],
+          );
         });
       }
       await check(`${mode} mc-j: medläraren som huvudlärare står en gång, och kalendern går att publicera vidare`, async () => {
@@ -264,6 +290,70 @@ async function main(): Promise<void> {
         assert.deepEqual(await shapes(l.bytt.id), ['A:LEAD+B:ASSISTANT']);
         const told = await owner.notification.findMany({ where: { schoolId: S, type: 'SCHEDULE_CHANGED', userId: pupil.id } });
         assert.equal(told.length, 1);
+      });
+
+      // Samma person i båda rollerna på vägen. Varje steg sparas för sig, och publiceras i Utkast.
+      const published = async () => {
+        if (mode === 'DRAFT') await publications.publish({ academicYearId: year.id, acknowledgeWarnings: true, validFrom: YEAR_START } as never, admin);
+      };
+      const teach = async (lessonId: string, change: { teacher?: string; co?: string }) => {
+        await masters.update(lessonId, { ...(change.teacher ? { teacherId: id[change.teacher]! } : {}), ...(change.co ? { coTeacherId: id[change.co]! } : {}) } as never, admin);
+        await published();
+      };
+      type Edited = { undo: unknown[] };
+      const changeTeacher = async (lessonId: string, from?: string) => {
+        const answer = (await mass.edit({ ...(from ? { from } : {}), items: [{ lessonId, patch: { teacherId: id['B']!, expected: { teacherId: id['A']! } } }] } as never, admin)) as unknown as Edited;
+        await published();
+        await mass.edit({ items: answer.undo } as never, admin);
+        await published();
+      };
+      await teach(l.ochTillbaka.id, { teacher: 'B' });
+      await teach(l.ochTillbaka.id, { teacher: 'A' });
+      await teach(l.vidare.id, { teacher: 'B' });
+      await teach(l.vidare.id, { teacher: 'C' });
+      await changeTeacher(l.bytOchAngra.id);
+      const week = dateOf(1, 6);
+      await changeTeacher(l.franEnVecka.id, week);
+      await teach(l.dubbel.id, { co: 'D' });
+      await teach(l.sedanMed.id, { teacher: 'B' });
+      await teach(l.sedanMed.id, { co: 'D' });
+      // Ny medlärare från en vecka (bara API:t säger det för flera lektioner), sedan Ångra: halvan slås ihop med lektionen igen.
+      await owner.notification.deleteMany({ where: { schoolId: S } });
+      const coFrom = (await mass.edit({ from: week, items: [{ lessonId: l.medFranVecka.id, patch: { coTeacherId: id['C']!, expected: { coTeacherId: id['B']! } } }] } as never, admin)) as unknown as Edited;
+      await published();
+      const toldOfCut = await owner.notification.count({ where: { schoolId: S, type: 'SCHEDULE_CHANGED', userId: pupil.id } });
+      const halvesOf = async (lessonId: string) => (await owner.masterLesson.findMany({ where: { OR: [{ id: lessonId }, { splitOfId: lessonId }] }, select: { id: true } })).map((row) => row.id);
+      const bySide = async (lessonIds: string[]) => {
+        const rows = await owner.calendarLesson.findMany({ where: { masterLessonId: { in: lessonIds } }, include: { teachers: true } });
+        return [rows.filter((row) => iso(row.date) < week), rows.filter((row) => iso(row.date) >= week)].map((side) => [...new Set(side.map((row) => shapeOf(row.teachers)))].sort());
+      };
+      const cutShapes = await bySide(await halvesOf(l.medFranVecka.id));
+      await mass.edit({ items: coFrom.undo } as never, admin);
+      await published();
+      await check(`${mode} mc-l: ny medlärare från en vecka följer med, familjen får besked, och Ångra ger den gamla igen`, async () => {
+        assert.deepEqual(cutShapes, [['A:LEAD+B:ASSISTANT'], ['A:LEAD+C:ASSISTANT']]);
+        assert.equal(toldOfCut, 1);
+        assert.equal((await halvesOf(l.medFranVecka.id)).length, 1, 'halvan är borta');
+        assert.deepEqual(await bySide([l.medFranVecka.id]), [['A:LEAD+B:ASSISTANT'], ['A:LEAD+B:ASSISTANT']]);
+      });
+      // Sist: avbokningen tar hela klassens vecka.
+      if (mode === 'DIRECT') {
+        const selection = { academicYearId: year.id, name: `${slug} temadag`, cause: 'EVENT' as const, fromDate: dateOf(1, 9), toDate: dateOf(5, 9), scope: 'GROUPS' as const, groupIds: [group.id] };
+        const cancelled = await batches.create({ ...selection, expectedDigest: (await batches.preview(selection, admin)).digest }, admin);
+        await masters.update(l.avbokad.id, { teacherId: id['B']!, coTeacherId: id['A']! } as never, admin);
+        await masters.update(l.avbokad.id, { startTime: '18:00', endTime: '19:00' } as never, admin);
+        await batches.reverse(cancelled.batch.id, admin);
+        await check(`${mode} mc-m: en ångrad avbokning efter platsbyte och flytt ger en huvudlärare`, async () => {
+          assert.equal(await shapeOn(l.avbokad.id, dateOf(l.avbokad.dayOfWeek, 9)), 'B:LEAD');
+        });
+      }
+      await check(`${mode} mc-k: medläraren är kvar sedan samma person har haft båda rollerna`, async () => {
+        const halves = (await owner.masterLesson.findMany({ where: { OR: [{ id: l.franEnVecka.id }, { splitOfId: l.franEnVecka.id }] }, select: { id: true } })).map((row) => row.id);
+        const both = await owner.calendarLesson.findMany({ where: { masterLessonId: { in: halves } }, include: { teachers: true } });
+        assert.deepEqual(
+          [await shapes(l.ochTillbaka.id), await shapes(l.vidare.id), await shapes(l.bytOchAngra.id), [...new Set(both.map((row) => shapeOf(row.teachers)))], await shapes(l.dubbel.id), await shapes(l.sedanMed.id)],
+          [['A:LEAD+B:ASSISTANT'], ['B:ASSISTANT+C:LEAD'], ['A:LEAD+B:ASSISTANT'], ['A:LEAD+B:ASSISTANT'], ['C:LEAD+D:ASSISTANT'], ['B:LEAD+D:ASSISTANT']],
+        );
       });
     }
   } finally {

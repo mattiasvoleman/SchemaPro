@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
-import { MASS_EDIT_FROM_CAP, MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
+import { MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CO_CAP, MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
 import * as lunchReads from './lunch-break-reads';
 import { holdsTheYearExclusively } from '../optimization/regeneration-lock';
 
@@ -1895,6 +1895,14 @@ describe('MassEditService: Byt lärare from a week, and its Ångra (E6-4)', () =
     const ids = Array.from({ length: MASS_EDIT_FROM_CAP + 1 }, (_, index) => `00000000-0000-4000-8000-0000000003${String(index).padStart(2, '0')}`);
     const built = build([], writes({}));
     await expect(built.service.edit(dto(ids.map(changed), { from: FROM }), user)).rejects.toThrow(`högst ${MASS_EDIT_FROM_CAP} lektioner`);
+    expect(built.prisma.withRls).not.toHaveBeenCalled();
+  });
+
+  it(`takes ${MASS_EDIT_FROM_CO_CAP} from a week when a co-teacher is changed too`, async () => {
+    const ids = Array.from({ length: MASS_EDIT_FROM_CO_CAP + 1 }, (_, index) => `00000000-0000-4000-8000-0000000003${String(index).padStart(2, '0')}`);
+    const built = build([], writes({}));
+    const items = ids.map((id) => ({ ...changed(id), patch: { ...changed(id).patch, coTeacherId: 'a4000000-0000-4000-8000-000000000001' } }));
+    await expect(built.service.edit(dto(items, { from: FROM }), user)).rejects.toThrow(`högst ${MASS_EDIT_FROM_CO_CAP} lektioner`);
     expect(built.prisma.withRls).not.toHaveBeenCalled();
   });
 });

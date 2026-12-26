@@ -16,6 +16,7 @@ import {
   addFollow,
   appendWrites,
   coTeacherChanged,
+  coTeacherOf,
   followsNothing,
   teacherFollow,
   withoutRows,
@@ -936,7 +937,7 @@ export async function propagateTemplateChange(
         schoolId,
         ids,
         after.teacherId !== before.teacherId ? { to: after.teacherId } : null,
-        coChanged ? { to: after.coTeacherId ?? null } : null,
+        coChanged ? { to: coTeacherOf(after) ?? null } : null,
       );
       moved += [...retaught].filter((id) => !written.has(id)).length;
     }

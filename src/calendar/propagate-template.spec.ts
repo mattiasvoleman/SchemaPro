@@ -144,6 +144,15 @@ describe('propagateTemplateChange', () => {
       expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
 
+    it('holds every row a new co-teacher is written on, though none of them moves: a vikarie or a register cannot come between the read and the write', async () => {
+      tx.calendarLesson.findMany.mockResolvedValue([
+        { id: 'r2', date: day('2026-10-20'), startsAt: new Date('2026-10-20T08:00:00.000Z'), endsAt: new Date('2026-10-20T09:00:00.000Z') },
+        { id: 'r1', date: day('2026-10-13'), ...agrees },
+      ]);
+      await propagateTemplateChange(tx as unknown as PrismaClient, { ...before, coTeacherId: 'co-old' }, { ...after, ...same, coTeacherId: 'co-new' }, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW, onlyDrift: true });
+      expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => isHold(query)).map(([query]) => query.values)).toEqual([[['r1', 'r2']]]);
+    });
+
     it('leaves a row a klasslärare has moved for its day (a published OCCASION_MOVE) alone, and still carries back a row that came apart by itself', async () => {
       tx.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved-by-hand' }]);
 
@@ -1106,6 +1115,31 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
     expect(written).toHaveLength(2);
     expect(written[0]![0].values).toEqual([['other', 'r1', 'r2']]);
     expect(written[1]![0].values).toEqual(['school', ['other', 'r1', 'r2'], ['third', NEW_TEACHER, NEW_TEACHER]]);
+  });
+
+  it('counts, and names, the rows that only change teachers: the families are told of them, and not of a row that stays as it is', async () => {
+    const writes: TeacherWrites = { rewrite: [], create: [] };
+    const result = await propagateTemplateChange(
+      tx as unknown as PrismaClient,
+      { ...before, coTeacherId: 'co-old' },
+      { ...after, dayOfWeek: before.dayOfWeek, roomId: before.roomId, teacherId: before.teacherId, coTeacherId: 'co-new' },
+      {
+        timezone: 'Europe/Stockholm',
+        schoolId: 'school',
+        mode: 'publish',
+        range: { from: '2096-10-08', to: '2096-10-31' },
+        landing: landing(),
+        now: new Date('2096-10-08T00:00:00.000Z'),
+        teachersOnly: true,
+        teacherWrites: writes,
+        ahead: [
+          row('has-the-old-one', '2096-10-09', { teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: 'co-old', role: 'ASSISTANT' }] }),
+          row('lost-its-co-teacher-for-the-day', '2096-10-16'),
+        ],
+      },
+    );
+    expect(result).toMatchObject({ moved: 1, movedIds: ['has-the-old-one'] });
+    expect(writes).toMatchObject({ unassist: [{ id: 'has-the-old-one', teacherId: 'co-old' }], assist: [{ id: 'has-the-old-one', teacherId: 'co-new' }] });
   });
 
   it('asks the lesson logs again of a row it takes: one may have been written since the rows were read', async () => {

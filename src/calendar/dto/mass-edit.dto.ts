@@ -85,6 +85,13 @@ export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
  * counts at each cap: a move of 12 is 546, the undo of 14 set aside 574, the undo of 7 from a week 575.
  */
 export const MASS_EDIT_MIXED_CAP = 11;
+/**
+ * A co-teacher changed together with a time, a room or a lesson set aside writes the co-teacher's assignments too, about two statements a lesson more: the dearest mix at 11 lessons sent 605 of 585
+ * (teacher, co-teacher, time and room), and a change from a week of 7 lessons with a co-teacher 599. A lead and a co-teacher changed alone stay within a change of teacher's cap (580 at 14). The page changes
+ * no co-teacher for several lessons, so only a request made by hand meets these.
+ */
+export const MASS_EDIT_MIXED_CO_CAP = 10;
+export const MASS_EDIT_FROM_CO_CAP = 6;
 /** The most any list of a mass edit may hold for the validator to look at it (what a request may hold is the service's to say, in Swedish: MASS_EDIT_CAPS and MASS_EDIT_MAX_LOCK_UNITS). */
 export const MASS_EDIT_REQUEST_GUARD = 100;
 
@@ -119,13 +126,13 @@ export function isLockOnly(patch: object): boolean {
  * is put back at, which is no shift), then a day or a clock, then a room, and a lock together with anything else costs as the park it is nearest to. A patch that changes the lock alone is `lock` and has
  * units of its own.
  */
-export function capKindOf(patch: object): MassEditCapKind | 'mixed' | 'lock' {
+export function capKindOf(patch: object): MassEditCapKind | 'mixed' | 'mixedCo' | 'lock' {
   if (isLockOnly(patch)) return 'lock';
   const says = (field: string): boolean => (patch as Record<string, unknown>)[field] !== undefined;
   // What it changes in the lesson, by what it costs: the lock is none of them (it is written with the rest). A lesson put back (`isParked: false`: the undo of a parking says it with the place it goes back to, a day, a
   // time and a room) is never mixed: it is the park row of the table above, which is measured with its place.
   const parts = [says('teacherId') || says('coTeacherId'), says('dayOfWeek') || says('startTime') || says('endTime'), says('roomId'), (patch as Record<string, unknown>)['isParked'] === true].filter(Boolean).length;
-  if (parts > 1 && (patch as Record<string, unknown>)['isParked'] !== false) return 'mixed';
+  if (parts > 1 && (patch as Record<string, unknown>)['isParked'] !== false) return says('coTeacherId') ? 'mixedCo' : 'mixed';
   if (says('teacherId') || says('coTeacherId')) return 'teacher';
   if (says('isParked')) return 'park';
   if (says('dayOfWeek') || says('startTime') || says('endTime')) return 'shift';
@@ -142,10 +149,11 @@ export function tooManyLessonsSentence(count: number): string {
 }
 
 /** The most lessons a kind of patch takes (`capKindOf`), the cap of the lock's own units aside. */
-export const capOfKind = (kind: MassEditCapKind | 'mixed'): number => (kind === 'mixed' ? MASS_EDIT_MIXED_CAP : MASS_EDIT_CAPS[kind]);
+export const capOfKind = (kind: MassEditCapKind | 'mixed' | 'mixedCo'): number =>
+  kind === 'mixed' ? MASS_EDIT_MIXED_CAP : kind === 'mixedCo' ? MASS_EDIT_MIXED_CO_CAP : MASS_EDIT_CAPS[kind];
 
 /** What a kind is called in the sentence that says how many lessons a request of it takes. */
-export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind | 'mixed', string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering', mixed: 'flera ändringar av samma lektion (lärare, tid, sal eller parkering tillsammans)' };
+export const MASS_EDIT_CAP_WORDS: Record<MassEditCapKind | 'mixed' | 'mixedCo', string> = { shift: 'en flytt', room: 'ett byte av sal', teacher: 'ett byte av lärare', park: 'en parkering', mixed: 'flera ändringar av samma lektion (lärare, tid, sal eller parkering tillsammans)', mixedCo: 'ett byte av medlärare tillsammans med tid, sal eller parkering' };
 
 /**
  * What one lesson of a mass edit is changed to (E5b, Flera på en gång). The fields are those of `PATCH /master-lessons/:id` that a selection of lessons is

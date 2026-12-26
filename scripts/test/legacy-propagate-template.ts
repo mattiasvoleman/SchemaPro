@@ -104,7 +104,10 @@ export async function propagateTemplateChangeLegacy(
     });
   };
 
-  const coChanged = before.coTeacherId !== undefined && after.coTeacherId !== undefined && before.coTeacherId !== after.coTeacherId;
+  // One person named for both stands on the row as lead only: nobody beside them.
+  const coOf = (lesson: { teacherId: string | null; coTeacherId?: string | null }) => (lesson.coTeacherId !== null && lesson.coTeacherId === lesson.teacherId ? null : lesson.coTeacherId);
+  const [coWas, coIs] = [coOf(before), coOf(after)];
+  const coChanged = coWas !== undefined && coIs !== undefined && coWas !== coIs;
   /** 'update': the rows written by the loop, whose teachers were written with them. */
   const written = new Set<string>();
   /** 'update': the lesson's teachers on one row no vikarie holds; whether its co-teacher assignment changed. */
@@ -112,7 +115,7 @@ export async function propagateTemplateChangeLegacy(
     if ((await tx.calendarLessonTeacher.count({ where: { calendarLessonId, role: 'SUBSTITUTE' } })) > 0) return false;
     let changed = 0;
     if (coChanged) {
-      const others = after.coTeacherId ? { teacherId: { not: after.coTeacherId } } : {};
+      const others = coIs ? { teacherId: { not: coIs } } : {};
       changed += (await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId, role: 'ASSISTANT', ...others } })).count;
     }
     if (after.teacherId !== before.teacherId) {
@@ -131,13 +134,13 @@ export async function propagateTemplateChangeLegacy(
         `;
       }
     }
-    if (coChanged && after.coTeacherId) {
+    if (coChanged && coIs!) {
       changed += await tx.$executeRaw`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-        SELECT ${schoolId}::uuid, ${calendarLessonId}::uuid, ${after.coTeacherId}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
+        SELECT ${schoolId}::uuid, ${calendarLessonId}::uuid, ${coIs!}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
          WHERE NOT EXISTS (
                  SELECT 1 FROM "CalendarLessonTeachers" x
-                  WHERE x."calendarLessonId" = ${calendarLessonId}::uuid AND x."teacherId" = ${after.coTeacherId}::uuid)
+                  WHERE x."calendarLessonId" = ${calendarLessonId}::uuid AND x."teacherId" = ${coIs!}::uuid)
       `;
     }
     return changed > 0;
@@ -261,9 +264,9 @@ export async function propagateTemplateChangeLegacy(
     const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
     const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
     const assistants = row.teachers.filter((teacher) => teacher.role === 'ASSISTANT').map((teacher) => teacher.teacherId);
-    const coFollows = !substituted && coChanged && (before.coTeacherId === null ? assistants.length === 0 : assistants.includes(before.coTeacherId!));
-    if (coFollows && before.coTeacherId) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: before.coTeacherId } });
+    const coFollows = !substituted && coChanged && (coWas === null ? assistants.length === 0 : assistants.includes(coWas!));
+    if (coFollows && coWas) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: coWas } });
     }
     if (
       after.teacherId !== before.teacherId &&
@@ -279,12 +282,12 @@ export async function propagateTemplateChangeLegacy(
         });
       }
     }
-    if (coFollows && after.coTeacherId) {
+    if (coFollows && coIs) {
       await tx.$executeRaw`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-        SELECT ${schoolId}::uuid, ${row.id}::uuid, ${after.coTeacherId}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
+        SELECT ${schoolId}::uuid, ${row.id}::uuid, ${coIs!}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
          WHERE NOT EXISTS (
-                 SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = ${row.id}::uuid AND x."teacherId" = ${after.coTeacherId}::uuid)
+                 SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = ${row.id}::uuid AND x."teacherId" = ${coIs!}::uuid)
       `;
     }
   }

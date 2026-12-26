@@ -20,6 +20,8 @@ import {
   type CoverWarning,
   type LessonForAction,
 } from '../calendar/calendar-lessons.service';
+import { coTeacherOf } from '../calendar/lesson-teacher-rows';
+import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
   pairsStatement,
@@ -61,7 +63,6 @@ export const COVER_NOT_AFFECTED = 'COVER_NOT_AFFECTED';
 export const COVER_NO_DECISION = 'COVER_NO_DECISION';
 export const CO_TEACHER_MISSING = 'CO_TEACHER_MISSING';
 export const COVER_UNDO_ORDER = 'COVER_UNDO_ORDER';
-export const COVER_UNDO_CONFLICT = 'COVER_UNDO_CONFLICT';
 export const COVER_UNDO_CLASH = 'COVER_UNDO_CLASH';
 export const COVER_RANGE = 'COVER_RANGE';
 export const COVER_SUBSTITUTE_REQUIRED = 'COVER_SUBSTITUTE_REQUIRED';
@@ -106,6 +107,8 @@ export interface CoverEffects {
    * vikarie put there not among them, are told it is taken.
    */
   closedRequests: ClosedRequest[];
+  /** Lessons an undo gave another teacher than the one the decision took off, the lesson having changed hands since (undoInTransaction). */
+  reassigned: string[];
   /** The notices above were written in the transaction of the decision (`tellWithin`): nothing is left for `afterCommit` but the pass notices and the boards. */
   told?: boolean;
 }
@@ -195,6 +198,10 @@ const LIVE_STATUSES = ['SCHEDULED', 'CANCELLED', 'COMPLETED'];
 /** What an answer says of the notices that were not written: nothing when all were, and the lessons when not (the client tells the person who decided). */
 export const unsaid = (report: NoticeReport): Partial<NoticeReport> => (report.unnotified.length > 0 ? { unnotified: report.unnotified } : {});
 
+/** What a write that undid decisions says of the days it gave another teacher than the one taken off (`CoverEffects.reassigned`). */
+export const reassignedIn = (effects: Pick<CoverEffects, 'reassigned'>): { reassigned?: string[] } =>
+  effects.reassigned.length > 0 ? { reassigned: [...new Set(effects.reassigned)] } : {};
+
 /** What an error is called in the log: the database's own code (a raw refusal's SQLSTATE), Prisma's (P2028) or its class, never its message (it may carry a person's data). */
 export function errorTag(error: unknown): string {
   const e = error as { code?: unknown; name?: unknown; meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } } | null | undefined;
@@ -236,6 +243,7 @@ export const emptyEffects = (): CoverEffects => ({
   warnings: [],
   passNotices: [],
   closedRequests: [],
+  reassigned: [],
 });
 
 /**
@@ -357,7 +365,7 @@ export class CoverService {
     return { lessonId, absenceId: dto.absenceId, warnings: effects.warnings, ...unsaid(report) };
   }
 
-  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string } & Partial<NoticeReport>> {
+  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string; reassigned?: string[] } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -371,11 +379,11 @@ export class CoverService {
     });
     const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover undone [lesson=${lessonId}, absence=${absenceId}]`);
-    return { lessonId, absenceId, ...unsaid(report) };
+    return { lessonId, absenceId, ...reassignedIn(effects), ...unsaid(report) };
   }
 
   /** All or nothing: one transaction, the first refusal names its lesson and nothing is written. */
-  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number } & Partial<NoticeReport>> {
+  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number; reassigned?: string[] } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -419,7 +427,7 @@ export class CoverService {
     });
     const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover bulk [action=${dto.action}, items=${dto.items.length}]`);
-    return { done: dto.items.length, ...unsaid(report) };
+    return { done: dto.items.length, ...reassignedIn(effects), ...unsaid(report) };
   }
 
   // ---------------------------------------------------------------------
@@ -579,9 +587,12 @@ export class CoverService {
 
   /**
    * "Ångra": the decision reversed, newest first per lesson
-   * (COVER_UNDO_ORDER otherwise), putting back exactly the rows it removed —
-   * minus anybody already on the lesson, never a second LEAD
-   * (COVER_UNDO_CONFLICT), never somebody now teaching elsewhere then
+   * (COVER_UNDO_ORDER otherwise). The decision always goes. What it removed is
+   * put back where that person still has the lesson in that role; where the
+   * lesson has changed hands since, the day gets who has it now (`teachersNow`)
+   * and the answer names the lesson (`reassigned`). Nobody is on a row twice,
+   * and no lesson gets a second lead, or a grundschema lesson a second
+   * co-teacher. Never somebody put back who now teaches elsewhere then
    * (COVER_UNDO_CLASH).
    */
   async undoInTransaction(
@@ -620,19 +631,24 @@ export class CoverService {
       teachers.some((t) => t.teacherId === decision.substituteId && t.role === 'SUBSTITUTE') &&
       !decisions.some((row) => row.id !== decision.id && row.substituteId === decision.substituteId);
     const staying = teachers.filter((t) => !(substituteLeaves && t.teacherId === decision.substituteId));
+    const nowTeach = await this.teachersNow(tx, requireSchoolId(user), lesson);
     const onLesson = new Set(staying.map((t) => t.teacherId));
-    const restore = decision.removedTeachers.filter((row) => !onLesson.has(row.teacherId));
-    // A lesson of the grundschema has one co-teacher too: where a change of co-teacher has written a new one on the day since the decision (lesson-teacher-rows.ts),
-    // the one the decision took off is not put back beside them. An exam's or an activity's lesson may hold several, and belongs to no lesson of the grundschema.
-    const second =
-      restore.some((row) => row.role === 'ASSISTANT') &&
-      staying.some((t) => t.role === 'ASSISTANT') &&
-      !!(await tx.calendarLesson.findUnique({ where: { id: lesson.id }, select: { masterLessonId: true } }))?.masterLessonId;
-    if (second || (restore.some((row) => row.role === 'LEAD') && staying.some((t) => t.role === 'LEAD'))) {
-      throw new ConflictException({
-        message: 'Lektionen har fått en ny lärare sedan beslutet, så den gamla kan inte läggas tillbaka.',
-        code: COVER_UNDO_CONFLICT,
-      });
+    const taken = new Set(staying.map((t) => t.role as string));
+    /** The rows to make: those put back, and those of who has the lesson now instead. */
+    const put: RemovedTeacher[] = [];
+    const restore: RemovedTeacher[] = [];
+    for (const row of decision.removedTeachers) {
+      // A vikarie's row is no role of the lesson's: it comes back as it was.
+      const lessonRole = row.role === 'LEAD' || row.role === 'ASSISTANT';
+      const current = nowTeach && lessonRole ? (row.role === 'LEAD' ? nowTeach.teacherId : nowTeach.coTeacherId) : row.teacherId;
+      // An exam's or an activity's lesson may hold several co-teachers; a lesson of the grundschema has one.
+      const roleTaken = (row.role === 'LEAD' || (row.role === 'ASSISTANT' && nowTeach !== null)) && taken.has(row.role);
+      if (current !== row.teacherId || (roleTaken && !onLesson.has(row.teacherId))) effects.reassigned.push(lesson.id);
+      if (current === null || onLesson.has(current) || roleTaken) continue;
+      put.push({ teacherId: current, role: row.role });
+      if (current === row.teacherId) restore.push(row);
+      onLesson.add(current);
+      taken.add(row.role);
     }
     await lockTeachers(tx, restore.map((row) => row.teacherId));
     for (const row of restore) {
@@ -668,9 +684,9 @@ export class CoverService {
     if (decision.decision === 'SUPERVISED_STUDY' && lesson.note === SUPERVISED_STUDY_NOTE) {
       await tx.calendarLesson.update({ where: { id: lesson.id }, data: { note: decision.previousNote } });
     }
-    if (restore.length > 0) {
+    if (put.length > 0) {
       await tx.calendarLessonTeacher.createMany({
-        data: restore.map((row) => ({
+        data: put.map((row) => ({
           schoolId: requireSchoolId(user),
           calendarLessonId: lesson.id,
           teacherId: row.teacherId,
@@ -695,7 +711,7 @@ export class CoverService {
         type: 'LESSON_REINSTATED',
         teacherIds: [
           ...new Set([
-            ...restore.map((row) => row.teacherId),
+            ...put.map((row) => row.teacherId),
             // A cancellation removed nobody, and told the lesson's teachers.
             ...(decision.decision === 'CANCELLED' ? staying.map((t) => t.teacherId) : []),
           ]),
@@ -703,6 +719,31 @@ export class CoverService {
       });
     }
     return effects;
+  }
+
+  /**
+   * Who the grundschema says has a calendar row's lesson now, as published for
+   * the row's date: Direkt the lesson itself, Utkast the snapshot. Null for a
+   * row that is no lesson of the grundschema's (an exam, an activity, a lesson
+   * the draft has taken away and not published).
+   */
+  private async teachersNow(
+    tx: PrismaClient,
+    schoolId: string,
+    lesson: LessonForAction,
+  ): Promise<{ teacherId: string | null; coTeacherId: string | null } | null> {
+    const row = await tx.calendarLesson.findUnique({
+      where: { id: lesson.id },
+      select: { masterLessonId: true, studentGroup: { select: { academicYearId: true } } },
+    });
+    if (!row?.masterLessonId) return null;
+    const templates = await publishedTemplates(tx, schoolId, row.studentGroup.academicYearId, [
+      { id: lesson.id, date: lesson.date, masterLessonId: row.masterLessonId },
+    ]);
+    const template = templates.get(lesson.id);
+    if (!template) return null;
+    const teacherId = template.teacherId ?? null;
+    return { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null };
   }
 
   /**
@@ -923,6 +964,7 @@ export function merge(into: CoverEffects, from: CoverEffects): void {
   into.warnings.push(...from.warnings);
   into.passNotices.push(...(from.passNotices ?? []));
   into.closedRequests.push(...(from.closedRequests ?? []));
+  into.reassigned.push(...(from.reassigned ?? []));
 }
 
 /** One notice per question, whatever number of its lessons the batch decided. */

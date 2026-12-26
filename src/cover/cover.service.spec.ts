@@ -431,17 +431,67 @@ describe('CoverService', () => {
       expect(tx.teacherAbsenceCover.delete).not.toHaveBeenCalled();
     });
 
-    it('never a second LEAD: a lesson given a new lead since is COVER_UNDO_CONFLICT', async () => {
+    it('never a second LEAD: the decision goes, nobody is put back beside the new one, and the answer names the lesson', async () => {
       world({ teachers: [{ teacherId: T, role: 'LEAD' }] }, [decision({ decision: 'SUPERVISED_STUDY', substituteId: null })]);
-      expect(await codeOf(cover.undo(LESSON, ABSENCE, testUser()))).toBe('COVER_UNDO_CONFLICT');
+      expect(await cover.undo(LESSON, ABSENCE, testUser())).toEqual({ lessonId: LESSON, absenceId: ABSENCE, reassigned: [LESSON] });
+      expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
+      expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
     });
 
-    it('never a second co-teacher on a lesson of the grundschema: the day has got a new one since (COVER_UNDO_CONFLICT)', async () => {
-      world({ masterLessonId: 'lesson-of-the-week', teachers: [{ teacherId: S, role: 'ASSISTANT' }] }, [
-        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [{ teacherId: B, role: 'ASSISTANT' }] }),
+    /** A lesson of the grundschema that now has `teacherId` and `coTeacherId`, its calendar row being `teachers`. */
+    const changedHands = (now: { teacherId: string | null; coTeacherId: string | null }, teachers: Teacher[], removed: Array<{ teacherId: string; role: string }>) => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers }, [
+        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: removed }),
       ]);
-      expect(await codeOf(cover.undo(LESSON, ABSENCE, testUser()))).toBe('COVER_UNDO_CONFLICT');
-      expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', ...now }]);
+    };
+    const putOnTheDay = () => tx.calendarLessonTeacher.createMany.mock.calls.flatMap(([args]: [{ data: Array<{ teacherId: string; role: string }> }]) => args.data.map((row) => `${row.teacherId}:${row.role}`));
+    const lead = (teacherId: string) => ({ teacherId, role: 'LEAD' as const });
+    const co = (teacherId: string) => ({ teacherId, role: 'ASSISTANT' as const });
+
+    it.each([
+      ['the same co-teacher comes back, and nothing is said', { teacherId: A, coTeacherId: B }, [lead(A)], [co(B)], [`${B}:ASSISTANT`], false],
+      ['the co-teacher has been changed: the day gets the new one', { teacherId: A, coTeacherId: T }, [lead(A)], [co(B)], [`${T}:ASSISTANT`], true],
+      ['the new co-teacher is on the day already', { teacherId: A, coTeacherId: T }, [lead(A), co(T)], [co(B)], [], true],
+      ['the lesson has no co-teacher any more', { teacherId: A, coTeacherId: null }, [lead(A)], [co(B)], [], true],
+      ['one person named for both is nobody beside the lead', { teacherId: A, coTeacherId: A }, [lead(A)], [co(B)], [], true],
+      ['the lead has been changed: the day gets the new one', { teacherId: T, coTeacherId: B }, [co(B)], [lead(A)], [`${T}:LEAD`], true],
+      ['the lesson has no teacher any more', { teacherId: null, coTeacherId: B }, [co(B)], [lead(A)], [], true],
+      ['the two have changed places, both taken off: each comes back in the other role', { teacherId: B, coTeacherId: A }, [], [lead(A), co(B)], [`${B}:LEAD`, `${A}:ASSISTANT`], true],
+      ['the one taken off has the day as lead already, after a change of places', { teacherId: B, coTeacherId: A }, [lead(B)], [co(B)], [`${A}:ASSISTANT`], true],
+      ['another stands as co-teacher on the day, though the lesson still has the one taken off', { teacherId: A, coTeacherId: B }, [lead(A), co(T)], [co(B)], [], true],
+      ['another stands as lead on the day, though the lesson still has the one taken off', { teacherId: A, coTeacherId: B }, [lead(T)], [lead(A)], [], true],
+    ])('%s', async (_case, now, teachers, removed, put, said) => {
+      changedHands(now, teachers, removed);
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual(put);
+      expect(answer.reassigned).toEqual(said ? [LESSON] : undefined);
+      expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
+    });
+
+    it('asks nothing of a teacher who is given the day instead, and asks the one put back whether they teach elsewhere then', async () => {
+      changedHands({ teacherId: A, coTeacherId: T }, [lead(A)], [co(B)]);
+      tx.calendarLesson.findFirst.mockResolvedValue({ id: 'elsewhere' });
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${T}:ASSISTANT`]);
+    });
+
+    it('asks the published lesson in Utkast, not the draft', async () => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [lead(A)] }, [
+        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [co(B)] }),
+      ]);
+      tx.$queryRaw.mockImplementation((statement: { strings?: string[]; sql?: string }) => {
+        const sql = statement.sql ?? (statement.strings ?? []).join('?');
+        if (sql.includes('app.enter_grundschema_write') || sql.includes('app.school_publish_mode')) return Promise.resolve([{ mode: 'DRAFT' }]);
+        if (sql.includes('app.publication_snapshot_ranges')) {
+          return Promise.resolve([{ id: 'p1', publishedAt: new Date('2026-08-01T00:00:00.000Z'), validFrom: new Date('2026-08-17T00:00:00.000Z'), validTo: new Date('2027-06-11T00:00:00.000Z') }]);
+        }
+        return Promise.resolve([]);
+      });
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: A, coTeacherId: 'the-draft-says' }]);
+      tx.publishedLesson.findMany.mockResolvedValue([{ masterLessonId: 'm1', teacherId: A, coTeacherId: T }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${T}:ASSISTANT`]);
     });
 
     it('an exam or activity lesson holds several co-teachers: the one taken off comes back beside the others', async () => {

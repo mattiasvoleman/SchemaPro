@@ -27,8 +27,14 @@ export interface TeacherRow {
   role: string;
 }
 
-export const coTeacherChanged = (before: LessonTeachers, after: LessonTeachers): boolean =>
-  before.coTeacherId !== undefined && after.coTeacherId !== undefined && before.coTeacherId !== after.coTeacherId;
+/** Who stands beside the lead: nobody when the lesson names one person for both, which is how its rows are laid. */
+export const coTeacherOf = (lesson: LessonTeachers): string | null | undefined =>
+  lesson.coTeacherId !== null && lesson.coTeacherId === lesson.teacherId ? null : lesson.coTeacherId;
+
+export const coTeacherChanged = (before: LessonTeachers, after: LessonTeachers): boolean => {
+  const [was, is] = [coTeacherOf(before), coTeacherOf(after)];
+  return was !== undefined && is !== undefined && was !== is;
+};
 
 export interface TeacherFollow {
   /** The row's lead assignment is taken off. */
@@ -51,17 +57,17 @@ export function teacherFollow(teachers: ReadonlyArray<TeacherRow>, before: Lesso
   const dropLead = after.teacherId !== before.teacherId && (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId);
   const newLead = dropLead ? after.teacherId : null;
   const assistants = teachers.filter((row) => row.role === 'ASSISTANT').map((row) => row.teacherId);
-  const coFollows =
-    coTeacherChanged(before, after) && (before.coTeacherId === null ? assistants.length === 0 : assistants.includes(before.coTeacherId!));
+  const was = coTeacherOf(before);
+  const coFollows = coTeacherChanged(before, after) && (was === null ? assistants.length === 0 : assistants.includes(was!));
   const unassist = new Set<string>();
-  if (coFollows && before.coTeacherId) unassist.add(before.coTeacherId);
+  if (coFollows && was) unassist.add(was);
   if (newLead !== null && assistants.includes(newLead)) unassist.add(newLead);
   // Who is on the row when the removals are made and the new lead is in.
   const stays = new Set(
     teachers.filter((row) => !(row.role === 'LEAD' && dropLead) && !(row.role === 'ASSISTANT' && unassist.has(row.teacherId))).map((row) => row.teacherId),
   );
   if (newLead !== null) stays.add(newLead);
-  const coTeacher = coFollows ? (after.coTeacherId ?? null) : null;
+  const coTeacher = coFollows ? (coTeacherOf(after) ?? null) : null;
   return { dropLead, lead: newLead, unassist: [...unassist], assist: coTeacher !== null && !stays.has(coTeacher) ? coTeacher : null };
 }
 
@@ -141,6 +147,14 @@ const NO_VIKARIE = Prisma.sql`NOT EXISTS (
   SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = t."calendarLessonId" AND x."role" = 'SUBSTITUTE')`;
 
 /**
+ * No register on the row, asked again by the statement that writes its teachers: the rows were read before they were held, and a register saved between the two keeps its
+ * teachers. Once held, no further mark can be saved until the write commits (the save takes the row FOR SHARE). `lessonId` is the column of the row's id.
+ */
+const noRegister = (lessonId: Prisma.Sql) => Prisma.sql`NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = ${lessonId})`;
+const OF_ASSIGNMENT = Prisma.sql`t."calendarLessonId"`;
+const OF_ROW = Prisma.sql`t."id"`;
+
+/**
  * Direkt's edit, in set statements: the lesson's teachers written on `ids`, except where a vikarie holds the row. `lead` and `co` are given when that
  * one changed, with who it is now. Answers the rows whose co-teacher assignment changed, which an edit of the co-teacher alone counts as reached.
  */
@@ -160,7 +174,7 @@ export async function writeTeachersOfEdit(
       note(
         await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
           DELETE FROM "CalendarLessonTeachers" t
-           WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND t."role" = 'ASSISTANT' AND t."teacherId" IS DISTINCT FROM ${co.to}::uuid AND ${NO_VIKARIE}
+           WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND t."role" = 'ASSISTANT' AND t."teacherId" IS DISTINCT FROM ${co.to}::uuid AND ${NO_VIKARIE} AND ${noRegister(OF_ASSIGNMENT)}
           RETURNING t."calendarLessonId" AS "id"
         `),
       );
@@ -172,7 +186,7 @@ export async function writeTeachersOfEdit(
     for (const chunk of chunks(ids)) {
       await tx.$executeRaw(Prisma.sql`
         DELETE FROM "CalendarLessonTeachers" t
-         WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND (t."role" = 'LEAD' ${promoted}) AND ${NO_VIKARIE}
+         WHERE t."calendarLessonId" = ANY(${chunk}::uuid[]) AND (t."role" = 'LEAD' ${promoted}) AND ${NO_VIKARIE} AND ${noRegister(OF_ASSIGNMENT)}
       `);
     }
     if (lead.to !== null) {
@@ -186,6 +200,7 @@ export async function writeTeachersOfEdit(
            WHERE NOT EXISTS (
                    SELECT 1 FROM "CalendarLessonTeachers" x
                     WHERE x."calendarLessonId" = t."id" AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${lead.to}::uuid))
+             AND ${noRegister(OF_ROW)}
         `);
       }
     }
@@ -200,6 +215,7 @@ export async function writeTeachersOfEdit(
            WHERE NOT EXISTS (
                    SELECT 1 FROM "CalendarLessonTeachers" x
                     WHERE x."calendarLessonId" = t."id" AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${co.to}::uuid))
+             AND ${noRegister(OF_ROW)}
           RETURNING "calendarLessonId" AS "id"
         `),
       );

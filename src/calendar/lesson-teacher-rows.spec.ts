@@ -53,6 +53,11 @@ describe('teacherFollow: what a publication changes among one row\'s teachers', 
     ['the new co-teacher already leads the row for its day: not listed twice', [lead('c'), co('b')], of('a', 'b'), of('a', 'c'), ['c:LEAD']],
     ['a vikarie for the co-teacher', [lead('a'), sub('v')], of('a', 'b'), of('c', 'd'), ['a:LEAD', 'v:SUBSTITUTE']],
     ['a vikarie for the lead', [co('b'), sub('v')], of('a', 'b'), of('a', 'c'), ['b:ASSISTANT', 'v:SUBSTITUTE']],
+    // One person named for both stands on the row as lead only (the web's Byt lärare says the teacher alone, so a lesson can come to name them twice).
+    ['the lead moves on from a lesson that named them for both: the co-teacher is put back', [lead('b')], of('b', 'b'), of('a', 'b'), ['a:LEAD', 'b:ASSISTANT']],
+    ['and to somebody else', [lead('b')], of('b', 'b'), of('c', 'b'), ['b:ASSISTANT', 'c:LEAD']],
+    ['a new co-teacher beside one who was named for both', [lead('c')], of('c', 'c'), of('c', 'd'), ['c:LEAD', 'd:ASSISTANT']],
+    ['the lead becomes the co-teacher too: the co-teacher is not listed twice', [lead('a'), co('b')], of('a', 'b'), of('b', 'b'), ['b:LEAD']],
   ];
 
   it.each(cases)('%s', (_label, row, before, after, expected) => {

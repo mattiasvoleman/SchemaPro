@@ -8,7 +8,7 @@ import {
   propagateTemplateChange,
   type LostDayOperation,
 } from '../calendar/propagate-template';
-import { writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
 import type { GateEntry } from './publication-gates';
@@ -577,7 +577,7 @@ export async function settlePendingRemovals(
       const was = places.get(item.calendarLessonId);
       const master = mastersOf.get(item.masterLessonId);
       if (item.kept || !was || !master) return [];
-      const now = { roomId: master.roomId, teacherId: master.teacherId, coTeacherId: master.coTeacherId };
+      const now = { roomId: master.roomId, teacherId: master.teacherId, coTeacherId: coTeacherOf(master) ?? null };
       return was.roomId !== now.roomId || was.teacherId !== now.teacherId || was.coTeacherId !== now.coTeacherId ? [{ id: item.calendarLessonId, was, now }] : [];
     });
     if (follow.length > 0) await adoptedRowsFollowTheirLesson(tx, window, follow);
@@ -657,7 +657,7 @@ async function publishedPlacesOf(
       where: { publicationId, masterLessonId: { in: [...masterIds] } },
       select: { masterLessonId: true, roomId: true, teacherId: true, coTeacherId: true },
     });
-    for (const lesson of lessons) places.set(`${publicationId}:${lesson.masterLessonId}`, { roomId: lesson.roomId, teacherId: lesson.teacherId, coTeacherId: lesson.coTeacherId });
+    for (const lesson of lessons) places.set(`${publicationId}:${lesson.masterLessonId}`, { roomId: lesson.roomId, teacherId: lesson.teacherId, coTeacherId: coTeacherOf(lesson) ?? null });
   }
   const byRow = new Map<string, LessonPlace>();
   for (const row of rows) {
