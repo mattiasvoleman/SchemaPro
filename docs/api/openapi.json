@@ -310,6 +310,9 @@
       "name": "TeacherEmployments"
     },
     {
+      "name": "TeacherHandover"
+    },
+    {
       "name": "TeacherQualifications"
     },
     {
@@ -31311,6 +31314,71 @@
         }
       }
     },
+    "/api/v1/teacher-handovers/preview": {
+      "post": {
+        "tags": [
+          "TeacherHandover"
+        ],
+        "operationId": "TeacherHandoverController_preview",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverPreviewDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "areas": [
+            "PLANERING",
+            "SCHEMALAGGNING"
+          ]
+        }
+      }
+    },
     "/api/v1/teacher-public-labels": {
       "get": {
         "tags": [
@@ -38711,6 +38779,74 @@
         "required": [
           "groupId",
           "studentIds"
+        ]
+      },
+      "HandoverPreviewDto": {
+        "type": "object",
+        "properties": {
+          "academicYearId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromTeacherId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "toTeacherId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "fromDate": {
+            "type": "string"
+          },
+          "requirementIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "lessonIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "dutyIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "supervisionShiftIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "classGroupIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "examIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "academicYearId",
+          "fromTeacherId",
+          "toTeacherId",
+          "fromDate"
         ]
       },
       "ImportGroupRowDto": {

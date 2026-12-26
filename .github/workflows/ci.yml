@@ -1225,6 +1225,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
 
+      # Pröva en överlämning (V2a) through the real service as the API role under row security: what goes over and what clashes (the clash rule itself, and the pass it
+      # does not read), that nothing is written but the läslogg's row, that another school gets a 404 and a schemaläggare without HR-läs no periods, and the statements it
+      # sends (a fixed part and a part a lesson). It drops its schools.
+      - name: Pröva överlämning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning.ts
+
       # Radlåsen vid flera lektioner (g576 L-1): a swap, Flera på en gång, Ta bort av flera, a block card's move and cut and the publication of a draft hold the published rows of
       # all their lessons in id order before they write, so that a writer holding rows of two of them (a vikarie's decision, an absence) queues instead of a deadlock (40P01, 409).
       # Each is run against a holder of the lowest row that then asks for the rest; with the hold taken out it must deadlock. It builds its own schools (slug probe-radlas-*).
