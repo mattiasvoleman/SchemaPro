@@ -599,6 +599,42 @@ The specs (`src/board-fill/breathing.spec.ts`, the two services', the cost spec 
 
 **The log line** `Event loop stalled for 1.4 s` (`src/common/loop-stall.ts`, started in `src/main.ts`) is written for a stretch of more than a second without a turn, at most once a minute, with the time and nothing about a school, a person or a request. It says whether this happens in production, and whether something not listed here does it.
 
+### 5.6 The daily maximum and locked lessons: two searches, and a size limit
+
+*Max lektioner per dag* (`rules.maxLessonsPerDayPerGroup`) counts the locked lessons too. A lock is the school's own and stays where it is, and the count must not cost the school a timetable it had before. So the engine (`_solve_around_the_locks` in `scheduler_solver.py`), for a week where the locks leave some class fewer lessons on a day than the maximum alone would:
+
+1. searches with the locks counted. The search for a first timetable has a quarter of the budget (`LOCKS_COUNTED_SHARE`) at most, from which the next pass's two builds are taken; on the best-effort and travel roads, whose clock runs from the request's arrival, this pass's own builds are taken from it too (below);
+2. if that ends refused or out of time, searches again without them in the count, which is the model the engine had before they counted, from its own start. It has at least three quarters of the seconds the week's one search would have had: 405 s of production's 540 s, less on a large week, whose builds take from the clock for one search too. The answer names the class-days over the maximum.
+
+A week the locks do not tighten is searched once, as before. So is a week where the only classes the locks would tighten are ones that do not fit, and whose raised days (below) come out at the maximum every day: the model with the locks is then the model without them.
+
+**A class that does not fit goes over alone.** A class or teaching group whose lessons are more than its days have room for beside its own locks (in any week of the year) has its days raised in the first search, by the fewest lessons a day that hold them: each day takes `min(maximum, raised − locked)` placed lessons. No day goes further over than it must, but the number of days over is not minimised: the raise is one ceiling for all the class's days, so it may go over on several where one would do (in three of four made-up weeks where one lesson had to go over, two or three did, on as many days). Its lines say why (`GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM`), and every other class keeps the maximum. This is a count and nothing more: a week that will not go for another reason (a teacher, a room, the hours, the time) is searched again as under 2.
+
+**What the first search gets**, at a budget of 540 s and a build of 5, 20 and 35 s (worked out with a simulated clock, one small week): on the strict road 125, 87 and 49 s, and the second search 412, 380 and 358 s; on the best-effort road and with the travel rule 115, 55 and **0** s, and the second 422, 412 and 407 s. With slow builds the locks are never counted on those two roads.
+
+**Around it.** A TIMEOUT after two searches carries `report.lockedPassSeconds`, so that the page does not call the clock short or send the school to whoever runs the service. The change suggestions try a week without the locks in the count, the model Generera ends on when the counted one does not go, so they do not answer that no change helps for a week Generera lays. The lines naming the class-days over are shown after Generera only: the candidate page shows the conflicts of failed runs alone, and *Fråga motorn* reads them on a refusal alone.
+
+**The size limit.** A week of more than `LOCKS_COUNTED_LIMIT` = 1500 lessons to place (`lessonsPerWeek` summed; locked lessons are not in it) is searched once, with the locks out of the count, on the whole budget, and `GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY` says that this is why a class-day is over. On the 2 016-lesson week below the old model needed 498 s of 540 for its first timetable, so there is no time to try anything first, and the engine cannot know beforehand what it will need.
+
+**Measured 2026-12-25** on benchmark weeks (no school's data): 30 % of the lessons of a laid timetable locked, the tightest maximum that timetable keeps. Seconds to the first timetable, an 8-core Mac that other work was loading (one-minute load 6–47), so the figures compare rather than promise. The two largest weeks are two smaller ones side by side, with their own classes and teachers and the rooms of both.
+
+| Lessons to place (of all) | Model without the locks in the count | Model with them |
+|---|---|---|
+| 252 (360) | 3.0 | 2.9 |
+| 504 (720) | 19 | 10 |
+| 297 (423), lower secondary | 6.1–7.3 (10 runs) | 10.1–12.4 (10 runs) |
+| 1 008 (1 440) | 16.5–21.9 (10 runs) | 30.9–41.5 (10 runs) |
+| 1 512 (2 160), on a budget of 405 s | 361 and 269 (2 runs, load 3–42) | not run |
+| 2 016 (2 880) | 498 of a 540 s budget (load 12–25) | no timetable with half the budget to each of the two searches: TIMEOUT at 547 s (load 25) |
+
+The bench's own 2 880-lesson school got no timetable from nothing within 540 s from the model without the locks, with nothing locked and the maximum one to three over the tightest (load 9–47), so its week could not be locked and measured.
+
+The rows up to 1 008 were measured on a budget of 120 s, when the first search still had half of it. The search up to the first timetable is the same under the quarter, and 42 s is inside the 135 s the quarter gives on 540. A smaller budget gives the locks up sooner: on 120 s the quarter is 30 s, and at these speeds the 1 008 week would be laid without them in the count.
+
+**At the limit, end to end** (1 500 to place, 648 locked, 540 s, load 17–21, one run): the search with the locks counted had no timetable at 135 s, the second had its first at 331 s of its own run of about 420 s, and the answer left at 560 s with all 1 500 laid and 49 class-days over the maximum. Two searches take longer together than one budget (560 s here); the second is cut by the request's clock like any other, so the engine's ceiling (§5.1) is the same.
+
+**What would do without the limit** (not built): lay the week as before first, then search again with the locks counted, hinted with that timetable, in the time that is left, and keep the first answer if the second finds none. Never worse at finding a timetable than before the locks counted, at any size. It costs a second search for every week whose locks tighten the maximum, and it changes where the first search hands over to the second phase on both roads (`_solve_strict`, `_solve_best_effort`). Measure it on the weeks above against these figures.
+
 ## 6. Deploy the web app
 
 On Vercel: import the repo, set the **root directory to `web/`**, and add:

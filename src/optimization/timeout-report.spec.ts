@@ -248,6 +248,16 @@ describe('timeoutReportOf', () => {
     expect(timeoutReportOf(without)?.callerWaitSeconds).toBeNull();
   });
 
+  it('keeps the seconds of a first pass with the locked lessons counted, through a second read, and leaves the field out where there was none (#798)', () => {
+    const kept = timeoutReportOf({ ...report(), lockedPassSeconds: 137.25 });
+    expect(kept?.lockedPassSeconds).toBe(137.3);
+    expect(timeoutReportOf(kept)).toEqual(kept);
+    expect(timeoutReportOf({ ...report(), lockedPassSeconds: null })).not.toHaveProperty('lockedPassSeconds');
+    expect(timeoutReportOf(report())).not.toHaveProperty('lockedPassSeconds');
+    expect(timeoutReportOf({ ...report(), lockedPassSeconds: -1 })).toBeNull();
+    expect(timeoutReportOf({ ...report(), lockedPassSeconds: '137' })).toBeNull();
+  });
+
   it('says the week load was cut short only when the engine says so as a boolean', () => {
     expect(timeoutReportOf({ ...report(), weekLoadCut: true })?.weekLoadCut).toBe(true);
     const without = report();
