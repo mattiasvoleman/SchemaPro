@@ -5230,6 +5230,31 @@ BEGIN
   INSERT INTO "OptimizationProfiles" ("schoolId") VALUES (m);
 END $$;
 
+-- The matrix school's handover (V2b1, 20270413090000), so the role matrix (section 116) has a row of each of its four tables to probe: one run, DONE, on the school's first
+-- post. The before-state is the post's own teacher and share, so that nothing that counts the load sees a difference. Written by the owner, once.
+DO $$
+DECLARE
+  m uuid;
+  y uuid;
+  post uuid;
+  who uuid;
+  h uuid;
+  hp uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NULL OR EXISTS (SELECT 1 FROM "TeacherHandovers" WHERE "schoolId" = m) THEN
+    RETURN;
+  END IF;
+  SELECT r.id, r."academicYearId", r."teacherId" INTO post, y, who FROM "TeachingRequirements" r WHERE r."schoolId" = m AND r."teacherId" IS NOT NULL ORDER BY r."createdAt", r.id LIMIT 1;
+  IF post IS NULL THEN
+    RAISE EXCEPTION 'rls-fixtures: the matrix school lacks a post with a teacher for a handover';
+  END IF;
+  INSERT INTO "TeacherHandovers" ("schoolId", "academicYearId", "fromDate", status, "finishedAt") VALUES (m, y, '2030-11-04', 'DONE', now()) RETURNING id INTO h;
+  INSERT INTO "TeacherHandoverPosts" ("schoolId", "handoverId", "requirementId", "fromDate", "beforeTeacherId") VALUES (m, h, post, '2030-11-04', who) RETURNING id INTO hp;
+  INSERT INTO "TeacherHandoverPostShares" ("schoolId", "handoverPostId", "teacherId", lessons, minutes) VALUES (m, hp, who, 1, 60);
+  INSERT INTO "TeacherHandoverItems" ("schoolId", "handoverId", kind, "refId") VALUES (m, h, 'POST', post);
+END $$;
+
 -- The policy tests run as the unprivileged role, which by design cannot see
 -- any school until a principal is set — so it cannot discover these ids for
 -- itself. The runner reads them here (as owner) and passes them in with -v.

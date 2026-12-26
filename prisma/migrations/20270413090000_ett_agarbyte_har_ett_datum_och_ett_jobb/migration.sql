@@ -20,19 +20,23 @@
 -- från det sista datumet posten. Raderna ordnas på "fromDate", sedan "createdAt": två på samma dag ger den första noll dagar. Att en ny överlämning av samma post inte
 -- börjar före den förra prövar gatewayn (V2b2), under läsårets lås.
 --
--- *Ångra allt* tar bort överlämningens rader i "TeacherHandoverPosts" (andelarna följer) när posten sätts tillbaka, så att läsarna av dem inte behöver titta på
--- körningens status.
+-- *Ångra allt* tar bort överlämningens rad i "TeacherHandoverPosts" (andelarna följer) i samma transaktion som posten sätts tillbaka, så att läsarna av raderna inte
+-- behöver titta på körningens status.
 --
 -- "fromDate", "fromTeacherId" och "toTeacherId" står också på postraden: läsarna slipper en join mot "TeacherHandovers", som bara administratörer läser. Datumet är
--- detsamma som överlämningens (den sammansatta nyckeln (handoverId, schoolId, fromDate) kräver det).
+-- detsamma som överlämningens (den sammansatta nyckeln (handoverId, schoolId, fromDate) kräver det), och kan inte flyttas så länge körningen har poster (ON UPDATE NO ACTION).
 --
 -- ## Lån, hjärtslag och försök (som i "FirstScheduleRuns", 20270411090000)
 --
 --   "claimedBy", "attempt", "heartbeatAt", "leaseUntil", "startedAt"   samma sak som i F1b; "startedAt" sätts om när ett nytt försök börjar, också Ångra allt
 --   högst en aktiv överlämning (PENDING, RUNNING, STOPPING, UNDOING) per skola och läsår: det partiella unika indexet TeacherHandovers_one_active_per_year
 --   "finishedAt"   när körningen framåt blev klar (DONE, STOPPED, FAILED); den står kvar under UNDOING och efter UNDONE, eftersom erbjudandet att ångra räknas därifrån
+--   "undoStartedAt"  Ångra allt har börjat. Sätts när den börjar och tas aldrig bort: städningen gör en avbruten ångring till FAILED, och utan tidpunkten syntes inte om
+--                  körningen bröts på väg framåt eller mitt i ångringen. Med den satt finns bara ett sätt vidare, att fortsätta ångra, också när 30 dagar har
+--                  passerat. UNDOING och UNDONE kräver den och PENDING, RUNNING, STOPPING och DONE får inte ha den, så Stoppa kan inte tryckas under en ångring.
 --   "undoneAt"     Ångra allt är klar (status UNDONE)
---   "drivenBy"     användarnas id för dem som tryckt Starta, Fortsätt eller Ångra, den senaste sist. Ingen nyckel, som i F1b.
+--   "drivenBy"     användarnas id för dem som tryckt Starta, Fortsätt eller Ångra, den senaste sist. Ingen nyckel, som i F1b, så städningen tömmer den när den inte
+--                  längre behövs (se Gallring).
 --
 -- ## Vad raderna bär
 --
@@ -41,9 +45,14 @@
 --
 -- ## Gallring
 --
--- app.teacher_handover_sweep() märker bara en aktiv körning vars lån gått ut, eller vars försök är äldre än tre timmar, som FAILED (TEACHER_HANDOVER_ABANDONED). Den
--- tar aldrig bort något: raderna i "TeacherHandoverPosts" och andelarna behövs så länge läsåret finns, och "TeacherHandoverItems" läses av listan över det som stannar.
--- Läsåret och skolan tar med sig allt (CASCADE).
+-- app.teacher_handover_sweep() gör två saker och svarar med hur många rader den ändrade sammanlagt:
+--
+--   märker en aktiv körning vars lån gått ut, eller vars försök är äldre än tre timmar, som FAILED (TEACHER_HANDOVER_ABANDONED)
+--   tömmer "drivenBy" på en körning som är DONE eller UNDONE, 30 dagar efter "finishedAt" ("undoneAt" för en ångrad) och när "fromDate" har passerat: Ångra allt
+--   erbjuds 30 dagar och alltid medan datumet ligger framåt, och därefter står id:n kvar som ingen nyckel når när en person tas bort
+--
+-- Den tar aldrig bort en rad: raderna i "TeacherHandoverPosts" och andelarna behövs så länge läsåret finns, och "TeacherHandoverItems" läses av listan över det som
+-- stannar. Läsåret och skolan tar med sig allt (CASCADE).
 --
 -- ## Vem som läser och skriver
 --
@@ -116,6 +125,7 @@ CREATE TABLE "TeacherHandovers" (
     "createdAt"      TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
     "startedAt"      TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
     "finishedAt"     TIMESTAMPTZ(6),
+    "undoStartedAt"  TIMESTAMPTZ(6),
     "undoneAt"       TIMESTAMPTZ(6),
 
     CONSTRAINT "TeacherHandovers_pkey" PRIMARY KEY ("id"),
@@ -137,6 +147,10 @@ CREATE TABLE "TeacherHandovers" (
     CONSTRAINT "TeacherHandovers_finished_has_a_time"
         CHECK (("status" IN ('DONE', 'STOPPED', 'FAILED', 'UNDOING', 'UNDONE')) = ("finishedAt" IS NOT NULL)),
     CONSTRAINT "TeacherHandovers_undone_has_a_time" CHECK (("status" = 'UNDONE') = ("undoneAt" IS NOT NULL)),
+    -- An undo that has begun is remembered through a FAILED; a run going forward or done has none. STOPPED and FAILED may have either.
+    CONSTRAINT "TeacherHandovers_undo_is_remembered"
+        CHECK (("status" NOT IN ('UNDOING', 'UNDONE') OR "undoStartedAt" IS NOT NULL)
+           AND ("status" NOT IN ('PENDING', 'RUNNING', 'STOPPING', 'DONE') OR "undoStartedAt" IS NULL)),
     CONSTRAINT "TeacherHandovers_failed_has_a_code" CHECK ("status" <> 'FAILED' OR "errorCode" IS NOT NULL),
     CONSTRAINT "TeacherHandovers_lease_follows_the_heartbeat"
         CHECK ("leaseUntil" BETWEEN "heartbeatAt" AND "heartbeatAt" + interval '1 hour')
@@ -206,11 +220,11 @@ ALTER TABLE "TeacherHandoverPosts"
 ALTER TABLE "TeacherHandoverPosts"
     ADD CONSTRAINT "TeacherHandoverPosts_handoverId_schoolId_fromDate_fkey"
     FOREIGN KEY ("handoverId", "schoolId", "fromDate") REFERENCES "TeacherHandovers"("id", "schoolId", "fromDate")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+    ON DELETE CASCADE ON UPDATE NO ACTION;
 ALTER TABLE "TeacherHandoverPosts"
     ADD CONSTRAINT "TeacherHandoverPosts_requirementId_schoolId_fkey"
     FOREIGN KEY ("requirementId", "schoolId") REFERENCES "TeachingRequirements"("id", "schoolId")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+    ON DELETE CASCADE ON UPDATE NO ACTION;
 ALTER TABLE "TeacherHandoverPosts"
     ADD CONSTRAINT "TeacherHandoverPosts_fromTeacherId_schoolId_fkey"
     FOREIGN KEY ("fromTeacherId", "schoolId") REFERENCES "Users"("id", "schoolId")
@@ -254,7 +268,7 @@ ALTER TABLE "TeacherHandoverPostShares"
 ALTER TABLE "TeacherHandoverPostShares"
     ADD CONSTRAINT "TeacherHandoverPostShares_handoverPostId_schoolId_fkey"
     FOREIGN KEY ("handoverPostId", "schoolId") REFERENCES "TeacherHandoverPosts"("id", "schoolId")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+    ON DELETE CASCADE ON UPDATE NO ACTION;
 ALTER TABLE "TeacherHandoverPostShares"
     ADD CONSTRAINT "TeacherHandoverPostShares_teacherId_schoolId_fkey"
     FOREIGN KEY ("teacherId", "schoolId") REFERENCES "Users"("id", "schoolId")
@@ -292,7 +306,7 @@ ALTER TABLE "TeacherHandoverItems"
 ALTER TABLE "TeacherHandoverItems"
     ADD CONSTRAINT "TeacherHandoverItems_handoverId_schoolId_fkey"
     FOREIGN KEY ("handoverId", "schoolId") REFERENCES "TeacherHandovers"("id", "schoolId")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+    ON DELETE CASCADE ON UPDATE NO ACTION;
 
 COMMENT ON TABLE "TeacherHandovers" IS
   'Överlämningen och jobbet (V2b, 20270413090000): a teacher''s posts, lessons and duties go to another from a date, in the background of one API process with a lease (claimedBy, attempt, heartbeatAt, leaseUntil), one active per year. Ids and counts only. Never removed by the sweep.';
@@ -303,7 +317,9 @@ COMMENT ON TABLE "TeacherHandoverPostShares" IS
 COMMENT ON TABLE "TeacherHandoverItems" IS
   'V2b (20270413090000): what the handover''s job wrote, row by row (kind, the row, the new half or copy, and what it wrote), for Ångra allt and the list of what stays. No foreign key to the rows: they may go.';
 COMMENT ON COLUMN "TeacherHandovers"."drivenBy" IS
-  'V2b: the users who pressed start, Fortsätt or Ångra, the last one last; no key. Read so that none of them is named as somebody else who changed what the run wrote.';
+  'V2b: the users who pressed start, Fortsätt or Ångra, the last one last; no key. Read so that none of them is named as somebody else who changed what the run wrote. Emptied by app.teacher_handover_sweep() when Ångra allt is no longer offered.';
+COMMENT ON COLUMN "TeacherHandovers"."undoStartedAt" IS
+  'V2b: when Ångra allt began; never taken back. While it is set the only way on is to go on undoing.';
 COMMENT ON COLUMN "TeacherHandovers"."versionId" IS
   'V2b: the schedule version saved before the run wrote; no key, the school may remove it. Not what Ångra allt goes back to (that is the items).';
 COMMENT ON COLUMN "TeacherHandovers"."finishedAt" IS
@@ -356,6 +372,7 @@ CREATE FUNCTION app.teacher_handover_sweep() RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
 DECLARE
   abandoned integer;
+  forgotten integer;
 BEGIN
   -- Ett jobbens dörr: gatewayns körare och en start anropar den utan någon inloggning alls. Varje inloggning (en person, en
   -- läsare, nyckelslagningen) vägras (vakten i 20270220090000).
@@ -382,12 +399,28 @@ BEGIN
    WHERE h."id" = stale."id";
   GET DIAGNOSTICS abandoned = ROW_COUNT;
 
-  RETURN abandoned;
+  -- Listan över vem som tryckt behövs så länge Ångra allt erbjuds. "Passerat" är passerat i varje tidszon (UTC:s datum minus en dag): städningen ska inte bero på
+  -- att varje skolas tidszonssträng går att läsa, och en dag senare gör ingen skillnad här.
+  WITH quiet AS (
+    SELECT "id" FROM "TeacherHandovers"
+     WHERE "status" IN ('DONE', 'UNDONE')
+       AND cardinality("drivenBy") > 0
+       AND coalesce("undoneAt", "finishedAt") < now() - interval '30 days'
+       AND "fromDate" < (now() AT TIME ZONE 'UTC')::date - 1
+     FOR UPDATE SKIP LOCKED
+  )
+  UPDATE "TeacherHandovers" h
+     SET "drivenBy" = '{}'
+    FROM quiet
+   WHERE h."id" = quiet."id";
+  GET DIAGNOSTICS forgotten = ROW_COUNT;
+
+  RETURN abandoned + forgotten;
 END
 $$;
 
 COMMENT ON FUNCTION app.teacher_handover_sweep() IS
-  'V2b (20270413090000): marks an active handover whose lease has run out, or whose attempt began more than 3 hours ago, FAILED (TEACHER_HANDOVER_ABANDONED), skipping rows another transaction holds; deletes nothing; returns how many rows it changed. Takes no argument, reads nothing back, and refuses (TH403) a call that carries a login.';
+  'V2b (20270413090000): marks an active handover whose lease has run out, or whose attempt began more than 3 hours ago, FAILED (TEACHER_HANDOVER_ABANDONED), and empties "drivenBy" of a DONE or UNDONE one 30 days after it ended and once its date has passed; skips rows another transaction holds; deletes nothing; returns how many rows it changed. Takes no argument, reads nothing back, and refuses (TH403) a call that carries a login.';
 
 -- ---------------------------------------------------------------------------
 -- Rättigheter, vaktade
