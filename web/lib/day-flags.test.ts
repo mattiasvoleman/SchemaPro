@@ -33,6 +33,12 @@ describe("dayFlags, the day headings of a class's week", () => {
     expect(dayFlags(lessons, "7A", [rast()], span, null)).toEqual(new Map([[1, { over: null, onRast: 1 }]]));
   });
 
+  it("rounds the rast's end up to the next five minutes, and its start down", () => {
+    // The rast is 09:42–09:58: the board keeps it as 09:40–10:00, as Generera does.
+    expect(dayFlags([lesson("09:59", "11:00")], "7A", [rast()], span, null).get(1)?.onRast).toBe(1);
+    expect(dayFlags([lesson("08:50", "09:41")], "7A", [rast()], span, null).get(1)?.onRast).toBe(1);
+  });
+
   it("reaches no rast of other years, and no day of a lesson set aside", () => {
     expect(dayFlags([lesson("09:00", "10:00")], "7A", [rast({ minGradeLevel: 4, maxGradeLevel: 6 })], span, null).size).toBe(0);
     expect(dayFlags([lesson("09:00", "10:00", { isParked: true })], "7A", [rast()], span, null).size).toBe(0);
