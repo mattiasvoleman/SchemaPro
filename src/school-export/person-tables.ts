@@ -238,6 +238,11 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   TeachingRequirementPlacements: dump(['teacherId']),
   // Släppt för motorn (20270226090000): who released a post, and when. The mark itself is the school's.
   TeachingRequirementReleases: dump(['releasedById']),
+  // Överlämningen (20270413090000): whom a teacher's posts and duties went to and from which date, and what a post was before. drivenBy (who pressed, a
+  // list with no key) is read as json: the administrator who pressed gets the run's row, and a colleague's id is taken out of another's.
+  TeacherHandovers: dump(['fromTeacherId', 'toTeacherId'], 'PEOPLE', [], ['drivenBy']),
+  TeacherHandoverPosts: dump(['fromTeacherId', 'toTeacherId', 'beforeTeacherId', 'beforeCoTeacherId']),
+  TeacherHandoverPostShares: dump(['teacherId']),
   MasterLessons: dump(['teacherId', 'coTeacherId']),
   Ss12000DutyLinks: dump(['userId']),
   SupervisionShifts: away(['userId']),

@@ -157,15 +157,21 @@ describe('the inventory of what hangs on a deleted row', () => {
 
   it('tells every key a level down by the line of the dialog that says it', () => {
     const groupKindOf = new Map(GROUP_KEYS.filter((entry) => entry.onDelete === 'CASCADE').map((entry) => [entry.table, entry.tell]));
+    // A row two levels down (a handover's shares under its post's row) is said by the line of the group's own rows above both.
+    const kindAbove = (table: string): string | undefined => {
+      const direct = groupKindOf.get(table) as { counted?: string } | undefined;
+      if (direct) return direct.counted;
+      const above = GROUP_BELOW.find((entry) => entry.table === table && 'with' in entry.tell);
+      return above ? kindAbove(above.parent) : undefined;
+    };
     for (const entry of GROUP_BELOW) {
       if (!('with' in entry.tell)) continue;
       expect(entry.tell.with).toBe(GROUP_BELOW_LINE);
-      const parent = groupKindOf.get(entry.parent) as { counted: string } | undefined;
       // The line is said whenever the rows it hangs on are counted.
-      expect(GROUP_BELOW_PARENTS).toContain(parent?.counted);
+      expect(GROUP_BELOW_PARENTS).toContain(kindAbove(entry.parent));
     }
     // Each parent the line is said for has something below it.
-    const parents = new Set(GROUP_BELOW.filter((entry) => 'with' in entry.tell).map((entry) => (groupKindOf.get(entry.parent) as { counted: string }).counted));
+    const parents = new Set(GROUP_BELOW.filter((entry) => 'with' in entry.tell).map((entry) => kindAbove(entry.parent)));
     expect([...parents].sort()).toEqual([...GROUP_BELOW_PARENTS].sort());
 
     const pupilTellOf = new Map(STUDENT_KEYS.filter((entry) => entry.onDelete === 'CASCADE').map((entry) => [entry.table, entry.tell]));

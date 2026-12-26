@@ -1408,7 +1408,8 @@ describe('YearRolloverService — tjänster and uppdrag (carryStaffing)', () => 
     expect(preview.problems.filter((problem) => problem.code.startsWith('STAFFING_'))).toEqual([]);
     // The two staffing tables as fa4a3d6 listed them; the post's history
     // (Fas 3) follows them, skipped and never counted.
-    expect(preview.skipped.filter((entry) => entry.model.startsWith('Teacher'))).toEqual([
+    // The handovers of the old year (20270413090000) are its history, and not a post or an uppdrag.
+    expect(preview.skipped.filter((entry) => entry.model.startsWith('Teacher') && !entry.model.startsWith('TeacherHandover'))).toEqual([
       { model: 'TeacherEmployment', reason: 'Tjänster are rolled by staffing Fas 5, which decides what a post carries into the next year.', count: 1 },
       expect.objectContaining({ model: 'TeacherDuty', count: 1 }),
       // An uppdrag's times, left behind with it and counted (20261017090000).
