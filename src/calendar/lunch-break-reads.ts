@@ -365,9 +365,9 @@ export async function readLunchBreakRule(
 /**
  * The weekdays' lunch locks for a write that judges in MEMORY, not through judgeLessons: Byt plats and Gör plats read the world once (readSwapData) and ask the board's rules of it
  * (SwapContext.boardVerdict), so two applies, or an apply and a hand edit, that each leave a class its one break took it together (measured: 20 of 20 rounds, g568). Taken after the
- * year's lock and the lessons' rows and before the world is read, in ascending weekday order, for every weekday a lesson lands on when the school has a lunch rule at all (the window
- * is not asked of here: an apply is a heavy write, and a lock outside the window costs another hand edit nothing, as a hand edit outside the window takes none). Not taken by a
- * question, nor by a transaction that holds the year exclusively.
+ * year's lock and the lessons' rows and before the world is read, in ascending weekday order, for every weekday a lesson lands on when the school has a lunch rule at all, or a day
+ * maximum ("Max lektioner per dag", counted over the same days). The window is not asked of here: an apply is a heavy write, and a lock outside the window costs another hand edit
+ * nothing, as a hand edit outside the window takes none. Not taken by a question, nor by a transaction that holds the year exclusively.
  */
 export async function holdLunchDays(tx: PrismaClient, input: { academicYearId: string; schoolId: string }, weekdays: readonly number[]): Promise<void> {
   if (QUESTIONS.has(tx) || holdsTheYearExclusively(tx)) return;
@@ -375,7 +375,8 @@ export async function holdLunchDays(tx: PrismaClient, input: { academicYearId: s
   const setting = await readsOfTransaction(tx).once(`lunchSetting|${schoolId}`, async () =>
     tx.lunchSetting.findUnique({ where: { schoolId }, select: LUNCH_SETTING_SELECT }),
   );
-  if (lunchRuleOfSetting(setting) === null) return;
+  // "Max lektioner per dag" is counted over the same days and needs the same lock: two applies that each take a day's last place went past the cap together.
+  if (lunchRuleOfSetting(setting) === null && (setting?.maxLessonsPerDayPerGroup ?? null) === null) return;
   const held = LOCKED_DAYS.get(tx) ?? new Set<string>();
   const fresh = [...new Set(weekdays)].filter((day) => !held.has(`${academicYearId}:${day}`)).sort((a, b) => a - b);
   if (fresh.length === 0) return;
