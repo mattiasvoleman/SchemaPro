@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslations } from "next-intl";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { HandWork } from "@/lib/board-fill";
-import { handWorkWords } from "@/lib/hand-work-words";
+import { handWorkWords, undoTrayWords } from "@/lib/hand-work-words";
 
 /*
  * THE SECOND QUESTION OF A RESTORE IN DIREKT, as a page uses it (E9; the first is the school's, lib/use-direct-reach-ask.tsx): a restore that would take published
@@ -17,14 +17,15 @@ import { handWorkWords } from "@/lib/hand-work-words";
  *   …
  *   return <>{handWork.question}…</>;
  *
- * Asked every time, not once as the school's question is: what is on the days is not in the safety version the restore saves first. The words are Versioner's.
+ * Asked every time, not once as the school's question is: what is on the days is not in the safety version the restore saves first. The words are Versioner's. The board's
+ * Ångra of a lift from the tray asks the same way (app/[locale]/(app)/admin/timetable/use-undoable-edits.ts) with its own sentence (`from: "undo"`).
  *
  * A host that is gone (the reader left the page while the toast of a Ta in was up) cannot show the question, and a question that is never shown is never answered: it
  * is answered no, which the restore words ("Inget återställdes"), and not left pending for good with the toast gone and nothing said (g530).
  */
-export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; question: ReactNode } {
+export function useHandWorkAsk(): { ask: (work: HandWork, from?: "undo") => Promise<boolean>; question: ReactNode } {
   const t = useTranslations("timetable");
-  const [work, setWork] = useState<HandWork | null>(null);
+  const [work, setWork] = useState<(HandWork & { from?: "undo" }) | null>(null);
   const settle = useRef<((accepted: boolean) => void) | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -38,7 +39,7 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
   }, []);
 
   const ask = useCallback(
-    (next: HandWork) =>
+    (next: HandWork, from?: "undo") =>
       new Promise<boolean>((resolve) => {
         if (!mounted.current) {
           resolve(false);
@@ -47,7 +48,7 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
         // A question still open is let go with a no: a second restore asks its own.
         settle.current?.(false);
         settle.current = resolve;
-        setWork(next);
+        setWork(from ? { ...next, from } : next);
       }),
     [],
   );
@@ -58,7 +59,7 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
     resolve?.(accepted);
   };
 
-  const words = work ? handWorkWords(work) : null;
+  const words = work ? (work.from === "undo" ? undoTrayWords(work) : handWorkWords(work)) : null;
   const question = (
     <ConfirmDialog
       open={work !== null}
@@ -69,7 +70,7 @@ export function useHandWorkAsk(): { ask: (work: HandWork) => Promise<boolean>; q
       // (lib/hand-work-words.ts, g531 L-5): Versioner says it so, and so does the Ångra of a Ta in, which asks the same question.
       title={words ? t(words.title) : ""}
       description={words ? t(words.body, words.values) : ""}
-      confirmLabel={t("versionRestoreHandWorkConfirm")}
+      confirmLabel={t(work?.from === "undo" ? "undoTrayHandWorkConfirm" : "versionRestoreHandWorkConfirm")}
       destructive
       onConfirm={() => answer(true)}
     />

@@ -109,6 +109,20 @@ describe('the judge, what a mutant of it would let through', () => {
     expect(await asked({ isParked: false })).toBeNull();
   });
 
+  it('answers the hand edit’s own lift with the weeks the lesson had rows in, and a write inside another’s transaction reads none (S2b)', async () => {
+    arrange(stored({ isParked: true }));
+    const ofWeeks = (query?: { strings?: readonly string[] }) => (query?.strings ?? []).join('?').includes("date_trunc('week'");
+    const read = tx.$queryRaw.getMockImplementation()!;
+    tx.$queryRaw.mockImplementation(async (query) => (ofWeeks(query) ? [{ lesson: LESSON, monday: '2026-09-07' }] : read(query)));
+    const readsOfWeeks = () => tx.$queryRaw.mock.calls.filter(([query]) => ofWeeks(query)).length;
+
+    expect(await service.update(LESSON, { isParked: false }, testUser())).toMatchObject({ trayWeeks: [{ from: '2026-09-07', to: '2026-09-07' }] });
+    expect(readsOfWeeks()).toBe(1);
+    // Flera på en gång, Ta in and the split hold their own transaction: no Ångra gets the weeks, and each read would be a statement of their budget.
+    expect(await service.updateIn(tx as never, LESSON, { isParked: false }, testUser())).not.toHaveProperty('trayWeeks');
+    expect(readsOfWeeks()).toBe(1);
+  });
+
   it('asks the board of an edit that gives the lesson another class: the class that eats then is now on it', async () => {
     arrange(stored());
     meals = [{ studentGroupId: G8B, dayOfWeek: 1, startTime: t('10:00'), endTime: t('10:30'), startDate: null, endDate: null }];

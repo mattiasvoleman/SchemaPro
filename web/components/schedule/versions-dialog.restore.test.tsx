@@ -441,6 +441,28 @@ describe("the two kinds of hand work, told apart by `lapsed` (g531 L-5)", () => 
   });
 });
 
+describe("the lessons the restore put on the board that the calendar does not have (g799b)", () => {
+  it.each([
+    [{ moved: 0, removed: 0, unlaid: 1 }, "1 lektion på brädet finns inte i kalendern än. Publicera för att lägga ut den."],
+    [{ moved: 1, removed: 0, told: 2, unlaid: 3 }, "I kalendern flyttades 1 lektion. 2 personer fick besked. 3 lektioner på brädet finns inte i kalendern än. Publicera för att lägga ut dem."],
+  ])("says %j: %s", async (counts, said) => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, handChanged: 0, ...counts } }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: said });
+  });
+
+  it("says it in English", async () => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 0, removed: 0, handChanged: 0, unlaid: 2 } }));
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Restore “Före lovet”?" })).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lessons restored from snapshot", { description: "2 lessons on the board are not in the calendar yet. Publish to lay them out." });
+  });
+});
+
 describe("how many were told, in the toast (g531 L-4)", () => {
   it.each([
     [{ moved: 3, removed: 1, told: 220 }, "I kalendern flyttades 3 lektioner och 1 lektion togs bort. 220 personer fick besked."],
@@ -705,6 +727,29 @@ describe("what the restore would break, in the question before it is confirmed (
     expect(await within(second).findByRole("status")).toHaveTextContent("Kontrollerar versionens lektioner");
     expect(within(second).queryByText("2 lektioner av 40 i versionen står mot reglerna")).toBeNull();
     expect(checksAsked()).toHaveLength(2);
+  });
+
+  const TAKES = "Återställningen tar bort publicerade lektioner ur kalendern. Tar du tillbaka den kommer de inte tillbaka förrän du publicerar igen, och det som ändrats på enskilda dagar (vikarie, sal, anteckning) kommer inte tillbaka alls.";
+
+  it.each([
+    ["no lesson breaks a rule", { breaking: 0, byReason: {}, listed: [] }, "Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte."],
+    ["lessons break rules", {}, "2 lektioner av 40 i versionen står mot reglerna"],
+  ])("says in the question that published lessons go, when the gateway says so and %s", async (_when, over, after) => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ ...over, takesCalendarLessons: true }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText(TAKES)).toBeInTheDocument();
+    expect(within(asked).getByText(after)).toBeInTheDocument();
+  });
+
+  it.each([["takes no published lesson", { takesCalendarLessons: false }], ["is from before the field", {}]])("says nothing of the calendar in the question when the gateway %s", async (_when, over) => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ breaking: 0, byReason: {}, listed: [], ...over }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    await within(asked).findByText("Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte.");
+    expect(within(asked).queryByText(TAKES)).toBeNull();
   });
 
   it("says that the version is too big for the check, with the two numbers, and that the restore goes on all the same (RESTORE_CHECK_TOO_MANY)", async () => {

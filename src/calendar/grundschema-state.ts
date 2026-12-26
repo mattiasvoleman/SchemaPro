@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 
 /*
- * WHAT A YEAR'S GRUNDSCHEMA HOLDS, as one value (E7c): every lesson with all it carries but its stamps, with its extra classes and named pupils. A Ta in answers what it left
+ * WHAT A YEAR'S GRUNDSCHEMA HOLDS, as one value (E7c): every lesson with all it carries but its stamps and its calendar note (trayRows, which a publication ends and which says nothing of the timetable), with its extra classes and named pupils. A Ta in answers what it left
  * (`after`), and the Ångra of it sends that back to the restore, which restores only while the year still holds it: a restore replaces the whole year, so an Ångra that
  * stayed offered would otherwise take away without a word what was done since (g689 F1).
  */
@@ -32,11 +32,11 @@ export async function grundschemaDigests(tx: PrismaClient, academicYearId: strin
   return { state: rows[0]!.state, lessons };
 }
 
-/** The lessons of the year as rows of text: every column but the stamps, with the extra classes and named pupils. Both readers hash these. */
+/** The lessons of the year as rows of text: every column but the stamps and the calendar note, with the extra classes and named pupils. Both readers hash these. */
 function lessonRows(academicYearId: string): Prisma.Sql {
   return Prisma.sql`
     SELECT m."id", m."isLocked", m."isGenerated",
-           (to_jsonb(m) - 'updatedAt' - 'createdAt'
+           (to_jsonb(m) - 'updatedAt' - 'createdAt' - 'trayRows'
             || jsonb_build_object(
                  'groups', (SELECT jsonb_agg(g."studentGroupId" ORDER BY g."studentGroupId") FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m."id"),
                  'pupils', (SELECT jsonb_agg(p."studentId" ORDER BY p."studentId") FROM "MasterLessonStudents" p WHERE p."masterLessonId" = m."id")))::text AS row

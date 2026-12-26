@@ -233,7 +233,7 @@ async function main(): Promise<void> {
         } else if (kind === 6) await owner.masterLesson.delete({ where: { id: m.id } });
         else if (kind === 7) {
           // Made again under a new id, in ONE transaction (D1 judges at COMMIT): the same, or in another room. Its rows are adopted or taken.
-          const { id: _id, createdAt: _c, updatedAt: _u, extraGroups, participants, ...data } = m;
+          const { id: _id, createdAt: _c, updatedAt: _u, trayRows: _t, extraGroups, participants, ...data } = m;
           await owner
             .$transaction([
               owner.masterLesson.delete({ where: { id: m.id } }),

@@ -98,6 +98,7 @@ import { useTimetableAddress } from "./use-timetable-address";
 import { AddressFollowsNavigation } from "./address-follows-navigation";
 import type { AddressColour } from "@/lib/timetable-address";
 import { useUndoableEdits } from "./use-undoable-edits";
+import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
@@ -568,6 +569,8 @@ export default function TimetablePage() {
   const gridRef = useRef<TimetableGridHandle>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
+  // The question before an Ångra takes rows somebody has worked on (S2b).
+  const handWork = useHandWorkAsk();
   // Optional, as in the undoable edits: only the change from a week reads it.
   const queryClient = useContext(QueryClientContext);
   const {
@@ -582,6 +585,7 @@ export default function TimetablePage() {
     deleteLesson,
     history,
     ask: directReach.ask,
+    askHandWork: handWork.ask,
   });
 
   /*
@@ -1988,6 +1992,7 @@ export default function TimetablePage() {
         />
       ) : null}
       {directReach.question}
+      {handWork.question}
       <DialogLoadBoundary key={`lessons-${dialogsAttempt}`} onError={lessonDialogsFailed}>
         {confirmUsed && (
           <Suspense fallback={null}>

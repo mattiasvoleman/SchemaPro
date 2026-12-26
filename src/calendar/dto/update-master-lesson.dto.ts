@@ -8,11 +8,13 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsUUID,
   Matches,
   Max,
   Min,
+  ValidateBy,
   ValidateNested,
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
@@ -96,6 +98,28 @@ export class ExpectedLessonDto {
   exempt?: ExemptableRule[];
 }
 
+/** One run of weeks with rows in the calendar, by the Mondays of its first and last (tray-rows.ts). */
+export class TrayWeeksDto {
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'from must be a date that exists.' })
+  from!: string;
+
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'to must be a date that exists.' })
+  // Both are `YYYY-MM-DD` when this is asked of a body that passes, so the days compare as text.
+  @ValidateBy({
+    name: 'notBeforeFrom',
+    validator: {
+      validate: (to, args) => {
+        const from = (args?.object as TrayWeeksDto).from;
+        return typeof to !== 'string' || typeof from !== 'string' || to >= from;
+      },
+      defaultMessage: () => 'to must not be before from.',
+    },
+  })
+  to!: string;
+}
+
 /**
  * Adjusts a single master-timetable slot. All fields are optional — only the
  * provided ones change. `roomId`/`teacherId` accept `null` to clear the
@@ -159,6 +183,25 @@ export class UpdateMasterLessonDto {
   @IsOptional()
   @IsBoolean()
   isParked?: boolean;
+
+  /**
+   * S2b, brädets Ångra of a lift from the tray: the weeks the lesson had rows in when it was lifted, as the request that lifted it answered (`trayWeeks`).
+   * Sent back with `isParked: true`, the lesson keeps those rows and no others: the ones a publication has laid since go (in Utkast at the next publication).
+   * Without it a lesson is parked as by hand, and every row stands where it stands.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(60)
+  @ValidateNested({ each: true })
+  @Type(() => TrayWeeksDto)
+  trayWeeks?: TrayWeeksDto[];
+
+  /** The number of rows with hand work the reader has accepted that such an Ångra takes (409 TRAY_UNDO_LOSES_HAND_WORK). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  confirmHandChanged?: number;
 
   /**
    * Which weeks the lesson runs. Alternating weeks are anchored to ISO week

@@ -706,6 +706,8 @@ export class PublicationsService {
       const master = byId.get(id);
       return master ? [{ master, earlier: previousAudience?.get(id) }] : [];
     });
+    // A lesson on the tray that lost rows had them where the last publication laid it, not where the tray has it: the families are told that place.
+    const laidAt = new Map(publishedBefore.map((lesson) => [lesson.id, lesson]));
     if (changed.length > 0) {
       const rosters = await this.notifications.recipientsPerLesson(
         tx,
@@ -717,7 +719,7 @@ export class PublicationsService {
       for (const { master, earlier } of changed) {
         const reached = rosters[at++] ?? [];
         const recipients = (earlier ? audienceRecipients(reached, rosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
-        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, (master.isParked ? laidAt.get(master.id) : undefined) ?? master);
       }
     }
 
@@ -1255,6 +1257,8 @@ function digestOf(
         lesson.isParked,
         lesson.extraGroupIds,
         lesson.studentIds,
+        // What the publication takes of a lesson on the tray's calendar (tray-rows.ts): a preview made before it was noted is not the publication's.
+        ...(lesson.trayRows ? [lesson.trayRows] : []),
       ]),
     );
   }

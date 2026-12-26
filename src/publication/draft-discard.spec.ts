@@ -48,12 +48,15 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
   let recorded: Array<{ calendarLessonId: string; masterLessonId: string }>;
   /** The draft's own lessons (those the snapshot does not hold), as the count before the first statement answers them. */
   let own: number;
+  /** Whether a lesson of the year has a note of what it may keep of its calendar (tray-rows.ts), as the same count answers it. */
+  let noted: boolean;
   beforeEach(() => {
     tx = createTxMock();
     recorded = [];
     own = 0;
+    noted = false;
     tx.$queryRaw.mockImplementation(async (query: Raw) => {
-      if (/^SELECT \(SELECT count/.test(textOf(query))) return [{ own, pending: Math.min(recorded.length, 200) }];
+      if (/^SELECT \(SELECT count/.test(textOf(query))) return [{ own, pending: Math.min(recorded.length, 200), noted }];
       return /FROM "PublicationPendingRemovals"/.test(textOf(query)) ? recorded : [];
     });
     tx.$executeRaw.mockImplementation(async (query: Raw) => (/^DELETE FROM "MasterLessons"/.test(textOf(query)) ? 7 : 0));
@@ -201,15 +204,27 @@ describe('putPublishedMastersBack: the snapshot put back in a fixed number of st
     expect((await around({ rows: 199 })).filter((text) => text === 'DISCARD PLANS')).toHaveLength(1);
   });
 
-  it("counts the draft's own lessons and what is recorded for the lessons that come back, both for the year and up to 200, in one statement before anything else", async () => {
+  it("counts the draft's own lessons and what is recorded for the lessons that come back, both for the year and up to 200, and asks whether a lesson on the tray has a note, in one statement before anything else", async () => {
     await run([master(2), master(1)]);
     const [query] = (tx.$queryRaw.mock.calls as Array<[Raw]>)[0]!;
     expect(textOf(query)).toBe(
       'SELECT (SELECT count(*)::int FROM (SELECT 1 FROM "MasterLessons" WHERE "academicYearId" = ?::uuid AND NOT ("id" = ANY(?::uuid[])) LIMIT ?) a) AS own, ' +
-        '(SELECT count(*)::int FROM (SELECT 1 FROM "PublicationPendingRemovals" WHERE "academicYearId" = ?::uuid AND "masterLessonId" = ANY(?::uuid[]) LIMIT ?) b) AS pending',
+        '(SELECT count(*)::int FROM (SELECT 1 FROM "PublicationPendingRemovals" WHERE "academicYearId" = ?::uuid AND "masterLessonId" = ANY(?::uuid[]) LIMIT ?) b) AS pending, ' +
+        'EXISTS (SELECT 1 FROM "MasterLessons" WHERE "academicYearId" = ?::uuid AND "trayRows" IS NOT NULL) AS noted',
     );
-    expect(query.values).toEqual([YEAR, [uuid(2), uuid(1)], 200, YEAR, [uuid(2), uuid(1)], 200]);
+    expect(query.values).toEqual([YEAR, [uuid(2), uuid(1)], 200, YEAR, [uuid(2), uuid(1)], 200, YEAR]);
+    // No note: nothing is said to the lessons on the tray.
+    expect((tx.$executeRaw.mock.calls as Array<[Raw]>).some(([statement]) => /"trayRows" = NULL/.test(textOf(statement)))).toBe(false);
     expect(tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(tx.$executeRaw.mock.invocationCallOrder[0]!);
+  });
+
+  it('ends the notes of the lessons on the tray with the draft, after the lessons are back, and only when there is one', async () => {
+    noted = true;
+    await run([master(1)]);
+    const statements = (tx.$executeRaw.mock.calls as Array<[Raw]>).map(([statement]) => statement);
+    const at = statements.findIndex((statement) => /"trayRows" = NULL/.test(textOf(statement)));
+    expect(statements[at]!.values).toEqual([YEAR]);
+    expect(at).toBeGreaterThan(statements.findIndex((statement) => /INSERT INTO "MasterLessons"/.test(textOf(statement))));
   });
 
   it('cuts the relink in slices of 2 000 rows, each slice its own UPDATE and its own delete of the records, every row once and the rows held first all together', async () => {
