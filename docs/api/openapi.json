@@ -42756,6 +42756,21 @@
           "studentIds"
         ]
       },
+      "TrayWeeksDto": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ]
+      },
       "TriggerOptimizationDto": {
         "type": "object",
         "properties": {
@@ -43207,6 +43222,18 @@
           },
           "isParked": {
             "type": "boolean"
+          },
+          "trayWeeks": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "$ref": "#/components/schemas/TrayWeeksDto"
+            }
+          },
+          "confirmHandChanged": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000000
           },
           "recurrence": {
             "type": "string",

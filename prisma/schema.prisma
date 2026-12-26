@@ -2876,6 +2876,8 @@ model MasterLesson {
   /// the trigger MasterLessons_exemption_ends when day, clock, dates or the
   /// lock change. Empty on every other lesson (20270307090000).
   exemptFrom  String[]  @default([])
+  /// S2b (20270412090000): the calendar rows a lesson on the tray may keep when the next publication in Utkast takes the others (src/calendar/tray-rows.ts). NULL: nothing waits.
+  trayRows    Json?
   /// E6-2b (20270325090000): the lesson this one was split from, when the cut was made in Utkast. A publication follows it to a lesson in the
   /// snapshot it carries from and moves that lesson's rows for this one's weeks here, so that a cut is a cut and not one lesson cut short and
   /// another made. Used only while the published snapshot lacks this lesson. ON DELETE SET NULL ("splitOfId") by hand in the migration: a plain

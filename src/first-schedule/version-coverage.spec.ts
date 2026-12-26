@@ -7,7 +7,7 @@ import { pristine } from '../../test/utils/pristine-source';
 /*
  * *Ångra allt* RESTORES ONLY WHILE THE YEAR HOLDS WHAT THE RUN LEFT, and what "holds" means is grundschemaState (calendar/grundschema-state.ts). A restore that wrote something
  * the state does not look at would take a colleague's change away without a word, so this spec holds the state to the version: every field a version's lesson carries is
- * in the state, the state leaves out only the two stamps, and a restore writes nothing of the grundschema beside the three tables the state reads.
+ * in the state, the state leaves out only the two stamps and the calendar note, and a restore writes nothing of the grundschema beside the three tables the state reads.
  *
  * The source is read, and nothing of it imported, so that no mutation run takes this spec.
  */
@@ -33,22 +33,24 @@ const VERSIONS = 'calendar/schedule-versions.service.ts';
 const STATE = 'calendar/grundschema-state.ts';
 /** The stamps the state leaves out: a write that changed nothing else has changed nothing the school sees. */
 const STAMPS = ['updatedAt', 'createdAt'];
+/** And the note of what a lesson on the tray may keep of its calendar (tray-rows.ts): no part of the timetable, and a publication ends it, which must not stand in the way of *Ångra allt*. */
+const CALENDAR_NOTE = 'trayRows';
 const columns = Prisma.dmmf.datamodel.models.find((model) => model.name === 'MasterLesson')!.fields.filter((field) => field.kind !== 'object').map((field) => field.name);
 
 describe('the state Ångra allt compares covers everything a restore writes', () => {
-  it('reads every column of a lesson but the two stamps, with its extra classes and named pupils', () => {
+  it('reads every column of a lesson but the two stamps and the calendar note, with its extra classes and named pupils', () => {
     const source = read(STATE);
     const row = source.slice(source.indexOf('function lessonRows'));
-    expect(row).toContain("to_jsonb(m) - 'updatedAt' - 'createdAt'");
+    expect(row).toContain("to_jsonb(m) - 'updatedAt' - 'createdAt' - 'trayRows'");
     // Nothing else is taken out of the row.
-    expect(row.match(/- '\w+'/g)).toEqual(["- 'updatedAt'", "- 'createdAt'"]);
+    expect(row.match(/- '\w+'/g)).toEqual(["- 'updatedAt'", "- 'createdAt'", `- '${CALENDAR_NOTE}'`]);
     expect(row).toContain('"MasterLessonGroups"');
     expect(row).toContain('"MasterLessonStudents"');
   });
 
   it('holds every field of a version’s lesson, so that a new field fails here until it is in the state', () => {
     /** The fields that are not a column of the lesson, and where the state reads them. `removed` is Ta bort i mängd's alone: no version a run saves carries it. */
-    const elsewhere: Record<string, string> = { extraGroupIds: 'MasterLessonGroups', studentIds: 'MasterLessonStudents', removed: 'no field of a run’s version' };
+    const elsewhere: Record<string, string> = { extraGroupIds: 'MasterLessonGroups', studentIds: 'MasterLessonStudents', removed: 'no field of a run’s version', calendarWeeks: 'not of the lesson: the weeks it had rows when the version was saved, which a restore reads and never writes' };
     const fields = fieldsOfInterface(VERSIONS, 'VersionLesson');
     const uncovered = fields.filter((field) => !columns.includes(field) && !(field in elsewhere));
     expect(uncovered).toEqual([]);

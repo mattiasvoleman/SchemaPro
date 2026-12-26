@@ -7861,6 +7861,15 @@
     Ångra tar steget före.
   </p>
   <p>
+    Ångrar du att du lade en bricka lägger <span class="ui">Ångra</span> tillbaka
+    lektionen på brickan med de publicerade lektioner den hade innan, och inga
+    fler. Det som har publicerats för den sedan du lade den tas bort, i Direkt
+    genast och i utkastläge vid nästa publicering. I Direkt frågar Rastra först
+    om någon har arbetat med dem som tas bort (en vikarie, en ändrad sal, en
+    anteckning): <span class="ui">Ångra ändå</span> tar bort dem, och avbryter
+    du ändras ingenting.
+  </p>
+  <p>
     En lektion som Generera eller <span class="ui">Skriv in förläggningarna</span>
     har lagt från en förläggning (4.2) är förlagd och
     har ordet <em>Förlagd</em> i sin text. Den går inte att flytta eller ändra
@@ -9040,8 +9049,8 @@
     I Direkt ställer Ångra de frågor en återställning ställer (5.5). Har skolan
     inte svarat på <em>Ändringen når familjerna direkt</em> (5.7) frågas det
     först. Tar återställningen bort publicerade lektioner som någon har arbetat
-    med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en elev som
-    flyttats för dagen eller ett beslut om en frånvaro) visar den hur många och
+    med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en tid eller
+    en elev som flyttats för dagen eller ett beslut om en frånvaro) visar den hur många och
     går inte vidare förrän du väljer <span class="ui">Återställ ändå</span>:
     frågan heter <em>Lektioner som någon har arbetat med tas bort</em>. Flyttar
     den bara lektioner så att en elevs flytt för dagen släpps heter frågan
@@ -9050,6 +9059,11 @@
     Versioner.</em> Skrivs grundschemat om av en annan körning just då säger
     meddelandet det och återställer ingenting: försök igen strax, eller återställ
     versionen under Versioner.
+  </p>
+  <p>
+    En lektion som Ta in lade från parkeringen får efter Ångra bara de
+    publicerade lektioner den hade före Ta in. Det som har publicerats för den
+    däremellan tas bort, i Direkt genast och i utkastläge vid nästa publicering.
   </p>
 
   <h4>Fråga motorn: hela urvalet som en fråga</h4>
@@ -9685,8 +9699,8 @@
     att veckoschemat har ändrats, ett för varje person, med den tidigaste
     lektionen i veckan som berördes. Tar
     återställningen bort lektioner som någon har arbetat med (en vikarie, en
-    ändrad sal, en anteckning, en lektionslogg, en elev som flyttats för dagen
-    eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
+    ändrad sal, en anteckning, en lektionslogg, en tid eller en elev som
+    flyttats för dagen eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
     och även om skolan svarat på den första frågan, och säger hur många de är.
     En elev som flyttats för dagen följer med så länge de två lektionerna
     fortfarande överlappar; flyttas den ena lektionen till en annan tid eller
@@ -9710,7 +9724,13 @@
     lektioner till den återställda tiden, med vikarie, ändrad sal och
     anteckning, och en återställning som inget ändrar lämnar utkastet utan
     ändringar att publicera. En lektion som versionen inte har tas bort vid
-    publiceringen, och en som är ny får sina datum då.
+    publiceringen, och en som är ny får sina datum då. För en lektion som
+    versionen har parkerad gäller samma sak som i Direkt, men först vid
+    publiceringen: det som har publicerats för den sedan versionen sparades tas
+    då bort, räknas bland publiceringens ändringar och sägs bland det arbete på
+    enskilda dagar som går förlorat. Lägger eller parkerar du lektionen för hand
+    innan dess, eller förkastar utkastet, blir lektionerna kvar. Så länge något
+    sådant väntar på publiceringen går det inte att byta till Direkt.
   </p>
   <p>
     Frågan säger också, innan du bekräftar, vilka av versionens lektioner som

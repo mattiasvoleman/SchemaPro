@@ -1251,6 +1251,8 @@ function digestOf(
         lesson.isParked,
         lesson.extraGroupIds,
         lesson.studentIds,
+        // What the publication takes of a lesson on the tray's calendar (tray-rows.ts): a preview made before it was noted is not the publication's.
+        ...(lesson.trayRows ? [lesson.trayRows] : []),
       ]),
     );
   }

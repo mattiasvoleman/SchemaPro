@@ -13,12 +13,13 @@ import { meetOnlyInClosedWeeks, readClosedWeeks } from './school-weeks';
 import type { LessonRecurrence } from '@prisma/client';
 import { RealtimeService } from '../realtime/realtime.service';
 import { requireSchoolId } from '../common/utils/request-context';
-import { enterGrundschemaWrite } from '../publication/publish-mode';
+import { claimYearPublication, enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { propagateTemplateChange, reconcilableLessons, type LostDayOperation } from './propagate-template';
 import { holdRowsOfLessons } from './hold-lesson-rows';
 import { tellFamilies } from './restore-calendar';
+import { noteTrayRows, takeTrayRowsOfUndo, trayWeeksOf, type TrayWeeks } from './tray-rows';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
@@ -341,6 +342,11 @@ export interface CreateMasterLessonResult extends MasterLessonResult {
 }
 
 export interface UpdateMasterLessonResult extends MasterLessonResult {
+  /**
+   * S2b: on the request that lifts a lesson from the tray (one lesson, not a Ta in's or a batch's): the weeks it had rows in the calendar. The board's Ångra
+   * sends them back (UpdateMasterLessonDto.trayWeeks).
+   */
+  trayWeeks?: TrayWeeks[];
   /** Future calendar lessons that were moved along with the template. */
   propagatedLessons: number;
   /**
@@ -1241,6 +1247,16 @@ export class MasterLessonsService {
       const wantsStudents =
         dto.studentIds !== undefined && !sameSetOf(candidate.studentIds, lesson.participants.map((entry) => entry.studentId));
       const held = wantsGroups || wantsStudents ? await audienceUnderLock(tx, id) : null;
+      // THE TRAY (S2b, tray-rows.ts). A lift from the tray is answered with the weeks the lesson had rows in, read before the write ends a note; a parking that says
+      // which weeks (the board's Ångra of the lift) keeps those rows and no others: taken now in Direkt, before the rows are moved, and by the next publication in Utkast.
+      const liftedWeeks = !batch && lesson.isParked && dto.isParked === false ? ((await trayWeeksOf(tx, [id])).get(id) ?? []) : undefined;
+      const backToTray = !batch && dto.isParked === true && !lesson.isParked && dto.trayWeeks !== undefined && dto.propagate !== false;
+      let trayTaken = { removed: 0, handChanged: 0 };
+      if (backToTray && mode === 'DIRECT') {
+        // As a restore: a publication of the year side by side with this could lay the rows again that are taken (restoreInTransaction).
+        await claimYearPublication(tx, lesson.school.id, lesson.academicYearId);
+        trayTaken = await takeTrayRowsOfUndo(tx, { id, keeps: { weeks: dto.trayWeeks! } }, dto.confirmHandChanged, new Date());
+      }
       const updated = await tx.masterLesson.update({
         where: { id },
         data: {
@@ -1335,6 +1351,8 @@ export class MasterLessonsService {
         },
         select: LESSON_SELECT,
       });
+      // Written after the lesson's own write, which ends an earlier note (the database's trigger).
+      if (backToTray && mode === 'DRAFT') await noteTrayRows(tx, lesson.academicYearId, [{ id, keeps: { weeks: dto.trayWeeks! } }]);
       // The lesson as the Ta in has made it: the year's lessons that are read afterwards have it there (or not at all, when it is parked and occupies nothing).
       if (batch) await batch.wrote(updated.academicYearId, { ...(await dayLessonOf(tx, batch, updated)), isParked: updated.isParked });
       // What the edit ended, said from the row as it is now (the trigger's say included), unless the request itself took it back.
@@ -1365,7 +1383,7 @@ export class MasterLessonsService {
         updated.recurrence !== lesson.recurrence ||
         (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
         (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
-      const { moved: propagatedLessons, removed: removedCalendarLessons, lostDayOperations } =
+      const { moved: propagatedLessons, removed: removedByMove, lostDayOperations } =
         dto.propagate === false || mode === 'DRAFT'
           ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
           : await propagateTemplateChange(tx, lesson, updated, {
@@ -1374,6 +1392,7 @@ export class MasterLessonsService {
               academicYearId: lesson.academicYearId,
               ...(slotMoved ? {} : { onlyDrift: true }),
             });
+      const removedCalendarLessons = removedByMove + trayTaken.removed;
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
       // one, in this transaction, after the rows have moved. Only when the edit names the lists and they differ, so that every other edit sends what it sent
@@ -1525,20 +1544,32 @@ export class MasterLessonsService {
           where: { id: lesson.subjectId },
           select: { name: true },
         });
+        // A lesson that goes back to the tray and only loses rows (S2b) is told by the place it had, as a restore tells a lesson that went: the tray's time is
+        // one it was never at in those weeks.
+        const place = backToTray && trayTaken.removed > 0 && propagatedLessons === 0 ? before : after;
         await this.notifications.notifyUsers(tx, {
           schoolId: lesson.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
           meta: {
             subjectName: subject?.name ?? '',
-            dayOfWeek: after.dayOfWeek,
-            startTime: after.startTime,
-            endTime: after.endTime,
+            dayOfWeek: place.dayOfWeek,
+            startTime: place.startTime,
+            endTime: place.endTime,
           },
         });
       }
 
-      return { ...after, propagatedLessons, removedCalendarLessons, removedWithDayWork: lostDayOperations.length, audienceLessons: audienceRows, warnings, ...(locksByMove ? { lockedByMove: true as const } : {}) };
+      return {
+        ...after,
+        propagatedLessons,
+        removedCalendarLessons,
+        removedWithDayWork: lostDayOperations.length + trayTaken.handChanged,
+        audienceLessons: audienceRows,
+        warnings,
+        ...(locksByMove ? { lockedByMove: true as const } : {}),
+        ...(liftedWeeks !== undefined ? { trayWeeks: liftedWeeks } : {}),
+      };
     });
   }
 

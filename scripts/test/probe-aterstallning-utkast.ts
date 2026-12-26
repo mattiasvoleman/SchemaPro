@@ -30,6 +30,11 @@
  *   (uh) a version that differs only in the co-teacher: the lesson keeps its id, the publication moves no row, and the new value is in the snapshot;
  *   (um) Utkast, then Direkt: a lesson the version has on the tray has been given the older rows of another lesson by a publication since (S2): the
  *        restore takes them, it does not move them to the tray's day and hour.
+ *   (un) a lesson the version has on the tray: restore and publish gives the calendar a restore in Direkt gives, and nothing changes before (S2b);
+ *   (uo) what the restore wrote on the lesson ends when it is laid again, and with a discard of the draft;
+ *   (up) a publication of part of the year takes its part and keeps the note for the rest;
+ *   (uq) the board's Ångra of a lift from the tray: the next publication takes the rows laid since;
+ *   (ur) the rows the lesson had when the version was saved are kept, and the ones published since go.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */
@@ -579,6 +584,110 @@ async function main(): Promise<void> {
         const monday = await owner.masterLesson.findUniqueOrThrow({ where: { id: s.monday } });
         assert.equal(monday.startTime.toISOString().slice(11, 16), '09:00', 'the Monday lesson is the one the version has, under its id');
         assert.ok(!(await mastersOf(s)).includes(leaving.id), 'and the lesson the version leaves out is gone');
+      });
+    });
+
+    /* THE TRAY (S2b): a restore in Utkast writes on the lesson what it may keep of its calendar, and the publication takes the rest: what a restore in Direkt takes at once. */
+    const trayOf = async (s: School) => (await owner.masterLesson.findUniqueOrThrow({ where: { id: s.wednesday }, select: { trayRows: true } })).trayRows;
+    /** A school in Utkast whose Wednesday lesson was on the tray with no row when the version was saved, and has been laid and published since. */
+    const laidSinceSaved = async (s: School, svc: Svc) => {
+      await svc.reach.acknowledge(s.admin);
+      await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+      await drafted(s, svc);
+      const version = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
+      await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin);
+      await publishDraft(s, svc);
+      assert.ok((await ofLesson(s, s.wednesday)).length > 30, 'laid and published since');
+      return version;
+    };
+
+    await check('(un) restore and publish in Utkast gives the calendar a restore in Direkt gives: nothing changes before the publication, which takes the rows laid since, says what hung on them, tells the families and ends the note', async () => {
+      await inSchool('un', async (s, svc) => {
+        const version = await laidSinceSaved(s, svc);
+        const laid = await ofLesson(s, s.wednesday);
+        await substitute(laid[4]!.id, s);
+        await svc.versions.restore(version.id, s.admin);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), laid.map((row) => row.id), 'the calendar is not changed before the publication');
+        assert.deepEqual(await trayOf(s), { weeks: [] });
+        const state = await svc.drafts.state(s.yearId, s.admin);
+        assert.equal(state.pendingRemovals, laid.length);
+        await assert.rejects(svc.drafts.switchMode('DIRECT', s.admin), (error: { getResponse(): { code: string } }) => error.getResponse().code === 'PUBLISH_DRAFT_PENDING');
+        const outcome = await publishDraft(s, svc);
+        assert.deepEqual(await ofLesson(s, s.wednesday), []);
+        const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
+        assert.equal(gate?.count, 1, 'the vikarie is said to be lost');
+        assert.equal(outcome.draft?.removed, laid.length);
+        assert.equal(await trayOf(s), null, 'the note is ended');
+        assert.equal((await svc.drafts.state(s.yearId, s.admin)).pendingRemovals, 0);
+        await svc.drafts.switchMode('DIRECT', s.admin);
+      });
+    });
+
+    await check('(uo) the note ends when the lesson is laid again, and a discard of the draft ends it and takes no row', async () => {
+      await inSchool('uo', async (s, svc) => {
+        const version = await laidSinceSaved(s, svc);
+        await svc.versions.restore(version.id, s.admin);
+        assert.notEqual(await trayOf(s), null);
+        await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin);
+        assert.equal(await trayOf(s), null, 'laid again');
+        await svc.versions.restore(version.id, s.admin);
+        const laid = (await ofLesson(s, s.wednesday)).map((row) => row.id);
+        await svc.drafts.discard(s.yearId, s.admin);
+        assert.equal(await trayOf(s), null, 'discarded');
+        await publishDraft(s, svc);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), laid);
+      });
+    });
+
+    await check('(up) a publication of part of the year takes the rows of its part and keeps the note for the rest, which the next one takes', async () => {
+      await inSchool('up', async (s, svc) => {
+        const version = await laidSinceSaved(s, svc);
+        await svc.versions.restore(version.id, s.admin);
+        const before = (await ofLesson(s, s.wednesday)).length;
+        await svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, validTo: '2096-10-31' }, s.admin);
+        const after = await ofLesson(s, s.wednesday);
+        assert.ok(after.length > 0 && after.length < before, `${after.length} of ${before}`);
+        assert.ok(after.every((row) => row.date.toISOString().slice(0, 10) > '2096-10-31'));
+        assert.notEqual(await trayOf(s), null);
+        await publishDraft(s, svc);
+        assert.deepEqual(await ofLesson(s, s.wednesday), []);
+        assert.equal(await trayOf(s), null);
+      });
+    });
+
+    await check('(uq) the board\'s Ångra of a lift in Utkast leaves the calendar as it is, and the next publication takes the rows laid since', async () => {
+      await inSchool('uq', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        await drafted(s, svc);
+        const lifted = (await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin)) as { trayWeeks?: Array<{ from: string; to: string }> };
+        assert.deepEqual(lifted.trayWeeks, []);
+        await publishDraft(s, svc);
+        const laid = await ofLesson(s, s.wednesday);
+        assert.ok(laid.length > 30);
+        await svc.masters.update(s.wednesday, { isParked: true, dayOfWeek: 3, startTime: '10:00', endTime: '11:00', trayWeeks: lifted.trayWeeks! }, s.admin);
+        assert.equal((await ofLesson(s, s.wednesday)).length, laid.length);
+        assert.equal((await svc.drafts.state(s.yearId, s.admin)).pendingRemovals, laid.length);
+        await publishDraft(s, svc);
+        assert.deepEqual(await ofLesson(s, s.wednesday), []);
+      });
+    });
+
+    await check('(ur) a lesson on the tray with its published rows when the version was saved: restore and publish put those back and take the ones published since', async () => {
+      await inSchool('ur', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-09-30' }, s.admin);
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        await svc.drafts.switchMode('DRAFT', s.admin);
+        const had = (await ofLesson(s, s.wednesday)).map((row) => row.id);
+        assert.ok(had.length > 4);
+        const version = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
+        await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin);
+        await publishDraft(s, svc);
+        assert.ok((await ofLesson(s, s.wednesday)).length > had.length + 20);
+        await svc.versions.restore(version.id, s.admin);
+        await publishDraft(s, svc);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), had);
       });
     });
   } finally {

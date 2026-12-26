@@ -9023,6 +9023,7 @@ A foreign key's checks and cascades are SQL statements that Postgres keeps as pl
 | Publication in Utkast, rows taken | `settlePendingRemovals` (draft-publish.ts) | **yes**, before the `DELETE` of the rows taken, at 200 rows or more | the delete cascades into what hangs on each row |
 | Generera's write | `writeRegeneration` (optimization-proxy.service.ts) | **yes**, before the two removals, when the lessons that go are 200 rows or more: in Direkt 43 rows a lesson (the larger of the lessons written and the ids of the scope), in Utkast one for each lesson (the trigger that records the published rows reads them once for each lesson that goes) | the removals cascade and set null by key |
 | A version restored | `replaceCarryingCalendar` (schedule-versions.service.ts) | **yes**, before the removals of the replaced lessons and their rows, at 200 rows (43 a lesson), and before the rows of the lessons that only moved follow them (`moveRows` takes each row's LEAD and puts it back, every one checked against its row by key) when the removal did not | as above |
+| Many lessons laid back on the tray by a restore (§62) | `takeTrayRows` (tray-rows.ts) | **yes**, before the `DELETE`, when 200 rows or more go: they are counted first where the lessons are enough to make it so (five or more); one lesson (the board's *Ångra*) does not ask | the rows cascade like any that are taken |
 | A mass change | `MassEditService` (mass-edit.service.ts) | **yes**, once before the loop, at 200 rows (43 a lesson) | each lesson's leads and copies are checked against the lessons |
 | One lesson changed (the hand edit, `writeLeads`) | propagate-template.ts | **no** | one lesson's rows (at most a few dozen checks) against a sequential plan is at most 50 reads of the table, 0.1 s at 60 classes: it cannot become big, and the mass change renews once |
 | A year removed | `AcademicYearsService.remove` | **yes**, always (the analyses of §49 from 200 rows going) | it takes everything of the year by key (the cascade, and the trigger that deletes the lessons first) |
@@ -9640,3 +9641,26 @@ stays on the board, and the versions stay in Versioner.
 `scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p), through the real services as the API role under row-level security, in the Database job. RLS sections of
 `FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
 hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.
+
+## 62. A lesson put back on the tray keeps the calendar it had, and no more (omgång 21, S2 and S2b)
+
+### 62.1 What it is
+
+A parked lesson (*brickan*) keeps its published rows. A restore of a version, and the board's *Ångra* of a lift from the tray, can put a lesson back on the tray after it has been published somewhere else; it moved those rows to the tray's day and hour. It now takes them, and keeps the rows of the weeks the lesson had when the version was saved, or when it was lifted. A save records those weeks in the version (`lessons[].calendarWeeks`); a version saved before keeps the rows made until it was saved.
+
+- **Direkt** takes the rows at once, asks when one of them carries hand work, and tells the families. A restore in Direkt now takes the year's publication lock too, and is refused with *Schemat publiceras just nu* while a publication runs.
+- **Utkast** changes no calendar row before the publication. What the lesson may keep is written on it (`MasterLessons.trayRows`), and the publication takes the rest. The note ends when the lesson is laid or parked by hand, when the draft is discarded, and when nothing outside it is left; a switch to Direkt is refused while it waits.
+
+### 62.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `20270412090000_en_parkerad_lektion_minns_vilka_rader_den_far_behalla` adds the nullable column `MasterLessons.trayRows` and a trigger that clears it when `isParked` changes. No row changes. The lock on `MasterLessons` is momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if it is not free the file stops with nothing changed, the function included (`prisma migrate resolve --rolled-back 20270412090000_en_parkerad_lektion_minns_vilka_rader_den_far_behalla`, then deploy again). The API after the release names the column whenever it reads a year's lessons, and without it answers `42703`; the API before it does not know the column and keeps working with it.
+
+Before: `prisma migrate status` lists it as pending after `20270411090000`; the file's sha256, which Prisma records, is `cf1cbc1a27cb30a7df162725a25b748636da542d7771af8df6f6498276a02786`. After: `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'MasterLessons' AND column_name = 'trayRows'` gives `jsonb` and `YES`, and `SELECT proacl::text FROM pg_proc WHERE proname = 'master_lesson_tray_note_ends'` gives `{postgres=X/postgres}`.
+
+### 62.3 Rolling back
+
+Revert the API first. Then `DROP TRIGGER "MasterLessons_tray_note_ends" ON "MasterLessons"`, `DROP FUNCTION app.master_lesson_tray_note_ends()` and `ALTER TABLE "MasterLessons" DROP COLUMN "trayRows"`, and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270412090000_en_parkerad_lektion_minns_vilka_rader_den_far_behalla'` if the file is to run again. A note that was waiting goes with the column: the rows it would have taken stay.
+
+### 62.4 Tests
+
+`scripts/test/probe-aterstallning-direkt.ts` (t1) to (t22) and `scripts/test/probe-aterstallning-utkast.ts` (um) to (ur), through the services and a real database, in the Database job.

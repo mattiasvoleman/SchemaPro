@@ -52,6 +52,11 @@ export interface PublishedMaster {
    * (split-band.ts). Absent reads null.
    */
   splitOfId?: string | null;
+  /**
+   * S2b: what a lesson on the tray may keep of its calendar when the next publication takes the rest (tray-rows.ts). The draft's only (readDraftMasters): a
+   * snapshot has none.
+   */
+  trayRows?: Prisma.JsonValue;
   extraGroups: { studentGroupId: string }[];
   participants: { studentId: string }[];
   subject: { id: string; name: string };
@@ -287,6 +292,7 @@ export function readDraftMasters(tx: PrismaClient, academicYearId: string): Prom
       fromPlacement: true,
       exemptFrom: true,
       splitOfId: true,
+      trayRows: true,
       extraGroups: { select: { studentGroupId: true }, orderBy: { studentGroupId: 'asc' } },
       participants: { select: { studentId: true }, orderBy: { studentId: 'asc' } },
       subject: { select: { id: true, name: true } },

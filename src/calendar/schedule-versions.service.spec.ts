@@ -187,8 +187,6 @@ describe('ScheduleVersionsService', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     tx = createTxMock();
-    // No rows of any lesson on the tray, unless a test says otherwise (the snapshot asks when there is one).
-    tx.calendarLesson.groupBy.mockResolvedValue([]);
     prisma = createPrismaMock(tx);
     notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0) };
     service = new ScheduleVersionsService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
@@ -467,14 +465,23 @@ describe('ScheduleVersionsService', () => {
         Object.assign(masterLessonRow({ isParked: true }), { id: 'parked-without' }),
         Object.assign(masterLessonRow({ isParked: false }), { id: 'placed' }),
       ]);
-      // A Wednesday in the first week and a Friday in the last: the Mondays of the two.
-      tx.calendarLesson.groupBy.mockResolvedValue([{ masterLessonId: 'parked-with', _min: { date: utcDate('2096-08-15') }, _max: { date: utcDate('2096-12-21') } }]);
+      // Two weeks that follow each other and one on its own, as the statement answers them: the Monday of each week the lesson has a row in.
+      const read: unknown[][] = [];
+      tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
+        if (!/date_trunc\('week'/.test((query.strings ?? []).join('?'))) return [];
+        read.push(query.values ?? []);
+        return ['2096-12-17', '2096-08-13', '2096-08-20'].map((monday) => ({ lesson: 'parked-with', monday }));
+      });
 
       await service.create(YEAR_ID, 'Draft v1', testUser());
 
-      expect(tx.calendarLesson.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: { masterLessonId: { in: ['parked-with', 'parked-without'] } } }));
+      expect(read).toEqual([[['parked-with', 'parked-without']]]);
       const { lessons } = tx.scheduleVersion.create.mock.calls[0][0].data;
-      expect(lessons.map((lesson: VersionLesson) => lesson.calendarWeeks)).toEqual([{ from: '2096-08-13', to: '2096-12-17' }, null, undefined]);
+      expect(lessons.map((lesson: VersionLesson) => lesson.calendarWeeks)).toEqual([
+        { lesson: 'parked-with', weeks: [{ from: '2096-08-13', to: '2096-08-20' }, { from: '2096-12-17', to: '2096-12-17' }] },
+        { lesson: 'parked-without', weeks: [] },
+        undefined,
+      ]);
       expect(Object.keys(lessons[2])).not.toContain('calendarWeeks');
     });
 
@@ -484,7 +491,7 @@ describe('ScheduleVersionsService', () => {
 
       await service.create(YEAR_ID, 'Draft v1', testUser());
 
-      expect(tx.calendarLesson.groupBy).not.toHaveBeenCalled();
+      expect(tx.$queryRaw.mock.calls.some((call: unknown[]) => /date_trunc\('week'/.test(((call[0] as { strings?: readonly string[] }).strings ?? []).join('?')))).toBe(false);
     });
 
     it('returns the stored summary with an ISO timestamp', async () => {
@@ -1178,7 +1185,7 @@ describe('ScheduleVersionsService', () => {
                   },
                 ];
           }
-          if (/USING unnest|c\."createdAt" >/.test(text)) return Array.from({ length: input.tray ?? 0 }, () => ({ masterLessonId: OLD_A }));
+          if (/h\("id", "keeps"\)/.test(text)) return Array.from({ length: input.tray ?? 0 }, () => ({ masterLessonId: OLD_A }));
           if (/DELETE FROM "CalendarLessons" c/.test(text)) return Array.from({ length: input.swept ?? 0 }, () => ({ masterLessonId: input.sweptFrom ?? OLD_C }));
           if (/WITH reconcilable AS/.test(text)) return (input.handWorked ?? []).map((id) => ({ id, pupilMoves: input.pupilMoves?.[id] ?? 0 }));
           if (/json_agg/.test(text)) return input.rows ?? [];
@@ -1196,32 +1203,35 @@ describe('ScheduleVersionsService', () => {
       const executed = (fragment: string) => tx.$executeRaw.mock.calls.find((call) => sqlOf(call).includes(fragment));
 
       describe('a lesson the version has on the tray keeps the rows it had when the version was saved, and no others (S2)', () => {
-        const trayDelete = () => tx.$queryRaw.mock.calls.filter((call) => /USING unnest/.test(sqlOf(call)) || /c\."createdAt" >/.test(sqlOf(call)));
+        const trayDelete = () => tx.$queryRaw.mock.calls.filter((call) => /h\("id", "keeps"\)/.test(sqlOf(call)));
         const valuesOf = (call: unknown[]) => (call[0] as { values: unknown[] }).values;
+        /** The held lessons and what each may keep, as the statement has them. */
+        const held = () => [valuesOf(trayDelete()[0]!)[0], (valuesOf(trayDelete()[0]!)[1] as string[]).map((keeps) => JSON.parse(keeps))];
+        const none = { lesson: OLD_A, weeks: [] };
 
         it('asks for the rows outside the recorded weeks, of the lesson that has the rows now, and reads their hand work also when the lesson is not moved', async () => {
           // Monday stands on the tray now and in the version, at the same day and hour: nothing about the lesson is written, and its rows are still held to the version.
-          arrangeRestore([asVersionLesson({ ...mondayRow(), isParked: true }, { calendarWeeks: { from: '2096-11-05', to: '2096-11-12' } })]);
+          arrangeRestore([asVersionLesson({ ...mondayRow(), isParked: true }, { calendarWeeks: { lesson: OLD_A, weeks: [{ from: '2096-11-05', to: '2096-11-12' }] } })]);
           timetable([{ ...mondayRow(), isParked: true }]);
           given({ answered: true });
 
           await service.restore(VERSION_ID, testUser());
 
           expect(trayDelete()).toHaveLength(1);
-          expect(valuesOf(trayDelete()[0]!).slice(0, 3)).toEqual([[OLD_A], ['2096-11-05'], ['2096-11-19']]);
+          expect(held()).toEqual([[OLD_A], [{ weeks: [{ from: '2096-11-05', to: '2096-11-12' }] }]]);
           const read = tx.$queryRaw.mock.calls.find((call) => /WITH reconcilable AS/.test(sqlOf(call)))!;
           expect(valuesOf(read)[0]).toEqual([OLD_A]);
           expect(tx.masterLesson.update).not.toHaveBeenCalled();
         });
 
-        it('leaves a lesson that had no row with none: the recorded span is empty', async () => {
-          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: null })]);
+        it('leaves a lesson that had no row with none: the recorded weeks are empty', async () => {
+          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: none })]);
           timetable([mondayRow()]);
           given({ answered: true });
 
           await service.restore(VERSION_ID, testUser());
 
-          expect(valuesOf(trayDelete()[0]!).slice(0, 3)).toEqual([[OLD_A], ['1970-01-01'], ['1970-01-01']]);
+          expect(held()).toEqual([[OLD_A], [{ weeks: [] }]]);
         });
 
         it('takes the rows made since the save where the version was saved before the weeks were recorded', async () => {
@@ -1231,12 +1241,12 @@ describe('ScheduleVersionsService', () => {
 
           await service.restore(VERSION_ID, testUser());
 
-          expect(sqlOf(trayDelete()[0]!)).toContain('c."createdAt" >');
-          expect(valuesOf(trayDelete()[0]!).slice(0, 2)).toEqual([[OLD_A], CREATED_AT]);
+          expect(sqlOf(trayDelete()[0]!)).toContain('c."createdAt" <=');
+          expect(held()).toEqual([[OLD_A], [{ until: CREATED_AT.toISOString() }]]);
         });
 
         it('counts the rows that go with the removed ones, and asks nothing of the calendar for a version with nothing on the tray', async () => {
-          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: null })]);
+          arrangeRestore([asVersionLesson(mondayRow(), { isParked: true, calendarWeeks: none })]);
           timetable([mondayRow()]);
           given({ answered: true, tray: 3 });
 

@@ -1128,6 +1128,16 @@ export interface UpdateMasterLessonInput {
    * has changed one of them since. Absent, the write is as it always was.
    */
   expected?: Record<string, unknown>;
+  /** The board's Ångra of a lift from the tray: the weeks the lift answered (`trayWeeks`), so that the lesson keeps only the rows it had then (S2b). */
+  trayWeeks?: TrayWeeks[];
+  /** The number of rows with hand work such an Ångra may take (409 TRAY_UNDO_LOSES_HAND_WORK). */
+  confirmHandChanged?: number;
+}
+
+/** A run of weeks with rows in the calendar, by the Mondays of its first and last. */
+export interface TrayWeeks {
+  from: string;
+  to: string;
 }
 
 export interface CreateMasterLessonInput {
@@ -1242,6 +1252,8 @@ export function useUpdateMasterLesson() {
           warnings?: StaffingWarning[];
           /** Låset vid en flytt (E4): the gateway locked the lesson this edit moved, or the next Generera lays it again. */
           lockedByMove?: true;
+          /** A lift from the tray: the weeks the lesson had rows in, which the Ångra of the lift sends back (S2b). */
+          trayWeeks?: TrayWeeks[];
         }
       >(
         `/api/v1/master-lessons/${id}`,
