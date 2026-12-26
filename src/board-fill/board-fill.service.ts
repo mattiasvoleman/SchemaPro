@@ -453,21 +453,21 @@ export class BoardFillService {
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
         let inTheWay = new Map<string, FillBlockedTime[]>();
         let stoppedBy = new Map<string, FillStoppingRule[]>();
-        const sentenceDeadline = Date.now() + FILL_BLOCKED_BUDGET_MS;
         try {
-          // The rule that stopped a brick is the cheap question, so it is asked first of the two that share the time.
+          // Each question has its own deadline. The rule that stopped a brick takes tens of milliseconds on a school of 724 bricks, but the search for what stands in the way
+          // of them takes the whole of its time on such a school, and Lägg ett första schema makes room by what it finds (Gör plats): none of it is the rules' to use.
           stoppedBy = await rulesThatShut(
             { ...around, data: { ...around.data, lessons: after } },
             window,
             leftEntries.filter((entry) => entry.reason === 'NO_FREE_START').map((entry) => entry.brick),
-            { stepMinutes: 5, starts: 'POINTS', deadline: sentenceDeadline, breathe },
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS, breathe },
           );
           inTheWay = await whatStandsInTheWay(
             { ...around, data: { ...around.data, lessons: after } },
             window,
             leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
             proposed,
-            { stepMinutes: 5, starts: 'POINTS', deadline: sentenceDeadline, breathe },
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS, breathe },
           );
         } catch (error) {
           Logger.warn(`Vad som står i vägen kunde inte läsas för förslaget: ${error instanceof Error ? error.message : String(error)}`, BoardFillService.name);

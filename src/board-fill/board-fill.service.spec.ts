@@ -27,6 +27,7 @@ import { fillByMoving, type FillMoveOptions } from './fill-move';
 import * as fillPlanModule from './fill-plan';
 import { FillReads } from './fill-reads';
 import * as fillUnitsModule from './fill-units';
+import * as fillBlockers from './fill-blockers';
 
 /*
  * LÄGG DET SOM GÅR, the service (E7a): what it reads and what it writes, with the tray, the judge and the world faked. The planner has its own spec
@@ -426,6 +427,25 @@ describe('BoardFillService', () => {
         expect(given.deadline).toBe(1_005_000);
       } finally {
         spy.mockRestore();
+      }
+    });
+
+    it('gives the search for what stands in the way its own time, whatever the question before it took', async () => {
+      let clock = 1_000_000;
+      const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      const rules = jest.spyOn(fillBlockers, 'rulesThatShut').mockImplementation(async () => {
+        clock += 2_000;
+        return new Map();
+      });
+      const way = jest.spyOn(fillBlockers, 'whatStandsInTheWay').mockResolvedValue(new Map());
+      try {
+        await service.propose(asks, asAdmin);
+        expect(rules.mock.calls[0]![3].deadline).toBe(1_000_000 + fillBlockers.FILL_BLOCKED_BUDGET_MS);
+        expect(way.mock.calls[0]![4].deadline).toBe(1_002_000 + fillBlockers.FILL_BLOCKED_BUDGET_MS);
+      } finally {
+        now.mockRestore();
+        rules.mockRestore();
+        way.mockRestore();
       }
     });
 
