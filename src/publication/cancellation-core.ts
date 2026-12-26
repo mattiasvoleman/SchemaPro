@@ -298,9 +298,11 @@ export interface SlotTemplate {
   isParked?: boolean;
   /** DIRECT only: when the master was last written, which tells a template moved after a batch from an exception that was there before it. */
   updatedAt?: Date;
-  /** DIRECT only: the room and the LEAD the template gives its lessons, which a lesson carried to the template's slot takes with it. */
+  /** DIRECT only: the room the template gives its lessons, which a lesson carried to the template's slot takes with it. */
   roomId?: string | null;
+  /** The template's teachers: DIRECT's LEAD goes with a lesson carried to the template's slot, and an undone cover decision asks both. */
   teacherId?: string | null;
+  coTeacherId?: string | null;
 }
 
 export const SLOT_SELECT = {
@@ -340,7 +342,7 @@ export async function publishedTemplates(
   const ids = [...new Set(rows.map(keyOf).filter((id): id is string => id !== null))];
   if ((await publishModeOf(tx, schoolId)) === 'DIRECT') {
     const masters = new Map(
-      (await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, isParked: true, updatedAt: true, roomId: true, teacherId: true, ...SLOT_SELECT } })).map(
+      (await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, isParked: true, updatedAt: true, roomId: true, teacherId: true, coTeacherId: true, ...SLOT_SELECT } })).map(
         (master) => [master.id, master],
       ),
     );
@@ -366,7 +368,7 @@ export async function publishedTemplates(
         (
           await tx.publishedLesson.findMany({
             where: { publicationId: segment.publicationId, masterLessonId: { in: ids } },
-            select: { masterLessonId: true, ...SLOT_SELECT },
+            select: { masterLessonId: true, teacherId: true, coTeacherId: true, ...SLOT_SELECT },
           })
         ).map((lesson) => [lesson.masterLessonId, lesson]),
       );
@@ -689,6 +691,10 @@ async function leadFollowsTemplate(tx: PrismaClient, lessonId: string, teacherId
     where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}) },
   });
   if (!teacherId) return;
+  // Who takes over as lead is on the row once: their co-teacher assignment goes first (a lesson whose two teachers changed places was left with no lead).
+  await tx.calendarLessonTeacher.deleteMany({
+    where: { calendarLessonId: lessonId, role: 'ASSISTANT', teacherId, calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } },
+  });
   await tx.$executeRaw`
     INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
     SELECT l."schoolId", l."id", ${teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"

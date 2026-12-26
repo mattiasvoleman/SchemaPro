@@ -74,7 +74,7 @@ import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { DraftService } from '../../src/publication/draft.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
-import { capKindOf, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_FROM_CAP, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_MIXED_CAP, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
+import { capKindOf, capOfKind, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CO_CAP, MASS_EDIT_MAX_LOCK_UNITS, MASS_EDIT_STATEMENT_BUDGET } from '../../src/calendar/dto/mass-edit.dto';
 import { PrismaService } from '../../src/database/prisma.service';
 import { withoutTheBookingRule } from './booking-rule';
 import { plant, type World } from './probe-domaren';
@@ -1717,6 +1717,7 @@ async function main() {
           teacher: (position) => ({ teacherId: school.teacherId.get(`Z${position + 1}`)! }),
           park: () => ({ isParked: true }),
           lock: () => ({ isLocked: true, propagate: false }),
+          co: (position) => ({ coTeacherId: school.teacherId.get(`Z${position + 21}`)! }),
         };
         const counted: string[] = [];
         // A request that says more than one thing of a lesson (g771b F6) takes MASS_EDIT_MIXED_CAP, and every combination of a teacher, a move, a room and a lesson set aside is held to it where the lessons are dearest: the school
@@ -1725,10 +1726,14 @@ async function main() {
           const parts = ['teacher', 'shift', 'room', 'park'] as const;
           const combinations = [...Array(1 << parts.length).keys()].map((bits) => parts.filter((_, bit) => bits & (1 << bit))).filter((chosen) => chosen.length > 1);
           assert.equal(combinations.length, 11, 'the combinations of two, three and four of the four things');
-          for (const chosen of combinations) {
-            const cap = MASS_EDIT_MIXED_CAP;
+          // And every one of them, and each thing alone, with a co-teacher said too: a mix with one takes its own cap, lead and co-teacher alone the teacher's.
+          const singles = parts.map((part) => [part]);
+          const withCo = [...combinations, ...singles].map((chosen) => [...chosen, 'co' as const]);
+          for (const chosen of [...combinations, ...withCo]) {
+            const kind = chosen.join('+') === 'teacher+co' ? 'teacher' : chosen.includes('co' as never) ? 'mixedCo' : 'mixed';
+            const cap = capOfKind(kind);
             const items = ids.slice(0, cap).map((lessonId, position) => ({ lessonId, patch: Object.assign({}, ...chosen.map((part) => patches[part]!(position))) }));
-            assert.equal(capKindOf(items[0]!.patch), 'mixed', chosen.join('+'));
+            assert.equal(capKindOf(items[0]!.patch), kind, chosen.join('+'));
             let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
             const asked = await statementsDuring(async () => void (await heavyMass.edit({ items, dryRun: true } as never, school.caller)));
             const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items } as never, school.caller); });
@@ -1767,6 +1772,15 @@ async function main() {
           // In the dated world the lessons of the odd weekdays run in the autumn, and the cut lands inside them.
           const cuttable = keys.filter((key) => !variant.dated || (dayOf(key) + 1) % 2 === 1);
           const fromItems = cuttable.slice(0, MASS_EDIT_FROM_CAP).map((key, position) => ({ lessonId: school.lessonId.get(key)!, patch: patches.teacher!(position) }));
+          const coFromItems = cuttable.slice(MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CAP + MASS_EDIT_FROM_CO_CAP).map((key, position) => ({ lessonId: school.lessonId.get(key)!, patch: { ...patches.teacher!(position), ...patches.co!(position) } }));
+          {
+            let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
+            const asked = await statementsDuring(async () => void (await heavyMass.edit({ items: coFromItems, from: fromWeek, dryRun: true } as never, school.caller)));
+            const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items: coFromItems, from: fromWeek } as never, school.caller); });
+            const undone = await statementsDuring(async () => { assert.equal((await heavyMass.edit({ items: done.undo } as never, school.caller)).going, coFromItems.length); });
+            counted.push(`from+co ${coFromItems.length}: ${asked}/${wrote}/${undone}`);
+            for (const [what, sent] of [['the question', asked], ['the write', wrote], ['the undo', undone]] as const) assert.ok(sent <= MASS_EDIT_STATEMENT_BUDGET, `${variant.name}: a change of teacher and co-teacher from a week at its cap of ${MASS_EDIT_FROM_CO_CAP}: ${what} sent ${sent} statements, over ${MASS_EDIT_STATEMENT_BUDGET} (${counted.join('; ')})`);
+          }
           let done!: Awaited<ReturnType<typeof heavyMass.edit>>;
           const asked = await statementsDuring(async () => void (await heavyMass.edit({ items: fromItems, from: fromWeek, dryRun: true } as never, school.caller)));
           const wrote = await statementsDuring(async () => { done = await heavyMass.edit({ items: fromItems, from: fromWeek } as never, school.caller); });

@@ -682,7 +682,9 @@ export class CalendarService {
           cancelCause: blocked === null ? null : cancelCause,
           teachers: [
             ...(template.teacherId ? [{ teacherId: template.teacherId, role: 'LEAD' as const }] : []),
-            ...(template.coTeacherId ? [{ teacherId: template.coTeacherId, role: 'ASSISTANT' as const }] : []),
+            // A person has one place on a row: a lesson whose lead was set to its co-teacher (an edit that named the lead alone) is laid with the lead only.
+            // Both were written before, and the unique key refused the whole publication.
+            ...(template.coTeacherId && template.coTeacherId !== template.teacherId ? [{ teacherId: template.coTeacherId, role: 'ASSISTANT' as const }] : []),
           ],
           extraGroupIds: template.extraGroups.map((entry) => entry.studentGroupId),
           studentIds: template.participants.map((entry) => entry.studentId),

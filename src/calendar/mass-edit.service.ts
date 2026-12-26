@@ -17,7 +17,7 @@ import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
 import { parseTimeString } from '../common/utils/time';
 import { beginReadMemo } from './read-memo';
 import { ConflictReads } from './conflict-reads';
-import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
+import { capKindOf, capOfKind, isLockOnly, MASS_DELETE_CAP, MASS_EDIT_CAP_WORDS, MASS_EDIT_MAX_LOCK_ITEMS, MASS_EDIT_MAX_LOCK_UNITS, tooManyLessonsSentence, type MassDeleteDto, type MassEditCardDto, type MassEditDto, MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CO_CAP, changesTeacherOnly, type MassEditItemDto, type MassEditOnClash, type MassEditPatchDto, type MassRestoreDto } from './dto/mass-edit.dto';
 import { BLOCK_SPLIT, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
 import { forgetWrittenLessons, markAsQuestion, readsOfTransaction, readStandingDays } from './lunch-break-reads';
 import { DAY_CAP_PASSED, dayCapBrought, dayCapOf, readCapDays, type DayRuleWarning } from './day-rules-judge';
@@ -509,7 +509,8 @@ export class MassEditService {
       if (dto.items.some((item) => !changesTeacherOnly(item.patch, dto.from === undefined) || item.card !== undefined || (dto.from !== undefined && item.mergeInto !== undefined))) {
         throw new BadRequestException({ message: 'from: bara ett byte av lärare kan gälla från en vecka.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_ONLY_TEACHER' } });
       }
-      if (dto.items.length > MASS_EDIT_FROM_CAP) throw new BadRequestException({ message: `items: högst ${MASS_EDIT_FROM_CAP} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: MASS_EDIT_FROM_CAP } });
+      const fromCap = dto.items.some((item) => item.patch.coTeacherId !== undefined) ? MASS_EDIT_FROM_CO_CAP : MASS_EDIT_FROM_CAP;
+      if (dto.items.length > fromCap) throw new BadRequestException({ message: `items: högst ${fromCap} lektioner åt gången för ett byte av lärare från en vecka (${dto.items.length} är för många).`, code: MASS_EDIT_TOO_MANY, params: { max: fromCap } });
       // A lesson that is refused is set aside WHOLE (the tray has no weeks), and the undo of a request that did that is a request the rule above refuses (it puts a lesson back on the board, which is no change of teacher):
       // a change from a week leaves what cannot go where it is (KEEP) or is cancelled (CANCEL), and the page offers nothing else for a teacher (g685).
       if (dto.from !== undefined && dto.onClash === 'PARK') throw new BadRequestException({ message: 'from: ett byte av lärare från en vecka ställer inte undan någon lektion (PARK): välj KEEP eller CANCEL.', code: REQUEST_NOT_VALID, params: { reason: 'FROM_NOT_PARK' } });

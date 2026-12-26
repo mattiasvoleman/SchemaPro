@@ -473,8 +473,7 @@ export function planMoves(
     const followsLesson =
       after.teacherId !== before.teacherId && !substituted && (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId);
     if (followsLesson) {
-      const alreadyThere = after.teacherId !== null && row.teachers.some((teacher) => teacher.teacherId === after.teacherId);
-      plan.leads.push({ id: row.id, teacherId: after.teacherId === null || alreadyThere ? null : after.teacherId });
+      plan.leads.push({ id: row.id, teacherId: after.teacherId });
     }
     if (changesPlace || followsLesson) plan.moved += 1;
   }
@@ -573,9 +572,13 @@ export async function moveRows(
     `);
   }
   if (leads.length > 0) {
-    await tx.$executeRaw(
-      Prisma.sql`DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${leads.map((lead) => lead.id)}::uuid[]) AND "role" = 'LEAD'`,
-    );
+    // The teacher who takes the lead may stand on the row as co-teacher (the two changed places): that place goes with the old lead, so that they are on the row once, as lead.
+    await tx.$executeRaw(Prisma.sql`
+      DELETE FROM "CalendarLessonTeachers" t
+       USING unnest(${leads.map((lead) => lead.id)}::uuid[], ${leads.map((lead) => lead.teacherId ?? '')}::text[]) AS u("id", "teacherId")
+       WHERE t."calendarLessonId" = u."id"
+         AND (t."role" = 'LEAD' OR (t."role" = 'ASSISTANT' AND t."teacherId" = NULLIF(u."teacherId", '')::uuid))
+    `);
     const put = leads.filter((lead) => lead.teacherId !== null);
     if (put.length > 0) {
       await tx.$executeRaw(Prisma.sql`
