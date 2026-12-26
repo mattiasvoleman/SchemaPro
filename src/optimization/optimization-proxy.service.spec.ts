@@ -1292,6 +1292,23 @@ describe('OptimizationProxyService', () => {
     });
   });
 
+  describe('persistMasterLessons — a whole school’s week', () => {
+    beforeEach(() => {
+      tx.teachingRequirement.findMany.mockResolvedValue([]);
+      tx.masterLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.calendarLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    });
+
+    it('writes the lessons in pieces of 250 rows (docs/DEPLOYMENT.md §5.5), every one of them', async () => {
+      await persist({ status: 'OPTIMAL', lessons: Array.from({ length: 260 }, () => placement()) }, oneRequirement(260));
+
+      const sizes = (tx.masterLesson.createMany.mock.calls as [{ data: unknown[] }][]).map(([call]) => call.data.length);
+      expect(sizes).toEqual([250, 10]);
+      expect(written()).toHaveLength(260);
+    });
+  });
+
   describe("persistMasterLessons — the sweep starts on the school's today", () => {
     beforeEach(() => {
       tx.teachingRequirement.findMany.mockResolvedValue([]);
@@ -1494,6 +1511,23 @@ describe('OptimizationProxyService', () => {
 
       expect((error as HttpException).getStatus()).toBe(409);
       expect(bodyOf(error)).toMatchObject({ code: 'SCHEDULE_BUSY' });
+      expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
+      expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses 409 FIRST_SCHEDULE_RUNNING, asked under the year lock, while Lägg ett första schema holds the year', async () => {
+      tx.firstScheduleRun.count.mockResolvedValue(1);
+
+      const error = await persist({ status: 'FEASIBLE', lessons: [] }).catch((thrown: unknown) => thrown);
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect(bodyOf(error)).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+      // A live lease alone holds the write off.
+      expect(tx.firstScheduleRun.count).toHaveBeenCalledWith({
+        where: { academicYearId: ACADEMIC_YEAR, status: { in: ['PENDING', 'RUNNING', 'STOPPING'] }, leaseUntil: { gt: expect.any(Date) } },
+      });
+      expect(tx.firstScheduleRun.count.mock.invocationCallOrder[0]!).toBeGreaterThan(tx.$executeRaw.mock.invocationCallOrder[1]!);
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
@@ -5465,6 +5499,15 @@ describe('OptimizationProxyService', () => {
           ]),
         );
         expect(written()).toHaveLength(8);
+
+        // Tillämpa and *Skriv in det* come through here, and neither replaces the week while Lägg ett första schema holds the year: no version is saved either.
+        tx.masterLesson.createMany.mockClear();
+        (input.snapshot.versions.snapshotInTransaction as jest.Mock).mockClear();
+        tx.firstScheduleRun.count.mockResolvedValueOnce(1);
+        const held = await service.applyCandidateWrite(tx as unknown as PrismaClient, input).catch((thrown: unknown) => thrown);
+        expect(bodyOf(held)).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+        expect(input.snapshot.versions.snapshotInTransaction).not.toHaveBeenCalled();
+        expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
 
         // A candidate stored without the spring is not the answer the demand asks for.
         tx.masterLesson.createMany.mockClear();

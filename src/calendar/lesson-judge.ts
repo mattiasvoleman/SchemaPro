@@ -345,6 +345,17 @@ export function corridorOfYear(tx: PrismaClient, world: JudgeWorld, facts: Confl
   return () => facts.once(`corridor|${world.academicYearId}`, read);
 }
 
+/**
+ * The items' own ids and those they set aside, each once, in ascending order. A list the items share is read once and not once an item: a version's 1 776 lessons all name the year's 1 776
+ * rows, and three million ids held the loop 0.1 s before the first lesson was asked (docs/DEPLOYMENT.md §5.5).
+ */
+function idsOfTheEdit(items: readonly JudgeItem[]): string[] {
+  const ids = new Set<string>();
+  for (const excluded of new Set(items.map((entry) => entry.excludeIds))) for (const id of excluded ?? []) ids.add(id);
+  for (const entry of items) if (entry.lesson.id !== null) ids.add(entry.lesson.id);
+  return [...ids].sort();
+}
+
 /** The order a person is told the reason in when a lesson breaks several (placement-judge.ts CLASH_RANK). */
 const CLASH_RANK: Readonly<Record<string, number>> = { TEACHER: 0, ROOM: 1, GROUP: 2, PUPILS: 3, AVAILABILITY: 4, CHANGEOVER: 5 };
 
@@ -700,7 +711,7 @@ export async function judgeLessons(
     // Ascending weekday, so that the weekday locks of a request with several are taken in the one order whoever asks (g557 L-3).
     const byWeekday = [...boardItems].sort((a, b) => items[a]!.candidate.dayOfWeek - items[b]!.candidate.dayOfWeek || a - b);
     // The lessons the edit moves: their rows are held before the first weekday lock, whatever weekday it is (regeneration-lock.ts lockLunchDays, g568).
-    const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
+    const rowsOfTheEdit = idsOfTheEdit(items);
     for (const index of byWeekday) {
       await options.breathe?.();
       const item = items[index]!;

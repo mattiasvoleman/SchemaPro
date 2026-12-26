@@ -447,7 +447,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `INTEGRATION_SECRETS_KEY_PREVIOUS` | optional, same shape: the key before a rotation, which still decrypts and never encrypts. Rotate by moving the current key here, setting a new one, letting each school's admin save its credential again (or waiting for the next save), then clearing it |
 | `SS12000_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that runs scheduled syncs and marks stale and expired runs, and the 1-minute tick that delivers v2.0 subscription notices and purges old tombstones and delivery rows. A school's sync runs at night only once its admin turns the schedule on, and auto-applies only once the admin turns that on too; a notice goes out only once a consumer has registered a subscription |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | recommended `15` (Railway's own default is `0`): the seconds between SIGTERM and SIGKILL when a deploy replaces the instance. On SIGTERM the API marks a Schemaförslag run that was solving as interrupted, stops taking requests, lets the ones in flight finish, and only then closes its database pool. With `0` it is killed before any of that: the run is left to its lease (about three minutes), and a request in flight is cut off as before |
-| `CANDIDATES_BACKGROUND` | `on` (default) or `off`: the quarter-hourly sweep that marks abandoned candidate runs FAILED, deletes runs older than seven days, and deletes the emptied rows "Ta bort förslagen" left of runs whose engine call was still out, once that call could have ended. Every start in any school sweeps first, so off only delays those deletions. It also turns off the five-minute `generate-runs-sweep` that fails Generera runs whose lease has run out (§27.1); a Generera start sweeps first too, and the page reads an expired lease as abandoned, so that is delayed in the same way. It turns off the `staffing-search-sweep` of §32 as well |
+| `CANDIDATES_BACKGROUND` | `on` (default) or `off`: the quarter-hourly sweep that marks abandoned candidate runs FAILED, deletes runs older than seven days, and deletes the emptied rows "Ta bort förslagen" left of runs whose engine call was still out, once that call could have ended. Every start in any school sweeps first, so off only delays those deletions. It also turns off the five-minute `generate-runs-sweep` that fails Generera runs whose lease has run out (§27.1); a Generera start sweeps first too, and the page reads an expired lease as abandoned, so that is delayed in the same way. It turns off the `staffing-search-sweep` of §32 and the `first-schedule-sweep` of §61 as well |
 | `STAFFING_SEARCH_BUDGET_SECONDS` | optional, `60`–`3600`, default `900`: how long a search for the choice of teachers (§32) may run. It is an anytime search, so the budget only decides how far it gets; time spent waiting for a Generera run of the year is not counted |
 | `STAFFING_SEARCH_CONCURRENCY` | optional, `1`–`6`, default `1`: counts one search asks of the engine at once (each is one core for about 3–9 s). The engine is shared by every school (production has one replica) and counts ONE candidate at a time in a gate of its own that is not a setting (`optimization-engine/app/api/v1/week_bounds.py`): a count beyond it is answered 429, the search waits and asks again, and the wait is not counted in its budget (§32.4). A number above one only pays when the engine has more replicas, each with its own gate; the old `WEEK_BOUNDS_CONCURRENCY` is ignored if it is still set |
 | `COVER_REQUESTS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that settles the open vikarieförfrågningar: the ones whose time is out end `EXPIRED` and the administrator who asked is told nobody said yes, the ones whose lesson or absence went away end `CLOSED` and the colleagues they waited on are told. A question past its time cannot be answered whether or not it has run; the tick settles the stored status, frees the lesson for a new question and tells who it concerns |
@@ -580,7 +580,7 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 
 **The API is one process** (one replica in production), so whatever holds its event loop holds every request that waits for it. An `await` on an answer that is already in memory does not let a waiting request in. The longest was *Lägg det som går*: the planners, *Gör plats*' candidates, and what stands in the way of a brick that is left. Measured on Provskolan's week before the change (2026-12-25, one Mac, the database beside it): the longest stretch with no turn of the loop was 1.5 s in a proposal without moves and 4.4 s in one with moves.
 
-**Now** each request that counts for long has a *breather* (`src/common/breather.ts`): between its units of work it gives the loop back with `setImmediate` once it has held it 50 ms since the last time. The breathers that wait stand in one queue for the process, and one of them resumes in each turn of the loop, so that requests counting at once take turns instead of all resuming in the same turn. Nothing is reordered, only paused. It is in:
+**Now** each request that counts for long has a *breather* (`src/common/breather.ts`): between its units of work it gives the loop back for a whole turn once it has held it 50 ms since the last time. A whole turn is two `setImmediate` in a row: one alone, asked from a callback of I/O (as after the database's answer), runs before the loop has read the network again, so that what waited was let in only after the next slice. The breathers that wait stand in one queue for the process, and one of them resumes in each turn of the loop, so that requests counting at once take turns instead of all resuming in the same turn. Nothing is reordered, only paused. It is in:
 
 | Path | Unit of work | Longest stretch on Provskolan's week, before → after |
 |---|---|---|
@@ -588,16 +588,75 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 | *Gör plats*, on the board and in a proposal | start time, candidate costed | about 0.1 s, before and after, on this week |
 | Publicering, preview and publish | date of the läsår laid out | 0.5 s → 0.1 s |
 | The check before a version is restored | lesson asked of the judge | 0.3 s → 0.1 s |
+| The import of a timplan | row of the file judged | not measured on this week (see below) |
+
+**A bulk insert is written in pieces** (`src/common/insert-pieces.ts`, 250 rows each). Prisma builds and encodes a `createMany` in one synchronous stretch before it sends it, about 0.17 ms for each lesson, and no breather can pause inside that. Each piece is its own INSERT in the same transaction, and the database's answer to it lets what waits in. There is one INSERT for each piece, so up to 250 rows it is the one statement it was. Two writes were already cut at 1 000 rows, the timplan import's new posts and SS12000's changes, and have four statements where they had one for each 1 000. A statement-level trigger (SS12000's versions) runs once a piece, and the pieces' `createdAt` differ by milliseconds. A block's rows of a new year stay in one piece, since the trigger judges a block whole. The families' *Undervisningstid* (`POST /timplan-stages/statements`) writes one row for each pupil and subject, 32 000 for the school below: in one statement the insert alone held the loop 7–17 s, in pieces (128 statements) under 0.1 s. The change log of room optimisation (`POST /optimization/rooms/apply`) and of *Lås upp* held 0.16 s for 1 776 rows and 0.4 s for 5 000, in pieces under 0.05 s. A cancellation of up to 31 days (`POST /cancellation-batches`) writes a row for each lesson it cancels: 7 800 rows, a month of that school, held 0.3 s and in pieces under 0.01 s. Those four were measured as the inserts alone, on that school and rolled back, not through their addresses.
+
+**On a school of 2 000 pupils** (80 classes, 200 teachers, 904 posts, 1 776 lessons a week; the built API with the database beside it, one Mac with load 4–10, 2026-12-26; `scripts/bench/loop-stalls.ts`, the longest stretch while the request ran; before is `main`, after is these changes, four runs of each, three of the publication's and two of the publication in Utkast that Generera has laid again):
+
+| Path | Address measured | Longest stretch before → after | Statements more |
+|---|---|---|---|
+| Generera writes the week | `POST /optimization/trigger` | 0.28–0.33 s → under 0.1 s | 6 |
+| Schema exchange, *ta in* | `POST /schedule-exchange/import/apply` | 0.31–0.36 s → under 0.1 s | 13 |
+| SS12000's run (about 11 500 changes) | `POST /ss12000-sync/runs` | 0.13–0.17 s → under 0.1 s | 34 |
+| Import of a timplan, new rows | `POST /import/requirements` | 0.19–0.2 s → under 0.1 s | 3 |
+| Import of a timplan, changed rows | `POST /import/requirements` | about 0.1 s → 0.05 s | 0 |
+| Year rollover | `POST /academic-years/:id/rollover` | 0.12–0.13 s → under 0.1 s | 3 |
+| The check before a version is restored | `GET /schedule-versions/:id/restore-check` | 0.12–0.15 s → 0.05 s | 0 |
+| Publicering, preview in Direkt | `POST /publications/preview` | 0.22–0.28 s → 0.07–0.08 s | 0 |
+| Publicering, publish in Direkt | `POST /publications` | 0.22 s → 0.07–0.11 s | 0 |
+| Switch to Utkast | `POST /publication-settings/mode` | 0.36–0.38 s → 0.05–0.08 s | 6 |
+| Generera in Utkast | `POST /optimization/trigger` | 0.3 s → under 0.1 s | 6 |
+| Publicering, preview in Utkast | `POST /publications/preview` | 0.21–0.25 s → 0.07–0.08 s | 0 |
+| Publicering, publish in Utkast, every lesson moved by Generera | `POST /publications` | 14.6–14.9 s → 0.07–0.09 s | 6 |
+
+The check listed the rows the version replaces once for every lesson of it (three million ids at this size) and now once. A publication in Utkast chose whom to tell (`src/publication/rearranged-lessons.ts`) by searching every published and drafted lesson once for every place that had changed, and now sorts them into their places once; the request itself went from about 31 s to 14–17 s.
 
 **One request at a time, the same question gives the same answer**, except where its time runs out: compared on both weeks, and for the planners also on random worlds, where old and new give the same answers and ask the judge the same questions in the same order. A single proposal takes no measurably longer (median of four alternating runs within 5 % of before). **With several counting at once** they share the processor, and each takes longer. The planners' budget of 20 s runs on the wall, so each gets fewer bricks tried and leaves more as TIME. *Gör plats*' budget (1.5 s on the board, 0.4 s for each search of a proposal) and the sentences' (3 s) leave out what they waited for their turn, up to twice the budget and 10 s; past that they stop with less than alone, and *Gör plats* says `truncated`. On the laid board of Provskolan's week, 2, 4 and 8 proposals with moves at once left stretches of at most 0.10, 0.17 and 0.16 s, and two on a week twice the size 0.24 s; another request was then answered in about 0.2 s, at most 0.4 s, since each of its statements waits for a turn (2026-12-25, one Mac with other load, one run each).
 
-The specs (`src/board-fill/breathing.spec.ts`, the two services', the cost spec of *Gör plats*, `loop-stall.spec.ts`) count turns and pauses, not time. They fail when the slice is widened or one of the pauses of the paths above is taken away, not for every way a path can stop giving the loop back: a new long loop over lessons, dates or candidates calls the breather and gets a test of its own.
+The specs (`src/board-fill/breathing.spec.ts`, the services', the cost spec of *Gör plats*, `insert-pieces.spec.ts`, `loop-stall.spec.ts`) count turns, pauses and pieces, not time. They fail when the slice is widened or one of the pauses of the paths above is taken away, not for every way a path can stop giving the loop back: a new long loop over lessons, dates or candidates calls the breather and gets a test of its own.
 
-**Known limits.** On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version that puts back some 600 lessons holds it 0.2–0.26 s on Provskolan's week, and is not changed here.
+**Known limits.** On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version holds it 0.2–0.26 s where it puts back some 600 lessons of Provskolan's week, and 0.83–0.9 s where it puts back the 1 776 of the school of 2 000 pupils; it is not changed here.
 
-**Also measured, and under 0.2 s without a change** (same week): swap suggestions, a swap of two, *Möjliga tider*, saving and reading a version (the comparison itself is the browser's), the school's own export and the file exports, the print timetables, the SCB file, *Fråga Generera* up to the call, `Generera`'s payload, *Flera på en gång* at its limits and the service-distribution search with an engine that answers at once. **Not measured:** the imports, writing a generated timetable, and the year rollover.
+**Also measured, and under 0.2 s without a change** (same week): swap suggestions, a swap of two, *Möjliga tider*, saving and reading a version (the comparison itself is the browser's), the school's own export and the file exports, the print timetables, the SCB file, *Fråga Generera* up to the call, `Generera`'s payload, *Flera på en gång* at its limits and the service-distribution search with an engine that answers at once. On the school of 2 000 pupils also under 0.1 s without a change: the imports of room types, subjects, rooms, groups, teachers, guardians, group members and qualifications, the same files again, pupils 500 at a time (0.07–0.1 s), the schema exchange's export and preview, the preview of the year rollover, the teaching posts carried over, the activation of a year, SS12000's apply and saving a version.
 
 **The log line** `Event loop stalled for 1.4 s` (`src/common/loop-stall.ts`, started in `src/main.ts`) is written for a stretch of more than a second without a turn, at most once a minute, with the time and nothing about a school, a person or a request. It says whether this happens in production, and whether something not listed here does it.
+
+### 5.6 The daily maximum and locked lessons: two searches, and a size limit
+
+*Max lektioner per dag* (`rules.maxLessonsPerDayPerGroup`) counts the locked lessons too. A lock is the school's own and stays where it is, and the count must not cost the school a timetable it had before. So the engine (`_solve_around_the_locks` in `scheduler_solver.py`), for a week where the locks leave some class fewer lessons on a day than the maximum alone would:
+
+1. searches with the locks counted. The search for a first timetable has a quarter of the budget (`LOCKS_COUNTED_SHARE`) at most, from which the next pass's two builds are taken; on the best-effort and travel roads, whose clock runs from the request's arrival, this pass's own builds are taken from it too (below);
+2. if that ends refused or out of time, searches again without them in the count, which is the model the engine had before they counted, from its own start. It has at least three quarters of the seconds the week's one search would have had: 405 s of production's 540 s, less on a large week, whose builds take from the clock for one search too. The answer names the class-days over the maximum.
+
+A week the locks do not tighten is searched once, as before. So is a week where the only classes the locks would tighten are ones that do not fit, and whose raised days (below) come out at the maximum every day: the model with the locks is then the model without them.
+
+**A class that does not fit goes over alone.** A class or teaching group whose lessons are more than its days have room for beside its own locks (in any week of the year) has its days raised in the first search, by the fewest lessons a day that hold them: each day takes `min(maximum, raised − locked)` placed lessons. No day goes further over than it must, but the number of days over is not minimised: the raise is one ceiling for all the class's days, so it may go over on several where one would do (in three of four made-up weeks where one lesson had to go over, two or three did, on as many days). Its lines say why (`GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM`), and every other class keeps the maximum. This is a count and nothing more: a week that will not go for another reason (a teacher, a room, the hours, the time) is searched again as under 2.
+
+**What the first search gets**, at a budget of 540 s and a build of 5, 20 and 35 s (worked out with a simulated clock, one small week): on the strict road 125, 87 and 49 s, and the second search 412, 380 and 358 s; on the best-effort road and with the travel rule 115, 55 and **0** s, and the second 422, 412 and 407 s. With slow builds the locks are never counted on those two roads.
+
+**Around it.** A TIMEOUT after two searches carries `report.lockedPassSeconds`, so that the page does not call the clock short or send the school to whoever runs the service. The change suggestions try a week without the locks in the count, the model Generera ends on when the counted one does not go, so they do not answer that no change helps for a week Generera lays. The lines naming the class-days over are shown after Generera only: the candidate page shows the conflicts of failed runs alone, and *Fråga motorn* reads them on a refusal alone.
+
+**The size limit.** A week of more than `LOCKS_COUNTED_LIMIT` = 1500 lessons to place (`lessonsPerWeek` summed; locked lessons are not in it) is searched once, with the locks out of the count, on the whole budget, and `GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY` says that this is why a class-day is over. On the 2 016-lesson week below the old model needed 498 s of 540 for its first timetable, so there is no time to try anything first, and the engine cannot know beforehand what it will need.
+
+**Measured 2026-12-25** on benchmark weeks (no school's data): 30 % of the lessons of a laid timetable locked, the tightest maximum that timetable keeps. Seconds to the first timetable, an 8-core Mac that other work was loading (one-minute load 6–47), so the figures compare rather than promise. The two largest weeks are two smaller ones side by side, with their own classes and teachers and the rooms of both.
+
+| Lessons to place (of all) | Model without the locks in the count | Model with them |
+|---|---|---|
+| 252 (360) | 3.0 | 2.9 |
+| 504 (720) | 19 | 10 |
+| 297 (423), lower secondary | 6.1–7.3 (10 runs) | 10.1–12.4 (10 runs) |
+| 1 008 (1 440) | 16.5–21.9 (10 runs) | 30.9–41.5 (10 runs) |
+| 1 512 (2 160), on a budget of 405 s | 361 and 269 (2 runs, load 3–42) | not run |
+| 2 016 (2 880) | 498 of a 540 s budget (load 12–25) | no timetable with half the budget to each of the two searches: TIMEOUT at 547 s (load 25) |
+
+The bench's own 2 880-lesson school got no timetable from nothing within 540 s from the model without the locks, with nothing locked and the maximum one to three over the tightest (load 9–47), so its week could not be locked and measured.
+
+The rows up to 1 008 were measured on a budget of 120 s, when the first search still had half of it. The search up to the first timetable is the same under the quarter, and 42 s is inside the 135 s the quarter gives on 540. A smaller budget gives the locks up sooner: on 120 s the quarter is 30 s, and at these speeds the 1 008 week would be laid without them in the count.
+
+**At the limit, end to end** (1 500 to place, 648 locked, 540 s, load 17–21, one run): the search with the locks counted had no timetable at 135 s, the second had its first at 331 s of its own run of about 420 s, and the answer left at 560 s with all 1 500 laid and 49 class-days over the maximum. Two searches take longer together than one budget (560 s here); the second is cut by the request's clock like any other, so the engine's ceiling (§5.1) is the same.
+
+**What would do without the limit** (not built): lay the week as before first, then search again with the locks counted, hinted with that timetable, in the time that is left, and keep the first answer if the second finds none. Never worse at finding a timetable than before the locks counted, at any size. It costs a second search for every week whose locks tighten the maximum, and it changes where the first search hands over to the second phase on both roads (`_solve_strict`, `_solve_best_effort`). Measure it on the weeks above against these figures.
 
 ## 6. Deploy the web app
 
@@ -9567,3 +9626,76 @@ Before: `prisma migrate status` lists it as pending after `20270408090000` (or a
 ### 60.3 Tests
 
 `scripts/test/probe-lagg-det-som-gar.ts` (fp-aj) to (fp-an), through the services and a real database: rounds with the hand-over, the chain and the passes take no class's last break; a person's own move is warned or refused; the publish check counts what an independent count does; two moves side by side that together take a break, one of them told in every round. `scripts/test/rls-policies.sql` section 609 (the column, its default and who writes it). Unit: `src/swaps/lunch-break.board.spec.ts`, `src/calendar/lesson-judge.lunch-break.spec.ts`, `src/swaps/swap-context.lunch-break.spec.ts`; web: `web/lib/manual-lunch-break.test.ts`.
+
+## 61. A first timetable is laid by a job, and the run is a row ("Lägg ett första schema", F1b)
+
+### 61.1 What it is
+
+`POST /api/v1/first-schedule` (Schemaläggning's alone) answers 202 and the API process that took it goes on: the board's own way through an empty week, in the order
+of §35 (the rounds grade by grade with *Föreslå* and *Ta in*, then passes that may move lessons, then *Gör plats* for what is left, then the passes once more), as the
+administrator who pressed, every read and write under row-level security. There is no page for it yet (F1c). `GET …?academicYearId=` reads the year's latest run,
+`POST …/:id/stop`, `/continue` and `/undo`.
+
+- **The queue entry** is `FirstScheduleRuns` (migration `20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease`, sha256
+  `4c19c77ec3ec88bba89f8a867b9e22b0e1afd80c5a10369db1b31d2bd9f421f7`): `claimedBy`, `attempt`, `heartbeatAt`, `leaseUntil` (180 s, renewed every five seconds, which is also
+  when a stop is seen), one active run per year (a partial unique index, `409 FIRST_SCHEDULE_ALREADY_RUNNING`), and `app.first_schedule_sweep()`: a job door that takes
+  no login (`FS403`), fails a run whose lease has run out or whose attempt began more than three hours ago (`FIRST_SCHEDULE_ABANDONED`) and deletes runs 30 days after
+  they ended. It runs every minute (`first-schedule-sweep`, switched with `CANDIDATES_BACKGROUND`), and every start, *Fortsätt* and *Ångra allt* sweeps first.
+- **A school in Direkt that has not answered** the question about published lessons is asked at the click, at the start and at *Fortsätt* (`409
+  DIRECT_REACH_UNANSWERED`): a run cannot answer it. One that meets the question mid-way (the school changed its mode) ends with that code.
+- **The board is the run's state.** Each step is one transaction that writes the lessons, hands the ones it made to the engine (unlocked, `isGenerated`) and writes the
+  row. A lesson that was there before the step keeps the lock and the owner it had: one the step moves, and one it lays back from the tray (parking keeps a lock, so a
+  hand-over of it would take the school's lock away). A process that goes away leaves the steps that finished and nothing of the last.
+- **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
+  (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
+  was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*); a row of the log with no actor is said, with no name. A version does not hold parallel blocks or lunch breaks, and a restore
+  does not write them. While *Ångra allt* is offered the read also says whether anything has been published since the version was saved (`publishedSince`: the school's
+  publication mode now, a refill not counted): the lessons then also leave the calendar of pupils and guardians, at once in Direkt, at the next publication in Utkast.
+- **What is left is said by post and reason** (`leftover`): the proposal's own reason; `REFUSED` when the check said no to the *Ta in* that placed the brick;
+  `LOCKED_IN_THE_WAY` when a locked lesson is in the way; `STANDING_IN_THE_WAY` when only lessons the run may not move are (the box *Får även flytta* is what helps);
+  `BOARD_CHANGED` when the last write that would have placed the brick found the board changed; `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
+  that round a class at a time (a parallel block's classes together), and for the rest of that phase goes straight to the classes and leaves what was refused alone.
+  A locked lesson is never moved, whatever the box says.
+- **A board that somebody works on.** Every save changes the basis of the proposals counted before it, so a write can find the board changed: nothing is written and
+  nothing is concluded. A round that was missed is asked again at once, a class at a time (a proposal of one class takes about a second, a whole year's about twenty),
+  and *Gör plats* asks the same time again. A publication holds the school's publication lock while it goes: a write, and the start, wait it out (`PUBLISH_IN_PROGRESS`,
+  at most 30 attempts a second apart, a stop read between them). A phase that lays nothing while writes were missed is asked again three times; a fourth ends the run as
+  `FAILED` with `FIRST_SCHEDULE_BOARD_BUSY`, so that *Fortsätt* is there.
+- **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
+- **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
+  pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
+  the next write; the run stops and the sweep takes the row.
+- **What would replace the whole week is refused while a run holds its lease** (`409 FIRST_SCHEDULE_RUNNING`, asked under the year's lock): Generera, a schema
+  candidate's *Tillämpa*, *Skriv in det* for a finished Generera, and *Återställ* of a version. A change by hand goes through, and so does *Ångra allt* of a run that has
+  ended. A version that a live run stands on is not removed (the same code), and a run whose version has been removed is not continued (`409
+  FIRST_SCHEDULE_VERSION_GONE`, `canContinue: false`): what it laid next could not be undone. A run is not started while Generera goes; a start does not look for a Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
+  edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
+- **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
+  the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
+  up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
+  the others wait as `PENDING` with no phase and a live lease (the panel says *väntar på sin tur*, F1c) and can be stopped while they wait. A run's three hours count from
+  when it begins, but the sweep cannot tell a wait from them: one that has waited three hours since the start or *Fortsätt* is ended by the sweep as
+  `FIRST_SCHEDULE_ABANDONED` without having written anything, and can be continued. With two at work that takes a long queue of schools at once.
+
+### 61.2 What the panel's read costs
+
+4 statements while a run goes (the row alone), 6 once it has ended (7 if something has been published since), 7 after somebody else has written (`scripts/test/probe-forsta-schemat.ts`, fs-h). The hash of the
+year's lessons is taken only of a run that has ended, and at *Ångra allt*.
+
+### 61.3 Deploy order
+
+**The migration first, then the merge**, from a tree that has every applied migration and this one. It adds a type, a table and a function that the running API does not
+name, and it takes `Schools` and `AcademicYears` `NOWAIT`, together, for up to 30 s. Read-only checks before: the table, its type and the function are not there, the
+latest applied migration has a lower stamp, the server is Postgres 17.
+
+### 61.4 Rolling back
+
+Revert the API first. Then `DROP TABLE "FirstScheduleRuns"`, `DROP TYPE "FirstScheduleRunStatus"`, `DROP FUNCTION app.first_schedule_sweep()`, and
+`DELETE FROM "_prisma_migrations" WHERE migration_name = '20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease'` if the file is to run again. What the runs laid
+stays on the board, and the versions stay in Versioner.
+
+### 61.5 Tests
+
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
+hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.

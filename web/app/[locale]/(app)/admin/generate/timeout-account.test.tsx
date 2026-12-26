@@ -413,3 +413,15 @@ describe("the texts a school reads", () => {
     }
   });
 });
+
+describe("a search after a first pass with the locked lessons counted (#798)", () => {
+  it("says both passes with their seconds, and sends nobody to whoever runs the service", () => {
+    const { container } = render(<TimeoutAccount report={report({ budgetSeconds: 60, lockedPassSeconds: 37.5 })} conflicts={[]} />);
+
+    expect(container.textContent).toContain(`${NS}.budgetTwoPasses(37.5|60)`);
+    expect(container.textContent).toContain(`${NS}.configuredTwoPasses(100|37.5|60)`);
+    expect(container.textContent).not.toContain("SHORT_CLOCK");
+    expect(container.textContent).not.toContain(`${NS}.budgetShort`);
+    expect(container.textContent).toContain(`${NS}.next.NOTHING_FOUND`);
+  });
+});

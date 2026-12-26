@@ -876,6 +876,8 @@ export class SwapsService {
   private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, run?: RunWrite): Promise<SwapApplyResult> {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // A run (F1) reads what stands before this write, under its own lock on the year (RunWrite.enter).
+      await run?.enter?.(tx);
       const ids = [...new Set(dto.moves.map((move) => move.lessonId))].sort();
       if (ids.length !== dto.moves.length) throw new BadRequestException({ message: 'moves: a lesson is named twice.', code: REQUEST_NOT_VALID, params: { reason: 'NAMED_TWICE' } });
       // The lessons the schemaläggare chose themselves, and so may be locked: the picked one and, for a swap of two marked, the other. With

@@ -1515,6 +1515,22 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('in a run, enters before it writes, and what the run refuses there writes, lays and records nothing', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const record = jest.fn(async () => undefined);
+    const refusal = new Error('Generera goes');
+    const enter = jest.fn(async () => Promise.reject(refusal));
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    await expect(build(world, tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', enter, record })).rejects.toBe(refusal);
+    expect(enter).toHaveBeenCalledWith(tx);
+    expect(written).toHaveLength(0);
+    expect(layIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it('writes the moves, then lays the brick through Att lägga’s own checks in the SAME transaction, and answers what was laid', async () => {
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];

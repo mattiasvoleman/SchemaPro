@@ -45,6 +45,6 @@ import { ScheduleVersionsService } from './schedule-versions.service';
   // the cover board builds on the day operations (CoverModule).
   // The timetable import holds a file's lessons to the hand edit's clash rule.
   // Lägg det som går (board-fill) asks E3's question brick by brick and builds its world with the service's own reads.
-  exports: [ScheduleVersionsService, CalendarService, CalendarLessonsService, MasterLessonsService, LessonSplitService, PossibleTimesService],
+  exports: [ScheduleVersionsService, CalendarService, CalendarLessonsService, MasterLessonsService, LessonSplitService, PossibleTimesService, WhatFitsService],
 })
 export class CalendarModule {}

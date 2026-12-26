@@ -24,6 +24,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
+import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
 import { gradeSpanOf, loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { EngineTimingService } from './engine-timing.service';
 import {
@@ -219,6 +220,7 @@ import type {
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
+import { insertInPieces } from '../common/insert-pieces';
 
 /**
  * Masking proxy between NestJS and the Python AI engine.
@@ -2725,6 +2727,8 @@ export class OptimizationProxyService {
     const schoolId = requireSchoolId(user);
     const { academicYearId } = prepared;
     try {
+      // Both Tillämpa and *Skriv in det* replace the whole week: not while Lägg ett första schema holds the year (the caller holds the year's lock).
+      if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
       const version = await input.snapshot.versions.snapshotInTransaction(
         tx,
         academicYearId,
@@ -5911,6 +5915,9 @@ export class OptimizationProxyService {
       // SCHEDULE_BUSY. After the early return, so a run with nothing to write
       // waits for nobody.
       await lockYearForRegeneration(tx, academicYearId, SCHEDULE_BUSY);
+      // A start of Generera is refused beside a run of Lägg ett första schema, and a run beside a Generera run; `POST /optimization/trigger` keeps no run row,
+      // so the write asks again.
+      if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
 
       // The lost update the lock alone does not stop. The fetch was a minute
       // ago; if a lesson was locked, unlocked or deleted since, a candidate
@@ -6403,10 +6410,8 @@ export class OptimizationProxyService {
     });
     const lockedPreserved = preserved.length;
 
-    // One INSERT for the lot: no create carries a nested write.
-    if (written.length > 0) {
-      await tx.masterLesson.createMany({ data: written });
-    }
+    // Written in pieces (insert-pieces.ts): no create carries a nested write, and the rules on the lessons are judged row by row or at the COMMIT.
+    await insertInPieces(written, (data) => tx.masterLesson.createMany({ data }));
 
     /*
      * The sittings, in the same transaction and with the same all-or-nothing
