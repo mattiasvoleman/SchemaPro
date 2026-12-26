@@ -78,6 +78,7 @@ import { readsHr } from '../staffing/hr-visibility';
 import { teacherWhere, teacherWhereAnd } from '../staffing/teaching-staff';
 import { IMPORT_TIMPLAN_TOO_LARGE, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 import { IMPORT_ROW_NUMBERS_MISMATCH } from '../common/kept-sentences';
+import { createBreather } from '../common/breather';
 
 /**
  * Everything a timplan row states about a requirement — that is, every column
@@ -2069,7 +2070,11 @@ export class ImportService {
         { rowNumber: number; current: (typeof existing)[number]; values: RequirementValues }[]
       >();
 
+      // A row's judgement counts every teacher's year, so a whole timplan is one long count (904 rows: 0.1 s): the loop is given back between rows (docs/DEPLOYMENT.md §5.5). Where a load is
+      // counted, the judged teachers' tjänster are locked before the year is read, so a write judged against one of them waits for the upload, paused or not.
+      const breathe = createBreather();
       for (const [index, row] of dto.rows.entries()) {
+        await breathe();
         const rowNumber = index + 1;
 
         // An unknown group is a ROW ERROR, never a create. importMemberships

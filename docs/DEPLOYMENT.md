@@ -580,7 +580,7 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 
 **The API is one process** (one replica in production), so whatever holds its event loop holds every request that waits for it. An `await` on an answer that is already in memory does not let a waiting request in. The longest was *Lägg det som går*: the planners, *Gör plats*' candidates, and what stands in the way of a brick that is left. Measured on Provskolan's week before the change (2026-12-25, one Mac, the database beside it): the longest stretch with no turn of the loop was 1.5 s in a proposal without moves and 4.4 s in one with moves.
 
-**Now** each request that counts for long has a *breather* (`src/common/breather.ts`): between its units of work it gives the loop back with `setImmediate` once it has held it 50 ms since the last time. The breathers that wait stand in one queue for the process, and one of them resumes in each turn of the loop, so that requests counting at once take turns instead of all resuming in the same turn. Nothing is reordered, only paused. It is in:
+**Now** each request that counts for long has a *breather* (`src/common/breather.ts`): between its units of work it gives the loop back for a whole turn once it has held it 50 ms since the last time. A whole turn is two `setImmediate` in a row: one alone, asked from a callback of I/O (as after the database's answer), runs before the loop has read the network again, so that what waited was let in only after the next slice. The breathers that wait stand in one queue for the process, and one of them resumes in each turn of the loop, so that requests counting at once take turns instead of all resuming in the same turn. Nothing is reordered, only paused. It is in:
 
 | Path | Unit of work | Longest stretch on Provskolan's week, before → after |
 |---|---|---|
@@ -588,14 +588,32 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 | *Gör plats*, on the board and in a proposal | start time, candidate costed | about 0.1 s, before and after, on this week |
 | Publicering, preview and publish | date of the läsår laid out | 0.5 s → 0.1 s |
 | The check before a version is restored | lesson asked of the judge | 0.3 s → 0.1 s |
+| The import of a timplan | row of the file judged | not measured on this week (see below) |
+
+**A bulk insert is written in pieces** (`src/common/insert-pieces.ts`, 250 rows each). Prisma builds and encodes a `createMany` in one synchronous stretch before it sends it, about 0.17 ms for each lesson, and no breather can pause inside that. Each piece is its own INSERT in the same transaction, and the database's answer to it lets what waits in. Up to 250 rows it is the one statement it was; above that there is one more for each further piece, so a statement-level trigger (SS12000's versions) runs once a piece, and the pieces' `createdAt` differ by milliseconds. A block's rows of a new year stay in one piece, since the trigger judges a block whole.
+
+**On a school of 2 000 pupils** (80 classes, 200 teachers, 904 posts, 1 776 lessons a week; the built API with the database beside it, one Mac with load 4–9, 2026-12-26; `scripts/bench/loop-stalls.ts`, the longest stretch while the request ran, four runs before and four after):
+
+| Path | Longest stretch before → after | Statements more |
+|---|---|---|
+| Generera writes the week | 0.28–0.33 s → under 0.1 s | 6 |
+| Schema exchange, *ta in* | 0.31–0.36 s → under 0.1 s | 13 |
+| SS12000's run (about 11 500 changes) | 0.13–0.17 s → under 0.1 s | 34 |
+| Import of a timplan, new rows | 0.19–0.2 s → under 0.1 s | 3 |
+| Import of a timplan, changed rows | about 0.1 s → 0.05 s | 0 |
+| Year rollover | 0.12–0.13 s → under 0.1 s | 3 |
+| The check before a version is restored | 0.12–0.15 s → 0.05 s | 0 |
+| Publishing the year | 0.10–0.11 s → 0.06 s | 0 |
+
+The check listed the rows the version replaces once for every lesson of it (three million ids at this size) and now once.
 
 **One request at a time, the same question gives the same answer**, except where its time runs out: compared on both weeks, and for the planners also on random worlds, where old and new give the same answers and ask the judge the same questions in the same order. A single proposal takes no measurably longer (median of four alternating runs within 5 % of before). **With several counting at once** they share the processor, and each takes longer. The planners' budget of 20 s runs on the wall, so each gets fewer bricks tried and leaves more as TIME. *Gör plats*' budget (1.5 s on the board, 0.4 s for each search of a proposal) and the sentences' (3 s) leave out what they waited for their turn, up to twice the budget and 10 s; past that they stop with less than alone, and *Gör plats* says `truncated`. On the laid board of Provskolan's week, 2, 4 and 8 proposals with moves at once left stretches of at most 0.10, 0.17 and 0.16 s, and two on a week twice the size 0.24 s; another request was then answered in about 0.2 s, at most 0.4 s, since each of its statements waits for a turn (2026-12-25, one Mac with other load, one run each).
 
-The specs (`src/board-fill/breathing.spec.ts`, the two services', the cost spec of *Gör plats*, `loop-stall.spec.ts`) count turns and pauses, not time. They fail when the slice is widened or one of the pauses of the paths above is taken away, not for every way a path can stop giving the loop back: a new long loop over lessons, dates or candidates calls the breather and gets a test of its own.
+The specs (`src/board-fill/breathing.spec.ts`, the services', the cost spec of *Gör plats*, `insert-pieces.spec.ts`, `loop-stall.spec.ts`) count turns, pauses and pieces, not time. They fail when the slice is widened or one of the pauses of the paths above is taken away, not for every way a path can stop giving the loop back: a new long loop over lessons, dates or candidates calls the breather and gets a test of its own.
 
-**Known limits.** On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version that puts back some 600 lessons holds it 0.2–0.26 s on Provskolan's week, and is not changed here.
+**Known limits.** On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version holds it 0.2–0.26 s where it puts back some 600 lessons of Provskolan's week, and 0.83–0.9 s where it puts back the 1 776 of the school of 2 000 pupils; it is not changed here.
 
-**Also measured, and under 0.2 s without a change** (same week): swap suggestions, a swap of two, *Möjliga tider*, saving and reading a version (the comparison itself is the browser's), the school's own export and the file exports, the print timetables, the SCB file, *Fråga Generera* up to the call, `Generera`'s payload, *Flera på en gång* at its limits and the service-distribution search with an engine that answers at once. **Not measured:** the imports, writing a generated timetable, and the year rollover.
+**Also measured, and under 0.2 s without a change** (same week): swap suggestions, a swap of two, *Möjliga tider*, saving and reading a version (the comparison itself is the browser's), the school's own export and the file exports, the print timetables, the SCB file, *Fråga Generera* up to the call, `Generera`'s payload, *Flera på en gång* at its limits and the service-distribution search with an engine that answers at once. On the school of 2 000 pupils also under 0.1 s without a change: the imports of room types, subjects, rooms, groups, teachers, guardians, group members and qualifications, the same files again, pupils 500 at a time (0.07–0.1 s), the schema exchange's export and preview, the preview of the year rollover, the teaching posts carried over, the activation of a year, SS12000's apply and saving a version.
 
 **The log line** `Event loop stalled for 1.4 s` (`src/common/loop-stall.ts`, started in `src/main.ts`) is written for a stretch of more than a second without a turn, at most once a minute, with the time and nothing about a school, a person or a request. It says whether this happens in production, and whether something not listed here does it.
 

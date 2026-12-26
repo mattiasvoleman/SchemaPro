@@ -12,7 +12,12 @@ export type Breathe = (() => Promise<void>) & {
 
 /** One queue for the process: of the breathers that wait, one resumes in each turn of the loop. Without it every waiting request resumes in the same turn, and the turn holds a slice of each. */
 let queue: Promise<void> = Promise.resolve();
-const nextTurn = (): Promise<void> => (queue = queue.then(() => new Promise<void>((resolve) => setImmediate(resolve))));
+/**
+ * A whole turn of the loop, which is two immediates. One alone, asked from a callback of I/O (the database's answer, after which a count begins), runs before the loop has read the network again,
+ * so that what waits was let in only after the next slice: a request that arrived during one slice was answered after the second with one immediate, and after the first with two.
+ */
+const wholeTurn = (resolve: () => void): void => void setImmediate(() => setImmediate(resolve));
+const nextTurn = (): Promise<void> => (queue = queue.then(() => new Promise<void>(wholeTurn)));
 
 /** The stretch a caller holds the loop before it gives it back: a quarter of the limit, so that one unit of work after the last check still ends inside it. */
 export const BREATHE_SLICE_MS = 50;
