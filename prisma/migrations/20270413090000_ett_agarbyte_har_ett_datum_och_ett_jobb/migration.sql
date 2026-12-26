@@ -48,8 +48,9 @@
 -- app.teacher_handover_sweep() gör två saker och svarar med hur många rader den ändrade sammanlagt:
 --
 --   märker en aktiv körning vars lån gått ut, eller vars försök är äldre än tre timmar, som FAILED (TEACHER_HANDOVER_ABANDONED)
---   tömmer "drivenBy" på en körning som är DONE eller UNDONE, 30 dagar efter "finishedAt" ("undoneAt" för en ångrad) och när "fromDate" har passerat: Ångra allt
---   erbjuds 30 dagar och alltid medan datumet ligger framåt, och därefter står id:n kvar som ingen nyckel når när en person tas bort
+--   tömmer "drivenBy" på en avslutad körning (DONE, STOPPED, FAILED eller UNDONE), 30 dagar efter "finishedAt" ("undoneAt" för en ångrad) och när "fromDate" har
+--   passerat: Ångra allt erbjuds 30 dagar och alltid medan datumet ligger framåt, och därefter skulle id:n stå kvar som ingen nyckel når när en person tas bort.
+--   Trycker någon Fortsätt eller Ångra allt efter det börjar listan om med den personen.
 --
 -- Den tar aldrig bort en rad: raderna i "TeacherHandoverPosts" och andelarna behövs så länge läsåret finns, och "TeacherHandoverItems" läses av listan över det som
 -- stannar. Läsåret och skolan tar med sig allt (CASCADE).
@@ -317,7 +318,7 @@ COMMENT ON TABLE "TeacherHandoverPostShares" IS
 COMMENT ON TABLE "TeacherHandoverItems" IS
   'V2b (20270413090000): what the handover''s job wrote, row by row (kind, the row, the new half or copy, and what it wrote), for Ångra allt and the list of what stays. No foreign key to the rows: they may go.';
 COMMENT ON COLUMN "TeacherHandovers"."drivenBy" IS
-  'V2b: the users who pressed start, Fortsätt or Ångra, the last one last; no key. Read so that none of them is named as somebody else who changed what the run wrote. Emptied by app.teacher_handover_sweep() when Ångra allt is no longer offered.';
+  'V2b: the users who pressed start, Fortsätt or Ångra, the last one last; no key. Read so that none of them is named as somebody else who changed what the run wrote. Emptied by app.teacher_handover_sweep() 30 days after the run ended, once its date has passed.';
 COMMENT ON COLUMN "TeacherHandovers"."undoStartedAt" IS
   'V2b: when Ångra allt began; never taken back. While it is set the only way on is to go on undoing.';
 COMMENT ON COLUMN "TeacherHandovers"."versionId" IS
@@ -403,7 +404,7 @@ BEGIN
   -- att varje skolas tidszonssträng går att läsa, och en dag senare gör ingen skillnad här.
   WITH quiet AS (
     SELECT "id" FROM "TeacherHandovers"
-     WHERE "status" IN ('DONE', 'UNDONE')
+     WHERE "status" IN ('DONE', 'STOPPED', 'FAILED', 'UNDONE')
        AND cardinality("drivenBy") > 0
        AND coalesce("undoneAt", "finishedAt") < now() - interval '30 days'
        AND "fromDate" < (now() AT TIME ZONE 'UTC')::date - 1
@@ -420,7 +421,7 @@ END
 $$;
 
 COMMENT ON FUNCTION app.teacher_handover_sweep() IS
-  'V2b (20270413090000): marks an active handover whose lease has run out, or whose attempt began more than 3 hours ago, FAILED (TEACHER_HANDOVER_ABANDONED), and empties "drivenBy" of a DONE or UNDONE one 30 days after it ended and once its date has passed; skips rows another transaction holds; deletes nothing; returns how many rows it changed. Takes no argument, reads nothing back, and refuses (TH403) a call that carries a login.';
+  'V2b (20270413090000): marks an active handover whose lease has run out, or whose attempt began more than 3 hours ago, FAILED (TEACHER_HANDOVER_ABANDONED), and empties "drivenBy" of a finished one (DONE, STOPPED, FAILED or UNDONE) 30 days after it ended and once its date has passed; skips rows another transaction holds; deletes nothing; returns how many rows it changed. Takes no argument, reads nothing back, and refuses (TH403) a call that carries a login.';
 
 -- ---------------------------------------------------------------------------
 -- Rättigheter, vaktade

@@ -72819,8 +72819,11 @@ BEGIN
     'd6_finished_30_days_and_a_microsecond', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', 'now() - interval ''30 days 1 microsecond''', 'fromDate', past, 'drivenBy', who),
     'd7_undone_31_days_ago_emptied', pg_temp.th_run(sm, shared, 'UNDONE', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', long_ago, 'undoneAt', long_ago, 'fromDate', past, 'drivenBy', who),
     'k8_undone_29_days_ago_kept', pg_temp.th_run(sm, shared, 'UNDONE', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', 'now() - interval ''29 days''', 'undoneAt', 'now() - interval ''29 days''', 'fromDate', past, 'drivenBy', who),
-    'k9_stopped_kept', pg_temp.th_run(sm, shared, 'STOPPED', 'finishedAt', 'now() - interval ''60 days''', 'fromDate', past, 'drivenBy', who),
-    'k10_failed_kept', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', 'now() - interval ''60 days''', 'fromDate', past, 'drivenBy', who));
+    'd9_stopped_long_past_emptied', pg_temp.th_run(sm, shared, 'STOPPED', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'd10_failed_long_past_emptied', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'd11_undo_broken_off_long_after_emptied', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', 'now() - interval ''40 days''', 'fromDate', past, 'drivenBy', who),
+    'k12_stopped_29_days_ago_kept', pg_temp.th_run(sm, shared, 'STOPPED', 'finishedAt', 'now() - interval ''29 days''', 'fromDate', past, 'drivenBy', who),
+    'k13_failed_date_ahead_kept', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', 'now() - interval ''60 days''', 'fromDate', quote_literal('2999-01-01'), 'drivenBy', who));
   tb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '618 b');
   sb := (tb ->> 'school')::uuid;
   ids := ids || jsonb_build_object(
@@ -72828,8 +72831,8 @@ BEGIN
     'b2_done_long_past_emptied', pg_temp.th_run(sb, (tb ->> 'b')::uuid, 'DONE', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who));
 
   n := pg_temp.th_sweep();
-  -- Seven given up (m1-m6 and b1), five emptied (d1, d2, d6, d7, b2).
-  PERFORM pg_temp.vo_expect('618 the count is the rows changed, of both kinds', n::text, '12');
+  -- Seven given up (m1-m6 and b1), eight emptied (d1, d2, d6, d7, d9, d10, d11, b2).
+  PERFORM pg_temp.vo_expect('618 the count is the rows changed, of both kinds', n::text, '15');
   FOR rec IN SELECT key, value FROM jsonb_each_text(ids) LOOP
     PERFORM pg_temp.vo_as(CASE WHEN rec.key LIKE 'b%' THEN tb ->> 'admin' ELSE tm ->> 'admin' END);
     PERFORM pg_temp.vo_expect('618 ' || rec.key,
