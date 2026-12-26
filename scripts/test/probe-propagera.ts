@@ -162,11 +162,13 @@ async function main(): Promise<void> {
       const dayOfWeek = r.int(1, 5);
       const startHour = r.int(8, 14);
       const roomOf = (): string | null => (r.chance(0.2) ? null : r.pick(rooms));
-      const before = { id: master.id, dayOfWeek, teacherId: r.chance(0.1) ? null : r.pick(teachers), roomId: roomOf() };
+      const before = { id: master.id, dayOfWeek, teacherId: r.chance(0.1) ? null : r.pick(teachers), roomId: roomOf(), coTeacherId: r.chance(0.5) ? r.pick(teachers) : null };
       const weeks = r.int(4, 14);
       const mode = r.pick(['update', 'update-nothing-moved', 'publish'] as const);
       const same = mode === 'update-nothing-moved';
       const teacherId = same || r.chance(0.3) ? before.teacherId : r.chance(0.15) ? null : r.pick(teachers);
+      // Who teaches beside after the change: often as before; now and then the lead's old or new teacher, as a swap or a promotion names them.
+      const coTeacherId = r.chance(0.4) ? before.coTeacherId : r.chance(0.2) ? null : r.chance(0.3) ? before.teacherId : r.pick(teachers);
       const rows: Array<{ id: string; date: string; startsAt: Date; endsAt: Date }> = [];
       const lessons: Array<Record<string, unknown>> = [];
       const assignments: Array<Record<string, unknown>> = [];
@@ -198,7 +200,9 @@ async function main(): Promise<void> {
         else if (kind < 0.28) {
           // no LEAD at all
         } else if (before.teacherId) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: before.teacherId, role: 'LEAD' });
-        if (r.chance(0.25)) {
+        if (before.coTeacherId && r.chance(0.6)) {
+          if (!assignments.some((entry) => entry['calendarLessonId'] === id && entry['teacherId'] === before.coTeacherId)) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: before.coTeacherId, role: 'ASSISTANT' });
+        } else if (r.chance(0.25)) {
           // Often the very teacher the lesson is about to get: a lead written beside them would be the same teacher twice on the row.
           const co = r.chance(0.5) && teacherId ? teacherId : r.pick(teachers);
           if (!assignments.some((entry) => entry['calendarLessonId'] === id && entry['teacherId'] === co)) assignments.push({ schoolId: S, calendarLessonId: id, teacherId: co, role: 'ASSISTANT' });
@@ -232,7 +236,8 @@ async function main(): Promise<void> {
         endTime: clock(0),
         roomId: same || r.chance(0.3) ? before.roomId : roomOf(),
         teacherId,
-        coTeacherId: r.chance(0.2) ? r.pick(teachers) : null,
+        // A change that moves nothing can still be a new co-teacher.
+        coTeacherId,
         studentGroupId: group.id,
         recurrence,
         startDate: null,

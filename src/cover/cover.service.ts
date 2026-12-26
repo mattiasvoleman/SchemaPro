@@ -622,7 +622,13 @@ export class CoverService {
     const staying = teachers.filter((t) => !(substituteLeaves && t.teacherId === decision.substituteId));
     const onLesson = new Set(staying.map((t) => t.teacherId));
     const restore = decision.removedTeachers.filter((row) => !onLesson.has(row.teacherId));
-    if (restore.some((row) => row.role === 'LEAD') && staying.some((t) => t.role === 'LEAD')) {
+    // A lesson of the grundschema has one co-teacher too: where a change of co-teacher has written a new one on the day since the decision (lesson-teacher-rows.ts),
+    // the one the decision took off is not put back beside them. An exam's or an activity's lesson may hold several, and belongs to no lesson of the grundschema.
+    const second =
+      restore.some((row) => row.role === 'ASSISTANT') &&
+      staying.some((t) => t.role === 'ASSISTANT') &&
+      !!(await tx.calendarLesson.findUnique({ where: { id: lesson.id }, select: { masterLessonId: true } }))?.masterLessonId;
+    if (second || (restore.some((row) => row.role === 'LEAD') && staying.some((t) => t.role === 'LEAD'))) {
       throw new ConflictException({
         message: 'Lektionen har fått en ny lärare sedan beslutet, så den gamla kan inte läggas tillbaka.',
         code: COVER_UNDO_CONFLICT,

@@ -1,6 +1,7 @@
 /**
  * CalendarService AS IT WAS before the utläggning was written as set statements (E9): a copy of the file, kept so that probe-utlaggning-lika.ts can lay the same worlds
- * out with `materialise` as it was and as it is and compare the whole tables. Not used by the product.
+ * out with `materialise` as it was and as it is and compare the whole tables. Not used by the product. Changed since, the same way as the file: a person named as both
+ * teachers is laid on the row once, as the lead (the unique key refused the whole publication).
  */
 import { toNioarig } from '../../src/common/grade-numbering';
 import { sittingHoldsDay, windowOf, type SittingWindow } from '../../src/common/lunch-window';
@@ -711,7 +712,7 @@ export class CalendarServiceLegacy {
                         ...(template.teacherId
                           ? [{ teacherId: template.teacherId, role: 'LEAD' as const }]
                           : []),
-                        ...(template.coTeacherId
+                        ...(template.coTeacherId && template.coTeacherId !== template.teacherId
                           ? [
                               {
                                 teacherId: template.coTeacherId,

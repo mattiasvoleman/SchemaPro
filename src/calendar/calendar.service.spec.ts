@@ -1856,6 +1856,19 @@ describe('CalendarService', () => {
       });
     });
 
+    it('lays a person once when the template names them as both teachers: the unique key would refuse the whole publication', async () => {
+      arrangePublish([template({ teacherId: CO_TEACHER_ID, coTeacherId: CO_TEACHER_ID })]);
+
+      await service.publish(
+        dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }),
+        testUser(),
+      );
+
+      expect(createdLessons(tx)[0]!.teachers).toEqual({
+        create: [{ teacherId: CO_TEACHER_ID, role: 'LEAD' }],
+      });
+    });
+
     it('omits the teachers relation entirely for a teacherless template', async () => {
       arrangePublish([template({ teacherId: null, coTeacherId: null })]);
 

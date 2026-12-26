@@ -436,6 +436,24 @@ describe('CoverService', () => {
       expect(await codeOf(cover.undo(LESSON, ABSENCE, testUser()))).toBe('COVER_UNDO_CONFLICT');
     });
 
+    it('never a second co-teacher on a lesson of the grundschema: the day has got a new one since (COVER_UNDO_CONFLICT)', async () => {
+      world({ masterLessonId: 'lesson-of-the-week', teachers: [{ teacherId: S, role: 'ASSISTANT' }] }, [
+        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [{ teacherId: B, role: 'ASSISTANT' }] }),
+      ]);
+      expect(await codeOf(cover.undo(LESSON, ABSENCE, testUser()))).toBe('COVER_UNDO_CONFLICT');
+      expect(tx.calendarLessonTeacher.createMany).not.toHaveBeenCalled();
+    });
+
+    it('an exam or activity lesson holds several co-teachers: the one taken off comes back beside the others', async () => {
+      world({ masterLessonId: null, teachers: [{ teacherId: S, role: 'ASSISTANT' }] }, [
+        decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [{ teacherId: B, role: 'ASSISTANT' }] }),
+      ]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.calendarLessonTeacher.createMany).toHaveBeenCalledWith({
+        data: [{ schoolId: SCHOOL, calendarLessonId: LESSON, teacherId: B, role: 'ASSISTANT' }],
+      });
+    });
+
     it('never a teacher who now teaches elsewhere then: COVER_UNDO_CLASH', async () => {
       world({ teachers: [] }, [decision({ decision: 'CO_TEACHER', substituteId: null })]);
       tx.calendarLesson.findFirst.mockResolvedValue({ id: 'elsewhere' });

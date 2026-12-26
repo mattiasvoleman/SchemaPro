@@ -27,7 +27,8 @@
  *        unless the field is one that makes it another lesson (subject, class, other classes, named pupils);
  *   (ug) two lessons of one class and subject at the same hour on two days, their teachers swapped in the version: each keeps its id, its day and its
  *        rows, and the vikarie on a Monday row is still on a Monday row;
- *   (uh) a version that differs only in the co-teacher: the lesson keeps its id, the publication moves no row, and the new value is in the snapshot.
+ *   (uh) a version that differs only in the co-teacher: the lesson keeps its id, the publication takes the co-teacher off the rows ahead and moves none of them, and the new value
+ *        is in the snapshot.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */
@@ -504,7 +505,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(uh) a version that differs only in the co-teacher: the lesson keeps its id, the snapshot has the new value, and the publication moves no row (a co-teacher is not on the rows of a lesson that is moved, in Direkt or here)', async () => {
+    await check('(uh) a version that differs only in the co-teacher: the lesson keeps its id, the snapshot has the new value, and the publication takes the co-teacher off the rows ahead and moves none of them', async () => {
       await inSchool('h', async (s, svc) => {
         // The draft is published with a co-teacher on Monday; the version has none.
         const wanted = await svc.versions.create(s.yearId, 'utan medlärare', s.admin);
@@ -512,6 +513,9 @@ async function main(): Promise<void> {
         await drafted(s, svc);
         const rowsBefore = (await calendarOf(s)).rows.map((row) => `${row.id}:${row.masterLessonId}:${row.date.toISOString()}`).sort();
         const idsBefore = await mastersOf(s);
+        const rolesOnMonday = async () => (await ofLesson(s, s.monday)).map((row) => row.teachers.map((teacher) => teacher.role).sort().join('+'));
+        const laid = await rolesOnMonday();
+        assert.ok(laid.length > 0 && laid.every((roles) => roles === 'ASSISTANT+LEAD'), 'the published rows of Monday have both teachers');
 
         await svc.versions.restore(wanted.id, s.admin);
         assert.deepEqual(await mastersOf(s), idsBefore, 'the same lessons under the same ids');
@@ -519,8 +523,9 @@ async function main(): Promise<void> {
         assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: s.monday } })).coTeacherId, null, 'the draft says what the version says');
 
         const outcome = await publishDraft(s, svc);
-        assert.deepEqual([outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [0, 0, 0]);
-        assert.deepEqual((await calendarOf(s)).rows.map((row) => `${row.id}:${row.masterLessonId}:${row.date.toISOString()}`).sort(), rowsBefore, 'the calendar is as it was');
+        assert.deepEqual([outcome.draft!.moved, outcome.draft!.removed, outcome.draft!.adopted], [laid.length, 0, 0], 'each row of Monday is counted: the families are told');
+        assert.deepEqual((await calendarOf(s)).rows.map((row) => `${row.id}:${row.masterLessonId}:${row.date.toISOString()}`).sort(), rowsBefore, 'the rows are where they were, under their ids');
+        assert.deepEqual(await rolesOnMonday(), laid.map(() => 'LEAD'), 'and without the co-teacher the version does not have');
         const snapshot = await owner.publishedLesson.findMany({ where: { publicationId: outcome.publication.id }, select: { masterLessonId: true, coTeacherId: true } });
         assert.ok(snapshot.length === 3 && snapshot.every((row) => row.coTeacherId === null), 'and the snapshot of the publication says what the version says');
       });

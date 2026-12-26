@@ -12,6 +12,17 @@ import {
   type PublishDaysContext,
 } from './publish-days';
 import { PUBLISH_NOTE_ROOM_UNAVAILABLE, PUBLISH_NOTE_TEACHER_UNAVAILABLE } from './calendar.service';
+import {
+  addFollow,
+  appendWrites,
+  coTeacherChanged,
+  followsNothing,
+  teacherFollow,
+  withoutRows,
+  writeCollectedTeachers,
+  writeTeachersOfEdit,
+  type TeacherWrites,
+} from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 
 /**
@@ -42,7 +53,7 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  * counts only those that have come apart from the lesson (a clock that is not
  * its, a week it no longer stands on), leaves every room, and leaves a row a
  * klasslärare has moved for its day (g551). The rows are written as set
- * statements (writeRows, writeLeads), a few for a lesson whatever its number of
+ * statements (writeRows, writeTeachersOfEdit), a few for a lesson whatever its number of
  * rows: the rules are decided row by row in memory, the writing is not.
  *
  * 'publish' is a DRAFT school's publish (src/publication) carrying a template
@@ -67,7 +78,8 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  *     room optimisation's own rule (room-optimization.service.ts) — so a room
  *     changed for the day stays;
  *   - the LEAD only on a row whose LEAD is the teacher the template is
- *     leaving and that has no SUBSTITUTE;
+ *     leaving and that has no SUBSTITUTE, and the co-teacher by the same
+ *     rule of its own assignment (lesson-teacher-rows.ts);
  *   - the landing date is asked what materialisation asks it: a lov or a
  *     class closure makes the row stale (removed); a teacher or room closure
  *     writes it CANCELLED with that cause and note.
@@ -75,6 +87,11 @@ import { reapplyActiveBatches } from '../publication/cancellation-batches.servic
  * DIRECT's update() does not ask the landing date. That is divergence (3) of
  * the equivalence the publish is tested against, and fixing DIRECT is its
  * own change.
+ *
+ * THE TEACHERS follow in both modes (lesson-teacher-rows.ts): 'update' writes
+ * the lesson's lead and co-teacher on every row no vikarie holds, when they
+ * changed. A co-teacher changed alone moves no row and gives none back its
+ * room: only the assignments are written.
  *
  * IN BOTH MODES, NO TWIN: a row that changes day and would land where the
  * lesson already has a row that stays (cancelled, held, with a register, or
@@ -89,6 +106,8 @@ export interface TemplateBefore {
   teacherId: string | null;
   /** 'publish' only: the room rows still in it follow the template. */
   roomId?: string | null;
+  /** The co-teacher the rows were laid with. Left out, the co-teacher assignments are not touched. */
+  coTeacherId?: string | null;
 }
 
 export interface TemplateAfter {
@@ -102,6 +121,7 @@ export interface TemplateAfter {
   endDate: Date | null;
   /** 'publish' only, for the landing rules. */
   studentGroupId?: string;
+  /** Who teaches beside: the rows' co-teacher assignments follow when it differs from `before`'s. 'publish' asks it for a closure as well. */
   coTeacherId?: string | null;
 }
 
@@ -135,14 +155,10 @@ export interface PropagateOptions {
    * reads no row, holds none, and asks which days are taken from these; what a row carries of its day is read when it is taken, as ever.
    */
   ahead?: readonly AheadRow[];
-  /** 'publish': the lead teachers of the rows are put here instead of written, and written for all the lessons at once by the caller (writeCollectedLeads). */
-  leads?: LeadWrites;
-}
-
-/** The lead assignments to replace (`rewrite`) and to make (`create`), of many lessons. */
-export interface LeadWrites {
-  rewrite: string[];
-  create: Array<{ id: string; teacherId: string }>;
+  /** 'publish': the teacher assignments of the rows are put here instead of written, and written for all the lessons at once by the caller (writeCollectedTeachers). */
+  teacherWrites?: TeacherWrites;
+  /** 'publish': the slot is as it was published, so only the teacher assignments are written, and only those rows are counted as moved. */
+  teachersOnly?: boolean;
 }
 
 /** A row 'publish' removed that carried something the school did on the day. */
@@ -637,59 +653,6 @@ async function writeRows(
   }
 }
 
-/**
- * The LEAD teacher of the rows, in two set statements: the old LEAD assignments of `rewrite` go, and `create` (a subset: the rows that are to have the new lead, with
- * the rule for each row decided by the caller) get one. `guardAgainstVikarie`: 'update' writes the lead only where the row has no SUBSTITUTE and the new teacher no row
- * of their own on it (assignSubstitute replaced every row of a lesson with one SUBSTITUTE row; a lead beside it put two teachers on a lesson one person held, and when
- * the new lead IS the vikarie the unique key made the whole edit a P2002), judged in the statement itself; 'publish' has judged it in memory, from the teachers the row
- * was read with.
- */
-async function writeLeads(
-  tx: PrismaClient,
-  schoolId: string,
-  teacherId: string | null,
-  rewrite: readonly string[],
-  create: readonly string[],
-  guardAgainstVikarie: boolean,
-): Promise<void> {
-  for (let from = 0; from < rewrite.length; from += WRITE_CHUNK) {
-    await tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${rewrite.slice(from, from + WRITE_CHUNK)}::uuid[]) AND "role" = 'LEAD'
-    `);
-  }
-  if (!teacherId) return;
-  for (let from = 0; from < create.length; from += WRITE_CHUNK) {
-    const ids = create.slice(from, from + WRITE_CHUNK);
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-      SELECT ${schoolId}::uuid, t."id", ${teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
-        FROM unnest(${ids}::uuid[]) AS t("id")
-       ${guardAgainstVikarie
-         ? Prisma.sql`WHERE NOT EXISTS (
-                SELECT 1 FROM "CalendarLessonTeachers" x
-                 WHERE x."calendarLessonId" = t."id" AND (x."role" = 'SUBSTITUTE' OR x."teacherId" = ${teacherId}::uuid))`
-         : Prisma.empty}
-    `);
-  }
-}
-
-/** The lead teachers of many lessons' rows (options.leads), in two statements: what writeLeads writes for one lesson's. */
-export async function writeCollectedLeads(tx: PrismaClient, schoolId: string, leads: LeadWrites): Promise<void> {
-  for (let from = 0; from < leads.rewrite.length; from += WRITE_CHUNK) {
-    await tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${leads.rewrite.slice(from, from + WRITE_CHUNK)}::uuid[]) AND "role" = 'LEAD'
-    `);
-  }
-  for (let from = 0; from < leads.create.length; from += WRITE_CHUNK) {
-    const chunk = leads.create.slice(from, from + WRITE_CHUNK);
-    await tx.$executeRaw(Prisma.sql`
-      INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-      SELECT ${schoolId}::uuid, v."id", v."teacherId", 'LEAD'::"TeacherAssignmentRole"
-        FROM unnest(${chunk.map((entry) => entry.id)}::uuid[], ${chunk.map((entry) => entry.teacherId)}::uuid[]) AS v("id", "teacherId")
-    `);
-  }
-}
-
 export async function propagateTemplateChange(
   tx: PrismaClient,
   before: TemplateBefore,
@@ -788,10 +751,18 @@ export async function propagateTemplateChange(
 
   // What each row is to be (in memory, row by row, by the rules this loop has always applied), then the rows written together.
   let writes: RowWrite[] = [];
-  // 'publish': the rows whose LEAD assignment is replaced, and those among them that are given the new lead.
-  let leadRewrite: string[] = [];
-  let leadCreate: string[] = [];
+  // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
+  let teachers: TeacherWrites = { rewrite: [], create: [] };
+  let taught: string[] = [];
   for (const calendarLesson of futureLessons) {
+    if (publishing && options.teachersOnly) {
+      const follow = teacherFollow((calendarLesson as PublishRow).teachers, before, after);
+      if (!followsNothing(follow)) {
+        addFollow(teachers, calendarLesson.id, follow);
+        taught.push(calendarLesson.id);
+      }
+      continue;
+    }
     const newDate = new Date(calendarLesson.date);
     const fromString = calendarLesson.date.toISOString().slice(0, 10);
     const shift = publishing ? after.dayOfWeek - isoWeekday(fromString) : dayShift;
@@ -876,34 +847,32 @@ export async function propagateTemplateChange(
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
 
-    const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
-    const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
-    if (
-      after.teacherId !== before.teacherId &&
-      !substituted &&
-      (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId)
-    ) {
-      leadRewrite.push(row.id);
-      if (after.teacherId && !row.teachers.some((teacher) => teacher.teacherId === after.teacherId)) leadCreate.push(row.id);
-    }
+    addFollow(teachers, row.id, teacherFollow(row.teachers, before, after));
   }
 
   // The rows this call writes or takes, held in id order before any is written (holdLessonRows), and a row somebody removed since it was read, which is not held, is
   // left out of what is written, taken and counted. One statement, whatever the number of rows. Rows read ahead of time are held already, and none of them can have gone.
-  if (!ahead && writes.length + stale.length > 0) {
-    const held = await holdLessonRows(tx, [...writes.map((row) => row.id), ...stale]);
-    if (held.size < writes.length + stale.length) {
-      const gone = new Set([...writes.map((row) => row.id), ...stale].filter((id) => !held.has(id)));
+  // A co-teacher changed in Direkt is written on every row that stays, moved or not.
+  const coChanged = coTeacherChanged(before, after);
+  let gone = new Set<string>();
+  if (!ahead) {
+    const retaught = !publishing && coChanged ? futureLessons.map((row) => row.id) : taught;
+    const touched = [...new Set([...writes.map((row) => row.id), ...stale, ...retaught])];
+    const held = touched.length > 0 ? await holdLessonRows(tx, touched) : new Set<string>();
+    if (held.size < touched.length) {
+      gone = new Set(touched.filter((id) => !held.has(id)));
       moved -= writes.filter((row) => gone.has(row.id)).length;
       cancelled -= writes.filter((row) => gone.has(row.id) && row.closure !== null).length;
       writes = writes.filter((row) => !gone.has(row.id));
       movedIds = movedIds.filter((id) => !gone.has(id));
-      leadRewrite = leadRewrite.filter((id) => !gone.has(id));
-      leadCreate = leadCreate.filter((id) => !gone.has(id));
+      teachers = withoutRows(teachers, gone);
+      taught = taught.filter((id) => !gone.has(id));
       stale = stale.filter((id) => !gone.has(id));
       staleOperations = staleOperations.filter((operation) => !gone.has(operation.calendarLessonId));
     }
   }
+  moved += taught.length;
+  movedIds.push(...taught);
 
   // NO TWIN (g637 MEDEL 1, roadmap 2026-12-06 ~13:15). A row that changes day must not land where the lesson already has a row that stays: the row that is not
   // reconcilable (cancelled, held, with a register, begun) and the one that does not move. A lesson changed Wednesday → Thursday leaves those on their Wednesday, the
@@ -943,8 +912,7 @@ export async function propagateTemplateChange(
       cancelled -= writes.filter((row) => twins.has(row.id) && row.closure !== null).length;
       writes = writes.filter((row) => !twins.has(row.id));
       movedIds = movedIds.filter((id) => !twins.has(id));
-      leadRewrite = leadRewrite.filter((id) => !twins.has(id));
-      leadCreate = leadCreate.filter((id) => !twins.has(id));
+      teachers = withoutRows(teachers, twins);
     }
   }
   // 'update': only a row that changes day can land on one an avbokning holds.
@@ -953,15 +921,24 @@ export async function propagateTemplateChange(
   // The rows, in set statements (the number of statements does not depend on the number of rows).
   if (writes.length > 0) {
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
-    if (publishing) {
-      if (options.leads) {
-        options.leads.rewrite.push(...leadRewrite);
-        if (after.teacherId) options.leads.create.push(...leadCreate.map((id) => ({ id, teacherId: after.teacherId! })));
-      } else if (leadRewrite.length > 0) await writeLeads(tx, schoolId, after.teacherId, leadRewrite, leadCreate, false);
-    } else if (after.teacherId !== before.teacherId) {
-      // Keep the LEAD teacher assignment in sync with the template — except on a lesson a vikarie has been assigned to (see writeLeads).
-      const ids = writes.map((row) => row.id);
-      await writeLeads(tx, schoolId, after.teacherId, ids, ids, true);
+  }
+  if (publishing) {
+    if (options.teacherWrites) appendWrites(options.teacherWrites, teachers);
+    else await writeCollectedTeachers(tx, schoolId, teachers);
+  } else if (after.teacherId !== before.teacherId || coChanged) {
+    // Keep the teacher assignments in sync with the template — except on a lesson a vikarie has been assigned to (writeTeachersOfEdit).
+    const removed = new Set(stale);
+    const written = new Set(writes.map((row) => row.id));
+    const ids = coChanged ? futureLessons.map((row) => row.id).filter((id) => !removed.has(id) && !gone.has(id)) : [...written];
+    if (ids.length > 0) {
+      const retaught = await writeTeachersOfEdit(
+        tx,
+        schoolId,
+        ids,
+        after.teacherId !== before.teacherId ? { to: after.teacherId } : null,
+        coChanged ? { to: after.coTeacherId ?? null } : null,
+      );
+      moved += [...retaught].filter((id) => !written.has(id)).length;
     }
   }
 

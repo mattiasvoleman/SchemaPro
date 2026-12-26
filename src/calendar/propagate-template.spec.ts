@@ -1,7 +1,8 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { rowsWritten, stampWritten, statementsLike, textOf } from '../../test/utils/set-writes';
 import type { PrismaClient } from '@prisma/client';
-import { propagateTemplateChange, removedOnUpdate, removedOnUpdateAsCarried, standingDays, twinsOf, wouldRemoveOnUpdate, writeCollectedLeads, type LeadWrites } from './propagate-template';
+import { propagateTemplateChange, removedOnUpdate, removedOnUpdateAsCarried, standingDays, twinsOf, wouldRemoveOnUpdate } from './propagate-template';
+import { writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
 import type { AheadRow } from './hold-lesson-rows';
 import { breakDaysOf, closuresByDateOf, type PublishDaysContext } from './publish-days';
 import { PUBLISH_NOTE_TEACHER_UNAVAILABLE } from './calendar.service';
@@ -92,7 +93,9 @@ describe('propagateTemplateChange', () => {
     // The LEAD: the old one goes and the new one is written, each in one statement, the new one only where there is no vikarie.
     const lead = statementsLike(tx, /CalendarLessonTeachers/);
     expect(lead.map(textOf).map((text) => text.trim().split(' ')[0])).toEqual(['DELETE', 'INSERT']);
-    expect(lead[0]!.values).toEqual([['r1']]);
+    // The old lead goes, and the new one's own co-teacher assignment with it (a row has a person once); no row a vikarie holds is touched.
+    expect(lead[0]!.values).toEqual([['r1'], 'teacher-new']);
+    expect(textOf(lead[0]!)).toContain("x.\"role\" = 'SUBSTITUTE'");
     expect(textOf(lead[1]!)).toContain("x.\"role\" = 'SUBSTITUTE'");
     expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
   });
@@ -497,17 +500,16 @@ describe('propagateTemplateChange, the set statements (E9, satserna per rad): wh
     expect(writtenNone!.values).toEqual(expect.arrayContaining([['empty']]));
   });
 
-  it("'publish' does not give a row its new lead when the new teacher already stands on it in another role, but still takes its old lead away", async () => {
+  it("'publish' gives the new lead to a row where that teacher stood as co-teacher, and takes that assignment off first: the row has the person once, and a lead", async () => {
     tx.calendarLesson.findMany.mockResolvedValue([
       publishRow('assistant', '2026-10-13', [{ teacherId: OLD_TEACHER, role: 'LEAD' }, { teacherId: NEW_TEACHER, role: 'ASSISTANT' }]),
       publishRow('plain', '2026-10-20', [{ teacherId: OLD_TEACHER, role: 'LEAD' }]),
     ]);
     await propagateTemplateChange(tx as unknown as PrismaClient, before, after, options('publish'));
-    const [removed, written] = statementsLike(tx, /CalendarLessonTeachers/);
+    const [unassisted, removed, written] = statementsLike(tx, /CalendarLessonTeachers/);
+    expect(unassisted!.values).toEqual([['assistant'], [NEW_TEACHER]]);
     expect(removed!.values).toEqual([['assistant', 'plain']]);
-    // The INSERT is given the rows to write on, and a unique key (lesson, teacher) would refuse the whole change on the one that has the teacher.
-    expect(written!.values).toEqual(expect.arrayContaining([['plain']]));
-    expect(written!.values).not.toEqual(expect.arrayContaining([['assistant', 'plain']]));
+    expect(written!.values).toEqual(expect.arrayContaining([['assistant', 'plain'], [NEW_TEACHER, NEW_TEACHER]]));
   });
 
   it("writes a set of more rows than WRITE_CHUNK in statements of at most 5 000 rows, and every row once (a lesson never has so many: the bound is not a batch size)", async () => {
@@ -604,7 +606,7 @@ describe('propagateTemplateChange, the rows it writes or takes are held first, i
     expect(result).toEqual({ moved: 2, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
     expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['r1', 'r3']);
     const [removedLead, createdLead] = statementsLike(tx, /CalendarLessonTeachers/);
-    expect(removedLead!.values).toEqual([['r1', 'r3']]);
+    expect(removedLead!.values).toEqual([['r1', 'r3'], 'teacher-new']);
     expect(createdLead!.values).toEqual(expect.arrayContaining([['r1', 'r3']]));
   });
 
@@ -1085,7 +1087,7 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
   });
 
   it('puts the lead teachers of its rows on the caller\'s list instead of writing them, and the list is written in two statements', async () => {
-    const leads: LeadWrites = { rewrite: ['other'], create: [{ id: 'other', teacherId: 'third' }] };
+    const leads: TeacherWrites = { rewrite: ['other'], create: [{ id: 'other', teacherId: 'third' }] };
     await propagateTemplateChange(tx as unknown as PrismaClient, before, after, {
       timezone: 'Europe/Stockholm',
       schoolId: 'school',
@@ -1094,12 +1096,12 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
       landing: landing(),
       now: new Date('2096-10-08T00:00:00.000Z'),
       ahead: [row('r1', '2096-10-09'), row('r2', '2096-10-16')],
-      leads,
+      teacherWrites: leads,
     });
     const texts = () => (tx.$executeRaw.mock.calls as Array<[Raw]>).map(([query]) => (query.strings ?? []).join('?'));
     expect(texts().filter((text) => /CalendarLessonTeachers/.test(text))).toEqual([]);
     expect(leads).toEqual({ rewrite: ['other', 'r1', 'r2'], create: [{ id: 'other', teacherId: 'third' }, { id: 'r1', teacherId: NEW_TEACHER }, { id: 'r2', teacherId: NEW_TEACHER }] });
-    await writeCollectedLeads(tx as unknown as PrismaClient, 'school', leads);
+    await writeCollectedTeachers(tx as unknown as PrismaClient, 'school', leads);
     const written = (tx.$executeRaw.mock.calls as Array<[Raw]>).filter(([query]) => /CalendarLessonTeachers/.test((query.strings ?? []).join('?')));
     expect(written).toHaveLength(2);
     expect(written[0]![0].values).toEqual([['other', 'r1', 'r2']]);
