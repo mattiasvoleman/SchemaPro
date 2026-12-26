@@ -50,7 +50,8 @@ export interface TeacherChangeOther {
 }
 
 export type TeacherObstacle =
-  | { kind: 'LESSON' | 'CHANGEOVER'; other: TeacherChangeOther | null }
+  /** `minutes`: CHANGEOVER, the minutes the school asks between the two. */
+  | { kind: 'LESSON' | 'CHANGEOVER'; other: TeacherChangeOther | null; minutes?: number }
   | { kind: 'UNAVAILABLE' }
   | { kind: 'SUPERVISION'; areaName: string; dayOfWeek: number; startTime: Date; endTime: Date; validFrom: Date | null; validTo: Date | null }
   | { kind: 'OTHER_SCHOOL'; schools: string[]; dayOfWeek: number; startTime: string; endTime: string }
@@ -232,6 +233,7 @@ export async function judgeTeacherChanges(
       const row = hit.masterLessonId === undefined ? undefined : byId.get(hit.masterLessonId);
       return {
         kind: hit.corridorMinutes === undefined ? 'LESSON' : 'CHANGEOVER',
+        ...(hit.corridorMinutes === undefined ? {} : { minutes: hit.corridorMinutes }),
         other: row
           ? { subjectName: row.subject.name, groupName: row.studentGroup.name, dayOfWeek: row.dayOfWeek, startTime: row.startTime, endTime: row.endTime, recurrence: row.recurrence, startDate: row.startDate, endDate: row.endDate }
           : null,

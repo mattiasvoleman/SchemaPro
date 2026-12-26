@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsOptional, IsUUID, Matches } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsUUID, Matches, ValidateIf } from 'class-validator';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -23,7 +23,7 @@ export class HandoverPreviewDto {
   fromDate!: string;
 
   /** The timplanspost (TeachingRequirement) ids whose teaching changes hands; the grundschema lessons follow their posts. */
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })
@@ -33,33 +33,33 @@ export class HandoverPreviewDto {
    * The lessons that belong to none of the leaving teacher's posts (answered as `postless`): given by hand, or of another teacher's post. Absent: they go when every post does, the whole
    * tjänst. A second handover, when no post is left, chooses them here.
    */
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })
   lessonIds?: string[];
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })
   dutyIds?: string[];
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })
   supervisionShiftIds?: string[];
 
   /** The classes (StudentGroup ids) whose klasslärarskap goes along. */
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })
   classGroupIds?: string[];
 
   /** The exams whose tentamensvakt goes along. */
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayMaxSize(HANDOVER_ITEMS_MAX)
   @IsUUID('4', { each: true })

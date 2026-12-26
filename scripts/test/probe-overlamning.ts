@@ -213,8 +213,18 @@ async function main() {
       `SELECT 1 FROM "CalendarLessons" c WHERE c."schoolId" = $1 AND c.date >= $2 AND (c."masterLessonId" IN (SELECT id FROM "MasterLessons" WHERE "teacherId" = $3 OR "coTeacherId" = $3) OR EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c.id AND t."teacherId" = $3))`,
       [school, FROM_DATE, T1],
     );
-    const { passedWithAttendance: _within, ...groups } = calendar;
+    const { passedWithAttendance: _within, busyRows: _listed, ...groups } = calendar;
     assert.equal(Object.values(groups).reduce((sum, value) => sum + value, 0), rows.rows.length, `the groups ${JSON.stringify(groups)} do not add up to the ${rows.rows.length} rows`);
+
+    // (öv-k) the successor is never on two dated lessons at once: their own lesson at the hour of the second Friday keeps that row with the leaving teacher, listed with both.
+    const theirs = await dated(1, [[T2, 'LEAD']], 'OWN');
+    const booked = await service.preview(body, admin);
+    assert.deepEqual([booked.calendar.takenOver, booked.calendar.busy], [preview.calendar.takenOver - 1, 1]);
+    assert.deepEqual(
+      booked.calendar.busyRows.map((row) => [row.subjectName, row.groupName, row.conflicts.map((hit) => [hit.kind, hit.subjectName, hit.groupName])]),
+      [['Matematik', '7A', [['LESSON', 'Matematik', '7A']]]],
+    );
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [theirs]);
 
     await everyWeek(owner, service, { school, year, T1, T2, admin, caller });
     const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false, enqueue: () => undefined } as unknown as NotificationDeliveryService);

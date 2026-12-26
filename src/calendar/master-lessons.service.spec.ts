@@ -21,6 +21,7 @@ import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -3241,6 +3242,24 @@ describe('MasterLessonsService', () => {
             },
           },
         ]);
+      });
+
+      it('says the walk a new teacher of the lesson would have, before anything is written, and only the teacher’s', async () => {
+        arrangeSites();
+        // The day as stored: the lesson is somebody else's; as it would stand it is the teacher's, five minutes after their own at the other site.
+        const moving = { ...edited('10:05', '11:05'), teacherId: '00000000-aaaa-4aaa-8aaa-000000000009' };
+        sameDay([before(), moving]);
+        const stands = { id: LESSON_ID, academicYearId: moving.academicYearId, dayOfWeek: moving.dayOfWeek, roomId: ROOM_ID, isParked: false, teacherId: TEACHER_ID, coTeacherId: null, startDate: null };
+        const basis = await rostersOfYear(tx as never, testUser(), moving.academicYearId, { settledCurrent: true });
+
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [stands])).resolves.toEqual([
+          { code: 'TRAVEL_TIME_SHORT', params: { party: 'TEACHER', name: 'Anna Ek', from: 'Norra', to: 'Södra', minutes: 15, gap: 5, other: 'Math', time: '09:00–10:00' } },
+        ]);
+        // Somebody else's change asks nothing of this teacher's walks, and no lessons ask nothing at all.
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, moving.teacherId, [stands])).resolves.toEqual([]);
+        tx.siteTravelTime.findMany.mockClear();
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [])).resolves.toEqual([]);
+        expect(tx.siteTravelTime.findMany).not.toHaveBeenCalled();
       });
 
       it('says nothing when the gap holds the walk, the pair has no figure, or the edit moves no walk', async () => {

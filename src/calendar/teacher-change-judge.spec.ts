@@ -86,7 +86,7 @@ describe('the teacher’s questions of a change of teacher', () => {
     ]);
     const [verdict] = await judge([change(lesson('l1'))]);
     const named = { subjectName: 'NO', groupName: '8B', dayOfWeek: 1, startTime: time('08:30'), endTime: time('09:30'), recurrence: 'ODD_WEEKS', startDate: null, endDate: null };
-    expect(verdict).toEqual({ ok: false, obstacles: [{ kind: 'LESSON', other: named }, { kind: 'CHANGEOVER', other: named }, { kind: 'UNAVAILABLE' }] });
+    expect(verdict).toEqual({ ok: false, obstacles: [{ kind: 'LESSON', other: named }, { kind: 'CHANGEOVER', minutes: 10, other: named }, { kind: 'UNAVAILABLE' }] });
   });
 
   it('judges in weekday and time order, and holds each lesson that goes against the next as the new teacher’s', async () => {

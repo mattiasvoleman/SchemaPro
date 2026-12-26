@@ -8,11 +8,11 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { localMinutes } from '../class-teacher/dated-conflicts';
 import { judgeTeacherChanges, type TeacherChange, type TeacherObstacle } from '../calendar/teacher-change-judge';
 import { breakCoversGroup, breakDaysOf } from '../calendar/publish-days';
-import { changesDuringYear } from '../staffing/employment-periods';
 import {
   ACADEMIC_YEAR_NOT_FOUND,
   DATE_INVALID,
   TEACHER_HANDOVER_DATE_AFTER_YEAR,
+  TEACHER_HANDOVER_LESSON_ON_POST,
   TEACHER_HANDOVER_SAME_TEACHER,
   TEACHER_HANDOVER_SELECTION_UNKNOWN,
   TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER,
@@ -28,13 +28,13 @@ import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { teachesLike } from '../staffing/teaching-staff';
 import { readsHr } from '../staffing/hr-visibility';
 import { readLoadInput } from '../staffing/load-input';
-import { readScopeVersions } from '../staffing/assignment-scope-reader';
+import { readScopeVersions, withScopeAssessments } from '../staffing/assignment-scope-reader';
 import { readCheckPolicy } from '../staffing/staffing-enforcement';
 import { scopeModeOf } from '../staffing/staffing-checks';
 import { weeklyMinutesOf } from '../common/lesson-lengths';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { HandoverPreviewDto } from './dto/handover-preview.dto';
-import { fromDateInput, handoverInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverFinding, type HandoverShiftRow, type LoadFigure } from './handover-load';
+import { fromDateInput, handoverInput, splitYearInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverFinding, type HandoverShiftRow, type LoadFigure } from './handover-load';
 import {
   classifyRow,
   cutOfLesson,
@@ -93,6 +93,12 @@ export type HandoverNoteCode =
   | 'DIRECT_ASK'
   /** Samlästa lessons follow when any of their classes' posts is chosen. */
   | 'SHARED_LESSONS'
+  /** A walk between two buildings the successor would have too little time for: told, as the lesson's own edit tells it (the params are TRAVEL_TIME_SHORT's). */
+  | 'TRAVEL_TIME_SHORT'
+  /** Dated lessons from the date that fall in an absence of the successor's: they go over, and the school needs a vikarie. */
+  | 'SUCCESSOR_ABSENT'
+  /** A reader without HR-läs was told no on the load or the ordinance's span, judged over the whole year: somebody who may see the employments may get another answer. */
+  | 'REFUSED_ON_WHOLE_YEAR'
   /** A class would have no lunch break left on paper once the lesson is the school's own, which Generera keeps: told, not refused (the params are LUNCH_BREAK_TAKEN's). */
   | 'LUNCH_BREAK_TAKEN'
   /** The post {group} {subject} is left as it is: the successor would stand both as co-teacher and with a share, which a post cannot hold. Change the shares first. */
@@ -148,6 +154,8 @@ export interface HandoverConflict {
   endDate?: string | null;
   /** NOT_QUALIFIED: the behörighet finding's params, as the sentence STAFF_TEACHER_NOT_QUALIFIED takes them. */
   params?: Record<string, string | number>;
+  /** CHANGEOVER: the minutes the school asks between the two. */
+  minutes?: number;
 }
 
 export interface HandoverLesson {
@@ -174,7 +182,8 @@ export interface HandoverLesson {
   blockName: string | null;
   successorAlreadyOn: boolean;
   selected: boolean;
-  status: 'GOES' | 'CLASH' | 'ENDED';
+  /** ON_POST: a post of the lesson's is left as it is (HandoverPost), so the lesson is too: Generera would lay it back from the post. */
+  status: 'GOES' | 'CLASH' | 'ENDED' | 'ON_POST';
   conflicts: HandoverConflict[];
 }
 
@@ -239,8 +248,21 @@ export interface HandoverCalendar {
   cancelled: number;
   /** Rows of the lessons that clash: they stay with the leaving teacher. */
   clashing: number;
+  /** Rows of lessons that do go, at a time the successor already has a lesson: they stay with the leaving teacher, since nobody is put on two at once. Listed in `busyRows`. */
+  busy: number;
   /** Rows that keep what they have: of a lesson not taken over, before a cut lesson's week, or with no teacher of the two. */
   staying: number;
+  busyRows: HandoverBusyRow[];
+}
+
+/** A dated lesson the handover leaves because the successor has another then. */
+export interface HandoverBusyRow {
+  date: string;
+  startTime: string;
+  endTime: string;
+  subjectName: string;
+  groupName: string;
+  conflicts: HandoverConflict[];
 }
 
 /** One teacher's tjänst: as it stands (the whole year), after the handover over the whole year, and after it from the date. */
@@ -272,7 +294,8 @@ export interface HandoverPreview {
   toTeacher: HandoverTeacher;
   /** False when a REFUSE finding from the date stands: the handover would be refused. A clashing lesson does not stop it: it is listed, and left as it is. */
   canRun: boolean;
-  summary: { posts: number; lessons: number; lessonsClashing: number; duties: number; shifts: number; classes: number; exams: number };
+  /** `lessons` are the chosen ones that are not over, clashing ones included; `lessonsGoing` the ones that change teacher. */
+  summary: { posts: number; lessons: number; lessonsClashing: number; lessonsGoing: number; duties: number; shifts: number; classes: number; exams: number };
   notes: HandoverNote[];
   posts: HandoverPost[];
   lessons: HandoverLesson[];
@@ -300,6 +323,13 @@ const isDay = (value: string): boolean => {
 
 const overlapsClock = (a: { startTime: Date; endTime: Date }, b: { startTime: Date; endTime: Date }): boolean =>
   minutesOf(a.startTime) < minutesOf(b.endTime) && minutesOf(b.startTime) < minutesOf(a.endTime);
+
+/** An instant as the school's clock reads it: the text, and the time of day the weekly rows are held in. */
+function wall(instant: Date, timezone: string): { clock: string; time: Date } {
+  const minute = localMinutes(instant, timezone);
+  const clockText = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+  return { clock: clockText, time: new Date(`1970-01-01T${clockText}:00.000Z`) };
+}
 
 const findingOut = (finding: HandoverFinding): HandoverFindingOut => ({ code: finding.code, params: finding.params as Record<string, string | number>, mode: finding.mode });
 
@@ -354,7 +384,8 @@ export class TeacherHandoverService {
     const timezone = await schoolTimezone(tx, schoolId);
     const today = asDay(todayInZone(timezone));
     const teachers = [fromTeacher.id, toTeacher.id];
-    const input = loadRead.input;
+    // The rektor's registered exceptions, as the write reads them: a teacher with one is warned about the span and never refused.
+    const input = scopeVersions ? await withScopeAssessments(tx, loadRead.input, scopeVersions, dto.academicYearId) : loadRead.input;
 
     // ------------------------------------------------------------------ posts
     const mine = input.requirements.filter((row) => postRoles(row, fromTeacher.id).length > 0);
@@ -382,6 +413,7 @@ export class TeacherHandoverService {
       findings: [],
     }));
     const movedPosts = new Set(posts.filter((post) => post.selected && post.status === 'GOES').map((post) => post.requirementId));
+    const keptOnPost = new Set(mine.filter((row) => posts.some((post) => post.requirementId === row.id && post.selected && post.status === 'ON_POST')).map((row) => `${row.studentGroupId}|${row.subjectId}`));
 
     // ------------------------------------------------------------------ duties, shifts, classes, exams
     const bothDutyRows = await tx.teacherDuty.findMany({
@@ -469,10 +501,11 @@ export class TeacherHandoverService {
     const selectedPostKeys = new Set(mine.filter((row) => chosenPosts.has(row.id)).map((row) => `${row.studentGroupId}|${row.subjectId}`));
     const postKeys = new Set(mine.map((row) => `${row.studentGroupId}|${row.subjectId}`));
     const keysOf = (lesson: (typeof leavingLessons)[number]): string[] => [lesson.studentGroupId, ...lesson.extraGroups.map((group) => group.studentGroupId)].map((group) => `${group}|${lesson.subjectId}`);
-    const chosenLessons = chosen(
-      dto.lessonIds,
-      leavingLessons.filter((lesson) => keysOf(lesson).every((key) => !postKeys.has(key))).map((lesson) => lesson.id),
-    );
+    const postlessIds = leavingLessons.filter((lesson) => keysOf(lesson).every((key) => !postKeys.has(key))).map((lesson) => lesson.id);
+    if (dto.lessonIds?.some((id) => !postlessIds.includes(id) && leavingLessons.some((lesson) => lesson.id === id))) {
+      throw new BadRequestException({ message: 'Lektionen hör till en post och väljs genom den.', code: TEACHER_HANDOVER_LESSON_ON_POST });
+    }
+    const chosenLessons = chosen(dto.lessonIds, postlessIds);
     const lessons: HandoverLesson[] = [];
     const moving: { lesson: (typeof leavingLessons)[number]; entry: HandoverLesson }[] = [];
     for (const lesson of leavingLessons) {
@@ -507,7 +540,7 @@ export class TeacherHandoverService {
         blockName: block && block._count.requirements > 1 ? block.name : null,
         successorAlreadyOn: lesson.teacherId === toTeacher.id || lesson.coTeacherId === toTeacher.id,
         selected,
-        status: cut?.kind === 'ENDED' ? 'ENDED' : 'GOES',
+        status: cut?.kind === 'ENDED' ? 'ENDED' : selected && keys.some((key) => keptOnPost.has(key)) ? 'ON_POST' : 'GOES',
         conflicts: [],
       };
       lessons.push(entry);
@@ -672,17 +705,31 @@ export class TeacherHandoverService {
     const cutFromOf = new Map(going.map(({ lesson, entry }) => [lesson.id, entry.cutFrom]));
     const clashingIds = new Set(moving.filter(({ entry }) => entry.status === 'CLASH').map(({ lesson }) => lesson.id));
     const leavingIds = new Set(leavingLessons.map((lesson) => lesson.id));
+    const datesAhead = { gte: new Date(`${fromDate}T00:00:00.000Z`), lte: year.endDate };
     const datedRows = await tx.calendarLesson.findMany({
       where: {
-        date: { gte: new Date(`${fromDate}T00:00:00.000Z`), lte: year.endDate },
+        date: datesAhead,
         OR: [{ masterLessonId: { in: [...leavingIds] } }, { teachers: { some: { teacherId: fromTeacher.id } } }],
       },
-      select: { date: true, startsAt: true, status: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } }, _count: { select: { attendanceRecords: true } } },
+      select: {
+        id: true,
+        date: true,
+        startsAt: true,
+        endsAt: true,
+        status: true,
+        masterLessonId: true,
+        subjectId: true,
+        studentGroupId: true,
+        teachers: { select: { teacherId: true, role: true } },
+        _count: { select: { attendanceRecords: true } },
+      },
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
     const counts: Record<RowClass, number> = { TAKEN_OVER: 0, BECOMES_ORDINARY: 0, OTHER_SUBSTITUTE: 0, PASSED: 0, MANUAL: 0, LEAVING_SUBSTITUTES: 0, CANCELLED: 0, UNTOUCHED: 0 };
     let passedWithAttendance = 0;
     let clashing = 0;
     const now = new Date();
+    const classified: { row: (typeof datedRows)[number]; kind: RowClass }[] = [];
     for (const row of datedRows) {
       if (row.masterLessonId !== null && clashingIds.has(row.masterLessonId)) {
         clashing += 1;
@@ -698,9 +745,71 @@ export class TeacherHandoverService {
             { startsAt: row.startsAt, masterLessonId: row.masterLessonId, hasAttendance, cancelled: row.status === 'CANCELLED', teachers: row.teachers },
             { fromId: fromTeacher.id, toId: toTeacher.id, now, lessonsMoved: movingIds, everything },
           );
-      counts[kind ?? 'UNTOUCHED'] += 1;
+      classified.push({ row, kind: kind ?? 'UNTOUCHED' });
       if (kind === 'PASSED' && hasAttendance) passedWithAttendance += 1;
     }
+
+    // A row that would put the successor on a lesson they are not on, and one they are to hold: only then is their own calendar asked.
+    const joins = ({ row, kind }: (typeof classified)[number]): boolean =>
+      (kind === 'TAKEN_OVER' || kind === 'MANUAL' || (kind === 'OTHER_SUBSTITUTE' && row.teachers.some((teacher) => teacher.teacherId === fromTeacher.id))) &&
+      !row.teachers.some((teacher) => teacher.teacherId === toTeacher.id);
+    const holds = ({ kind }: (typeof classified)[number]): boolean => kind === 'TAKEN_OVER' || kind === 'MANUAL' || kind === 'BECOMES_ORDINARY';
+    const asked = classified.some((entry) => joins(entry) || holds(entry));
+    // What the successor already has, by date: the rows the vikarie rule asks of a substitute (CalendarLessonsService.teacherHasClash), and each row that goes over joins them.
+    type Booked = { id: string; date: Date; startsAt: Date; endsAt: Date; subjectId: string; studentGroupId: string };
+    const booked = new Map<string, Booked[]>();
+    const book = (row: Booked): void => {
+      const list = booked.get(asDay(row.date));
+      if (list) list.push(row);
+      else booked.set(asDay(row.date), [row]);
+    };
+    const theirRows = asked
+      ? await tx.calendarLesson.findMany({
+          where: { date: datesAhead, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: toTeacher.id } } },
+          select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
+          orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        })
+      : [];
+    for (const row of theirRows) book(row);
+    const successorAbsences = asked
+      ? await tx.teacherAbsence.findMany({ where: { userId: toTeacher.id, status: 'ACTIVE', endsAt: { gt: datesAhead.gte } }, select: { startsAt: true, endsAt: true } })
+      : [];
+    const left: { row: Booked; other: Booked }[] = [];
+    let absentRows = 0;
+    let firstAbsent: string | null = null;
+    for (const entry of classified) {
+      const { row, kind } = entry;
+      if (joins(entry)) {
+        const other = booked.get(asDay(row.date))?.find((held) => held.id !== row.id && held.startsAt < row.endsAt && row.startsAt < held.endsAt);
+        if (other) {
+          left.push({ row, other });
+          continue;
+        }
+        book(row);
+      }
+      // Their own absence takes nothing from the handover: the lesson is theirs, and the school needs a vikarie for it.
+      if (holds(entry) && successorAbsences.some((absence) => absence.startsAt < row.endsAt && row.startsAt < absence.endsAt)) {
+        absentRows += 1;
+        firstAbsent ??= asDay(row.date);
+      }
+      counts[kind] += 1;
+    }
+    const named = left.flatMap(({ row, other }) => [row, other]);
+    const [subjectsNamed, groupsNamed] = named.length
+      ? await Promise.all([
+          tx.subject.findMany({ where: { id: { in: [...new Set(named.map((row) => row.subjectId))] } }, select: { id: true, name: true } }),
+          tx.studentGroup.findMany({ where: { id: { in: [...new Set(named.map((row) => row.studentGroupId))] } }, select: { id: true, name: true } }),
+        ])
+      : [[], []];
+    const subjectName = new Map(subjectsNamed.map((row) => [row.id, row.name]));
+    const groupName = new Map(groupsNamed.map((row) => [row.id, row.name]));
+    const timesOf = (row: Booked) => ({
+      subjectName: subjectName.get(row.subjectId) ?? '',
+      groupName: groupName.get(row.studentGroupId) ?? '',
+      startTime: wall(row.startsAt, timezone).clock,
+      endTime: wall(row.endsAt, timezone).clock,
+    });
+    const busyRows: HandoverBusyRow[] = left.map(({ row, other }) => ({ date: asDay(row.date), ...timesOf(row), conflicts: [{ kind: 'LESSON', startDate: asDay(row.date), ...timesOf(other) }] }));
     const calendar: HandoverCalendar = {
       takenOver: counts.TAKEN_OVER,
       becomesOrdinary: counts.BECOMES_ORDINARY,
@@ -711,7 +820,9 @@ export class TeacherHandoverService {
       leavingSubstitutes: counts.LEAVING_SUBSTITUTES,
       cancelled: counts.CANCELLED,
       clashing,
+      busy: busyRows.length,
       staying: counts.UNTOUCHED,
+      busyRows,
     };
 
     // ------------------------------------------------------------------ load: the whole year, and the year from the date
@@ -745,17 +856,31 @@ export class TeacherHandoverService {
       ),
       fromDate,
     };
-    const after = handoverInput(loadArgs);
+    // Without HR-läs the load is the year's as a handover on its first day would leave it: every chosen post, uppdrag and pass whole on the successor, also those over before the date. A
+    // figure that moved with the date would move a verdict where one of the tjänst's periods ends, and say when that is.
+    // Not by the post's status: one that the database would refuse reads ENDED once it is over, and would count from that date on.
+    const chosenForYear = new Set(mine.filter((row) => chosenPosts.has(row.id) && !twiceOnPost(handoverPost(row, fromTeacher.id, toTeacher.id))).map((row) => row.id));
+    const after = handoverInput(showsPeriods ? loadArgs : { ...loadArgs, requirementIds: chosenForYear, fromDate: yearStart });
     const figuresOf = (userId: string): HandoverFigures => ({
       before: loadFigureOf(input, userId, showsPeriods),
       year: loadFigureOf(after, userId, showsPeriods),
-      fromDate: hideFromDate(loadFigureOf(fromDateInput(after, fromDate), userId, showsPeriods), after, userId, showsPeriods),
+      // Without HR-läs the figure from the date is the year's: its verdict would otherwise change where a period ends.
+      fromDate: showsPeriods ? loadFigureOf(fromDateInput(after, fromDate), userId, showsPeriods) : loadFigureOf(after, userId, showsPeriods),
     });
     const scoped = { toId: toTeacher.id, requirementIds: movedPosts, policy, ...(scopeVersions ? { scopeVersions } : {}) };
-    const yearFindings = judgeHandover({ before: input, after, ...scoped });
-    const successorPost = input.employments.find((row) => row.userId === toTeacher.id) ?? null;
-    const hiddenStretches = !showsPeriods && successorPost !== null && changesDuringYear(successorPost, input.year);
-    const fromDateFindings = judgeHandover({ before: fromDateInput(input, fromDate), after: fromDateInput(after, fromDate), ...scoped, hiddenStretches });
+    const notQualified = (finding: { code: string }): boolean => finding.code.startsWith('STAFF_TEACHER_NOT_QUALIFIED');
+    const yearFindings = judgeHandover({ before: input, after, ...scoped, ...(showsPeriods ? {} : { requirementIds: chosenForYear }) }).filter(
+      // A behörighet is asked of a post that changes hands, which one that is over does not; a load and a span are asked of everything counted.
+      (finding) => showsPeriods || !notQualified(finding) || finding.requirementIds.every((id) => movedPosts.has(id)),
+    );
+    const judged = judgeHandover({
+      before: fromDateInput(input, fromDate),
+      after: fromDateInput(after, fromDate),
+      ...scoped,
+      scopeYear: { before: input, after: splitYearInput(input, after, movedPosts, fromDate) },
+    });
+    // A reader who may not see the post's percentages gets load and span from the whole year: where a verdict appears as the date moves says the percentage (and when a period ends).
+    const fromDateFindings = showsPeriods ? judged : [...judged.filter(notQualified), ...yearFindings.filter((finding) => !notQualified(finding))];
     const load: HandoverLoad = {
       periodsHidden: !showsPeriods,
       successor: figuresOf(toTeacher.id),
@@ -772,11 +897,27 @@ export class TeacherHandoverService {
 
     // ------------------------------------------------------------------ what the school should know
     const absences = await tx.teacherAbsence.count({ where: { userId: fromTeacher.id, status: 'ACTIVE', endsAt: { gte: new Date(`${fromDate}T00:00:00.000Z`) } } });
+    // The walks the successor would have too little time for, over the lessons that go, as they will stand.
+    const walks = await this.masters.walksAfterTeacherChange(
+      tx,
+      basis,
+      schoolId,
+      toTeacher.id,
+      going.map(({ lesson, entry }) => ({
+        id: lesson.id,
+        academicYearId: dto.academicYearId,
+        dayOfWeek: lesson.dayOfWeek,
+        roomId: lesson.roomId,
+        isParked: lesson.isParked,
+        ...teachersAfter(lesson, fromTeacher.id, toTeacher.id),
+        startDate: entry.cutFrom === null ? lesson.startDate : new Date(`${entry.cutFrom}T00:00:00.000Z`),
+      })),
+    );
     const mode = await publishModeOf(tx, schoolId);
     const facts = await readDirectReachFacts(tx, dto.academicYearId);
     const notes: HandoverNote[] = [];
     const note = (code: HandoverNoteCode, params: Record<string, string | number> = {}) => notes.push({ code, params });
-    const goingLessons = lessons.filter((lesson) => lesson.selected && lesson.status !== 'ENDED');
+    const goingLessons = lessons.filter((lesson) => lesson.selected && (lesson.status === 'GOES' || lesson.status === 'CLASH'));
     const countOf = (test: (lesson: HandoverLesson) => boolean): number => goingLessons.filter(test).length;
     if (dto.fromDate < yearStart) note('DATE_BEFORE_YEAR', { start: yearStart });
     if (fromDate < today) note('DATE_IN_PAST', { today });
@@ -794,12 +935,15 @@ export class TeacherHandoverService {
     const shared = moving.filter(({ lesson }) => lesson.extraGroups.length > 0).length;
     if (shared > 0) note('SHARED_LESSONS', { count: shared });
     for (const warning of lunchWarnings) note('LUNCH_BREAK_TAKEN', warning.params);
+    for (const walk of walks) note('TRAVEL_TIME_SHORT', walk.params);
     for (const post of posts) if (post.selected && post.status === 'ON_POST') note('POST_KEPT_SHARED', { group: post.groupName, subject: post.subjectName });
     const keptClasses = classes.filter((row) => row.selected && row.blocked !== null).length;
     if (keptClasses > 0) note('CLASSES_KEPT', { count: keptClasses });
     if (calendar.manual > 0) note('MANUAL_ROWS', { count: calendar.manual });
     if (calendar.leavingSubstitutes > 0) note('LEAVING_SUBSTITUTES', { count: calendar.leavingSubstitutes });
     if (absences > 0) note('LEAVING_ABSENCES', { count: absences });
+    if (firstAbsent !== null) note('SUCCESSOR_ABSENT', { count: absentRows, first: firstAbsent });
+    if (!showsPeriods && fromDateFindings.some((finding) => finding.mode === 'REFUSE' && !notQualified(finding))) note('REFUSED_ON_WHOLE_YEAR');
     if (mode === 'DRAFT') note('DRAFT_ROWS_FOLLOW_PUBLISH');
     if (facts !== null && mustAsk(mode, facts) && calendar.takenOver + calendar.becomesOrdinary + calendar.manual > 0) {
       note('DIRECT_ASK', { validFrom: facts.validFrom, validTo: facts.validTo });
@@ -811,6 +955,7 @@ export class TeacherHandoverService {
     if (read.length > 0) await recordRead(tx, 'EMPLOYMENT', read, user.channel);
     // How many absences the leaving teacher has ahead is a fact about their absences: the läsloggen says who read it.
     if (absences > 0) await recordRead(tx, 'STAFF_ABSENCES', [fromTeacher.id], user.channel);
+    if (firstAbsent !== null) await recordRead(tx, 'STAFF_ABSENCES', [toTeacher.id], user.channel);
 
     return {
       academicYearId: dto.academicYearId,
@@ -824,6 +969,7 @@ export class TeacherHandoverService {
         posts: movedPosts.size,
         lessons: goingLessons.length,
         lessonsClashing: countOf((lesson) => lesson.status === 'CLASH'),
+        lessonsGoing: countOf((lesson) => lesson.status === 'GOES'),
         duties: duties.filter((duty) => duty.selected && duty.action !== 'ENDED').length,
         shifts: shifts.filter((shift) => shift.selected && shift.action !== 'ENDED').length,
         classes: classes.filter((row) => row.selected && row.blocked === null).length,
@@ -850,13 +996,6 @@ function chosen(ids: readonly string[] | undefined, own: readonly string[]): Set
     throw new BadRequestException({ message: 'Valet nämner något som inte är den lärarens.', code: TEACHER_HANDOVER_SELECTION_UNKNOWN });
   }
   return new Set(ids);
-}
-
-/** A stretch's target says when the tjänst changes: a reader who may not see that gets the figure from the date without it (hr-visibility.ts). */
-function hideFromDate(figure: LoadFigure, input: Parameters<typeof loadFigureOf>[0], userId: string, showsPeriods: boolean): LoadFigure {
-  if (showsPeriods) return figure;
-  const employment = input.employments.find((row) => row.userId === userId);
-  return employment && (employment.periods ?? []).length > 0 ? { ...figure, target: null } : figure;
 }
 
 interface Invigilation {
@@ -899,11 +1038,6 @@ async function examConflictsOf(
     select: { startsAt: true, endsAt: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } },
     orderBy: { startsAt: 'asc' },
   });
-  const wall = (instant: Date): { clock: string; time: Date } => {
-    const minute = localMinutes(instant, args.timezone);
-    const clockText = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
-    return { clock: clockText, time: new Date(`1970-01-01T${clockText}:00.000Z`) };
-  };
   for (const row of ahead) {
     const span = timeOf.get(row.sitting.bookingId!)!;
     const date = localDateOf(span.startsAt, args.timezone);
@@ -913,12 +1047,12 @@ async function examConflictsOf(
         .filter((other) => overlaps(timeOf.get(other.sitting.bookingId!)!))
         .map((other): HandoverConflict => {
           const held = timeOf.get(other.sitting.bookingId!)!;
-          return { kind: 'EXAM', label: other.sitting.exam.name, startDate: date, startTime: wall(held.startsAt).clock, endTime: wall(held.endsAt).clock };
+          return { kind: 'EXAM', label: other.sitting.exam.name, startDate: date, startTime: wall(held.startsAt, args.timezone).clock, endTime: wall(held.endsAt, args.timezone).clock };
         }),
       ...lessons
         .filter(overlaps)
-        .map((lesson): HandoverConflict => ({ kind: 'LESSON', subjectName: lesson.subject.name, groupName: lesson.studentGroup.name, startDate: date, startTime: wall(lesson.startsAt).clock, endTime: wall(lesson.endsAt).clock })),
-      ...args.unavailable(weekdayOf(date), { startTime: wall(span.startsAt).time, endTime: wall(span.endsAt).time }).map((hit) => ({ ...hit, startDate: date })),
+        .map((lesson): HandoverConflict => ({ kind: 'LESSON', subjectName: lesson.subject.name, groupName: lesson.studentGroup.name, startDate: date, startTime: wall(lesson.startsAt, args.timezone).clock, endTime: wall(lesson.endsAt, args.timezone).clock })),
+      ...args.unavailable(weekdayOf(date), { startTime: wall(span.startsAt, args.timezone).time, endTime: wall(span.endsAt, args.timezone).time }).map((hit) => ({ ...hit, startDate: date })),
     ];
     out.set(row.examId, [...(out.get(row.examId) ?? []), ...found]);
   }
@@ -940,6 +1074,7 @@ function conflictOf(obstacle: TeacherObstacle): HandoverConflict {
       return other
         ? {
             kind: obstacle.kind,
+            ...(obstacle.minutes === undefined ? {} : { minutes: obstacle.minutes }),
             subjectName: other.subjectName,
             groupName: other.groupName,
             dayOfWeek: other.dayOfWeek,
@@ -949,7 +1084,7 @@ function conflictOf(obstacle: TeacherObstacle): HandoverConflict {
             startDate: asDayOrNull(other.startDate),
             endDate: asDayOrNull(other.endDate),
           }
-        : { kind: obstacle.kind };
+        : { kind: obstacle.kind, ...(obstacle.minutes === undefined ? {} : { minutes: obstacle.minutes }) };
     }
     case 'UNAVAILABLE':
       return { kind: 'UNAVAILABLE' };

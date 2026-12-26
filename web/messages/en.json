@@ -341,6 +341,7 @@
       "TEACHER_DUTY_BLOCK_IS_THE_ADMINS": "The time is blocked by a duty and is changed by an administrator, through the duty.",
       "TEACHER_DUTY_BLOCK_MISMATCH": "The time is blocked by a duty and must remain a recurring unavailability for the duty's own teacher. Change or remove it through the duty.",
       "TEACHER_HANDOVER_DATE_AFTER_YEAR": "The date is after the school year ends, {end}.",
+      "TEACHER_HANDOVER_LESSON_ON_POST": "The lesson belongs to a post and is chosen through it.",
       "TEACHER_HANDOVER_SAME_TEACHER": "The successor is the same person as the one leaving.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "The selection names something that is no longer that teacher's. Load the page again.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "The successor must be an active teacher.",

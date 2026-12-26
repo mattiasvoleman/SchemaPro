@@ -341,6 +341,7 @@
       "TEACHER_DUTY_BLOCK_IS_THE_ADMINS": "Tiden är blockerad av ett uppdrag och ändras av en administratör, genom uppdraget.",
       "TEACHER_DUTY_BLOCK_MISMATCH": "Tiden är blockerad av ett uppdrag och måste förbli en återkommande otillgänglighet för uppdragets egen lärare. Ändra eller ta bort den genom uppdraget.",
       "TEACHER_HANDOVER_DATE_AFTER_YEAR": "Datumet ligger efter läsårets slut, {end}.",
+      "TEACHER_HANDOVER_LESSON_ON_POST": "Lektionen hör till en post och väljs genom den.",
       "TEACHER_HANDOVER_SAME_TEACHER": "Efterträdaren är samma person som den som slutar.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "Valet nämner något som inte längre är den lärarens. Läs in sidan igen.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "Efterträdaren ska vara en aktiv lärare.",

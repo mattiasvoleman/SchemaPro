@@ -96,6 +96,19 @@ export function handoverInput(args: HandoverLoadArgs): LoadInput {
 /** The year of `input` from the date: what the standardvecka, the stretches and a behörighet's window are read in. */
 export const fromDateInput = (input: LoadInput, fromDate: string): LoadInput => ({ ...input, year: { ...input.year, startDate: fromDate } });
 
+/** The whole year as the handover really leaves it: a row that changes hands is the old one up to the day before the date and the new one from it. */
+export function splitYearInput(before: LoadInput, after: LoadInput, requirementIds: ReadonlySet<string>, fromDate: string): LoadInput {
+  const changed = new Map(after.requirements.filter((row) => requirementIds.has(row.id)).map((row) => [row.id, row]));
+  const requirements = before.requirements.flatMap((row): LoadRequirement[] => {
+    const next = changed.get(row.id);
+    if (!next) return [row];
+    const start = row.startDate && row.startDate > fromDate ? row.startDate : fromDate;
+    const kept = !row.startDate || row.startDate < fromDate ? [{ ...row, endDate: dayBefore(fromDate) }] : [];
+    return [...kept, { ...next, startDate: start }];
+  });
+  return { ...after, year: before.year, requirements };
+}
+
 export interface LoadFigure {
   /** The counted minutes a week. */
   minutes: number;
@@ -150,10 +163,10 @@ export function judgeHandover(args: {
   policy: CheckPolicy;
   scopeVersions?: readonly ScopeVersion[];
   /**
-   * The successor's post changes during the WHOLE year and the reader may not see how: judge by the stretches also when the years given here begin after the last change. The plain finding
-   * names the target, which is the tjänst %, and where it appears says when the period ended.
+   * The inputs the ordinance's span is judged on. The span is a limit on the YEAR's hours, so it cannot be asked of a year cut short at the date: what the successor has before the date
+   * would be gone from the sum. Absent: `before` and `after`.
    */
-  hiddenStretches?: boolean;
+  scopeYear?: { before: LoadInput; after: LoadInput };
 }): HandoverFinding[] {
   const { before, after, toId, policy } = args;
   const findings: HandoverFinding[] = [];
@@ -183,7 +196,7 @@ export function judgeHandover(args: {
   const employment = after.employments.find((row) => row.userId === toId) ?? null;
   if (policy.overAllocationMode !== 'OFF') {
     const load =
-      employment !== null && (args.hiddenStretches === true || changesDuringYear(employment, after.year))
+      employment !== null && changesDuringYear(employment, after.year)
         ? overTargetFindingByStretch({ policy, employment, userId: toId, role: 'TEACHER', before: stretchLoads(before, employment), after: stretchLoads(after, employment) })
         : overTargetFinding({
             policy,
@@ -200,8 +213,8 @@ export function judgeHandover(args: {
       policy,
       userId: toId,
       role: 'TEACHER',
-      before: scopeOfTeacher(before, args.scopeVersions, toId),
-      after: scopeOfTeacher(after, args.scopeVersions, toId),
+      before: scopeOfTeacher(args.scopeYear?.before ?? before, args.scopeVersions, toId),
+      after: scopeOfTeacher(args.scopeYear?.after ?? after, args.scopeVersions, toId),
     });
     if (scope) findings.push({ ...scope, requirementIds: gained });
   }

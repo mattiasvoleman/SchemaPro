@@ -192,6 +192,30 @@ describe('what the handover is told', () => {
     expect(coFindings[0]!.params).toMatchObject({ role: 'CO_TEACHER' });
   });
 
+  it('asks a behörighet of a share the successor gains in the teacher’s role', () => {
+    const shared = input({ requirements: [post('a', OTHER, { shares: [{ teacherId: FROM, lessonsPerWeek: 2, minutesPerLesson: 60 } as never] })], qualifications: [{ userId: TO, subjectId: 'other-subject', minGradeLevel: 7, maxGradeLevel: 9, validFrom: null, validTo: null, basis: 'LEGITIMATION' } as never] });
+    const later = handoverInput(args({ input: shared, requirementIds: new Set(['a']) }));
+    const findings = judgeHandover({ before: shared, after: later, toId: TO, requirementIds: new Set(['a']), policy: { ...policy, overAllocationMode: 'OFF' } });
+    expect(findings.map((finding) => [finding.code, finding.params.role])).toEqual([[STAFF_TEACHER_NOT_QUALIFIED, 'TEACHER']]);
+  });
+
+  it('judges no load when no post goes over, though an uppdrag does', () => {
+    const tight = input({ employments: [employment(FROM), employment(TO, { teachingTargetMinutesPerWeek: 300 })] });
+    const later = handoverInput(args({ input: tight, requirementIds: new Set(), duties: [duty('d', FROM)], dutyIds: new Set(['d']) }));
+    expect(judgeHandover({ before: tight, after: later, toId: TO, requirementIds: new Set(), policy })).toEqual([]);
+  });
+
+  it('answers a reader without the periods with the worst stretch’s verdict, not the year’s', () => {
+    // 300 minutes a week against 150 until January and 600 after: over in the first stretch, under the year's weighted target.
+    const changed = input({
+      requirements: [post('c', TO)],
+      employments: [employment(TO, { periods: [{ validFrom: '2026-08-17', validTo: '2027-01-10', employmentPercent: 25, reductionPercent: 0, teachingTargetMinutesPerWeek: 150 }] })],
+    });
+    const figure = loadFigureOf(changed, TO, false);
+    expect(figure.target).toBeGreaterThan(figure.minutes);
+    expect(figure.status).toBe('OVER');
+  });
+
   it('is silent for posts the successor already had', () => {
     expect(judgeHandover({ before: after, after, toId: TO, requirementIds: new Set(['a', 'b']), policy })).toEqual([]);
   });
@@ -207,13 +231,13 @@ describe('what the handover is told', () => {
     expect(judgeHandover({ before: fromDateInput(changed, '2027-01-11'), after: fromDateInput(changedAfter, '2027-01-11'), ...scoped })).toEqual([]);
   });
 
-  it('names no figure to a reader without the periods, also from a date after the last of them', () => {
+  it('names no figure to a reader without the periods', () => {
     const changed = input({
       employments: [employment(FROM), employment(TO, { periods: [{ validFrom: '2026-08-17', validTo: '2027-01-10', employmentPercent: 25, reductionPercent: 0, teachingTargetMinutesPerWeek: 150 }] })],
     });
     const later = handoverInput(args({ input: changed }));
     const scoped = { toId: TO, requirementIds: new Set(['a', 'b']), policy: { ...policy, qualificationMode: 'OFF' as const, showsPeriods: false } };
-    const findings = judgeHandover({ before: fromDateInput(changed, '2027-01-11'), after: fromDateInput(later, '2027-01-11'), ...scoped, hiddenStretches: true });
+    const findings = judgeHandover({ before: changed, after: later, ...scoped });
     expect(findings.map((finding) => finding.code)).toEqual(['STAFF_TEACHER_OVER_TARGET_HIDDEN']);
     expect(findings[0]!.params).not.toHaveProperty('target');
     expect(findings[0]!.params).not.toHaveProperty('limit');

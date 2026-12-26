@@ -6,9 +6,10 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
 import { schoolTimezone } from '../cover/cover-context';
 import type { PrismaService } from '../database/prisma.service';
+import type { ScopeVersion } from '../staffing/assignment-scope';
 import { mustAsk, readDirectReachFacts } from '../publication/direct-reach';
 import { publishModeOf } from '../publication/publish-mode';
-import { readScopeVersions } from '../staffing/assignment-scope-reader';
+import { readScopeVersions, withScopeAssessments } from '../staffing/assignment-scope-reader';
 import { readLoadInput } from '../staffing/load-input';
 import { readCheckPolicy } from '../staffing/staffing-enforcement';
 import { DEFAULT_LOAD_POLICY, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
@@ -20,7 +21,7 @@ jest.mock('../access-log/access-log', () => ({ recordRead: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ readDirectReachFacts: jest.fn(), mustAsk: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ publishModeOf: jest.fn() }));
-jest.mock('../staffing/assignment-scope-reader', () => ({ readScopeVersions: jest.fn() }));
+jest.mock('../staffing/assignment-scope-reader', () => ({ readScopeVersions: jest.fn(), withScopeAssessments: jest.fn(async (_tx: unknown, input: unknown) => input) }));
 jest.mock('../staffing/load-input', () => ({ readLoadInput: jest.fn() }));
 jest.mock('../staffing/staffing-enforcement', () => ({ readCheckPolicy: jest.fn(), batchedQualificationSource: jest.fn(() => ({})), lessonQualificationFindings: jest.fn(async () => []) }));
 jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn() }));
@@ -99,9 +100,13 @@ const master = (id: string, over: Record<string, unknown> = {}) => ({
 const successorLesson = master('l5', { teacherId: TO, studentGroupId: 'group-8A', studentGroup: { name: '8A', gradeLevel: 8 }, startTime: time('15:00'), endTime: time('16:00') });
 
 const row = (over: Record<string, unknown> = {}) => ({
+  id: 'c1',
   date: day('2027-01-18'),
   startsAt: instant('2027-01-18T07:00:00'),
+  endsAt: instant('2027-01-18T08:00:00'),
   status: 'SCHEDULED',
+  subjectId: 'subject-Matematik',
+  studentGroupId: 'group-7A',
   masterLessonId: 'l1',
   teachers: [{ teacherId: FROM, role: 'LEAD' }],
   _count: { attendanceRecords: 0 },
@@ -113,6 +118,9 @@ interface World {
   year: unknown;
   lessons: unknown[];
   rows: unknown[];
+  /** The dated rows the successor is on, and their absences. */
+  successorRows: unknown[];
+  successorAbsences: unknown[];
   absences: number;
 }
 
@@ -140,6 +148,8 @@ function world(): World {
       row({ masterLessonId: null, teachers: [{ teacherId: FROM, role: 'SUBSTITUTE' }] }),
       row({ masterLessonId: 'l99', teachers: [{ teacherId: OTHER, role: 'LEAD' }] }),
     ],
+    successorRows: [],
+    successorAbsences: [],
     absences: 1,
   };
 }
@@ -197,7 +207,8 @@ function txOf(data: World) {
         { userId: FROM, studentGroupId: 'group-7B' },
       ]),
     },
-    studentGroup: { findMany: jest.fn(async () => [{ id: 'group-7A', name: '7A' }, { id: 'group-7B', name: '7B' }]) },
+    studentGroup: { findMany: jest.fn(async () => [{ id: 'group-7A', name: '7A' }, { id: 'group-7B', name: '7B' }, { id: 'group-8A', name: '8A' }]) },
+    subject: { findMany: jest.fn(async () => [{ id: 'subject-Matematik', name: 'Matematik' }, { id: 'subject-NO', name: 'NO' }]) },
     examInvigilator: {
       findMany: jest.fn(async () => [
         { teacherId: FROM, examId: 'e1', sitting: { bookingId: null, exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } },
@@ -208,8 +219,8 @@ function txOf(data: World) {
       findMany: jest.fn(async (args: { where: { id?: unknown } }) => (args.where.id ? [successorLesson] : data.lessons)),
     },
     schoolBreak: { findMany: jest.fn(async () => [{ startDate: day('2027-02-22'), endDate: day('2027-02-26'), minGradeLevel: null, maxGradeLevel: null }]) },
-    calendarLesson: { findMany: jest.fn(async () => data.rows) },
-    teacherAbsence: { count: jest.fn(async () => data.absences) },
+    calendarLesson: { findMany: jest.fn(async (args: { where: { status?: unknown } }) => (args.where.status ? data.successorRows : data.rows)) },
+    teacherAbsence: { count: jest.fn(async () => data.absences), findMany: jest.fn(async () => data.successorAbsences) },
     availabilityConstraint: { findMany: jest.fn(async () => []) },
     roomBooking: { findMany: jest.fn(async () => []) },
   };
@@ -218,17 +229,19 @@ function txOf(data: World) {
 const admin = { role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', schoolId: 'school', userId: OTHER, channel: 'WEB' } as unknown as AuthenticatedUser;
 
 const findConflicts = jest.fn();
+const walksAfterTeacherChange = jest.fn();
 
 function service(data: World = world()) {
   const tx = txOf(data);
   const prisma = { withRls: jest.fn(async (_user: unknown, fn: (tx: unknown) => unknown) => fn(tx)) } as unknown as PrismaService;
-  return { tx, service: new TeacherHandoverService(prisma, { findConflicts, readWholeDay: jest.fn(async () => []) } as unknown as MasterLessonsService) };
+  return { tx, service: new TeacherHandoverService(prisma, { findConflicts, readWholeDay: jest.fn(async () => []), walksAfterTeacherChange } as unknown as MasterLessonsService) };
 }
 
 const dto = (over: Partial<HandoverPreviewDto> = {}): HandoverPreviewDto => ({ academicYearId: YEAR, fromTeacherId: FROM, toTeacherId: TO, fromDate: '2027-01-11', ...over });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  walksAfterTeacherChange.mockResolvedValue([]);
   findConflicts.mockImplementation(async (_tx: unknown, _basis: unknown, lesson: { id: string }) =>
     lesson.id === 'l1'
       ? [
@@ -281,7 +294,7 @@ describe('pröva en överlämning', () => {
     // The clash rule's answers about the teacher, and nothing about rooms or groups.
     expect(preview.lessons[0]!.conflicts).toEqual([
       { kind: 'LESSON', subjectName: 'Matematik', groupName: '8A', dayOfWeek: 1, startTime: '15:00', endTime: '16:00', recurrence: 'ALL_WEEKS', startDate: null, endDate: null },
-      { kind: 'CHANGEOVER', subjectName: 'Matematik', groupName: '8A', dayOfWeek: 1, startTime: '15:00', endTime: '16:00', recurrence: 'ALL_WEEKS', startDate: null, endDate: null },
+      { kind: 'CHANGEOVER', minutes: 10, subjectName: 'Matematik', groupName: '8A', dayOfWeek: 1, startTime: '15:00', endTime: '16:00', recurrence: 'ALL_WEEKS', startDate: null, endDate: null },
       { kind: 'LESSON' },
       { kind: 'UNAVAILABLE' },
     ]);
@@ -289,7 +302,7 @@ describe('pröva en överlämning', () => {
     expect(preview.lessons[1]!.conflicts).toEqual([{ kind: 'SUPERVISION', areaName: 'Matsalen', dayOfWeek: 2, startTime: '08:30', endTime: '08:50', startDate: null, endDate: null }]);
     // The successor was asked as the teacher over the weeks from the date, without the co-teacher, the room or the pupils.
     expect(findConflicts.mock.calls[0]![3]).toMatchObject({ teacherId: TO, coTeacherId: null, roomId: null, startDate: day('2027-01-11') });
-    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, duties: 1, shifts: 1, classes: 2, exams: 1 });
+    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, lessonsGoing: 1, duties: 1, shifts: 1, classes: 2, exams: 1 });
   });
 
   it('says which duties, passes, classes and exams go along, and what stands in their way', async () => {
@@ -322,14 +335,14 @@ describe('pröva en överlämning', () => {
     const { service: handover } = service();
     const preview = await handover.preview(dto(), admin);
     // Six rows are of the lesson that clashes; the two of no lesson are hand-made and a substitute; the one of another teacher's lesson stays.
-    expect(preview.calendar).toEqual({ takenOver: 0, becomesOrdinary: 0, otherSubstitute: 0, passed: 0, passedWithAttendance: 0, manual: 1, leavingSubstitutes: 1, cancelled: 0, clashing: 5, staying: 1 });
+    expect(preview.calendar).toEqual({ takenOver: 0, becomesOrdinary: 0, otherSubstitute: 0, passed: 0, passedWithAttendance: 0, manual: 1, leavingSubstitutes: 1, cancelled: 0, clashing: 5, busy: 0, staying: 1, busyRows: [] });
   });
 
   it('counts the dated lessons: the vikarie who becomes ordinary, the one who stays, the passed and the hand-made', async () => {
     findConflicts.mockResolvedValue([]);
     const { service: handover } = service();
     const preview = await handover.preview(dto(), admin);
-    expect(preview.calendar).toEqual({ takenOver: 1, becomesOrdinary: 1, otherSubstitute: 1, passed: 2, passedWithAttendance: 1, manual: 1, leavingSubstitutes: 1, cancelled: 0, clashing: 0, staying: 1 });
+    expect(preview.calendar).toEqual({ takenOver: 1, becomesOrdinary: 1, otherSubstitute: 1, passed: 2, passedWithAttendance: 1, manual: 1, leavingSubstitutes: 1, cancelled: 0, clashing: 0, busy: 0, staying: 1, busyRows: [] });
   });
 
   it('notes what the school should know', async () => {
@@ -393,7 +406,7 @@ describe('pröva en överlämning', () => {
   it('moves nothing when nothing is chosen', async () => {
     const { service: handover } = service();
     const preview = await handover.preview(dto({ requirementIds: [], dutyIds: [], supervisionShiftIds: [], classGroupIds: [], examIds: [] }), admin);
-    expect(preview.summary).toEqual({ posts: 0, lessons: 0, lessonsClashing: 0, duties: 0, shifts: 0, classes: 0, exams: 0 });
+    expect(preview.summary).toEqual({ posts: 0, lessons: 0, lessonsClashing: 0, lessonsGoing: 0, duties: 0, shifts: 0, classes: 0, exams: 0 });
     expect(findConflicts).not.toHaveBeenCalled();
     expect(preview.notes.map((note) => note.code)).not.toContain('PLANNED_LOAD_WHOLE_YEAR');
   });
@@ -441,9 +454,11 @@ describe('pröva en överlämning', () => {
     const { service: handover } = service();
     const preview = await handover.preview(dto(), planner);
     expect(preview.load.periodsHidden).toBe(true);
-    expect(preview.load.successor.fromDate.target).toBeNull();
-    expect(preview.load.successor.year.target).not.toBeNull();
-    expect(preview.load.leaving.fromDate.target).toBeNull();
+    // The figure from the date is the year's, whatever the date: a verdict that changes where a period ends says when it ends.
+    expect(preview.load.successor.fromDate).toEqual(preview.load.successor.year);
+    const later = await handover.preview(dto({ fromDate: '2027-02-01' }), planner);
+    expect(later.load.successor.fromDate).toEqual(preview.load.successor.fromDate);
+    expect(later.canRun).toBe(preview.canRun);
   });
 
   it('refuses a handover that cannot be asked', async () => {
@@ -539,6 +554,10 @@ describe('pröva en överlämning', () => {
       ['l1', false, true],
       ['l9', true, false],
     ]);
+    // The post stays, so its lesson does: Generera would lay it back from the post.
+    expect(none.lessons[0]).toMatchObject({ status: 'ON_POST', conflicts: [] });
+    expect(none.summary).toMatchObject({ lessons: 0, lessonsGoing: 0 });
+    expect(findConflicts).not.toHaveBeenCalled();
     const named = await handover.preview(dto({ requirementIds: [], lessonIds: ['l9'] }), admin);
     expect(named.lessons.map((lesson) => lesson.selected)).toEqual([false, true]);
   });
@@ -589,13 +608,15 @@ describe('pröva en överlämning', () => {
       { id: 'b3', startsAt: instant('2027-03-03T09:30:00'), endsAt: instant('2027-03-03T10:30:00') },
       { id: 'b4', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') },
     ] as never);
-    const dated = jest.fn(async (args: { where: { status?: unknown } }) =>
-      args.where.status
+    const dated = jest.fn(async (args: { where: { status?: { not?: unknown; in?: unknown } } }) =>
+      args.where.status?.not
         ? [
             { startsAt: instant('2027-03-03T09:45:00'), endsAt: instant('2027-03-03T10:45:00'), subject: { name: 'NO' }, studentGroup: { name: '8A' } },
             { startsAt: instant('2027-03-03T10:00:00'), endsAt: instant('2027-03-03T11:00:00'), subject: { name: 'Bild' }, studentGroup: { name: '8B' } },
           ]
-        : data.rows,
+        : args.where.status
+          ? []
+          : data.rows,
     );
     tx.calendarLesson.findMany = dated as never;
     tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 3, startTime: time('10:30'), endTime: time('12:00') }] as never);
@@ -668,5 +689,330 @@ describe('pröva en överlämning', () => {
     data.users = [{ ...(data.users[0] as object), isActive: false, deactivatedAt: instant('2026-12-01T10:00:00') }, data.users[1]];
     const { service: handover } = service(data);
     await expect(handover.preview(dto(), admin)).resolves.toMatchObject({ canRun: true });
+  });
+});
+
+/** 3 § p. 2 of SFS 2026:1487, årskurs 7–9: 500–600 hours of teaching a year, taken to hold for the spec's year. */
+const SCOPE: ScopeVersion = {
+  code: 'SFS_2026_1487',
+  sfs: 'SFS 2026:1487',
+  title: 'Förordningen om undervisningsuppdragets omfattning',
+  validFrom: '2020-01-01',
+  validTo: null,
+  source: '',
+  bands: [{ schoolForm: 'GRUNDSKOLA', gradeNumbering: 'NIOARIG', gradeFrom: 7, gradeTo: 9, teachingHoursLow: 500, teachingHoursHigh: 600, planningFloorPercent: 100, teachingSection: '3 § p. 2', planningSection: '4 § p. 1', note: null }],
+};
+
+type PolicyOver = Partial<Awaited<ReturnType<typeof readCheckPolicy>>>;
+
+const policyOf = (over: PolicyOver): void => {
+  jest.mocked(readCheckPolicy).mockImplementation(async (_tx, _school, showsPeriods) => ({
+    qualificationMode: 'OFF',
+    overAllocationMode: 'OFF',
+    overAllocationTolerancePercent: 0,
+    fullTimeTeachingMinutesPerWeek: 600,
+    assignmentScopeMode: 'OFF',
+    unstaffedGeneration: 'ALLOW',
+    showsPeriods,
+    ...over,
+  }));
+};
+
+const loadOf = (input: LoadInput): void => {
+  jest.mocked(readLoadInput).mockResolvedValue({ year: {}, input } as unknown as Awaited<ReturnType<typeof readLoadInput>>);
+};
+
+const planner = { ...admin, adminProfile: 'SCHEMALAGGARE', hrRead: false } as unknown as AuthenticatedUser;
+
+/** Every day of the spec's year. */
+const yearDays = (): string[] => {
+  const days: string[] = [];
+  for (let at = day('2026-08-17'); at <= day('2027-06-11'); at = new Date(at.getTime() + 86_400_000)) days.push(at.toISOString().slice(0, 10));
+  return days;
+};
+
+describe('pröva en överlämning: the ordinance’s span is a limit on the year', () => {
+  // The successor has 12 hours a week of their own all year, 516 of the 43 weeks; the leaving teacher's post is 8 a week.
+  const own = (): LoadInput => ({
+    ...loadInput(),
+    requirements: [requirement('r1', '7A', 'Matematik', { lessonsPerWeek: 8 }), requirement('r4', '8A', 'Matematik', { teacherId: TO, lessonsPerWeek: 12 })],
+  });
+
+  it.each([
+    ['2026-08-17', '860'],
+    ['2027-01-11', '692'],
+  ])('counts the successor’s own hours before the date: from %s the year is %s hours and refused', async (fromDate, hours) => {
+    loadOf(own());
+    jest.mocked(readScopeVersions).mockResolvedValue([SCOPE]);
+    policyOf({ assignmentScopeMode: 'REFUSE' });
+    const data = world();
+    data.lessons = [];
+    const { service: handover, tx } = service(data);
+    tx.teacherDuty.findMany.mockResolvedValue([] as never);
+    tx.supervisionShift.findMany.mockResolvedValue([] as never);
+    const preview = await handover.preview(dto({ fromDate }), admin);
+    expect(preview.canRun).toBe(false);
+    expect(preview.load.fromDateFindings).toEqual([expect.objectContaining({ code: 'STAFF_TEACHER_OVER_SCOPE', mode: 'REFUSE', params: expect.objectContaining({ hours }) })]);
+  });
+
+  it('warns and refuses nothing where the rektor has registered an exception for the successor, as the write does', async () => {
+    loadOf(own());
+    jest.mocked(readScopeVersions).mockResolvedValue([SCOPE]);
+    policyOf({ assignmentScopeMode: 'REFUSE' });
+    jest.mocked(withScopeAssessments).mockImplementationOnce(async (_tx, input) => ({
+      ...input,
+      scopeAssessments: new Map([[TO, { levelHours: null, exceptionKind: 'SMALL_GROUP' as const, ownInitiativeOn: null, note: null, decidedAt: '2026-08-01T00:00:00.000Z' }]]),
+    }));
+    const data = world();
+    data.lessons = [];
+    const preview = await service(data).service.preview(dto(), admin);
+    expect(preview.canRun).toBe(true);
+    expect(preview.load.fromDateFindings).toEqual([expect.objectContaining({ code: 'STAFF_TEACHER_OVER_SCOPE', mode: 'WARN' })]);
+    expect(withScopeAssessments).toHaveBeenCalledWith(expect.anything(), expect.anything(), [SCOPE], YEAR);
+  });
+});
+
+describe('pröva en överlämning: without HR-läs the date says nothing about the tjänst', () => {
+  // A period in the successor's post, a post and an uppdrag that end in the year, and both the load and the span refused.
+  const changing = (): LoadInput => ({
+    ...loadInput(),
+    employments: [
+      {
+        userId: TO,
+        employmentPercent: 100,
+        reductionPercent: 0,
+        contractKind: 'FERIE',
+        teachingTargetMinutesPerWeek: 700,
+        signature: null,
+        periods: [{ validFrom: '2027-01-31', validTo: '2027-03-29', employmentPercent: 37, reductionPercent: 0, teachingTargetMinutesPerWeek: 260 }],
+      },
+    ],
+    requirements: [
+      requirement('r1', '7A', 'Matematik'),
+      requirement('r2', '7B', 'NO', { teacherId: OTHER, coTeacherId: FROM }),
+      requirement('r3', '7C', 'Bild', { endDate: '2026-12-18', lessonsPerWeek: 8 }),
+      requirement('r4', '8A', 'Matematik', { teacherId: TO, lessonsPerWeek: 9 }),
+    ],
+  });
+
+  /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
+  const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
+    const { fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
+    return {
+      ...rest,
+      notes: notes.filter((note) => !ofTheDate.includes(note.code)),
+      posts: posts.map(({ status: _status, ...post }) => post),
+      duties: duties.map(({ action: _action, conflicts: _conflicts, ...duty }) => duty),
+      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, ...shift }) => shift),
+    };
+  };
+
+  const answers = async (user: AuthenticatedUser, over: Partial<HandoverPreviewDto>): Promise<Set<string>> => {
+    const { service: handover } = service();
+    const seen = new Set<string>();
+    for (const fromDate of yearDays()) seen.add(JSON.stringify(beyondLessons(await handover.preview(dto({ ...over, fromDate }), user))));
+    return seen;
+  };
+
+  beforeEach(() => {
+    loadOf(changing());
+    jest.mocked(readScopeVersions).mockResolvedValue([SCOPE]);
+    policyOf({ overAllocationMode: 'REFUSE', assignmentScopeMode: 'REFUSE' });
+    findConflicts.mockResolvedValue([]);
+  });
+
+  it.each([
+    ['everything', {}],
+    ['one post', { requirementIds: ['r1'] }],
+    ['the post that ends', { requirementIds: ['r3'] }],
+    ['a co-taught post, no uppdrag, no pass', { requirementIds: ['r2'], dutyIds: [], supervisionShiftIds: [] }],
+    ['uppdrag and passes only', { requirementIds: [] }],
+  ])('answers the same on every day of the year: %s', async (_name, selection) => {
+    expect((await answers(planner, selection)).size).toBe(1);
+  });
+
+  it('answers a reader with HR-läs by the date, which is what the sweep would see', async () => {
+    expect((await answers(admin, {})).size).toBeGreaterThan(1);
+  });
+
+  it('says that a no on the load or the span may be another answer to somebody who sees the employments', async () => {
+    const note = { code: 'REFUSED_ON_WHOLE_YEAR', params: {} };
+    const { service: handover } = service();
+    const told = await handover.preview(dto(), planner);
+    expect(told.canRun).toBe(false);
+    expect(told.notes).toContainEqual(note);
+    // Not to the reader who sees them, and not beside a yes.
+    expect((await handover.preview(dto(), admin)).notes).not.toContainEqual(note);
+    policyOf({ overAllocationMode: 'WARN', assignmentScopeMode: 'WARN' });
+    const warned = await handover.preview(dto(), planner);
+    expect(warned.canRun).toBe(true);
+    expect(warned.notes).not.toContainEqual(note);
+  });
+});
+
+describe('pröva en överlämning: nobody is put on two dated lessons at once', () => {
+  const lesson = (id: string, over: Record<string, unknown> = {}) => row({ id, ...over });
+  // The successor's lesson 08:30–09:30 in Stockholm, over the second half of the leaving teacher's 08:00–09:00.
+  const theirs = (over: Record<string, unknown> = {}) => ({
+    id: 's1',
+    date: day('2027-01-18'),
+    startsAt: instant('2027-01-18T07:30:00'),
+    endsAt: instant('2027-01-18T08:30:00'),
+    subjectId: 'subject-NO',
+    studentGroupId: 'group-8A',
+    ...over,
+  });
+  const ask = async (rows: unknown[], successorRows: unknown[], successorAbsences: unknown[] = []) => {
+    findConflicts.mockResolvedValue([]);
+    const data = world();
+    data.lessons = [master('l1')];
+    data.rows = rows;
+    data.successorRows = successorRows;
+    data.successorAbsences = successorAbsences;
+    const made = service(data);
+    return { preview: await made.service.preview(dto(), admin), tx: made.tx };
+  };
+
+  it('leaves a row at a time the successor has a lesson, and lists it with what they have then', async () => {
+    const { preview, tx } = await ask([lesson('c1')], [theirs()]);
+    expect(preview.calendar).toMatchObject({ takenOver: 0, busy: 1 });
+    expect(preview.calendar.busyRows).toEqual([
+      { date: '2027-01-18', startTime: '08:00', endTime: '09:00', subjectName: 'Matematik', groupName: '7A', conflicts: [{ kind: 'LESSON', subjectName: 'NO', groupName: '8A', startDate: '2027-01-18', startTime: '08:30', endTime: '09:30' }] },
+    ]);
+    // The rows the vikarie rule asks of: held or to be held, any role.
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { date: { gte: day('2027-01-11'), lte: day('2027-06-11') }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: TO } } } }));
+  });
+
+  it('takes a row whose times only touch the successor’s, or are on another day', async () => {
+    const after = theirs({ startsAt: instant('2027-01-18T08:00:00'), endsAt: instant('2027-01-18T09:00:00') });
+    const before = theirs({ id: 's2', startsAt: instant('2027-01-18T06:00:00'), endsAt: instant('2027-01-18T07:00:00') });
+    const otherDay = theirs({ id: 's3', date: day('2027-01-19'), startsAt: instant('2027-01-19T07:00:00'), endsAt: instant('2027-01-19T08:00:00') });
+    const { preview } = await ask([lesson('c1')], [before, after, otherDay]);
+    expect(preview.calendar).toMatchObject({ takenOver: 1, busy: 0, busyRows: [] });
+  });
+
+  it('gives the successor one of two rows of the leaving teacher at one time', async () => {
+    const { preview } = await ask([lesson('c1'), lesson('c2', { masterLessonId: null })], []);
+    expect(preview.calendar).toMatchObject({ takenOver: 1, manual: 0, busy: 1 });
+  });
+
+  it.each([
+    ['a hand-made row', { masterLessonId: null }],
+    ['a row another stands in on beside the leaving teacher', { teachers: [{ teacherId: FROM, role: 'LEAD' }, { teacherId: OTHER, role: 'SUBSTITUTE' }] }],
+  ])('leaves %s at a busy time', async (_name, over) => {
+    const { preview } = await ask([lesson('c1', over)], [theirs()]);
+    expect(preview.calendar).toMatchObject({ takenOver: 0, manual: 0, otherSubstitute: 0, busy: 1 });
+  });
+
+  it.each([
+    ['the successor already stands in on it', { teachers: [{ teacherId: TO, role: 'SUBSTITUTE' }] }, { becomesOrdinary: 1 }],
+    ['the successor is already its second teacher', { teachers: [{ teacherId: FROM, role: 'LEAD' }, { teacherId: TO, role: 'ASSISTANT' }] }, { takenOver: 1 }],
+    ['it is cancelled', { status: 'CANCELLED' }, { cancelled: 1 }],
+    ['another stands in and the leaving teacher is not on it', { teachers: [{ teacherId: OTHER, role: 'SUBSTITUTE' }] }, { otherSubstitute: 1 }],
+  ])('counts a row as ever when %s: it books nobody', async (_name, over, counted) => {
+    const { preview } = await ask([lesson('c1', over)], [theirs()]);
+    expect(preview.calendar).toMatchObject({ ...counted, busy: 0 });
+  });
+
+  it('gives over a row in an absence of the successor’s, and says how many and the first', async () => {
+    const away = { startsAt: instant('2027-01-18T00:00:00'), endsAt: instant('2027-01-25T23:00:00') };
+    const rows = [
+      lesson('c1'),
+      lesson('c2', { date: day('2027-01-25'), startsAt: instant('2027-01-25T07:00:00'), endsAt: instant('2027-01-25T08:00:00') }),
+      // After the absence.
+      lesson('c3', { date: day('2027-02-01'), startsAt: instant('2027-02-01T07:00:00'), endsAt: instant('2027-02-01T08:00:00') }),
+      // Cancelled: nothing is held.
+      lesson('c4', { status: 'CANCELLED' }),
+    ];
+    const { preview, tx } = await ask(rows, [], [away]);
+    expect(preview.calendar).toMatchObject({ takenOver: 3, cancelled: 1, busy: 0 });
+    expect(preview.notes).toContainEqual({ code: 'SUCCESSOR_ABSENT', params: { count: 2, first: '2027-01-18' } });
+    expect(recordRead).toHaveBeenCalledWith(tx, 'STAFF_ABSENCES', [TO], 'WEB');
+    expect(tx.teacherAbsence.findMany).toHaveBeenCalledWith({ where: { userId: TO, status: 'ACTIVE', endsAt: { gt: day('2027-01-11') } }, select: { startsAt: true, endsAt: true } });
+  });
+
+  it('says nothing of the successor’s absences when no row falls in one', async () => {
+    const { preview, tx } = await ask([lesson('c1')], [], [{ startsAt: instant('2027-03-01T00:00:00'), endsAt: instant('2027-03-02T00:00:00') }]);
+    expect(preview.notes.map((note) => note.code)).not.toContain('SUCCESSOR_ABSENT');
+    expect(recordRead).not.toHaveBeenCalledWith(tx, 'STAFF_ABSENCES', [TO], 'WEB');
+  });
+});
+
+describe('pröva en överlämning: the edges', () => {
+  it('takes the year’s last day as a date', async () => {
+    await expect(service().service.preview(dto({ fromDate: '2027-06-11' }), admin)).resolves.toMatchObject({ fromDate: '2027-06-11' });
+  });
+
+  it('does not count a post over on its last day', async () => {
+    const preview = await service().service.preview(dto({ fromDate: '2026-12-18' }), admin);
+    expect(preview.posts.find((post) => post.requirementId === 'r3')).toMatchObject({ status: 'GOES' });
+  });
+
+  it('asks only of the board’s decisions that still stand', async () => {
+    const { service: handover, tx } = service();
+    await handover.preview(dto(), admin);
+    expect(tx.supervisionCover.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { shiftId: { in: ['s1'] }, endsAt: { gt: expect.any(Date) } } }));
+  });
+
+  it('holds an uppdrag that has not begun against the successor’s week from its own first day', async () => {
+    const data = world();
+    // The successor's lesson ends in January; the uppdrag begins in March.
+    data.lessons = [master('l5', { teacherId: TO, studentGroupId: 'group-8A', studentGroup: { name: '8A', gradeLevel: 8 }, startTime: time('15:00'), endTime: time('16:00'), endDate: day('2027-01-31') })];
+    const { service: handover, tx } = service(data);
+    tx.teacherDuty.findMany.mockResolvedValue([
+      { id: 'd1', userId: FROM, kind: 'OTHER', label: 'Vår', minutesPerWeek: 30, countsAsTeaching: false, validFrom: day('2027-03-01'), validTo: null, slots: [{ availabilityConstraint: { dayOfWeek: 1, startTime: time('15:30'), endTime: time('16:00') } }] },
+    ] as never);
+    tx.supervisionShift.findMany.mockResolvedValue([] as never);
+    const preview = await handover.preview(dto(), admin);
+    expect(preview.duties).toEqual([expect.objectContaining({ action: 'MOVE', conflicts: [] })]);
+  });
+
+  it('does not say today has passed', async () => {
+    jest.useFakeTimers().setSystemTime(instant('2027-01-11T09:00:00'));
+    try {
+      const preview = await service().service.preview(dto({ fromDate: '2027-01-11' }), admin);
+      expect(preview.today).toBe('2027-01-11');
+      expect(preview.notes.map((note) => note.code)).not.toContain('DATE_IN_PAST');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('leaves one teacher on a lesson where the successor was the second and becomes the first', async () => {
+    findConflicts.mockResolvedValue([]);
+    const data = world();
+    data.lessons = [master('l1', { coTeacherId: TO })];
+    await service(data).service.preview(dto(), admin);
+    expect(walksAfterTeacherChange).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'school', TO, [expect.objectContaining({ id: 'l1', teacherId: TO, coTeacherId: null })]);
+  });
+
+  it('asks the class’s break of no lesson that is locked already', async () => {
+    findConflicts.mockResolvedValue([]);
+    const lunch = jest.spyOn(lessonJudge, 'lunchRefusalOf');
+    const data = world();
+    data.lessons = [master('l1', { isGenerated: true, isLocked: true })];
+    const preview = await service(data).service.preview(dto(), admin);
+    expect(preview.lessons[0]).toMatchObject({ status: 'GOES' });
+    expect(lunch).not.toHaveBeenCalled();
+    lunch.mockRestore();
+  });
+
+  it('says a walk between buildings the successor would not make, as the lesson’s own edit says it', async () => {
+    findConflicts.mockResolvedValue([]);
+    const walk = { party: 'TEACHER', name: 'Teo Ting', from: 'Norra', to: 'Södra', minutes: 20, gap: 5, other: 'NO', time: '09:05–10:00' };
+    walksAfterTeacherChange.mockResolvedValue([{ code: 'TRAVEL_TIME_SHORT', params: walk }]);
+    const preview = await service().service.preview(dto(), admin);
+    expect(preview.notes).toContainEqual({ code: 'TRAVEL_TIME_SHORT', params: walk });
+    // Asked of the lessons that go, over the weeks from the date: l1 is cut at it, l2 clashes with a pass and stays, and the parked l3 goes along.
+    expect(walksAfterTeacherChange.mock.calls[0]![4]).toEqual([
+      expect.objectContaining({ id: 'l1', teacherId: TO, startDate: day('2027-01-11') }),
+      expect.objectContaining({ id: 'l3', isParked: true }),
+    ]);
+  });
+
+  it('refuses a post’s lesson chosen by name with its own sentence', async () => {
+    await expect(service().service.preview(dto({ lessonIds: ['l1'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_LESSON_ON_POST' } });
+    await expect(service().service.preview(dto({ lessonIds: ['no-such-lesson'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SELECTION_UNKNOWN' } });
   });
 });

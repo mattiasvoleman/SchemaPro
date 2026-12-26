@@ -43,6 +43,11 @@ describe('the date of a handover', () => {
     expect(cutOfLesson(open, year, '2026-08-17', 4)).toEqual({ kind: 'WHOLE' });
   });
 
+  it('changes whole a weekend lesson asked from the weekend a year starts on, whose week is before the first school week', () => {
+    // 2026-08-15 is a Saturday: the Saturday lesson's week, of Monday 10 August, is no week of the year.
+    expect(cutOfLesson(open, { startDate: '2026-08-15', endDate: '2027-06-11' }, '2026-08-15', 6)).toEqual({ kind: 'WHOLE' });
+  });
+
   it('says ENDED for a lesson that is over before the date', () => {
     expect(cutOfLesson({ ...open, endDate: '2026-12-18' }, year, '2027-01-11', 2)).toEqual({ kind: 'ENDED' });
   });

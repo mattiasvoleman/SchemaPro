@@ -91,6 +91,18 @@ import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
 import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
 
+/** A lesson as a change of teacher would leave it, for the walks between buildings. */
+export interface LessonAsItWouldStand {
+  id: string;
+  academicYearId: string;
+  dayOfWeek: number;
+  roomId: string | null;
+  isParked: boolean;
+  teacherId: string | null;
+  coTeacherId: string | null;
+  startDate: Date | null;
+}
+
 export interface MasterLessonConflict {
   /** DAY: the pupils' minutes or the corridor cross the engine's day (marginPastTheDay). It names no other lesson, carries `corridorMinutes`, and is said only to a writer of the grid. */
   kind: 'TEACHER' | 'ROOM' | 'GROUP' | 'AVAILABILITY' | 'DAY';
@@ -2247,6 +2259,17 @@ export class MasterLessonsService {
   }
 
   /**
+   * The walks between sites a new teacher of some lessons would have too little time for, before any lesson is written (Pröva en överlämning): the day is read as it stands, with the lessons
+   * given as they would stand, and only the new teacher's own walks are asked, since the pupils' stood before the change.
+   */
+  async walksAfterTeacherChange(tx: PrismaClient, basis: RosterBasis, schoolId: string, teacherId: string, lessons: readonly LessonAsItWouldStand[]): Promise<TravelWarning[]> {
+    if (lessons.length === 0) return [];
+    const map = await readSiteMap(tx, schoolId);
+    const walks = await this.travelWarnings(tx, basis, map, lessons, { teacherId, lessons: new Map(lessons.map((lesson) => [lesson.id, lesson])) });
+    return walks.filter((walk) => walk.params.party === 'TEACHER');
+  }
+
+  /**
    * TRAVEL_TIME_SHORT (travel-warnings.ts): the walks between sites the
    * edited lessons are one end of, that their day as the edit leaves it has
    * too little time for. Read after the write, under the caller's RLS: the
@@ -2265,7 +2288,8 @@ export class MasterLessonsService {
     tx: PrismaClient,
     basis: RosterBasis,
     map: SiteMap,
-    edited: readonly LessonRecord[],
+    edited: ReadonlyArray<Pick<LessonRecord, 'id' | 'academicYearId' | 'dayOfWeek' | 'roomId' | 'isParked'>>,
+    as?: { teacherId: string; lessons: ReadonlyMap<string, LessonAsItWouldStand> },
   ): Promise<TravelWarning[]> {
     if (!hasTravel(map)) return [];
     const targets = edited.filter(
@@ -2274,7 +2298,7 @@ export class MasterLessonsService {
     const warnings: TravelWarning[] = [];
     for (const key of new Set(targets.map((lesson) => `${lesson.academicYearId}|${lesson.dayOfWeek}`))) {
       const [academicYearId, dayOfWeek] = key.split('|') as [string, string];
-      const rows = await tx.masterLesson.findMany({
+      const read = await tx.masterLesson.findMany({
         where: { academicYearId, dayOfWeek: Number(dayOfWeek), isParked: false },
         select: {
           id: true,
@@ -2293,6 +2317,12 @@ export class MasterLessonsService {
           participants: { select: { studentId: true } },
         },
       });
+      const rows = as
+        ? read.map((row) => {
+            const stands = as.lessons.get(row.id);
+            return stands ? { ...row, teacherId: stands.teacherId, coTeacherId: stands.coTeacherId, startDate: stands.startDate } : row;
+          })
+        : read;
       const groupIds = new Set(rows.flatMap((row) => [row.studentGroupId, ...row.extraGroups.map((g) => g.studentGroupId)]));
       const teacherIds = [...new Set(rows.flatMap((row) => [row.teacherId, row.coTeacherId]))].filter(
         (id): id is string => id !== null,
@@ -2331,7 +2361,7 @@ export class MasterLessonsService {
           end: toMinutes(row.endTime),
           roomId: row.roomId,
           subjectName: row.subject.name,
-          teacherIds: [row.teacherId, row.coTeacherId].filter((id): id is string => id !== null),
+          teacherIds: [row.teacherId, row.coTeacherId].filter((id): id is string => id !== null && (!as || id === as.teacherId)),
           groupIds: attending,
           pupils: new Set([...[...fromGroups].filter((pupil) => !elsewhere.has(pupil)), ...named]),
           ...(leftOut.size > 0 ? { leftOut } : {}),
