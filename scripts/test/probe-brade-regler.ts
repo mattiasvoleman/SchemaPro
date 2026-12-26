@@ -16,7 +16,9 @@
  *   (br-4)  Flera på en gång räknar taket på den färdiga veckan: en lektion till den fulla dagen sägs till om, två lektioner som byter dag sägs inte till om;
  *   (br-5)  Lägg det som går lägger sju av åtta brickor, ingen på rasten och aldrig tre på en dag, säger att dagstaket stängde för den åttonde, och Ta in skriver just de sju;
  *   (br-6)  Att lägga för hand på rasten på en full dag går och säger båda;
- *   (br-7)  Kontroll före publicering har PUB_RAST och PUB_DAY_CAP med lektionen, gruppen och rastens egen klocka.
+ *   (br-7)  Kontroll före publicering har PUB_RAST och PUB_DAY_CAP med lektionen, gruppen och rastens egen klocka;
+ *   (br-8)  över slumpade veckor (extraklasser, datum, udda och jämna veckor, undanlagda lektioner och förläggningar med sal) och slumpade förslag räknar brädets minne samma dagar över taket som
+ *           databasen gör om förslaget skrivs: det är därför domaren inte räknar taket i ett förslag (board-fill.service.ts, OF_A_PROPOSAL).
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -266,6 +268,194 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(cap!.items[0]!.groupId, g7a);
     assert.equal((await slotOf(ma)).start, '08:00', 'a check writes nothing');
   });
+
+  await check('(br-8) over random weeks and random proposals the board counts the days past the maximum as the database does with the proposal written', async () => {
+    const found = await agreement(owner, app, { schoolId: s, admin, subjectId: matte, teacher: teachers[0]!.id });
+    console.log(`     ${found.trials} proposals over ${found.lessons} lessons and ${found.placements} förläggningar: ${found.brought} days brought past the maximum, on both sides alike`);
+    assert.ok(found.brought >= 40, `the proposals reach the maximum often enough to say something (${found.brought} days)`);
+  });
+}
+
+/** A seeded generator, so that a difference is the code's and never the data's. */
+function random(seed: number): () => number {
+  let state = seed >>> 0 || 1;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+const RECURRENCES = ['ALL_WEEKS', 'ALL_WEEKS', 'ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'] as const;
+const TERMS: ReadonlyArray<readonly [string | null, string | null]> = [
+  [null, null],
+  [null, null],
+  [null, null],
+  ['2097-08-19', '2097-10-11'],
+  ['2097-10-14', '2097-12-20'],
+  ['2098-01-13', '2098-06-06'],
+  ['2097-09-02', '2097-09-06'],
+];
+const clock = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+const time = (value: number): Date => new Date(`1970-01-01T${clock(value)}:00.000Z`);
+const date = (value: string | null): Date | null => (value === null ? null : new Date(`${value}T00:00:00.000Z`));
+
+/** The rows of a random week in a year of its own, then random proposals against it: the board's count beside the database's. */
+async function agreement(
+  owner: Client,
+  app: import('@nestjs/common').INestApplicationContext,
+  given: { schoolId: string; admin: AuthenticatedUser; subjectId: string; teacher: string },
+): Promise<{ trials: number; lessons: number; placements: number; brought: number }> {
+  const { PrismaService } = await import('../../src/database/prisma.service');
+  const { readSwapData } = await import('../../src/swaps/swap-snapshot');
+  const { SwapContext } = await import('../../src/swaps/swap-context');
+  const { dayCapBrought, readCapDays } = await import('../../src/calendar/day-rules-judge');
+  const { ConflictReads } = await import('../../src/calendar/conflict-reads');
+  const prisma = app.get(PrismaService, { strict: false });
+  const { schoolId: s, admin, subjectId, teacher } = given;
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  const year = (
+    await one<{ id: string }>(
+      `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'Probe 2097/98', '2097-08-19', '2098-06-06', false, 'NIOARIG', now()) RETURNING id`,
+      [s],
+    )
+  ).id;
+  const group = async (name: string, kind: string, grade: number) =>
+    (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, $4, $5, now()) RETURNING id`, [s, year, name, kind, grade])).id;
+  const groups = [await group('BR 8A', 'CLASS', 8), await group('BR 8B', 'CLASS', 8), await group('BR Språk', 'TEACHING_GROUP', 8)];
+  const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'BR-sal', now()) RETURNING id`, [s])).id;
+
+  const next = random(4);
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)]!;
+  const lessonIds: Array<{ id: string; free: boolean }> = [];
+  // No lesson has a teacher or a room, and a group holds one lesson at a time: the database's own lock against double bookings is not what is asked here.
+  const busy = new Set<string>();
+  const insert = async (groupId: string, day: number, start: number, over: { term?: readonly [string | null, string | null]; recurrence?: string; parked?: boolean; fromPlacement?: boolean; extra?: string } = {}) => {
+    const cells = [groupId, ...(over.extra ? [over.extra] : [])].map((id) => `${id}|${day}|${start}`);
+    if (!over.parked && cells.some((cell) => busy.has(cell))) return;
+    if (!over.parked) cells.forEach((cell) => busy.add(cell));
+    const [from, to] = over.term ?? [null, null];
+    const id = (
+      await one<{ id: string }>(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", recurrence, "isParked", "fromPlacement", "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10::"LessonRecurrence", $11, $12, false, $12, now()) RETURNING id`,
+        [s, year, subjectId, groupId, day, clock(start), clock(start + 60), from, to, over.recurrence ?? 'ALL_WEEKS', over.parked ?? false, over.fromPlacement ?? false],
+      )
+    ).id;
+    if (over.extra) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [s, id, over.extra]);
+    lessonIds.push({ id, free: !over.parked && !over.fromPlacement });
+  };
+  for (let index = 0; index < 24; index += 1) {
+    const groupId = pick(groups);
+    const extra = next() < 0.2 ? pick(groups.filter((other) => other !== groupId)) : undefined;
+    await insert(groupId, 1 + Math.floor(next() * 3), 480 + 60 * Math.floor(next() * 6), { term: pick(TERMS), recurrence: pick(RECURRENCES), parked: next() < 0.1, ...(extra ? { extra } : {}) });
+  }
+  // Förläggningar with a room, one post of the whole year and one of a term, and a lesson written from one of them: the two are one lesson of the day.
+  const post = async (groupId: string, term: readonly [string | null, string | null]) =>
+    (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "startDate", "endDate", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 6, 60, 'ALL_WEEKS'::"LessonRecurrence", $6, $7, now()) RETURNING id`,
+        [s, year, subjectId, groupId, teacher, term[0], term[1]],
+      )
+    ).id;
+  const placed = async (requirementId: string, day: number, start: number) =>
+    owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, $3, $4, 60, $5, now())`, [s, requirementId, day, clock(start), room]);
+  const whole = await post(groups[0]!, [null, null]);
+  const autumn = await post(groups[1]!, ['2097-08-19', '2097-12-20']);
+  for (const [requirementId, day, start] of [[whole, 1, 840], [whole, 2, 840], [whole, 3, 840], [autumn, 1, 900], [autumn, 2, 900]] as const) await placed(requirementId, day, start);
+  await insert(groups[0]!, 1, 840, { fromPlacement: true });
+
+  const cap = 2;
+  const world = { academicYearId: year, schoolId: s };
+  const weekdays = [1, 2, 3, 4, 5];
+  const data = await prisma.withRls(admin, (tx) => readSwapData(tx, admin, year));
+  assert.equal(data.maxLessonsPerDay, cap);
+  assert.equal(data.placementLocks.length, 5, 'the förläggningar are read');
+  const TRIALS = 150;
+  let brought = 0;
+  const differences: string[] = [];
+  for (let trial = 0; trial < TRIALS; trial += 1) {
+    const movable = lessonIds.filter((lesson) => lesson.free).map((lesson) => lesson.id);
+    const moves = [...new Set(Array.from({ length: Math.floor(next() * 3) }, () => pick(movable)))].map((id) => ({ id, to: slot(next) }));
+    const bricks = Array.from({ length: 1 + Math.floor(next() * 3) }, (_, index) => {
+      const groupId = pick(groups);
+      const extra = next() < 0.2 ? [pick(groups.filter((other) => other !== groupId))] : [];
+      const [startDate, endDate] = pick(TERMS);
+      return { id: `brick-${index}`, groupId, extra, to: slot(next), startDate, endDate, recurrence: pick(RECURRENCES) };
+    });
+    const unplaced = bricks.map((brick) => ({
+      id: brick.id,
+      subjectId,
+      subjectName: '',
+      studentGroupId: brick.groupId,
+      groupName: '',
+      teacherId: null,
+      coTeacherId: null,
+      roomId: null,
+      dayOfWeek: 1,
+      startMinutes: 0,
+      endMinutes: 60,
+      recurrence: brick.recurrence,
+      startDate: brick.startDate,
+      endDate: brick.endDate,
+      isLocked: false,
+      isGenerated: false,
+      extraGroupIds: brick.extra,
+      studentIds: [],
+    }));
+    const context = new SwapContext(data, { unplaced });
+    const landings = [
+      ...moves.map((move) => ({ lesson: context.lessonById.get(move.id)!, to: move.to })),
+      ...bricks.map((brick, index) => ({ lesson: unplaced[index]!, to: brick.to })),
+    ];
+    const board = context
+      .dayCapPassedBy(landings, new Set([...moves.map((move) => move.id), ...bricks.map((brick) => brick.id)]))
+      .map((entry) => `${context.groupName(entry.groupId)}|${entry.dayOfWeek}|${entry.count}`)
+      .sort();
+
+    // The same proposal written, read and rolled back.
+    const rolledBack = new Error('rolled back');
+    let database: string[] = [];
+    await prisma
+      .withRls(admin, async (tx) => {
+        const before = await readCapDays(tx, world, weekdays, new ConflictReads());
+        for (const move of moves) await tx.masterLesson.update({ where: { id: move.id }, data: { dayOfWeek: move.to.dayOfWeek, startTime: time(move.to.startMinutes), endTime: time(move.to.endMinutes) } });
+        for (const brick of bricks) {
+          const written = await tx.masterLesson.create({
+            data: {
+              schoolId: s,
+              academicYearId: year,
+              subjectId,
+              studentGroupId: brick.groupId,
+              dayOfWeek: brick.to.dayOfWeek,
+              startTime: time(brick.to.startMinutes),
+              endTime: time(brick.to.endMinutes),
+              startDate: date(brick.startDate),
+              endDate: date(brick.endDate),
+              recurrence: brick.recurrence,
+            },
+          });
+          for (const studentGroupId of brick.extra) await tx.masterLessonGroup.create({ data: { schoolId: s, masterLessonId: written.id, studentGroupId } });
+        }
+        const after = await readCapDays(tx, world, weekdays, new ConflictReads());
+        const warnings = await dayCapBrought(tx, world, new ConflictReads(), before, after, cap);
+        database = warnings.map((warning) => `${String(warning.params['className'])}|${String(warning.params['day'])}|${String(warning.params['count'])}`).sort();
+        throw rolledBack;
+      })
+      .catch((error: unknown) => {
+        if (error !== rolledBack) throw error;
+      });
+    brought += database.length;
+    if (board.join() !== database.join()) differences.push(`trial ${trial}: board ${board.join(' ') || '-'} database ${database.join(' ') || '-'} moves ${JSON.stringify(moves)} bricks ${JSON.stringify(bricks)}`);
+  }
+  assert.deepEqual(differences.slice(0, 3), [], `${differences.length} of ${TRIALS} proposals differ`);
+  return { trials: TRIALS, lessons: lessonIds.length, placements: data.placementLocks.length, brought };
+}
+
+/** A place on one of the three days the random weeks use, on the hour. */
+function slot(next: () => number): { dayOfWeek: number; startMinutes: number; endMinutes: number } {
+  const startMinutes = 480 + 60 * Math.floor(next() * 6);
+  return { dayOfWeek: 1 + Math.floor(next() * 3), startMinutes, endMinutes: startMinutes + 60 };
 }
 
 void main().catch((error: unknown) => {

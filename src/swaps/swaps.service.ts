@@ -774,14 +774,16 @@ export class SwapsService {
     reads: SwapReads,
     unplacedIds: ReadonlySet<string>,
   ): Promise<boolean[]> {
+    // A set that brings a day past "Max lektioner per dag" is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
+    const ok = sets.map((moves) => context.dayCapHolds(moves));
     const owner: number[] = [];
     const items = sets.flatMap((moves, index) => {
+      if (!ok[index]) return [];
       const own = this.itemsOf(context, moves, unplacedIds);
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads, proposal: true });
-    const ok = sets.map(() => true);
+    const verdicts = items.length === 0 ? [] : await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads, proposal: true });
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
     });

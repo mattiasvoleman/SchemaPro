@@ -349,7 +349,8 @@ export class SwapContext {
     for (const landing of this.landingsOf(unit, to)) {
       if (!this.freeOfLessons(landing, vacating)) return false;
       if (this.pastTheDay(landing)) return false;
-      if (this.boardRefusal(landing, leaving) !== null) return false;
+      // The day maximum is the whole move's: a chain takes lessons off the day this one lands on, and every chain the prune lets through is asked as one move (boardVerdict).
+      if (this.boardRefusal(landing, leaving, false, false) !== null) return false;
     }
     return true;
   }
@@ -523,7 +524,7 @@ export class SwapContext {
    * GRADE_RULE (a weekly row on whole årskurser) and OTHER_SCHOOL (a shared
    * teacher's lessons elsewhere, a room lent out or borrowed).
    */
-  boardRefusal({ lesson, to }: Landing, leaving?: ReadonlySet<string>, own = false): Exclude<HardCode, 'CLASH'> | null {
+  boardRefusal({ lesson, to }: Landing, leaving?: ReadonlySet<string>, own = false, countDay = true): Exclude<HardCode, 'CLASH'> | null {
     const groups = [lesson.studentGroupId, ...lesson.extraGroupIds];
     const gone = leaving ?? new Set([lesson.id]);
     return (
@@ -531,7 +532,9 @@ export class SwapContext {
       (this.lunchBreakBroken([{ lesson, to }], gone, own) ? 'LUNCH' : null) ??
       // The rasts and the day cap are held by the machine's proposals; a person's own change is told instead (rastAt, dayCapPassedBy).
       (own || this.standsAt(lesson, to) || this.rastAt(groups, to) === null ? null : 'RAST') ??
-      (own || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
+      // `countDay` false: the caller moves other lessons out of the way, or asks what stands there, and one landing alone cannot say how full the day is once they are gone. It counts the day itself,
+      // over the whole move (boardVerdict, the judge, fill-move.ts) or with what stands there gone (probeAt, fill-blockers.ts).
+      (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
       (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null)
     );
   }
@@ -583,7 +586,9 @@ export class SwapContext {
       const rows = this.rowsByGroupDay.get(key) ?? [];
       const after: CapLesson[] = [...standing.filter((lesson) => !leaving.has(lesson.id)), ...rows, ...lessons];
       if (after.length <= cap) continue;
-      const count = dayCapPassed([...standing, ...rows], after, cap, dayOfWeek, this.capWeeks(after));
+      // The weeks of both sides: a dated lesson that leaves holds its own weeks in "before", and counted in every week it would hide the one that arrives (as the judge counts it, day-rules-judge.ts).
+      const before: CapLesson[] = [...standing, ...rows];
+      const count = dayCapPassed(before, after, cap, dayOfWeek, this.capWeeks([...before, ...after]));
       if (count !== null) found.push({ groupId, dayOfWeek, count, cap });
     }
     return found;
@@ -699,6 +704,18 @@ export class SwapContext {
   standingAt(move: Pick<SwapMove, 'lessonId' | 'room'>): SwapLesson | undefined {
     const lesson = this.lessonById.get(move.lessonId);
     return lesson && move.room ? { ...lesson, roomId: move.room.to } : lesson;
+  }
+
+  /**
+   * Whether the moves, as ONE move, bring no day past "Max lektioner per dag": every lesson they take is gone from where it stood and stands where it lands. A search that moves lessons out of the
+   * way asks this of a whole set, never of one landing (the day is often full until the set's other lessons have left it).
+   */
+  dayCapHolds(moves: readonly SwapMove[]): boolean {
+    const landings = moves.flatMap((move) => {
+      const lesson = this.lessonById.get(move.lessonId);
+      return lesson ? [{ lesson, to: move.to }] : [];
+    });
+    return this.dayCapPassedBy(landings, new Set(moves.map((move) => move.lessonId))).length === 0;
   }
 
   /** The first board rule any of the moves breaks, or null. */

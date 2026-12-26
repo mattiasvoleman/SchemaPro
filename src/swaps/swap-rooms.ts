@@ -60,7 +60,8 @@ export function makeRoomWorldOf(world: RoomWorld, options: { otherRooms?: boolea
     for (const landing of context.landingsOf(unit, to)) {
       const way = context.inTheWay(landing, vacating);
       for (const other of way.lessons) lessons.set(other.id, other);
-      if (way.closures.length > 0 || context.boardRefusal(landing) !== null) closed = true;
+      // "Max lektioner per dag" is not asked of one landing here: the search moves what stands in the way, and whoever judges a set of moves counts the day over all of it.
+      if (way.closures.length > 0 || context.boardRefusal(landing, undefined, false, false) !== null) closed = true;
     }
     const made = { lessons: [...lessons.values()], closed };
     standing.set(key, made);
@@ -101,11 +102,11 @@ function anotherRoomFor(world: RoomWorld, unit: SwapUnit, to: SwapSlot, vacating
   // Without the room: the teachers, the classes and every rule that does not name it. Whatever shuts the stretch here no room opens.
   const bareLanding: Landing = { lesson: { ...landing.lesson, roomId: null }, to: landing.to };
   const bare = context.inTheWay(bareLanding, vacating);
-  if (bare.closures.length > 0 || context.boardRefusal(bareLanding) !== null) return undefined;
+  if (bare.closures.length > 0 || context.boardRefusal(bareLanding, undefined, false, false) !== null) return undefined;
 
   // With it. The room is the trouble when it adds a lesson to those already in the way, or a row or another school's hold shuts it.
   const held = context.inTheWay(landing, vacating);
-  if (held.lessons.length === bare.lessons.length && held.closures.length === 0 && context.boardRefusal(landing) === null) return undefined;
+  if (held.lessons.length === bare.lessons.length && held.closures.length === 0 && context.boardRefusal(landing, undefined, false, false) === null) return undefined;
 
   const needs = world.needsOf(landing.lesson);
   if (needs === null) return undefined;
@@ -119,7 +120,7 @@ function anotherRoomFor(world: RoomWorld, unit: SwapUnit, to: SwapSlot, vacating
       to: landing.to,
     };
     const there = context.inTheWay(taking, vacating);
-    if (there.lessons.length > 0 || there.closures.length > 0 || context.boardRefusal(taking) !== null) continue;
+    if (there.lessons.length > 0 || there.closures.length > 0 || context.boardRefusal(taking, undefined, false, false) !== null) continue;
     return { lessons: bare.lessons, closed: false, rooms: new Map([[landing.lesson.id, room.id]]) };
   }
   return undefined;

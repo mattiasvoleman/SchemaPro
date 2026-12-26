@@ -25,7 +25,7 @@ import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/writ
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
-import { SwapContext } from '../swaps/swap-context';
+import { SwapContext, type Landing } from '../swaps/swap-context';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { frozenFor, type RunSearch, type RunWrite } from './run-options';
@@ -251,6 +251,12 @@ export function lessonOfBrick(brick: TrayBrick): SwapLesson {
 
 const dayOf = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
 
+/**
+ * How the judge is asked about a proposal. "Max lektioner per dag" is counted by the board (SwapContext.dayCapPassedBy: the planners' probe of each lesson, a card's and a unit's too since no two
+ * of their lessons share a class, fill-move.ts's count of a whole move and Fråga motorn's own check), which holds the week as the proposal leaves it. The database does not: it has no lesson of the proposal and still has the moved ones where they stood (`capByCaller`).
+ */
+const OF_A_PROPOSAL = { proposal: true, capByCaller: true } as const;
+
 /** The brick as the lesson it is when it is one: updateIn keeps these of the lesson, so the proposal judges them too. */
 export function withOwn(lesson: SwapLesson, own: OwnOfLesson | undefined): SwapLesson {
   if (!own) return lesson;
@@ -398,7 +404,7 @@ export class BoardFillService {
           // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
           budgetMs: budget - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
           breathe,
-          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true, breathe }))[0]!.ok,
+          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL, breathe }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
@@ -510,7 +516,7 @@ export class BoardFillService {
       ...this.judgeItemOf(candidate),
       alongside: beside.filter((other) => other.entry !== candidate && other.lesson.dayOfWeek === candidate.dayOfWeek).map((other) => dayLessonOf(other.lesson)),
     }));
-    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) })).every((verdict) => verdict.ok);
+    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, ...OF_A_PROPOSAL, ...(breathe ? { breathe } : {}) })).every((verdict) => verdict.ok);
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -598,7 +604,7 @@ export class BoardFillService {
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) });
+    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, ...OF_A_PROPOSAL, ...(breathe ? { breathe } : {}) });
     const ok = sets.map(() => true);
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
@@ -652,10 +658,17 @@ export class BoardFillService {
     const own = await this.ownOfLessons(tx, bricks);
     const reads = new FillReads(data.lessons);
     await reads.warm(tx, data);
+    const held: SwapLesson[] = [];
     for (const entry of standing) {
       const brick = byKey.get(entry.key);
-      if (brick) reads.add({ ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
+      if (!brick) continue;
+      const lesson = { ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false };
+      reads.add(lesson);
+      held.push(lesson);
     }
+    // "Max lektioner per dag" (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
+    const week = data.maxLessonsPerDay == null ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
+    const accepted: Landing[] = [];
     const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
     const placed: FillPlacedView[] = [];
     const refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> = [];
@@ -663,11 +676,22 @@ export class BoardFillService {
       const brick = byKey.get(entry.key)!;
       const lesson = withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? ''));
       const candidate: FillCandidate = { brick: { key: entry.key, lesson }, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId };
-      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true }))[0]!;
-      if (!verdict.ok) {
-        refused.push({ brick, refusals: verdict.refusals.map((refusal) => ({ reason: refusal.reason, params: refusal.params as Record<string, unknown> })) });
+      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL }))[0]!;
+      const to = { dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes };
+      const landing: Landing = { lesson: { ...lesson, roomId: entry.roomId }, to };
+      // The ones let through before broke no day, so a day found on this brick's weekday for one of its classes is brought past by this brick.
+      const full = (week?.dayCapPassedBy([...accepted, landing], new Set([...accepted.map((other) => other.lesson.id), lesson.id])) ?? []).filter(
+        (found) => found.dayOfWeek === to.dayOfWeek && (found.groupId === lesson.studentGroupId || lesson.extraGroupIds.includes(found.groupId)),
+      );
+      const refusals = [
+        ...(verdict.ok ? [] : verdict.refusals.map((refusal) => ({ reason: refusal.reason as string, params: refusal.params as Record<string, unknown> }))),
+        ...full.map((found) => ({ reason: 'DAY_CAP', params: { className: week!.groupName(found.groupId), day: found.dayOfWeek, count: found.count, cap: found.cap } as Record<string, unknown> })),
+      ];
+      if (refusals.length > 0) {
+        refused.push({ brick, refusals });
         continue;
       }
+      accepted.push(landing);
       reads.add({ ...lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
       placed.push({ ...viewOf(brick), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, noRoom: entry.roomId === null, freeStarts: 0, rank: 1, costs: [] });
     }

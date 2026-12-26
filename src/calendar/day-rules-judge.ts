@@ -45,7 +45,7 @@ export interface DayRuleInput {
   reads: ConflictReads;
   /** Where the weekday's lessons are kept when the caller's laid lessons are not in the database (the fill); absent for a caller that writes between judgements, which reads them again each time. */
   held?: ConflictReads | undefined;
-  /** The caller counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts), so no day is read for it here. */
+  /** The caller counts "Max lektioner per dag" itself (mass-edit.service.ts, board-fill.service.ts), so no day is read for it here. */
   capByCaller?: boolean;
 }
 

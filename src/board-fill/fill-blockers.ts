@@ -152,6 +152,8 @@ export async function whatStandsInTheWay(
         const other = roomWorld.otherRoom?.(unit, to);
         const way = other && !other.closed && (own.closed || other.lessons.length < own.lessons.length) ? other : own;
         if (way.closed || way.lessons.length === 0) continue;
+        // "Max lektioner per dag": a time on a day that stays full with what stands there gone is not opened by moving it (rulesThatShut says the cap).
+        if (context.dayCapPassedBy(context.landingsOf(unit, to), new Set([lesson.id, ...way.lessons.map((blocker) => blocker.id)])).length > 0) continue;
         const roomId = way.rooms?.get(lesson.id) ?? lesson.roomId;
         const by = way.lessons.map((blocker) => ({
           lessonId: proposed.has(blocker.id) ? null : blocker.id,
