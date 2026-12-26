@@ -428,9 +428,10 @@ def _left_under_maximum(
     Never below none: locks alone over the maximum are the school's own and
     refuse nothing, they only leave that day no room for another lesson.
 
-    A CLASS WHOSE `lessons` CANNOT FIT IN THAT ROOM GOES OVER ALONE, AND BY AS
-    LITTLE AS IT CAN: the most a day may hold, locked and placed, is raised for
-    this class and this week to the least that holds them, and no day takes more
+    A CLASS WHOSE `lessons` CANNOT FIT IN THAT ROOM GOES OVER ALONE, NO DAY
+    FURTHER THAN IT MUST: the most a day may hold, locked and placed, is raised
+    for this class and this week to the least that holds them (how MANY days
+    pass the maximum is not minimised), and no day takes more
     placed lessons than the maximum. Counted without this, one full class made
     the whole week be laid with no locks in any class's count (M-2 of the review
     of #798). More lessons than every day can take at the maximum are refused as

@@ -2,7 +2,7 @@
 
 A locked lesson is one lesson of the class's day, whether the solver places it
 or the school did. A class whose lessons cannot fit beside its own locks goes
-over by as little as it can, alone. A week that cannot be laid with the locks
+over alone, no day further than it must. A week that cannot be laid with the locks
 counted for another reason, refused or out of time, is laid without them in the
 count. Either way the answer names the class-days over the maximum. The cases
 here are through the API, as the gateway asks; the grid is Monday to Friday from
