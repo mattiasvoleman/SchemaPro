@@ -84,8 +84,15 @@ export function makeRoomWorldOf(world: RoomWorld, options: { otherRooms?: boolea
       return room === undefined ? landing : { lesson: { ...landing.lesson, roomId: room }, to: landing.to };
     });
 
+  // "Max lektioner per dag" over the landings together: said to the search so that it tries the other days first, and refused by whoever judges the set.
+  const overfull = (placements: readonly Placement[], leaving: readonly SwapUnit[]): boolean => {
+    const moving = new Set([...placements.map((placement) => placement.unit), ...leaving].flatMap((unit) => unit.members.map((member) => member.id)));
+    return context.dayCapPassedBy(placements.flatMap(withRooms), moving).length > 0;
+  };
+
   return {
     inTheWay,
+    overfull,
     // Asked for, or every lesson keeps its room, as Gör plats answered before the rooms (a page that cannot send a room change back must not be offered one).
     ...(options.otherRooms === true ? { otherRoom } : {}),
     landingsClash: (a, b) => withRooms(a).some((left) => withRooms(b).some((right) => context.landingsClash(left, right))),

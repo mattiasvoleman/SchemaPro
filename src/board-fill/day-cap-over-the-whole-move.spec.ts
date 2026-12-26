@@ -151,6 +151,31 @@ describe('Gör plats on a full day', () => {
     expect(result.proposals.length).toBeGreaterThan(0);
     for (const proposal of result.proposals) expect(proposal.moves.find((entry) => entry.lessonId === 'A')!.to.dayOfWeek).toBe(2);
   });
+
+  it('still finds the other day when the full day has more free starts than the search keeps of each lesson', async () => {
+    const { possible, subject } = possibleOf(school());
+    const roomWorld = makeRoomWorldOf(possible, { otherRooms: true });
+    expect(roomWorld.inTheWay(subject.unit, { dayOfWeek: 1, startMinutes: 480, endMinutes: 540 }).closed).toBe(false);
+    const result = await searchMakeRoom({
+      picked: subject.unit,
+      placed: false,
+      target: { dayOfWeek: 1, startMinutes: 480 },
+      unitOf: possible.context.unitOf,
+      starts: [480, 540, 600, 610, 620, 630, 640, 650, 660, 670],
+      days: [1, 2],
+      world: roomWorld,
+      soft: (moves) => possible.context.soft.evaluate(moves),
+      judge: async (sets) => sets.map((set) => possible.context.dayCapHolds(set)),
+      limit: 5,
+      budgetMs: 5_000,
+      depth: 1,
+      maxUnits: 3,
+      perUnit: 8,
+      maxCandidates: 100,
+    });
+    expect(result.proposals.length).toBeGreaterThan(0);
+    for (const proposal of result.proposals) expect(proposal.moves.find((entry) => entry.lessonId === 'A')!.to.dayOfWeek).toBe(2);
+  });
 });
 
 describe('dayCapHolds: the moves as one', () => {
