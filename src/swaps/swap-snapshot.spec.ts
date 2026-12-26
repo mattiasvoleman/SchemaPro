@@ -160,7 +160,9 @@ describe('readSwapData', () => {
 
   it('says of each lesson why the hand-over would leave it with the school, by the rule the hand-over itself reads (E20, g768 M2)', async () => {
     const plain = (over: Record<string, unknown>) => lessonRow({ id: 'x', isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [], extraGroups: [], participants: [], ...over });
-    const read = async (rows: unknown[]) => (await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => rows) } }) as never, user, YEAR)).lessons.map((l) => [l.id, l.releaseKept]);
+    const post = { studentGroupId: '7A', subjectId: 'ma', recurrence: 'ODD_WEEKS', startDate: null, endDate: null, blockId: null, minutesBefore: 0, minutesAfter: 0, ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subject: { maxLessonsPerDay: null, minDaysBetween: null } };
+    const read = async (rows: unknown[]) =>
+      (await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => rows) }, teachingRequirement: { findMany: jest.fn(async () => [post]) } }) as never, user, YEAR)).lessons.map((l) => [l.id, l.releaseKept]);
     expect(
       await read([
         plain({ id: 'a' }),
@@ -168,8 +170,11 @@ describe('readSwapData', () => {
         plain({ id: 'c', exemptFrom: ['LUNCH'] }),
         plain({ id: 'd', participants: [{ studentId: 'p1' }] }),
         plain({ id: 'e', extraGroups: [{ studentGroupId: '7B' }] }),
+        // A term each of the post 7A Matematik, which runs the odd weeks: one lesson to Generera only together.
+        plain({ id: 'f', startDate: null, endDate: new Date('2026-12-20T00:00:00.000Z') }),
+        plain({ id: 'g', startDate: new Date('2026-12-21T00:00:00.000Z') }),
       ]),
-    ).toEqual([['a', undefined], ['b', 'FROM_PLACEMENT'], ['c', 'EXEMPT'], ['d', 'OTHERS'], ['e', 'OTHERS']]);
+    ).toEqual([['a', undefined], ['b', 'FROM_PLACEMENT'], ['c', 'EXEMPT'], ['d', 'OTHERS'], ['e', 'OTHERS'], ['f', 'CUT'], ['g', 'CUT']]);
   });
 
   it('reads the pupils through the year’s basis, for every group the lessons name and every pupil they name', async () => {
