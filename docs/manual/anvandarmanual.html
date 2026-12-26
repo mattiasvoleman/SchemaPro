@@ -7073,6 +7073,19 @@
     schemamotorn uppdateras, startar körningen som vanligt.
   </p>
   <p>
+    Kontrollen säger också till om lektioner som Generera behåller men inte
+    räknar. En lektion räknas mot sin timplanspost bara om den går alla postens
+    veckor, med samma upprepning (varje, udda eller jämna veckor), eller
+    tillsammans med lektioner som avlöser den: den ena börjar dagen efter att
+    den andra slutar. Går den andra veckor, till exempel bara en termin eller
+    bara udda veckor, fyller Generera posten utan att räkna den, och de veckor
+    den går får klassen fler lektioner än posten ger. Svaret nämner då klass,
+    ämne, lektion och veckor, och <span class="ui">Generera schema</span> frågar
+    innan körningen startar. Vill du inte ha det så: ändra lektionens veckor
+    eller postens, eller parkera lektionen. Har det redan hänt säger kontrollen
+    före publiceringen det (5.6).
+  </p>
+  <p>
     Är nästa läsår rullat men ännu inte aktiverat väljer du överst på sidan
     vilket läsår som genereras. Nästa läsår genereras på de förberäknade
     klasslistorna (8.2).
@@ -9809,6 +9822,9 @@
     <li><strong>Kontroller</strong>: krockar, parkerade lektioner, lektioner
       utan lärare eller sal, timplansposter utan lärare eller som inte fått sina
       minuter, tjänstefördelningens stoppregler, timplanen under nivån,
+      timplansposter som någon vecka har fler lektioner än posten ger för att
+      en lektion går andra veckor än posten (5.2; den kontrollen varnar alltid
+      och går inte att ställa till att stoppa),
       giltighet som delar period med ett annat publicerat schema, skoldagar utan
       publicerat schema, en giltighet som börjar före i dag eller mitt i en
       vecka, lunch som inte är inställd, klasser utan lunchrast en veckodag

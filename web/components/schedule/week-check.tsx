@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { LunchLocksNote, PeriodNote } from "@/components/schedule/period-note";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
-import type { WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
+import { periodDay } from "@/lib/period-note";
+import type { BesidePost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
 
 /*
  * Kontrollera veckan, drawn: the answer under the prerequisites, and the
@@ -42,6 +43,36 @@ const weekLoadCut = (result: WeekCheckResult): boolean => result.skipped.include
 function AtLeastNote() {
   const t = useTranslations("weekCheck");
   return <p className="max-w-prose text-sm text-muted-foreground">{t("atLeast")}</p>;
+}
+
+/** Posts a run would lay in full beside lessons it does not count: which class and subject, which lesson and which weeks, and what to do about it. */
+function BesidePosts({ posts }: { posts: BesidePost[] }) {
+  const t = useTranslations("weekCheck");
+  const tDays = useTranslations("days");
+  const locale = useLocale();
+  const weeks = ({ recurrence, from, to }: BesidePost["lessons"][number]): string => {
+    const span =
+      from && to ? t("beside.span", { from: periodDay(from, locale), to: periodDay(to, locale) }) : from ? t("beside.from", { from: periodDay(from, locale) }) : to ? t("beside.to", { to: periodDay(to, locale) }) : null;
+    const parity = recurrence === "ODD_WEEKS" ? t("beside.odd") : recurrence === "EVEN_WEEKS" ? t("beside.even") : null;
+    return [parity, span].filter(Boolean).join(", ") || t("beside.everyWeek");
+  };
+  return (
+    <Notice tone="warning" role={null}>
+      <div className="space-y-1">
+        <p className="font-medium">{t("beside.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {posts.flatMap((post) =>
+            post.lessons.map((lesson, index) => (
+              <li key={`${post.groupName}-${post.subjectName}-${index}`}>
+                {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
+              </li>
+            )),
+          )}
+        </ul>
+        <p>{t("beside.body")}</p>
+      </div>
+    </Notice>
+  );
 }
 
 export interface WeekCheckPanelProps {
@@ -218,6 +249,8 @@ function Result({
         </ul>
       ) : null}
 
+      {result.besidePosts?.length ? <BesidePosts posts={result.besidePosts} /> : null}
+
       {/* What the week would be if teachers could be chosen: only for a year the check counted tight, by a button. */}
       {academicYearId && result.checkedBy === "ENGINE" && result.verdict !== "OK" && result.years.some((year) => year.year !== null) ? (
         <WeekCheckChoice academicYearId={academicYearId} result={result} engineText={engineText} />
@@ -256,6 +289,7 @@ function AskBeforeRun({
   let title: string;
   let body: string;
   let years: WeekCheckYear[] = [];
+  const beside = outcome.kind === "result" ? (outcome.result.besidePosts ?? []) : [];
   const cut = outcome.kind === "result" && weekLoadCut(outcome.result);
   if (outcome.kind === "result" && outcome.result.verdict === "TIGHT") {
     const heaviest = outcome.result.years[0];
@@ -268,6 +302,10 @@ function AskBeforeRun({
     title = t("ask.titleImpossible");
     body = t("ask.bodyImpossible");
     years = outcome.result.years;
+  } else if (outcome.kind === "result") {
+    // The week can be laid; what is asked about is what it would hold in some weeks.
+    title = t("ask.titleBeside");
+    body = t("ask.bodyBeside");
   } else {
     title = t("ask.titleRefused");
     body = t("ask.bodyImpossible");
@@ -275,13 +313,14 @@ function AskBeforeRun({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[85vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{body}</DialogDescription>
         </DialogHeader>
         <YearLines years={years} />
         {cut && years.length > 0 ? <AtLeastNote /> : null}
+        {beside.length > 0 ? <BesidePosts posts={beside} /> : null}
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
             {tCommon("cancel")}

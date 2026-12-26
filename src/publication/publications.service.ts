@@ -43,6 +43,7 @@ import {
 import {
   clashFinding,
   exemptionFinding,
+  extraLessonsFinding,
   lessonFindings,
   blockSplitFinding,
   emptyHalfFinding,
@@ -992,6 +993,7 @@ export class PublicationsService {
       ...lessonFindings(context.lessons),
       exemptionFinding(context.lessons),
       await unstaffedFinding(tx, context.year.id),
+      await extraLessonsFinding(tx, context.year, context.lessons),
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       await blockSplitFinding(tx, context.year.id, context.lessons),

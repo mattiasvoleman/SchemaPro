@@ -472,3 +472,61 @@ describe("the question before a run", () => {
     });
   });
 });
+
+describe("the posts a run would lay in full beside lessons it does not count", () => {
+  const lesson = { dayOfWeek: 2, startTime: "10:00", endTime: "11:00", recurrence: "ALL_WEEKS" as const, from: null, to: null };
+  const besidePosts: WeekCheckResult["besidePosts"] = [
+    {
+      groupName: "7A",
+      subjectName: "Matematik",
+      lessons: [
+        { ...lesson, recurrence: "ODD_WEEKS" },
+        { ...lesson, dayOfWeek: 4, recurrence: "EVEN_WEEKS", from: "2027-01-11", to: "2027-03-12" },
+        { ...lesson, from: "2027-01-11" },
+        { ...lesson, to: "2026-12-18" },
+        lesson,
+      ],
+    },
+  ];
+  const entry = (day: string, weeks: string) => `weekCheck.beside.entry(Matematik|7A|${day}|10:00|11:00|${weeks})`;
+  const rows = (within_: HTMLElement) => within(within_).getAllByRole("listitem").map((row) => row.textContent);
+
+  it("names each lesson with its class, subject, day, time and weeks, and says what to do", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], besidePosts }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.beside.title(1)")).toBeInTheDocument();
+    expect(rows(region)).toEqual([
+      entry("days.2", "weekCheck.beside.odd"),
+      entry("days.4", "weekCheck.beside.even, weekCheck.beside.span(11 januari 2027|12 mars 2027)"),
+      entry("days.2", "weekCheck.beside.from(11 januari 2027)"),
+      entry("days.2", "weekCheck.beside.to(18 december 2026)"),
+      entry("days.2", "weekCheck.beside.everyWeek"),
+    ]);
+    expect(within(region).getByText("weekCheck.beside.body")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks about them before a run on a week that can be laid, in their own words and with the same rows", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleBeside")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.ask.bodyBeside")).toBeInTheDocument();
+    expect(rows(dialog)).toHaveLength(5);
+    expect(within(dialog).queryByText(/titleRefused|bodyImpossible/)).toBeNull();
+  });
+
+  it("shows them under a tight week's own question too", () => {
+    render(<WeekCheckPanel {...props(result({ verdict: "TIGHT", besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleTightPlain")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.beside.title(1)")).toBeInTheDocument();
+  });
+
+  it("draws nothing for a week with none", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts: [] }))} />);
+    expect(screen.queryByText(/weekCheck\.beside/)).toBeNull();
+  });
+});

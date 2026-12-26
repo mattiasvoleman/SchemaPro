@@ -7,6 +7,8 @@ import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks } from '../calendar/school-weeks';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
+import { lessonsBesidePost, mostLessonsInAWeek, type SharedWeeks } from '../optimization/lessons-beside-post';
+import { coveringGroups, lessonKindOf } from '../optimization/locked-coverage';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
 import { CURRENT, readHomeClassesOf, readHomePupils, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
@@ -128,6 +130,58 @@ export function lessonFindings(lessons: readonly GateLesson[]): GateFinding[] {
     { code: 'PUB_NO_TEACHER', count: noTeacher.length, entries: noTeacher.map(entryOf) },
     { code: 'PUB_NO_ROOM', count: noRoom.length, entries: noRoom.map(entryOf) },
   ];
+}
+
+const RECURRENCE_WORDS = { ALL_WEEKS: '', ODD_WEEKS: 'udda veckor', EVEN_WEEKS: 'jämna veckor' } as const;
+
+/** "udda veckor, 2027-01-11 – 2027-06-11", or "varje vecka" for a lesson and a post that share every week. */
+function weeksWords({ recurrence, from, to }: SharedWeeks): string {
+  const span = from && to ? `${day(from)} – ${day(to)}` : from ? `från ${day(from)}` : to ? `till ${day(to)}` : '';
+  return [RECURRENCE_WORDS[recurrence], span].filter(Boolean).join(', ') || 'varje vecka';
+}
+
+const clockMinutes = (value: string): number => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+
+/**
+ * PUB_EXTRA_LESSONS: a post that holds more lessons in some week than it gives, beside a lesson of it that runs other weeks than the post does (lessons-beside-post.ts). Generera does not count such a
+ * lesson and lays the post in full beside it; the check before a run names the same lessons, this one says it of the timetable as it stands. Named by the lesson that does not run the post's weeks,
+ * with the most lessons one of its weeks holds. A post with too many lessons that all run its weeks is not this check's: the school put them there to be counted.
+ */
+export async function extraLessonsFinding(
+  tx: PrismaClient,
+  year: { id: string; startDate: Date; endDate: Date },
+  lessons: readonly GateLesson[],
+): Promise<GateFinding> {
+  const posts = await tx.teachingRequirement.findMany({
+    where: { academicYearId: year.id },
+    select: { studentGroupId: true, subjectId: true, lessonsPerWeek: true, recurrence: true, startDate: true, endDate: true },
+  });
+  const byPost = new Map<string, GateLesson[]>();
+  for (const lesson of lessons) {
+    if (lesson.isParked) continue;
+    const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+    const held = byPost.get(key);
+    if (held) held.push(lesson);
+    else byPost.set(key, [lesson]);
+  }
+  const entries: GateEntry[] = [];
+  for (const post of posts) {
+    const held = (byPost.get(`${post.studentGroupId}:${post.subjectId}`) ?? []).map((lesson) => ({
+      lesson,
+      dayOfWeek: lesson.dayOfWeek,
+      recurrence: lesson.recurrence,
+      startDate: lesson.startDate === null ? null : parseDay(lesson.startDate),
+      endDate: lesson.endDate === null ? null : parseDay(lesson.endDate),
+    }));
+    const answering = coveringGroups(held, post, ({ lesson }) => lessonKindOf(clockMinutes(lesson.endTime) - clockMinutes(lesson.startTime), lesson.teacherId));
+    for (const { lesson: beside, weeks } of lessonsBesidePost(held, answering, post)) {
+      const most = mostLessonsInAWeek(beside, held, post, year);
+      if (most <= post.lessonsPerWeek) continue;
+      entries.push({ label: `${lessonLabel(beside.lesson)} (${weeksWords(weeks)}): ${most} lektioner i veckan, posten ger ${post.lessonsPerWeek}`, masterLessonId: beside.lesson.id });
+    }
+  }
+  entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
+  return { code: 'PUB_EXTRA_LESSONS', count: entries.length, entries };
 }
 
 const KIND_LABEL: Record<YearClashKind, string> = {

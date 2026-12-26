@@ -70,8 +70,11 @@ const ready = (overrides: Record<string, unknown> = {}): PrepareResult =>
     payload,
     storedRules: null,
     anonMaps,
+    besidePosts: [],
     ...overrides,
   }) as unknown as PrepareResult;
+
+const besidePosts = [{ groupName: '7A', subjectName: 'Matematik', lessons: [{ dayOfWeek: 2, startTime: '10:00', endTime: '11:00', recurrence: 'ODD_WEEKS', from: null, to: null }] }];
 
 describe('WeekCheckService', () => {
   let prisma: { withRls: jest.Mock };
@@ -402,6 +405,22 @@ describe('WeekCheckService', () => {
 
       await expect(service.check(YEAR_ID, user)).rejects.toBe(notThere);
       expect(proxy.callAiEngine).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the posts a run would lay in full beside lessons it does not count', () => {
+    it('says them with the engine’s answer, whatever the verdict', async () => {
+      proxy.prepareSchedule.mockResolvedValue(ready({ besidePosts }));
+      await expect(service.check(YEAR_ID, user)).resolves.toMatchObject({ besidePosts, checkedBy: 'ENGINE' });
+    });
+
+    it('says them when every post is hand-placed and the engine is not asked', async () => {
+      proxy.prepareSchedule.mockResolvedValue(ready({ besidePosts, payload: { ...payload, requirements: [] } }));
+      await expect(service.check(YEAR_ID, user)).resolves.toMatchObject({ besidePosts, checkedBy: 'GATEWAY', skipped: ['ENGINE'] });
+    });
+
+    it('sends no key at all for a school with none', async () => {
+      await expect(service.check(YEAR_ID, user)).resolves.not.toHaveProperty('besidePosts');
     });
   });
 });
