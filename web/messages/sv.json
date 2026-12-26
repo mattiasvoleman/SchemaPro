@@ -3672,6 +3672,8 @@
     "versionRestoreCheckLesson": "{day} {start}–{end}: {subject} {group}",
     "versionRestoreCheckMore": "… och {count} till",
     "versionRestoreCheckClean": "Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte.",
+    "versionRestoreTakesCalendar": "Återställningen tar bort publicerade lektioner ur kalendern. Tar du tillbaka den kommer de inte tillbaka förrän du publicerar igen, och det som ändrats på enskilda dagar (vikarie, sal, anteckning) kommer inte tillbaka alls.",
+    "versionRestoredUnlaid": "{count, plural, one {# lektion på brädet finns inte i kalendern än. Publicera för att lägga ut den.} other {# lektioner på brädet finns inte i kalendern än. Publicera för att lägga ut dem.}}",
     "versionRestoreHandWorkTitle": "Lektioner som någon har arbetat med tas bort",
     "versionRestoreHandWorkBody": "Återställningen tar bort {removed, plural, one {# publicerad lektion} other {# publicerade lektioner}}. {handChanged, plural, one {# av dem har} other {# av dem har}} en vikarie, en ändrad sal, en anteckning, en lektionslogg, en tid som flyttats för dagen, en flyttad elev eller ett beslut om en frånvaro. Det försvinner med lektionen, och versionen som sparas först rymmer bara lektionerna, inte det som gjorts på dagarna.",
     "versionRestoreHandWorkConfirm": "Återställ ändå",
@@ -8061,7 +8063,7 @@
       "parked": "parkering",
       "other": "veckor eller datum"
     },
-    "diffPendingRemovals": "{count, plural, one {# kalenderlektion} other {# kalenderlektioner}} från borttagna lektioner tas bort vid publiceringen.",
+    "diffPendingRemovals": "{count, plural, one {# kalenderlektion} other {# kalenderlektioner}} från borttagna lektioner och från lektioner på brickan tas bort vid publiceringen.",
     "loading": "Hämtar …",
     "previewTitle": "Provkörning",
     "previewLoading": "Provkör publiceringen …",

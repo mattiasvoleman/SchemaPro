@@ -8,11 +8,13 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsISO8601,
   IsOptional,
   IsUUID,
   Matches,
   Max,
   Min,
+  ValidateBy,
   ValidateNested,
 } from 'class-validator';
 import { EXEMPTABLE_RULES, type ExemptableRule } from '../lesson-exemption';
@@ -99,9 +101,22 @@ export class ExpectedLessonDto {
 /** One run of weeks with rows in the calendar, by the Mondays of its first and last (tray-rows.ts). */
 export class TrayWeeksDto {
   @Matches(DAY, { message: 'from must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'from must be a date that exists.' })
   from!: string;
 
   @Matches(DAY, { message: 'to must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'to must be a date that exists.' })
+  // Both are `YYYY-MM-DD` when this is asked of a body that passes, so the days compare as text.
+  @ValidateBy({
+    name: 'notBeforeFrom',
+    validator: {
+      validate: (to, args) => {
+        const from = (args?.object as TrayWeeksDto).from;
+        return typeof to !== 'string' || typeof from !== 'string' || to >= from;
+      },
+      defaultMessage: () => 'to must not be before from.',
+    },
+  })
   to!: string;
 }
 

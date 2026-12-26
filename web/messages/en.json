@@ -3672,6 +3672,8 @@
     "versionRestoreCheckLesson": "{day} {start}–{end}: {subject} {group}",
     "versionRestoreCheckMore": "… and {count} more",
     "versionRestoreCheckClean": "None of the version's lessons stands against the frame times, lunch, availability or the pupils' changeover.",
+    "versionRestoreTakesCalendar": "This restore takes published lessons off the calendar. If you take the restore back, they do not return until you publish again, and what was changed on single days (a substitute, a room, a note) does not return at all.",
+    "versionRestoredUnlaid": "{count, plural, one {# lesson on the board is not in the calendar yet. Publish to lay it out.} other {# lessons on the board are not in the calendar yet. Publish to lay them out.}}",
     "versionRestoreHandWorkTitle": "Lessons somebody has worked on are removed",
     "versionRestoreHandWorkBody": "The restore takes {removed, plural, one {# published lesson} other {# published lessons}} off the calendar. {handChanged, plural, one {# of them has} other {# of them have}} a substitute, a changed room, a note, a lesson log, a time moved for the day, a pupil moved for the day or a decision on an absence. That goes with the lesson, and the version saved first holds the lessons only, not what has been done on the days.",
     "versionRestoreHandWorkConfirm": "Restore anyway",
@@ -8061,7 +8063,7 @@
       "parked": "parking",
       "other": "weeks or dates"
     },
-    "diffPendingRemovals": "{count, plural, one {# calendar lesson of a removed lesson is} other {# calendar lessons of removed lessons are}} removed when publishing.",
+    "diffPendingRemovals": "{count, plural, one {# calendar lesson of a removed or parked lesson is} other {# calendar lessons of removed or parked lessons are}} removed when publishing.",
     "loading": "Loading …",
     "previewTitle": "Dry run",
     "previewLoading": "Running the publication as a dry run …",

@@ -1505,7 +1505,7 @@ export function useScheduleVersions(academicYearId: string | null) {
 export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
-  calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number };
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number; unlaid?: number };
   /** The class-days the restored week has no lunch break on and the week before had (LUNCH_BREAK_TAKEN). */
   warnings?: StaffingWarning[];
 }

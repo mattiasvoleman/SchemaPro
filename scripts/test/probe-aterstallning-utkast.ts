@@ -34,7 +34,11 @@
  *   (uo) what the restore wrote on the lesson ends when it is laid again, and with a discard of the draft;
  *   (up) a publication of part of the year takes its part and keeps the note for the rest;
  *   (uq) the board's Ångra of a lift from the tray: the next publication takes the rows laid since;
- *   (ur) the rows the lesson had when the version was saved are kept, and the ones published since go.
+ *   (ur) the rows the lesson had when the version was saved are kept, and the ones published since go;
+ *   (us) the families of those rows are told the day and time the rows had, not the tray's;
+ *   (ux) an Ångra of a lift while the note waits keeps what the note keeps and no more;
+ *   (uy) the note is no part of the grundschema's state, and it alone refuses a switch to Direkt;
+ *   (uz) a preview made before the note changed is stale.
  *
  * Each in a school of its own (slug <marker>-<n>), swept whole after, and before the first. The year is in 2096, so every day of it lies ahead.
  */
@@ -43,6 +47,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { grundschemaState } from '../../src/calendar/grundschema-state';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
@@ -135,9 +140,11 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
   };
 }
 
-function servicesOf(api: PrismaService) {
+/** Nobody to tell: what a publication notifies is asked by (us), which gives its own. */
+const NOBODY = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
+
+function servicesOf(api: PrismaService, notifications: NotificationsService = NOBODY) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
   const calendar = new CalendarService(api);
   const tellingFamilies = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, tellingFamilies);
@@ -693,6 +700,89 @@ async function main(): Promise<void> {
         await svc.versions.restore(version.id, s.admin);
         await publishDraft(s, svc);
         assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), had);
+      });
+    });
+
+    await check('(us) the families of a lesson on the tray that lost rows are told the place those rows had it, not the place the tray has', async () => {
+      const school = await givenSchool(owner, 'us');
+      const told: Array<{ dayOfWeek?: number; startTime?: string; endTime?: string }> = [];
+      const families = {
+        recipientsForLessons: async () => [school.teacherId],
+        recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [school.teacherId]),
+        notifyUsers: async (_tx: unknown, input: { meta: { dayOfWeek?: number; startTime?: string; endTime?: string } }) => {
+          told.push(input.meta);
+          return 1;
+        },
+      } as unknown as NotificationsService;
+      const svc = servicesOf(api, families);
+      // The version has the lesson on the tray as Wednesday 10:00; it is laid and published on Thursday 13:00 since.
+      const version = await laidSinceSaved(school, svc);
+      await svc.versions.restore(version.id, school.admin);
+      told.length = 0;
+      await publishDraft(school, svc);
+      assert.deepEqual(told.map((meta) => [meta.dayOfWeek, meta.startTime, meta.endTime]), [[4, '13:00', '14:00']]);
+    });
+
+    await check('(ux) the board\'s Ångra of a lift while a restore waits for its publication names the weeks the note keeps: the rows the note takes are not kept by it', async () => {
+      await inSchool('ux', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-09-30' }, s.admin);
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        await svc.drafts.switchMode('DRAFT', s.admin);
+        const had = (await ofLesson(s, s.wednesday)).map((row) => row.id);
+        const version = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
+        await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin);
+        await publishDraft(s, svc);
+        await svc.versions.restore(version.id, s.admin);
+        const lifted = (await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' }, s.admin)) as { trayWeeks?: Array<{ from: string; to: string }> };
+        await svc.masters.update(s.wednesday, { isParked: true, dayOfWeek: 3, startTime: '10:00', endTime: '11:00', trayWeeks: lifted.trayWeeks! }, s.admin);
+        await publishDraft(s, svc);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), had);
+      });
+    });
+
+    await check('(uy) a restore that only notes rows leaves the grundschema\'s state as it was, so does the publication that ends the note, and there is no switch to Direkt while it waits', async () => {
+      await inSchool('uy', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START, toDate: '2096-09-30' }, s.admin);
+        // Locked from the start: laying it by hand locks it, and the restore is to find nothing but the calendar to differ.
+        await owner.masterLesson.update({ where: { id: s.wednesday }, data: { isLocked: true } });
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        const had = (await ofLesson(s, s.wednesday)).map((row) => row.id);
+        const version = await svc.versions.create(s.yearId, 'parkerad till september', s.admin);
+        await svc.masters.update(s.wednesday, { isParked: false }, s.admin);
+        await svc.publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin);
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        await svc.drafts.switchMode('DRAFT', s.admin);
+        assert.ok((await ofLesson(s, s.wednesday)).length > had.length + 20);
+        const state = await grundschemaState(owner, s.yearId);
+
+        await svc.versions.restore(version.id, s.admin);
+        assert.notEqual(await trayOf(s), null);
+        assert.equal(await grundschemaState(owner, s.yearId), state, 'the note says nothing of the timetable');
+        await assert.rejects(svc.drafts.switchMode('DIRECT', s.admin), (error: { getResponse(): { code: string } }) => error.getResponse().code === 'PUBLISH_DRAFT_PENDING');
+        await publishDraft(s, svc);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), had);
+        assert.equal(await grundschemaState(owner, s.yearId), state, 'and neither does its end');
+        await svc.drafts.switchMode('DIRECT', s.admin);
+      });
+    });
+
+    await check('(uz) a preview made before the note changed is not the publication\'s: PUBLISH_STALE, and nothing is taken', async () => {
+      await inSchool('uz', async (s, svc) => {
+        const version = await laidSinceSaved(s, svc);
+        await svc.versions.restore(version.id, s.admin);
+        const laid = (await ofLesson(s, s.wednesday)).map((row) => row.id);
+        const preview = await svc.publications.preview({ academicYearId: s.yearId }, s.admin);
+        await owner.$executeRaw`UPDATE "MasterLessons" SET "trayRows" = '{"weeks":[{"from":"2096-08-13","to":"2096-09-24"}]}'::jsonb WHERE "id" = ${s.wednesday}::uuid`;
+        await assert.rejects(
+          svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, expectedDigest: preview.digest }, s.admin),
+          (error: { getResponse(): { code: string } }) => error.getResponse().code === 'PUBLISH_STALE',
+        );
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), laid);
+        const again = await svc.publications.preview({ academicYearId: s.yearId }, s.admin);
+        await svc.publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, expectedDigest: again.digest }, s.admin);
+        assert.ok((await ofLesson(s, s.wednesday)).length < laid.length);
       });
     });
   } finally {

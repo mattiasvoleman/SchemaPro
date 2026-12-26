@@ -38,6 +38,8 @@ export interface RestoreCheck {
   byReason: Record<string, number | undefined>;
   listed: RestoreBreak[];
   truncated: boolean;
+  /** In Direkt: the restore would take published lessons off the calendar. Left out by a gateway from before it, which says nothing. */
+  takesCalendarLessons?: boolean;
 }
 
 /**

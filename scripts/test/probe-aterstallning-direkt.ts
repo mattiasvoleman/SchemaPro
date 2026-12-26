@@ -98,6 +98,7 @@ import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { DraftService } from '../../src/publication/draft.service';
 import { PublicationsService } from '../../src/publication/publications.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { ScheduleVersionCheckService } from '../../src/calendar/schedule-version-check.service';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
@@ -190,9 +191,11 @@ function servicesOf(api: PrismaService) {
   // Built through a loose constructor type: PublicationsService takes the version service as a seventh argument once a publication leaves a
   // version (E9, #520), and the sixth-argument form of before is read the same. Either build of the class takes what it takes and ignores the rest.
   const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+  const masters = new MasterLessonsService(api, realtime, notifications);
   return {
     versions,
-    masters: new MasterLessonsService(api, realtime, notifications),
+    masters,
+    asked: new ScheduleVersionCheckService(api, masters),
     publications: new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions),
     drafts: new DraftService(api, calendar, versions, realtime),
     reach: new DirectReachService(api),
@@ -1885,6 +1888,73 @@ async function main(): Promise<void> {
         assert.ok(clocks.every((clock) => clock.starts === '10:00:00'), 'at ten');
         assert.deepEqual([restored.calendar?.removed, restored.calendar?.handChanged], [0, 0]);
         assert.equal(restored.calendar?.moved, wednesdays.length);
+      });
+    });
+
+    await check('(ru) the question before a restore says when published lessons go, and the answer how many lessons the restore laid that wait for a publication (g799b)', async () => {
+      await inSchool('u', async (s, svc) => {
+        const takes = async (versionId: string) => (await svc.asked.restoreCheck(versionId, s.admin)).takesCalendarLessons;
+        await svc.reach.acknowledge(s.admin);
+        const unpublished = await svc.versions.create(s.yearId, 'inget publicerat', s.admin);
+        await svc.masters.remove(s.friday, s.admin);
+        assert.equal((await svc.versions.restore(unpublished.id, s.admin)).calendar?.unlaid, undefined, 'a year never published: everything waits for the first publication, and nothing is said');
+
+        await publish(s, svc);
+        const version = await svc.versions.create(s.yearId, 'som den är', s.admin);
+        assert.equal(await takes(version.id), false, 'the version is what stands');
+        const friday = await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, dayOfWeek: 5 }, select: { id: true } });
+        await svc.masters.remove(friday.id, s.admin);
+        assert.equal(await takes(version.id), false, 'bringing a lesson back takes nothing');
+        const back = await svc.versions.restore(version.id, s.admin);
+        assert.deepEqual([back.calendar?.removed, back.calendar?.unlaid], [0, 1]);
+        await publish(s, svc);
+        assert.equal((await svc.versions.restore(version.id, s.admin)).calendar?.unlaid, undefined, 'published: nothing waits');
+
+        // The safety version of a restore that took rows: taking the restore back lays none.
+        const before = await svc.versions.create(s.yearId, 'före tisdagen', s.admin);
+        await owner.masterLesson.create({
+          data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: s.subjectId, studentGroupId: s.groupId, teacherId: s.teacherId, dayOfWeek: 2, startTime: time('09:00'), endTime: time('10:00') },
+        });
+        await publish(s, svc);
+        assert.equal(await takes(before.id), true, 'the Tuesday lesson is not in the version');
+        const taken = await svc.versions.restore(before.id, s.admin);
+        assert.ok((taken.calendar?.removed ?? 0) > 0);
+        assert.equal(taken.calendar?.unlaid, undefined);
+        assert.equal((await svc.versions.restore(taken.safetyVersionId, s.admin)).calendar?.unlaid, 1);
+      });
+      await inSchool('u2', async (s, svc) => {
+        const takes = async (versionId: string) => (await svc.asked.restoreCheck(versionId, s.admin)).takesCalendarLessons;
+        await svc.reach.acknowledge(s.admin);
+        await svc.masters.update(s.wednesday, { isParked: true }, s.admin);
+        await publish(s, svc);
+        const onTray = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
+        await svc.masters.update(s.wednesday, { isParked: false, dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, s.admin);
+        assert.equal(await takes(onTray.id), false, 'laid since, and no row laid yet');
+        await publish(s, svc);
+        assert.equal(await takes(onTray.id), true, 'the rows published since the version had it on the tray');
+        assert.ok((await svc.versions.restore(onTray.id, s.admin)).calendar!.removed > 0);
+      });
+      await inSchool('u3', async (s, svc) => {
+        const takes = async (versionId: string) => (await svc.asked.restoreCheck(versionId, s.admin)).takesCalendarLessons;
+        await svc.reach.acknowledge(s.admin);
+        await svc.masters.update(s.wednesday, { endDate: '2096-12-20' }, s.admin);
+        const autumn = await svc.versions.create(s.yearId, 'onsdagen till jul', s.admin);
+        await svc.masters.update(s.wednesday, { endDate: null }, s.admin);
+        await publish(s, svc);
+        assert.equal(await takes(autumn.id), true, 'the version ends the lesson earlier');
+        assert.ok((await svc.versions.restore(autumn.id, s.admin)).calendar!.removed > 0);
+      });
+    });
+
+    await check('(rv) a parking that says propagate: false takes no row, whatever weeks it names', async () => {
+      await inSchool('v', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await publish(s, svc);
+        const ofWednesday = async () => (await calendarOf(s)).rows.filter((row) => row.masterLessonId === s.wednesday).map((row) => row.id);
+        const before = await ofWednesday();
+        assert.ok(before.length > 0);
+        await svc.masters.update(s.wednesday, { isParked: true, trayWeeks: [], propagate: false }, s.admin);
+        assert.deepEqual(await ofWednesday(), before);
       });
     });
 

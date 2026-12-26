@@ -38,7 +38,8 @@ import {
   type TemplateFields,
   type TemplatePairing,
 } from './restore-calendar';
-import { clearTrayNotes, noteTrayRows, takeTrayRows, trayWeeksOf, type CalendarWeeks, type TrayHold } from './tray-rows';
+import { clearTrayNotes, noteTrayRows, takeTrayRows, trayWeeksOf, trayWouldTakeAny, type CalendarWeeks, type TrayHold } from './tray-rows';
+import { reconcilableRowsSql } from './propagate-template';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
 import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from './lesson-judge';
 import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
@@ -183,6 +184,11 @@ export type RestoredCalendar = {
   lapsed: number;
   /** The pupils and guardians who were sent SCHEDULE_CHANGED for the lessons that moved or went, each once. */
   told: number;
+  /**
+   * Lessons the restore put on the board, made or taken off the tray, that have no row ahead in the calendar: a restore lays none, a publication does. Only in a
+   * year that has been published, and absent when there are none.
+   */
+  unlaid?: number;
 };
 
 /** What a restore in Utkast did to the draft's lessons: kept as they are, written over in place (moved), made, and deleted. */
@@ -443,12 +449,7 @@ export class ScheduleVersionsService {
     // somewhere in the middle of the inserts — where the old parser's
     // Invalid Date met Prisma's own validation and came back as the filter's
     // anonymous 400, and a missing key as a TypeError and a 500.
-    const rows = lessons.map((lesson) => ({
-      ...lesson,
-      ...checkedFields(lesson),
-      startTime: parseHHMM(lesson.startTime),
-      endTime: parseHHMM(lesson.endTime),
-    }));
+    const rows = lessons.map(parsedRow);
 
     // Direkt: the restore is carried to the calendar in this transaction (restore-calendar.ts), whether the year has published rows or not: a lesson the
     // version holds unchanged is kept as it is either way (its id is its activity's id in the SS12000 flow), and with no rows the restore moves and takes
@@ -575,7 +576,7 @@ export class ScheduleVersionsService {
     // a new id (g527, and C of g534). The id is the activity's id in the SS12000 flow and the key the published rows hang on, so a lesson made anew was filed as
     // gone and as new, and every one of its events moved to the new activity; written over in place, the activity is a changed one and the rows never leave
     // their lesson. What the key leaves out (the lock, who owns the lesson, a förläggning, an exemption) is set to the version's, where it differs.
-    await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
+    const written = await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
 
     // The rows of a lesson that is kept stand under it still: counted, not moved.
     const keptIds = pairing.from.flatMap((match) => (match !== null && match.exact ? [match.id] : []));
@@ -618,7 +619,11 @@ export class ScheduleVersionsService {
     ];
     const told = await tellFamilies(tx, this.notifications, version.schoolId, reached);
 
-    return { kept, ...counts, told, joinedHalves: equal.joined + band.joined };
+    // What the restore put on the board and the calendar does not have (asked after the moves: a lesson lifted from the tray may have rows that followed it).
+    const lifted = pairing.from.flatMap((match, index) => (match !== null && !restored[index]!.isParked && currentOf.get(match.id)!.isParked ? [match.id] : []));
+    const unlaid = await unlaidOf(tx, version.academicYearId, [...written.madeIds, ...lifted], now);
+
+    return { kept, ...counts, told, ...(unlaid > 0 ? { unlaid } : {}), joinedHalves: equal.joined + band.joined };
   }
 
   /**
@@ -666,7 +671,7 @@ export class ScheduleVersionsService {
     // rule against two lessons of a class at once (an EXCLUDE on MasterLessons, the phase that is to come) would refuse a restore whose end state is allowed.
     // Their published rows are recorded by the trigger as before, and nothing below depends on them being there (g543, L-2).
     await this.deleteReplaced(tx, version.academicYearId, pairing.replaced);
-    const written = await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
+    const { madeIds: _made, ...written } = await this.writeVersionLessons(tx, version, rows, pairing, { ownershipOf, currentOf });
     // What each lesson the version has on the tray may keep, for the publication to act on (S2b, tray-rows.ts). Written last: a lesson that has been parked or laid by
     // the write above ends an earlier note (the database's trigger). A lesson made anew has no rows, and none is noted for it.
     await noteTrayRows(tx, version.academicYearId, trayHoldsOf(version, rows, restored, pairing));
@@ -690,7 +695,7 @@ export class ScheduleVersionsService {
       ownershipOf: ReadonlyMap<string, { id: string; isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] }>;
       currentOf: ReadonlyMap<string, TemplateFields>;
     },
-  ): Promise<{ kept: number; moved: number; made: number }> {
+  ): Promise<{ kept: number; moved: number; made: number; madeIds: string[] }> {
     const done = { kept: 0, moved: 0, made: 0 };
     const changed: LessonChange[] = [];
     const made: Prisma.MasterLessonUncheckedCreateInput[] = [];
@@ -725,8 +730,7 @@ export class ScheduleVersionsService {
       await keepExemptions(tx);
       await this.writeOver(tx, changed);
     }
-    if (made.length > 0) await this.makeLessons(tx, made);
-    return done;
+    return { ...done, madeIds: made.length > 0 ? await this.makeLessons(tx, made) : [] };
   }
 
   /**
@@ -788,7 +792,7 @@ export class ScheduleVersionsService {
   }
 
   /** The lessons only the version has, made: the lessons in one statement, then their extra classes and named pupils in one each (it was a `create` for each lesson). */
-  private async makeLessons(tx: PrismaClient, made: readonly Prisma.MasterLessonUncheckedCreateInput[]): Promise<void> {
+  private async makeLessons(tx: PrismaClient, made: readonly Prisma.MasterLessonUncheckedCreateInput[]): Promise<string[]> {
     // A lesson that is joined to another made by a band has its id given (writeVersionLessons); the others are given theirs here.
     const lessons = made.map((data) => ({ id: data.id ?? randomUUID(), data }));
     await tx.masterLesson.createMany({
@@ -805,6 +809,7 @@ export class ScheduleVersionsService {
       childrenOf(data.participants).map((child) => ({ schoolId: data.schoolId, masterLessonId: id, studentId: (child as { studentId: string }).studentId })),
     );
     if (students.length > 0) await tx.masterLessonStudent.createMany({ data: students });
+    return lessons.map((lesson) => lesson.id);
   }
 
   /** The lessons the version has no counterpart for go, by id: never the whole year. */
@@ -1110,6 +1115,60 @@ function masterLessonData(
       })),
     },
   };
+}
+
+/** A lesson of a version as the restore reads it: every field checked, the two clocks parsed. */
+function parsedRow(lesson: VersionLesson): RestoreRow {
+  return { ...lesson, ...checkedFields(lesson), startTime: parseHHMM(lesson.startTime), endTime: parseHHMM(lesson.endTime) };
+}
+
+/**
+ * Whether restoring the version would take published lessons off the calendar: asked before the reader confirms (schedule-version-check.service.ts), so that the question
+ * can say what a restore that takes them does not give back. Direkt's question: Utkast leaves the calendar to the publication. With the restore's own pairing and tray
+ * holds (restore-calendar.ts, tray-rows.ts) but not its joins and cuts of halves, which move rows and take none, and a lesson whose weeks or dates the version narrows
+ * counts as one that loses rows. Reads only.
+ */
+export async function restoreTakesCalendarRows(
+  tx: PrismaClient,
+  version: { academicYearId: string; createdAt: Date; lessons: readonly VersionLesson[] },
+  now: Date,
+): Promise<boolean> {
+  const rows = version.lessons.map(parsedRow);
+  const { current } = await readYearLessons(tx, version.academicYearId);
+  const restored = rows.map(templateOfRow);
+  const pairing = pairTemplates(current, restored, rows.map((row) => row.calendarWeeks?.lesson));
+  const currentOf = new Map(current.map((lesson) => [lesson.id, lesson]));
+  const narrowed = pairing.from.flatMap((match, index) => (match !== null && !match.exact && narrows(currentOf.get(match.id)!, restored[index]!) ? [match.id] : []));
+  const losing = [...pairing.replaced, ...narrowed];
+  if (losing.length > 0) {
+    const found = await tx.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`
+      SELECT EXISTS (SELECT 1 FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${losing}::uuid[]) AND ${reconcilableRowsSql(now)}) AS "found"
+    `);
+    if (found?.[0]?.found === true) return true;
+  }
+  return trayWouldTakeAny(tx, trayHoldsOf(version, rows, restored, pairing), now);
+}
+
+/** Whether the version's lesson runs in fewer weeks than the year's: a later first day, an earlier last one, or odd or even weeks where it ran otherwise. */
+function narrows(before: TemplateFields, after: TemplateFields): boolean {
+  return (
+    (after.startDate !== null && (before.startDate === null || after.startDate > before.startDate)) ||
+    (after.endDate !== null && (before.endDate === null || after.endDate < before.endDate)) ||
+    (after.recurrence !== 'ALL_WEEKS' && after.recurrence !== before.recurrence)
+  );
+}
+
+/** How many of these lessons stand on the board with no row ahead in the calendar, in a year that has been published. */
+async function unlaidOf(tx: PrismaClient, academicYearId: string, ids: readonly string[], now: Date): Promise<number> {
+  if (ids.length === 0) return 0;
+  const rows = await tx.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+    SELECT count(*)::int AS "count" FROM "MasterLessons" m
+     WHERE m."id" = ANY(${ids}::uuid[]) AND NOT m."isParked"
+       AND (m."endDate" IS NULL OR m."endDate" >= ${now.toISOString().slice(0, 10)}::date)
+       AND NOT EXISTS (SELECT 1 FROM "CalendarLessons" c WHERE c."masterLessonId" = m."id" AND c."startsAt" > ${now}::timestamptz)
+       AND EXISTS (SELECT 1 FROM "TimetablePublications" p WHERE p."academicYearId" = ${academicYearId}::uuid AND p."outcome" = 'PUBLISHED')
+  `);
+  return rows?.[0]?.count ?? 0;
 }
 
 /** What each lesson the version has on the tray, and that the year has still, may keep of its calendar (tray-rows.ts). */

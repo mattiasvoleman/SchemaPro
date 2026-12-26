@@ -17,6 +17,7 @@ import * as lunchReads from './lunch-break-reads';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import {
+  restoreTakesCalendarRows,
   ScheduleVersionsService,
   type VersionLesson,
 } from './schedule-versions.service';
@@ -163,7 +164,7 @@ const masterLessonRow = (
 /** The two private methods a restore writes its lessons with. */
 interface SetWrites {
   writeOver(tx: PrismaClient, changed: ReadonlyArray<{ id: string; data: Record<string, unknown> }>): Promise<void>;
-  makeLessons(tx: PrismaClient, made: ReadonlyArray<Record<string, unknown>>): Promise<void>;
+  makeLessons(tx: PrismaClient, made: ReadonlyArray<Record<string, unknown>>): Promise<string[]>;
   writeVersionLessons(
     tx: PrismaClient,
     version: { id: string; schoolId: string; academicYearId: string },
@@ -198,6 +199,7 @@ describe('ScheduleVersionsService', () => {
     });
     jest.spyOn(service as unknown as SetWrites, 'makeLessons').mockImplementation(async (client, made) => {
       for (const data of made) await client.masterLesson.create({ data: data as unknown as Prisma.MasterLessonUncheckedCreateInput });
+      return made.map((data, index) => String(data.id ?? `made-${index}`));
     });
   });
 
@@ -1152,6 +1154,8 @@ describe('ScheduleVersionsService', () => {
         rows?: ReturnType<typeof fridayRows>;
         /** The rows a lesson on the tray did not have when the version was saved. */
         tray?: number;
+        /** What the count of lessons the restore laid with no row ahead answers. */
+        unlaid?: number;
         /** The rows a lesson that is left out loses. */
         swept?: number;
         /** The lesson those rows hung on (the one that is left out, by default). */
@@ -1185,6 +1189,7 @@ describe('ScheduleVersionsService', () => {
                   },
                 ];
           }
+          if (/AS "count" FROM "MasterLessons"/.test(text)) return [{ count: input.unlaid ?? 0 }];
           if (/h\("id", "keeps"\)/.test(text)) return Array.from({ length: input.tray ?? 0 }, () => ({ masterLessonId: OLD_A }));
           if (/DELETE FROM "CalendarLessons" c/.test(text)) return Array.from({ length: input.swept ?? 0 }, () => ({ masterLessonId: input.sweptFrom ?? OLD_C }));
           if (/WITH reconcilable AS/.test(text)) return (input.handWorked ?? []).map((id) => ({ id, pupilMoves: input.pupilMoves?.[id] ?? 0 }));
@@ -1222,6 +1227,31 @@ describe('ScheduleVersionsService', () => {
           const read = tx.$queryRaw.mock.calls.find((call) => /WITH reconcilable AS/.test(sqlOf(call)))!;
           expect(valuesOf(read)[0]).toEqual([OLD_A]);
           expect(tx.masterLesson.update).not.toHaveBeenCalled();
+        });
+
+        it('says how many of the lessons it made or lifted from the tray have no row ahead, and asks of those only (g799b)', async () => {
+          const extra = asVersionLesson(mondayRow(), { dayOfWeek: 3, subjectId: OTHER_SUBJECT });
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow()), extra]);
+          timetable([mondayRow(), { ...fridayRow(), isParked: true }]);
+          given({ answered: true, unlaid: 2 });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          expect(result.calendar).toMatchObject({ unlaid: 2 });
+          const asked = tx.$queryRaw.mock.calls.find((call) => /AS "count" FROM "MasterLessons"/.test(sqlOf(call)))!;
+          expect(valuesOf(asked)[0]).toEqual(['made-0', OLD_B]);
+          expect(sqlOf(asked)).toContain('"outcome" = \'PUBLISHED\'');
+        });
+
+        it('asks nothing and says nothing of it when the restore made and lifted nothing', async () => {
+          arrangeRestore([asVersionLesson(mondayRow())]);
+          timetable([mondayRow()]);
+          given({ answered: true, unlaid: 7 });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          expect(result.calendar).not.toHaveProperty('unlaid');
+          expect(tx.$queryRaw.mock.calls.some((call) => /AS "count" FROM "MasterLessons"/.test(sqlOf(call)))).toBe(false);
         });
 
         it('leaves a lesson that had no row with none: the recorded weeks are empty', async () => {
@@ -2761,5 +2791,72 @@ describe('putBackInTransaction: the Ångra of Ta bort i mängd puts back the les
     expect(tx.calendarLesson.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.calendarLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [uuid(50), uuid(51)] }, masterLessonId: null }, data: { masterLessonId: uuid(1) } });
     expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: uuid(1) }, data: { createdAt: new Date('2096-03-04T05:06:07.000Z') }, select: { id: true } });
+  });
+});
+
+describe('restoreTakesCalendarRows: whether the question before a restore says that published lessons go (g799b)', () => {
+  const CURRENT = '11111111-2222-4333-8444-555555555555';
+  const now = new Date('2026-08-06T12:00:00.000Z');
+  const current = (over: Partial<MasterLessonRow> = {}) => ({ id: CURRENT, ...masterLessonRow({ extraGroups: [], participants: [], ...over }) });
+  const held = (over: Partial<VersionLesson> = {}): VersionLesson => ({
+    subjectId: SUBJECT_ID,
+    studentGroupId: GROUP_ID,
+    teacherId: TEACHER_ID,
+    coTeacherId: null,
+    roomId: ROOM_ID,
+    dayOfWeek: 2,
+    startTime: '08:05',
+    endTime: '09:30',
+    isLocked: true,
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    extraGroupIds: [],
+    studentIds: [],
+    ...over,
+  });
+  /** The year's one lesson, the version's lessons, and what the two questions of the calendar answer. */
+  async function ask(year: Array<ReturnType<typeof current>>, lessons: VersionLesson[], found: { replaced?: boolean; tray?: boolean } = {}) {
+    const tx = createTxMock();
+    tx.masterLesson.findMany.mockImplementation(answerRows(year));
+    const asked: Array<{ text: string; values: unknown[] }> = [];
+    tx.$queryRaw.mockImplementation(async (query: { strings: readonly string[]; values: unknown[] }) => {
+      const text = query.strings.join('?');
+      asked.push({ text, values: query.values });
+      return [{ found: /h\("id", "keeps"\)/.test(text) ? (found.tray ?? false) : (found.replaced ?? false) }];
+    });
+    const takes = await restoreTakesCalendarRows(tx as unknown as PrismaClient, { academicYearId: YEAR_ID, createdAt: CREATED_AT, lessons }, now);
+    return { takes, asked };
+  }
+
+  it('asks about the lessons the version leaves out, and says so when they have rows ahead', async () => {
+    const gone = await ask([current()], [], { replaced: true });
+    expect(gone.takes).toBe(true);
+    expect(gone.asked[0]!.values[0]).toEqual([CURRENT]);
+    expect((await ask([current()], [], { replaced: false })).takes).toBe(false);
+  });
+
+  it('asks nothing of the calendar for a version that is what stands', async () => {
+    const same = await ask([current()], [held()], { replaced: true, tray: true });
+    expect(same).toEqual({ takes: false, asked: [] });
+  });
+
+  it.each([
+    ['a later first day', {}, { startDate: '2026-09-01' }, true],
+    ['an earlier first day', { startDate: utcDate('2026-09-01') }, { startDate: '2026-08-20' }, false],
+    ['an earlier last day', {}, { endDate: '2026-12-20' }, true],
+    ['a later last day', { endDate: utcDate('2026-12-20') }, {}, false],
+    ['odd weeks where it ran every week', {}, { recurrence: 'ODD_WEEKS' as const }, true],
+    ['every week where it ran odd ones', { recurrence: 'ODD_WEEKS' as const }, {}, false],
+    ['another day', {}, { dayOfWeek: 4 }, false],
+  ])('counts a lesson that moves as one that loses rows only when the version runs it in fewer weeks: %s', async (_what, year, version, takes) => {
+    expect((await ask([current(year)], [held(version)], { replaced: true })).takes).toBe(takes);
+  });
+
+  it('asks about the rows of a lesson the version has on the tray, with the weeks it may keep', async () => {
+    const parked = await ask([current()], [held({ isParked: true, calendarWeeks: { lesson: CURRENT, weeks: [] } })], { tray: true });
+    expect(parked.takes).toBe(true);
+    expect(parked.asked).toHaveLength(1);
+    expect(parked.asked[0]!.values).toEqual([[CURRENT], ['{"weeks":[]}'], now]);
   });
 });

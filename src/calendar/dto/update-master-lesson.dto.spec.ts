@@ -36,3 +36,20 @@ describe('UpdateMasterLessonDto assignments', () => {
     await expect(failing({ coTeacherId: 42 })).resolves.toEqual(['coTeacherId']);
   });
 });
+
+describe('UpdateMasterLessonDto trayWeeks', () => {
+  it('takes the Mondays of a run, and refuses a day that does not exist: stored on a draft it would fail every later read of the note', async () => {
+    await expect(failing({ isParked: true, trayWeeks: [{ from: '2096-08-13', to: '2096-10-15' }] })).resolves.toEqual([]);
+    for (const day of ['2096-02-30', '2096-13-01', '2097-02-29']) {
+      await expect(failing({ isParked: true, trayWeeks: [{ from: day, to: day }] })).resolves.toEqual(['trayWeeks']);
+    }
+  });
+
+  it('refuses a run that ends before it begins, and more runs than a school year has room for', async () => {
+    await expect(failing({ isParked: true, trayWeeks: [{ from: '2096-10-15', to: '2096-08-13' }] })).resolves.toEqual(['trayWeeks']);
+    await expect(failing({ isParked: true, trayWeeks: [{ from: '2096-10-15', to: '2096-10-15' }] })).resolves.toEqual([]);
+    const run = { from: '2096-08-13', to: '2096-08-13' };
+    await expect(failing({ isParked: true, trayWeeks: Array.from({ length: 60 }, () => run) })).resolves.toEqual([]);
+    await expect(failing({ isParked: true, trayWeeks: Array.from({ length: 61 }, () => run) })).resolves.toEqual(['trayWeeks']);
+  });
+});

@@ -119,6 +119,18 @@ export async function rowsTrayWouldTake(tx: PrismaClient, holds: readonly TrayHo
   return (rows ?? []).map((row) => row.id);
 }
 
+/** Whether takeTrayRows would take a row: the same rows, asked for one of them (the question before a restore). */
+export async function trayWouldTakeAny(tx: PrismaClient, holds: readonly TrayHold[], now: Date): Promise<boolean> {
+  if (holds.length === 0) return false;
+  const rows = await tx.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`
+    SELECT EXISTS (SELECT 1 FROM "CalendarLessons" c
+      JOIN ${trayHoldsSql(holds)} ON c."masterLessonId" = t."id"
+     WHERE ${outsideTrayKeepsSql(Prisma.sql`t."keeps"`)}
+       AND ${reconcilableRowsSql(now)}) AS "found"
+  `);
+  return rows?.[0]?.found === true;
+}
+
 /**
  * Utkast: what each lesson may keep is written on it, for the publication to act on. A lesson that is written over in the same transaction is
  * written first: the database ends a note when a lesson leaves or returns to the tray, and this statement is the last that touches it.
@@ -178,7 +190,7 @@ export async function takeTrayRowsOfUndo(
   if (handChanged > (accepted ?? 0)) {
     throw new ConflictException({
       message:
-        'Ångra tar bort publicerade lektioner som någon har arbetat med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en flyttad elev eller ett beslut om en frånvaro). Bekräfta antalet för att fortsätta.',
+        'Ångra tar bort publicerade lektioner som någon har arbetat med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en tid som flyttats för dagen, en flyttad elev eller ett beslut om en frånvaro). Bekräfta antalet för att fortsätta.',
       code: TRAY_UNDO_LOSES_HAND_WORK,
       params: { removed: going.size, handChanged },
     });
