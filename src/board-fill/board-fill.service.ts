@@ -298,7 +298,7 @@ export class BoardFillService {
           if (own) endBatch(tx);
         }
       },
-      { timeoutMs: this.budgetMs + 30_000 },
+      { timeoutMs: (run?.budgetMs ?? this.budgetMs) + 30_000 },
     );
   }
 
@@ -308,6 +308,8 @@ export class BoardFillService {
       {
         // One for the whole proposal: the API is one process, and every other request of it waits while this one counts (common/breather.ts).
         const breathe = createBreather();
+        // The time the proposal is given: a run of F1's own where it asks, the request's else.
+        const budget = run?.budgetMs ?? this.budgetMs;
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
         // The teachers of the bricks too: a teacher none of whose lessons stands is ranked by his day limit as well (g567 L-9).
         const data = frozenFor(await readSwapData(tx, user, dto.academicYearId, { alsoTeacherIds: teachersOfBricks(trayOfYear.bricks) }), run);
@@ -363,7 +365,7 @@ export class BoardFillService {
             : await planCards(world, fillCards, window, {
                 stepMinutes: 5,
                 starts: 'POINTS',
-                budgetMs: this.budgetMs,
+                budgetMs: budget,
                 breathe,
                 judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
                 onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
@@ -375,7 +377,7 @@ export class BoardFillService {
           stepMinutes: 5,
           starts: 'POINTS',
           growStarts: true,
-          budgetMs: this.budgetMs - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
+          budgetMs: budget - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
           breathe,
           judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
           onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
@@ -389,7 +391,7 @@ export class BoardFillService {
           starts: 'POINTS',
           growStarts: true,
           // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
-          budgetMs: this.budgetMs - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
+          budgetMs: budget - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
           breathe,
           judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true, breathe }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
@@ -404,7 +406,7 @@ export class BoardFillService {
             // Ta in writes every lesson of the proposal, the block cards' too, and refuses more than FILL_MAX_WRITES: the move round counts the bricks it laid and the lessons it moves, so the cards (which it
             // never sees) are taken off what it may write, or a proposal of cards, bricks and moves could be one that Ta in answers 400 BOARD_FILL_TOO_MANY.
             maxWrites: FILL_MAX_WRITES - blocks.placed.length - units.placed.length,
-            deadline: proposalStart + this.budgetMs,
+            deadline: proposalStart + budget,
             stepMinutes: 5,
             starts: 'POINTS',
             breathe,
@@ -775,6 +777,8 @@ export class BoardFillService {
         // The year is the school's before its lock is taken (the row is read under row-level security, so another school's year is not found): an exclusive lock on a
         // year that is nobody's here would queue the school that owns it behind a stranger's request, and every hand edit of that school behind the queue.
         if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
+        // A run (F1) reads what stands before this write, under the same lock (RunWrite.enter).
+        await run?.enter?.(tx);
         // The year's lock EXCLUSIVE, as the three other writers of many lessons take it (Generera's persist, an apply of a candidate, a restore): a hand edit takes it
         // shared and runs beside others, which is right for one lesson and wrong for a Ta in. Two proposals made on the same basis (two administrators filling two
         // classes of one teacher) both pass the basis and the judge when each reads the grundschema without the other's uncommitted lessons, and both commit: a

@@ -10,6 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { grundschemaState } from './grundschema-state';
+import { firstScheduleRunning, versionHasRunningFirstSchedule, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
@@ -345,9 +346,10 @@ export class ScheduleVersionsService {
     });
   }
 
-  async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}): Promise<RestoreResult> {
+  /** `also`: what the caller writes in the restore's own transaction, after it (F1's Ångra allt marks its run). What it throws takes the restore back. */
+  async restore(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance = {}, also?: (tx: PrismaClient) => Promise<void>): Promise<RestoreResult> {
     try {
-      return await this.restoreInTransaction(versionId, user, accepted);
+      return await this.restoreInTransaction(versionId, user, accepted, also);
     } catch (error) {
       // The 5 s of lockYearForRegeneration holds for the rest of the transaction, the COMMIT too: the constraint that refuses a double booking takes the
       // year's lock for the lessons there (ML409, 20270331090000), and a confirmation in progress that holds it past the 5 s ends the restore with
@@ -357,7 +359,7 @@ export class ScheduleVersionsService {
     }
   }
 
-  private restoreInTransaction(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance): Promise<RestoreResult> {
+  private restoreInTransaction(versionId: string, user: AuthenticatedUser, accepted: RestoreAcceptance, also?: (tx: PrismaClient) => Promise<void>): Promise<RestoreResult> {
     return this.prisma.withRls(user, async (tx) => {
       // The publication lock and the mode, first (publish-mode.ts). In DRAFT the
       // delete below records the published rows of the replaced masters for the
@@ -387,9 +389,14 @@ export class ScheduleVersionsService {
       // 409 SCHEDULE_BUSY with nothing written. The version is read first only
       // because it is what names the year; versions are never edited.
       await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
+      // Not while Lägg ett första schema holds the year (asked under the year's lock, which its start takes too): the run would go on on top of a week it has not
+      // reckoned with, and lay again what was just taken away. Its own *Ångra allt* comes here only once it has ended.
+      if (await yearHasRunningFirstSchedule(tx, version.academicYearId)) throw firstScheduleRunning();
       // The 5 s holds for the rest of the transaction; a row a hand edit holds past it is the same answer, said by restore() above, which also
       // meets the wait at the COMMIT.
-      return this.replaceWithVersion(tx, version, user, mode, accepted);
+      const restored = await this.replaceWithVersion(tx, version, user, mode, accepted);
+      await also?.(tx);
+      return restored;
     }, { timeoutMs: RESTORE_TIMEOUT_MS });
   }
 
@@ -803,10 +810,16 @@ export class ScheduleVersionsService {
     return this.prisma.withRls(user, async (tx) => {
       const version = await tx.scheduleVersion.findUnique({
         where: { id: versionId },
-        select: { id: true },
+        select: { id: true, academicYearId: true },
       });
       if (!version) {
         throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
+      }
+      // The version a run of Lägg ett första schema saved is not taken from under it. Said at once, and again under the year's lock, which a start and a *Fortsätt* hold.
+      if (await versionHasRunningFirstSchedule(tx, versionId)) throw firstScheduleRunning();
+      if ((await tx.firstScheduleRun.count({ where: { versionId } })) > 0) {
+        await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
+        if (await versionHasRunningFirstSchedule(tx, versionId)) throw firstScheduleRunning();
       }
       await tx.scheduleVersion.delete({ where: { id: versionId } });
       return { id: versionId };

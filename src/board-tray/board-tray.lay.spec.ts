@@ -139,6 +139,16 @@ describe('BoardTrayService: lägg en bricka', () => {
     expect(record).toHaveBeenCalledTimes(1);
   });
 
+  it('in a run (F1) enters before it lays, and what the run refuses there lays and records nothing', async () => {
+    const refusal = new Error('Generera goes');
+    const record = jest.fn(async () => undefined);
+    const run = { frozen: new Set<string>(), versionId: 'version-of-the-run', enter: jest.fn(async () => Promise.reject(refusal)), record };
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), run)).rejects.toBe(refusal);
+    expect(run.enter).toHaveBeenCalledWith(tx);
+    expect(masters.createIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it('in a run (F1) fails as a whole when the record fails: the lay and the record are one transaction', async () => {
     const failure = new Error('the run could not record');
     const record = jest.fn(async () => Promise.reject(failure));

@@ -27,6 +27,7 @@ import {
 } from './work-days';
 import { candidatesRunning, yearHasActiveCandidateRun } from './schedule-candidates.service';
 import { suggestionsRunning, yearHasRunningSuggestions } from './suggestions-running';
+import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
 import {
   asParams,
   conflictView,
@@ -637,6 +638,7 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
   /**
    * A run, inserted PENDING, and its task started. Refused before the 202:
    *
+   *   - 409 FIRST_SCHEDULE_RUNNING while Lägg ett första schema lays the year's lessons;
    *   - 409 CANDIDATES_RUNNING beside a live schemaförslag run of the year;
    *   - 409 GENERATE_ALREADY_RUNNING beside a Generera run of the year that is
    *     going: the partial unique index, which two starts that pass the start
@@ -678,6 +680,8 @@ export class OptimizationJobsService implements OnModuleInit, OnModuleDestroy {
       // inside its lease and its half hour — so a run whose instance died
       // never locks the button until the sweep comes round.
       await lockYearForSolveStart(tx, academicYearId, SCHEDULE_BUSY);
+      // Nor while Lägg ett första schema writes the year's lessons (F1): the generation would read a week that is being laid and write over it.
+      if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
       if (await yearHasActiveCandidateRun(tx, academicYearId)) throw candidatesRunning();
       // Nor beside the analysis of a refused run (G6, D2: the engine's cores are shared, and the analysis takes the same year start lock).
       if (await yearHasRunningSuggestions(tx, academicYearId)) throw suggestionsRunning();

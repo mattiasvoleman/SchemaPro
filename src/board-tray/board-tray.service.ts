@@ -170,6 +170,7 @@ export class BoardTrayService {
    */
   async lay(dto: LayBrickDto, user: AuthenticatedUser, run?: RunWrite): Promise<LayBrickResult> {
     return this.prisma.withRls(user, async (tx) => {
+      await run?.enter?.(tx);
       // A run's Lägg (F1: the brick Gör plats found a free place for, with nothing to move) is the machine's choice, and takes no class's lunch break, as its other writes.
       const result = await this.layIn(tx, dto, user, run !== undefined);
       await run?.record(tx, { laid: [result.lesson.id], moved: [] });

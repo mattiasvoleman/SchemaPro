@@ -236,6 +236,15 @@ enum ScheduleCandidateRunStatus {
   FAILED
 }
 
+enum FirstScheduleRunStatus {
+  PENDING
+  RUNNING
+  STOPPING
+  SUCCEEDED
+  STOPPED
+  FAILED
+}
+
 enum StaffingSearchRunStatus {
   PENDING
   RUNNING
@@ -315,6 +324,7 @@ model School {
   optimizationJobs        OptimizationJob[]
   scheduleCandidateRuns   ScheduleCandidateRun[]
   staffingSearchRuns      StaffingSearchRun[]
+  firstScheduleRuns       FirstScheduleRun[]
   guardianStudents        GuardianStudent[]
   absenceWatchSettings    AbsenceWatchSetting?
   absenceWatchLimits      AbsenceWatchLimit[]
@@ -2219,6 +2229,7 @@ model AcademicYear {
   /// Schemaförslag: the year's candidate runs, deleted with it.
   scheduleCandidateRuns ScheduleCandidateRun[]
   staffingSearchRuns    StaffingSearchRun[]
+  firstScheduleRuns     FirstScheduleRun[]
 
   @@unique([schoolId, name])
   /// The target a tenant-scoped composite foreign key needs; see User.
@@ -3542,6 +3553,58 @@ model StaffingSearchRun {
   @@unique([id, schoolId])
   @@index([schoolId, academicYearId, createdAt])
   @@map("StaffingSearchRuns")
+}
+
+/// Lägg ett första schema (F1b): a run of the board's own fill in the background of one API process, with a lease, one active run per year. Every step is one
+/// transaction that writes the lessons and this row together. Ids and counts only, no person column. Removed 30 days after it ended (app.first_schedule_sweep).
+model FirstScheduleRun {
+  id              String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId        String                 @db.Uuid
+  academicYearId  String                 @db.Uuid
+  status          FirstScheduleRunStatus @default(PENDING)
+  /// "Får även flytta lektioner som redan låg".
+  mayMoveStanding Boolean                @default(false)
+  /// The users who pressed start or Fortsätt, the last one last. No key. Read only so that none of them is named as somebody else who changed the schedule.
+  drivenBy        String[]               @default([]) @db.Uuid
+  /// 1 at the start, one more at each Fortsätt: every write of the row by a running process is conditioned on the attempt it was started with.
+  attempt         Int                    @default(1)
+  /// The version saved in the transaction of the run's first write (Ångra allt goes back to it). No key: the school may remove the version.
+  versionId       String?                @db.Uuid
+  /// grundschemaState of the year after the run's last write; set exactly when versionId is.
+  boardState      String?
+  /// When the run first found the grundschema other than it had left it. Never cleared.
+  othersWroteAt   DateTime?              @db.Timestamptz(6)
+  undoneAt        DateTime?              @db.Timestamptz(6)
+  /// {lesson id: md5 of its row as the run left it}: the lessons that are the run's own while unchanged.
+  ownLessons      Json                   @default("{}")
+  phase           String?
+  pass            Int                    @default(0)
+  round           Int                    @default(0)
+  rounds          Int                    @default(0)
+  roundGrade      Int?
+  total           Int                    @default(0)
+  laid            Int                    @default(0)
+  moved           Int                    @default(0)
+  /// [{postId, studentGroupId, subjectId, reason, count}]
+  leftover        Json?
+  stopReason      String?
+  error           String?
+  errorCode       String?
+  errorParams     Json?
+  claimedBy       String?
+  heartbeatAt     DateTime               @default(dbgenerated("now()")) @db.Timestamptz(6)
+  leaseUntil      DateTime               @default(dbgenerated("(now() + '00:05:00'::interval)")) @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @db.Timestamptz(6)
+  startedAt       DateTime               @default(dbgenerated("now()")) @db.Timestamptz(6)
+  finishedAt      DateTime?              @db.Timestamptz(6)
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+
+  // And, in the migration alone: FirstScheduleRuns_one_active_per_year, UNIQUE (schoolId, academicYearId) WHERE status IN ('PENDING', 'RUNNING', 'STOPPING').
+  @@unique([id, schoolId])
+  @@index([schoolId, academicYearId, createdAt])
+  @@map("FirstScheduleRuns")
 }
 
 // -----------------------------------------------------------------------------

@@ -12,6 +12,6 @@ import { FillReleaseService } from './fill-release.service';
   imports: [CalendarModule, BoardTrayModule, OptimizationModule],
   controllers: [BoardFillController],
   providers: [BoardFillService, AskEngineService, FillReleaseService],
-  exports: [BoardFillService],
+  exports: [BoardFillService, FillReleaseService],
 })
 export class BoardFillModule {}

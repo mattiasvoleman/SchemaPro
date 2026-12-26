@@ -703,6 +703,10 @@ export const ROLLOVER_REGISTRY: Readonly<Record<string, Disposition>> = {
     kind: 'SKIPPED',
     reason: 'A search for the choice of teachers was made against the old year’s week; it lives a day and is never a starting point.',
   },
+  FirstScheduleRun: {
+    kind: 'SKIPPED',
+    reason: 'A run that laid the old year’s week is its history; it lives a month and is never a starting point.',
+  },
   /**
    * Klasslärarens schema (20270128090000). An appointment names a teacher for
    * ONE class of ONE läsår, in the name of the administrator who made it, and

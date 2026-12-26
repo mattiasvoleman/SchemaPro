@@ -2216,6 +2216,20 @@ describe('ScheduleVersionsService', () => {
         expect(lockedAt).toBeLessThan(tx.masterLesson.create.mock.invocationCallOrder[0]!);
       });
 
+      it('answers 409 FIRST_SCHEDULE_RUNNING while Lägg ett första schema holds the year, and writes nothing', async () => {
+        arrangeRestore();
+        tx.firstScheduleRun.count.mockResolvedValue(1);
+
+        const error = await service.restore(VERSION_ID, testUser()).catch((thrown: unknown) => thrown);
+
+        expect((error as ConflictException).getResponse()).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+        expect(tx.firstScheduleRun.count).toHaveBeenCalledWith({
+          where: { academicYearId: YEAR_ID, status: { in: ['PENDING', 'RUNNING', 'STOPPING'] }, leaseUntil: { gt: expect.any(Date) } },
+        });
+        expect(tx.scheduleVersion.create).not.toHaveBeenCalled();
+        expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      });
+
       it('answers 409 SCHEDULE_BUSY when an apply or a generate holds the year, and writes nothing', async () => {
         arrangeRestore();
         tx.$executeRaw = jest.fn().mockResolvedValueOnce(0).mockRejectedValueOnce(lockTimeout());
@@ -2421,6 +2435,42 @@ describe('ScheduleVersionsService', () => {
         new NotFoundException('Schedule version not found.'),
       );
       expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
+    });
+
+    const lockTaken = () => tx.$executeRaw.mock.calls.some((call) => JSON.stringify(call[0]).includes('pg_advisory_xact_lock'));
+
+    it('refuses the version a run of Lägg ett första schema is going on, at once', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      tx.firstScheduleRun.count.mockResolvedValue(1);
+
+      await expect(service.remove(VERSION_ID, testUser())).rejects.toMatchObject({ response: { code: 'FIRST_SCHEDULE_RUNNING' } });
+      expect(tx.firstScheduleRun.count.mock.calls[0]![0].where).toEqual({
+        versionId: VERSION_ID,
+        status: { in: ['PENDING', 'RUNNING', 'STOPPING'] },
+        leaseUntil: { gt: expect.any(Date) },
+      });
+      expect(lockTaken()).toBe(false);
+      expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('asks again under the year’s lock when a run stands on the version: one that was continued meanwhile refuses it', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      // Not going at first, the version is a run’s, and going once the lock is taken.
+      tx.firstScheduleRun.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+
+      await expect(service.remove(VERSION_ID, testUser())).rejects.toMatchObject({ response: { code: 'FIRST_SCHEDULE_RUNNING' } });
+      expect(tx.firstScheduleRun.count.mock.calls[1]![0].where).toEqual({ versionId: VERSION_ID });
+      expect(lockTaken()).toBe(true);
+      expect(tx.scheduleVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('deletes the version of a run that has ended, under the year’s lock', async () => {
+      tx.scheduleVersion.findUnique.mockResolvedValue({ id: VERSION_ID, academicYearId: 'year' });
+      tx.firstScheduleRun.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+
+      await expect(service.remove(VERSION_ID, testUser())).resolves.toEqual({ id: VERSION_ID });
+      expect(lockTaken()).toBe(true);
+      expect(tx.scheduleVersion.delete).toHaveBeenCalled();
     });
   });
 });

@@ -447,7 +447,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `INTEGRATION_SECRETS_KEY_PREVIOUS` | optional, same shape: the key before a rotation, which still decrypts and never encrypts. Rotate by moving the current key here, setting a new one, letting each school's admin save its credential again (or waiting for the next save), then clearing it |
 | `SS12000_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that runs scheduled syncs and marks stale and expired runs, and the 1-minute tick that delivers v2.0 subscription notices and purges old tombstones and delivery rows. A school's sync runs at night only once its admin turns the schedule on, and auto-applies only once the admin turns that on too; a notice goes out only once a consumer has registered a subscription |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | recommended `15` (Railway's own default is `0`): the seconds between SIGTERM and SIGKILL when a deploy replaces the instance. On SIGTERM the API marks a Schemaförslag run that was solving as interrupted, stops taking requests, lets the ones in flight finish, and only then closes its database pool. With `0` it is killed before any of that: the run is left to its lease (about three minutes), and a request in flight is cut off as before |
-| `CANDIDATES_BACKGROUND` | `on` (default) or `off`: the quarter-hourly sweep that marks abandoned candidate runs FAILED, deletes runs older than seven days, and deletes the emptied rows "Ta bort förslagen" left of runs whose engine call was still out, once that call could have ended. Every start in any school sweeps first, so off only delays those deletions. It also turns off the five-minute `generate-runs-sweep` that fails Generera runs whose lease has run out (§27.1); a Generera start sweeps first too, and the page reads an expired lease as abandoned, so that is delayed in the same way. It turns off the `staffing-search-sweep` of §32 as well |
+| `CANDIDATES_BACKGROUND` | `on` (default) or `off`: the quarter-hourly sweep that marks abandoned candidate runs FAILED, deletes runs older than seven days, and deletes the emptied rows "Ta bort förslagen" left of runs whose engine call was still out, once that call could have ended. Every start in any school sweeps first, so off only delays those deletions. It also turns off the five-minute `generate-runs-sweep` that fails Generera runs whose lease has run out (§27.1); a Generera start sweeps first too, and the page reads an expired lease as abandoned, so that is delayed in the same way. It turns off the `staffing-search-sweep` of §32 and the `first-schedule-sweep` of §61 as well |
 | `STAFFING_SEARCH_BUDGET_SECONDS` | optional, `60`–`3600`, default `900`: how long a search for the choice of teachers (§32) may run. It is an anytime search, so the budget only decides how far it gets; time spent waiting for a Generera run of the year is not counted |
 | `STAFFING_SEARCH_CONCURRENCY` | optional, `1`–`6`, default `1`: counts one search asks of the engine at once (each is one core for about 3–9 s). The engine is shared by every school (production has one replica) and counts ONE candidate at a time in a gate of its own that is not a setting (`optimization-engine/app/api/v1/week_bounds.py`): a count beyond it is answered 429, the search waits and asks again, and the wait is not counted in its budget (§32.4). A number above one only pays when the engine has more replicas, each with its own gate; the old `WEEK_BOUNDS_CONCURRENCY` is ignored if it is still set |
 | `COVER_REQUESTS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that settles the open vikarieförfrågningar: the ones whose time is out end `EXPIRED` and the administrator who asked is told nobody said yes, the ones whose lesson or absence went away end `CLOSED` and the colleagues they waited on are told. A question past its time cannot be answered whether or not it has run; the tick settles the stored status, frees the lesson for a new question and tells who it concerns |
@@ -9567,3 +9567,76 @@ Before: `prisma migrate status` lists it as pending after `20270408090000` (or a
 ### 60.3 Tests
 
 `scripts/test/probe-lagg-det-som-gar.ts` (fp-aj) to (fp-an), through the services and a real database: rounds with the hand-over, the chain and the passes take no class's last break; a person's own move is warned or refused; the publish check counts what an independent count does; two moves side by side that together take a break, one of them told in every round. `scripts/test/rls-policies.sql` section 609 (the column, its default and who writes it). Unit: `src/swaps/lunch-break.board.spec.ts`, `src/calendar/lesson-judge.lunch-break.spec.ts`, `src/swaps/swap-context.lunch-break.spec.ts`; web: `web/lib/manual-lunch-break.test.ts`.
+
+## 61. A first timetable is laid by a job, and the run is a row ("Lägg ett första schema", F1b)
+
+### 61.1 What it is
+
+`POST /api/v1/first-schedule` (Schemaläggning's alone) answers 202 and the API process that took it goes on: the board's own way through an empty week, in the order
+of §35 (the rounds grade by grade with *Föreslå* and *Ta in*, then passes that may move lessons, then *Gör plats* for what is left, then the passes once more), as the
+administrator who pressed, every read and write under row-level security. There is no page for it yet (F1c). `GET …?academicYearId=` reads the year's latest run,
+`POST …/:id/stop`, `/continue` and `/undo`.
+
+- **The queue entry** is `FirstScheduleRuns` (migration `20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease`, sha256
+  `4c19c77ec3ec88bba89f8a867b9e22b0e1afd80c5a10369db1b31d2bd9f421f7`): `claimedBy`, `attempt`, `heartbeatAt`, `leaseUntil` (180 s, renewed every five seconds, which is also
+  when a stop is seen), one active run per year (a partial unique index, `409 FIRST_SCHEDULE_ALREADY_RUNNING`), and `app.first_schedule_sweep()`: a job door that takes
+  no login (`FS403`), fails a run whose lease has run out or whose attempt began more than three hours ago (`FIRST_SCHEDULE_ABANDONED`) and deletes runs 30 days after
+  they ended. It runs every minute (`first-schedule-sweep`, switched with `CANDIDATES_BACKGROUND`), and every start, *Fortsätt* and *Ångra allt* sweeps first.
+- **A school in Direkt that has not answered** the question about published lessons is asked at the click, at the start and at *Fortsätt* (`409
+  DIRECT_REACH_UNANSWERED`): a run cannot answer it. One that meets the question mid-way (the school changed its mode) ends with that code.
+- **The board is the run's state.** Each step is one transaction that writes the lessons, hands the ones it made to the engine (unlocked, `isGenerated`) and writes the
+  row. A lesson that was there before the step keeps the lock and the owner it had: one the step moves, and one it lays back from the tray (parking keeps a lock, so a
+  hand-over of it would take the school's lock away). A process that goes away leaves the steps that finished and nothing of the last.
+- **One version** (*Före första schemat*) is saved in the run's first transaction. *Ångra allt* restores it only while the year's lessons hash to what the run last left
+  (`othersWroteAt` set, or another hash: refused, and the read says who wrote last as far as `ScheduleChangeLogs` says). The run writes as the one who pressed, so what
+  was written while it went is not put on anybody in `drivenBy` (who pressed start or *Fortsätt*); a row of the log with no actor is said, with no name. A version does not hold parallel blocks or lunch breaks, and a restore
+  does not write them. While *Ångra allt* is offered the read also says whether anything has been published since the version was saved (`publishedSince`: the school's
+  publication mode now, a refill not counted): the lessons then also leave the calendar of pupils and guardians, at once in Direkt, at the next publication in Utkast.
+- **What is left is said by post and reason** (`leftover`): the proposal's own reason; `REFUSED` when the check said no to the *Ta in* that placed the brick;
+  `LOCKED_IN_THE_WAY` when a locked lesson is in the way; `STANDING_IN_THE_WAY` when only lessons the run may not move are (the box *Får även flytta* is what helps);
+  `BOARD_CHANGED` when the last write that would have placed the brick found the board changed; `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
+  that round a class at a time (a parallel block's classes together), and for the rest of that phase goes straight to the classes and leaves what was refused alone.
+  A locked lesson is never moved, whatever the box says.
+- **A board that somebody works on.** Every save changes the basis of the proposals counted before it, so a write can find the board changed: nothing is written and
+  nothing is concluded. A round that was missed is asked again at once, a class at a time (a proposal of one class takes about a second, a whole year's about twenty),
+  and *Gör plats* asks the same time again. A publication holds the school's publication lock while it goes: a write, and the start, wait it out (`PUBLISH_IN_PROGRESS`,
+  at most 30 attempts a second apart, a stop read between them). A phase that lays nothing while writes were missed is asked again three times; a fourth ends the run as
+  `FAILED` with `FIRST_SCHEDULE_BOARD_BUSY`, so that *Fortsätt* is there.
+- **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
+- **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
+  pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
+  the next write; the run stops and the sweep takes the row.
+- **What would replace the whole week is refused while a run holds its lease** (`409 FIRST_SCHEDULE_RUNNING`, asked under the year's lock): Generera, a schema
+  candidate's *Tillämpa*, *Skriv in det* for a finished Generera, and *Återställ* of a version. A change by hand goes through, and so does *Ångra allt* of a run that has
+  ended. A version that a live run stands on is not removed (the same code), and a run whose version has been removed is not continued (`409
+  FIRST_SCHEDULE_VERSION_GONE`, `canContinue: false`): what it laid next could not be undone. A run is not started while Generera goes; a start does not look for a Schemaförslag run. A step that writes holds the year's lock (a full round's *Ta in* was measured at 24–34 s at 20 ms a statement, `docs/schedule-editing.md`): a hand
+  edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
+- **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
+  the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
+  up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
+  the others wait as `PENDING` with no phase and a live lease (the panel says *väntar på sin tur*, F1c) and can be stopped while they wait. A run's three hours count from
+  when it begins, but the sweep cannot tell a wait from them: one that has waited three hours since the start or *Fortsätt* is ended by the sweep as
+  `FIRST_SCHEDULE_ABANDONED` without having written anything, and can be continued. With two at work that takes a long queue of schools at once.
+
+### 61.2 What the panel's read costs
+
+4 statements while a run goes (the row alone), 6 once it has ended (7 if something has been published since), 7 after somebody else has written (`scripts/test/probe-forsta-schemat.ts`, fs-h). The hash of the
+year's lessons is taken only of a run that has ended, and at *Ångra allt*.
+
+### 61.3 Deploy order
+
+**The migration first, then the merge**, from a tree that has every applied migration and this one. It adds a type, a table and a function that the running API does not
+name, and it takes `Schools` and `AcademicYears` `NOWAIT`, together, for up to 30 s. Read-only checks before: the table, its type and the function are not there, the
+latest applied migration has a lower stamp, the server is Postgres 17.
+
+### 61.4 Rolling back
+
+Revert the API first. Then `DROP TABLE "FirstScheduleRuns"`, `DROP TYPE "FirstScheduleRunStatus"`, `DROP FUNCTION app.first_schedule_sweep()`, and
+`DELETE FROM "_prisma_migrations" WHERE migration_name = '20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease'` if the file is to run again. What the runs laid
+stays on the board, and the versions stay in Versioner.
+
+### 61.5 Tests
+
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
+hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.
