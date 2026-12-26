@@ -445,7 +445,7 @@ describe('UsersService', () => {
     });
   });
 
-  // E5a, the review of the time limits: what a file of pupils or teachers does. The same refusals as `create`, and the same people, in one transaction and one statement for each 500.
+  // E5a, the review of the time limits: what a file of pupils or teachers does. The same refusals as `create`, and the same people, in one transaction, the rows in pieces of 250 (insert-pieces.ts).
   describe('createUninvitedMany', () => {
     const PUPIL_ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
     const person = (n: number, overrides: Partial<UninvitedPerson> = {}): UninvitedPerson => ({
@@ -490,7 +490,7 @@ describe('UsersService', () => {
       expect(supabaseAdmin.inviteUser).not.toHaveBeenCalled();
     });
 
-    it('writes the whole file in the caller’s own transaction, with one statement for each 500: 1 100 people are three statements', async () => {
+    it('writes the whole file in the caller’s own transaction, one statement for each 250: 1 100 people are five statements', async () => {
       const user = testUser();
       const people = Array.from({ length: 1100 }, (_, n) => person(n + 1));
 
@@ -498,7 +498,7 @@ describe('UsersService', () => {
 
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
       expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
-      expect(tx.user.createManyAndReturn.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length)).toEqual([500, 500, 100]);
+      expect(tx.user.createManyAndReturn.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length)).toEqual([250, 250, 250, 250, 100]);
       expect(outcomes).toHaveLength(1100);
       expect(outcomes.every((outcome) => outcome.outcome === 'CREATED')).toBe(true);
       // The class is asked once for the whole file, not for each pupil.

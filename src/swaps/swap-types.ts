@@ -50,7 +50,7 @@ export interface SwapLesson {
    * or named pupils. Absent when the hand-over would give it to the engine. Gör plats says it of the lessons that stand in the way, so that the button that hands them over is offered only
    * for the ones it can.
    */
-  releaseKept?: 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS';
+  releaseKept?: 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS' | 'CUT';
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */

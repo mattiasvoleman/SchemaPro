@@ -756,6 +756,31 @@ describe("a refusal that names classes", () => {
   });
 });
 
+describe("a timetable with a class over the daily maximum", () => {
+  it("shows the summary, each class-day's line and the class under it, on a run that succeeded", () => {
+    state.job = {
+      id: "job-20",
+      status: "SUCCEEDED",
+      solverStatus: "OPTIMAL",
+      lessonsGenerated: 40,
+      conflictSummary: "2 class days are over the maximum.",
+      conflictSummaryCode: "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY",
+      conflictSummaryParams: { count: 2, maxPerDay: 5, gaveWay: 0 },
+      conflicts: [
+        { category: "REQUIREMENT_DEMAND", code: "GROUP_DAILY_MAXIMUM_PASSED", message: "x", params: { maxPerDay: 5, day: 2, count: 6, locked: 1 }, resourceNames: ["7A"] },
+        { category: "REQUIREMENT_DEMAND", code: "GROUP_DAILY_MAXIMUM_PASSED", message: "x", params: { maxPerDay: 5, day: 4, count: 7, locked: 7 }, resourceNames: ["8B"] },
+      ],
+      createdAt: "2026-12-25T10:00:00.000Z",
+    };
+    render(<GeneratePage />);
+
+    expect(screen.getByText("engineMessages.GROUP_DAILY_MAXIMUM_PASSED_SUMMARY(2|5|0)")).toBeInTheDocument();
+    expect(screen.getAllByText(/engineMessages\.GROUP_DAILY_MAXIMUM_PASSED\(/)).toHaveLength(2);
+    expect(screen.getByText("7A")).toBeInTheDocument();
+    expect(screen.getByText("8B")).toBeInTheDocument();
+  });
+});
+
 /*
  * Lärarens dag: a refusal over a post's days names the post by its id
  * (`limit`), which no screen resolves. For a reader with HR-läs the gateway

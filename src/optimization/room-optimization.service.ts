@@ -15,6 +15,7 @@ import { reconcilableLessons } from '../calendar/master-lessons.service';
 import { tellFamilies } from '../calendar/restore-calendar';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { PrismaService } from '../database/prisma.service';
+import { insertInPieces } from '../common/insert-pieces';
 import { requireSchoolId } from '../common/utils/request-context';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
@@ -380,8 +381,9 @@ export class RoomOptimizationService {
 
       // The audit trail every other timetable write keeps; the room is all
       // that changed, so the room is all each entry records.
-      await tx.scheduleChangeLog.createMany({
-        data: [...moves.values()].map((move) => ({
+      // In pieces (common/insert-pieces.ts): up to 5 000 moves are asked for, and 5 000 rows in one statement held the loop 0.4 s.
+      await insertInPieces(
+        [...moves.values()].map((move) => ({
           schoolId: state.schoolId,
           academicYearId: dto.academicYearId,
           masterLessonId: move.lessonId,
@@ -390,7 +392,8 @@ export class RoomOptimizationService {
           before: { roomId: move.fromRoomId },
           after: { roomId: move.toRoomId },
         })),
-      });
+        (data) => tx.scheduleChangeLog.createMany({ data }),
+      );
 
       // The families are told, as of a room changed by hand (MasterLessonsService.update): SCHEDULE_CHANGED to the pupils and the guardians of the lessons whose published
       // rows took a new room, once each however many of their lessons did (tellFamilies). A lesson with no published row in the room it left (nothing published yet, or

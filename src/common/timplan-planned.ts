@@ -573,6 +573,19 @@ export function computePlannedCoverage(input: PlannedCoverageInput): PlannedCove
     return weeks;
   };
 
+  // Most rows of a year share their window, and teachingWeeks walks the year day by day: one walk for each window and grade, not one for each row
+  // (904 rows held the loop 0.2 s on every publication preview).
+  const weeksByWindow = new Map<string, number>();
+  const weeksOf = (row: PlannedRequirement, grade: number | null): number => {
+    const key = `${row.recurrence}:${row.startDate}:${row.endDate}:${grade}`;
+    let weeks = weeksByWindow.get(key);
+    if (weeks === undefined) {
+      weeks = teachingWeeks(row, year, closures, grade);
+      weeksByWindow.set(key, weeks);
+    }
+    return weeks;
+  };
+
   const contributions = new Map<string, Contribution>();
   const contributionOf = (row: PlannedRequirement, grade: number | null): Contribution => {
     const key = `${row.id}:${grade}`;
@@ -588,7 +601,7 @@ export function computePlannedCoverage(input: PlannedCoverageInput): PlannedCove
       const perWeek = weeklyMinutesOf(row);
       found = {
         week: perWeek * weight,
-        year: perWeek * teachingWeeks(row, year, closures, grade),
+        year: perWeek * weeksOf(row, grade),
         lesson: shortestLessonOf(row) * weight,
       };
       contributions.set(key, found);

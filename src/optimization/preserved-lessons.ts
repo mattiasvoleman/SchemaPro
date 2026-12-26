@@ -65,6 +65,10 @@ export function keptMastersWhere(academicYearId: string): Prisma.MasterLessonWhe
   return { academicYearId, isParked: false, OR: PRESERVED_FROM_REGENERATION };
 }
 
+/** PRESERVED_FROM_REGENERATION asked of a row that is read already, with the counts of its lists. The two are one rule, held together by preserved-lessons.spec.ts: an arm added there is added here. */
+export const keptByGenerera = (row: { isGenerated: boolean; isLocked: boolean; fromPlacement: boolean; _count: { participants: number; extraGroups: number } }): boolean =>
+  !row.isGenerated || (row.isLocked && !row.fromPlacement) || row._count.extraGroups > 0 || row._count.participants > 0;
+
 /**
  * The lessons the last Generera laid and nobody has taken over: what the NEXT Generera replaces (the complement of
  * PRESERVED_FROM_REGENERATION), not parked, and not those it wrote from a förläggning, which are the week's cards

@@ -120,6 +120,9 @@ export class WeekCheckService {
       };
     }
 
+    // What the run would lay in full beside lessons it does not count: said with the engine's answer and without it.
+    const beside = prepared.besidePosts.length > 0 ? { besidePosts: prepared.besidePosts } : {};
+
     // Every post hand-placed: Generera skips the engine and so does this. A
     // week with nothing to place has nothing to say.
     if (prepared.payload.requirements.length === 0) {
@@ -128,6 +131,7 @@ export class WeekCheckService {
         years: [],
         conflicts: null,
         skipped: ['ENGINE'],
+        ...beside,
         elapsedMs: Date.now() - started,
         checkedBy: 'GATEWAY',
       };
@@ -175,6 +179,7 @@ export class WeekCheckService {
       skipped: (response.skipped ?? []).filter((name): name is WeekCheckSkipped =>
         (WEEK_CHECK_SKIPPED as readonly string[]).includes(name),
       ),
+      ...beside,
       elapsedMs: Number.isFinite(response.elapsedMs) ? response.elapsedMs : Date.now() - started,
       checkedBy: 'ENGINE',
     };

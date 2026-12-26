@@ -10,6 +10,7 @@ import { recordRead } from '../access-log/access-log';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
+import { insertInPieces } from '../common/insert-pieces';
 import { requireSchoolId } from '../common/utils/request-context';
 import { rethrowPrismaError } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
@@ -277,14 +278,15 @@ export class TimplanStageService {
             },
             select: { id: true, publishedAt: true },
           });
-          if (rows.length > 0) {
-            // The rows carry their publication's year and day (the key holds
-            // them equal): families read the card without the publication row.
-            const asOfDate = new Date(`${computed.asOfDate}T00:00:00.000Z`);
-            await tx.timplanStatement.createMany({
-              data: rows.map((row) => ({ ...row, schoolId, publicationId: publication.id, academicYearId: dto.academicYearId, asOfDate })),
-            });
-          }
+          // The rows carry their publication's year and day (the key holds
+          // them equal): families read the card without the publication row.
+          // One row for each pupil and subject, tens of thousands for a school
+          // of 2 000 pupils: written in pieces (common/insert-pieces.ts).
+          const asOfDate = new Date(`${computed.asOfDate}T00:00:00.000Z`);
+          await insertInPieces(
+            rows.map((row) => ({ ...row, schoolId, publicationId: publication.id, academicYearId: dto.academicYearId, asOfDate })),
+            (data) => tx.timplanStatement.createMany({ data }),
+          );
           return {
             academicYearId: dto.academicYearId,
             publishedAt: publication.publishedAt.toISOString(),

@@ -78,6 +78,7 @@ import { readsHr } from '../staffing/hr-visibility';
 import { teacherWhere, teacherWhereAnd } from '../staffing/teaching-staff';
 import { IMPORT_TIMPLAN_TOO_LARGE, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 import { IMPORT_ROW_NUMBERS_MISMATCH } from '../common/kept-sentences';
+import { createBreather } from '../common/breather';
 
 /**
  * Everything a timplan row states about a requirement — that is, every column
@@ -2069,7 +2070,11 @@ export class ImportService {
         { rowNumber: number; current: (typeof existing)[number]; values: RequirementValues }[]
       >();
 
+      // A row's judgement counts every teacher's year, so a whole timplan is one long count (904 rows: 0.1 s): the loop is given back between rows (docs/DEPLOYMENT.md §5.5). Where a load is
+      // counted, the judged teachers' tjänster are locked before the year is read, so a write judged against one of them waits for the upload, paused or not.
+      const breathe = createBreather();
       for (const [index, row] of dto.rows.entries()) {
+        await breathe();
         const rowNumber = index + 1;
 
         // An unknown group is a ROW ERROR, never a create. importMemberships
@@ -2386,7 +2391,7 @@ export class ImportService {
         }
 
         if (!current) {
-          // Written after the loop, in one statement for all the new rows; the id is made here so that the rows after this one are
+          // Written after the loop, in one INSERT for each piece of the new rows (createRequirements); the id is made here so that the rows after this one are
           // judged with it counted.
           const id = randomUUID();
           toCreate.push({
@@ -2738,7 +2743,7 @@ export class ImportService {
         }
       }
 
-      // Written when every row is judged, in one statement for each 500 (writePeople): the judging above reads nothing a person made earlier in the file (an address twice is
+      // Written when every row is judged, 500 to a transaction (writePeople): the judging above reads nothing a person made earlier in the file (an address twice is
       // skipped above, whoever it was), so what a row is told does not depend on when its person is written.
       toWrite.push({
         errorsBefore: report.errors.length,
@@ -2775,8 +2780,8 @@ export class ImportService {
   }
 
   /**
-   * The people of a file that were judged new, written as `UsersService.createUninvitedMany` writes them (E5a): one transaction and one statement for each 500 rows, and not a
-   * transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
+   * The people of a file that were judged new, written as `UsersService.createUninvitedMany` writes them (E5a): one transaction for each 500 rows, the rows in pieces
+   * (insert-pieces.ts), and not a transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
    * is skipped as already registered, and a refusal is an error with the sentence `create` gave, except a Conflict, which is a skip as before.
    *
    * IF A BATCH FAILS (the database refused a row, or a connection went) nobody is lost or doubled. The batch is rolled back whole, or it committed and the answer was lost, or it is

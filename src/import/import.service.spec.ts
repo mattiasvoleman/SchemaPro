@@ -25,6 +25,7 @@ import type {
 } from './dto/import.dto';
 import type { UninvitedOutcome, UninvitedPerson, UsersService } from '../users/users.service';
 import { ImportService } from './import.service';
+import * as breather from '../common/breather';
 
 /**
  * A row as Prisma returns it: only the fields the query selected. The shared
@@ -2886,6 +2887,17 @@ describe('ImportService', () => {
         Promise.resolve(lockingRead(YEARS, years, call)),
       );
       Object.assign(tx, { $queryRaw: queryRaw });
+    });
+
+    it('gives the loop back between rows, once for each, so that a long count lets other requests in', async () => {
+      const breathe = jest.fn(async () => undefined);
+      const made = jest.spyOn(breather, 'createBreather').mockReturnValue(breathe);
+      try {
+        await run(row(), row({ groupName: '7B' }), row({ groupName: 'finns inte' }));
+      } finally {
+        made.mockRestore();
+      }
+      expect(breathe).toHaveBeenCalledTimes(3);
     });
 
     describe('how the rows are written', () => {

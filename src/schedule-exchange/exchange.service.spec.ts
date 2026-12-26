@@ -786,6 +786,24 @@ describe('ScheduleExchangeService.apply', () => {
     expect(tx.teachingRequirement.create.mock.calls.map((c) => (c[0] as { data: { blockId: string } }).data.blockId)).toEqual(['b-Språkval', 'b-Språkval']);
   });
 
+  it('writes a whole school’s posts, lessons and change log in pieces of 250 rows (docs/DEPLOYMENT.md §5.5), every row once', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValue('DIRECT');
+    const classes = Array.from({ length: 130 }, (_, n) => `K${n}`);
+    const w = world();
+    w.tx.studentGroup.findMany.mockResolvedValue(classes.map((name, n) => ({ id: `g-${n}`, name, kind: 'CLASS', gradeLevel: 7, halfOfId: null })));
+    const files = csv(classes.flatMap((group) => [base({ group }), base({ group, subject: 'Svenska', day: 2 })]));
+    const plan = await w.service.preview({ academicYearId: YEAR, format: 'TABLE_CSV', files }, user);
+
+    const result = await w.service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+
+    expect(result).toMatchObject({ created: 260, requirementsCreated: 260 });
+    for (const write of [w.tx.teachingRequirement.createMany, w.tx.masterLesson.createMany, w.tx.scheduleChangeLog.createMany]) {
+      const pieces = write.mock.calls.map((call) => (call[0] as { data: unknown[] }).data);
+      expect(pieces.map((piece) => piece.length)).toEqual([250, 10]);
+      expect(new Set(pieces.flat().map((row) => JSON.stringify(row))).size).toBe(260);
+    }
+  });
+
   it('does not ask for a statement of posts when every post is the school’s already', async () => {
     const post = { id: 'q1', studentGroupId: 'g-7a', subjectId: 's-ma', teacherId: 't-abe', coTeacherId: null, lessonsPerWeek: 1, minutesPerLesson: 60, lessonLengths: [], recurrence: 'ALL_WEEKS', startDate: null, endDate: null, blockId: null };
     const { service, tx, files, plan } = await applied([base(), base({ day: 3 })], { lessons: [masterRow()], requirements: [post] });

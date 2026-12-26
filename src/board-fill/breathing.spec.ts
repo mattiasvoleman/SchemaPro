@@ -1,5 +1,6 @@
 import { judgeLessons, type JudgeItem, type JudgeWorld } from '../calendar/lesson-judge';
 import type { RoomFact } from '../calendar/possible-times';
+import { stat } from 'node:fs';
 import { createBreather } from '../common/breather';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
@@ -98,6 +99,7 @@ const expectTurnBetween = (seen: readonly number[]): void => {
   expect(seen.slice(1).every((turn, at) => turn > seen[at]!)).toBe(true);
 };
 
+// A pause is a whole turn of the loop (common/breather.ts): two immediates, so the counter above reads two for each.
 describe('the breather gives the loop back when it has held it for a slice, and only then', () => {
   it('waits for a turn once the slice has passed, and measures the next from the turn', async () => {
     let clock = 0;
@@ -108,13 +110,13 @@ describe('the breather gives the loop back when it has held it for a slice, and 
     expect(turns.read()).toBe(0);
     clock = 50;
     await breathe();
-    expect(turns.read()).toBe(1);
+    expect(turns.read()).toBe(2);
     clock = 99;
     await breathe();
-    expect(turns.read()).toBe(1);
+    expect(turns.read()).toBe(2);
     clock = 100;
     await breathe();
-    expect(turns.read()).toBe(2);
+    expect(turns.read()).toBe(4);
     turns.stop();
   });
 
@@ -130,7 +132,25 @@ describe('the breather gives the loop back when it has held it for a slice, and 
     }
     // Stopped before the assertion: a counter left running after a failed one holds jest open.
     turns.stop();
-    expect(seen).toEqual([0, 1]);
+    expect(seen).toEqual([0, 2]);
+  });
+});
+
+describe('the turn a breather waits for is a whole one', () => {
+  // Asked from a callback of I/O, as after the database's answer: one immediate alone runs before the loop has read the network again, and what waits gets in only after the next slice.
+  it('lets what became due during the slice run before it resumes, when the count began in a callback of I/O', async () => {
+    const ran = await new Promise<boolean>((resolve) => {
+      stat(__filename, () => {
+        let due = false;
+        setTimeout(() => {
+          due = true;
+        }, 0);
+        // The loop is held for 3 ms, so that the timer is due before the breather is asked.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3);
+        void createBreather(0)().then(() => resolve(due));
+      });
+    });
+    expect(ran).toBe(true);
   });
 });
 

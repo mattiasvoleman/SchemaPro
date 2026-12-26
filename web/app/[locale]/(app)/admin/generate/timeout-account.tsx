@@ -93,9 +93,11 @@ export function TimeoutAccount({ report, conflicts }: TimeoutAccountProps) {
         ) : null}
         {other > 0 ? <p className="max-w-prose text-sm">{t("searchOther", { seconds: other })}</p> : null}
         <p className="max-w-prose text-sm text-muted-foreground">
-          {report.budgetSeconds < report.configuredBudgetSeconds
-            ? t("budgetShort", { budget: report.budgetSeconds, configured: report.configuredBudgetSeconds })
-            : t("budget", { budget: report.budgetSeconds })}
+          {typeof report.lockedPassSeconds === "number"
+            ? t("budgetTwoPasses", { first: report.lockedPassSeconds, budget: report.budgetSeconds })
+            : report.budgetSeconds < report.configuredBudgetSeconds
+              ? t("budgetShort", { budget: report.budgetSeconds, configured: report.configuredBudgetSeconds })
+              : t("budget", { budget: report.budgetSeconds })}
         </p>
       </div>
 
@@ -146,7 +148,11 @@ export function TimeoutAccount({ report, conflicts }: TimeoutAccountProps) {
               </li>
             ))}
             {report.callerWaitSeconds !== null ? <li>{t("callerWait", { seconds: report.callerWaitSeconds })}</li> : null}
-            <li>{t("configured", { configured: report.configuredBudgetSeconds, budget: report.budgetSeconds })}</li>
+            <li>
+              {typeof report.lockedPassSeconds === "number"
+                ? t("configuredTwoPasses", { configured: report.configuredBudgetSeconds, first: report.lockedPassSeconds, budget: report.budgetSeconds })
+                : t("configured", { configured: report.configuredBudgetSeconds, budget: report.budgetSeconds })}
+            </li>
           </ul>
         </div>
       </details>

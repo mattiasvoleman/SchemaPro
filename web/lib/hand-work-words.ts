@@ -16,7 +16,7 @@ export const lapsedOf = (work: HandWorkFigures): number => work.lapsed ?? (work.
 
 export type HandWorkWords = {
   title: "versionRestoreLapseTitle" | "versionRestoreHandWorkTitle";
-  body: "versionRestoreLapseBody" | "versionRestoreHandWorkBody" | "versionRestoreMixedBody";
+  body: "versionRestoreLapseBody" | "versionRestoreHandWorkBody" | "versionRestoreMixedBody" | "undoTrayHandWorkBody";
   values: Record<string, number>;
 };
 
@@ -27,4 +27,9 @@ export function handWorkWords(work: HandWorkFigures): HandWorkWords {
   if (lapsed === 0) return { title: "versionRestoreHandWorkTitle", body: "versionRestoreHandWorkBody", values: { removed: work.removed, handChanged: work.handChanged } };
   if (gone === 0) return { title: "versionRestoreLapseTitle", body: "versionRestoreLapseBody", values: { handChanged: work.handChanged } };
   return { title: "versionRestoreHandWorkTitle", body: "versionRestoreMixedBody", values: { removed: work.removed, gone, lapsed } };
+}
+
+/** The board's Ångra of a lift from the tray (409 TRAY_UNDO_LOSES_HAND_WORK): rows go, and none lapses. */
+export function undoTrayWords(work: Pick<HandWorkFigures, "removed" | "handChanged">): HandWorkWords {
+  return { title: "versionRestoreHandWorkTitle", body: "undoTrayHandWorkBody", values: { removed: work.removed, handChanged: work.handChanged } };
 }

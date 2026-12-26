@@ -173,6 +173,23 @@ describe('PlacementWriteInService', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL);
   });
 
+  it('writes a whole school\'s lessons and their log in pieces of 250 (docs/DEPLOYMENT.md §5.5), every one once', async () => {
+    rows = Array.from({ length: 260 }, (_, n) => rowOf({ id: `row-${n}` }));
+    verdicts = rows.map((_, index) => ({ index, ok: true }));
+    tx['masterLesson']!['createManyAndReturn']!.mockImplementation(async (args: { data: Record<string, unknown>[] }) =>
+      args.data.map((data, index) => ({ id: `new-${index}-${args.data.length}`, isLocked: true, isParked: false, ...data })),
+    );
+
+    const result = await service.write(YEAR, user);
+
+    expect(result).toMatchObject({ lessonsWritten: 260 });
+    const lessons = tx['masterLesson']!['createManyAndReturn']!.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length);
+    const logs = tx['scheduleChangeLog']!['createMany']!.mock.calls.map((call) => (call[0] as { data: { masterLessonId: string }[] }).data);
+    expect(lessons).toEqual([250, 10]);
+    expect(logs.map((piece) => piece.length)).toEqual([250, 10]);
+    expect(new Set(logs.flat().map((entry) => entry.masterLessonId)).size).toBe(260);
+  });
+
   describe('Direkt asks first (P5, beslut 8; granskaren g505, M-2)', () => {
     it('asks with the number of dated lessons it took off the calendar, after the sweep and before it replaces anything', async () => {
       (requireDirectReachAnswered as jest.Mock).mockImplementation(async () => void order.push('ask'));

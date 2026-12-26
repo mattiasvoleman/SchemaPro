@@ -344,7 +344,7 @@ describe('Lägg det som går (e2e)', () => {
       const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
       spies.push(version);
       const other = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2';
-      const row = (id: string, over: Record<string, unknown> = {}) => ({ id, isLocked: true, isGenerated: false, isParked: false, fromPlacement: false, exemptFrom: [] as string[], extraGroups: [], participants: [], ...over });
+      const row = (id: string, over: Record<string, unknown> = {}) => ({ id, isLocked: true, isGenerated: false, isParked: false, fromPlacement: false, exemptFrom: [] as string[], extraGroups: [], participants: [], studentGroupId: 'g', subjectId: 's', ...over });
       harness.tx['masterLesson']!['findMany']!.mockResolvedValueOnce([row(LESSON_ID), row(other, { exemptFrom: ['FRAME'] })]);
       const response = await release({ academicYearId: YEAR_ID, lessonIds: [LESSON_ID, other] }).set(as(profile)).expect(200);
       expect(response.body).toEqual({ academicYearId: YEAR_ID, versionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', released: 1, already: 0, kept: [{ lessonId: other, reason: 'EXEMPT' }], after: 'f'.repeat(32) });

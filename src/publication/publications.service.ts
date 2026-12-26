@@ -40,9 +40,11 @@ import {
   type GateItem,
   type GatePolicy,
 } from './publication-gates';
+import { parseDay } from '../calendar/school-weeks';
 import {
   clashFinding,
   exemptionFinding,
+  extraLessonsFinding,
   lessonFindings,
   blockSplitFinding,
   emptyHalfFinding,
@@ -704,6 +706,8 @@ export class PublicationsService {
       const master = byId.get(id);
       return master ? [{ master, earlier: previousAudience?.get(id) }] : [];
     });
+    // A lesson on the tray that lost rows had them where the last publication laid it, not where the tray has it: the families are told that place.
+    const laidAt = new Map(publishedBefore.map((lesson) => [lesson.id, lesson]));
     if (changed.length > 0) {
       const rosters = await this.notifications.recipientsPerLesson(
         tx,
@@ -715,7 +719,7 @@ export class PublicationsService {
       for (const { master, earlier } of changed) {
         const reached = rosters[at++] ?? [];
         const recipients = (earlier ? audienceRecipients(reached, rosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
-        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, master);
+        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, (master.isParked ? laidAt.get(master.id) : undefined) ?? master);
       }
     }
 
@@ -992,6 +996,8 @@ export class PublicationsService {
       ...lessonFindings(context.lessons),
       exemptionFinding(context.lessons),
       await unstaffedFinding(tx, context.year.id),
+      // The weeks this publication covers only: a lesson that ran its other weeks before the range, or after it, gives no week of it too many.
+      await extraLessonsFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       await blockSplitFinding(tx, context.year.id, context.lessons),
@@ -1251,6 +1257,8 @@ function digestOf(
         lesson.isParked,
         lesson.extraGroupIds,
         lesson.studentIds,
+        // What the publication takes of a lesson on the tray's calendar (tray-rows.ts): a preview made before it was noted is not the publication's.
+        ...(lesson.trayRows ? [lesson.trayRows] : []),
       ]),
     );
   }

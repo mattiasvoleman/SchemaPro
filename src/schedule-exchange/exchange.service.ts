@@ -56,6 +56,7 @@ import {
   type ResolvedLesson,
 } from './exchange-plan';
 import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_NO_ROW_FITS_THE_YEAR, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
+import { insertInPieces } from '../common/insert-pieces';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -754,76 +755,74 @@ export class ScheduleExchangeService {
         endDate: q.to ? new Date(`${q.to}T00:00:00.000Z`) : null,
         blockId: q.block ? (blockIds.get(q.block) ?? null) : null,
       }));
-    // The posts outside a block in one statement (a school of 125 classes makes a thousand of
-    // them); the posts of a block one at a time, since a block's members are checked against
-    // each other as they arrive (TB409) and must meet in the order the plan made them.
+    // The posts outside a block together, written in pieces (insert-pieces.ts; a school of 125
+    // classes makes a thousand of them); the posts of a block one at a time, since a block's members
+    // are checked against each other as they arrive (TB409) and must meet in the order the plan made them.
     const loose = posts.filter((q) => q.blockId === null);
-    if (loose.length > 0) await tx.teachingRequirement.createMany({ data: loose });
+    await insertInPieces(loose, (data) => tx.teachingRequirement.createMany({ data }));
     for (const q of posts) if (q.blockId !== null) await tx.teachingRequirement.create({ data: q });
     const requirementsCreated = posts.length;
 
     const ids = toCreate.map(() => randomUUID());
     if (toCreate.length > 0) {
-      await tx.masterLesson.createMany({
-        data: toCreate.map((r, i) => {
-          const l = r.resolved!;
-          return {
-            id: ids[i]!,
-            schoolId,
-            academicYearId: yearId,
-            subjectId: l.subject.id,
-            studentGroupId: l.group.id,
-            teacherId: l.teacherIds[0] ?? null,
-            coTeacherId: l.teacherIds[1] ?? null,
-            roomId: l.roomId,
-            dayOfWeek: l.day,
-            startTime: timeOf(l.startMin),
-            endTime: timeOf(l.endMin),
-            // Locked, and handmade: regeneration keeps what was imported.
-            isLocked: true,
-            isGenerated: false,
-            ...(l.exempt.length > 0 ? { exemptFrom: l.exempt } : {}),
-            recurrence: RECURRENCE_OF[l.weeks],
-            startDate: l.from ? new Date(`${l.from}T00:00:00.000Z`) : null,
-            endDate: l.to ? new Date(`${l.to}T00:00:00.000Z`) : null,
-          };
-        }),
+      const lessons = toCreate.map((r, i) => {
+        const l = r.resolved!;
+        return {
+          id: ids[i]!,
+          schoolId,
+          academicYearId: yearId,
+          subjectId: l.subject.id,
+          studentGroupId: l.group.id,
+          teacherId: l.teacherIds[0] ?? null,
+          coTeacherId: l.teacherIds[1] ?? null,
+          roomId: l.roomId,
+          dayOfWeek: l.day,
+          startTime: timeOf(l.startMin),
+          endTime: timeOf(l.endMin),
+          // Locked, and handmade: regeneration keeps what was imported.
+          isLocked: true,
+          isGenerated: false,
+          ...(l.exempt.length > 0 ? { exemptFrom: l.exempt } : {}),
+          recurrence: RECURRENCE_OF[l.weeks],
+          startDate: l.from ? new Date(`${l.from}T00:00:00.000Z`) : null,
+          endDate: l.to ? new Date(`${l.to}T00:00:00.000Z`) : null,
+        };
       });
+      await insertInPieces(lessons, (data) => tx.masterLesson.createMany({ data }));
       const extras = toCreate.flatMap((r, i) =>
         r.resolved!.extraGroups.map((g) => ({ schoolId, masterLessonId: ids[i]!, studentGroupId: g.id })),
       );
       if (extras.length > 0) await tx.masterLessonGroup.createMany({ data: extras });
-      await tx.scheduleChangeLog.createMany({
-        data: toCreate.map((r, i) => {
-          const l = r.resolved!;
-          return {
-            schoolId,
+      const entries = toCreate.map((r, i) => {
+        const l = r.resolved!;
+        return {
+          schoolId,
+          academicYearId: yearId,
+          masterLessonId: ids[i]!,
+          actorId: user.userId ?? null,
+          action: 'CREATE' as const,
+          after: {
+            id: ids[i]!,
             academicYearId: yearId,
-            masterLessonId: ids[i]!,
-            actorId: user.userId ?? null,
-            action: 'CREATE' as const,
-            after: {
-              id: ids[i]!,
-              academicYearId: yearId,
-              subjectId: l.subject.id,
-              studentGroupId: l.group.id,
-              dayOfWeek: l.day,
-              startTime: clockOfMinutes(l.startMin),
-              endTime: clockOfMinutes(l.endMin),
-              teacherId: l.teacherIds[0] ?? null,
-              coTeacherId: l.teacherIds[1] ?? null,
-              roomId: l.roomId,
-              isLocked: true,
-              ...(l.exempt.length > 0 ? { exemptFrom: l.exempt } : {}),
-              recurrence: RECURRENCE_OF[l.weeks],
-              startDate: l.from,
-              endDate: l.to,
-              extraGroupIds: l.extraGroups.map((g) => g.id),
-              source: 'schedule-exchange',
-            } as Prisma.InputJsonValue,
-          };
-        }),
+            subjectId: l.subject.id,
+            studentGroupId: l.group.id,
+            dayOfWeek: l.day,
+            startTime: clockOfMinutes(l.startMin),
+            endTime: clockOfMinutes(l.endMin),
+            teacherId: l.teacherIds[0] ?? null,
+            coTeacherId: l.teacherIds[1] ?? null,
+            roomId: l.roomId,
+            isLocked: true,
+            ...(l.exempt.length > 0 ? { exemptFrom: l.exempt } : {}),
+            recurrence: RECURRENCE_OF[l.weeks],
+            startDate: l.from,
+            endDate: l.to,
+            extraGroupIds: l.extraGroups.map((g) => g.id),
+            source: 'schedule-exchange',
+          } as Prisma.InputJsonValue,
+        };
       });
+      await insertInPieces(entries, (data) => tx.scheduleChangeLog.createMany({ data }));
     }
     return { created: toCreate.length, requirementsCreated, blocksCreated: plan.newBlocks.length };
   }

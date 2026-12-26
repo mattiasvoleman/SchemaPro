@@ -118,6 +118,7 @@ class StageClock:
         configured_budget_seconds: int,
         caller_wait_seconds: float | None,
         week_load_cut: bool,
+        locked_pass_seconds: float | None = None,
     ) -> TimeoutReport:
         """The account of a solve that has just answered TIMEOUT, as the wire has it."""
         self._close(now)
@@ -132,6 +133,7 @@ class StageClock:
             ],
             search=TimeoutSearch(solutions=0, phases=self._summed_phases()),
             week_load_cut=week_load_cut,
+            locked_pass_seconds=locked_pass_seconds,
         )
 
     # -- the route's side -----------------------------------------------------

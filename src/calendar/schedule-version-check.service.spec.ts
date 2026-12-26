@@ -4,10 +4,11 @@ import { Role } from '../auth/enums/role.enum';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from './lesson-judge';
 import { RESTORE_CHECK_LISTED, RESTORE_CHECK_MAX_LESSONS, RESTORE_CHECK_TOO_MANY, ScheduleVersionCheckService } from './schedule-version-check.service';
-import type { VersionLesson } from './schedule-versions.service';
+import { restoreTakesCalendarRows, type VersionLesson } from './schedule-versions.service';
 
 jest.mock('../year-rollover/projected-rosters', () => ({ ...jest.requireActual('../year-rollover/projected-rosters'), rostersOfYear: jest.fn(async () => ({ kind: 'CURRENT' })) }));
 jest.mock('./lesson-judge', () => ({ ...jest.requireActual('./lesson-judge'), judgeLessons: jest.fn() }));
+jest.mock('./schedule-versions.service', () => ({ ...jest.requireActual('./schedule-versions.service'), restoreTakesCalendarRows: jest.fn(async () => false) }));
 
 /*
  * WHAT A RESTORE WOULD BREAK, SAID BEFORE IT IS ASKED FOR (R1, g480 L-3): the version's lessons asked of the one judge as the week a restore would leave, and
@@ -43,9 +44,13 @@ const refused = (...reasons: string[]): LessonVerdict => ({
   exemptable: false,
 });
 
-function service(lessons: unknown, current: string[] = ['c1', 'c2'], shared: { mode: string; rooms: Array<{ id: string; canBeShared: boolean; capacity: number | null }> } = { mode: 'OFF', rooms: [] }) {
+const SAVED = new Date('2026-08-20T10:00:00.000Z');
+
+function service(lessons: unknown, current: string[] = ['c1', 'c2'], shared: { mode: string; rooms: Array<{ id: string; canBeShared: boolean; capacity: number | null }> } = { mode: 'OFF', rooms: [] }, publishMode: 'DIRECT' | 'DRAFT' = 'DRAFT') {
   const tx = {
-    scheduleVersion: { findUnique: jest.fn(async () => (lessons === null ? null : { id: VERSION, schoolId: SCHOOL, academicYearId: YEAR, name: 'Före vårjusteringar', lessons })) },
+    scheduleVersion: { findUnique: jest.fn(async () => (lessons === null ? null : { id: VERSION, schoolId: SCHOOL, academicYearId: YEAR, name: 'Före vårjusteringar', lessons, createdAt: SAVED })) },
+    // The school's publish mode (publishModeOf).
+    $queryRaw: jest.fn(async () => [{ mode: publishMode }]),
     subject: { findMany: jest.fn(async () => [{ id: SUBJECT, name: 'Matematik' }]) },
     studentGroup: { findMany: jest.fn(async () => [{ id: GROUP, name: '7A' }, { id: 'g-7b', name: '7B' }]) },
     lunchSetting: { findUnique: jest.fn(async () => ({ placementSharedMode: shared.mode })) },
@@ -59,6 +64,7 @@ function service(lessons: unknown, current: string[] = ['c1', 'c2'], shared: { m
 const asked = (): JudgeItem[] => (judgeLessons as jest.Mock).mock.calls.at(-1)![3] as JudgeItem[];
 
 beforeEach(() => {
+  (restoreTakesCalendarRows as jest.Mock).mockClear();
   (judgeLessons as jest.Mock).mockReset();
   (judgeLessons as jest.Mock).mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]) => items.map(() => ok()));
   (rostersOfYear as jest.Mock).mockClear();
@@ -276,5 +282,21 @@ describe('ScheduleVersionCheckService.restoreCheck: a version that cannot be rea
       await expect(check.restoreCheck(VERSION, user)).rejects.toBeInstanceOf(BadRequestException);
     }
     expect(judgeLessons).not.toHaveBeenCalled();
+  });
+});
+
+describe('ScheduleVersionCheckService.restoreCheck: whether the restore takes published lessons', () => {
+  it('asks it in Direkt of the version’s lessons and its day, and says what it was told', async () => {
+    const lessons = [lesson({}), lesson({ isParked: true })];
+    const { check, tx } = service(lessons, undefined, undefined, 'DIRECT');
+    (restoreTakesCalendarRows as jest.Mock).mockResolvedValueOnce(true);
+    await expect(check.restoreCheck(VERSION, user)).resolves.toMatchObject({ takesCalendarLessons: true });
+    expect(restoreTakesCalendarRows).toHaveBeenCalledWith(tx, { academicYearId: YEAR, createdAt: SAVED, lessons }, expect.any(Date));
+  });
+
+  it('does not ask it in Utkast, where the calendar is left to the publication', async () => {
+    const { check } = service([lesson({})]);
+    await expect(check.restoreCheck(VERSION, user)).resolves.toMatchObject({ takesCalendarLessons: false });
+    expect(restoreTakesCalendarRows).not.toHaveBeenCalled();
   });
 });

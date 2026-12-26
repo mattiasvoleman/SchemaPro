@@ -5,6 +5,7 @@ import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock 
 import { recordedReads } from '../../test/utils/recorded-reads';
 import fixture from '../common/__fixtures__/timplan-stage-cases.json';
 import { computePupilStages, type StageInput } from '../common/timplan-stage';
+import * as timplanStage from '../common/timplan-stage';
 import type { PrismaService } from '../database/prisma.service';
 import * as stageInput from './timplan-stage-input';
 import type { StageYearRead } from './timplan-stage-input';
@@ -162,6 +163,26 @@ describe('TimplanStageService', () => {
       expect((tx as unknown as { $queryRaw: jest.Mock }).$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
         tx.timplanStatementPublication.deleteMany.mock.invocationCallOrder[0]!,
       );
+    });
+
+    it('writes a whole school’s rows, one for each pupil and subject, in pieces of 250 (docs/DEPLOYMENT.md §5.5)', async () => {
+      year(true);
+      tx.timplanStatementPublication.create.mockResolvedValue({ id: PUBLICATION, publishedAt: new Date('2026-10-10T08:00:00.000Z') });
+      const cell = (code: string) => ({ code, nationalHours: 1, plannedHours: 1, outcomeHours: 1, projectedHours: 1, status: 'MET', projectedStatus: 'MET' });
+      const stage = {
+        current: true, stage: 'MELLAN', versionCode: 'SFS2023:945/B1', distributionPublished: true, grades: [4, 5, 6], complete: true,
+        recordedFrom: null, plannedGrades: [], unrecordedGrades: [], unplannedGrades: [], backfilled: false, historyFrom: null, cells: ['MA', 'SV', 'EN'].map(cell),
+      };
+      const walk = jest
+        .spyOn(timplanStage, 'computePupilStages')
+        .mockReturnValue({ pupils: Array.from({ length: 100 }, (_, n) => ({ pupilId: `pupil-${n}`, stages: [stage], verdicts: [] })) } as never);
+
+      const answer = await service.publish({ academicYearId: YEAR_ID }, testUser()).finally(() => walk.mockRestore());
+
+      expect(answer).toMatchObject({ pupils: 100, rows: 300 });
+      const pieces = tx.timplanStatement.createMany.mock.calls.map((call) => (call[0] as { data: { studentId: string; subjectCode: string }[] }).data);
+      expect(pieces.map((piece) => piece.length)).toEqual([250, 50]);
+      expect(new Set(pieces.flat().map((row) => `${row.studentId}:${row.subjectCode}`)).size).toBe(300);
     });
 
     it('answers a racing publish that meets the unique key with 409 TIMPLAN_STAGE_PUBLISH_IN_PROGRESS', async () => {

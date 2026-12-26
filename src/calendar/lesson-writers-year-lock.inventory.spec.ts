@@ -24,6 +24,7 @@ const YEAR_LOCK = /\b(lockYearForGrundschemaEdit|lockYearsOfLessonsForGrundschem
 const EXCUSED: Record<string, string> = {
   'src/publication/draft.service.ts': 'holds the school’s publication lock exclusively (enterPublication), which every writer takes shared first (enterGrundschemaWrite), a Ta in too',
   'src/publication/draft-discard.ts': 'the same: a discard of a draft is made under the exclusive publication lock (draft.service.ts)',
+  'src/calendar/tray-rows.ts': 'writes the calendar note only, as a step of a restore or of the hand edit’s Ångra (which hold the year) and of a publication or a discard (the exclusive publication lock)',
   'src/calendar/restore-halves.ts': 'a step of a restore (schedule-versions.service.ts), which holds the year exclusively when it is called',
 };
 

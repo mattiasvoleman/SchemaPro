@@ -42,6 +42,10 @@ import { isoWeekday } from './publish-days';
  *   3. En lektion som versionen inte har kvar förlorar sina framtida rader, som en handborttagning tar dem (reconcilableLessons): still-
  *      SCHEDULED, ännu inte påbörjade, utan närvaro. Det som redan har hänt står kvar som det hände och förlorar sin mall (SET NULL).
  *   4. En lektion som är ny i versionen får inga rader förrän kalendern nästa gång genereras, som en lektion som läggs till för hand.
+ *   4b. En lektion som versionen har på brickan får tillbaka de rader den hade när versionen sparades, inte fler (S2, tray-rows.ts). En rad i
+ *      en vecka där den då inte hade någon (publicerad sedan dess) tas bort, som en rad på en lektion versionen inte har: flyttad till brickans
+ *      ihågkomna tid skulle lektionen stå där den aldrig stått i kalendern, och nästa publicering behåller den. I Utkast skrivs samma sak på
+ *      lektionen och publiceringen gör det (S2b).
  *   5. Det som flyttades eller togs bort når elever och vårdnadshavare, så skolan frågas som varje annan ändring i Direkt
  *      (requireDirectReachAnswered), med antalen, efter att raderna har rörts och i transaktionen: nekas frågan rullas allt tillbaka. Och de
  *      får veta (tellFamilies, SCHEDULE_CHANGED): frågan lovar en notis, och en återställning som når familjer utan att säga det vore den enda
@@ -134,7 +138,7 @@ export function ownershipChanges(
  * groups and the named pupils. Being on the tray is NOT in it (g527): a lesson that is parked keeps the rows it was published with (parking by hand
  * moves none and removes none, the lesson's day and time are the memory of where they stand), and a lesson laid back moves them as a drag does. A lesson
  * that was parked in the version and is placed now is the same lesson laid: the restore of the version from before a Ta in has to put its rows back where
- * they were, not take them off the calendar with the lesson that "went".
+ * they were, not take them off the calendar with the lesson that "went". Only the rows it had then: the ones laid since go (tray-rows.ts).
  */
 export function lessonKey(template: TemplateFields): string {
   return JSON.stringify([
@@ -200,6 +204,12 @@ const byId = (a: { id: string }, b: { id: string }): number => (a.id < b.id ? -1
 export function pairTemplates(
   current: ReadonlyArray<{ id: string } & TemplateFields>,
   restored: ReadonlyArray<TemplateFields>,
+  /**
+   * For a restored lesson on the tray: the lesson it was when the version was saved (CalendarWeeks.lesson). It takes that lesson before anything else
+   * is paired, where the year has it still and it is the same lesson (lessonKey): two lessons with one template are one lesson to the calendar until a
+   * version says which of them had which weeks (S2, tray-rows.ts).
+   */
+  own: ReadonlyArray<string | undefined> = [],
 ): TemplatePairing {
   const sorted = [...current].sort(byId);
   const waiting = new Map<string, string[]>();
@@ -210,9 +220,19 @@ export function pairTemplates(
     else waiting.set(key, [lesson.id]);
   }
   const taken = new Set<string>();
-  const from: Array<TemplateMatch | null> = restored.map((lesson) => {
-    const id = waiting.get(templateKey(lesson))?.shift() ?? null;
-    if (id === null) return null;
+  const held = new Map(sorted.map((lesson) => [lesson.id, lesson]));
+  const first: Array<TemplateMatch | null> = restored.map((lesson, index) => {
+    const mine = held.get(own[index] ?? '');
+    if (mine === undefined || taken.has(mine.id) || lessonKey(mine) !== lessonKey(lesson)) return null;
+    taken.add(mine.id);
+    return { id: mine.id, exact: templateKey(mine) === templateKey(lesson) };
+  });
+  const from: Array<TemplateMatch | null> = restored.map((lesson, index) => {
+    if (first[index] !== null) return first[index]!;
+    const queue = waiting.get(templateKey(lesson));
+    let id = queue?.shift();
+    while (id !== undefined && taken.has(id)) id = queue!.shift();
+    if (id === undefined) return null;
     taken.add(id);
     return { id, exact: true };
   });
@@ -262,7 +282,7 @@ export interface HandWorkedRow {
 
 /**
  * The rows a restore may take or move that somebody has worked on since the publication: a vikarie, another room than the template's, a note,
- * a lesson log, a note to the substitute, a pupil moved to or from the lesson for the day (Elevens lektion för dagen: counted again after the
+ * a lesson log, a note to the substitute, an occasion a klasslärare has moved, a pupil moved to or from the lesson for the day (Elevens lektion för dagen: counted again after the
  * restore, since the database lets a move go when its two lessons no longer overlap, and a row that keeps its place but has lost its pupil is not
  * as it was worked), a decision on a
  * teacher's absence (a co-teacher who takes the lesson leaves no vikarie and no note behind), or a request to colleagues that is still open (a vikariefråga:
@@ -296,7 +316,9 @@ export async function handWorkedRows(tx: PrismaClient, masterLessonIds: readonly
               OR EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id")
               OR EXISTS (SELECT 1 FROM "LessonPupilMoves" mv WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id")
               OR EXISTS (SELECT 1 FROM "TeacherAbsenceCovers" ac WHERE ac."calendarLessonId" = c."id")
-              OR EXISTS (SELECT 1 FROM "CoverRequestLessons" cr WHERE cr."calendarLessonId" = c."id" AND cr."open")) AS "operated"
+              OR EXISTS (SELECT 1 FROM "CoverRequestLessons" cr WHERE cr."calendarLessonId" = c."id" AND cr."open")
+              OR EXISTS (SELECT 1 FROM "ClassTeacherChanges" t
+                          WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED')) AS "operated"
         FROM "CalendarLessons" c
         JOIN "MasterLessons" m ON m."id" = c."masterLessonId" AND m."schoolId" = c."schoolId"
        WHERE c."masterLessonId" = ANY(${[...masterLessonIds]}::uuid[])

@@ -552,6 +552,9 @@ describe('the roster-reader inventory', () => {
       // Lägg ett första schema (F1b): the start reads the tray (as BoardTrayController.trayOfYear does, which catches R6's 409), and the run it starts lays in the background
       // through Föreslå and Ta in, where a year two steps ahead ends the run with ROLLOVER_NOT_ACTIVATED as its code and no 409 reaches the caller. Fortsätt starts the same
       // run, and Ångra allt restores a version, which catches it: all three are listed because the walk reaches the fetch and not because they refuse.
+      //
+      // Pröva en överlämning (V2a) reads the year's behörigheter and load as the tjänstefördelning does (readLoadInput) and asks the clash rule of each lesson, so a year two steps
+      // ahead answers R6's 409 there.
       expect(reached.map((entry) => entry.route).sort()).toEqual([
         'AnalysisController.costBasis',
         'AnalysisController.keyFigures',
@@ -629,6 +632,7 @@ describe('the roster-reader inventory', () => {
         'SwapsController.apply',
         'SwapsController.pair',
         'SwapsController.suggest',
+        'TeacherHandoverController.preview',
         'TeachingBlocksController.update',
         'TeachingRequirementsController.create',
         'TeachingRequirementsController.splitByTerm',

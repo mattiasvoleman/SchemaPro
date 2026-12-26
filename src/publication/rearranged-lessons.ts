@@ -76,6 +76,19 @@ function coverage(lessons: readonly LaidLesson[]): string {
 /** The same order for the same lessons, however they were read: a notice names the first of the week that reaches the person. */
 const byWeek = (a: LaidLesson, b: LaidLesson) => a.dayOfWeek - b.dayOfWeek || a.startTime.getTime() - b.startTime.getTime() || (a.id < b.id ? -1 : 1);
 
+/** The lessons that stand somewhere (a parked one does not), by their place. */
+function standingByPlace(lessons: readonly LaidLesson[]): Map<string, LaidLesson[]> {
+  const places = new Map<string, LaidLesson[]>();
+  for (const lesson of lessons) {
+    if (lesson.isParked) continue;
+    const place = placeOf(lesson);
+    const held = places.get(place);
+    if (held) held.push(lesson);
+    else places.set(place, [lesson]);
+  }
+  return places;
+}
+
 /** The days a publication covers, `YYYY-MM-DD`, both included. */
 export interface DayRange {
   from: string;
@@ -117,12 +130,13 @@ export function rearrangedLessons(
   // Halves of one lesson that are cut at another date, or put together and cut again (a restore of a version cut in another week, g642 F2), are lessons that went and lessons that came, and the
   // weeks the lesson is held on are the same as before: nobody's week is changed by it, and it is said of no one. The weeks of a place are the days its lessons cover together, those that stay
   // as well as those that go and come.
-  const stayed = (lessons: readonly LaidLesson[]) => lessons.filter((lesson) => !lesson.isParked);
+  // Both lists are sorted into their places once. Searching them again for every place that changed held the event loop 15 s on a school of 2 000 pupils in a
+  // publication after a Generera, when every lesson not locked has a new id (docs/DEPLOYMENT.md §5.5).
+  const publishedAt = standingByPlace(published);
+  const draftAt = standingByPlace(draft);
   const same = new Set<string>();
   for (const place of new Set([...standing, ...fresh].map(placeOf))) {
-    const before = coverage(stayed(published).filter((lesson) => placeOf(lesson) === place));
-    const after = coverage(stayed(draft).filter((lesson) => placeOf(lesson) === place));
-    if (before === after) same.add(place);
+    if (coverage(publishedAt.get(place) ?? []) === coverage(draftAt.get(place) ?? [])) same.add(place);
   }
   return { gone: standing.filter((lesson) => !same.has(placeOf(lesson))), fresh: fresh.filter((lesson) => !same.has(placeOf(lesson))) };
 }
