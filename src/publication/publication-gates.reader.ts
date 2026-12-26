@@ -43,6 +43,8 @@ export interface GateLesson {
   startDate: string | null;
   endDate: string | null;
   isParked: boolean;
+  /** Written from a förläggning: the school's own placed lesson of the post. */
+  fromPlacement?: boolean;
   /** Undantag med flit: the rules of the board the lesson stands against on purpose. Absent is none. */
   exemptFrom?: string[];
   extraGroupIds: string[];
@@ -68,6 +70,7 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
       startDate: true,
       endDate: true,
       isParked: true,
+      fromPlacement: true,
       exemptFrom: true,
       extraGroups: { select: { studentGroupId: true } },
       participants: { select: { studentId: true } },
@@ -90,6 +93,7 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
     startDate: day(row.startDate),
     endDate: day(row.endDate),
     isParked: row.isParked,
+    fromPlacement: row.fromPlacement,
     exemptFrom: row.exemptFrom,
     extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
     studentIds: row.participants.map((entry) => entry.studentId).sort(),
@@ -175,6 +179,8 @@ export async function extraLessonsFinding(
     }));
     const answering = coveringGroups(held, post, ({ lesson }) => lessonKindOf(clockMinutes(lesson.endTime) - clockMinutes(lesson.startTime), lesson.teacherId));
     for (const { lesson: beside, weeks } of lessonsBesidePost(held, answering, post)) {
+      // A förläggning's lesson is in the week's count and is not named, as the check before a run names none: an odd and an even one are one lesson of the post between them.
+      if (beside.lesson.fromPlacement) continue;
       const most = mostLessonsInAWeek(beside, held, post, year);
       if (most <= post.lessonsPerWeek) continue;
       entries.push({ label: `${lessonLabel(beside.lesson)} (${weeksWords(weeks)}): ${most} lektioner i veckan, posten ger ${post.lessonsPerWeek}`, masterLessonId: beside.lesson.id });

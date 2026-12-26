@@ -41,7 +41,7 @@ import {
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
-import { besidePostView, lessonsBesidePost } from './lessons-beside-post';
+import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
 import type { BesidePostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
@@ -3908,7 +3908,7 @@ export class OptimizationProxyService {
     // lessonTeacherIds).
     const releasedTeachersOf = new Map<string, (string | null)[]>();
     // The kept lessons that run some of their post's weeks and answer none of it: the post is laid in full beside them, and the check before a run says so.
-    const besidePosts: BesidePostView[] = [];
+    const besideOfPosts: { groupName: string; subjectName: string; beside: { lesson: WeeklyLesson & { startTime: Date; endTime: Date }; weeks: SharedWeeks }[] }[] = [];
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
@@ -3917,7 +3917,7 @@ export class OptimizationProxyService {
       const answering = coveringGroups(kept, r, (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId));
       const covering = answering.map((group) => group[0]!);
       const beside = lessonsBesidePost(kept, answering, r);
-      if (beside.length > 0) besidePosts.push(besidePostView(nameById.get(r.studentGroupId) ?? '', r.subject?.name ?? '', beside));
+      if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', beside });
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({
@@ -3937,6 +3937,12 @@ export class OptimizationProxyService {
         if (demand.shared) releasedTeachersOf.set(r.id, demand.afterLocks.map((lesson) => lesson.teacherId));
       }
     }
+    // The läsår's days are read only when there is such a lesson: one with no week of its own in the year gives no week too many.
+    const daysOfYear = besideOfPosts.length > 0 ? await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { startDate: true, endDate: true } }) : null;
+    const besidePosts: BesidePostView[] = besideOfPosts.flatMap(({ groupName, subjectName, beside }) => {
+      const inYear = daysOfYear ? besideInYear(beside, daysOfYear) : beside;
+      return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear)] : [];
+    });
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
     const blocks = judgeBlocks(
       rawRequirements,

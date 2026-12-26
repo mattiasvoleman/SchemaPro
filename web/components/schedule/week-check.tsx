@@ -45,8 +45,11 @@ function AtLeastNote() {
   return <p className="max-w-prose text-sm text-muted-foreground">{t("atLeast")}</p>;
 }
 
-/** Posts a run would lay in full beside lessons it does not count: which class and subject, which lesson and which weeks, and what to do about it. */
-function BesidePosts({ posts }: { posts: BesidePost[] }) {
+/** The lessons the question before a run names. The rest are said as a number: the page's own answer under the question has them all. */
+const BESIDE_IN_QUESTION = 10;
+
+/** Posts a run would lay in full beside lessons it does not count: which class and subject, which lesson and which weeks, and what to do about it. `limit` cuts the list. */
+function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) {
   const t = useTranslations("weekCheck");
   const tDays = useTranslations("days");
   const locale = useLocale();
@@ -56,19 +59,22 @@ function BesidePosts({ posts }: { posts: BesidePost[] }) {
     const parity = recurrence === "ODD_WEEKS" ? t("beside.odd") : recurrence === "EVEN_WEEKS" ? t("beside.even") : null;
     return [parity, span].filter(Boolean).join(", ") || t("beside.everyWeek");
   };
+  const lines = posts.flatMap((post) => post.lessons.map((lesson) => ({ post, lesson })));
+  const shown = limit === undefined ? lines : lines.slice(0, limit);
   return (
     <Notice tone="warning" role={null}>
-      <div className="space-y-1">
-        <p className="font-medium">{t("beside.title", { count: posts.length })}</p>
+      {/* A class or subject named in one long word wraps: it widened the dialog at 320 px, where the box clips, and the page under the check. */}
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        {/* The headline above says nothing stops the week: this line is announced too. The list under it is not, as no list here is. */}
+        <p className="font-medium" role="status">{t("beside.title", { count: posts.length })}</p>
         <ul className="list-disc space-y-0.5 pl-5">
-          {posts.flatMap((post) =>
-            post.lessons.map((lesson, index) => (
-              <li key={`${post.groupName}-${post.subjectName}-${index}`}>
-                {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
-              </li>
-            )),
-          )}
+          {shown.map(({ post, lesson }, index) => (
+            <li key={index}>
+              {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
+            </li>
+          ))}
         </ul>
+        {lines.length > shown.length ? <p>{t("beside.more", { count: lines.length - shown.length })}</p> : null}
         <p>{t("beside.body")}</p>
       </div>
     </Notice>
@@ -313,14 +319,14 @@ function AskBeforeRun({
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
-      <DialogContent className="max-h-[85vh] max-w-md overflow-y-auto">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{body}</DialogDescription>
         </DialogHeader>
         <YearLines years={years} />
         {cut && years.length > 0 ? <AtLeastNote /> : null}
-        {beside.length > 0 ? <BesidePosts posts={beside} /> : null}
+        {beside.length > 0 ? <BesidePosts posts={beside} limit={BESIDE_IN_QUESTION} /> : null}
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
             {tCommon("cancel")}

@@ -89,6 +89,25 @@ describe('extraLessonsFinding', () => {
     await expect(finding([...halves, lesson('c', { dayOfWeek: 5, startDate: '2027-04-05' })])).resolves.toMatchObject({ count: 1, entries: [{ masterLessonId: 'c' }] });
   });
 
+  it('names them in the order of their labels', async () => {
+    const autumn = { endDate: '2026-12-18' };
+    const lessons = [lesson('b', { dayOfWeek: 3, startTime: '13:00', endTime: '14:00', ...autumn }), lesson('whole'), lesson('a', { dayOfWeek: 3, startTime: '09:00', endTime: '10:00', ...autumn })];
+    const labels = (await finding(lessons)).entries.map((entry) => entry.label);
+
+    expect(labels).toHaveLength(2);
+    expect(labels).toEqual([...labels].sort((one, other) => one.localeCompare(other, 'sv')));
+    expect(labels[0]).toContain('09:00');
+  });
+
+  it('names no förläggning lesson, whose odd and even rows are one lesson between them, and counts them in the week', async () => {
+    const pair = [lesson('odd', { recurrence: 'ODD_WEEKS', fromPlacement: true }), lesson('even', { recurrence: 'EVEN_WEEKS', dayOfWeek: 2, fromPlacement: true })];
+
+    await expect(finding([...pair, lesson('autumn', { dayOfWeek: 3, endDate: '2026-12-18' })])).resolves.toMatchObject({
+      count: 1,
+      entries: [{ masterLessonId: 'autumn', label: expect.stringContaining('2 lektioner i veckan') }],
+    });
+  });
+
   it('warns whatever the school has set, and never refuses', () => {
     const found = { code: 'PUB_EXTRA_LESSONS' as const, count: 1, entries: [{ label: 'x' }] };
     const refusing = Object.fromEntries(GATE_POLICY_KEYS.map((key) => [key, 'REFUSE'])) as unknown as GatePolicy;

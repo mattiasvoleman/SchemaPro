@@ -53,6 +53,20 @@ export function lessonsBesidePost<T extends WeeklyLesson>(
   });
 }
 
+/**
+ * Those of them that have a lesson of their own in the läsår: one whose shared weeks lie outside it, or hold no week of its parity before the year ends, gives no week too many. Asked apart from
+ * lessonsBesidePost, whose caller before a run reads the year only when there is something to ask of it.
+ */
+export function besideInYear<T extends WeeklyLesson>(
+  beside: readonly { lesson: T; weeks: SharedWeeks }[],
+  year: { startDate: Date; endDate: Date },
+): { lesson: T; weeks: SharedWeeks }[] {
+  return beside.filter(({ lesson, weeks }) => {
+    const window = { recurrence: weeks.recurrence, startDate: weeks.from, endDate: weeks.to };
+    return runsBetween(window, lesson.dayOfWeek, year.startDate, year.endDate);
+  });
+}
+
 const DAY_MS = 86_400_000;
 
 /** A post's lessons beside it as the check before a run sends them: the class, the subject, and each lesson with the weeks it shares. No id and no teacher. */

@@ -1,4 +1,4 @@
-import { besidePostView, lessonsBesidePost, mostLessonsInAWeek, sharedWeeksOf, type WeeklyLesson } from './lessons-beside-post';
+import { besideInYear, besidePostView, lessonsBesidePost, mostLessonsInAWeek, sharedWeeksOf, type WeeklyLesson } from './lessons-beside-post';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
 
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
@@ -63,6 +63,21 @@ describe('the lessons that run other weeks than their post', () => {
   it('gives the shared weeks as the narrower of the two', () => {
     const shared = sharedWeeksOf(lesson('a', { startDate: day('2026-10-05'), endDate: day('2027-03-12') }), post({ startDate: day('2027-01-11') }));
     expect(shared).toEqual({ recurrence: 'ALL_WEEKS', from: day('2027-01-11'), to: day('2027-03-12') });
+    // The post's end where it comes first, and the lesson's own where the post has none.
+    expect(sharedWeeksOf(lesson('b', { endDate: day('2027-03-12') }), post({ endDate: day('2026-12-18') }))!.to).toEqual(day('2026-12-18'));
+    expect(sharedWeeksOf(lesson('c'), post({ endDate: day('2026-12-18') }))!.to).toEqual(day('2026-12-18'));
+  });
+
+  it('leaves out, asked of the läsår, a lesson with no week of its own in it', () => {
+    const inYear = (one: Lesson) => besideInYear(besideOf([one]), year).map(({ lesson: { id } }) => id);
+    expect(inYear(lesson('odd', { recurrence: 'ODD_WEEKS' }))).toEqual(['odd']);
+    expect(inYear(lesson('next', { startDate: day('2027-09-01') }))).toEqual([]);
+    expect(inYear(lesson('before', { endDate: day('2026-08-14') }))).toEqual([]);
+    // Week 23 is the last of the year: the odd lesson still has it, the even one has none.
+    expect(inYear(lesson('last', { recurrence: 'ODD_WEEKS', startDate: day('2027-06-07') }))).toEqual(['last']);
+    expect(inYear(lesson('none', { recurrence: 'EVEN_WEEKS', startDate: day('2027-06-07') }))).toEqual([]);
+    // The year ends on a Friday, and Saturday comes after it.
+    expect(inYear(lesson('saturday', { dayOfWeek: 6, startDate: day('2027-06-07') }))).toEqual([]);
   });
 });
 
@@ -97,6 +112,9 @@ describe('the most lessons of the post one week holds', () => {
     const friday = lesson('fri', { dayOfWeek: 5, startDate: day('2027-06-07') });
     const saturday = lesson('sat', { dayOfWeek: 6, startDate: day('2027-06-07') });
     expect(mostLessonsInAWeek(friday, [friday, saturday], post(), year)).toBe(1);
+    // A year that ends on a Monday has that Monday.
+    const monday = lesson('mon', { dayOfWeek: 1, startDate: day('2027-06-07') });
+    expect(mostLessonsInAWeek(monday, [monday, lesson('all', { dayOfWeek: 1 })], post(), { ...year, endDate: day('2027-06-07') })).toBe(2);
     expect(mostLessonsInAWeek(lesson('first', { dayOfWeek: 1, endDate: day('2026-08-17') }), [lesson('first', { dayOfWeek: 1, endDate: day('2026-08-17') })], post(), year)).toBe(1);
   });
 });

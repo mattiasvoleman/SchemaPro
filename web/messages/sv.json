@@ -2692,10 +2692,11 @@
       "span": "{from} – {to}",
       "from": "från {from}",
       "to": "till {to}",
+      "more": "{count, plural, one {och # lektion till. Avbryt för att se hela listan under Kontroll av veckan.} other {och # lektioner till. Avbryt för att se hela listan under Kontroll av veckan.}}",
       "body": "De här lektionerna går andra veckor än sin post, så posten fylls utan att de räknas. Vill du inte det: ändra lektionens veckor eller postens, eller parkera lektionen, och kontrollera veckan igen. Två lektioner som avlöser varandra räknas ihop när den andra börjar dagen efter att den första slutar."
     },
     "ask": {
-      "titleBeside": "Vissa veckor blir det fler lektioner än timplanen ger",
+      "titleBeside": "Vissa veckor blir det fler lektioner än posterna ger",
       "bodyBeside": "Veckan går att köra, men posterna nedan får för många lektioner de veckorna. Kör ändå, eller avbryt och rätta först.",
       "titleTight": "{grades, select, any {Klasserna med okänd årskurs är} other {Åk {grades} är}} minst {percent} % full. Kör ändå?",
       "titleTightPlain": "Veckan är trång. Kör ändå?",

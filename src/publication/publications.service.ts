@@ -40,6 +40,7 @@ import {
   type GateItem,
   type GatePolicy,
 } from './publication-gates';
+import { parseDay } from '../calendar/school-weeks';
 import {
   clashFinding,
   exemptionFinding,
@@ -993,7 +994,8 @@ export class PublicationsService {
       ...lessonFindings(context.lessons),
       exemptionFinding(context.lessons),
       await unstaffedFinding(tx, context.year.id),
-      await extraLessonsFinding(tx, context.year, context.lessons),
+      // The weeks this publication covers only: a lesson that ran its other weeks before the range, or after it, gives no week of it too many.
+      await extraLessonsFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       await blockSplitFinding(tx, context.year.id, context.lessons),

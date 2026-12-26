@@ -517,12 +517,30 @@ describe("the posts a run would lay in full beside lessons it does not count", (
     expect(within(dialog).queryByText(/titleRefused|bodyImpossible/)).toBeNull();
   });
 
+  it("cuts a long list in the question and says how many more, while the page has them all", () => {
+    const many = [{ ...besidePosts![0]!, lessons: Array.from({ length: 13 }, () => lesson) }];
+    render(<WeekCheckPanel {...props(result({ besidePosts: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(rows(dialog)).toHaveLength(10);
+    expect(within(dialog).getByText("weekCheck.beside.more(3)")).toBeInTheDocument();
+    expect(screen.getAllByText(entry("days.2", "weekCheck.beside.everyWeek"), { ignore: false })).toHaveLength(23);
+  });
+
   it("shows them under a tight week's own question too", () => {
     render(<WeekCheckPanel {...props(result({ verdict: "TIGHT", besidePosts }), { asking: true })} />);
     const dialog = screen.getByRole("dialog");
 
     expect(within(dialog).getByText("weekCheck.ask.titleTightPlain")).toBeInTheDocument();
     expect(within(dialog).getByText("weekCheck.beside.title(1)")).toBeInTheDocument();
+  });
+
+  it("announces that posts get too many beside an answer that otherwise finds nothing, and not the list", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts }))} />);
+    const regions = screen.getAllByRole("status");
+
+    expect(regions.map((region) => region.textContent)).toContain("weekCheck.beside.title(1)");
+    for (const region of regions) expect(region.querySelector("li")).toBeNull();
   });
 
   it("draws nothing for a week with none", () => {
