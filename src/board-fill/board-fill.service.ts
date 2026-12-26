@@ -4,6 +4,9 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson-judge';
+import { ConflictReads } from '../calendar/conflict-reads';
+import { dayCapBrought, dayCapOf, readCapDays } from '../calendar/day-rules-judge';
+import { readsOfTransaction, readStandingDays } from '../calendar/lunch-break-reads';
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
@@ -931,6 +934,19 @@ export class BoardFillService {
         // The lessons whose published lessons moved: the families are told once for all of them, and not once for each lesson written (a pupil of both classes of a brick laid with
         // a move got two notices, and a Ta in of twenty moves forty), as a change of many lessons says it (Flera på en gång).
         const told: MasterLessonResult[] = [];
+        // "Max lektioner per dag" of a Ta in that moves lessons is asked of the finished week (dayCapBrought) and of no write: the lessons are written one at a time, and one that lands on a day
+        // another leaves holds one too many until both are written. A Ta in that moves nothing is counted write by write, as a hand edit.
+        const capWorld = { academicYearId: dto.academicYearId, schoolId: requireSchoolId(user) };
+        const cap = moves.length > 0 ? await dayCapOf(tx, capWorld.schoolId, readsOfTransaction(tx)) : null;
+        const capDays = [...new Set([...moves.map((move) => move.dayOfWeek), ...dto.items.map((item) => item.dayOfWeek)])];
+        /** The days' lessons as they stand: all of them in one statement, and the förläggningar in one more. */
+        const readDays = async () => {
+          const reads = new ConflictReads();
+          await readStandingDays(tx, reads, dto.academicYearId, capDays);
+          return readCapDays(tx, capWorld, capDays, reads);
+        };
+        const heldBefore = cap === null ? null : await readDays();
+        const counted = cap === null ? {} : ({ capByCaller: true } as const);
         for (const [index, item] of dto.items.entries()) {
           const brick = bricks[index]!;
           // The lessons that stand in the way go first, each through the hand edit's own write (judged, logged, locked by the move, announced, and in Direkt the school's question),
@@ -945,7 +961,7 @@ export class BoardFillService {
               user,
               told,
               // Ta in is the machine's: what it writes takes no class's lunch break (lunch-break.ts), the tray's own write included.
-              { proposal: true },
+              { proposal: true, ...counted },
             );
             // The move round moves only lessons that stand alone, so a lesson of a parallel block is never in a proposal; a request that names one is not the proposal's, and the hand edit
             // would split the block with a warning that nobody reads here (g546 L-6). The whole Ta in is stale, and rolls back.
@@ -956,13 +972,15 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, proposal: true, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, proposal: true, ...counted, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
+        // A day past the maximum now was not in the week the proposal read: someone else's lesson, or a maximum lowered since.
+        if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw stale();
         await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
         return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };

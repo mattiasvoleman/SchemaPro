@@ -18,6 +18,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
+import * as dayRulesJudge from '../calendar/day-rules-judge';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
@@ -912,6 +913,44 @@ describe('BoardFillService', () => {
         const given = (prisma.withRls.mock.calls.at(-1) as unknown[])[2] as { timeoutMs: number };
         expect(given.timeoutMs).toBe(applyTimeoutMs(32));
         expect(given.timeoutMs).toBeGreaterThan(applyTimeoutMs(2));
+      });
+
+      // "Max lektioner per dag": the moves and the bricks are written one at a time, so the maximum is asked of the finished week and of no write (g805 F2).
+      describe('at a school with a day maximum', () => {
+        let read: jest.SpyInstance;
+        let brought: jest.SpyInstance;
+        beforeEach(() => {
+          tx['lunchSetting']!['findUnique']!.mockResolvedValue({ lunchEnabled: false, lunchStartTime: null, lunchEndTime: null, lunchMinutes: 30, maxLessonsPerDayPerGroup: 2 });
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+          read = jest.spyOn(dayRulesJudge, 'readCapDays').mockResolvedValue(new Map());
+          brought = jest.spyOn(dayRulesJudge, 'dayCapBrought').mockResolvedValue([]);
+        });
+        afterEach(() => [read, brought].forEach((spy) => spy.mockRestore()));
+
+        it('tells every write that the caller counts the day, and counts it before the first write and after the last', async () => {
+          await go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }]);
+          expect(masters.updateIn.mock.calls[0]![5]).toEqual({ proposal: true, capByCaller: true });
+          for (const call of tray.writeBrick.mock.calls) expect(call[2]).toMatchObject({ proposal: true, capByCaller: true });
+          expect(read).toHaveBeenCalledTimes(2);
+          // The days written to: the moves' and the bricks'.
+          expect([...(read.mock.calls[0]![2] as number[])].sort()).toEqual([2, 3, 4]);
+          expect(read.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+          expect(read.mock.invocationCallOrder[1]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
+          expect(brought).toHaveBeenCalledTimes(1);
+          expect(brought.mock.calls[0]![5]).toBe(2);
+        });
+
+        it('is stale when the finished week holds a day past the maximum that the week before did not', async () => {
+          brought.mockResolvedValue([{ code: 'DAY_CAP_PASSED', params: { className: 'C1', day: 3, count: 3, cap: 2 } }]);
+          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE } });
+        });
+
+        it('counts a Ta in that moves nothing write by write, as a hand edit, and reads no day for it', async () => {
+          await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+          for (const call of tray.writeBrick.mock.calls) expect((call[2] as { capByCaller?: boolean }).capByCaller).toBeUndefined();
+          expect(read).not.toHaveBeenCalled();
+          expect(brought).not.toHaveBeenCalled();
+        });
       });
 
       it('moves nothing and reads no lesson when the proposal moved nothing', async () => {

@@ -633,7 +633,7 @@ export class MasterLessonsService {
         this,
         { academicYearId: dto.academicYearId, schoolId: year.schoolId, basis: rosters, gradeNumbering: year.gradeNumbering },
         [{ lesson: { id: null, studentGroupId: dto.studentGroupId, subjectId: dto.subjectId }, candidate, exempt: dto.exempt }],
-        { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}) },
+        { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}), ...(options?.capByCaller === true ? { capByCaller: true } : {}) },
       );
       if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);
       // Undantag med flit: the rules the request named that the time really breaks, saved on the lesson by name. The lesson is locked in the
