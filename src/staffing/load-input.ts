@@ -1,7 +1,9 @@
 import type { PrismaClient, TeacherEmploymentForm } from '@prisma/client';
 import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
 import { rostersOfYear, type RosterViewer } from '../year-rollover/projected-rosters';
-import { loadWeightOf, type GradeSpan, type JudgedYear, type LoadInput, type LoadModel } from './teacher-load';
+import { loadWeightOf, type GradeSpan, type JudgedYear, type LoadInput, type LoadModel, type LoadRequirement } from './teacher-load';
+import { splitAtHandovers, type HandoverEntry } from '../teacher-handover/handover-history';
+import { handedOverIds, readHandoverEntries } from '../teacher-handover/handover-history.read';
 import type { LoadPeriod } from './employment-periods';
 import { readHeldQualifications } from './qualification-inheritance';
 import type { YearBounds } from './teaching-weeks';
@@ -124,6 +126,8 @@ export async function readLoadInput(
       endDate: true,
       subject: { select: { name: true } },
       studentGroup: { select: { name: true, gradeLevel: true } },
+      // Överlämningen (20270413090000): how many versions of the post there were before this one, counted in this statement.
+      _count: { select: { handoverPosts: true } },
       // Delade lektioner (20261205090000): the lessons other teachers take.
       shares: {
         select: { teacherId: true, lessons: true, minutes: true },
@@ -131,6 +135,8 @@ export async function readLoadInput(
       },
     },
   });
+  // What handed-over posts were before their dates, only for a year that has one: a school without handovers asks nothing more.
+  const history = await readHandoverEntries(tx, handedOverIds(requirements));
   const posts = await tx.teacherEmployment.findMany({ where: { academicYearId } });
   // The posts' periods (migration 20261022120000), under the same arms as the
   // posts: a TEACHER gets their own post's and nobody else's. Asked only of a
@@ -323,7 +329,7 @@ export async function readLoadInput(
       // Only when there are any: a post that does not change is the object it always was.
       ...((row.periods ?? []).length > 0 ? { periods: (row.periods ?? []).map(toLoadPeriod) } : {}),
     })),
-    requirements: requirements.map((row) => ({
+    ...splitRows(requirements.map((row) => ({
       id: row.id,
       subjectId: row.subjectId,
       subjectName: row.subject.name,
@@ -345,7 +351,7 @@ export async function readLoadInput(
       // Only under FACTOR: a MINUTES row carries no weight, which weigh()
       // reads as 1 without multiplying.
       ...(factorBySubject ? { loadWeight: weightOf(row.subjectId) } : {}),
-    })),
+    })), history),
     qualifications: qualifications.map((row) => ({
       userId: row.userId,
       subjectId: row.subjectId,
@@ -372,6 +378,21 @@ export async function readLoadInput(
     scbPostOf: (userId) => scbPosts.get(userId),
     supervision: shifts.length > 0 ? supervisionOfTeachers(kindedDuties, shifts, year, closures) : null,
   };
+}
+
+/** The posts, each split at its handovers: the rows as they are, and pastRequirements when there is anything before a date. */
+function splitRows(rows: LoadRequirement[], history: readonly HandoverEntry[]): Pick<LoadInput, 'requirements' | 'pastRequirements'> {
+  if (history.length === 0) return { requirements: rows };
+  const past: LoadRequirement[] = [];
+  const requirements = rows.map((row) => {
+    const split = splitAtHandovers(
+      row,
+      history.filter((entry) => entry.requirementId === row.id),
+    );
+    past.push(...split.past);
+    return split.current;
+  });
+  return { requirements, ...(past.length > 0 ? { pastRequirements: past } : {}) };
 }
 
 /** A stored period as the report and the checks read it. */

@@ -233,9 +233,17 @@ export function mergeRequirement(
     teacherLoadPercent: field('teacherLoadPercent', 100),
     coTeacherLoadPercent: field('coTeacherLoadPercent', 100),
     recurrence: field('recurrence', 'ALL_WEEKS'),
-    startDate: field('startDate', null),
+    startDate: clampedStart(field('startDate', null), before),
     endDate: field('endDate', null),
+    ...(before?.handoverFrom ? { handoverFrom: before.handoverFrom } : {}),
   };
+}
+
+/** A start set earlier than the date a handover split the post at keeps that date: the weeks before it are the earlier teachers' (pastRequirements). */
+function clampedStart(startDate: LoadRequirement['startDate'], before: LoadRequirement | null): LoadRequirement['startDate'] {
+  const from = before?.handoverFrom;
+  if (from === undefined) return startDate;
+  return startDate != null && startDate > from ? startDate : from;
 }
 
 /**

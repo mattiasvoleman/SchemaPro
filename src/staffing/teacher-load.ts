@@ -291,6 +291,11 @@ export interface LoadRequirement extends TeachingPeriod {
    * says anything.
    */
   gradeSpan: GradeSpan | null;
+  /**
+   * Överlämningen (20270413090000): the date the post's teachers of today begin, on a post a handover split (src/teacher-handover/handover-history.ts). Its
+   * startDate is that date or later; a write that sets an earlier start keeps it (mergeRequirement), since the weeks before are pastRequirements'.
+   */
+  handoverFrom?: string;
 }
 
 /** One uppdrag of the year: what it costs a week, whether it is teaching, and when it runs. */
@@ -328,6 +333,12 @@ export interface LoadInput {
   policy: LoadPolicy | null;
   employments: LoadEmployment[];
   requirements: LoadRequirement[];
+  /**
+   * Överlämningen: what posts that changed hands were BEFORE each date, one row per version with its teachers and dates, the post's own id. The load is
+   * counted over `requirements` and these together (everyRequirement); whatever looks a post up by id, proposes a teacher for one or writes it reads
+   * `requirements` alone. Absent without a handover.
+   */
+  pastRequirements?: LoadRequirement[];
   qualifications: LoadQualification[];
   closures: ClosedRange[];
   duties: LoadDuty[];
@@ -408,6 +419,19 @@ export interface TeacherAssignment {
   minutesPerWeek: number;
   /** The charge over the year's teaching weeks, lov subtracted, one decimal. */
   hoursPerYear: number;
+}
+
+/**
+ * A post named twice for one teacher and role (the medlärare a handover did not move, or the lead who came back) is one line: the minutes of both
+ * stretches of it, and the dates that cover both. An open end is the year's and stays open.
+ */
+function mergeAssignment(held: TeacherAssignment, part: TeacherAssignment): void {
+  held.startDate = held.startDate === null || part.startDate === null ? null : held.startDate < part.startDate ? held.startDate : part.startDate;
+  held.endDate = held.endDate === null || part.endDate === null ? null : held.endDate > part.endDate ? held.endDate : part.endDate;
+  held.lessonMinutesPerWeek += part.lessonMinutesPerWeek;
+  held.timeMinutesPerWeek += part.timeMinutesPerWeek;
+  held.minutesPerWeek += part.minutesPerWeek;
+  held.hoursPerYear = round1(held.hoursPerYear + part.hoursPerYear);
 }
 
 /**
@@ -889,12 +913,17 @@ function dutyMinutesInWindow(
   return (duty.minutesPerWeek * teachingWeeks(within(dutyPeriod(duty), window), year, closures, null)) / frameWeeks;
 }
 
-type StretchInput = Pick<LoadInput, 'year' | 'closures' | 'requirements' | 'duties' | 'policy'>;
+type StretchInput = Pick<LoadInput, 'year' | 'closures' | 'requirements' | 'pastRequirements' | 'duties' | 'policy'>;
+
+/** The rows a teacher's load is counted over: the posts as they are, and the earlier versions of the handed-over ones. */
+export function everyRequirement(input: Pick<LoadInput, 'requirements' | 'pastRequirements'>): readonly LoadRequirement[] {
+  return input.pastRequirements?.length ? [...input.requirements, ...input.pastRequirements] : input.requirements;
+}
 
 /** One teacher's counted minutes in a window of whole weeks, unrounded: chargedMinutes' roles at stretchWeight. */
 function countedInWindow(userId: string, input: StretchInput, window: YearBounds): number {
   let counted = 0;
-  for (const requirement of input.requirements) {
+  for (const requirement of everyRequirement(input)) {
     const shared = hasShares(requirement);
     if (
       requirement.teacherId !== userId &&
@@ -1126,7 +1155,10 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
   // Per subject, the demand the unstaffed rows put on whoever takes them.
   const demand = new Map<string, { subjectName: string; minutes: number; count: number }>();
 
-  for (const requirement of input.requirements) {
+  // The posts as they are first, so that a teacher named both now and before has one line for the post, in the dates of both (mergeAssignment below).
+  const past = new Set(input.pastRequirements ?? []);
+  for (const requirement of everyRequirement(input)) {
+    const isPast = past.has(requirement);
     const weeklyMinutes = weeklyMinutesOf(requirement);
     const charged = chargedMinutes(requirement, year, closures);
     const weeks = teachingWeeksByDays(requirement, year, closures, singleGrade(requirement.gradeSpan));
@@ -1138,8 +1170,9 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
     // a shared row — a share whose teacher was deleted (delade lektioner). A
     // row with no share is its lead alone, so this is the row exactly when it
     // has no teacher, as always.
-    const nobody = charged.parts.filter((part) => part.teacherId === null);
-    if (requirement.teacherId === null) {
+    // Lessons nobody taught before a handover are not a post that wants a teacher now.
+    const nobody = isPast ? [] : charged.parts.filter((part) => part.teacherId === null);
+    if (!isPast && requirement.teacherId === null) {
       unstaffedRequirements.push({
         requirementId: requirement.id,
         subjectId: requirement.subjectId,
@@ -1229,8 +1262,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
       const acc = accumulatorFor(userId);
       acc.assigned += standardMinutes;
       acc.annualMinutes += annualMinutes;
-      acc.requirementCount += 1;
-      acc.assignments.push({
+      const line = {
         requirementId: requirement.id,
         role,
         subjectId: requirement.subjectId,
@@ -1248,7 +1280,14 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
         timeMinutesPerWeek: Math.round((lesson * percent) / 100),
         minutesPerWeek: Math.round(standardMinutes),
         hoursPerYear: round1(annualMinutes / 60),
-      });
+      };
+      const held = isPast ? acc.assignments.find((other) => other.requirementId === line.requirementId && other.role === line.role) : undefined;
+      if (held) {
+        mergeAssignment(held, line);
+      } else {
+        acc.requirementCount += 1;
+        acc.assignments.push(line);
+      }
       const subject = acc.subjects.get(requirement.subjectId) ?? {
         subjectName: requirement.subjectName,
         minutes: 0,
@@ -1265,7 +1304,8 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
 
       if (checkQualifications) {
         const held = qualificationsByUser.get(userId) ?? [];
-        if (!held.some((q) => qualificationCovers(q, requirement, year))) {
+        const listed = isPast && unqualifiedAssignments.some((other) => other.requirementId === requirement.id && other.userId === userId && other.role === role);
+        if (!listed && !held.some((q) => qualificationCovers(q, requirement, year))) {
           unqualifiedAssignments.push({
             requirementId: requirement.id,
             userId,
@@ -1511,7 +1551,7 @@ function periodLoad(stretch: StretchLoad, tolerancePercent: number): PeriodLoad 
  * web mirror has no copy (the contract test ties this to the report instead).
  */
 export function countedMinutesByTeacher(
-  input: Pick<LoadInput, 'year' | 'closures' | 'requirements' | 'duties'>,
+  input: Pick<LoadInput, 'year' | 'closures' | 'requirements' | 'pastRequirements' | 'duties'>,
 ): Map<string, number> {
   const counted = new Map<string, number>();
   const add = (userId: string, minutes: number) =>
@@ -1522,7 +1562,7 @@ export function countedMinutesByTeacher(
       duty.countsAsTeaching ? dutyStandardWeekMinutes(duty, input.year, input.closures) : 0,
     );
   }
-  for (const requirement of input.requirements) {
+  for (const requirement of everyRequirement(input)) {
     const charged = chargedMinutes(requirement, input.year, input.closures);
     // The lead's own part first, then each share's teacher: a row with no
     // share is its lead alone, at charged.teacher, as it always was.

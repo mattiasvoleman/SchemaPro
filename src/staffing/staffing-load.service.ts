@@ -10,6 +10,7 @@ import { buildScopeReport, hideScopeHr, type ScopeReport } from './assignment-sc
 import { readScopeVersions, withScopeAssessments } from './assignment-scope-reader';
 import {
   buildTeacherLoadReport,
+  everyRequirement,
   type LoadInput,
   type TeacherLoadReport,
   type UnstaffedRequirement,
@@ -344,7 +345,7 @@ export class StaffingLoadService {
         loadModel: read.loadModel,
         published: spans.published,
         publishedDays: spans.publishedDays,
-        requirements: read.input.requirements,
+        requirements: everyRequirement(read.input),
         employmentUserIds: read.input.employments.map((row) => row.userId),
         groups: groups.map((g) => ({ id: g.id, gradeLevel: g.gradeLevel, kind: String(g.kind) })),
         closures: read.input.closures,
@@ -399,9 +400,11 @@ export class StaffingLoadService {
         ? null
         : buildTeacherLoadReport({
             ...read.input,
+            // The lessons are the rows: what a handed-over post was before is in their own teachers and dates.
+            pastRequirements: undefined,
             requirements: toScheduledRequirements(
               masters.map((m) => toScheduledMaster(m, read)),
-              read.input.requirements,
+              everyRequirement(read.input),
               (groupIds) => read.spanOf(groupIds),
               read.loadModel === 'FACTOR' ? read.weightOf : null,
             ),
@@ -606,9 +609,11 @@ export class StaffingLoadService {
       year: read.year,
       input: {
         ...read.input,
+        // The lessons are the rows: what a handed-over post was before is in their own teachers and dates.
+        pastRequirements: undefined,
         requirements: toScheduledRequirements(
           masters.map((m) => toScheduledMaster(m, read)),
-          read.input.requirements,
+          everyRequirement(read.input),
           (groupIds) => read.spanOf(groupIds),
           read.loadModel === 'FACTOR' ? read.weightOf : null,
         ),

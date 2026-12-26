@@ -23,6 +23,7 @@ import {
   type LoadRequirement,
   type LoadStatus,
 } from '../staffing/teacher-load';
+import { loadBoundary } from './handover-history';
 import { dayBefore, datedAction, handoverPost, postRoles, type PostRole } from './handover-plan';
 
 /*
@@ -96,14 +97,18 @@ export function handoverInput(args: HandoverLoadArgs): LoadInput {
 /** The year of `input` from the date: what the standardvecka, the stretches and a behörighet's window are read in. */
 export const fromDateInput = (input: LoadInput, fromDate: string): LoadInput => ({ ...input, year: { ...input.year, startDate: fromDate } });
 
-/** The whole year as the handover really leaves it: a row that changes hands is the old one up to the day before the date and the new one from it. */
+/**
+ * The whole year as the handover really leaves it: a row that changes hands is the old one up to the day before the date and the new one from it. Split at the
+ * Monday the report splits at (loadBoundary), so that this is what the report says once the handover is written.
+ */
 export function splitYearInput(before: LoadInput, after: LoadInput, requirementIds: ReadonlySet<string>, fromDate: string): LoadInput {
+  const boundary = loadBoundary(fromDate);
   const changed = new Map(after.requirements.filter((row) => requirementIds.has(row.id)).map((row) => [row.id, row]));
   const requirements = before.requirements.flatMap((row): LoadRequirement[] => {
     const next = changed.get(row.id);
     if (!next) return [row];
-    const start = row.startDate && row.startDate > fromDate ? row.startDate : fromDate;
-    const kept = !row.startDate || row.startDate < fromDate ? [{ ...row, endDate: dayBefore(fromDate) }] : [];
+    const start = row.startDate && row.startDate > boundary ? row.startDate : boundary;
+    const kept = !row.startDate || row.startDate < boundary ? [{ ...row, endDate: dayBefore(boundary) }] : [];
     return [...kept, { ...next, startDate: start }];
   });
   return { ...after, year: before.year, requirements };
