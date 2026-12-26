@@ -1,4 +1,6 @@
 import type { LessonRecurrence } from '@prisma/client';
+import { lessonsOfHalves } from '../common/halves';
+import { HandoverHistory } from '../teacher-handover/handover-history';
 import { placedLessonRowsOf, placedLessonWritesOf, type PlacedPost, type PlacementRead } from '../optimization/placed-lessons';
 import type { PlacementParams, PlacementVerdict } from './placement-judge';
 
@@ -74,6 +76,8 @@ export interface WriteInInput {
   blockRows: readonly { id: string; blockId: string }[];
   /** The lessons an earlier run wrote from förläggningar (fromPlacement). */
   existing: readonly ExistingPlacedLesson[];
+  /** Överlämningen: a half before a handover's date is read as the successor's, so that a lesson cut at the date is the one its row writes (handover-history.ts). */
+  history?: HandoverHistory;
   /** The rows (by id) whose room the generator would not take: left and named, as a lay in that room is refused. A row with no room has none. */
   roomRefusals?: ReadonlyMap<string, { roomId: string; reason: RoomRefusalReason }>;
 }
@@ -156,8 +160,13 @@ export function planWriteIn(input: WriteInInput): WriteInPlan {
 
   const writtenPosts = new Set<string>();
   for (const row of placed) writtenPosts.add(`${row.studentGroupId}|${row.subjectId}`);
-  const deleteIds: string[] = [];
-  for (const lesson of input.existing) {
+  // A lesson cut at a date (by hand, or by a handover) is rows that are one lesson: it runs the weeks of them all, and stays or goes whole.
+  const chains = lessonsOfHalves(input.existing, (lesson) =>
+    [lesson.studentGroupId, lesson.subjectId, lesson.dayOfWeek, minutesOf(lesson.startTime), minutesOf(lesson.endTime) - minutesOf(lesson.startTime), lesson.recurrence].join('|'),
+  ).sort((a, b) => (a[0]!.id < b[0]!.id ? -1 : 1));
+  const goes: ExistingPlacedLesson[][] = [];
+  for (const chain of chains) {
+    const lesson = chain[0]!;
     if (!writtenPosts.has(`${lesson.studentGroupId}|${lesson.subjectId}`)) continue;
     const key = slotKey(
       lesson.studentGroupId,
@@ -167,42 +176,47 @@ export function planWriteIn(input: WriteInInput): WriteInPlan {
       minutesOf(lesson.endTime) - minutesOf(lesson.startTime),
       lesson.recurrence,
       lesson.startDate,
-      lesson.endDate,
+      chain[chain.length - 1]!.endDate,
     );
     const kept = leftSlots.get(key) ?? 0;
     if (kept > 0) {
       leftSlots.set(key, kept - 1);
       continue;
     }
-    deleteIds.push(lesson.id);
+    goes.push(chain);
   }
 
   // A lesson that is exactly what a row writes stays, and the row writes no copy.
-  const remaining = new Map(input.existing.filter((lesson) => deleteIds.includes(lesson.id)).map((lesson) => [lesson.id, lesson]));
+  const history = input.history ?? HandoverHistory.NONE;
   const fresh: typeof creates = [];
   for (const create of creates) {
-    const same = [...remaining.values()].find((lesson) => isTheSame(lesson, create));
-    if (same) remaining.delete(same.id);
+    const at = goes.findIndex((chain) => isTheSame(chain, history, create));
+    if (at >= 0) goes.splice(at, 1);
     else fresh.push(create);
   }
-  return { creates: fresh, deleteIds: [...remaining.keys()], notWritten, postsWritten: writtenPosts.size };
+  return { creates: fresh, deleteIds: goes.flat().map((lesson) => lesson.id), notWritten, postsWritten: writtenPosts.size };
 }
 
 const sameDay = (a: Date | null, b: Date | null): boolean => (a === null || b === null ? a === b : a.getTime() === b.getTime());
 
-/** A lesson as a write would make it: whose it is, where it stands and in which weeks. */
-function isTheSame(lesson: ExistingPlacedLesson, create: WriteInPlan['creates'][number]): boolean {
+/** A lesson (with its halves) as a write would make it: whose it is, where it stands and in which weeks. */
+function isTheSame(chain: readonly ExistingPlacedLesson[], history: HandoverHistory, create: WriteInPlan['creates'][number]): boolean {
   return (
-    lesson.studentGroupId === create.studentGroupId &&
-    lesson.subjectId === create.subjectId &&
-    lesson.teacherId === create.teacherId &&
-    lesson.coTeacherId === create.coTeacherId &&
-    lesson.roomId === create.roomId &&
-    lesson.dayOfWeek === create.dayOfWeek &&
-    lesson.startTime.getTime() === create.startTime.getTime() &&
-    lesson.endTime.getTime() === create.endTime.getTime() &&
-    lesson.recurrence === create.recurrence &&
-    sameDay(lesson.startDate, create.startDate) &&
-    sameDay(lesson.endDate, create.endDate)
+    chain.every((half) => {
+      const lesson = history.seenAsNow(half);
+      return (
+        lesson.studentGroupId === create.studentGroupId &&
+        lesson.subjectId === create.subjectId &&
+        lesson.teacherId === create.teacherId &&
+        lesson.coTeacherId === create.coTeacherId &&
+        lesson.roomId === create.roomId &&
+        lesson.dayOfWeek === create.dayOfWeek &&
+        lesson.startTime.getTime() === create.startTime.getTime() &&
+        lesson.endTime.getTime() === create.endTime.getTime() &&
+        lesson.recurrence === create.recurrence
+      );
+    }) &&
+    sameDay(chain[0]!.startDate, create.startDate) &&
+    sameDay(chain[chain.length - 1]!.endDate, create.endDate)
   );
 }

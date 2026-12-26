@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { dayOf } from '../calendar/school-weeks';
-import type { HandoverEntry } from './handover-history';
+import { HandoverHistory, type HandoverEntry, type PostNow } from './handover-history';
 
 /*
  * THE ONE READ of "TeacherHandoverPosts" (staff read it, as they read a post's shares). Asked only for posts that have rows: a post query counts them
@@ -37,4 +37,16 @@ export async function readHandoverEntries(tx: PrismaClient, requirementIds: read
     beforeCoTeacherId: row.beforeCoTeacherId,
     beforeShares: row.shares,
   }));
+}
+
+/** A post as a lessons' reader reads it: what the history is keyed by, and how many versions of it there were. */
+export type CountedPost = PostNow & { _count?: { handoverPosts?: number } | null };
+
+/**
+ * The history of the year's posts, for a reader that compares a lesson's teacher with its post's. `HandoverHistory.NONE` without a statement for posts
+ * nobody has handed over.
+ */
+export async function readHandoverHistory(tx: PrismaClient, posts: readonly CountedPost[]): Promise<HandoverHistory> {
+  const ids = handedOverIds(posts);
+  return ids.length === 0 ? HandoverHistory.NONE : new HandoverHistory(posts, await readHandoverEntries(tx, ids));
 }

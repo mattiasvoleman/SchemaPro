@@ -79,6 +79,8 @@ import { recordRead } from '../access-log/access-log';
 import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/site-travel';
 import { travelWalksOf, type FoundWalk, type TravelDayLesson, type TravelWarning } from './travel-warnings';
 import { shareBreaches, shareWarning, type ShareWarning } from './share-warnings';
+import { HandoverHistory } from '../teacher-handover/handover-history';
+import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
@@ -158,6 +160,8 @@ interface DistributionPost {
   minutesPerLesson: number;
   lessonLengths: number[];
   shared: boolean;
+  /** Överlämningen: whether the post has changed hands, read in the same statement (handover-history.ts). */
+  handedOver: boolean;
 }
 
 /** A lesson as postOf finds its timplanspost: by the post's own key. */
@@ -2464,7 +2468,10 @@ export class MasterLessonsService {
              r."minutesPerLesson", r."lessonLengths", r."studentGroupId", r."subjectId",
              EXISTS (
                SELECT 1 FROM "TeachingRequirementShares" sh WHERE sh."requirementId" = r."id"
-             ) AS "shared"
+             ) AS "shared",
+             EXISTS (
+               SELECT 1 FROM "TeacherHandoverPosts" h WHERE h."requirementId" = r."id"
+             ) AS "handedOver"
         FROM "TeachingRequirements" r
         JOIN "Subjects" s ON s."id" = r."subjectId"
         JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
@@ -2481,7 +2488,10 @@ export class MasterLessonsService {
              r."minutesPerLesson", r."lessonLengths",
              EXISTS (
                SELECT 1 FROM "TeachingRequirementShares" sh WHERE sh."requirementId" = r."id"
-             ) AS "shared"
+             ) AS "shared",
+             EXISTS (
+               SELECT 1 FROM "TeacherHandoverPosts" h WHERE h."requirementId" = r."id"
+             ) AS "handedOver"
         FROM "TeachingRequirements" r
         JOIN "Subjects" s ON s."id" = r."subjectId"
         JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
@@ -2505,7 +2515,7 @@ export class MasterLessonsService {
    */
   private async shareWarnings(
     tx: PrismaClient,
-    lesson: PostLesson & { teacherId: string | null },
+    lesson: PostLesson & { teacherId: string | null; dayOfWeek: number; endDate: Date | null },
     post: DistributionPost | null,
     previousTeacherId: string | null,
   ): Promise<ShareWarning[]> {
@@ -2525,6 +2535,17 @@ export class MasterLessonsService {
           select: { id: true, teacherId: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
         });
     const name = requirementName(post.subjectName, post.groupName);
+    // Överlämningen: a half before its date counts as the successor's place, in the week and as the teacher asked about.
+    const history = post.handedOver
+      ? new HandoverHistory(
+          [{ id: post.id, studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId, teacherId: post.teacherId, coTeacherId: post.coTeacherId }],
+          await readHandoverEntries(tx, [post.id]),
+        )
+      : HandoverHistory.NONE;
+    const asNow = (teacherId: string | null, row: { dayOfWeek: number; endDate: Date | null }): string | null =>
+      history.seenAsNow({ studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId, teacherId, dayOfWeek: row.dayOfWeek, endDate: row.endDate }).teacherId;
+    const teacherNow = asNow(lesson.teacherId, lesson);
+    const previousNow = asNow(previousTeacherId, lesson);
     return shareBreaches(
       {
         teacherId: post.teacherId,
@@ -2536,7 +2557,7 @@ export class MasterLessonsService {
       },
       week.map((row) => ({
         id: row.id,
-        teacherId: row.teacherId,
+        teacherId: asNow(row.teacherId, row),
         dayOfWeek: row.dayOfWeek,
         recurrence: row.recurrence,
         startDate: toDateStringOrNull(row.startDate),
@@ -2544,8 +2565,8 @@ export class MasterLessonsService {
       })),
       lesson.id,
       [
-        { role: 'LESSON', teacherId: lesson.teacherId },
-        ...(previousTeacherId !== lesson.teacherId ? [{ role: 'PREVIOUS' as const, teacherId: previousTeacherId }] : []),
+        { role: 'LESSON', teacherId: teacherNow },
+        ...(previousNow !== teacherNow ? [{ role: 'PREVIOUS' as const, teacherId: previousNow }] : []),
       ],
     ).map((breach) => shareWarning(breach, name));
   }

@@ -75,6 +75,7 @@ export const BLOCK_ROW_ORDER = [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id
 
 const MEMBER_SELECT = {
   id: true,
+  _count: { select: { handoverPosts: true } },
   studentGroupId: true,
   subjectId: true,
   teacherId: true,

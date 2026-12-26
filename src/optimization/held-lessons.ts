@@ -1,4 +1,5 @@
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
+import { lessonsOfHalves } from '../common/halves';
 import { lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
 import { demandLeftOf } from './post-demand';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
@@ -71,32 +72,11 @@ const keyOf = (studentGroupId: string, subjectId: string): string => `${studentG
 const inOrder = (a: HoldLesson, b: HoldLesson): number =>
   a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
-const DAY = 86_400_000;
-
-/**
- * The rows of lessons that have no post to count them by, gathered into the lessons the board shows: the halves of a lesson cut from a week are the same in everything but their weeks,
- * and each begins the day after the one before it ends (restore-halves.ts chainsOfHalves). A row that is nobody's half is a lesson of its own.
- */
+/** The rows of lessons as the board shows them: the halves of a lesson cut from a week are the same in everything but their weeks (halves.ts). */
 function lessonsOfRows(rows: readonly HoldLesson[]): HoldLesson[][] {
-  const same = (lesson: HoldLesson): string =>
-    [lesson.studentGroupId, lesson.subjectId, lesson.teacherId ?? '', lesson.dayOfWeek, lesson.startMinutes, lesson.minutes, lesson.recurrence ?? ''].join('|');
-  const byKind = new Map<string, HoldLesson[]>();
-  for (const row of rows) byKind.set(same(row), [...(byKind.get(same(row)) ?? []), row]);
-  const lessons: HoldLesson[][] = [];
-  for (const kind of byKind.values()) {
-    const left = [...kind].sort((a, b) => (a.startDate?.getTime() ?? -Infinity) - (b.startDate?.getTime() ?? -Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    while (left.length > 0) {
-      const chain = [left.shift()!];
-      for (;;) {
-        const end = chain[chain.length - 1]!.endDate;
-        const next = end ? left.findIndex((other) => other.startDate?.getTime() === end.getTime() + DAY) : -1;
-        if (next < 0) break;
-        chain.push(left.splice(next, 1)[0]!);
-      }
-      lessons.push(chain);
-    }
-  }
-  return lessons;
+  return lessonsOfHalves(rows, (lesson) =>
+    [lesson.studentGroupId, lesson.subjectId, lesson.teacherId ?? '', lesson.dayOfWeek, lesson.startMinutes, lesson.minutes, lesson.recurrence ?? ''].join('|'),
+  );
 }
 
 /** Whether lessons run inside the post's period: where the post has a first or a last day, they have one that is no wider. */

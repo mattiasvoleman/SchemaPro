@@ -46,6 +46,7 @@ import type { BesidePostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
+import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -2051,9 +2052,13 @@ export class OptimizationProxyService {
       tx.teachingRequirement.findMany({
         where: { academicYearId },
         select: {
+          id: true,
           studentGroupId: true,
           subjectId: true,
           teacherId: true,
+          coTeacherId: true,
+          // Överlämningen: a half before its date counts as the successor's place (handover-history.ts).
+          _count: { select: { handoverPosts: true } },
           lessonsPerWeek: true,
           minutesPerLesson: true,
           lessonLengths: true,
@@ -2088,7 +2093,9 @@ export class OptimizationProxyService {
       startDate: row.startDate,
       endDate: row.endDate,
     }));
-    const choice = chooseHeldLessons(candidates.map(lessonOf), byHand.map(lessonOf), posts);
+    const history = await readHandoverHistory(tx, requirements);
+    const asNow = (rows: typeof candidates) => rows.map((row) => history.seenAsNow(lessonOf(row)));
+    const choice = chooseHeldLessons(asNow(candidates), asNow(byHand), posts);
     return { ...choice, keyOf: new Map(candidates.map((row) => [row.id, `${row.studentGroupId}:${row.subjectId}`])) };
   }
 
@@ -3445,6 +3452,8 @@ export class OptimizationProxyService {
         // anonymous id, and only for a block the engine can hold together —
         // see judgeBlocks.
         blockId: true,
+        // Överlämningen: how many versions of the post there were, for the lessons' teachers below.
+        _count: { select: { handoverPosts: true } },
         // Delade lektioner: the lessons other teachers take. Each lesson is
         // sent with its own teacher when the ones left to place have two or
         // more (lessonTeacherIds); a row nobody shares sends what it did.
@@ -3879,11 +3888,15 @@ export class OptimizationProxyService {
       string,
       (RecurrenceWindow & { id: string; dayOfWeek: number; startTime: Date; endTime: Date; teacherId: string | null })[]
     >();
+    // Överlämningen: the half of a lesson before a handover's date is still the earlier teacher's, and answers the post as the successor's (handover-history.ts).
+    // For the DEMAND only: the fixed lessons the engine plans around keep the teachers on their rows, who are the ones in those weeks.
+    const history = await readHandoverHistory(tx, rawRequirements);
     for (const lesson of preservedLessons) {
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+      const counted = history.seenAsNow(lesson);
       const forDemand = preservedByDemand.get(key);
-      if (forDemand) forDemand.push(lesson);
-      else preservedByDemand.set(key, [lesson]);
+      if (forDemand) forDemand.push(counted);
+      else preservedByDemand.set(key, [counted]);
     }
 
     // The lessons still to place, one length each (locked-coverage.ts): a

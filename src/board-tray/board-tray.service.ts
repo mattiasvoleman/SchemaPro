@@ -23,6 +23,8 @@ import { boardPostOf, boardPostShape, coveringLocksOf, type BoardPartView, type 
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { lessonsOfHalves } from '../common/halves';
+import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
  * ATT LÄGGA (E4): the grundschema's tray. One BRICK for each lesson a timplanspost has left, counted as Generera counts it, with one exception: a lesson that was cut from a week and has a half
@@ -330,7 +332,10 @@ export class BoardTrayService {
       // The blocks with a lesson placed: a placed lesson of a block answers one lesson of each member.
       loadBlocksOfYear(tx, academicYearId, { onlyPlaced: true }),
     ]);
-    const { slotsOf } = countedPostsOf(posts, rows, lessons.map(keptForCountOf), blocks);
+    // Överlämningen: the count reads a half before its date as the successor's place (handover-history.ts). A lesson laid back keeps its own teacher.
+    const history = await readHandoverHistory(tx, posts);
+    const standingNow = history.allAsNow(lessons.map(keptForCountOf));
+    const { slotsOf } = countedPostsOf(posts, rows, standingNow, blocks);
     // A lesson Generera wrote from a förläggning is answered by its row (or its block's lesson). When the row has been taken away the lesson stays
     // until the next Generera (preserved-lessons.ts), and then it answers a lesson itself: the ones no slot of the post's class and subject
     // accounts for, time by time, are counted as standing lessons.
@@ -342,17 +347,20 @@ export class BoardTrayService {
       }
     }
     const orphans: Array<typeof aside[number] & { minutes: number }> = [];
-    for (const written of aside.filter((lesson) => lesson.fromPlacement).map(keptForCountOf)) {
-      const key = `${written.studentGroupId}|${written.subjectId}|${written.dayOfWeek}|${minutesOfTime(written.startTime)}|${written.minutes}`;
+    const slotOfWritten = (lesson: typeof aside[number] & { minutes: number }): string =>
+      `${lesson.studentGroupId}|${lesson.subjectId}|${lesson.dayOfWeek}|${minutesOfTime(lesson.startTime)}|${lesson.minutes}`;
+    // Two halves are one förläggning's lesson (a handover cuts it at its date): a chain takes one slot, and is counted as standing whole.
+    for (const chain of lessonsOfHalves(aside.filter((lesson) => lesson.fromPlacement).map(keptForCountOf), (lesson) => `${slotOfWritten(lesson)}|${lesson.recurrence}`)) {
+      const key = slotOfWritten(chain[0]!);
       const accounted = slotLeft.get(key) ?? 0;
       if (accounted > 0) slotLeft.set(key, accounted - 1);
-      else orphans.push(written);
+      else orphans.push(...chain);
     }
-    const covering: KeptForCount[] = [...lessons.map(keptForCountOf), ...orphans];
+    const covering: KeptForCount[] = [...standingNow, ...history.allAsNow(orphans)];
     const locksByPost = new Map(posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), covering)]));
     const views = posts.map((post) => boardPostOf(boardPostShape(post), locksByPost.get(post.id) ?? [], slotsOf.get(post.id) ?? [], ''));
     // The lessons on the tray, by their kind: a part takes at most as many of them as it has lessons left.
-    const parked = aside.filter((lesson) => lesson.isParked).map(keptForCountOf).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const parked = history.allAsNow(aside.filter((lesson) => lesson.isParked).map(keptForCountOf)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     // The halves on the tray that, laid back beside the halves that stand, complete a post's weeks: by post and part, in rounds of the halves one lesson is made of.
     const halvesOf = halvesOnTheTray(
       posts.map(boardPostShape),

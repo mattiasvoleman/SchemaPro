@@ -568,7 +568,8 @@ describe('loadBlocksOfYear and loadBlock', () => {
       const args = tx['teachingBlock']!['findMany']!.mock.calls[0]![0] as Record<string, any>;
       expect(Object.keys(args.select.requirements.select).sort()).toEqual(
         [
-          'blockId', 'coTeacherId', 'endDate', 'id', 'lessonLengths', 'lessonsPerWeek', 'minutesPerLesson',
+          // _count: how many versions of the post a handover left (handover-history.ts), counted in the same statement.
+          '_count', 'blockId', 'coTeacherId', 'endDate', 'id', 'lessonLengths', 'lessonsPerWeek', 'minutesPerLesson',
           'recurrence', 'shares', 'startDate', 'studentGroupId', 'subjectId', 'teacherId',
         ].sort(),
       );

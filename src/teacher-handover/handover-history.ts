@@ -105,7 +105,8 @@ export interface LessonAsLaid {
   teacherId: string | null;
   coTeacherId?: string | null;
   dayOfWeek: number;
-  endDate: string | Date | null;
+  /** Absent or null: it runs to the year's end. */
+  endDate?: string | Date | null;
 }
 
 /** What a post is today: the history's other side. */
@@ -147,6 +148,11 @@ export class HandoverHistory {
     return this.posts.size === 0;
   }
 
+  /** Each of the lessons as it counts today (seenAsNow). */
+  allAsNow<T extends LessonAsLaid>(lessons: readonly T[]): T[] {
+    return lessons.map((lesson) => this.seenAsNow(lesson));
+  }
+
   /**
    * The lesson with the teachers it counts as today: a half that ends before a handover's date (before the Monday it was cut at, cutMondayFor) names the
    * earlier version's teachers, and each is read as the same place on the post now. A lesson that runs on to the date, or has no end, is compared as it is:
@@ -154,7 +160,7 @@ export class HandoverHistory {
    */
   seenAsNow<T extends LessonAsLaid>(lesson: T): T {
     const found = this.posts.get(keyOf(lesson));
-    if (!found || lesson.endDate === null) return lesson;
+    if (!found || lesson.endDate == null) return lesson;
     const end = typeof lesson.endDate === 'string' ? lesson.endDate : dayOf(lesson.endDate);
     const { post, entries } = found;
     const at = entries.findIndex((entry) => end < cutMondayFor(entry.fromDate, lesson.dayOfWeek));
