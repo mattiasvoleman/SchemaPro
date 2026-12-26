@@ -1,10 +1,12 @@
 """Max lessons per day counts the locked lessons too, and never costs the school its timetable.
 
 A locked lesson is one lesson of the class's day, whether the solver places it
-or the school did. A week that cannot be laid with them counted, refused or out
-of time, is laid without them in the count, and the answer names the class-days
-over the maximum. The cases here are through the API, as the gateway asks; the
-grid is Monday to Friday from 08:00.
+or the school did. A class whose lessons cannot fit beside its own locks goes
+over by as little as it can, alone. A week that cannot be laid with the locks
+counted for another reason, refused or out of time, is laid without them in the
+count. Either way the answer names the class-days over the maximum. The cases
+here are through the API, as the gateway asks; the grid is Monday to Friday from
+08:00.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from ortools.sat.python import cp_model
 from app.main import create_app
 from app.schemas.schedule import OptimizeScheduleRequest, OptimizeScheduleResponse
 from app.solver import scheduler_solver as engine
-from app.solver.scheduler_solver import SchedulerSolver, _locks_tighten_the_maximum
+from app.solver.scheduler_solver import SchedulerSolver, _left_under_maximum, _locks_tighten_the_maximum
+from app.solver.suggestions import suggest_changes
 from tests.test_optimize import API_KEY, _settings
 
 _HEADERS = {"X-API-Key": API_KEY}
@@ -92,14 +95,37 @@ def _lines(body: dict) -> list[dict]:  # type: ignore[type-arg]
     return [c for c in body["conflicts"]["conflicts"] if c["code"] == _CODE]
 
 
-def _days_over(body: dict) -> list[tuple[str, int, int, int]]:  # type: ignore[type-arg]
-    """(group, day, lessons, locked) of every class-day the answer names over the maximum, its summary checked."""
+#: The line of a day whose class has more lessons than the maximum leaves room for beside its locked ones.
+_NO_ROOM = "GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM"
+_PASSED = "GROUP_DAILY_MAXIMUM_PASSED"
+
+
+def _closed(requirement: dict[str, object], day: int) -> dict[str, object]:
+    """The teacher of `requirement` away the whole of `day`: a reason other than the count for a week not to go."""
+    return {
+        "id": str(uuid4()), "resourceKind": "TEACHER", "resourceId": requirement["teacherId"],
+        "dayOfWeek": day, "startTime": "08:00:00", "endTime": "18:00:00", "kind": "UNAVAILABLE",
+    }
+
+
+def _gives_way(group: str, **more: object) -> dict[str, object]:
+    """A week that goes only with the locks out of the count, for no lack of room by count.
+
+    Eight lessons at two a day beside a Monday lock is room for nine; the teacher
+    away Tuesday leaves seven with the lock counted and eight without.
+    """
+    requirement = _requirement(group, 8, **more)
+    return _week([requirement], [_lock(group, 1)], 2, constraints=[_closed(requirement, 2)])
+
+
+def _days_over(body: dict, code: str = _PASSED) -> list[tuple[str, int, int, int]]:  # type: ignore[type-arg]
+    """(group, day, lessons, locked) of every class-day the answer names over the maximum, its summary and lines checked."""
     if not body.get("conflicts"):
         return []
     conflicts = body["conflicts"]
     assert conflicts["summaryCode"] == "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY", conflicts
     assert conflicts["summaryParams"]["count"] == len(conflicts["conflicts"])
-    assert {line["code"] for line in conflicts["conflicts"]} == {"GROUP_DAILY_MAXIMUM_PASSED"}
+    assert {line["code"] for line in conflicts["conflicts"]} == {code}
     return [
         (line["resourceIds"][0], line["params"]["day"], line["params"]["count"], line["params"]["locked"])
         for line in conflicts["conflicts"]
@@ -154,8 +180,8 @@ def test_a_lock_counts_for_every_class_it_names() -> None:
     full = _week([_requirement(named, 1), _requirement(beside, 5)], [lock], 1)
     body = _solve(full)
     assert _placed(full, body)[beside, 1] == 1
-    assert (beside, 1, 2, 1) in _days_over(body)
-    assert _gave_way(body) == 1
+    assert (beside, 1, 2, 1) in _days_over(body, _NO_ROOM)
+    assert _gave_way(body) == 0
 
 
 def test_a_week_impossible_without_a_lock_is_refused() -> None:
@@ -177,8 +203,8 @@ def test_a_lock_of_the_odd_weeks_counts_in_the_odd_weeks_alone() -> None:
     every = _week([_requirement(group, 1)], locks, 1)
     body = _solve(every)
     [(_, day)] = list(_placed(every, body))
-    assert _days_over(body) == [(group, day, 2, 1)]
-    assert _gave_way(body) == 1
+    assert _days_over(body, _NO_ROOM) == [(group, day, 2, 1)]
+    assert _gave_way(body) == 0
 
 
 def test_an_odd_and_an_even_lock_on_one_day_are_one_lesson_of_it() -> None:
@@ -203,7 +229,7 @@ def test_a_lock_counts_by_its_day(lock_day: int, lock_hour: int, over: int) -> N
     body = _solve(_week([_requirement(group, 5)], [_lock(group, lock_day, lock_hour)], 1))
 
     assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
-    assert len(_days_over(body)) == over
+    assert len(_days_over(body, _NO_ROOM)) == over
 
 
 def test_a_week_impossible_for_another_reason_is_not_blamed_on_the_maximum_for_its_locks() -> None:
@@ -343,8 +369,7 @@ def _watched(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, bool, float]]:
 
 
 def test_the_pass_that_counts_the_locks_searches_on_a_quarter_of_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    group = str(uuid4())
-    payload = _week([_requirement(group, 5)], [_lock(group, 1)], 1)
+    payload = _gives_way(str(uuid4()))
     searches = _watched(monkeypatch)
     client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
 
@@ -441,20 +466,18 @@ def test_a_week_out_of_time_with_the_locks_counted_is_laid_without_them(monkeypa
 def test_the_other_roads_give_way_too(road: str) -> None:
     """Basta mojliga schema with nothing to price and with something, and a week laid from a schedule."""
     group = str(uuid4())
-    requirement = _requirement(group, 5)
+    requirement = _requirement(group, 8, **({"maxLessonsPerDay": 1} if road == "priced" else {}))
     asked: dict[str, object] = {"relaxation": {"mode": "BEST_EFFORT"}}
-    if road == "priced":
-        requirement = _requirement(group, 5, maxLessonsPerDay=1)
     if road == "from a schedule":
         asked = {"startLessons": [
-            {"requirementId": requirement["id"], "dayOfWeek": 2, "startTime": "08:00:00", "endTime": "09:00:00"},
+            {"requirementId": requirement["id"], "dayOfWeek": 3, "startTime": "08:00:00", "endTime": "09:00:00"},
         ]}
-    body = _solve(_week([requirement], [_lock(group, 1)], 1, **asked))
+    body = _solve(_week([requirement], [_lock(group, 1)], 2, constraints=[_closed(requirement, 2)], **asked))
 
     assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
-    assert len(body["lessons"]) == 5
+    assert len(body["lessons"]) == 8
     assert _gave_way(body) == 1
-    assert [row[2:] for row in _days_over(body)] == [(2, 1)]
+    assert [row[2:] for row in _days_over(body)] == [(3, 1)]
 
 
 def test_the_summary_counts_every_day_over_and_names_the_first_thirty() -> None:
@@ -476,6 +499,8 @@ def test_the_summary_counts_every_day_over_and_names_the_first_thirty() -> None:
     ("budget", "build", "deadline"),
     [
         (8, 0.05, None), (30, 1, None), (540, 5, None), (540, 40, None),
+        # Two builds take more than the first pass's quarter: it searches not at all, never on a limit of none.
+        (8, 1.2, None),
         # The caller waits less than the engine needs, so the clock ends both searches.
         (60, 0.5, 48), (235, 2, 136), (540, 5, 288),
     ],
@@ -490,6 +515,7 @@ def test_the_pass_without_the_locks_has_three_quarters_of_the_budget_or_more(
     ))
     budgets: dict[bool, float] = {}
     searched: dict[bool, float] = {True: 0.0, False: 0.0}
+    limits: list[float] = []
     counting: list[SchedulerSolver] = []
     built, given, roaded = SchedulerSolver._build_model, SchedulerSolver._search_budget, SchedulerSolver._solve_road
 
@@ -509,13 +535,19 @@ def test_the_pass_without_the_locks_has_three_quarters_of_the_budget_or_more(
         if "phase 1" in what:
             limit = solver.parameters.max_time_in_seconds
             searched[counting[0]._count_locks] += limit
+            limits.append(limit)
             clock.now += limit
         return cp_model.UNKNOWN
+
+    def the_years(self: SchedulerSolver, request: OptimizeScheduleRequest, seconds: float) -> None:
+        searched[self._count_locks] += seconds
+        limits.append(seconds)
+        clock.now += seconds
 
     monkeypatch.setattr(SchedulerSolver, "_build_model", a_build)
     monkeypatch.setattr(SchedulerSolver, "_search_budget", a_budget)
     monkeypatch.setattr(SchedulerSolver, "_solve_road", a_road)
-    monkeypatch.setattr(SchedulerSolver, "_lay_by_years", lambda *args, **kwargs: None)
+    monkeypatch.setattr(SchedulerSolver, "_lay_by_years", the_years)
     monkeypatch.setattr(SchedulerSolver, "_note_search", lambda *args, **kwargs: None)
     monkeypatch.setattr(engine, "_solve_guarded", a_search)
     group = str(uuid4())
@@ -533,6 +565,9 @@ def test_the_pass_without_the_locks_has_three_quarters_of_the_budget_or_more(
     ).solve(request)
 
     assert response.status == "TIMEOUT"
+    assert min(limits) > 0
+    assert response.report is not None and response.report.locked_pass_seconds is not None
+    assert response.report.locked_pass_seconds >= 2 * build - 0.1
     assert searched[True] <= budgets[True] / 4 + 1e-6
     assert budgets[False] >= 0.75 * budgets[True] - 1e-6
     # Bästa möjliga schema counts its builds in its budget, as it did before the locks were counted.
@@ -578,10 +613,16 @@ def test_a_week_over_the_limit_is_searched_once_with_the_locks_out_of_the_count(
 
 def test_a_week_at_the_limit_is_still_tried_with_the_locks_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     group = str(uuid4())
-    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 10)
-    body = _solve(_week([_requirement(group, 10)], [_lock(group, 1)], 2))
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 9)
+    payload = _week([_requirement(group, 9)], [_lock(group, 1)], 2)
+    searches = _watched(monkeypatch)
+    client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
 
-    assert _gave_way(body) == 1
+    body = client.post("/api/v1/optimize", json=payload, headers=_HEADERS).json()
+
+    assert {(counted, more) for counted, more, _ in searches} == {(True, True)}
+    assert _placed(payload, body)[group, 1] == 1
+    assert _days_over(body) == []
 
 
 def test_a_day_the_locks_fill_on_their_own_is_not_put_down_to_the_size(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -592,3 +633,207 @@ def test_a_day_the_locks_fill_on_their_own_is_not_put_down_to_the_size(monkeypat
     assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
     assert _days_over(body) == [(group, 1, 10, 10)]
     assert _gave_way(body) == 0
+
+
+def test_a_class_that_cannot_fit_beside_its_locks_goes_over_alone() -> None:
+    """A has six lessons and a lock every day, B eight and two locks on Monday: only A is over."""
+    full, snug = str(uuid4()), str(uuid4())
+    locks = [_lock(full, day, 8) for day in (1, 2, 3, 4, 5)] + [_lock(snug, 1, hour) for hour in (10, 12)]
+    payload = _week([_requirement(full, 6), _requirement(snug, 8)], locks, 2)
+
+    body = _solve(payload)
+    placed = _placed(payload, body)
+
+    assert [placed[snug, day] for day in (1, 2, 3, 4, 5)] == [0, 2, 2, 2, 2]
+    assert sorted(placed[full, day] for day in (1, 2, 3, 4, 5)) == [1, 1, 1, 1, 2]
+    [(group, _, count, locked)] = _days_over(body, _NO_ROOM)
+    assert (group, count, locked) == (full, 3, 1)
+    assert _gave_way(body) == 0
+    assert body["conflicts"]["conflicts"][0]["message"].endswith(
+        "3 lessons, 1 of them locked. At most 2 a day is set, and the group's lessons do not fit within that "
+        "beside its locked ones.",
+    )
+
+
+def test_a_class_that_has_to_go_over_goes_over_by_as_little_as_it_can() -> None:
+    """Nine lessons at two a day beside three locks on Monday and one on Tuesday: Monday takes one, never two."""
+    group = str(uuid4())
+    locks = [_lock(group, 1, hour) for hour in (8, 10, 12)] + [_lock(group, 2, 8)]
+    payload = _week([_requirement(group, 9)], locks, 2)
+
+    body = _solve(payload)
+
+    assert [_placed(payload, body)[group, day] for day in (1, 2, 3, 4, 5)] == [1, 2, 2, 2, 2]
+    assert _days_over(body, _NO_ROOM) == [(group, 1, 4, 3), (group, 2, 3, 1)]
+    assert _gave_way(body) == 0
+
+
+def test_more_lessons_than_every_day_can_take_is_refused_locks_or_none() -> None:
+    group = str(uuid4())
+    body = _solve(_week([_requirement(group, 11)], [_lock(group, 1)], 2))
+
+    assert body["status"] == "INFEASIBLE", body
+    assert _lines(body), body["conflicts"]
+
+
+@pytest.mark.parametrize(
+    ("lessons", "locks", "cap", "over"),
+    [
+        (None, [(1, hour, {"recurrence": "ODD_WEEKS"}) for hour in (8, 10, 12)], 2, (1, 3, 3)),
+        ((1, {"recurrence": "EVEN_WEEKS"}), [(1, hour, {"recurrence": "ODD_WEEKS"}) for hour in (8, 10, 12)], 2, (1, 3, 3)),
+        ((1, {"periods": [False, True]}), [(2, hour, {"periods": [True, False]}) for hour in (8, 10)], 1, (2, 2, 2)),
+        (
+            (5, {"recurrence": "EVEN_WEEKS"}),
+            [(1, hour, {"recurrence": "ODD_WEEKS"}) for hour in (8, 10, 12)] + [(1, 14, {"recurrence": "EVEN_WEEKS"})],
+            1,
+            (1, 3, 3),
+        ),
+    ],
+    ids=[
+        "a class with odd-week locks only", "an even-week lesson beside odd-week locks",
+        "autumn locks, spring lessons", "the fuller week is the one with no lesson placed",
+    ],
+)
+def test_a_week_in_which_the_class_has_only_locks_is_named_too(
+    lessons: tuple[int, dict[str, object]] | None,
+    locks: list[tuple[int, int, dict[str, object]]],
+    cap: int,
+    over: tuple[int, int, int],
+) -> None:
+    group, other = str(uuid4()), str(uuid4())
+    requirements = [_requirement(other, 1)] if lessons is None else [_requirement(group, lessons[0], **lessons[1])]
+
+    body = _solve(_week(requirements, [_lock(group, day, hour, **more) for day, hour, more in locks], cap))
+
+    assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
+    found = [
+        (line["params"]["day"], line["params"]["count"], line["params"]["locked"])
+        for line in body["conflicts"]["conflicts"] if line["resourceIds"] == [group]
+    ]
+    assert found == [over]
+
+
+def test_the_days_are_named_by_day_and_then_by_the_groups_place_in_the_request() -> None:
+    """New ids every run give the same lines in the same order (L-5)."""
+    groups = [str(uuid4()) for _ in range(SchedulerSolver.DAYS_OVER_NAMED // 2 + 2)]
+    locks = [_lock(group, day, hour) for group in groups for day in (2, 1) for hour in (8, 10)]
+    body = _solve(_week([_requirement(group, 1) for group in groups], locks, 1))
+
+    named = [(line["params"]["day"], line["resourceIds"][0]) for line in body["conflicts"]["conflicts"]]
+    assert named == [(day, group) for day in (1, 2) for group in groups][: SchedulerSolver.DAYS_OVER_NAMED]
+
+
+def test_a_week_timed_out_in_one_pass_says_no_pass_went_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "_solve_guarded", lambda *args, **kwargs: cp_model.UNKNOWN)
+    group = str(uuid4())
+    request = OptimizeScheduleRequest.model_validate(_week([_requirement(group, 2)], [], 2))
+
+    response = SchedulerSolver(_settings(SOLVER_PROBE_SECONDS=0)).solve(request)
+
+    assert response.status == "TIMEOUT"
+    assert response.report is not None and response.report.locked_pass_seconds is None
+
+
+def _explained(monkeypatch: pytest.MonkeyPatch) -> list[tuple[bool, float]]:
+    """(locks counted, seconds left to the explanation's deadline) of every explanation that is worked out."""
+    seen: list[tuple[bool, float]] = []
+    explain = SchedulerSolver._explain_infeasible
+
+    def watched(self: SchedulerSolver, request: OptimizeScheduleRequest, **kwargs: float) -> object:
+        if not self._bare_refusal:
+            seen.append((self._count_locks, kwargs["deadline"] - time.monotonic()))
+        return explain(self, request, **kwargs)
+
+    monkeypatch.setattr(SchedulerSolver, "_explain_infeasible", watched)
+    return seen
+
+
+def test_the_pass_that_counts_the_locks_does_not_explain_its_no(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _explained(monkeypatch)
+
+    body = _solve(_gives_way(str(uuid4())))
+
+    assert _gave_way(body) == 1
+    assert [counted for counted, _ in seen if counted] == []
+
+
+def test_from_a_schedule_the_first_pass_explains_within_its_quarter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Letting go of a held lesson reads the explanation, so that pass has one, on its own share of the budget."""
+    group = str(uuid4())
+    requirement = _requirement(group, 8)
+    payload = _week(
+        [requirement], [_lock(group, 1)], 2, constraints=[_closed(requirement, 2)],
+        startLessons=[{"requirementId": requirement["id"], "dayOfWeek": 3, "startTime": "08:00:00", "endTime": "09:00:00"}],
+    )
+    seen = _explained(monkeypatch)
+    client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
+
+    body = client.post("/api/v1/optimize", json=payload, headers=_HEADERS).json()
+
+    assert _gave_way(body) == 1
+    first = [seconds for counted, seconds in seen if counted]
+    assert first and max(first) <= 10
+
+
+def test_a_held_lesson_that_the_locks_leave_no_room_is_let_go_and_no_day_goes_over() -> None:
+    """The start schedule has a lesson on the locked day; counted, it has to move, and the first pass can tell which."""
+    group = str(uuid4())
+    requirement = _requirement(group, 4)
+    body = _solve(_week(
+        [requirement], [_lock(group, 1)], 1,
+        startLessons=[{"requirementId": requirement["id"], "dayOfWeek": 1, "startTime": "10:00:00", "endTime": "11:00:00"}],
+    ))
+
+    assert body["status"] in {"OPTIMAL", "FEASIBLE"}, body
+    assert _days_over(body) == []
+    assert 1 not in {lesson["dayOfWeek"] for lesson in body["lessons"]}
+
+
+def test_the_pass_that_counts_the_locks_does_not_probe_a_week_out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    probed: list[bool] = []
+
+    def relaxations(self: SchedulerSolver, request: OptimizeScheduleRequest) -> list:  # type: ignore[type-arg]
+        probed.append(self._count_locks)
+        return []
+
+    monkeypatch.setattr(SchedulerSolver, "_timeout_relaxations", relaxations)
+    monkeypatch.setattr(engine, "_solve_guarded", lambda *args, **kwargs: cp_model.UNKNOWN)
+    group = str(uuid4())
+    request = OptimizeScheduleRequest.model_validate(_week([_requirement(group, 5)], [_lock(group, 1)], 2))
+
+    response = SchedulerSolver(_settings(SOLVER_PROBE_SECONDS=5)).solve(request)
+
+    assert response.status == "TIMEOUT"
+    assert probed == [False]
+
+
+@pytest.mark.parametrize("subject_maximum", [2, 1], ids=["a week that goes as it is", "a subject maximum in the way"])
+def test_the_change_suggestions_try_the_week_as_generera_lays_it(subject_maximum: int) -> None:
+    """Generera gives way for this week; the analysis must not answer that no change helps (M-1 of the review of #798)."""
+    group = str(uuid4())
+    payload = _gives_way(group, maxLessonsPerDay=subject_maximum)
+
+    found = suggest_changes(OptimizeScheduleRequest.model_validate(payload), _settings(), ceiling_seconds=60)
+
+    assert found.verified is True, found
+    if subject_maximum == 2:
+        assert found.verdict == "SOLVABLE_AS_IS"
+    else:
+        assert found.verdict == "CHANGES"
+        assert [(change.rule, change.needed) for change in found.changes] == [("SUBJECT_PER_DAY", 2)]
+
+
+@pytest.mark.parametrize(
+    ("locked", "lessons", "room"),
+    [
+        ([0, 0], 8, [0, 2, 2, 2, 2]),
+        ([0, 0], 9, [1, 2, 2, 2, 2]),
+        ([0, 0, 0, 1], 9, [1, 2, 2, 2, 2]),
+        ([0, 0, 0, 1], 8, [0, 2, 2, 2, 2]),
+        ([0], 30, [2, 2, 2, 2, 2]),
+    ],
+    ids=["they fit", "one more than fits", "the least raise that holds them", "they fit beside two locked days", "more than any week takes"],
+)
+def test_the_room_of_a_class_day_is_raised_only_as_far_as_the_lessons_need(locked: list[int], lessons: int, room: list[int]) -> None:
+    """Never more than the maximum of PLACED lessons on a day, however far the class's day is raised."""
+    assert _left_under_maximum(2, [(day, None) for day in locked], None, 5, lessons) == room

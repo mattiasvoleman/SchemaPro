@@ -367,6 +367,11 @@ MESSAGES: dict[str, str] = {
         "{maxPerDay} lessons a day. In a week of more than {limit} lessons to place, the locked "
         "lessons are not counted toward the maximum. They stay where they are."
     ),
+    "GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM": (
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {Day {day}}}: "
+        "{count, plural, one {# lesson} other {# lessons}}, {locked} of them locked. "
+        "At most {maxPerDay} a day is set, and the group's lessons do not fit within that beside its locked ones."
+    ),
     "GROUP_DAILY_MAXIMUM_PASSED": (
         "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {Day {day}}}: "
         "{count, plural, one {# lesson} other {# lessons}}, {locked} of them locked. "

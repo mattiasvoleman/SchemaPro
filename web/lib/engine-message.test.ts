@@ -269,9 +269,20 @@ describe("the class-days over the maximum", () => {
     expect(engineMessage(real("en", en as typeof sv), line)).toBe("Tuesday: 6 lessons, 1 of them locked. At most 5 a day is set.");
   });
 
+  it("says why a class that does not fit beside its locked lessons is over", () => {
+    const noRoom = (count: number, locked: number) => ({ ...line, code: "GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM", params: { day: 2, count, locked, maxPerDay: 2 } });
+    expect(engineMessage(real("sv", sv), noRoom(3, 1))).toBe(
+      "Tisdag: 3 lektioner, varav 1 låst. Högsta antal är 2 per dag, och gruppens lektioner får inte plats inom det bredvid de låsta.",
+    );
+    expect(engineMessage(real("sv", sv), noRoom(4, 2))).toContain("varav 2 låsta.");
+    expect(engineMessage(real("en", en as typeof sv), noRoom(3, 1))).toBe(
+      "Tuesday: 3 lessons, 1 of them locked. At most 2 a day is set, and the group's lessons do not fit within that beside its locked ones.",
+    );
+  });
+
   it("says when the week is laid without the locks in the count, and only then", () => {
     expect(engineMessage(real("sv", sv), summary(2, 1))).toBe(
-      "Inget schema gick att lägga när de låsta lektionerna räknades in i taket, så veckan är lagd utan dem i räkningen. 2 klassdagar går över högsta antal lektioner per dag (5). De låsta lektionerna ligger kvar.",
+      "Det hittades inget schema med de låsta lektionerna inräknade i antalet per dag, så veckan är lagd utan dem i räkningen. 2 klassdagar går över högsta antal lektioner per dag (5). De låsta lektionerna ligger kvar.",
     );
     expect(engineMessage(real("sv", sv), summary(1, 0))).toBe("1 klassdag går över högsta antal lektioner per dag (5). De låsta lektionerna ligger kvar.");
     expect(engineMessage(real("en", en as typeof sv), summary(1, 0))).toBe("1 class day is over the maximum of 5 lessons a day. The locked lessons stay where they are.");
@@ -281,7 +292,7 @@ describe("the class-days over the maximum", () => {
   it("says that a week is too large for the locks to be counted, with the size", () => {
     const tooLarge = { code: "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY", message: "English", params: { count: 3, maxPerDay: 5, limit: 1500 } };
     expect(engineMessage(real("sv", sv), tooLarge)).toBe(
-      "3 klassdagar går över högsta antal lektioner per dag (5). I en vecka med fler än 1500 lektioner att lägga räknas de låsta lektionerna inte mot taket. De låsta lektionerna ligger kvar.",
+      "3 klassdagar går över högsta antal lektioner per dag (5). I en vecka med fler än 1500 lektioner att lägga räknas de låsta lektionerna inte mot antalet. De låsta lektionerna ligger kvar.",
     );
     expect(engineMessage(real("en", en as typeof sv), tooLarge)).toBe(
       "3 class days are over the maximum of 5 lessons a day. In a week of more than 1500 lessons to place, the locked lessons are not counted toward the maximum. They stay where they are.",

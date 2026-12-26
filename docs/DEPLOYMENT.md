@@ -603,10 +603,16 @@ The specs (`src/board-fill/breathing.spec.ts`, the two services', the cost spec 
 
 *Max lektioner per dag* (`rules.maxLessonsPerDayPerGroup`) counts the locked lessons too. A lock is the school's own and stays where it is, and the count must not cost the school a timetable it had before. So the engine (`_solve_around_the_locks` in `scheduler_solver.py`), for a week where the locks leave some class fewer lessons on a day than the maximum alone would:
 
-1. searches with the locks counted. The search for a first timetable has a quarter of the budget (`LOCKS_COUNTED_SHARE`), the next pass's two builds included;
+1. searches with the locks counted. The search for a first timetable has a quarter of the budget (`LOCKS_COUNTED_SHARE`) at most, from which the next pass's two builds are taken; on the best-effort and travel roads, whose clock runs from the request's arrival, this pass's own builds are taken from it too (below);
 2. if that ends refused or out of time, searches again without them in the count, which is the model the engine had before they counted, from its own start. It has at least three quarters of the seconds the week's one search would have had: 405 s of production's 540 s, less on a large week, whose builds take from the clock for one search too. The answer names the class-days over the maximum.
 
 A week the locks do not tighten is searched once, as before.
+
+**A class that does not fit goes over alone.** A class or teaching group whose lessons are more than its days have room for beside its own locks (in any week of the year) has its days raised in the first search, by the fewest lessons a day that hold them: each day takes `min(maximum, raised − locked)` placed lessons. It goes over by as little as it can, its lines say why (`GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM`), and every other class keeps the maximum. This is a count and nothing more: a week that will not go for another reason (a teacher, a room, the hours, the time) is searched again as under 2.
+
+**What the first search gets**, at a budget of 540 s and a build of 5, 20 and 35 s (worked out with a simulated clock, one small week): on the strict road 125, 87 and 49 s, and the second search 412, 380 and 358 s; on the best-effort road and with the travel rule 115, 55 and **0** s, and the second 422, 412 and 407 s. With slow builds the locks are never counted on those two roads.
+
+**Around it.** A TIMEOUT after two searches carries `report.lockedPassSeconds`, so that the page does not call the clock short or send the school to whoever runs the service. The change suggestions try a week without the locks in the count, the model Generera ends on when the counted one does not go, so they do not answer that no change helps for a week Generera lays. The lines naming the class-days over are shown after Generera only: the candidate page shows the conflicts of failed runs alone, and *Fråga motorn* reads them on a refusal alone.
 
 **The size limit.** A week of more than `LOCKS_COUNTED_LIMIT` = 1500 lessons to place (`lessonsPerWeek` summed; locked lessons are not in it) is searched once, with the locks out of the count, on the whole budget, and `GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY` says that this is why a class-day is over. On the 2 016-lesson week below the old model needed 498 s of 540 for its first timetable, so there is no time to try anything first, and the engine cannot know beforehand what it will need.
 

@@ -6611,15 +6611,24 @@
     <strong>Högsta antal lektioner per dag.</strong> Generatorn räknar klassens
     egna lektioner för sig och varje undervisningsgrupps för sig, de låsta
     lektionerna medräknade. Har de låsta redan nått antalet en dag, lägger den
-    inget mer på klassen eller gruppen den dagen. Går de låsta ensamma över
-    antalet står de kvar som de ligger.
+    inget mer på klassen eller gruppen den dagen, så länge lektionerna får
+    plats på veckans andra dagar. Går de låsta ensamma över antalet står de
+    kvar som de ligger.
   </p>
   <p>
-    Låsen kostar aldrig schemat. Går veckan inte att lägga med dem inräknade,
-    antingen för att det inte går eller för att tiden tar slut, läggs den utan
-    dem i räkningen. När ett schema har en klass över antalet en dag står det
-    under <span class="ui">Konflikter</span>: vilken klass, vilken dag, hur
-    många lektioner och hur många av dem som är låsta.
+    Får en klass eller grupp inte plats med sina lektioner inom antalet bredvid
+    de låsta, går just den över, med så lite som möjligt. Går veckan av andra
+    skäl inte att lägga med de låsta inräknade, eller hinner motorn inte,
+    försöker den en gång till utan dem i räkningen, och då kan fler gå över.
+    Det första försöket tar en del av söktiden, så en vecka som motorn nätt och
+    jämnt hinner lägga kan sluta utan schema.
+  </p>
+  <p>
+    När Generera har lagt ett schema där någon går över antalet en dag står det
+    under <span class="ui">Konflikter</span>: vilken klass eller grupp, vilken
+    dag, hur många lektioner och hur många av dem som är låsta.
+    Schemaförslagen och <span class="ui">Fråga motorn</span> visar inte de
+    raderna.
   </p>
   <p>
     I en vecka med fler än 1&nbsp;500 lektioner att lägga räknas de låsta

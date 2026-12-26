@@ -421,18 +421,30 @@ def _class_locks(
 
 
 def _left_under_maximum(
-    cap: int, locks: list[tuple[int, Weeks | None]], week: Weeks | None, day_count: int,
+    cap: int, locks: list[tuple[int, Weeks | None]], week: Weeks | None, day_count: int, lessons: int = 0,
 ) -> list[int]:
     """How many lessons the daily maximum leaves each day of this week beside the locked ones.
 
     Never below none: locks alone over the maximum are the school's own and
     refuse nothing, they only leave that day no room for another lesson.
+
+    A CLASS WHOSE `lessons` CANNOT FIT IN THAT ROOM GOES OVER ALONE, AND BY AS
+    LITTLE AS IT CAN: the most a day may hold, locked and placed, is raised for
+    this class and this week to the least that holds them, and no day takes more
+    placed lessons than the maximum. Counted without this, one full class made
+    the whole week be laid with no locks in any class's count (M-2 of the review
+    of #798). More lessons than every day can take at the maximum are refused as
+    before, locks or none.
     """
     held = [0] * day_count
     for day_index, weeks in locks:
         if meet(weeks, week):
             held[day_index] += 1
-    return [max(0, cap - count) for count in held]
+    wanted = min(lessons, cap * day_count)
+    most = cap
+    while sum(min(cap, max(0, most - count)) for count in held) < wanted:
+        most += 1
+    return [min(cap, max(0, most - count)) for count in held]
 
 
 def _locks_tighten_the_maximum(
@@ -1569,6 +1581,9 @@ class SchedulerSolver:
         # Where that first pass's searches for a first timetable end, set by its
         # first one (_finding_budget).
         self._first_pass_until: float | None = None
+        # The seconds the pass with the locks counted took, builds included, when the pass without them answers
+        # (TimeoutReport.lockedPassSeconds).
+        self._locked_pass_seconds: float | None = None
         # The seconds the search was given, once solve() has decided them: the
         # budget it asked for, or less when the clock could not hold it.
         # What a TIMEOUT says it searched for (_reported_budget).
@@ -1716,6 +1731,7 @@ class SchedulerSolver:
                 configured_budget_seconds=round(self._settings.solver_max_time_seconds),
                 caller_wait_seconds=request.deadline_seconds,
                 week_load_cut=week_load_cut,
+                locked_pass_seconds=self._locked_pass_seconds,
             )
         )
         return OptimizeScheduleResponse(
@@ -6442,6 +6458,7 @@ class SchedulerSolver:
             self._stages = None
             self._school_pins = None
             self._count_locks = True
+            self._locked_pass_seconds = None
 
     #: Of the search's budget, what the pass that counts the locked lessons may
     #: spend on finding a first timetable, the other pass's two builds included.
@@ -6543,6 +6560,7 @@ class SchedulerSolver:
             response.status, time.monotonic() - entered, request.request_id,
         )
         self._count_locks = False
+        self._locked_pass_seconds = round(time.monotonic() - entered, 1)
         # A start of its own: what the first pass spent is not counted against this one's budget.
         return self._naming_days_over(request, self._solve_road(request, time.monotonic()), gave_way=True)
 
@@ -6575,29 +6593,43 @@ class SchedulerSolver:
             placed[requirement.student_group_id].append(
                 (self._grid.day_index(lesson.day_of_week), weeks_of(requirement)),
             )
-        over: list[tuple[int, UUID, int, int]] = []
+        over: list[tuple[int, UUID, int, int, bool]] = []
         # A day holding more than the maximum and more than its locks: a lesson was placed there that counting the locks
         # would have kept away.
         passed_by_placing = False
         for group_id, locks in class_locks.items():
-            fullest: dict[int, tuple[int, int]] = {}
-            for week, part in week_parts(placed.get(group_id, []), lambda held: held[1], others=[w for _, w in locks]):
-                for day_index in range(len(self._grid.schedule_days)):
-                    locked = sum(1 for day, weeks in locks if day == day_index and meet(weeks, week))
-                    count = locked + sum(1 for day, _ in part if day == day_index)
+            fullest: dict[int, tuple[int, int, bool]] = {}
+            # THE LOCKS ARE MEMBERS TOO, not only what the row reads beside them: a week in which the class has locks and no
+            # placed lesson is a week it can be over the maximum, and week_parts keeps only weeks that have a member.
+            own = [(day, weeks, True) for day, weeks in locks] + [(day, weeks, False) for day, weeks in placed.get(group_id, [])]
+            for _, part in week_parts(own, lambda held: held[1], implied=False):
+                day_count = len(self._grid.schedule_days)
+                on_day = [[is_lock for day, _, is_lock in part if day == day_index] for day_index in range(day_count)]
+                # The class's lessons do not fit in what the maximum leaves beside its locks, so some day has to take more.
+                short = sum(flags.count(False) for flags in on_day) > sum(max(0, cap - flags.count(True)) for flags in on_day)
+                for day_index, flags in enumerate(on_day):
+                    locked, count = flags.count(True), len(flags)
                     passed_by_placing = passed_by_placing or count > max(cap, locked)
-                    if locked and count > cap and count > fullest.get(day_index, (0, 0))[0]:
-                        fullest[day_index] = (count, locked)
+                    if locked and count > cap and count > fullest.get(day_index, (0, 0, False))[0]:
+                        fullest[day_index] = (count, locked, short and count > max(cap, locked))
             over.extend(
-                (day_index, group_id, count, locked) for day_index, (count, locked) in fullest.items()
+                (day_index, group_id, count, locked, no_room) for day_index, (count, locked, no_room) in fullest.items()
             )
         if not over:
             return response
-        over.sort(key=lambda row: (row[0], str(row[1])))
+        # BY THE GROUP'S PLACE IN THE REQUEST, never by its id: the gateway gives new ids every run, and which thirty
+        # are named would change with them (L-5).
+        place: dict[UUID, int] = {}
+        for index, group_id in enumerate(
+            [r.student_group_id for r in request.requirements]
+            + [group_id for f in request.fixed_lessons for group_id in (f.student_group_id, *f.extra_group_ids)],
+        ):
+            place.setdefault(group_id, index)
+        over.sort(key=lambda row: (row[0], place[row[1]]))
         lines = [
             ConflictDetail(
                 category="REQUIREMENT_DEMAND",
-                code="GROUP_DAILY_MAXIMUM_PASSED",
+                code="GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM" if no_room else "GROUP_DAILY_MAXIMUM_PASSED",
                 params={
                     "maxPerDay": cap,
                     "day": self._grid.schedule_days[day_index],
@@ -6606,7 +6638,7 @@ class SchedulerSolver:
                 },
                 resource_ids=[group_id],
             )
-            for day_index, group_id, count, locked in over[: self.DAYS_OVER_NAMED]
+            for day_index, group_id, count, locked, no_room in over[: self.DAYS_OVER_NAMED]
         ]
         summary = "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY"
         params = {"count": len(over), "maxPerDay": cap, "gaveWay": int(gave_way)}
@@ -15121,7 +15153,7 @@ class SchedulerSolver:
                 # in that week (_left_under_maximum).
                 locks = class_locks.get(group_id, [])
                 weeks = week_parts(group, _parity, others=[held for _, held in locks])
-                left = [_left_under_maximum(max_per_day, locks, week, day_count) for week, _ in weeks]
+                left = [_left_under_maximum(max_per_day, locks, week, day_count, len(part)) for week, part in weeks]
                 if all(len(part) <= min(room) for (_, part), room in zip(weeks, left, strict=True)):
                     continue
                 # ONE LITERAL PER GROUP, the way distribution has one per
