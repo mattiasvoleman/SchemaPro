@@ -19,13 +19,15 @@ export async function writeVersionLessonsLegacy(
     ownershipOf: ReadonlyMap<string, { id: string; isLocked: boolean; isGenerated: boolean; fromPlacement: boolean; exemptFrom: string[] }>;
     currentOf: ReadonlyMap<string, TemplateFields>;
   },
-): Promise<{ kept: number; moved: number; made: number }> {
+): Promise<{ kept: number; moved: number; made: number; madeIds: string[] }> {
   const done = { kept: 0, moved: 0, made: 0 };
+  // What the service now asks of a writer too: the lessons it made.
+  const madeIds: string[] = [];
   let exemptionsKept = false;
   for (const [index, lesson] of rows.entries()) {
     const match = pairing.from[index];
     if (match === null || match === undefined) {
-      await tx.masterLesson.create({ data: masterLessonData(version, lesson) });
+      madeIds.push((await tx.masterLesson.create({ data: masterLessonData(version, lesson) })).id);
       done.made += 1;
       continue;
     }
@@ -42,7 +44,7 @@ export async function writeVersionLessonsLegacy(
     }
     await tx.masterLesson.update({ where: { id: match.id }, data });
   }
-  return done;
+  return { ...done, madeIds };
 }
 
 /**

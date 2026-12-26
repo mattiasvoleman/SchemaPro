@@ -154,8 +154,15 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   }
   // An answer that is not the check's (a gateway that answers the route with something else) is no answer.
   if (!data || typeof data.breaking !== "number" || !Array.isArray(data.listed)) return null;
+  // The question says that the restore can be taken back, which is true of the lessons and not of the calendar rows this one takes (g799b).
+  const takes = data.takesCalendarLessons === true ? <p className="text-sm font-medium">{t("versionRestoreTakesCalendar")}</p> : null;
   if (data.breaking === 0) {
-    return <p className="text-sm text-muted-foreground">{t("versionRestoreCheckClean")}</p>;
+    return (
+      <>
+        {takes}
+        <p className="text-sm text-muted-foreground">{t("versionRestoreCheckClean")}</p>
+      </>
+    );
   }
   const named = Object.entries(data.byReason ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number");
   named.sort((a, b) => {
@@ -164,6 +171,8 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   });
   const rules = named.map(([reason, count]) => t("versionRestoreCheckRule", { reason, count })).join(", ");
   return (
+    <>
+    {takes}
     <Notice tone="warning" title={t("versionRestoreCheckTitle", { breaking: data.breaking, asked: data.asked })}>
       <p>{t("versionRestoreCheckBody")}</p>
       {rules ? <p className="mt-1">{t("versionRestoreCheckRules", { rules })}</p> : null}
@@ -189,6 +198,7 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
       </ul>
       {data.listed.length < data.breaking ? <p className="mt-2">{t("versionRestoreCheckMore", { count: data.breaking - data.listed.length })}</p> : null}
     </Notice>
+    </>
   );
 }
 
@@ -381,12 +391,15 @@ export function VersionsDialog({
   const calendarText = (result: RestoreResult): string | undefined => {
     const moved = result.calendar?.moved ?? 0;
     const removed = result.calendar?.removed ?? 0;
-    if (moved === 0 && removed === 0) return undefined;
+    // A restore lays no row: the lessons it put on the board that the calendar does not have are the publication's to lay.
+    const unlaid = result.calendar?.unlaid ?? 0;
+    const waiting = unlaid > 0 ? t("versionRestoredUnlaid", { count: unlaid }) : "";
+    if (moved === 0 && removed === 0) return waiting || undefined;
     const kind = moved > 0 && removed > 0 ? "both" : moved > 0 ? "moved" : "removed";
     // And how many people were told of it (g531 L-4): the restore reaches pupils and guardians, and the one who restored is the one who wants to know how many.
     // A gateway from before the notice leaves `told` out, and none is said then.
     const told = result.calendar?.told ?? 0;
-    return [t("versionRestoredCalendar", { kind, moved, removed }), told > 0 ? t("versionRestoredTold", { count: told }) : ""].filter(Boolean).join(" ");
+    return [t("versionRestoredCalendar", { kind, moved, removed }), told > 0 ? t("versionRestoredTold", { count: told }) : "", waiting].filter(Boolean).join(" ");
   };
 
   /**

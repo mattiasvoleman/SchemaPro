@@ -756,3 +756,52 @@ describe("what a step back or forward is told (L1b): a class left without its lu
     expect(told).toHaveBeenCalledExactlyOnceWith([lunch]);
   });
 });
+
+describe("the Ångra of a lift from the tray (S2b)", () => {
+  const parked = { ...lesson, isParked: true } as MasterLesson;
+  const weeks = [{ from: "2096-08-13", to: "2096-10-15" }];
+  const takes = new ApiError(409, "takes", "TRAY_UNDO_LOSES_HAND_WORK", { removed: 4, handChanged: 1 });
+
+  async function lifted(askHandWork: Parameters<typeof useUndoableEdits>[0]["askHandWork"]) {
+    const made = setup({ askHandWork });
+    made.updateLesson.mutateAsync.mockResolvedValueOnce({ id: "l-1", isParked: false, trayWeeks: weeks });
+    await act(async () => void (await made.view.result.current.edits.undoableUpdate(parked, { isParked: false })));
+    return made;
+  }
+
+  it("sends back the weeks the lift was answered with, and the ones of a redo's lift after it", async () => {
+    const { view, updateLesson } = await lifted(vi.fn());
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: weeks }));
+
+    updateLesson.mutateAsync.mockResolvedValueOnce({ id: "l-1", isParked: false, trayWeeks: [] });
+    await act(async () => void (await view.result.current.history.redo()));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: [] }));
+  });
+
+  it("asks before hand work goes, and says the number the question named", async () => {
+    const askHandWork = vi.fn().mockResolvedValue(true);
+    const { view, updateLesson } = await lifted(askHandWork);
+    updateLesson.mutateAsync.mockRejectedValueOnce(takes);
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(askHandWork).toHaveBeenCalledExactlyOnceWith({ removed: 4, moved: 0, handChanged: 1 }, "undo");
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: weeks, confirmHandChanged: 1 }));
+  });
+
+  it("writes nothing on a no, and keeps the step", async () => {
+    const { view, updateLesson } = await lifted(vi.fn().mockResolvedValue(false));
+    updateLesson.mutateAsync.mockRejectedValueOnce(takes);
+    await act(async () => void (await view.result.current.edits.doUndo()));
+    expect(updateLesson.mutateAsync).toHaveBeenCalledTimes(2);
+    expect(toasts.error).not.toHaveBeenCalled();
+    expect(view.result.current.history.canUndo).toBe(true);
+  });
+
+  it("sends no weeks for a change that was no lift", async () => {
+    const { view, updateLesson } = setup();
+    await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { dayOfWeek: 3 })));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync.mock.calls.at(-1)![0]).not.toHaveProperty("trayWeeks");
+  });
+});

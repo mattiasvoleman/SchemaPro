@@ -10,7 +10,8 @@ import { exemptionsOf } from './lesson-exemption';
 import { judgeLessons, type JudgeItem, type LessonRefusal, type LessonRefusalParams, type LessonRefusalReason } from './lesson-judge';
 import { lessonRefusalText } from './lesson-refusal';
 import { MasterLessonsService, type DayLesson } from './master-lessons.service';
-import type { VersionLesson } from './schedule-versions.service';
+import { publishModeOf } from '../publication/publish-mode';
+import { restoreTakesCalendarRows, type VersionLesson } from './schedule-versions.service';
 import { SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
 /*
@@ -72,6 +73,8 @@ export interface RestoreCheck {
   /** The first `RESTORE_CHECK_LISTED` of them, by weekday and start. */
   listed: RestoreBreak[];
   truncated: boolean;
+  /** The school publishes directly and the restore would take published lessons off the calendar (schedule-versions.service.ts, restoreTakesCalendarRows). */
+  takesCalendarLessons: boolean;
 }
 
 /** Midnight-UTC of a date a snapshot spells `YYYY-MM-DD` (or as a full timestamp: the slice keeps both readable, as the restore does). */
@@ -123,7 +126,7 @@ export class ScheduleVersionCheckService {
     return this.prisma.withRls(user, async (tx) => {
       const version = await tx.scheduleVersion.findUnique({
         where: { id: versionId },
-        select: { id: true, schoolId: true, academicYearId: true, name: true, lessons: true },
+        select: { id: true, schoolId: true, academicYearId: true, name: true, lessons: true, createdAt: true },
       });
       if (!version) throw new NotFoundException({ message: 'Schedule version not found.', code: SCHEDULE_VERSION_NOT_FOUND });
       const lessons = version.lessons as unknown as VersionLesson[];
@@ -263,6 +266,10 @@ export class ScheduleVersionCheckService {
       });
       breaking.sort((a, b) => a.row.dayOfWeek - b.row.dayOfWeek || a.row.startMinutes - b.row.startMinutes);
 
+      const takesCalendarLessons =
+        (await publishModeOf(tx, version.schoolId)) === 'DIRECT' &&
+        (await restoreTakesCalendarRows(tx, { academicYearId: version.academicYearId, createdAt: version.createdAt, lessons }, new Date()));
+
       return {
         versionId: version.id,
         versionName: version.name,
@@ -278,6 +285,7 @@ export class ScheduleVersionCheckService {
           reasons,
         })),
         truncated: breaking.length > RESTORE_CHECK_LISTED,
+        takesCalendarLessons,
       };
     });
   }

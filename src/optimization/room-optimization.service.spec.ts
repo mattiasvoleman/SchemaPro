@@ -347,6 +347,8 @@ describe('RoomOptimizationService', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     tx = createTxMock();
+    // The version saved before the apply asks the calendar about the lessons on the tray, which has no rows of them here.
+    tx.calendarLesson.groupBy.mockResolvedValue([]);
     prisma = createPrismaMock(tx);
     http = { post: jest.fn() };
     const config = {

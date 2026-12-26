@@ -3,6 +3,7 @@ import { exemptionsOf, keepExemptions } from '../calendar/lesson-exemption';
 import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, ROWS_PER_LESSON, withoutBitmapScans } from '../database/plan-hygiene';
 import { lockRowsInIdOrder } from './draft-publish';
 import type { PublishedMaster } from './published-grundschema';
+import { clearTrayNotes } from '../calendar/tray-rows';
 
 /**
  * Kasta utkast, the part that puts the published snapshot's lessons back (E9, "Kasta utkast går inte efter en Generera"). It used to send a statement for each lesson
@@ -62,9 +63,10 @@ export async function putPublishedMastersBack(
   // was next to empty that is one row, so the lessons were read through for each row checked (measured, 6 classes: 490 000 rows of MasterLessons and 3.1 million of CalendarLessons
   // against 6 800 and 59 000). It matters from KEY_PLAN_ROWS rows checked or looked up (g626 L-2: the analysis holds its lock to the commit): the draft's own lessons that go, each
   // looked up against the dated rows (ROWS_PER_LESSON), the recorded rows that are relinked, and the extra groups and named pupils written again. One statement counts the first two.
-  const [going] = await tx.$queryRaw<Array<{ own: number; pending: number }>>(Prisma.sql`
+  const [going] = await tx.$queryRaw<Array<{ own: number; pending: number; noted: boolean }>>(Prisma.sql`
     SELECT (SELECT count(*)::int FROM (SELECT 1 FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[])) LIMIT ${KEY_PLAN_ROWS}) a) AS own,
-           (SELECT count(*)::int FROM (SELECT 1 FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${academicYearId}::uuid AND "masterLessonId" = ANY(${keep}::uuid[]) LIMIT ${KEY_PLAN_ROWS}) b) AS pending`);
+           (SELECT count(*)::int FROM (SELECT 1 FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${academicYearId}::uuid AND "masterLessonId" = ANY(${keep}::uuid[]) LIMIT ${KEY_PLAN_ROWS}) b) AS pending,
+           EXISTS (SELECT 1 FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND "trayRows" IS NOT NULL) AS noted`);
   if (going!.own * ROWS_PER_LESSON + going!.pending + groupRows.length + studentRows.length >= KEY_PLAN_ROWS) await analyzeLessonParents(tx);
   await renewKeyPlans(tx);
 
@@ -77,6 +79,8 @@ export async function putPublishedMastersBack(
     tx.$executeRaw(Prisma.sql`DELETE FROM "MasterLessons" WHERE "academicYearId" = ${academicYearId}::uuid AND NOT ("id" = ANY(${keep}::uuid[]))`),
   );
   await putLessonsBack(tx, { schoolId, academicYearId, published, stamp });
+  // What the draft noted of the lessons on the tray (tray-rows.ts) goes with the draft: the calendar stays as it was published.
+  if (going!.noted) await clearTrayNotes(tx, academicYearId);
   return { removed };
 }
 
