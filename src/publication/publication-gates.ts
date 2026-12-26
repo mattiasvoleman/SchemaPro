@@ -6,9 +6,10 @@
  * WARNs or REFUSEs. Every column defaults to WARN, and a WARN refuses
  * nothing — it asks for a deliberate "Publicera ändå" (acknowledgeWarnings) —
  * so a school that never opens the settings is refused nothing it can do
- * today. Two checks never follow the policy: PUB_CALENDAR_REFUSED is a
- * refusal the database already made in the dry run (fixed REFUSE), and the
- * INFO findings (nothing to publish, a range that replaces another cleanly,
+ * today. Some checks never follow the policy: PUB_CALENDAR_REFUSED is a
+ * refusal the database already made in the dry run (fixed REFUSE),
+ * PUB_EXTRA_LESSONS asks for the deliberate "Publicera ändå" and has no
+ * column (fixed WARN), and the INFO findings (nothing to publish, a range that replaces another cleanly,
  * a parallel block split by hand) are information and ask for nothing.
  *
  * PURE. The service collects the findings; this file settles them.
@@ -25,6 +26,7 @@ export const GATE_CODES = [
   'PUB_NO_ROOM',
   'PUB_STAFFING_REFUSE',
   'PUB_TIMPLAN',
+  'PUB_EXTRA_LESSONS',
   'PUB_BLOCK_SPLIT',
   'PUB_EXEMPTIONS',
   'PUB_EMPTY_HALF',
@@ -107,6 +109,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_NO_ROOM: 'gateMissingRoom',
   PUB_STAFFING_REFUSE: 'gateStaffing',
   PUB_TIMPLAN: 'gateTimplan',
+  // A post with more lessons in some week than it gives, beside a lesson that runs other weeks than the post: warned always, stopped never. A column to stop on it would be a migration.
+  PUB_EXTRA_LESSONS: null,
   // A parallel block the school split by hand (Block i schemat): named, never
   // asked about — the board warned when it was split.
   PUB_BLOCK_SPLIT: null,
@@ -135,6 +139,9 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_LUNCH_NOT_SET: 'gateLunch',
   PUB_NOTHING_TO_PUBLISH: null,
 };
+
+/** The checks with no column that are not information. */
+const FIXED_SEVERITY: Partial<Record<GateCode, GateSeverity>> = { PUB_CALENDAR_REFUSED: 'REFUSE', PUB_EXTRA_LESSONS: 'WARN' };
 
 /** One thing a check names: a lesson, a requirement, a teacher, a date range. */
 export interface GateEntry {
@@ -181,13 +188,7 @@ export function settleGates(findings: readonly GateFinding[], policy: GatePolicy
   for (const finding of findings) {
     if (finding.count <= 0) continue;
     const column = GATE_COLUMN[finding.code];
-    const severity: GateSeverity = finding.info
-      ? 'INFO'
-      : column === null
-        ? finding.code === 'PUB_CALENDAR_REFUSED'
-          ? 'REFUSE'
-          : 'INFO'
-        : policy[column];
+    const severity: GateSeverity = finding.info ? 'INFO' : column === null ? (FIXED_SEVERITY[finding.code] ?? 'INFO') : policy[column];
     items.push({
       code: finding.code,
       severity,

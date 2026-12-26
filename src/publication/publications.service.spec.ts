@@ -440,6 +440,17 @@ describe('PublicationsService (DIRECT)', () => {
     expect(created()[0]).not.toHaveProperty('created');
   });
 
+  it('says PUB_EXTRA_LESSONS of the weeks the publication covers, not of weeks before it', async () => {
+    tx.masterLesson.findMany.mockResolvedValue([lesson(), lesson({ id: 'm2', dayOfWeek: 3, endDate: day('2026-12-18') })]);
+    // The unstaffed check reads posts too: only the read of this check, which asks for the lessons a week, is answered.
+    const post = { studentGroupId: 'grp', subjectId: 'sub', lessonsPerWeek: 1, recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
+    tx.teachingRequirement.findMany.mockImplementation((async ({ select }: { select: Record<string, unknown> }) => (select['lessonsPerWeek'] ? [post] : [])) as never);
+
+    const spring = await service.preview({ academicYearId: YEAR_ID, validFrom: '2027-01-11' }, testUser());
+
+    expect(spring.gates.map((gate) => gate.code)).not.toContain('PUB_EXTRA_LESSONS');
+  });
+
   describe('Bästa möjliga schema: PUB_DEVIATIONS', () => {
     const applied = new Date('2026-10-11T09:00:00.000Z');
     /** The apply's REGENERATE entry, whose `after` keeps the list the administrator accepted. */
@@ -875,6 +886,18 @@ describe('PublicationsService (DIRECT)', () => {
     // The staffing gate's teachers, as the publish recorded them; another
     // gate's lesson line is the timetable layer, not recorded.
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: ['teacher-anna', 'teacher-bo'] }]);
+  });
+
+  it('has the check of a post with more lessons in some week than it gives among the checks of a preview (PUB_EXTRA_LESSONS)', async () => {
+    tx.masterLesson.findMany.mockResolvedValue([lesson(), lesson({ id: 'm2', dayOfWeek: 3, endDate: day('2026-12-18') })]);
+    // The unstaffed check reads posts too: only the read of this check, which asks for the lessons a week, is answered.
+    const post = { studentGroupId: 'grp', subjectId: 'sub', lessonsPerWeek: 1, recurrence: 'ALL_WEEKS', startDate: null, endDate: null };
+    tx.teachingRequirement.findMany.mockImplementation((async ({ select }: { select: Record<string, unknown> }) => (select['lessonsPerWeek'] ? [post] : [])) as never);
+
+    const preview = await service.preview({ academicYearId: YEAR_ID }, testUser());
+
+    expect(preview.gates.find((gate) => gate.code === 'PUB_EXTRA_LESSONS')).toMatchObject({ severity: 'WARN', count: 1 });
+    expect(preview.needsAcknowledgement).toBe(true);
   });
 
   it('answers the defaults for a school with no settings row', async () => {

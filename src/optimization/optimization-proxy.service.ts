@@ -40,7 +40,9 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { coveringLessons, lessonKindOf } from './locked-coverage';
+import { coveringGroups, lessonKindOf } from './locked-coverage';
+import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
+import type { BesidePostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
@@ -611,6 +613,8 @@ export interface PreparedSchedule {
   teacherAnonMap: ReadonlyMap<string, string>;
   /** Every free-day wish of the school's teachers, in real ids, for Generera's notes. Never sent. */
   freeDayWishes: FreeDayWish[];
+  /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts), for the check before a run. Never sent. */
+  besidePosts: BesidePostView[];
   /**
    * Every limit on teaching in a row the generator was asked to try to keep
    * (the school has the switch on and the teacher's rule has both figures), in
@@ -2430,6 +2434,7 @@ export class OptimizationProxyService {
       anonMaps,
       teacherAnonMap: data.teacherAnonMap,
       freeDayWishes: data.freeDayWishes,
+      besidePosts: data.besidePosts,
       consecutiveWishes: data.consecutiveWishes,
       // The förläggningar that are locks too: every candidate writes them where they stand. A pinned
       // lesson (a förläggning with no room) is in the answer, at its time, and is counted there.
@@ -3363,6 +3368,8 @@ export class OptimizationProxyService {
     soleTeachers: Map<string, string | null>;
     /** The preserved, non-parked masters as read, without their named pupils. */
     preservedRows: PreservedLessonRow[];
+    /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts). */
+    besidePosts: BesidePostView[];
     /** The läsår's numbering, for the refusals that echo a class span (yearGrades). */
     gradeNumbering: GradeNumbering;
     /** A day's läsår's numbering, for a dated årskursregel's echo (yearGrades). */
@@ -3900,15 +3907,17 @@ export class OptimizationProxyService {
     // Delade lektioner: the released lessons' teachers (the released entry's
     // lessonTeacherIds).
     const releasedTeachersOf = new Map<string, (string | null)[]>();
+    // The kept lessons that run some of their post's weeks and answer none of it: the post is laid in full beside them, and the check before a run says so.
+    const besideOfPosts: { groupName: string; subjectName: string; beside: { lesson: WeeklyLesson & { startTime: Date; endTime: Date }; weeks: SharedWeeks }[] }[] = [];
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
-      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringLessons).
-      const covering = coveringLessons(
-        (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id)),
-        r,
-        (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId),
-      );
+      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringGroups).
+      const kept = (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id));
+      const answering = coveringGroups(kept, r, (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId));
+      const covering = answering.map((group) => group[0]!);
+      const beside = lessonsBesidePost(kept, answering, r);
+      if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', beside });
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({
@@ -3928,6 +3937,12 @@ export class OptimizationProxyService {
         if (demand.shared) releasedTeachersOf.set(r.id, demand.afterLocks.map((lesson) => lesson.teacherId));
       }
     }
+    // The läsår's days are read only when there is such a lesson: one with no week of its own in the year gives no week too many.
+    const daysOfYear = besideOfPosts.length > 0 ? await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { startDate: true, endDate: true } }) : null;
+    const besidePosts: BesidePostView[] = besideOfPosts.flatMap(({ groupName, subjectName, beside }) => {
+      const inYear = daysOfYear ? besideInYear(beside, daysOfYear) : beside;
+      return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear)] : [];
+    });
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
     const blocks = judgeBlocks(
       rawRequirements,
@@ -5306,6 +5321,7 @@ export class OptimizationProxyService {
           : null,
       teacherAnonMap,
       subjectAnonMap,
+      besidePosts: besidePosts.sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv')),
       soleTeachers,
       requirementRows: rawRequirements.map((r) => ({
         id: r.id,
