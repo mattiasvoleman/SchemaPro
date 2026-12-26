@@ -1,4 +1,4 @@
-import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
+import { generatedMastersWhere, keptByGenerera, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 
 describe('keptMastersWhere (review of #315, MEDEL-1)', () => {
   it('is the preserved arms of the year, not parked: the lessons Generera keeps and plans around', () => {
@@ -29,5 +29,19 @@ describe('generatedMastersWhere', () => {
 
   it('negates the same list by reference, so that an arm added to what is kept is left out of this too', () => {
     expect((generatedMastersWhere('year-1').NOT as { OR: unknown }).OR).toBe(PRESERVED_FROM_REGENERATION);
+  });
+});
+
+describe('keptByGenerera: the same rule asked of a row in hand', () => {
+  type Row = Parameters<typeof keptByGenerera>[0];
+  // The where-arms as Prisma reads them: a plain value is equality, `some: {}` is "has at least one".
+  const matches = (arm: Record<string, unknown>, row: Row) =>
+    Object.entries(arm).every(([key, wanted]) => (typeof wanted === 'boolean' ? row[key as keyof Row] === wanted : row._count[key as keyof Row['_count']] > 0));
+
+  it('says of every combination of the five what the arms say', () => {
+    for (let bits = 0; bits < 32; bits += 1) {
+      const row: Row = { isGenerated: (bits & 1) !== 0, isLocked: (bits & 2) !== 0, fromPlacement: (bits & 4) !== 0, _count: { extraGroups: (bits & 8) !== 0 ? 1 : 0, participants: (bits & 16) !== 0 ? 1 : 0 } };
+      expect([bits, keptByGenerera(row)]).toEqual([bits, PRESERVED_FROM_REGENERATION.some((arm) => matches(arm as Record<string, unknown>, row))]);
+    }
   });
 });
