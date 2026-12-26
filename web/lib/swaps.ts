@@ -188,6 +188,11 @@ export interface SwapApplyResult {
    * `apply` answers it only for a request that carried a `lay`, which is the apply of a proposal that makes room for a brick or a parked lesson.
    */
   laid?: LayAnswer;
+  /**
+   * With `laid`: what the year's grundschema holds after the write (F1c). Its Ångra restores `versionId` with it as `expectedState`, since the same moves reversed would
+   * land on the laid lesson; absent from a gateway from before it, and then no Ångra is offered.
+   */
+  after?: string;
 }
 
 /** The gateway's codes for a proposal it will not apply. */

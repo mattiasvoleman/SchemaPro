@@ -21,6 +21,7 @@ import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -3241,6 +3242,59 @@ describe('MasterLessonsService', () => {
             },
           },
         ]);
+      });
+
+      it('says the walk a new teacher of the lesson would have, before anything is written, and only the teacher’s', async () => {
+        arrangeSites();
+        // The day as stored: the lesson is somebody else's; as it would stand it is the teacher's, five minutes after their own at the other site.
+        const moving = { ...edited('10:05', '11:05'), teacherId: '00000000-aaaa-4aaa-8aaa-000000000009' };
+        sameDay([before(), moving]);
+        const stands = { id: LESSON_ID, academicYearId: moving.academicYearId, dayOfWeek: moving.dayOfWeek, roomId: ROOM_ID, isParked: false, teacherId: TEACHER_ID, coTeacherId: null, startDate: null };
+        const basis = await rostersOfYear(tx as never, testUser(), moving.academicYearId, { settledCurrent: true });
+
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [stands])).resolves.toEqual([
+          { code: 'TRAVEL_TIME_SHORT', params: { party: 'TEACHER', name: 'Anna Ek', from: 'Norra', to: 'Södra', minutes: 15, gap: 5, other: 'Math', time: '09:00–10:00', dayOfWeek: 1 } },
+        ]);
+        // Somebody else's change asks nothing of this teacher's walks, and no lessons ask nothing at all.
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, moving.teacherId, [stands])).resolves.toEqual([]);
+        tx.siteTravelTime.findMany.mockClear();
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [])).resolves.toEqual([]);
+        expect(tx.siteTravelTime.findMany).not.toHaveBeenCalled();
+      });
+
+      /** A lesson of the day as a change of teacher would leave it on the teacher. */
+      const standing = (row: { id: string; dayOfWeek: number; roomId: string }) => ({ id: row.id, academicYearId: YEAR_ID, dayOfWeek: row.dayOfWeek, roomId: row.roomId, isParked: false, teacherId: TEACHER_ID, coTeacherId: null, startDate: null });
+
+      it('says one walk once and with its day, also when both of its lessons change teacher', async () => {
+        arrangeSites();
+        const first = { ...before(), academicYearId: YEAR_ID, dayOfWeek: 1, isParked: false };
+        const second = { ...edited('10:05', '11:05'), dayOfWeek: 1, isParked: false };
+        // The same two subjects at the same times on Tuesday: another walk, told apart by its day.
+        const third = { ...first, id: '00000000-aaaa-4aaa-8aaa-0000000000b1', dayOfWeek: 2 };
+        const fourth = { ...second, id: '00000000-aaaa-4aaa-8aaa-0000000000b2', dayOfWeek: 2 };
+        sameDay([first, second, third, fourth]);
+        const basis = await rostersOfYear(tx as never, testUser(), YEAR_ID, { settledCurrent: true });
+
+        const walks = await service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [first, second, third, fourth].map(standing));
+
+        const walk = { party: 'TEACHER', name: 'Anna Ek', from: 'Norra', to: 'Södra', minutes: 15, gap: 5, other: 'Svenska', time: '10:05–11:05' };
+        expect(walks.map((found) => found.params)).toEqual([
+          { ...walk, dayOfWeek: 1 },
+          { ...walk, dayOfWeek: 2 },
+        ]);
+      });
+
+      it('says nothing of the pupils’ walks, which stood before the change', async () => {
+        arrangeSites();
+        // Both lessons are the same class's, so its pupils walk the same way: that walk is not the new teacher's.
+        const theirs = { ...before(), studentGroupId: GROUP_ID };
+        const moving = { ...edited('10:05', '11:05'), teacherId: '00000000-aaaa-4aaa-8aaa-000000000009' };
+        sameDay([theirs, moving]);
+        const basis = await rostersOfYear(tx as never, testUser(), YEAR_ID, { settledCurrent: true });
+
+        const walks = await service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [standing(moving)]);
+
+        expect(walks.map((found) => found.params.party)).toEqual(['TEACHER']);
       });
 
       it('says nothing when the gap holds the walk, the pair has no figure, or the edit moves no walk', async () => {

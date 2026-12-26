@@ -847,6 +847,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-forsta-schemat.ts
 
+      # *Ångra allt* of a first schedule in a school in Direkt (F1c, the review of #800): after a publication the restore asks the question of Direkt and goes through once it
+      # is answered; a moved lesson moves back in the calendar; a change with no log line leaves nothing to undo. Its own schools (slug probe-angra-allt-…), dropped after.
+      # About 5 s.
+      - name: Ångra allt i Direkt probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-angra-allt-direkt.ts
+
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
       # back in through the real services under row security, the refusals by
@@ -1234,6 +1243,15 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
+
+      # Pröva en överlämning (V2a) through the real service as the API role under row security: what goes over and what clashes (the clash rule itself, and the pass it
+      # does not read), that nothing is written but the läslogg's row, that another school gets a 404 and a schemaläggare without HR-läs no periods, and the statements it
+      # sends (a fixed part and a part a lesson). It drops its schools.
+      - name: Pröva överlämning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning.ts
 
       # Radlåsen vid flera lektioner (g576 L-1): a swap, Flera på en gång, Ta bort av flera, a block card's move and cut and the publication of a draft hold the published rows of
       # all their lessons in id order before they write, so that a writer holding rows of two of them (a vikarie's decision, an absence) queues instead of a deadlock (40P01, 409).

@@ -28,6 +28,8 @@ import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOpti
 import { roomWords } from "@/lib/room-words";
 import { savedToast } from "@/lib/staffing-warnings";
 import { useLazyModule } from "@/lib/use-lazy-module";
+import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
+import type { HandWork } from "@/lib/board-fill";
 import { markedBricks } from "./fill-head";
 import { cn } from "@/lib/utils";
 
@@ -131,6 +133,8 @@ export function TrayPanel({
   onSwapped: () => void;
   onClose: () => void;
 }) {
+  // Held here and not by the brick's form: the Ångra of a laid brick is on a toast, and the form is closed by then (F1c).
+  const handWork = useHandWorkAsk();
   const names: TrayNames = {
     group: (id) => groupById.get(id)?.name ?? "",
     subject: (id) => subjectById.get(id)?.name ?? "",
@@ -274,6 +278,7 @@ export function TrayPanel({
                     declined={declined}
                     onSwapped={onSwapped}
                     othersLeft={tray.tally.left > 1}
+                    askHandWork={handWork.ask}
                     onCancel={() => {
                       setLaying(null);
                       layButtons.current.get(key)?.focus();
@@ -289,6 +294,7 @@ export function TrayPanel({
           })}
         </ul>
       ) : null}
+      {handWork.question}
     </section>
   );
 }
@@ -365,6 +371,7 @@ function BrickForm({
   declined,
   onSwapped,
   othersLeft,
+  askHandWork,
   onCancel,
   onDone,
 }: {
@@ -376,6 +383,7 @@ function BrickForm({
   guard?: <T>(run: () => Promise<T>) => Promise<T>;
   declined?: (error: unknown) => boolean;
   onSwapped: () => void;
+  askHandWork: (work: HandWork) => Promise<boolean>;
   onCancel: () => void;
   onDone: () => void;
 }) {
@@ -660,6 +668,7 @@ function BrickForm({
             guard={guard}
             onDone={onDone}
             othersLeft={othersLeft}
+            askHandWork={askHandWork}
           />
           <div>
             <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setMaking(null)}>

@@ -72,6 +72,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'PERIODS',
     why: 'the one reader of the report, the staffing checks and the picker: each post with its periods, under the post’s own arms',
   },
+  'src/teacher-handover/handover-load.ts': {
+    basis: 'PERIODS',
+    why: 'the two teachers’ figures before and after a handover, stretch by stretch as the report and the checks read them; a reader without HR-läs gets the matrix’s row',
+  },
   'src/staffing/teacher-load.ts': {
     basis: 'PERIODS',
     why: 'the report: a changing post judged stretch by stretch (stretchLoads), the year’s target and the annual block weighted over the stretches',

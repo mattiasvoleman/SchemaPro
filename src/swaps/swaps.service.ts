@@ -8,6 +8,7 @@ import {
   type MasterLessonConflict,
   type MasterLessonResult,
 } from '../calendar/master-lessons.service';
+import { grundschemaState } from '../calendar/grundschema-state';
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
@@ -196,6 +197,11 @@ export interface SwapApplyResult {
   undo: SwapMove[];
   /** `lay`: the lesson the brick became (or the parked lesson that was moved back), written in the same transaction as the moves. */
   laid?: LayBrickResult;
+  /**
+   * Only with `laid`: what the year's grundschema holds after this write (grundschema-state.ts). The reversed moves alone would land on the laid lesson, so the way back is a
+   * restore of `versionId`, asked with this as `expectedState`: refused when somebody has changed the year since.
+   */
+  after?: string;
   /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it. */
   warnings?: LunchWarning[];
   /**
@@ -1155,6 +1161,8 @@ export class SwapsService {
       }
 
       await run?.record(tx, { laid: laid ? [laid.lesson.id] : [], moved: moves.map((move) => move.lessonId) });
+      // What the year holds after a lay, for its Ångra (F1c). A run has its own.
+      const after = laid !== undefined && run === undefined ? await grundschemaState(tx, leader.academicYearId) : undefined;
 
       return {
         lessons: results,
@@ -1172,6 +1180,7 @@ export class SwapsService {
         lockedLessonIds,
         ...(lockedLessonIds.length > 0 ? { lockedByMove: true as const } : {}),
         ...(laid ? { laid } : {}),
+        ...(after !== undefined ? { after } : {}),
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     });

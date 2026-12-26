@@ -19,6 +19,7 @@
  *   (lb-f) en sal som generatorn inte skulle ta (BOARD_ROOM_NOT_ALLOWED) och (lb-g) en lärare som är upptagen (MASTER_LESSON_REFUSED, TEACHER) nekar läggningen
  *          efter flytten och tar flytten med sig, som (lb-b) och (lb-c);
  *   (lb-h) sex `apply` med varsin flytt och samma läggning, lästa samtidigt: en lägger, fem får 409 REQUIREMENT_PLACEMENTS_STALE, och bara den enas lektion har flyttats;
+ *   (lb-j) Ångra för den lagda brickan (F1c): versionen före återställs mot vad `apply` svarade (`after`), och nekas (RESTORE_CHANGED_SINCE) när läsåret har ändrats sedan dess;
  *   (lb-i) en lektion i bytet som hör till brickans egen post (samma klass, ämne, lärare och längd) ändrar inte delens bild: läggningen med den gamla `partKey` går.
  *
  * Ett eget skolspår (slug `probe-lagg-i-bytet`) som tas bort.
@@ -64,7 +65,8 @@ async function main() {
   const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const tray = new BoardTrayService(api, masters);
-  const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
+  const versionsService = new ScheduleVersionsService(api, notifications as never);
+  const swaps = new SwapsService(api, masters, versionsService, realtime as never, notifications as never);
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   let failures = 0;
   const check = async (label: string, body: () => Promise<void>) => {
@@ -232,11 +234,13 @@ async function main() {
       assert.equal((await stored(bild1)).isLocked, true, 'the lesson that went out of the way is locked by the move');
     });
 
+    let first: Awaited<ReturnType<typeof swaps.apply>> | undefined;
     await check('(lb-a) the moves and the lay are one transaction: the Kemi lesson moved, Matematik laid and locked, one version, a log row for each, the brick gone', async () => {
       const lessons = await count('MasterLessons');
       const versions = await count('ScheduleVersions');
       const logs = await count('ScheduleChangeLogs');
       const result = await swaps.apply(bodyOf(proposal, { lay: layOf(brick.partKey) }) as never, a.caller);
+      first = result;
       const move = proposal.moves[0]!;
       const moved = await stored(kemi);
       assert.equal(moved.dayOfWeek, move.to.dayOfWeek);
@@ -249,6 +253,35 @@ async function main() {
       assert.equal(await count('ScheduleVersions'), versions + 1, 'one safety version, taken before the first write');
       assert.equal(await count('ScheduleChangeLogs'), logs + 2, 'a row for the lesson moved and a row for the lesson made');
       assert.equal((await bricks()).length, 0, 'the post has no brick left');
+    });
+
+    await check('(lb-j) the Ångra of a laid brick (F1c): the restore of the version before it, held to what the apply answered, takes the lesson and the moves back, and is refused once the year has changed', async () => {
+      const layAgain = async () => {
+        const again = (await bricks())[0]!;
+        const fresh = await swaps.suggest({ brick: brickAsked(again), makeRoom: { dayOfWeek: 1, startTime: '09:00' }, limit: 12 } as never, a.caller);
+        const way = fresh.proposals.find((p) => p.moves.length === 1) ?? fresh.proposals[0]!;
+        return swaps.apply(bodyOf(way, { lay: layOf(again.partKey) }) as never, a.caller);
+      };
+      const picture = async () =>
+        (await q<{ row: string }>(`SELECT "subjectId" || ' ' || "studentGroupId" || ' ' || "dayOfWeek" || ' ' || to_char("startTime", 'HH24:MI') || ' ' || "isLocked" AS row FROM "MasterLessons" WHERE "academicYearId" = $1 ORDER BY row`, [a.year])).map((r) => r.row);
+      // (lb-a) laid the brick. Its own Ångra, held to what it answered, takes the year back.
+      const before = await picture();
+      const taken = await q<{ id: string }>(`SELECT id FROM "ScheduleVersions" WHERE "schoolId" = $1 ORDER BY "createdAt" DESC LIMIT 1`, [a.school]);
+      assert.ok(taken[0], '(lb-a) saved a version');
+      assert.match(first!.after!, /^[0-9a-f]{32}$/);
+      assert.equal(first!.versionId, taken[0]!.id);
+      await versionsService.restore(first!.versionId, a.caller, { expectedState: first!.after! });
+      assert.notDeepEqual(await picture(), before, 'the lesson laid is gone and the moved lesson is back');
+      assert.equal((await bricks()).length, 1, 'the brick is to be laid again');
+      // Laid once more, then changed by hand: the same restore would lose the change, and is refused.
+      const second = await layAgain();
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = NOT "isLocked" WHERE id = $1`, [hist]);
+      const refused = await refusal(versionsService.restore(second.versionId, a.caller, { expectedState: second.after! }));
+      assert.deepEqual(refused, { status: 409, code: 'RESTORE_CHANGED_SINCE' });
+      await owner.query(`UPDATE "MasterLessons" SET "isLocked" = NOT "isLocked" WHERE id = $1`, [hist]);
+      // And with the change undone it goes.
+      await versionsService.restore(second.versionId, a.caller, { expectedState: second.after! });
+      assert.equal((await bricks()).length, 1);
     });
 
     await check('(lb-e) one lesson’s move is a proposal: a lesson moved alone to a free time is moved, locked and logged, and the undo takes it back', async () => {

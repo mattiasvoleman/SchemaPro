@@ -13,6 +13,7 @@ import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
+jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => 'f'.repeat(32)) }));
 jest.mock('../calendar/lunch-break-reads', () => ({ ...jest.requireActual('../calendar/lunch-break-reads'), holdLunchDays: jest.fn(async () => undefined) }));
 jest.mock('../calendar/propagate-template', () => ({
   ...jest.requireActual('../calendar/propagate-template'),
@@ -1468,6 +1469,20 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     directReach.facts = [];
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it('answers what the year holds after a lay, which is what its Ångra asks the restore with; not for moves alone, and not in a run', async () => {
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const apply = async (withLay: boolean, run?: never) => {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const moves = [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })];
+      const request = withLay ? { forBrick: true, lay, moves } : { lessonId: mover.id, moves };
+      return build(world, applyTx(world).tx).swaps.apply(request as never, user, run);
+    };
+    await expect(apply(true)).resolves.toMatchObject({ after: 'f'.repeat(32) });
+    await expect(apply(false)).resolves.not.toHaveProperty('after');
+    await expect(apply(true, { frozen: new Set(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined) } as never)).resolves.not.toHaveProperty('after');
+  });
 
   it('in a run (F1) saves no version of its own, answers with the run’s, and records the moved lessons and the laid brick after the lay, in the same transaction', async () => {
     const world = makeWorld({ seed: 7 });
