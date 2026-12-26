@@ -73,8 +73,8 @@ export type HandoverNoteCode =
   | 'DATE_IN_PAST'
   /** A post has one teacher without a date: the successor carries the whole year's planned time (beslut A). */
   | 'PLANNED_LOAD_WHOLE_YEAR'
-  /** Cut lessons are locked on both sides of the date, so that Generera keeps each with its teacher. */
-  | 'LESSONS_GET_LOCKED'
+  /** Cut lessons are the school's own on both sides of the date: Generera keeps each part where it stands, with its teacher. */
+  | 'CUT_LESSONS_KEPT'
   /** Förlagda lessons are cut too; Generera or "Skriv in det" before the date would write them whole. */
   | 'PLACED_LESSONS'
   | 'BLOCK_LESSONS'
@@ -93,7 +93,7 @@ export type HandoverNoteCode =
   | 'DIRECT_ASK'
   /** Samlästa lessons follow when any of their classes' posts is chosen. */
   | 'SHARED_LESSONS'
-  /** A class would have no lunch break left on paper once the lesson is locked: told, not refused (the params are LUNCH_BREAK_TAKEN's). */
+  /** A class would have no lunch break left on paper once the lesson is the school's own, which Generera keeps: told, not refused (the params are LUNCH_BREAK_TAKEN's). */
   | 'LUNCH_BREAK_TAKEN'
   /** The post {group} {subject} is left as it is: the successor would stand both as co-teacher and with a share, which a post cannot hold. Change the shares first. */
   | 'POST_KEPT_SHARED'
@@ -521,7 +521,7 @@ export class TeacherHandoverService {
       ...teachersAfter(lesson, fromTeacher.id, toTeacher.id),
       from: entry.cutFrom === null ? null : new Date(`${entry.cutFrom}T00:00:00.000Z`),
       ...(lesson.isParked ? { parked: true } : {}),
-      // The write locks what it takes over, so a lesson Generera laid and nobody has taken over becomes a lock.
+      // What the write takes over is the school's from then on, so a lesson Generera laid and nobody has taken over becomes one Generera keeps: a lock to the lunch rule.
       ...(lesson.isGenerated && !lesson.isLocked && !lesson.fromPlacement && lesson.extraGroups.length === 0 && lesson.participants.length === 0 ? { locks: true } : {}),
     }));
     const verdicts = await judgeTeacherChanges(tx, this.masters, { academicYearId: dto.academicYearId, schoolId, basis, year: { startDate: yearStart, endDate: yearEnd } }, changes);
@@ -781,8 +781,8 @@ export class TeacherHandoverService {
     if (dto.fromDate < yearStart) note('DATE_BEFORE_YEAR', { start: yearStart });
     if (fromDate < today) note('DATE_IN_PAST', { today });
     if (movedPosts.size > 0) note('PLANNED_LOAD_WHOLE_YEAR', { posts: movedPosts.size });
-    const lockedByCut = countOf((lesson) => lesson.cut === 'AT_WEEK' && !lesson.isLocked);
-    if (lockedByCut > 0) note('LESSONS_GET_LOCKED', { count: lockedByCut });
+    const cutLessons = countOf((lesson) => lesson.cut === 'AT_WEEK');
+    if (cutLessons > 0) note('CUT_LESSONS_KEPT', { count: cutLessons });
     const placed = countOf((lesson) => lesson.isPlaced);
     if (placed > 0) note('PLACED_LESSONS', { count: placed });
     const inBlock = countOf((lesson) => lesson.blockName !== null);

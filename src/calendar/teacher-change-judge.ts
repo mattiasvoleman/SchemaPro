@@ -12,7 +12,7 @@ import { readsOfTransaction } from './lunch-break-reads';
 /*
  * THE TEACHER'S QUESTIONS (V2a, M2). A change of WHO teaches a lesson asks only what hangs on the teacher: the new teacher's clash (the clash rule's own teacher arm, with the corridor between two
  * lessons), their weekly unavailability, their rastvakt passes, another school's hold on them, and their behörighet. A closed room, a closed class, the class's lunch break, the frame and the day's
- * caps stood before the change and refuse nothing. A lesson that the change locks may take a class's break on paper: that is told and refuses nothing. Pröva en överlämning asks this, and the write
+ * caps stood before the change and refuse nothing. A lesson that the change makes the school's own may take a class's break on paper: that is told and refuses nothing. Pröva en överlämning asks this, and the write
  * of the handover (V2b) asks the same, so that what Pröva says goes is what is written.
  *
  * The lessons are judged in one order (weekday, start, id) and each that goes is held against the ones after it as the new teacher's: the write that moves them one at a time would refuse the
@@ -33,7 +33,7 @@ export interface TeacherChange {
   from: Date | null;
   /** A parked lesson stands nowhere: only behörighet is asked of it. */
   parked?: boolean;
-  /** The change makes the lesson a lock (it is Generera's own and unlocked), so the class's break is asked of it, to be told. */
+  /** The change makes the lesson the school's own (it was Generera's and unlocked), which Generera keeps as a lock: the class's break is asked of it, to be told. */
   locks?: boolean;
 }
 

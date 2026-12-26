@@ -337,7 +337,7 @@ describe('pröva en överlämning', () => {
     const preview = await handover.preview(dto(), admin);
     expect(preview.notes.map((note) => note.code)).toEqual([
       'PLANNED_LOAD_WHOLE_YEAR',
-      'LESSONS_GET_LOCKED',
+      'CUT_LESSONS_KEPT',
       'PLACED_LESSONS',
       'BLOCK_LESSONS',
       'PARKED_LESSONS',
@@ -652,7 +652,7 @@ describe('pröva en överlämning', () => {
     expect((await handover.preview(dto(), admin)).exams).toMatchObject([{ examId: 'e4', successorAlready: true, conflicts: [] }]);
   });
 
-  it('tells the break a class would lose on paper when the lesson is locked', async () => {
+  it('tells the break a class would lose on paper when a lesson of Generera’s becomes the school’s own', async () => {
     findConflicts.mockResolvedValue([]);
     const lunch = jest.spyOn(lessonJudge, 'lunchRefusalOf').mockResolvedValue({ refusal: { reason: 'LUNCH', params: { className: '7A', day: 1, minutes: 30 } }, taken: null });
     const data = world();
