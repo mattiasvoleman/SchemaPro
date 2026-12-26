@@ -206,7 +206,7 @@ async function main(): Promise<void> {
       };
       // En lektion som görs om (tas bort och skapas lika, i en transaktion) i utkastet: publiceringen ger den nya lektionen den gamlas rader.
       const remake = async (lessonId: string, teacher: string, co: string) => {
-        const { id: _id, createdAt: _created, updatedAt: _updated, ...data } = await owner.masterLesson.findUniqueOrThrow({ where: { id: lessonId } });
+        const { id: _id, createdAt: _created, updatedAt: _updated, trayRows: _tray, ...data } = await owner.masterLesson.findUniqueOrThrow({ where: { id: lessonId } });
         const before = (await owner.calendarLesson.findMany({ where: { masterLessonId: lessonId }, select: { id: true } })).map((row) => row.id).sort();
         const [, made] = await owner.$transaction([
           owner.masterLesson.delete({ where: { id: lessonId } }),

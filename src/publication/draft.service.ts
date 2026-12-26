@@ -38,6 +38,7 @@ import {
 } from './publications.service';
 import { putPublishedMastersBack } from './draft-discard';
 import { ACADEMIC_YEAR_NOT_FOUND, DRAFT_RANGE_OUTSIDE } from '../common/problems';
+import { pendingTrayRows } from '../calendar/tray-rows';
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
@@ -237,7 +238,10 @@ export class DraftService {
         });
         const pending = await tx.publicationPendingRemoval.count({ where: { schoolId } });
         for (const year of years) {
-          const masters = new Map((await readDraftMasters(tx, year.id)).map((master) => [master.id, master]));
+          const drafts = await readDraftMasters(tx, year.id);
+          const masters = new Map(drafts.map((master) => [master.id, master]));
+          // A lesson on the tray whose late rows wait for a publication (S2b, tray-rows.ts) is a draft not yet published.
+          if (drafts.some((master) => master.trayRows) && (await pendingTrayRows(tx, year.id, new Date())) > 0) throw draftPending(year.name);
           const ranges = await snapshotRanges(tx, year.id);
           // A läsår whose grundschema was built in DRAFT and never published:
           // in DIRECT its masters ARE what is published, so switching would
@@ -285,9 +289,11 @@ export class DraftService {
         removed: diff.removed.map(view),
         // Rows a publish will adopt or remove: not those that have begun,
         // which are recorded only to keep their published key (20261011132000).
-        pendingRemovals: await tx.publicationPendingRemoval.count({
-          where: { academicYearId, calendarLesson: { is: { startsAt: { gt: new Date() } } } },
-        }),
+        // And the rows a lesson on the tray may not keep, which the next publication takes (tray-rows.ts).
+        pendingRemovals:
+          (await tx.publicationPendingRemoval.count({
+            where: { academicYearId, calendarLesson: { is: { startsAt: { gt: new Date() } } } },
+          })) + (masters.some((master) => master.trayRows) ? await pendingTrayRows(tx, academicYearId, new Date()) : 0),
       };
     });
   }

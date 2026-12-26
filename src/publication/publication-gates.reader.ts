@@ -43,6 +43,8 @@ export interface GateLesson {
   startDate: string | null;
   endDate: string | null;
   isParked: boolean;
+  /** S2b: the calendar rows a lesson on the tray may keep (tray-rows.ts). The publication's digest reads it; absent is nothing waiting. */
+  trayRows?: unknown;
   /** Written from a förläggning: the school's own placed lesson of the post. */
   fromPlacement?: boolean;
   /** Undantag med flit: the rules of the board the lesson stands against on purpose. Absent is none. */
@@ -70,6 +72,7 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
       startDate: true,
       endDate: true,
       isParked: true,
+      trayRows: true,
       fromPlacement: true,
       exemptFrom: true,
       extraGroups: { select: { studentGroupId: true } },
@@ -93,6 +96,7 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
     startDate: day(row.startDate),
     endDate: day(row.endDate),
     isParked: row.isParked,
+    ...(row.trayRows ? { trayRows: row.trayRows } : {}),
     fromPlacement: row.fromPlacement,
     exemptFrom: row.exemptFrom,
     extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),

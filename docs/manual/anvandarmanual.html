@@ -7905,6 +7905,15 @@
     Ångra tar steget före.
   </p>
   <p>
+    Ångrar du att du lade en bricka lägger <span class="ui">Ångra</span> tillbaka
+    lektionen på brickan med de publicerade lektioner den hade innan, och inga
+    fler. Det som har publicerats för den sedan du lade den tas bort, i Direkt
+    genast och i utkastläge vid nästa publicering. I Direkt frågar Rastra först
+    om någon har arbetat med dem som tas bort (en vikarie, en ändrad sal, en
+    anteckning): <span class="ui">Ångra ändå</span> tar bort dem, och avbryter
+    du ändras ingenting.
+  </p>
+  <p>
     En lektion som Generera eller <span class="ui">Skriv in förläggningarna</span>
     har lagt från en förläggning (4.2) är förlagd och
     har ordet <em>Förlagd</em> i sin text. Den går inte att flytta eller ändra
@@ -9088,8 +9097,8 @@
     I Direkt ställer Ångra de frågor en återställning ställer (5.5). Har skolan
     inte svarat på <em>Ändringen når familjerna direkt</em> (5.7) frågas det
     först. Tar återställningen bort publicerade lektioner som någon har arbetat
-    med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en elev som
-    flyttats för dagen eller ett beslut om en frånvaro) visar den hur många och
+    med (en vikarie, en ändrad sal, en anteckning, en lektionslogg, en tid eller
+    en elev som flyttats för dagen eller ett beslut om en frånvaro) visar den hur många och
     går inte vidare förrän du väljer <span class="ui">Återställ ändå</span>:
     frågan heter <em>Lektioner som någon har arbetat med tas bort</em>. Flyttar
     den bara lektioner så att en elevs flytt för dagen släpps heter frågan
@@ -9098,6 +9107,11 @@
     Versioner.</em> Skrivs grundschemat om av en annan körning just då säger
     meddelandet det och återställer ingenting: försök igen strax, eller återställ
     versionen under Versioner.
+  </p>
+  <p>
+    En lektion som Ta in lade från parkeringen får efter Ångra bara de
+    publicerade lektioner den hade före Ta in. Det som har publicerats för den
+    däremellan tas bort, i Direkt genast och i utkastläge vid nästa publicering.
   </p>
 
   <h4>Fråga motorn: hela urvalet som en fråga</h4>
@@ -9713,11 +9727,24 @@
       lektion som är vilken: samma ämne och klass och samma övriga grupper och
       elever, och av dem den av versionens lektioner som liknar mest. Ändras
       grupperna eller eleverna på en lektion räknas den inte som samma lektion.</li>
+    <li>En lektion som versionen har parkerad får de publicerade lektioner den
+      hade när versionen sparades tillbaka till tiden de stod på, så långt de
+      finns kvar. De som har tagits bort sedan dess, till exempel av en tidigare
+      återställning eller för att lektionen togs bort, kommer inte tillbaka. Det
+      som har publicerats för den sedan versionen sparades tas bort, så att den inte hamnar i
+      kalendern på en tid där den aldrig har legat; hade den inga då får den
+      inga. De räknas bland dem som tas bort, och frågorna nedan gäller dem
+      också. I en äldre version, sparad innan Rastra började anteckna det här,
+      är det som har lagts ut efter att den sparades som tas bort.</li>
     <li>En lektion som versionen inte har tar sina publicerade lektioner med
       sig, de som inte har börjat och saknar närvaro. Det som redan har hänt
       står kvar som det hände.</li>
     <li>En lektion som är ny i versionen får sina datum först vid nästa
-      publicering, som en lektion du lägger till för hand.</li>
+      publicering, som en lektion du lägger till för hand. Det gäller också en
+      lektion som har tagits bort efter att versionen sparades: den står på
+      brädet direkt, men det som gjorts på enskilda dagar kommer inte tillbaka.
+      Är året publicerat säger rutan efter återställningen hur många lektioner
+      som väntar på en publicering.</li>
   </ul>
   <p>
     Eftersom det når eleverna och deras vårdnadshavare ställs frågan
@@ -9728,8 +9755,8 @@
     att veckoschemat har ändrats, ett för varje person, med den tidigaste
     lektionen i veckan som berördes. Tar
     återställningen bort lektioner som någon har arbetat med (en vikarie, en
-    ändrad sal, en anteckning, en lektionslogg, en elev som flyttats för dagen
-    eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
+    ändrad sal, en anteckning, en lektionslogg, en tid eller en elev som
+    flyttats för dagen eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
     och även om skolan svarat på den första frågan, och säger hur många de är.
     En elev som flyttats för dagen följer med så länge de två lektionerna
     fortfarande överlappar; flyttas den ena lektionen till en annan tid eller
@@ -9753,7 +9780,18 @@
     lektioner till den återställda tiden, med vikarie, ändrad sal och
     anteckning, och en återställning som inget ändrar lämnar utkastet utan
     ändringar att publicera. En lektion som versionen inte har tas bort vid
-    publiceringen, och en som är ny får sina datum då.
+    publiceringen, och en som är ny får sina datum då. För en lektion som
+    versionen har parkerad gäller samma sak som i Direkt, men först vid
+    publiceringen: det som har publicerats för den sedan versionen sparades tas
+    då bort, räknas bland publiceringens ändringar och sägs bland det arbete på
+    enskilda dagar som går förlorat. Lägger eller parkerar du lektionen för hand
+    innan dess, eller förkastar utkastet, väntar inget längre och lektionerna
+    blir kvar; ångrar du sedan det med <span class="ui">Ångra</span> på brädet
+    väntar borttagningen igen. Återställer du två versioner efter varandra före
+    en publicering är det den senare som gäller, så utkastläget kan behålla
+    lektioner som Direkt hade tagit bort redan vid den första återställningen,
+    dock aldrig fler än den senare versionen hade. Så länge något sådant väntar
+    på publiceringen går det inte att byta till Direkt.
   </p>
   <p>
     Frågan säger också, innan du bekräftar, vilka av versionens lektioner som
@@ -9774,6 +9812,13 @@
     ingen kontroll, och frågan säger det; återställningen går ändå. Kommer
     kontrollen inte fram, eller är tjänsten äldre än den, ställs frågan som
     förut.
+  </p>
+  <p>
+    Tar återställningen i <em>Direkt</em> bort publicerade lektioner säger frågan
+    det också. Versionen som sparas först rymmer lektionerna i grundschemat, så
+    tar du tillbaka återställningen kommer de borttagna i kalendern igen först
+    vid nästa publicering, och det som gjorts på enskilda dagar kommer inte
+    tillbaka alls.
   </p>
   <p>
     En sparad version kan också vara utgångspunkt för en ny körning: välj den
