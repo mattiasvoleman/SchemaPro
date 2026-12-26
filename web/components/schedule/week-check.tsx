@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { LunchLocksNote, PeriodNote } from "@/components/schedule/period-note";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
-import type { WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
+import { periodDay } from "@/lib/period-note";
+import type { BesidePost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
 
 /*
  * Kontrollera veckan, drawn: the answer under the prerequisites, and the
@@ -42,6 +43,42 @@ const weekLoadCut = (result: WeekCheckResult): boolean => result.skipped.include
 function AtLeastNote() {
   const t = useTranslations("weekCheck");
   return <p className="max-w-prose text-sm text-muted-foreground">{t("atLeast")}</p>;
+}
+
+/** The lessons the question before a run names. The rest are said as a number: the page's own answer under the question has them all. */
+const BESIDE_IN_QUESTION = 10;
+
+/** Posts a run would lay in full beside lessons it does not count: which class and subject, which lesson and which weeks, and what to do about it. `limit` cuts the list. */
+function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) {
+  const t = useTranslations("weekCheck");
+  const tDays = useTranslations("days");
+  const locale = useLocale();
+  const weeks = ({ recurrence, from, to }: BesidePost["lessons"][number]): string => {
+    const span =
+      from && to ? t("beside.span", { from: periodDay(from, locale), to: periodDay(to, locale) }) : from ? t("beside.from", { from: periodDay(from, locale) }) : to ? t("beside.to", { to: periodDay(to, locale) }) : null;
+    const parity = recurrence === "ODD_WEEKS" ? t("beside.odd") : recurrence === "EVEN_WEEKS" ? t("beside.even") : null;
+    return [parity, span].filter(Boolean).join(", ") || t("beside.everyWeek");
+  };
+  const lines = posts.flatMap((post) => post.lessons.map((lesson) => ({ post, lesson })));
+  const shown = limit === undefined ? lines : lines.slice(0, limit);
+  return (
+    <Notice tone="warning" role={null}>
+      {/* A class or subject named in one long word wraps: it widened the dialog at 320 px, where the box clips, and the page under the check. */}
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        {/* The headline above says nothing stops the week: this line is announced too. The list under it is not, as no list here is. */}
+        <p className="font-medium" role="status">{t("beside.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {shown.map(({ post, lesson }, index) => (
+            <li key={index}>
+              {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
+            </li>
+          ))}
+        </ul>
+        {lines.length > shown.length ? <p>{t("beside.more", { count: lines.length - shown.length })}</p> : null}
+        <p>{t("beside.body")}</p>
+      </div>
+    </Notice>
+  );
 }
 
 export interface WeekCheckPanelProps {
@@ -218,6 +255,8 @@ function Result({
         </ul>
       ) : null}
 
+      {result.besidePosts?.length ? <BesidePosts posts={result.besidePosts} /> : null}
+
       {/* What the week would be if teachers could be chosen: only for a year the check counted tight, by a button. */}
       {academicYearId && result.checkedBy === "ENGINE" && result.verdict !== "OK" && result.years.some((year) => year.year !== null) ? (
         <WeekCheckChoice academicYearId={academicYearId} result={result} engineText={engineText} />
@@ -256,6 +295,7 @@ function AskBeforeRun({
   let title: string;
   let body: string;
   let years: WeekCheckYear[] = [];
+  const beside = outcome.kind === "result" ? (outcome.result.besidePosts ?? []) : [];
   const cut = outcome.kind === "result" && weekLoadCut(outcome.result);
   if (outcome.kind === "result" && outcome.result.verdict === "TIGHT") {
     const heaviest = outcome.result.years[0];
@@ -268,6 +308,10 @@ function AskBeforeRun({
     title = t("ask.titleImpossible");
     body = t("ask.bodyImpossible");
     years = outcome.result.years;
+  } else if (outcome.kind === "result") {
+    // The week can be laid; what is asked about is what it would hold in some weeks.
+    title = t("ask.titleBeside");
+    body = t("ask.bodyBeside");
   } else {
     title = t("ask.titleRefused");
     body = t("ask.bodyImpossible");
@@ -282,6 +326,7 @@ function AskBeforeRun({
         </DialogHeader>
         <YearLines years={years} />
         {cut && years.length > 0 ? <AtLeastNote /> : null}
+        {beside.length > 0 ? <BesidePosts posts={beside} limit={BESIDE_IN_QUESTION} /> : null}
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
             {tCommon("cancel")}
