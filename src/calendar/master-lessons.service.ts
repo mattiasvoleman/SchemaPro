@@ -343,8 +343,8 @@ export interface CreateMasterLessonResult extends MasterLessonResult {
 
 export interface UpdateMasterLessonResult extends MasterLessonResult {
   /**
-   * S2b: on the request that lifts a lesson from the tray (one lesson, not a Ta in's or a batch's): the weeks it had rows in the calendar. The board's Ångra
-   * sends them back (UpdateMasterLessonDto.trayWeeks).
+   * S2b: on the request that lifts a lesson from the tray (the hand edit's own, not a write inside another's transaction): the weeks it had rows in the calendar. The
+   * board's Ångra sends them back (UpdateMasterLessonDto.trayWeeks).
    */
   trayWeeks?: TrayWeeks[];
   /** Future calendar lessons that were moved along with the template. */
@@ -1249,7 +1249,9 @@ export class MasterLessonsService {
       const held = wantsGroups || wantsStudents ? await audienceUnderLock(tx, id) : null;
       // THE TRAY (S2b, tray-rows.ts). A lift from the tray is answered with the weeks the lesson had rows in, read before the write ends a note; a parking that says
       // which weeks (the board's Ångra of the lift) keeps those rows and no others: taken now in Direkt, before the rows are moved, and by the next publication in Utkast.
-      const liftedWeeks = !batch && lesson.isParked && dto.isParked === false ? ((await trayWeeksOf(tx, [id])).get(id) ?? []) : undefined;
+      // Read only for the hand edit's own request: a caller that writes inside its own transaction (Flera på en gång, Ta in, the split) has no Ångra to send them back,
+      // and a read for each of its lessons is a statement of the mass edit's budget.
+      const liftedWeeks = held === undefined && lesson.isParked && dto.isParked === false ? ((await trayWeeksOf(tx, [id])).get(id) ?? []) : undefined;
       const backToTray = !batch && dto.isParked === true && !lesson.isParked && dto.trayWeeks !== undefined && dto.propagate !== false;
       let trayTaken = { removed: 0, handChanged: 0 };
       if (backToTray && mode === 'DIRECT') {
