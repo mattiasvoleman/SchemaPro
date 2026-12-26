@@ -1,5 +1,5 @@
 import { createTxMock } from '../../test/utils/prisma-mock';
-import { readPublishedSittings, snapshotSittings } from './published-grundschema';
+import { readPublishedSittings, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
 
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
 const day = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
@@ -44,6 +44,33 @@ describe('a publication’s meals', () => {
         select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true },
         orderBy: [{ studentGroupId: 'asc' }, { dayOfWeek: 'asc' }, { startDate: { sort: 'asc', nulls: 'first' } }],
       });
+    });
+  });
+
+  describe('a whole school’s snapshot', () => {
+    const sizes = (mock: jest.Mock) => mock.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length);
+    const writes = (mock: jest.Mock) => mock.mockImplementation(async ({ data }: { data: unknown[] }) => ({ count: data.length }));
+
+    it('writes the lessons in pieces of 250 (docs/DEPLOYMENT.md §5.5), every one once, and counts them all', async () => {
+      const tx = createTxMock();
+      writes(tx['publishedLesson']!['createMany']!);
+      const masters = Array.from({ length: 601 }, (_, n) => ({ id: `lesson-${n}`, extraGroups: [], participants: [], exemptFrom: [] })) as unknown as PublishedMaster[];
+
+      await expect(snapshotMasters(tx as never, publication, masters)).resolves.toBe(601);
+
+      expect(sizes(tx['publishedLesson']!['createMany']!)).toEqual([250, 250, 101]);
+      const written = tx['publishedLesson']!['createMany']!.mock.calls.flatMap((call) => (call[0] as { data: Array<{ masterLessonId: string }> }).data.map((row) => row.masterLessonId));
+      expect(written).toEqual(masters.map((master) => master.id));
+    });
+
+    it('writes the meals in pieces too, and counts them all', async () => {
+      const tx = createTxMock();
+      writes(tx['publishedLunchSitting']!['createMany']!);
+      tx['lunchSitting']!['findMany']!.mockResolvedValue(Array.from({ length: 260 }, (_, n) => ({ studentGroupId: `g${n}`, dayOfWeek: 1, startTime: time('11:00'), endTime: time('11:30'), startDate: null, endDate: null })));
+
+      await expect(snapshotSittings(tx as never, publication)).resolves.toBe(260);
+
+      expect(sizes(tx['publishedLunchSitting']!['createMany']!)).toEqual([250, 10]);
     });
   });
 

@@ -72,6 +72,23 @@ describe('TimplanRequirementsService', () => {
     });
   });
 
+  it('writes a whole school’s posts in pieces of 250 rows (docs/DEPLOYMENT.md §5.5), and counts them over all the pieces', async () => {
+    tx.studentGroup.findMany.mockResolvedValue(Array.from({ length: 130 }, (_, n) => ({ id: `class-${n}`, name: `7-${n}`, gradeLevel: 7 })));
+    tx.teachingRequirement.createManyAndReturn.mockImplementation(async ({ data }: { data: Record<string, string>[] }) =>
+      data.map((row) => ({ id: `post-${row['studentGroupId']}-${row['subjectId']}`, studentGroupId: row['studentGroupId'], subjectId: row['subjectId'] })),
+    );
+
+    const answer = await service.generate(PLAN_ID, dto(false), testUser());
+
+    const pieces = tx.teachingRequirement.createManyAndReturn.mock.calls.map((call) => call[0] as { data: Record<string, string>[]; skipDuplicates: boolean });
+    expect(pieces.map((piece) => piece.data.length)).toEqual([250, 10]);
+    expect(pieces.map((piece) => piece.skipDuplicates)).toEqual([true, true]);
+    expect(new Set(pieces.flatMap((piece) => piece.data.map((row) => `${row['studentGroupId']}:${row['subjectId']}`))).size).toBe(260);
+    expect(answer.created).toBe(260);
+    expect(answer.rows).toHaveLength(260);
+    expect(answer.rows.every((row) => 'requirementId' in row)).toBe(true);
+  });
+
   it('applies with ON CONFLICT DO NOTHING and no teacher, and moves a row somebody else created meanwhile to skipped', async () => {
     tx.teachingRequirement.createManyAndReturn.mockResolvedValue([
       { id: 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1', studentGroupId: A7, subjectId: MA },

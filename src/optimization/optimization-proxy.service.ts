@@ -220,6 +220,7 @@ import type {
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
+import { insertInPieces } from '../common/insert-pieces';
 
 /**
  * Masking proxy between NestJS and the Python AI engine.
@@ -6409,10 +6410,8 @@ export class OptimizationProxyService {
     });
     const lockedPreserved = preserved.length;
 
-    // One INSERT for the lot: no create carries a nested write.
-    if (written.length > 0) {
-      await tx.masterLesson.createMany({ data: written });
-    }
+    // Written in pieces (insert-pieces.ts): no create carries a nested write, and the rules on the lessons are judged row by row or at the COMMIT.
+    await insertInPieces(written, (data) => tx.masterLesson.createMany({ data }));
 
     /*
      * The sittings, in the same transaction and with the same all-or-nothing

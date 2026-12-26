@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from '../calendar/lesson-judge';
 import { toResult, type LessonRecord } from '../calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
+import { insertInPieces } from '../common/insert-pieces';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -165,11 +166,12 @@ export class PlacementWriteInService {
           // The year's regeneration lock is held, so these rows are as they were read; one gone is a draft that moved.
           if (count !== plan.deleteIds.length) throw writeConflict();
         }
-        const created = plan.creates.length === 0 ? [] : await tx.masterLesson.createManyAndReturn({ data: plan.creates, select: CREATED_SELECT });
+        // Written in pieces (common/insert-pieces.ts), the lessons as Generera's are: a whole school's förläggningar in one statement would hold the loop as its week did.
+        const created = (await insertInPieces(plan.creates, (data) => tx.masterLesson.createManyAndReturn({ data, select: CREATED_SELECT }))).flat();
 
         const replaced = existing.filter((lesson) => plan.deleteIds.includes(lesson.id));
-        await tx.scheduleChangeLog.createMany({
-          data: [
+        await insertInPieces(
+          [
             ...replaced.map((lesson) => ({
               schoolId,
               academicYearId,
@@ -187,7 +189,8 @@ export class PlacementWriteInService {
               after: toResult({ ...lesson, extraGroups: [], participants: [] } as LessonRecord) as unknown as Prisma.InputJsonValue,
             })),
           ],
-        });
+          (data) => tx.scheduleChangeLog.createMany({ data }),
+        );
         this.logger.log(
           `Förläggningar written to the grundschema [year=${academicYearId}, written=${created.length}, replaced=${plan.deleteIds.length}, notWritten=${plan.notWritten.length}, version=${safety.id}]`,
         );
