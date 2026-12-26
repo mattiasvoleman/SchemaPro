@@ -2715,7 +2715,7 @@
       "title": "{count, plural, one {En post byter lärare längre fram} other {# poster byter lärare längre fram}}",
       "entry": "{subject} för {group}: från {from}",
       "more": "{count, plural, one {och # post till. Avbryt för att se hela listan under Kontroll av veckan.} other {och # poster till. Avbryt för att se hela listan under Kontroll av veckan.}}",
-      "body": "Generera lägger sina egna lektioner för hela läsåret med lärarna från datumet, också veckorna före det. Publicerar du schemat sedan får de veckorna de nya lärarna. Låsta lektioner, och lektioner som Håll resten håller, behåller sina lärare. Vill du inte det: vänta med Generera till efter datumet, eller lås lektionerna först."
+      "body": "Generera lägger sina egna lektioner för hela läsåret med lärarna från datumet, också veckorna före det. Publicerar du schemat sedan får de veckorna de nya lärarna. Det gäller också förlagda posters lektioner, fast de är låsta. Andra låsta lektioner, och lektioner som Håll resten håller, behåller sina lärare. Vill du inte det: vänta med Generera till efter datumet, eller lås lektionerna först (förlagda posters lektioner går inte att skydda så)."
     },
     "ask": {
       "titleHandover": "Poster byter lärare längre fram. Kör ändå?",
