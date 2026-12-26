@@ -117,6 +117,21 @@ describe('dayRulesFindings, PUB_DAY_CAP', () => {
     expect(finding!.entries!.map((entry) => entry.label)).toEqual(['7A, mån: 4 lektioner (högst 2)']);
   });
 
+  it('counts dated lessons on the first and the last date of the range', async () => {
+    const oneMonday = { from: '2026-08-31', to: '2026-08-31' };
+    given({ cap: 2, lessons: [hours[0]!, { ...hours[1]!, ...oneMonday }, { ...hours[2]!, ...oneMonday }] });
+    for (const range of [oneMonday, { from: '2026-08-31', to: '2026-09-04' }, { from: '2026-08-24', to: '2026-08-31' }]) {
+      expect((await ask(range))[0]!.count).toBe(1);
+    }
+  });
+
+  it('counts no week outside the range, though the lessons of the range would be too many together there', async () => {
+    // Week 35 holds the odd lesson, week 36 the one that begins then; week 37, which is not published, holds both.
+    given({ cap: 2, lessons: [hours[0]!, { ...hours[1]!, from: '2026-08-24', to: '2026-12-18', recurrence: 'ODD_WEEKS' }, { ...hours[2]!, from: '2026-08-31', to: '2026-12-18' }] });
+    expect((await ask({ from: '2026-08-24', to: '2026-09-04' }))[0]!.count).toBe(0);
+    expect((await ask({ from: '2026-08-24', to: '2026-09-11' }))[0]!.count).toBe(1);
+  });
+
   it('reads no lesson where the school has neither a rast nor a maximum', async () => {
     given({});
     await expect(ask()).resolves.toEqual([]);

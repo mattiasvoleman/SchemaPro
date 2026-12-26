@@ -18,7 +18,8 @@
  *   (br-6)  Att lägga för hand på rasten på en full dag går och säger båda;
  *   (br-7)  Kontroll före publicering har PUB_RAST och PUB_DAY_CAP med lektionen, gruppen och rastens egen klocka;
  *   (br-8)  över slumpade veckor (extraklasser, datum, udda och jämna veckor, undanlagda lektioner och förläggningar med sal) och slumpade förslag räknar brädets minne samma dagar över taket som
- *           databasen gör om förslaget skrivs: det är därför domaren inte räknar taket i ett förslag (board-fill.service.ts, OF_A_PROPOSAL).
+ *           databasen gör om förslaget skrivs: det är därför domaren inte räknar taket i ett förslag (board-fill.service.ts, OF_A_PROPOSAL);
+ *   (br-9)  Ta in med en flytt från en full dag: brickans enda tid ligger på en dag med två lektioner, förslaget flyttar den ena till en annan dag, och Ta in skriver båda utan att taket passeras.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -273,6 +274,59 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const found = await agreement(owner, app, { schoolId: s, admin, subjectId: matte, teacher: teachers[0]!.id });
     console.log(`     ${found.trials} proposals over ${found.lessons} lessons and ${found.placements} förläggningar: ${found.brought} days brought past the maximum, on both sides alike`);
     assert.ok(found.brought >= 40, `the proposals reach the maximum often enough to say something (${found.brought} days)`);
+  });
+
+  await check('(br-9) a Ta in that moves a lesson off a full day writes the move and the brick, and no day holds more than the maximum', async () => {
+    const g7b = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7B', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    await person('pupil7b', 'STUDENT', undefined, g7b);
+    const [first, second, third] = [await person('t5', 'TEACHER'), await person('t6', 'TEACHER'), await person('t7', 'TEACHER')];
+    const full = async (subjectId: string, teacherId: string, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, $6, $7, false, false, now()) RETURNING id`,
+          [s, year, subjectId, g7b, teacherId, from, to],
+        )
+      ).id;
+    const movable = await full(matte, first!.id, '08:00', '09:00');
+    await full(svenska, second!.id, '10:00', '11:00');
+    const post7b = (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [s, year, engelska, g7b, third!.id],
+      )
+    ).id;
+    // The teacher of the brick can Monday 08:00-09:00 and no other time, so the brick goes on the full day or nowhere.
+    for (const day of [1, 2, 3, 4, 5]) {
+      await owner.query(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'TEACHER', $2, $3, $4, '23:00', 'UNAVAILABLE', now())`,
+        [s, third!.id, day, day === 1 ? '09:00' : '00:00'],
+      );
+    }
+    const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === post7b)!;
+    const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: post7b, teacherId: third!.id, minutes: 60, nth: brick.nth }], mayMove: { max: 1 } } as never, admin);
+    assert.equal(proposal.placed.length, 1, JSON.stringify(proposal.left));
+    assert.deepEqual(proposal.moved.map((entry) => [entry.lessonId, entry.to.dayOfWeek !== 1]), [[movable, true]], 'the lesson at the brick\'s time leaves the day');
+    const clock = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+    const applied = await fill.apply(
+      {
+        academicYearId: year,
+        basis: proposal.basis,
+        items: proposal.placed.map((entry) => ({
+          key: entry.key,
+          dayOfWeek: entry.dayOfWeek,
+          startTime: clock(entry.startMinutes),
+          roomId: entry.roomId,
+          moves: proposal.moved.filter((move) => move.forBrick === entry.key).map((move) => ({ lessonId: move.lessonId, dayOfWeek: move.to.dayOfWeek, startTime: clock(move.to.startMinutes), roomId: move.to.roomId })),
+        })),
+      } as never,
+      admin,
+    );
+    assert.deepEqual(applied.moved, [movable]);
+    const days = await all<{ day: number; n: number }>(`SELECT "dayOfWeek" AS day, count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "isParked" = false GROUP BY 1 ORDER BY 1`, [g7b]);
+    assert.deepEqual(days.map((entry) => entry.n).sort(), [1, 2], JSON.stringify(days));
+    assert.equal(days.find((entry) => entry.day === 1)!.n, 2, 'Monday holds two, as before: one left and the brick came');
   });
 }
 
