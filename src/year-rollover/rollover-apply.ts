@@ -5,6 +5,7 @@ import { dutySlotConstraintData } from '../staffing/duty-slot';
 import type { RolloverWrites } from './rollover-plan';
 import { ROLLOVER_STEP_ORDER, type RolloverStepName } from './rollover-registry';
 import type { StaffingWrites } from './rollover-staffing';
+import { insertInPieces } from '../common/insert-pieces';
 
 /**
  * The rollover's writes, one step per carried table, in ROLLOVER_STEP_ORDER.
@@ -182,24 +183,25 @@ export const ROLLOVER_STEPS: Record<RolloverStepName, (context: StepContext) => 
         recurrence: row.recurrence,
         startDate: day(row.startDate),
         endDate: day(row.endDate),
-        // Only a row in a block names one. One INSERT for every row, so the
-        // block trigger judges each block as it stands once all are in.
+        // Only a row in a block names one. A block's rows are in one INSERT, so
+        // the block trigger judges each block as it stands once all are in.
         ...(row.blockKey ? { blockId: blockOf(context, row.blockKey) } : {}),
       }));
     // Delade lektioner: the shares need their rows' new ids, so a year that
     // has any reads them back — by (group, subject), the row's unique key in
     // its year — and writes the shares after, as the trigger wants them. A
-    // year with none writes the one INSERT it always wrote.
+    // year with none writes the INSERT of the rows and nothing after it.
+    // Written in pieces, a block's rows in one (insert-pieces.ts).
+    const inBlock = (row: (typeof data)[number]) => ('blockId' in row ? (row.blockId as string) : null);
     const shared = context.writes.requirements.filter((row) => (row.shares ?? []).length > 0);
     if (shared.length === 0) {
-      const { count } = await context.tx.teachingRequirement.createMany({ data });
-      context.counts.requirements = count;
+      const written = await insertInPieces(data, (piece) => context.tx.teachingRequirement.createMany({ data: piece }), inBlock);
+      context.counts.requirements = written.reduce((sum, { count }) => sum + count, 0);
       return;
     }
-    const created = await context.tx.teachingRequirement.createManyAndReturn({
-      data,
-      select: { id: true, studentGroupId: true, subjectId: true },
-    });
+    const created = (
+      await insertInPieces(data, (piece) => context.tx.teachingRequirement.createManyAndReturn({ data: piece, select: { id: true, studentGroupId: true, subjectId: true } }), inBlock)
+    ).flat();
     context.counts.requirements = created.length;
     const idOf = new Map(created.map((row) => [`${row.studentGroupId}:${row.subjectId}`, row.id]));
     await context.tx.teachingRequirementShare.createMany({

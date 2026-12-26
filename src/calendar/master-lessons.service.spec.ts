@@ -5659,6 +5659,18 @@ describe('MasterLessonsService', () => {
     });
   });
 
+  describe('handedOverIn (Lås upp of the machine’s placed lessons)', () => {
+    it('writes a whole school’s change log in pieces of 250 (docs/DEPLOYMENT.md §5.5), one row for each lesson', async () => {
+      const lessons = Array.from({ length: 260 }, (_, n) => ({ id: `lesson-${n}`, isLocked: true, isGenerated: false }));
+
+      await service.handedOverIn(tx as never, 'school-1', 'year-1', lessons, testUser(), 'DIRECT');
+
+      const pieces = tx.scheduleChangeLog.createMany.mock.calls.map((call) => (call[0] as { data: { masterLessonId: string }[] }).data);
+      expect(pieces.map((piece) => piece.length)).toEqual([250, 10]);
+      expect(pieces.flat().map((entry) => entry.masterLessonId)).toEqual(lessons.map((entry) => entry.id));
+    });
+  });
+
   describe('recreatedIn (the Ångra of Ta bort i mängd puts lessons back under their own ids, g683c)', () => {
     it('writes a CREATE entry for each lesson put back, read as it stands, and tells the school once, as the draft it is in Utkast', async () => {
       tx.masterLesson.findMany.mockResolvedValue([lessonRecord()]);
