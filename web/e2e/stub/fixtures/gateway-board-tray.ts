@@ -69,4 +69,9 @@ function lay(context: GatewayContext): unknown {
   };
 }
 
-export const boardTrayRoutes: GatewayRoute[] = [route("GET", "/api/v1/board-tray", tray), route("POST", "/api/v1/board-tray/lay", lay)];
+// Lägg ett första schema (F1c): no run in the fixture school. The board's button reads it at mount.
+export const boardTrayRoutes: GatewayRoute[] = [
+  route("GET", "/api/v1/board-tray", tray),
+  route("POST", "/api/v1/board-tray/lay", lay),
+  route("GET", "/api/v1/first-schedule", () => ({ run: null })),
+];

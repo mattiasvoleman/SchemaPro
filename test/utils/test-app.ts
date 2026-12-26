@@ -45,6 +45,7 @@ import { RequirementPlacementsModule } from '../../src/requirement-placements/re
 import { CalendarModule } from '../../src/calendar/calendar.module';
 import { SwapsModule } from '../../src/swaps/swaps.module';
 import { FirstScheduleModule } from '../../src/first-schedule/first-schedule.module';
+import { TeacherHandoverModule } from '../../src/teacher-handover/teacher-handover.module';
 import { UsersModule } from '../../src/users/users.module';
 import { ImportModule } from '../../src/import/import.module';
 import { ImportTemplatesModule } from '../../src/import-templates/import-templates.module';
@@ -196,6 +197,7 @@ export const FEATURE_MODULES = [
   CalendarModule,
   SwapsModule,
   FirstScheduleModule,
+  TeacherHandoverModule,
   RoomBookingsModule,
   LocalModule,
   StaffingModule,

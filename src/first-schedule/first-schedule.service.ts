@@ -62,7 +62,10 @@ export interface FirstScheduleView {
   rounds: number;
   roundGrade: number | null;
   total: number;
+  /** The lessons on the board, whoever laid them; `placed` is the run's own. */
   laid: number;
+  /** The lessons this run put on the board, those it laid back from the tray among them: what *Ångra allt* takes off it. */
+  placed: number;
   moved: number;
   leftover: Leftover[] | null;
   stopReason: string | null;
@@ -372,6 +375,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
           roundGrade: row.roundGrade,
           total: row.total,
           laid: row.laid,
+          placed: Object.keys((row.ownLessons ?? {}) as Record<string, string>).length,
           moved: row.moved,
           leftover: row.leftover === null ? null : (row.leftover as unknown as Leftover[]),
           stopReason: row.stopReason,

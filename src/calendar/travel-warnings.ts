@@ -48,7 +48,16 @@ export interface TravelWarning {
     /** The other lesson: its subject, and its times as HH:MM–HH:MM. */
     other: string;
     time: string;
+    /** The weekday (1 = Monday), where the warning stands in a list of several days' walks (Pröva en överlämning). A hand edit's is of the edited lesson's day and has none. */
+    dayOfWeek?: number;
   };
+}
+
+/** A warning and the two lessons its walk is between, the earlier and the later: found from either of them, the same walk has the same two. */
+export interface FoundWalk {
+  warning: TravelWarning;
+  fromLessonId: string;
+  toLessonId: string;
 }
 
 /** The weeks a lesson runs: its parity and its Från and Till (yyyy-mm-dd, inclusive). */
@@ -121,23 +130,36 @@ export function travelWarningsOf(
   target: TravelDayLesson,
   day: readonly TravelDayLesson[],
 ): TravelWarning[] {
+  return travelWalksOf(context, target, day).map((walk) => walk.warning);
+}
+
+/** The warnings of one lesson's walks, each with the two lessons it is between. */
+export function travelWalksOf(
+  context: TravelWarningContext,
+  target: TravelDayLesson,
+  day: readonly TravelDayLesson[],
+): FoundWalk[] {
   const { map } = context;
   if (target.roomId === null || !map.siteOfRoom.has(target.roomId)) return [];
   const meeting = day.filter((other) => other.id !== target.id && context.weeksMeet(target, other));
-  const warnings: TravelWarning[] = [];
+  const walks: FoundWalk[] = [];
   const say = (party: 'TEACHER' | 'PUPILS', name: string, breach: TravelBreach<TravelDayLesson>) => {
     const other = breach.from.id === target.id ? breach.to : breach.from;
-    warnings.push({
-      code: TRAVEL_TIME_SHORT,
-      params: {
-        party,
-        name,
-        from: map.nameOf.get(breach.walk.fromSite) ?? '',
-        to: map.nameOf.get(breach.walk.toSite) ?? '',
-        minutes: breach.walk.minutes,
-        gap: breach.gap,
-        other: other.subjectName,
-        time: `${hhmm(other.start)}–${hhmm(other.end)}`,
+    walks.push({
+      fromLessonId: breach.from.id,
+      toLessonId: breach.to.id,
+      warning: {
+        code: TRAVEL_TIME_SHORT,
+        params: {
+          party,
+          name,
+          from: map.nameOf.get(breach.walk.fromSite) ?? '',
+          to: map.nameOf.get(breach.walk.toSite) ?? '',
+          minutes: breach.walk.minutes,
+          gap: breach.gap,
+          other: other.subjectName,
+          time: `${hhmm(other.start)}–${hhmm(other.end)}`,
+        },
       },
     });
   };
@@ -174,8 +196,8 @@ export function travelWarningsOf(
   }
 
   const seen = new Set<string>();
-  return warnings.filter((warning) => {
-    const key = JSON.stringify(warning.params);
+  return walks.filter((walk) => {
+    const key = JSON.stringify(walk.warning.params);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

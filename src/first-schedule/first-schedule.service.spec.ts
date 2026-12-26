@@ -766,7 +766,10 @@ describe('the panel’s read', () => {
   it('offers Ångra allt on an ended run while the year holds what it left', async () => {
     const { h, result } = await read(rowOf());
     expect(hashes(h)).toHaveLength(1);
-    expect(result.run).toMatchObject({ canUndo: true, canContinue: false, changed: null, versionId: 'version', createdAt: '2026-12-25T10:00:00.000Z' });
+    expect(result.run).toMatchObject({ canUndo: true, canContinue: false, changed: null, versionId: 'version', createdAt: '2026-12-25T10:00:00.000Z', placed: 0 });
+    // What the run itself put on the board is counted from the lessons it owns.
+    const own = await read(rowOf({ status: 'STOPPED', ownLessons: { a: 'd', b: 'e' } }));
+    expect(own.result.run).toMatchObject({ placed: 2 });
   });
 
   it('says who wrote last and when, when the year is another', async () => {

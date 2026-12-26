@@ -144,6 +144,18 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Lägg det som blev över, pass för pass": "fillDialog.layPasses",
   "Fråga motorn": "fillDialog.ask",
   "Gör plats": "swaps.dropOffers.room",
+  // 3.9, the run that lays a first schedule in the background (F1d): the button, the panel and what it says of itself.
+  "Lägg ett första schema": "firstSchedule.title",
+  "Första schemat": "firstSchedule.button",
+  "Får även flytta lektioner som redan låg": "firstSchedule.mayMove",
+  Starta: "firstSchedule.start",
+  Stoppa: "firstSchedule.stop",
+  "Det som inte lades": "firstSchedule.leftTitle",
+  Fortsätt: "firstSchedule.continue",
+  "Ny körning": "firstSchedule.startNew",
+  "Ångra allt": "firstSchedule.undo",
+  Tillbaka: "firstSchedule.back",
+  Versioner: "timetable.versions",
   "Utgå från ett schema": "generate.startTitle",
 };
 
