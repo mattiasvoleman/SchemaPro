@@ -148,6 +148,14 @@ export class HandoverHistory {
     return this.posts.size === 0;
   }
 
+  /** The posts that change teacher after `today` ('YYYY-MM-DD'), each with the next date it does. */
+  upcoming(today: string): Array<{ studentGroupId: string; subjectId: string; fromDate: string }> {
+    return [...this.posts.values()].flatMap(({ post, entries }) => {
+      const next = entries.find((entry) => entry.fromDate > today);
+      return next ? [{ studentGroupId: post.studentGroupId, subjectId: post.subjectId, fromDate: next.fromDate }] : [];
+    });
+  }
+
   /** Each of the lessons as it counts today (seenAsNow). */
   allAsNow<T extends LessonAsLaid>(lessons: readonly T[]): T[] {
     return lessons.map((lesson) => this.seenAsNow(lesson));

@@ -548,3 +548,47 @@ describe("the posts a run would lay in full beside lessons it does not count", (
     expect(screen.queryByText(/weekCheck\.beside/)).toBeNull();
   });
 });
+
+describe("the posts that change teacher from a date ahead", () => {
+  const handovers: WeekCheckResult["handovers"] = [{ groupName: "7A", subjectName: "Matematik", from: "2027-01-11" }];
+  const entry = "weekCheck.handover.entry(Matematik|7A|11 januari 2027)";
+
+  it("names each with its class, subject and date, and says what a run does with the weeks before", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], handovers }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.handover.title(1)")).toBeInTheDocument();
+    expect(within(region).getByText(entry)).toBeInTheDocument();
+    expect(within(region).getByText("weekCheck.handover.body")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks about them before a run on a week that can be laid", () => {
+    render(<WeekCheckPanel {...props(result({ handovers }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleHandover")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.ask.bodyHandover")).toBeInTheDocument();
+    expect(within(dialog).getByText(entry)).toBeInTheDocument();
+  });
+
+  it("keeps the question about too many lessons and shows these under it", () => {
+    const besidePosts: WeekCheckResult["besidePosts"] = [
+      { groupName: "7B", subjectName: "Engelska", lessons: [{ dayOfWeek: 2, startTime: "10:00", endTime: "11:00", recurrence: "ODD_WEEKS", from: null, to: null }] },
+    ];
+    render(<WeekCheckPanel {...props(result({ handovers, besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleBeside")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.handover.title(1)")).toBeInTheDocument();
+  });
+
+  it("cuts a long list in the question and says how many more", () => {
+    const many = Array.from({ length: 13 }, (_, n) => ({ groupName: `7${n}`, subjectName: "Matematik", from: "2027-01-11" }));
+    render(<WeekCheckPanel {...props(result({ handovers: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(10);
+    expect(within(dialog).getByText("weekCheck.handover.more(3)")).toBeInTheDocument();
+  });
+});
