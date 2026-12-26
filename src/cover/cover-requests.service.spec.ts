@@ -406,6 +406,9 @@ describe('CoverRequestsService', () => {
         warnings: [],
         passNotices: [],
         closedRequests: [],
+        reassigned: [],
+        untaught: [],
+        doubleBooked: [],
       });
     });
 

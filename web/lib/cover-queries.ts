@@ -80,20 +80,39 @@ export function useAbsences(query: AbsenceQuery = {}, enabled = true) {
   });
 }
 
+/** What a cover write says beside what it did: the gateway's CoverService. */
+export interface CoverAnswer {
+  /** Lessons whose notices could not be written (`afterCommit`). */
+  unnotified?: string[];
+  /** Lessons an undo gave another teacher than the one the decision took off, the lesson having changed hands since. */
+  reassigned?: string[];
+  /** Lessons an undo left with nobody, the lesson having no teacher any more. */
+  untaught?: string[];
+  /** Who an undo gave a lesson although they teach another then. */
+  doubleBooked?: Array<{ lessonId: string; teacherId: string }>;
+}
+
 /**
- * What a cover write says of the notices it could not write (`unnotified`, the lessons: the gateway's CoverService.afterCommit). The decision is made and stands; the class, the guardians and
- * the colleagues of those lessons were not told, and the person who decided is told so, for it is they who have to tell them another way. A notice that is lost must not be lost silently.
+ * The decision is made and stands. Where the class, the guardians and the colleagues of some lessons were not told, the person who decided is told so, for it is they who have to tell them
+ * another way: a notice that is lost must not be lost silently. And an undo that could not put the absent back, because the lesson has another teacher now, says who the day got, that the
+ * lesson has nobody, or that the one who got it has another lesson then.
  */
-export function useUnnotifiedWarning(): (result: { unnotified?: string[] } | undefined) => void {
+export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => void {
   const t = useTranslations("coverBoard");
   return (result) => {
-    const count = result?.unnotified?.length ?? 0;
-    if (count > 0) toast.warning(t("unnotified", { count }), { duration: 20_000 });
+    const unnotified = result?.unnotified?.length ?? 0;
+    if (unnotified > 0) toast.warning(t("unnotified", { count: unnotified }), { duration: 20_000 });
+    const reassigned = result?.reassigned?.length ?? 0;
+    if (reassigned > 0) toast.warning(t("reassigned", { count: reassigned }), { duration: 20_000 });
+    const untaught = result?.untaught?.length ?? 0;
+    if (untaught > 0) toast.warning(t("untaught", { count: untaught }), { duration: 20_000 });
+    const doubled = new Set((result?.doubleBooked ?? []).map((entry) => entry.lessonId)).size;
+    if (doubled > 0) toast.warning(t("doubleBooked", { count: doubled }), { duration: 20_000 });
   };
 }
 
 export function useAbsenceActions() {
-  const warn = useUnnotifiedWarning();
+  const warn = useCoverAnswerWarnings();
   const invalidate = useInvalidate();
   const create = useMutation({
     mutationFn: (input: AbsenceInput) => api.post<Absence>("/api/v1/teacher-absences", input),
@@ -101,7 +120,7 @@ export function useAbsenceActions() {
   });
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: AbsencePatch }) =>
-      api.patch<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}`, patch),
+      api.patch<Absence & CoverAnswer>(`/api/v1/teacher-absences/${id}`, patch),
     onSuccess: (result) => {
       warn(result);
       invalidate();
@@ -109,7 +128,7 @@ export function useAbsenceActions() {
   });
   const end = useMutation({
     mutationFn: ({ id, at, undoDecisions }: { id: string; at: string; undoDecisions?: boolean }) =>
-      api.post<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}/end`, {
+      api.post<Absence & CoverAnswer>(`/api/v1/teacher-absences/${id}/end`, {
         at,
         ...(undoDecisions ? { undoDecisions: true } : {}),
       }),
@@ -120,7 +139,7 @@ export function useAbsenceActions() {
   });
   const withdraw = useMutation({
     mutationFn: ({ id, undoDecisions }: { id: string; undoDecisions?: boolean }) =>
-      api.post<Absence & { unnotified?: string[] }>(`/api/v1/teacher-absences/${id}/withdraw`, undoDecisions ? { undoDecisions: true } : {}),
+      api.post<Absence & CoverAnswer>(`/api/v1/teacher-absences/${id}/withdraw`, undoDecisions ? { undoDecisions: true } : {}),
     onSuccess: (result) => {
       warn(result);
       invalidate();
@@ -197,7 +216,7 @@ export function useCoverBoard(from: string, to: string) {
 
 export function useCoverActions() {
   const invalidate = useInvalidate();
-  const warn = useUnnotifiedWarning();
+  const warn = useCoverAnswerWarnings();
   const decide = useMutation({
     mutationFn: ({ lessonId, ...body }: DecisionInput) =>
       api.post<{ lessonId: string; absenceId: string; warnings?: StaffingWarning[]; unnotified?: string[] }>(
@@ -209,14 +228,14 @@ export function useCoverActions() {
   });
   const undo = useMutation({
     mutationFn: ({ lessonId, absenceId }: { lessonId: string; absenceId: string }) =>
-      api.delete<{ lessonId: string; absenceId: string; unnotified?: string[] }>(
+      api.delete<{ lessonId: string; absenceId: string } & CoverAnswer>(
         `/api/v1/cover/lessons/${lessonId}/decision?absenceId=${absenceId}`,
       ),
     onSuccess: warn,
     onSettled: () => invalidate(),
   });
   const bulk = useMutation({
-    mutationFn: (input: BulkInput) => api.post<{ done: number; unnotified?: string[] }>("/api/v1/cover/bulk", input),
+    mutationFn: (input: BulkInput) => api.post<{ done: number } & CoverAnswer>("/api/v1/cover/bulk", input),
     onSuccess: warn,
     onSettled: () => invalidate(),
   });
@@ -292,7 +311,7 @@ export interface ApplyDayAnswer {
 
 export function useApplyProposal() {
   const invalidate = useInvalidate();
-  const warn = useUnnotifiedWarning();
+  const warn = useCoverAnswerWarnings();
   return useMutation({
     mutationFn: ({
       date,
