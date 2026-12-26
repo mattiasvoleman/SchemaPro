@@ -1,3 +1,4 @@
+import { insertInPieces } from '../common/insert-pieces';
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { Role } from '../auth/enums/role.enum';
 import { todayInZone } from '../common/utils/time';
@@ -334,8 +335,9 @@ export async function snapshotMasters(
     extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId),
     studentIds: master.participants.map((entry) => entry.studentId),
   }));
-  const { count } = await tx.publishedLesson.createMany({ data });
-  return count;
+  // Written in pieces (common/insert-pieces.ts): the whole year's lessons in one createMany held the loop 0.4 s for a school of 2 000 pupils.
+  const written = await insertInPieces(data, (piece) => tx.publishedLesson.createMany({ data: piece }));
+  return written.reduce((sum, { count }) => sum + count, 0);
 }
 
 /**
@@ -357,15 +359,14 @@ export async function snapshotSittings(
     orderBy: [{ studentGroupId: 'asc' }, { dayOfWeek: 'asc' }, { startDate: { sort: 'asc', nulls: 'first' } }],
   });
   if (sittings.length === 0) return 0;
-  const { count } = await tx.publishedLunchSitting.createMany({
-    data: sittings.map((sitting) => ({
-      schoolId: publication.schoolId,
-      publicationId: publication.id,
-      academicYearId: publication.academicYearId,
-      ...sitting,
-    })),
-  });
-  return count;
+  const data = sittings.map((sitting) => ({
+    schoolId: publication.schoolId,
+    publicationId: publication.id,
+    academicYearId: publication.academicYearId,
+    ...sitting,
+  }));
+  const written = await insertInPieces(data, (piece) => tx.publishedLunchSitting.createMany({ data: piece }));
+  return written.reduce((sum, { count }) => sum + count, 0);
 }
 
 /** A publication's meals, a row whose group is gone dropped (the live CASCADE). */

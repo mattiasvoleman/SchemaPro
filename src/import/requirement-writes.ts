@@ -1,11 +1,12 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { IMPORT_TEACHING_POST_GONE } from '../common/problems';
+import { INSERT_PIECE_ROWS } from '../common/insert-pieces';
 
 /**
- * The writes of a requirements import, as set statements: one INSERT for the
- * rows the file creates and one UPDATE for each set of columns the file
- * changes, however many rows. The import wrote one statement for every row
+ * The writes of a requirements import, as set statements: one INSERT for each
+ * piece (insert-pieces.ts) of the rows the file creates and one UPDATE for each
+ * set of columns the file changes. The import wrote one statement for every row
  * (R of them, 17 ms each on the way to the production database), and a
  * file of 900 rows ran out of its 15 s.
  *
@@ -42,8 +43,8 @@ export interface UpdatedRequirement {
   values: Partial<Record<UpdatableColumn, unknown>>;
 }
 
-/** Rows per INSERT: well under the driver's parameter limit at the table's width. */
-export const CREATE_CHUNK = 1000;
+/** Rows per INSERT: the pieces of every bulk write (insert-pieces.ts), well under the driver's parameter limit at the table's width. */
+export const CREATE_CHUNK = INSERT_PIECE_ROWS;
 
 const UPDATABLE = {
   teacherId: 'uuid',

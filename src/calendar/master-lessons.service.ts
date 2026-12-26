@@ -12,6 +12,7 @@ import { weeksCanOverlap } from './lesson-recurrence';
 import { meetOnlyInClosedWeeks, readClosedWeeks } from './school-weeks';
 import type { LessonRecurrence } from '@prisma/client';
 import { RealtimeService } from '../realtime/realtime.service';
+import { insertInPieces } from '../common/insert-pieces';
 import { requireSchoolId } from '../common/utils/request-context';
 import { claimYearPublication, enterGrundschemaWrite } from '../publication/publish-mode';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
@@ -2803,8 +2804,9 @@ export class MasterLessonsService {
     user: AuthenticatedUser,
     mode: 'DIRECT' | 'DRAFT',
   ): Promise<void> {
-    await tx.scheduleChangeLog.createMany({
-      data: lessons.map((lesson) => ({
+    // In pieces (common/insert-pieces.ts): a whole school's locked lessons can be handed over at once.
+    await insertInPieces(
+      lessons.map((lesson) => ({
         schoolId,
         academicYearId,
         masterLessonId: lesson.id,
@@ -2813,7 +2815,8 @@ export class MasterLessonsService {
         before: { isLocked: lesson.isLocked, isGenerated: lesson.isGenerated },
         after: { isLocked: false, isGenerated: true },
       })),
-    });
+      (data) => tx.scheduleChangeLog.createMany({ data }),
+    );
     this.announce(tx, schoolId, mode, lessons.map((lesson) => lesson.id));
   }
 
