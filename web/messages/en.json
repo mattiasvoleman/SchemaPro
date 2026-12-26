@@ -14021,6 +14021,7 @@
     "newRunEndsUndo": "Once you start a new run, the previous one can no longer be undone from here. The new run saves its own version Before the first timetable, of the board as it is now.",
     "intro": "The run lays the lessons of the timplan on the board: first year by year, then what was left, and then it makes room for what did not fit. What already stands on the board stays.",
     "introUndo": "You can leave the page while it runs. Everything can be taken back with Undo everything as long as the timetable is as the run left it.",
+    "duration": "In a measurement, a run for a school with about 700 lessons took about ten minutes. Yours may take less or longer.",
     "busyNote": "If somebody works on the board at the same time, the run takes longer.",
     "help": "More about the run, and what each reason means, is in the manual (in Swedish), section 3.9 Ditt första schema.",
     "mayMove": "May also move lessons that already stood",

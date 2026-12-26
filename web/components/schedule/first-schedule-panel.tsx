@@ -284,6 +284,7 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
       {before}
       <p className="max-w-prose text-sm">{t("intro")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
+      <p className="max-w-prose text-sm text-muted-foreground">{t("duration")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("busyNote")}</p>
       {writable ? (
         <div data-writes="SCHEMALAGGNING" className="space-y-2">

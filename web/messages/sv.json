@@ -14021,6 +14021,7 @@
     "newRunEndsUndo": "Startar du en ny körning går den förra inte längre att ångra härifrån. Den nya sparar en egen version Före första schemat, av brädet som det är nu.",
     "intro": "Körningen lägger timplanens lektioner på brädet: först årskurs för årskurs, sedan det som blev över, och sedan görs plats för det som inte fick plats. Det som redan ligger på brädet står kvar.",
     "introUndo": "Du kan lämna sidan medan körningen går. Allt kan tas tillbaka med Ångra allt så länge schemat är som körningen lämnade det.",
+    "duration": "I en mätning tog en körning för en skola med omkring 700 lektioner ungefär tio minuter. Hos er kan den ta kortare eller längre tid.",
     "busyNote": "Arbetar någon på brädet samtidigt tar körningen längre tid.",
     "help": "Mer om körningen, och vad varje skäl betyder, står i handboken, avsnitt 3.9 Ditt första schema.",
     "mayMove": "Får även flytta lektioner som redan låg",

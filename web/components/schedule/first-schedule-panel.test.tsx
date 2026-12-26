@@ -196,6 +196,8 @@ describe("FirstSchedulePanel: while it goes", () => {
   it("says that a board somebody works on makes the run take longer, before it is started and while it goes", async () => {
     mount(null);
     expect(await screen.findByText(sv.firstSchedule.busyNote)).toBeInTheDocument();
+    // And about how long it takes, with no time promised.
+    expect(screen.getByText(sv.firstSchedule.duration)).toBeInTheDocument();
     cleanup();
     mount(run({ status: "RUNNING", phase: "ROOM", round: 1, rounds: 2, finishedAt: null, canUndo: false }));
     await screen.findByTestId("first-schedule-phase");
