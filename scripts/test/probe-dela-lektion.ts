@@ -15,6 +15,8 @@
  *   (sg) egenskapen över slumpade världar: varje datum lektionen kördes på körs av exakt en halva, varje rad ligger på halvan som äger dess datum, och dela och slå ihop
  *        ger tillbaka fönstret och raderna;
  *   (sj) brickorna: en halva som parkerats är bricka med sina egna veckor (ingen ny lektion för postens alla veckor), och lagd tillbaka fullbordar den posten;
+ *   (sk) en genererad, olåst lektion som delas från en vecka eller i en period (med annan lärare, sal eller tid, eller oförändrad): Generera tar inte bort någon del och
+ *        ombeds inte lägga fler; (sk2) Lås upp lämnar ingen del av en delad lektion till motorn, och den hela lektionen igen;
  *   (sh) SS12000: en delning är en delning (aktiviteten A ändras, B är ny, de flyttade händelserna har en ny version) och ingen gravsten, också när måndagen är innevarande
  *        veckas och rader redan hållits (närvaro och logg står kvar på sina rader).
  */
@@ -41,6 +43,8 @@ import type { ConfigService } from '@nestjs/config';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
+import { PRESERVED_FROM_REGENERATION } from '../../src/optimization/preserved-lessons';
+import { FillReleaseService } from '../../src/board-fill/fill-release.service';
 
 type Owner = PrismaClient;
 
@@ -608,6 +612,69 @@ async function main(): Promise<void> {
       await splits.merge({ firstId: a, secondId: split.middle.id }, s.admin);
       await splits.merge({ firstId: a, secondId: three.middle.id }, s.admin);
       assert.deepEqual(await figures(), whole, 'put together again: the same figures');
+    });
+
+    // (sk): a lesson GENERERA laid, unlocked, then changed from a week. (si) above is a locked lesson of the school's own; this is the machine's, whose whole copy the next run deletes.
+    await check('(sk) a generated, unlocked lesson cut from a week (another teacher, room or time, to a week, a middle period, or nothing changed) stays one of the post\'s lessons: Generera deletes no part and is asked for no more', async () => {
+      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
+      const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
+      const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
+      const cases: Array<[string, (s: School, otherRoom: string) => { from: string; to?: string; change?: Record<string, unknown> }]> = [
+        ['from a week, another teacher', (s) => ({ from: MONDAYS[9]!, change: { teacherId: s.secondTeacherId } })],
+        ['from a week, another room', (_s, otherRoom) => ({ from: MONDAYS[9]!, change: { roomId: otherRoom } })],
+        ['from a week, another time', () => ({ from: MONDAYS[9]!, change: { startTime: '13:00', endTime: '14:00' } })],
+        ['from a week, nothing changed', () => ({ from: MONDAYS[9]! })],
+        ['a middle period, another teacher', (s) => ({ from: MONDAYS[9]!, to: MONDAYS[20]!, change: { teacherId: s.secondTeacherId } })],
+        ['to a week from the first, another room', (_s, otherRoom) => ({ from: MONDAYS[0]!, to: MONDAYS[20]!, change: { roomId: otherRoom } })],
+      ];
+      for (const [index, [name, request]] of cases.entries()) {
+        const s = await givenSchool(owner, `k${index}`);
+        const otherRoom = (await owner.room.create({ data: { schoolId: s.schoolId, name: 'sal 2', capacity: 30 } })).id;
+        await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+          VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 3, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
+        const a = await lessonOf(s, { dayOfWeek: 3, extra: { isGenerated: true } });
+        // What the next run would delete, and how many of the post's three it is asked to lay.
+        const next = async () => {
+          const cleared = await owner.masterLesson.count({ where: { academicYearId: s.yearId, NOT: { OR: PRESERVED_FROM_REGENERATION } } });
+          const sent = await api.withRls(s.admin, (tx) => proxy.prepareSchedule(tx, s.yearId, s.admin));
+          assert.equal(sent.ready, true);
+          return { cleared, demand: (sent.demand ?? []).map((entry) => entry.lessonsPerWeek) };
+        };
+        assert.deepEqual(await next(), { cleared: 1, demand: [3] }, `${name}: before the cut the lesson is the machine's, and replaced`);
+        await splits.split(a, request(s, otherRoom) as never, s.admin);
+        assert.ok((await owner.masterLesson.count({ where: { schoolId: s.schoolId } })) >= 2, `${name}: the lesson was cut`);
+        assert.deepEqual(await next(), { cleared: 0, demand: [2] }, `${name}: every part is kept, and together they are one of the three`);
+      }
+    });
+
+    // (sk2): the one way a half can become the machine's again: *Lås upp* (FillReleaseService).
+    await check('(sk2) Lås upp leaves every part of a cut lesson with the school (one part alone would have the post laid for the whole year beside the other), and gives the lesson back once it is whole', async () => {
+      const s = await givenSchool(owner, 'k9');
+      await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+        VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 3, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
+      const a = await lessonOf(s, { dayOfWeek: 3, extra: { isGenerated: true } });
+      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
+      const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
+      const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
+      const demand = async () => ((await api.withRls(s.admin, (tx) => proxy.prepareSchedule(tx, s.yearId, s.admin))).demand ?? []).map((entry) => entry.lessonsPerWeek);
+      const cut = await splits.split(a, { from: MONDAYS[9]!, change: { teacherId: s.secondTeacherId } }, s.admin);
+      assert.deepEqual(await demand(), [2], 'cut: one of the three');
+      const release = new FillReleaseService(api, masters, versions);
+      for (const ids of [[cut.middle.id], [a], [a, cut.middle.id]]) {
+        const answer = await release.release({ academicYearId: s.yearId, lessonIds: ids } as never, s.admin);
+        assert.deepEqual([answer.released, answer.kept.map((entry) => entry.reason)], [0, ids.map(() => 'CUT')], `${ids.length} part(s) asked for`);
+        assert.deepEqual(await demand(), [2], 'and the engine is asked for no more');
+      }
+      await splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin).catch(async () => {
+        // The halves differ in teacher, which a merge refuses: given the same one first.
+        await owner.masterLesson.update({ where: { id: cut.middle.id }, data: { teacherId: s.teacherId, isLocked: false } });
+        await splits.merge({ firstId: a, secondId: cut.middle.id }, s.admin);
+      });
+      const whole = await release.release({ academicYearId: s.yearId, lessonIds: [a] } as never, s.admin);
+      assert.deepEqual([whole.released, whole.kept], [1, []], 'one lesson again, it is the engine\'s to take');
+      assert.deepEqual(await demand(), [3], 'and all three are asked for, this one with them');
     });
 
     // (sj): the half on the tray (E6-2b).

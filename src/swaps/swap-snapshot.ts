@@ -183,6 +183,7 @@ export async function readSwapData(
           recurrence: true,
           startDate: true,
           endDate: true,
+          splitOfId: true,
           subject: { select: { name: true } },
           studentGroup: { select: { name: true } },
           extraGroups: { select: { studentGroupId: true } },
@@ -255,6 +256,8 @@ export async function readSwapData(
   // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
   const lunchYear = lunch === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
   const placementLocks = lunchYear?.placements ?? [];
+  // The lessons another one on the board is cut from: parts of a cut, which Lås upp keeps with the school (releaseKeptReason, CUT).
+  const cutFrom = new Set(lessonRows.map((row) => row.splitOfId));
   const lessons: SwapLesson[] = lessonRows
     .filter((row) => row.dayOfWeek >= 1 && row.dayOfWeek <= WEEKDAY_MAX && row.endTime > row.startTime)
     .map((row) => ({
@@ -284,7 +287,7 @@ export async function readSwapData(
       ...(row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && row.participants.length === 0 ? { placedOnly: true as const } : {}),
       // What Lås upp would leave with the school (a parked lesson is not in this snapshot): the button that hands over the lessons in the way of Gör plats is offered only for the others (E20).
       ...(() => {
-        const kept = releaseKeptReason(row);
+        const kept = releaseKeptReason({ ...row, partOfCut: row.splitOfId !== null || cutFrom.has(row.id) });
         return kept !== null && kept !== 'PARKED' ? { releaseKept: kept } : {};
       })(),
     }));

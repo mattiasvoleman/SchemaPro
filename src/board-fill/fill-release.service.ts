@@ -125,6 +125,8 @@ export class FillReleaseService {
         exemptFrom: true,
         extraGroups: { select: { studentGroupId: true }, take: 1 },
         participants: { select: { studentId: true }, take: 1 },
+        splitOfId: true,
+        halves: { where: { isParked: false }, select: { id: true }, take: 1 },
       },
     });
     // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
@@ -135,7 +137,7 @@ export class FillReleaseService {
     let already = 0;
     for (const row of rows) {
       // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
-      const reason = releaseKeptReason(row);
+      const reason = releaseKeptReason({ ...row, partOfCut: row.splitOfId !== null || row.halves.length > 0 });
       if (reason !== null) kept.push({ lessonId: row.id, reason });
       else if (!row.isLocked && row.isGenerated) already += 1;
       else handedOver.push(row);

@@ -159,7 +159,7 @@ describe('readSwapData', () => {
   });
 
   it('says of each lesson why the hand-over would leave it with the school, by the rule the hand-over itself reads (E20, g768 M2)', async () => {
-    const plain = (over: Record<string, unknown>) => lessonRow({ id: 'x', isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [], extraGroups: [], participants: [], ...over });
+    const plain = (over: Record<string, unknown>) => lessonRow({ id: 'x', isLocked: true, isGenerated: false, fromPlacement: false, exemptFrom: [], extraGroups: [], participants: [], splitOfId: null, ...over });
     const read = async (rows: unknown[]) => (await readSwapData(tx({ masterLesson: { findMany: jest.fn(async () => rows) } }) as never, user, YEAR)).lessons.map((l) => [l.id, l.releaseKept]);
     expect(
       await read([
@@ -168,8 +168,11 @@ describe('readSwapData', () => {
         plain({ id: 'c', exemptFrom: ['LUNCH'] }),
         plain({ id: 'd', participants: [{ studentId: 'p1' }] }),
         plain({ id: 'e', extraGroups: [{ studentGroupId: '7B' }] }),
+        // Cut from a week: the lesson it was cut from, and the part cut off.
+        plain({ id: 'f' }),
+        plain({ id: 'g', splitOfId: 'f' }),
       ]),
-    ).toEqual([['a', undefined], ['b', 'FROM_PLACEMENT'], ['c', 'EXEMPT'], ['d', 'OTHERS'], ['e', 'OTHERS']]);
+    ).toEqual([['a', undefined], ['b', 'FROM_PLACEMENT'], ['c', 'EXEMPT'], ['d', 'OTHERS'], ['e', 'OTHERS'], ['f', 'CUT'], ['g', 'CUT']]);
   });
 
   it('reads the pupils through the year’s basis, for every group the lessons name and every pupil they name', async () => {
