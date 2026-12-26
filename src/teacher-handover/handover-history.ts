@@ -76,6 +76,8 @@ export function splitAtHandovers<T extends SplitRow>(
   entries: readonly HandoverEntry[],
 ): { current: T & { handoverFrom?: string }; past: T[] } {
   if (entries.length === 0) return { current: row, past: [] };
+  // A part of a post that runs the whole year is weighed as its share of the post's own weeks, so that the parts sum to what the post counted before.
+  const whole = row.startDate == null && row.endDate == null ? { partOfWholeYear: true } : {};
   const past: T[] = [];
   let start = row.startDate ?? null;
   let boundary = '';
@@ -92,11 +94,12 @@ export function splitAtHandovers<T extends SplitRow>(
         ...(row.shares !== undefined || shares.length > 0 ? { shares } : {}),
         startDate: start,
         endDate: end,
+        ...whole,
       });
     }
     start = later(start, boundary);
   }
-  return { current: { ...row, startDate: start, handoverFrom: boundary }, past };
+  return { current: { ...row, startDate: start, handoverFrom: boundary, ...whole }, past };
 }
 
 /** A grundschema lesson as the readers have it: its class and subject (the post's key), its teachers, its weekday and the last day it runs. */

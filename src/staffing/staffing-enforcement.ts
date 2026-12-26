@@ -236,6 +236,8 @@ export function mergeRequirement(
     startDate: clampedStart(field('startDate', null), before),
     endDate: field('endDate', null),
     ...(before?.handoverFrom ? { handoverFrom: before.handoverFrom } : {}),
+    // A post given dates of its own by this write is no longer a part of a whole year.
+    ...(before?.partOfWholeYear && !patch.startDate && !patch.endDate ? { partOfWholeYear: true } : {}),
   };
 }
 

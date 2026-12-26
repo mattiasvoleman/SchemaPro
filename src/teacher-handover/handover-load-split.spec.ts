@@ -6,6 +6,8 @@ import { slotPercentOf } from '../staffing/scheduled-load';
 import { buildTeacherLoadReport, countedMinutesByTeacher, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
 import * as projected from '../year-rollover/projected-rosters';
 import { splitAtHandovers, type HandoverEntry } from './handover-history';
+import { handoverInput, splitYearInput } from './handover-load';
+import { handoverPost } from './handover-plan';
 
 /*
  * The load of a post a handover split at a date (V2b): the report, the counted minutes and the slot percentages over `requirements` and `pastRequirements`,
@@ -159,6 +161,112 @@ describe('the split of a handed-over post keeps the year’s total (V2b1)', () =
   );
 });
 
+describe('the split keeps the standardvecka of a post of every other week, whatever the calendar (V2b1)', () => {
+  // With a höstlov as well, the year has more teaching weeks of one parity than of the other: the flat half is what the parts must sum to.
+  const withHostlov = (value: LoadInput): LoadInput => ({
+    ...value,
+    closures: [...value.closures, { startDate: '2026-10-26', endDate: '2026-10-30', minGradeLevel: null, maxGradeLevel: null }],
+  });
+  const weekly = (value: LoadInput, id: string) => buildTeacherLoadReport(value).teachers.find((row) => row.userId === id)?.assignedMinutesPerWeek ?? 0;
+
+  it.each(['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS'] as const)('%s', (recurrence) => {
+    const two = withHostlov(split(post({ recurrence }), { ...handover, fromDate: '2027-01-11' }));
+    const one = withHostlov(input([post({ teacherId: A, recurrence })]));
+    // The report states each teacher's minutes as whole minutes.
+    expect(Math.abs(weekly(two, A) + weekly(two, B) - weekly(one, A))).toBeLessThanOrEqual(1);
+    const counted = countedMinutesByTeacher(two);
+    expect((counted.get(A) ?? 0) + (counted.get(B) ?? 0)).toBeCloseTo(countedMinutesByTeacher(one).get(A)!, 6);
+  });
+});
+
+/** A small seeded generator (mulberry32): the calendars are random and every run makes the same ones. */
+const seeded = (seed: number) => {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/** A läsår with lov of any length and place, a post of any shape on it, and a date to hand it over on: inside the year, or a little outside it. */
+function randomCase(seed: number, coTeachers: readonly (string | null)[]) {
+  const random = seeded(seed);
+  const int = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+  const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+  const dayAfter = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  const year = { startDate: dayAfter('2026-08-10', int(0, 14)), endDate: dayAfter('2027-06-01', int(0, 17)) };
+  const closures = Array.from({ length: int(0, 6) }, () => {
+    const startDate = dayAfter(year.startDate, int(0, 290));
+    const grade = random() < 0.2 ? int(6, 8) : null;
+    return { startDate, endDate: dayAfter(startDate, int(0, 16)), minGradeLevel: grade, maxGradeLevel: grade };
+  });
+  const bounded = random() < 0.25;
+  const row = post({
+    teacherId: A,
+    coTeacherId: pick(coTeachers),
+    lessonsPerWeek: int(1, 6),
+    minutesPerLesson: pick([30, 40, 45, 50, 60, 75, 80]),
+    teacherLoadPercent: pick([100, 80, 50, 35]),
+    coTeacherLoadPercent: pick([100, 50, 35, 25]),
+    recurrence: pick(['ALL_WEEKS', 'ODD_WEEKS', 'EVEN_WEEKS']),
+    ...(bounded ? { startDate: dayAfter(year.startDate, int(0, 60)), endDate: dayAfter(year.endDate, -int(0, 60)) } : {}),
+  });
+  const fromDate = dayAfter(year.startDate, int(-10, 300));
+  const of = (requirements: LoadRequirement[], pastRequirements?: LoadRequirement[]): LoadInput => ({ ...input(requirements, pastRequirements), year, closures });
+  return { seed, year, row, fromDate, of };
+}
+
+const SEEDS = Array.from({ length: 400 }, (_, index) => index + 1);
+const byTeacher = (counted: Map<string, number>) => [...counted.entries()].map(([id, minutes]) => [id, Number(minutes.toFixed(6))] as const).sort();
+
+describe('the dialog’s split and the report’s are one, on random calendars (V2b1)', () => {
+  it('counts for every teacher what the report counts once the handover is written, and the two who change hands what the post counted', () => {
+    for (const seed of SEEDS) {
+      const { row, fromDate, of } = randomCase(seed, [null, CO]);
+      const before = of([row]);
+      const ids = new Set([row.id]);
+      const none = new Set<string>();
+      const after = handoverInput({ input: before, fromId: A, toId: B, requirementIds: ids, duties: [], dutyIds: none, shifts: [], shiftIds: none, inactiveFrom: new Map(), fromDate });
+      const dialog = splitYearInput(before, after, ids, fromDate);
+      const { current, past } = splitAtHandovers(handoverPost(row, A, B), [{ ...handover, fromDate, beforeTeacherId: row.teacherId, beforeCoTeacherId: row.coTeacherId }]);
+      const report = of([current], past);
+
+      expect([seed, byTeacher(countedMinutesByTeacher(dialog))]).toEqual([seed, byTeacher(countedMinutesByTeacher(report))]);
+      expect([seed, buildTeacherLoadReport(dialog)]).toEqual([seed, buildTeacherLoadReport(report)]);
+
+      const counted = countedMinutesByTeacher(report);
+      const whole = countedMinutesByTeacher(before);
+      expect([seed, Number(((counted.get(A) ?? 0) + (counted.get(B) ?? 0)).toFixed(6))]).toEqual([seed, Number((whole.get(A) ?? 0).toFixed(6))]);
+    }
+  });
+});
+
+// Rounded part by part, a minute or a tenth of an hour moved in three of ten such calendars. What is left is a post that itself stands on an exact half, where the
+// floats tip the whole one way and the parts the other: by a tenth of an hour here, which is why the hours are held to the tenth and the minutes exactly.
+describe('a co-teacher the handover does not touch (V2b1)', () => {
+  it('reads the same figures after it as before it, a line’s rounded once', () => {
+    for (const seed of SEEDS) {
+      const { row, fromDate, of } = randomCase(seed, [CO]);
+      const { current, past } = splitAtHandovers(handoverPost(row, A, B), [{ ...handover, fromDate, beforeTeacherId: A, beforeCoTeacherId: CO }]);
+      const figures = (value: LoadInput) => {
+        const teacher = buildTeacherLoadReport(value).teachers.find((t) => t.userId === CO)!;
+        const [line] = teacher.assignments;
+        return {
+          minutes: [teacher.assignedMinutesPerWeek, teacher.countedMinutesPerWeek, teacher.subjects[0]!.minutesPerWeek, line!.lessonMinutesPerWeek, line!.timeMinutesPerWeek, line!.minutesPerWeek],
+          hours: [teacher.annual.assignedHoursPerYear, line!.hoursPerYear],
+          lines: teacher.assignments.length,
+        };
+      };
+      const before = figures(of([row]));
+      const after = figures(of([current], past));
+      expect([seed, after.lines, after.minutes]).toEqual([seed, before.lines, before.minutes]);
+      after.hours.forEach((hours, index) => expect(Math.abs(hours - before.hours[index]!)).toBeLessThanOrEqual(0.1 + 1e-9));
+    }
+  });
+});
+
 describe('a handover’s date outside the läsår, as it is when the year’s dates were changed after it (V2b1)', () => {
   const minutes = (fromDate: string) => {
     const counted = countedMinutesByTeacher(split(post(), { ...handover, fromDate }));
@@ -208,6 +316,18 @@ describe('readLoadInput on a handed-over post (a DATED reader)', () => {
     tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([{ requirementId: 'post-1', fromDate: new Date('2027-01-11'), fromTeacherId: A, toTeacherId: B, beforeTeacherId: A, beforeCoTeacherId: null, shares: [] }]);
     return (await readLoadInput(tx as never, { role: 'SCHOOL_ADMIN' } as never, YEAR_ID, 'school-1'))!.input;
   };
+
+  it('gives each post its own history and no other’s', async () => {
+    const tx = createTxMock();
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ startDate: new Date('2026-08-17'), endDate: new Date('2027-06-11'), isActive: true, predecessorId: null, gradeNumbering: 'NIOARIG', _count: { supervisionShifts: 0 } });
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([stored(1), { ...stored(0), id: 'post-2', studentGroupId: '7b', teacherId: CO, studentGroup: { name: '7B', gradeLevel: 7 } }]);
+    tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([{ requirementId: 'post-1', fromDate: new Date('2027-01-11'), fromTeacherId: A, toTeacherId: B, beforeTeacherId: A, beforeCoTeacherId: null, shares: [] }]);
+    const out = (await readLoadInput(tx as never, { role: 'SCHOOL_ADMIN' } as never, YEAR_ID, 'school-1'))!.input;
+    expect(out.requirements.find((row) => row.id === 'post-2')).toEqual(expect.objectContaining({ teacherId: CO, startDate: null }));
+    expect(out.pastRequirements!.map((row) => row.id)).toEqual(['post-1']);
+    // The history is read oldest first: the split and the chain of successors are built in that order.
+    expect(tx['teacherHandoverPost']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ fromDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] }));
+  });
 
   it('splits the post with a row and leaves it whole without one', async () => {
     const without = await read(0);

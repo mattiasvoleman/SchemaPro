@@ -296,6 +296,8 @@ export interface LoadRequirement extends TeachingPeriod {
    * startDate is that date or later; a write that sets an earlier start keeps it (mergeRequirement), since the weeks before are pastRequirements'.
    */
   handoverFrom?: string;
+  /** A part of a post that ran the whole year before a handover split it (splitAtHandovers): see standardWeekWeight. */
+  partOfWholeYear?: boolean;
 }
 
 /** One uppdrag of the year: what it costs a week, whether it is teaching, and when it runs. */
@@ -423,7 +425,7 @@ export interface TeacherAssignment {
 
 /**
  * A post named twice for one teacher and role (the medlärare a handover did not move, or the lead who came back) is one line: the minutes of both
- * stretches of it, and the dates that cover both. An open end is the year's and stays open.
+ * stretches of it, and the dates that cover both. An open end is the year's and stays open. Both come unrounded (roundedAssignment rounds the line once).
  */
 function mergeAssignment(held: TeacherAssignment, part: TeacherAssignment): void {
   held.startDate = held.startDate === null || part.startDate === null ? null : held.startDate < part.startDate ? held.startDate : part.startDate;
@@ -431,7 +433,28 @@ function mergeAssignment(held: TeacherAssignment, part: TeacherAssignment): void
   held.lessonMinutesPerWeek += part.lessonMinutesPerWeek;
   held.timeMinutesPerWeek += part.timeMinutesPerWeek;
   held.minutesPerWeek += part.minutesPerWeek;
-  held.hoursPerYear = round1(held.hoursPerYear + part.hoursPerYear);
+  held.hoursPerYear += part.hoursPerYear;
+}
+
+/**
+ * A post split at a date is summed from its parts, and the sum can come out a hair under the half the whole post stood on (33,499999999999996 for 33,5). With
+ * parts in the input, a sum is taken from that hair up before it is rounded, so that a teacher on both sides of the date reads as they did; without them every
+ * figure is as it always was.
+ */
+function overParts(input: Pick<LoadInput, 'pastRequirements'>): (value: number) => number {
+  const hair = input.pastRequirements?.length ? 1e-9 : 0;
+  return (value) => (value > 0 ? value + hair : value);
+}
+
+/** A line as the report states it: its figures are summed over the stretches it was held in, and rounded once. */
+function roundedAssignment(line: TeacherAssignment, summed: (value: number) => number): TeacherAssignment {
+  return {
+    ...line,
+    lessonMinutesPerWeek: Math.round(summed(line.lessonMinutesPerWeek)),
+    timeMinutesPerWeek: Math.round(summed(line.timeMinutesPerWeek)),
+    minutesPerWeek: Math.round(summed(line.minutesPerWeek)),
+    hoursPerYear: round1(summed(line.hoursPerYear)),
+  };
 }
 
 /**
@@ -630,14 +653,17 @@ const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * this lågstadiet studiedag close it", so only school-wide closures apply there.
  */
 export function standardWeekWeight(
-  requirement: TeachingPeriod & { gradeSpan?: GradeSpan | null },
+  requirement: TeachingPeriod & { gradeSpan?: GradeSpan | null; partOfWholeYear?: boolean },
   year: YearBounds,
   closures: ClosedRange[],
 ): number {
-  if (!requirement.startDate && !requirement.endDate) {
-    return (requirement.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS' ? 1 : 0.5;
-  }
+  const flat = (requirement.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS' ? 1 : 0.5;
+  if (!requirement.startDate && !requirement.endDate) return flat;
   const gradeLevel = singleGrade(requirement.gradeSpan ?? null);
+  if (requirement.partOfWholeYear) {
+    const own = teachingWeeks({ recurrence: requirement.recurrence }, year, closures, gradeLevel);
+    return own === 0 ? 0 : (flat * teachingWeeks(requirement, year, closures, gradeLevel)) / own;
+  }
   const yearWeeks = teachingWeeks({}, year, closures, gradeLevel);
   if (yearWeeks === 0) return 0;
   return teachingWeeks(requirement, year, closures, gradeLevel) / yearWeeks;
@@ -886,7 +912,7 @@ const within = (period: TeachingPeriod, window: YearBounds): TeachingPeriod => (
  * stretch's teaching weeks, lov subtracted from both, by the same grade rule.
  */
 export function stretchWeight(
-  requirement: TeachingPeriod & { gradeSpan?: GradeSpan | null },
+  requirement: TeachingPeriod & { gradeSpan?: GradeSpan | null; partOfWholeYear?: boolean },
   year: YearBounds,
   window: YearBounds,
   closures: ClosedRange[],
@@ -897,6 +923,13 @@ export function stretchWeight(
   const gradeLevel = singleGrade(requirement.gradeSpan ?? null);
   const frameWeeks = teachingWeeks(window, year, closures, gradeLevel);
   if (frameWeeks === 0) return 0;
+  if (requirement.partOfWholeYear) {
+    const own = teachingWeeks({ ...window, recurrence: requirement.recurrence }, year, closures, gradeLevel);
+    const flat = (requirement.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS' ? 1 : 0.5;
+    // A stretch with none of the post's weeks: the parts share the flat figure by the stretch's weeks, as they sum to it elsewhere.
+    if (own === 0) return (flat * teachingWeeks({ ...within(requirement, window), recurrence: 'ALL_WEEKS' }, year, closures, gradeLevel)) / frameWeeks;
+    return (flat * teachingWeeks(within(requirement, window), year, closures, gradeLevel)) / own;
+  }
   return teachingWeeks(within(requirement, window), year, closures, gradeLevel) / frameWeeks;
 }
 
@@ -953,7 +986,7 @@ function countedInWindow(userId: string, input: StretchInput, window: YearBounds
     if (duty.userId !== userId || !duty.countsAsTeaching) continue;
     counted += dutyMinutesInWindow(duty, input.year, window, input.closures);
   }
-  return counted;
+  return overParts(input)(counted);
 }
 
 /** One stretch of a post with what the target is compared with in it, unrounded. */
@@ -1157,6 +1190,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
 
   // The posts as they are first, so that a teacher named both now and before has one line for the post, in the dates of both (mergeAssignment below).
   const past = new Set(input.pastRequirements ?? []);
+  const summed = overParts(input);
   for (const requirement of everyRequirement(input)) {
     const isPast = past.has(requirement);
     const weeklyMinutes = weeklyMinutesOf(requirement);
@@ -1273,13 +1307,13 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
         recurrence: requirement.recurrence ?? null,
         startDate: requirement.startDate ?? null,
         endDate: requirement.endDate ?? null,
-        lessonMinutesPerWeek: Math.round(charged.lesson),
+        lessonMinutesPerWeek: charged.lesson,
         ...(lessons !== null
           ? { ownLessonsPerWeek: lessons, rowLessonsPerWeek: lessonCountOf(requirement) }
           : {}),
-        timeMinutesPerWeek: Math.round((lesson * percent) / 100),
-        minutesPerWeek: Math.round(standardMinutes),
-        hoursPerYear: round1(annualMinutes / 60),
+        timeMinutesPerWeek: (lesson * percent) / 100,
+        minutesPerWeek: standardMinutes,
+        hoursPerYear: annualMinutes / 60,
       };
       const held = isPast ? acc.assignments.find((other) => other.requirementId === line.requirementId && other.role === line.role) : undefined;
       if (held) {
@@ -1337,8 +1371,8 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
   const tolerance = policy.overAllocationTolerancePercent;
   for (const [userId, acc] of accumulators) {
     const employment = employmentByUser.get(userId) ?? null;
-    const assigned = Math.round(acc.assigned);
-    const counted = acc.assigned + acc.countedDutyMinutes;
+    const assigned = Math.round(summed(acc.assigned));
+    const counted = summed(acc.assigned + acc.countedDutyMinutes);
     teacherMinutesPerWeek += acc.assigned;
     dutyMinutesPerWeek += acc.dutyMinutes;
     // A post that changes during the year is judged stretch by stretch; one
@@ -1370,7 +1404,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
         return {
           subjectId,
           subjectName: subject.subjectName,
-          minutesPerWeek: Math.round(subject.minutes),
+          minutesPerWeek: Math.round(summed(subject.minutes)),
           shareOfTeaching: round4(share),
           percentOfEmployment:
             employment === null ? null : round1(employment.employmentPercent * share),
@@ -1401,7 +1435,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
       requirementCount: acc.requirementCount,
       dutyCount: acc.dutyCount,
       subjects,
-      assignments: acc.assignments.sort(
+      assignments: acc.assignments.map((line) => roundedAssignment(line, summed)).sort(
         (a, b) =>
           byName(a.groupName, b.groupName) ||
           byName(a.subjectName, b.subjectName) ||
@@ -1409,7 +1443,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
           byCode(a.role, b.role),
       ),
       annual: {
-        assignedHoursPerYear: round1(acc.annualMinutes / 60),
+        assignedHoursPerYear: round1(summed(acc.annualMinutes / 60)),
         regulatedHoursPerYear: regulated === null ? null : round1(regulated),
         workDaysPerYear: policy.workDaysPerYear,
         contractKind: employment?.contractKind ?? null,
@@ -1571,5 +1605,7 @@ export function countedMinutesByTeacher(
     }
     if (requirement.coTeacherId !== null) add(requirement.coTeacherId, charged.coTeacher);
   }
+  const summed = overParts(input);
+  for (const [userId, minutes] of counted) counted.set(userId, summed(minutes));
   return counted;
 }

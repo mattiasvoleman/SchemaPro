@@ -96,8 +96,8 @@ describe('splitAtHandovers: the post in the parts it was held in', () => {
 
   it('ends the earlier teacher the day before the Monday and starts the post there', () => {
     const { current, past } = splitAtHandovers(row, [entry({ toTeacherId: C })]);
-    expect(past).toEqual([{ ...row, teacherId: A, startDate: null, endDate: '2027-01-31' }]);
-    expect(current).toEqual({ ...row, startDate: '2027-02-01', handoverFrom: '2027-02-01' });
+    expect(past).toEqual([{ ...row, teacherId: A, startDate: null, endDate: '2027-01-31', partOfWholeYear: true }]);
+    expect(current).toEqual({ ...row, startDate: '2027-02-01', handoverFrom: '2027-02-01', partOfWholeYear: true });
   });
 
   it('gives one part a handover, in a chain', () => {
@@ -203,5 +203,24 @@ describe('HandoverHistory.seenAsNow: a half before the date is the successor’s
     expect(changed.seenAsNow(lesson()).teacherId).toBe(C);
     // Somebody who was not on the earlier version stays themselves.
     expect(changed.seenAsNow(lesson({ teacherId: S })).teacherId).toBe(S);
+  });
+});
+
+describe('the edges of the history (V2b1)', () => {
+  it('leaves a lesson whose last day is the Monday of the cut as it is: it runs into the successor’s weeks', () => {
+    const history = new HandoverHistory([post()], [entry()]);
+    const onTheDay = lesson({ dayOfWeek: 1, endDate: '2027-02-01' });
+    expect(history.seenAsNow(onTheDay)).toBe(onTheDay);
+  });
+
+  it('gives a teacher one place when the half’s co-teacher reads as the same person as its lead', () => {
+    const history = new HandoverHistory([post({ teacherId: B, coTeacherId: B })], [entry({ beforeCoTeacherId: C })]);
+    expect(history.seenAsNow(lesson({ coTeacherId: C }))).toEqual(lesson({ teacherId: B, coTeacherId: null }));
+  });
+
+  it('counts a handover as ahead until its date, not on it', () => {
+    const history = new HandoverHistory([post()], [entry()]);
+    expect(history.upcoming('2027-01-31')).toHaveLength(1);
+    expect(history.upcoming('2027-02-01')).toEqual([]);
   });
 });

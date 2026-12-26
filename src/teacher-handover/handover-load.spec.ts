@@ -1,6 +1,6 @@
 import * as assignmentScope from '../staffing/assignment-scope';
 import { STAFF_TEACHER_NOT_QUALIFIED, type CheckPolicy } from '../staffing/staffing-checks';
-import { DEFAULT_LOAD_POLICY, type LoadEmployment, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
+import { DEFAULT_LOAD_POLICY, everyRequirement, type LoadEmployment, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
 import { fromDateInput, handoverInput, judgeHandover, loadFigureOf, splitYearInput, type HandoverDutyRow, type HandoverShiftRow } from './handover-load';
 
 const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
@@ -262,13 +262,15 @@ describe('what the handover is told', () => {
 });
 
 describe('the whole year as the handover leaves it', () => {
-  const spans = (rows: readonly LoadRequirement[]) => rows.map((row) => [row.id, row.teacherId, row.coTeacherId, row.startDate ?? null, row.endDate ?? null]);
+  // By post and date: the earlier versions lie beside the posts, not between them.
+  const spans = (rows: readonly LoadRequirement[]) =>
+    rows.map((row) => [row.id, row.teacherId, row.coTeacherId, row.startDate ?? null, row.endDate ?? null]).sort((a, b) => `${a[0]} ${a[3] ?? ''}`.localeCompare(`${b[0]} ${b[3] ?? ''}`));
 
   it('splits a row that changes hands at the date, whatever dates it already has', () => {
     const before = input({ requirements: [post('a', FROM), post('b', FROM, { startDate: '2026-09-01', endDate: '2027-05-01' }), post('c', FROM, { startDate: '2027-02-01' }), post('d', TO)] });
     const ids = new Set(['a', 'b', 'c']);
     const split = splitYearInput(before, handoverInput(args({ input: before, requirementIds: ids })), ids, '2027-01-11');
-    expect(spans(split.requirements)).toEqual([
+    expect(spans(everyRequirement(split))).toEqual([
       ['a', FROM, null, null, '2027-01-10'],
       ['a', TO, null, '2027-01-11', null],
       ['b', FROM, null, '2026-09-01', '2027-01-10'],
@@ -276,12 +278,13 @@ describe('the whole year as the handover leaves it', () => {
       ['c', TO, null, '2027-02-01', null],
       ['d', TO, null, null, null],
     ]);
+    expect(spans(split.pastRequirements ?? []).map(([id, teacher]) => [id, teacher])).toEqual([['a', FROM], ['b', FROM]]);
   });
 
   it('does not count twice what the successor already had of a row', () => {
     const before = input({ requirements: [post('a', FROM, { coTeacherId: TO })] });
     const split = splitYearInput(before, handoverInput(args({ input: before, requirementIds: new Set(['a']) })), new Set(['a']), '2027-01-11');
-    expect(spans(split.requirements)).toEqual([
+    expect(spans(everyRequirement(split))).toEqual([
       ['a', FROM, TO, null, '2027-01-10'],
       ['a', TO, null, '2027-01-11', null],
     ]);

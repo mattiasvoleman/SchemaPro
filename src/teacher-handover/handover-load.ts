@@ -23,7 +23,7 @@ import {
   type LoadRequirement,
   type LoadStatus,
 } from '../staffing/teacher-load';
-import { loadBoundary } from './handover-history';
+import { splitAtHandovers } from './handover-history';
 import { dayBefore, datedAction, handoverPost, postRoles, type PostRole } from './handover-plan';
 
 /*
@@ -98,20 +98,33 @@ export function handoverInput(args: HandoverLoadArgs): LoadInput {
 export const fromDateInput = (input: LoadInput, fromDate: string): LoadInput => ({ ...input, year: { ...input.year, startDate: fromDate } });
 
 /**
- * The whole year as the handover really leaves it: a row that changes hands is the old one up to the day before the date and the new one from it. Split at the
- * Monday the report splits at (loadBoundary), so that this is what the report says once the handover is written.
+ * The whole year as the handover really leaves it: a row that changes hands is the old one up to the day before the date and the new one from it. Split by the
+ * function the report splits with (splitAtHandovers), so that this is what the report says once the handover is written: the same Monday, and a part of a post
+ * that runs the whole year weighed as its share of the post.
  */
 export function splitYearInput(before: LoadInput, after: LoadInput, requirementIds: ReadonlySet<string>, fromDate: string): LoadInput {
-  const boundary = loadBoundary(fromDate);
   const changed = new Map(after.requirements.filter((row) => requirementIds.has(row.id)).map((row) => [row.id, row]));
-  const requirements = before.requirements.flatMap((row): LoadRequirement[] => {
+  const past: LoadRequirement[] = [];
+  const requirements = before.requirements.map((row): LoadRequirement => {
     const next = changed.get(row.id);
-    if (!next) return [row];
-    const start = row.startDate && row.startDate > boundary ? row.startDate : boundary;
-    const kept = !row.startDate || row.startDate < boundary ? [{ ...row, endDate: dayBefore(boundary) }] : [];
-    return [...kept, { ...next, startDate: start }];
+    if (!next) return row;
+    const split = splitAtHandovers(next, [
+      {
+        requirementId: row.id,
+        fromDate,
+        // Only the history's readers of lessons ask who it went between; the split reads what the post was before.
+        fromTeacherId: row.teacherId,
+        toTeacherId: next.teacherId,
+        beforeTeacherId: row.teacherId,
+        beforeCoTeacherId: row.coTeacherId,
+        beforeShares: row.shares ?? [],
+      },
+    ]);
+    past.push(...split.past);
+    return split.current;
   });
-  return { ...after, year: before.year, requirements };
+  // Where readLoadInput puts them: the posts as they are, and beside them the earlier versions.
+  return { ...after, year: before.year, requirements, pastRequirements: [...(after.pastRequirements ?? []), ...past] };
 }
 
 export interface LoadFigure {
