@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { FirstSchedulePanel, type FirstSchedulePanelProps } from "./first-schedule-panel";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
-import type { FirstScheduleRun } from "@/lib/first-schedule";
+import { FIRST_SCHEDULE_BUTTON, firstScheduleKey, readInstant, type FirstScheduleRun } from "@/lib/first-schedule";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
 
@@ -64,6 +64,7 @@ function mount(current: FirstScheduleRun | null, over: Partial<FirstSchedulePane
   const guard = vi.fn(async (go: () => Promise<unknown>, _options?: unknown) => go());
   const props: FirstSchedulePanelProps = {
     yearId: "y1",
+    yearName: "2026/2027",
     writable: true,
     groupById: groups,
     subjectById: subjects,
@@ -74,14 +75,18 @@ function mount(current: FirstScheduleRun | null, over: Partial<FirstSchedulePane
     ...over,
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
       <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en}>
+        <button type="button" id={FIRST_SCHEDULE_BUTTON}>
+          toolbar
+        </button>
         <FirstSchedulePanel {...props} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
-  return { props, guard };
+  return { props, guard, client, invalidate };
 }
 
 beforeEach(() => {
@@ -140,7 +145,7 @@ describe("FirstSchedulePanel: starting", () => {
     render(
       <QueryClientProvider client={client}>
         <NextIntlClientProvider locale="sv" messages={sv}>
-          <FirstSchedulePanel yearId="y1" writable groupById={groups} subjectById={subjects} onShowGroup={vi.fn()} onClose={vi.fn()} guard={(go) => go()} onRestored={vi.fn()} />
+          <FirstSchedulePanel yearId="y1" yearName="2026/2027" writable groupById={groups} subjectById={subjects} onShowGroup={vi.fn()} onClose={vi.fn()} guard={(go) => go()} onRestored={vi.fn()} />
         </NextIntlClientProvider>
       </QueryClientProvider>,
     );
@@ -168,8 +173,8 @@ describe("FirstSchedulePanel: while it goes", () => {
     expect(bar.getAttribute("aria-valuemax")).toBe("40");
     expect(screen.getByText("Lagda 12 av 40 lektioner")).toBeInTheDocument();
     expect(screen.getByText(/av Alva Ek\.$/)).toBeInTheDocument();
-    // The state is said politely, and the count is not in what is said.
-    expect(live()).toBe("Lägger omgång 2 av 9, årskurs 7.");
+    // The state is said politely, by its phase: neither the count nor the round, which change every few seconds.
+    expect(live()).toBe(sv.firstSchedule.spoken.ROUNDS);
     fireEvent.click(screen.getByRole("button", { name: "Stoppa" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule/run-1/stop"));
   });
@@ -181,7 +186,7 @@ describe("FirstSchedulePanel: while it goes", () => {
     [{ status: "RUNNING", phase: "ROOM", round: 6, rounds: 11 }, "Gör plats för det som inte fick plats: 6 av 11."],
     [{ status: "RUNNING", phase: "AGAIN", round: 1, rounds: 2, roundGrade: 2 }, "Lägger det som blev över en gång till: omgång 1 av 2, årskurs 2."],
     [{ status: "RUNNING", phase: null }, "Körningen börjar."],
-    [{ status: "PENDING", phase: null }, "Väntar på sin tur. Körningen börjar så snart en annan är klar."],
+    [{ status: "PENDING", phase: null }, "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut."],
     [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
   ] as const)("says %j as '%s'", async (over, sentence) => {
     mount(run({ ...over, finishedAt: null, canUndo: false }));
@@ -241,7 +246,9 @@ describe("FirstSchedulePanel: when it has ended", () => {
     expect(await screen.findByText(sv.firstSchedule.failed.FIRST_SCHEDULE_INTERRUPTED)).toBeInTheDocument();
     cleanup();
     mount(run({ status: "FAILED", errorCode: "SOMETHING_ELSE", canContinue: true }));
-    expect(await screen.findByText("Körningen avbröts (SOMETHING_ELSE). Det som lagts står kvar.")).toBeInTheDocument();
+    // A code the panel has no words for is not shown.
+    expect(await screen.findByText(sv.firstSchedule.failed.OTHER)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("SOMETHING_ELSE");
   });
 
   it("says of a run the board was too busy for that it can be continued, and of a brick whose write was missed that the board changed", async () => {
@@ -275,8 +282,14 @@ describe("FirstSchedulePanel: when it has ended", () => {
     expect((await screen.findByRole("dialog")).textContent).toContain(` ${sentence}`);
   });
 
-  it("says nothing of the calendar when nothing was published since the run began", async () => {
-    mount(run());
+  it("says of the lessons the run moved that a published one moves back in the calendar", async () => {
+    mount(run({ moved: 2 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    expect((await screen.findByRole("dialog")).textContent).toContain("flyttas den tillbaka även i kalendern");
+  });
+
+  it("says nothing of the calendar when nothing was published since the run began and nothing was moved", async () => {
+    mount(run({ moved: 0 }));
     fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
     expect((await screen.findByRole("dialog")).textContent).not.toContain("kalendern");
   });
@@ -307,6 +320,28 @@ describe("FirstSchedulePanel: when it has ended", () => {
     expect(toast.success).toHaveBeenCalledWith("Schemat är som före körningen.");
   });
 
+  it("undoes through the question of Direkt, for the year shown, and says nothing when the answer is no", async () => {
+    post.mockResolvedValue({});
+    const { guard } = mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(guard.mock.calls[0]![1]).toEqual({ change: "firstScheduleUndo", academicYearId: "y1" });
+    cleanup();
+
+    post.mockReset();
+    toast.error.mockReset();
+    const declined = vi.fn(async () => {
+      throw new DirectReachDeclined();
+    });
+    mount(run(), { guard: declined as unknown as FirstSchedulePanelProps["guard"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    await waitFor(() => expect(declined).toHaveBeenCalled());
+    expect(post).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it("asks about hand work in Direkt, sends the count back, and says when nothing was restored", async () => {
     post.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 2, moved: 1, handChanged: 3 }));
     post.mockResolvedValue({});
@@ -333,7 +368,7 @@ describe("FirstSchedulePanel: when it has ended", () => {
   it.each([
     [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: "Bo Berg" } }, /^Ångra allt går inte längre: Bo Berg ändrade schemat 25 dec\./],
     [{ canUndo: false, changed: { at: "2026-12-25T13:20:00.000Z", by: null } }, /^Ångra allt går inte längre: schemat ändrades 25 dec\./],
-    [{ canUndo: false, changed: { at: null, by: null } }, /något annat än körningen ändrade schemat medan den gick/],
+    [{ canUndo: false, changed: { at: null, by: null } }, /^Ångra allt går inte längre: något annat än körningen har ändrat schemat/],
     [{ canUndo: false, versionId: null, placed: 0, moved: 0 }, /^Körningen skrev ingenting/],
     [{ canUndo: false, versionId: null }, /^Versionen Före första schemat har tagits bort/],
     [{ canUndo: false }, /^Ångra allt går inte för den här körningen\.$/],
@@ -355,5 +390,113 @@ describe("FirstSchedulePanel: when it has ended", () => {
     mount(run({ laid: 39, leftover: [{ postId: "p", studentGroupId: "g1", subjectId: "ma", reason: "TIME", count: 1 }] }), {}, "en");
     expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Done. 1 lesson could not be laid.");
     expect(screen.getByRole("button", { name: "Undo everything" })).toBeInTheDocument();
+  });
+});
+
+describe("FirstSchedulePanel: what it says around the run", () => {
+  it("names the school year it speaks of, before a start and while a run goes", async () => {
+    mount(null);
+    expect(await screen.findByText("Läsåret 2026/2027")).toBeInTheDocument();
+    cleanup();
+    mount(run({ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 2, finishedAt: null, canUndo: false }));
+    expect(await screen.findByText("Läsåret 2026/2027")).toBeInTheDocument();
+  });
+
+  it("says that the run cannot be read, and when what it shows was read, and keeps showing it", async () => {
+    const { client } = mount(run({ status: "RUNNING", phase: "ROOM", round: 4, rounds: 61, laid: 12, finishedAt: null, canUndo: false }));
+    await screen.findByTestId("first-schedule-phase");
+    const read = client.getQueryState(firstScheduleKey("y1"))!.dataUpdatedAt;
+    expect(screen.queryByText(/Det går inte att läsa läget/)).toBeNull();
+    get.mockRejectedValue(new ApiError(500, "x", undefined));
+    await client.refetchQueries({ queryKey: firstScheduleKey("y1") });
+    expect(await screen.findByText(`Det går inte att läsa läget just nu. Det du ser lästes ${readInstant(read, "sv")}.`)).toBeInTheDocument();
+    expect(screen.getByText("Lagda 12 av 40 lektioner")).toBeInTheDocument();
+  });
+
+  it("warns before a new run that the previous one can then no longer be undone, and leads back", async () => {
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(screen.getByText(sv.firstSchedule.newRunEndsUndo)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
+    expect(screen.getByRole("button", { name: "Ångra allt" })).toBeInTheDocument();
+    cleanup();
+    // Nothing to lose: no warning. And an undone run has no summary to go back to.
+    mount(run({ canUndo: false }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(screen.queryByText(sv.firstSchedule.newRunEndsUndo)).toBeNull();
+    cleanup();
+    mount(run({ undoneAt: "2026-12-25T14:00:00.000Z", canUndo: false }));
+    await screen.findByRole("button", { name: "Starta" });
+    expect(screen.queryByRole("button", { name: "Tillbaka" })).toBeNull();
+  });
+
+  it("leaves the focus on its heading when the button that was pressed goes, and on the toolbar's button when it is closed", async () => {
+    const heading = () => screen.getByRole("heading", { name: "Lägg ett första schema" });
+    mount(null);
+    fireEvent.click(await screen.findByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    cleanup();
+    mount(run({ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 2, finishedAt: null, canUndo: false }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stoppa" }));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    cleanup();
+    mount(run({ status: "STOPPED", canContinue: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fortsätt" }));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    cleanup();
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(document.activeElement).toBe(heading());
+    screen.getByRole("button", { name: "Tillbaka" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
+    expect(document.activeElement).toBe(heading());
+    fireEvent.click(screen.getByRole("button", { name: "Stäng panelen" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "toolbar" }));
+    cleanup();
+    post.mockResolvedValue({});
+    mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it("reads the board again when it has undone the run", async () => {
+    post.mockResolvedValue({});
+    const { invalidate } = mount(run());
+    fireEvent.click(await screen.findByRole("button", { name: "Ångra allt" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra allt" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    const keys = invalidate.mock.calls.map((call) => (call[0] as { queryKey: string[] }).queryKey[0]);
+    expect(keys).toEqual(expect.arrayContaining(["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions", "firstSchedule"]));
+  });
+
+  it("takes no second press while the first is on its way", async () => {
+    post.mockReturnValue(new Promise(() => undefined));
+    mount(null);
+    const start = await screen.findByRole("button", { name: "Starta" });
+    fireEvent.click(start);
+    await waitFor(() => expect(start).toBeDisabled());
+    cleanup();
+    mount(run({ status: "STOPPED", canContinue: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fortsätt" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ny körning" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Ångra allt" })).toBeDisabled();
+  });
+
+  it("reads the run again after a refusal", async () => {
+    post.mockRejectedValue(new ApiError(409, "x", "FIRST_SCHEDULE_NOT_CONTINUABLE"));
+    mount(run({ status: "STOPPED", canContinue: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Fortsätt" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it("says that nothing was written only of a run that laid and moved nothing, and keeps the sentence of a removed version for a run that cannot go on", async () => {
+    mount(run({ canUndo: false, versionId: null, placed: 0, moved: 3 }));
+    expect((await screen.findByTestId("first-schedule-no-undo")).textContent).toBe(sv.firstSchedule.noUndoNoVersion);
+    cleanup();
+    // Stopped before it saved a version: it can still be continued, so nothing is said to be removed.
+    mount(run({ status: "STOPPED", canContinue: true, canUndo: false, versionId: null, placed: 0, moved: 0 }));
+    expect((await screen.findByTestId("first-schedule-no-undo")).textContent).toBe(sv.firstSchedule.noUndoNothing);
   });
 });

@@ -9623,6 +9623,9 @@ administrator who pressed, every read and write under row-level security. The bo
 4 statements while a run goes (the row alone), 6 once it has ended (7 if something has been published since), 7 after somebody else has written (`scripts/test/probe-forsta-schemat.ts`, fs-h). The hash of the
 year's lessons is taken only of a run that has ended, and at *Ångra allt*.
 
+The route is limited per login (600 a minute, `FirstScheduleThrottlerGuard`) and not per address: the panel asks every three seconds while a run goes, and a school is one
+address. The global guard keeps a ceiling of its own for the route (6 000 a minute per address).
+
 ### 61.3 Deploy order
 
 **The migration first, then the merge**, from a tree that has every applied migration and this one. It adds a type, a table and a function that the running API does not
@@ -9637,6 +9640,7 @@ stays on the board, and the versions stay in Versioner.
 
 ### 61.5 Tests
 
-`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p), through the real services as the API role under row-level security, in the Database job. RLS sections of
+`scripts/test/probe-forsta-schemat.ts` (fs-a) to (fs-p) and `scripts/test/probe-angra-allt-direkt.ts` (*Ångra allt* in Direkt, after a publication), through the real
+services as the API role under row-level security, in the Database job. RLS sections of
 `FirstScheduleRuns` in `scripts/test/rls-policies.sql` and `rls-owner-checks.sql`. Unit: `src/first-schedule/*.spec.ts` (the version-coverage spec holds *Ångra allt*'s
 hash to every field a restore writes); routes: `test/first-schedule.e2e-spec.ts`.

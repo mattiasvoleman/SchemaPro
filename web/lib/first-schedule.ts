@@ -50,6 +50,8 @@ export interface FirstScheduleRun {
 }
 
 export const FIRST_SCHEDULE_KEY = "firstSchedule";
+/** The toolbar's button (first-schedule-head.tsx), which the closed panel gives the focus back to. */
+export const FIRST_SCHEDULE_BUTTON = "first-schedule-button";
 export const firstScheduleKey = (yearId: string) => [FIRST_SCHEDULE_KEY, yearId] as const;
 
 /** How often a going run is read. */
@@ -145,3 +147,7 @@ export function leftRows(leftover: readonly Leftover[], groupName: (id: string) 
 /** "25 dec. 14:05", in the reader's language and the browser's zone. */
 export const runInstant = (instant: string, locale: string): string =>
   new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(instant));
+
+/** "14:05:32": when the run was last read, for a panel whose reads fail. */
+export const readInstant = (ms: number, locale: string): string =>
+  new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(ms));

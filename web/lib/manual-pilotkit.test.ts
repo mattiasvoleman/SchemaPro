@@ -154,6 +154,8 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   Fortsätt: "firstSchedule.continue",
   "Ny körning": "firstSchedule.startNew",
   "Ångra allt": "firstSchedule.undo",
+  "Ångra": "timetable.undo",
+  Tillbaka: "firstSchedule.back",
   Versioner: "timetable.versions",
   "Utgå från ett schema": "generate.startTitle",
 };

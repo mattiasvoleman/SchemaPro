@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
-import { FirstScheduleHead } from "./first-schedule-head";
+import { BOARD_EVERY_MS, FirstScheduleHead } from "./first-schedule-head";
 import { firstScheduleKey, type FirstScheduleRun } from "@/lib/first-schedule";
 import sv from "@/messages/sv.json";
 
@@ -38,15 +38,18 @@ function mount(current: FirstScheduleRun | null, over: { writable?: boolean; ope
   const onBoardChanged = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  const view = render(
+  const drawn = (revision: number) => (
     <QueryClientProvider client={client}>
       <NextIntlClientProvider locale="sv" messages={sv}>
-        <FirstScheduleHead yearId="y1" writable={over.writable ?? true} open={over.open ?? false} onOpen={onOpen} onToggle={onToggle} onBoardChanged={onBoardChanged} />
+        <FirstScheduleHead yearId="y1" revision={revision} writable={over.writable ?? true} open={over.open ?? false} onOpen={onOpen} onToggle={onToggle} onBoardChanged={onBoardChanged} />
       </NextIntlClientProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(drawn(1));
   const read = (next: FirstScheduleRun) => client.setQueryData(firstScheduleKey("y1"), next);
-  return { onOpen, onToggle, onBoardChanged, invalidate, client, read, view };
+  /** The page read the board's lessons again. */
+  const boardRead = (revision: number) => view.rerender(drawn(revision));
+  return { onOpen, onToggle, onBoardChanged, invalidate, client, read, boardRead, view };
 }
 
 const invalidated = (spy: ReturnType<typeof mount>["invalidate"]) => spy.mock.calls.map((call) => (call[0] as { queryKey: string[] }).queryKey[0]);
@@ -55,7 +58,14 @@ beforeEach(() => {
   get.mockReset();
   window.localStorage.clear();
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  focusManager.setFocused(undefined);
+});
+
+/** Time passes, with what react-query and the head have set on the clock. */
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 describe("FirstScheduleHead", () => {
   it("is a button that says what it opens, and toggles the panel", async () => {
@@ -144,5 +154,102 @@ describe("FirstScheduleHead", () => {
     await waitFor(() => expect(onOpen).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Första schemat" }));
     await waitFor(() => expect(window.localStorage.getItem("firstSchedule.closed.run-1.1")).toBe("1"));
+  });
+
+  it("asks about a going run every few seconds, and not about one that has ended", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mount(run());
+    await screen.findByRole("button", { name: "Första schemat: 5 av 40" });
+    const first = get.mock.calls.length;
+    // Seconds written out, not the constant: the panel follows the run, and not once in half a minute.
+    await pass(3_000);
+    expect(get.mock.calls.length).toBe(first + 1);
+    await pass(9_000);
+    expect(get.mock.calls.length).toBe(first + 4);
+    cleanup();
+
+    get.mockClear();
+    mount(ended());
+    await screen.findByRole("button", { name: "Första schemat" });
+    await pass(60_000);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again when the window is looked at again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mount(ended());
+    await screen.findByRole("button", { name: "Första schemat" });
+    await pass(5_000);
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  });
+
+  it("reads the board at most every ten seconds while the run writes, and at once when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { read, invalidate, onBoardChanged } = mount(run());
+    await screen.findByRole("button", { name: "Första schemat: 5 av 40" });
+    await pass(0);
+    invalidate.mockClear();
+    onBoardChanged.mockClear();
+    const boards = () => invalidated(invalidate).filter((key) => key === "masterLessons").length;
+    await act(async () => void read(run({ laid: 6, placed: 6 })));
+    await pass(1_000);
+    await act(async () => void read(run({ laid: 7, placed: 7 })));
+    await pass(0);
+    // The page's undo steps are of another week at once, whenever the board is read.
+    expect(onBoardChanged).toHaveBeenCalledTimes(2);
+    expect(boards()).toBe(0);
+    await pass(BOARD_EVERY_MS);
+    expect(boards()).toBe(1);
+    await act(async () => void read(run({ laid: 8, placed: 8 })));
+    await pass(0);
+    await act(async () => void read(ended({ laid: 8, placed: 8 })));
+    await pass(0);
+    const atTheEnd = boards();
+    expect(atTheEnd).toBeGreaterThan(1);
+    await pass(2 * BOARD_EVERY_MS);
+    expect(boards()).toBe(atTheEnd);
+  });
+
+  it("reads the board again for a write that changed only how many lie on it, or only how many were moved", async () => {
+    for (const change of [{ laid: 6 }, { moved: 1 }]) {
+      const { read, onBoardChanged } = mount(run());
+      await screen.findByRole("button", { name: "Första schemat: 5 av 40" });
+      await waitFor(() => expect(onBoardChanged).toHaveBeenCalledTimes(1));
+      read(run(change));
+      await waitFor(() => expect(onBoardChanged).toHaveBeenCalledTimes(2));
+      cleanup();
+    }
+  });
+
+  it("says no count before the run knows how many lessons there are", async () => {
+    mount(run({ status: "PENDING", total: 0, laid: 0, placed: 0 }));
+    expect(await screen.findByRole("button", { name: "Första schemat" })).toBeInTheDocument();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole("button").textContent).toBe("Första schemat");
+  });
+
+  it("asks the gateway again whether an ended run can be undone when the board has been read anew", async () => {
+    const { boardRead, invalidate, onOpen } = mount(ended({ canUndo: true }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalled());
+    expect(invalidate).not.toHaveBeenCalled();
+    boardRead(2);
+    await waitFor(() => expect(invalidated(invalidate)).toEqual(["firstSchedule"]));
+    cleanup();
+    for (const current of [ended({ canUndo: false }), run({ canUndo: false })]) {
+      const other = mount(current);
+      await screen.findByRole("button");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      other.invalidate.mockClear();
+      other.boardRead(2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(invalidated(other.invalidate)).not.toContain("firstSchedule");
+      cleanup();
+    }
   });
 });

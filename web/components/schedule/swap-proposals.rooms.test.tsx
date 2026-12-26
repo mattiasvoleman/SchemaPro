@@ -456,6 +456,19 @@ describe("Gör plats for a brick: the list asks for it, shows where it is laid, 
     expect(swaps.apply.mutateAsync).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Ångra on a toast of its own when *Föreslå det som blev över* takes the one it stood on", async () => {
+    restore.mockResolvedValue({ restoredLessons: 3, safetyVersionId: "v-2" });
+    const options = await apply();
+    expect(toast.message).not.toHaveBeenCalled();
+    options.cancel!.onClick();
+    const [text, kept] = vi.mocked(toast.message).mock.calls[0]! as unknown as [string, ToastOptions & { duration?: number }];
+    expect(text).toBe("Bytet går fortfarande att ångra.");
+    expect(kept.action?.label).toBe("Ångra");
+    expect(kept.duration).toBeGreaterThan(60_000);
+    kept.action!.onClick();
+    await waitFor(() => expect(restore).toHaveBeenCalledWith("v-1", undefined, "f".repeat(32)));
+  });
+
   it("says where the way back is when the year has been changed since, and asks about hand work before it takes published lessons", async () => {
     restore.mockRejectedValueOnce(new ApiError(409, "x", "RESTORE_CHANGED_SINCE"));
     const changed = await apply();

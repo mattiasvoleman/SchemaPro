@@ -2363,7 +2363,13 @@
     medan den skriver kan ändringen nekas en kort stund: försök igen. Generera,
     att tillämpa ett schemaförslag, att skriva in en generering och att återställa
     en version går inte för läsåret förrän körningen är klar eller stoppad. Ett
-    läsår har en körning åt gången.
+    läsår har en körning åt gången, och panelen säger vilket läsår den gäller.
+    Går det inte att läsa läget säger panelen det, och när det du ser lästes.
+  </p>
+  <p>
+    Brädets <span class="ui">Ångra</span> (5.3) töms varje gång körningen har
+    skrivit på brädet: det du har flyttat för hand under tiden går då inte att
+    ta tillbaka med den.
   </p>
   <p>
     <strong>Arbetar någon på brädet samtidigt</strong> går det bra, men körningen
@@ -2415,7 +2421,7 @@
       <tr data-reason="STANDING_IN_THE_WAY"><td class="k"><em>Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Bara lektioner som körningen inte fick flytta står i vägen, och ingen av dem är låst.</td><td>Får de flyttas: kryssa i rutan och tryck <span class="ui">Starta</span> efter <span class="ui">Ny körning</span>.</td></tr>
       <tr data-reason="LOCKED_IN_THE_WAY"><td class="k"><em>Låsta lektioner står i vägen. Lås upp dem om de får flyttas, kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Det som står i vägen är låst.</td><td>Lås upp det som får flyttas (5.3). Kryssa sedan i rutan i den nya körningen: en upplåst lektion som redan låg flyttas inte utan krysset.</td></tr>
       <tr data-reason="BOARD_CHANGED"><td class="k"><em>Brädet ändrades just när de skulle läggas. Kör igen för resten.</em></td><td>Någon sparade eller publicerade medan körningen skulle skriva de brickorna.</td><td>Kör igen när det är lugnare: <span class="ui">Fortsätt</span> om körningen stoppades, annars <span class="ui">Ny körning</span>.</td></tr>
-      <tr data-reason="NOT_TRIED"><td class="k"><em>Körningen stoppades innan de prövades.</em></td><td>Körningen stoppades innan den kom till de brickorna.</td><td><span class="ui">Fortsätt</span>.</td></tr>
+      <tr data-reason="NOT_TRIED"><td class="k"><em>Hann inte prövas: körningen slutade först, eller så tillkom de medan den gick.</em></td><td>Körningen stoppades innan den kom till de brickorna, eller så lades posterna till medan den gick.</td><td><span class="ui">Fortsätt</span> om körningen stoppades, annars <span class="ui">Ny körning</span>.</td></tr>
     </tbody>
   </table>
   <p>
@@ -2424,7 +2430,9 @@
     förut. <span class="ui">Ny körning</span> lägger det som saknas med brädet som
     det är nu och sparar en ny version. För den är allt som ligger, också det den
     förra lade, lektioner som redan låg, och den förra går inte längre att ångra
-    härifrån. Versionen <em>Före första schemat</em> går inte att ta bort medan
+    härifrån. Panelen säger det innan du startar den, och
+    <span class="ui">Tillbaka</span> går tillbaka till den förra körningens
+    besked. Versionen <em>Före första schemat</em> går inte att ta bort medan
     körningen går. Tas den bort efteråt går körningen varken att ångra eller
     fortsätta.
   </p>
@@ -2432,7 +2440,10 @@
   <p>
     Före den första ändringen sparar körningen versionen <em>Före första
     schemat</em>. <span class="ui">Ångra allt</span> går tillbaka till den, och
-    säger först hur många lektioner som tas bort. Knappen finns för läsårets
+    säger först hur många lektioner som tas bort. Det körningen har flyttat
+    läggs tillbaka, och en flyttad lektion som är publicerad flyttas tillbaka
+    även i kalendern. Har en skola i Direkt inte svarat på frågan om ändringar
+    som når familjerna ställs den här också (5.7). Knappen finns för läsårets
     senaste körning när den har slutat, och bara så länge grundschemat är som
     körningen lämnade det: har någon, också du, ändrat en lektion för hand under
     eller efter körningen erbjuds den inte, och panelen säger varför, och vem och
@@ -2444,7 +2455,7 @@
     också de ändringarna. Efter 30 dagar städas körningen bort, med knappen och
     listan; versionen ligger kvar tills skolan tar bort den. En ångrad körning går
     inte att fortsätta. Brädets <span class="ui">Ångra</span> tar inte tillbaka
-    något körningen har skrivit.
+    något körningen har skrivit; det gör bara <span class="ui">Ångra allt</span>.
   </p>
   <p>
     <strong>Efter körningen.</strong> Lektionerna den lade är olåsta och räknas

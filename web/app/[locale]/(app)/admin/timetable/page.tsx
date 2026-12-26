@@ -578,6 +578,8 @@ export default function TimetablePage() {
   const lunchMode = placingLunch && canPlaceLunch;
   const trayRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<TimetableGridHandle>(null);
+  /** The board's own box, which the first schedule's list of what was left scrolls to. */
+  const boardRef = useRef<HTMLDivElement>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
   // Optional, as in the undoable edits: only the change from a week reads it.
@@ -1477,7 +1479,7 @@ export default function TimetablePage() {
             <Suspense fallback={null}>
               <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
-              <FirstScheduleHead yearId={shownYear.id} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
+              <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
@@ -1565,10 +1567,15 @@ export default function TimetablePage() {
             <FirstSchedulePanel
               key={shownYear.id}
               yearId={shownYear.id}
+              yearName={shownYear.name}
               writable={!readOnly}
               groupById={groupById}
               subjectById={subjectById}
-              onShowGroup={(groupId) => pickFilter(setGroupFilters)([groupId])}
+              onShowGroup={(groupId) => {
+                pickFilter(setGroupFilters)([groupId]);
+                // The board is under the panel's list, often far under it: the class's week is brought into view.
+                boardRef.current?.scrollIntoView({ block: "start" });
+              }}
               onClose={() => setFirstOpen(false)}
               guard={directReach.ask}
               onRestored={afterRestore}
@@ -1742,7 +1749,7 @@ export default function TimetablePage() {
         {besideSaid}
       </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
-      <div className="min-w-0 space-y-4">
+      <div ref={boardRef} className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />

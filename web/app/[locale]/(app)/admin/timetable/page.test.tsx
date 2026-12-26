@@ -4047,6 +4047,49 @@ describe("the state ladder", () => {
     expect(window.location.search).toContain("color=room");
   });
 
+  it("shows the class's week, and brings the board into view, from the panel's list of what was not laid", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      firstSchedule.read.mockResolvedValue({
+        run: {
+          id: "run-1",
+          academicYearId: "y-1",
+          status: "SUCCEEDED",
+          attempt: 1,
+          total: 10,
+          laid: 9,
+          placed: 9,
+          moved: 0,
+          leftover: [{ postId: "p", studentGroupId: "g-42", subjectId: "s-x", reason: "TIME", count: 1 }],
+          startedBy: null,
+          createdAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          undoneAt: null,
+          versionId: "v-1",
+          canContinue: false,
+          canUndo: false,
+          changed: null,
+          publishedSince: null,
+        },
+      });
+      window.history.replaceState({}, "", "/sv/admin/timetable?first=1");
+      const user = userEvent.setup();
+      withClient();
+
+      const panel = await screen.findByRole("region", { name: "firstSchedule.title" }, { timeout: 10_000 });
+      await user.click(await within(panel).findByRole("button", { name: "firstSchedule.showGroup(4.2)" }, { timeout: 10_000 }));
+      expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+      // What came into view is the board, not the panel.
+      const shown = scrolled.mock.contexts.at(-1) as Element;
+      expect(shown.contains(panel)).toBe(false);
+      expect(shown.querySelector("[data-lesson-id], [data-testid]")).not.toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("says the board could not be read when the first read fails", () => {
     state.lessons = undefined;
     state.lessonsFailed = true;

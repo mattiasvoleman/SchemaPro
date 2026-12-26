@@ -17,7 +17,7 @@ import en from "@/messages/en.json";
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post } }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -314,5 +314,36 @@ describe("Gör plats for a brick, from a lay the judge refused", () => {
     expect(post.mock.calls.filter((call) => call[0] === "/api/v1/swaps/suggest")).toHaveLength(1);
     // The apply was rolled back whole: no lesson moved under the page, and its stack of earlier steps is not emptied for it.
     expect(onSwapped).not.toHaveBeenCalled();
+  });
+});
+
+describe("Gör plats for a brick, then Ångra on its toast", () => {
+  it("asks the panel's question before published lessons somebody has worked on are taken, and restores with the count when it is accepted", async () => {
+    // The restore is asked first without a count, refused with the hand work it would take, and then sent with it.
+    let restores = 0;
+    await refusedAt(() => {
+      gateway();
+      const before = post.getMockImplementation()!;
+      post.mockImplementation(async (path: string, body: Record<string, unknown>) => {
+        if (path === "/api/v1/swaps/apply") return { ...((await before(path, body)) as object), after: "f".repeat(32) };
+        if (path === "/api/v1/schedule-versions/v1/restore") {
+          restores += 1;
+          if (restores === 1) throw new ApiError(409, "x", "RESTORE_LOSES_HAND_WORK", { removed: 1, moved: 0, handChanged: 4 });
+          return { restoredLessons: 3, safetyVersionId: "v2" };
+        }
+        return before(path, body);
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gör plats för den här tiden" }));
+    await screen.findByText("1 förslag, de bästa först");
+    fireEvent.click(screen.getByRole("button", { name: "Tillämpa" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    const options = toast.success.mock.calls[0]![1] as { action: { onClick: () => void } };
+    options.action.onClick();
+    fireEvent.click(await screen.findByRole("button", { name: sv.timetable.versionRestoreHandWorkConfirm }));
+    await waitFor(() => expect(restores).toBe(2));
+    expect(post).toHaveBeenLastCalledWith("/api/v1/schedule-versions/v1/restore", { confirmHandChanged: 4, expectedState: "f".repeat(32) });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

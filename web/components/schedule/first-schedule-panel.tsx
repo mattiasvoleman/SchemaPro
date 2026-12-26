@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { X } from "lucide-react";
@@ -13,9 +13,11 @@ import { handWorkOf } from "@/lib/board-fill";
 import { DirectReachDeclined, type DirectReachChange } from "@/lib/direct-reach";
 import {
   continueFirstSchedule,
+  FIRST_SCHEDULE_BUTTON,
   firstScheduleKey,
   isActive,
   leftRows,
+  readInstant,
   rememberClosed,
   runInstant,
   startFirstSchedule,
@@ -31,7 +33,8 @@ import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
  * LÄGG ETT FÖRSTA SCHEMA, THE PANEL (F1c): under the board's toolbar, fetched when it is first opened. It starts a run, says where a going one is, stops it, continues it,
  * undoes it and lists what it left, by class. The run is the gateway's: the panel holds nothing of it that a reload or another computer would lose.
  *
- * The state is said to a screen reader in one polite line that changes with the phase and the end, never with the count of lessons, which would speak every few seconds.
+ * The state is said to a screen reader in one polite line that changes with the phase and the end, never with a round or a count of lessons, which would speak every few seconds.
+ * A button that goes when it is pressed leaves the focus to the panel's heading; closing the panel leaves it to the toolbar's button.
  */
 
 const BOARD_READS = ["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"];
@@ -43,6 +46,8 @@ type Guard = <T>(run: () => Promise<T>, options?: { change?: DirectReachChange; 
 
 export interface FirstSchedulePanelProps {
   yearId: string;
+  /** The year the panel speaks of, by name: the board can be switched with the panel open. */
+  yearName: string;
   /** False for a reader who may not write the board (the läsare): the panel says, and offers nothing. */
   writable: boolean;
   groupById: ReadonlyMap<string, { name: string }>;
@@ -57,8 +62,11 @@ export interface FirstSchedulePanelProps {
 }
 
 export function FirstSchedulePanel(props: FirstSchedulePanelProps) {
-  const { yearId, onClose } = props;
+  const { yearId, yearName, onClose } = props;
   const t = useTranslations("firstSchedule");
+  const locale = useLocale();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = () => heading.current?.focus({ preventScroll: true });
   const query = useFirstSchedule(yearId);
   const run = query.data;
   /** The reader asked to start over while an ended run is shown. */
@@ -68,9 +76,12 @@ export function FirstSchedulePanel(props: FirstSchedulePanelProps) {
   return (
     <section id="first-schedule" aria-labelledby="first-schedule-title" className="space-y-3 rounded-lg border bg-card p-4">
       <div className="flex items-start justify-between gap-2">
-        <h2 id="first-schedule-title" className="text-base font-semibold">
-          {t("title")}
-        </h2>
+        <div>
+          <h2 ref={heading} tabIndex={-1} id="first-schedule-title" className="text-base font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {t("title")}
+          </h2>
+          <p className="text-xs text-muted-foreground">{t("year", { year: yearName })}</p>
+        </div>
         <Button
           type="button"
           variant="ghost"
@@ -79,6 +90,8 @@ export function FirstSchedulePanel(props: FirstSchedulePanelProps) {
           aria-label={t("close")}
           onClick={() => {
             if (run) rememberClosed(run);
+            // The button that opened the panel, which stays in the toolbar.
+            document.getElementById(FIRST_SCHEDULE_BUTTON)?.focus();
             onClose();
           }}
         >
@@ -97,7 +110,28 @@ export function FirstSchedulePanel(props: FirstSchedulePanelProps) {
           {t("reading")}
         </p>
       ) : (
-        <Body {...props} run={run} startOver={startOver} onStartOver={() => run && setAgain(`${run.id}:${run.attempt}`)} />
+        <>
+          {query.isError ? (
+            // The reads go on failing: what is shown is as old as the last answer, and is said to be.
+            <Notice tone="warning">
+              <p>{t("readStale", { time: readInstant(query.dataUpdatedAt, locale) })}</p>
+            </Notice>
+          ) : null}
+          <Body
+            {...props}
+            run={run}
+            startOver={startOver}
+            onStartOver={() => {
+              if (run) setAgain(`${run.id}:${run.attempt}`);
+              focusHeading();
+            }}
+            onBack={() => {
+              setAgain(null);
+              focusHeading();
+            }}
+            focusHeading={focusHeading}
+          />
+        </>
       )}
     </section>
   );
@@ -114,7 +148,9 @@ function Body({
   run,
   startOver,
   onStartOver,
-}: FirstSchedulePanelProps & { run: FirstScheduleRun | null; startOver: boolean; onStartOver: () => void }) {
+  onBack,
+  focusHeading,
+}: FirstSchedulePanelProps & { run: FirstScheduleRun | null; startOver: boolean; onStartOver: () => void; onBack: () => void; focusHeading: () => void }) {
   const t = useTranslations("firstSchedule");
   const tCommon = useTranslations("common");
   const locale = useLocale();
@@ -124,6 +160,11 @@ function Body({
   const [confirming, setConfirming] = useState(false);
 
   const readAgain = () => queryClient.invalidateQueries({ queryKey: firstScheduleKey(yearId) });
+  /** A button that was pressed is gone once the answer is in: the focus goes to the heading, and the run is read again. */
+  const moved = () => {
+    focusHeading();
+    return readAgain();
+  };
   /** A refusal is the gateway's sentence; a no to the question before a change in Direkt is an answer and not a failure. */
   const said = (error: unknown) => {
     if (error instanceof DirectReachDeclined) return;
@@ -133,25 +174,27 @@ function Body({
 
   const start = useMutation({
     mutationFn: () => guard(() => startFirstSchedule(yearId, mayMove), { change: "firstSchedule", academicYearId: yearId }),
-    onSuccess: readAgain,
+    onSuccess: moved,
     onError: said,
   });
-  const stop = useMutation({ mutationFn: (runId: string) => stopFirstSchedule(runId), onSuccess: readAgain, onError: said });
+  const stop = useMutation({ mutationFn: (runId: string) => stopFirstSchedule(runId), onSuccess: moved, onError: said });
   const resume = useMutation({
     mutationFn: (runId: string) => guard(() => continueFirstSchedule(runId), { change: "firstSchedule", academicYearId: yearId }),
-    onSuccess: readAgain,
+    onSuccess: moved,
     onError: said,
   });
   const undo = useMutation({
+    // In Direkt the restore takes and moves published lessons: the school's question comes first here too, as for start and continue.
     mutationFn: async (runId: string) => {
+      const put = (handChanged?: number) => guard(() => undoFirstSchedule(runId, handChanged), { change: "firstScheduleUndo", academicYearId: yearId });
       try {
-        await undoFirstSchedule(runId);
+        await put();
       } catch (error) {
         // In Direkt the restore would take published lessons somebody has worked on: the numbers are shown, and the count sent back (Versioner's question).
         const work = handWorkOf(error);
         if (work === null) throw error;
         if (!(await handWork.ask(work))) return false;
-        await undoFirstSchedule(runId, work.handChanged);
+        await put(work.handChanged);
       }
       return true;
     },
@@ -160,13 +203,13 @@ function Body({
       toast.success(t("undone"));
       for (const key of BOARD_READS) void queryClient.invalidateQueries({ queryKey: [key] });
       onRestored();
-      void readAgain();
+      void moved();
     },
     onError: said,
   });
   const busy = start.isPending || stop.isPending || resume.isPending || undo.isPending;
 
-  const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? phaseText(t, run) : endedText(t, run);
+  const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? spokenPhase(t, run) : endedText(t, run);
 
   return (
     <div className="space-y-3">
@@ -182,7 +225,17 @@ function Body({
           onStart={() => start.mutate()}
           busy={busy}
           writable={writable}
-          before={run?.undoneAt ? <p className="text-sm text-muted-foreground">{t("wasUndone", { time: runInstant(run.undoneAt, locale) })}</p> : null}
+          onBack={startOver && run?.undoneAt === null ? onBack : undefined}
+          before={
+            run?.undoneAt ? (
+              <p className="text-sm text-muted-foreground">{t("wasUndone", { time: runInstant(run.undoneAt, locale) })}</p>
+            ) : startOver && run?.canUndo ? (
+              // *Ångra allt* is the latest run's alone: said before the run that takes it away is started.
+              <Notice tone="warning">
+                <p>{t("newRunEndsUndo")}</p>
+              </Notice>
+            ) : null
+          }
         />
       ) : isActive(run) ? (
         <Progress run={run} onStop={() => stop.mutate(run.id)} busy={busy} writable={writable} />
@@ -224,7 +277,7 @@ function Body({
   );
 }
 
-function StartForm({ mayMove, onMayMove, onStart, busy, writable, before }: { mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
+function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before }: { mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; onBack?: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
   const t = useTranslations("firstSchedule");
   return (
     <div className="space-y-3">
@@ -241,9 +294,16 @@ function StartForm({ mayMove, onMayMove, onStart, busy, writable, before }: { ma
           <p id="first-schedule-move-hint" className="max-w-prose text-xs text-muted-foreground">
             {t("mayMoveHint")}
           </p>
-          <Button type="button" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onStart}>
-            {t("start")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" className="min-h-11 sm:min-h-9" disabled={busy} onClick={onStart}>
+              {t("start")}
+            </Button>
+            {onBack ? (
+              <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" onClick={onBack}>
+                {t("back")}
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>
@@ -260,6 +320,12 @@ function phaseText(t: Words, run: FirstScheduleRun): string {
   if (run.status === "PENDING") return t("waiting");
   if (run.phase === null) return t("starting");
   return t(PHASES[run.phase], { round: run.round, rounds: run.rounds, grade: run.roundGrade === null ? "none" : String(run.roundGrade), pass: run.pass });
+}
+
+/** What a screen reader is told of a going run: the phase, without the round that would be said every few seconds. */
+function spokenPhase(t: Words, run: FirstScheduleRun): string {
+  if (run.status !== "RUNNING" || run.phase === null) return phaseText(t, run);
+  return t(`spoken.${run.phase}`);
 }
 
 /** How an ended run ended, in one sentence. */
@@ -332,7 +398,8 @@ function Summary({
         {endedText(t, run)}
       </p>
       {run.status === "FAILED" ? (
-        <Notice tone="warning">{broken ? t(`failed.${broken}`) : t("failed.OTHER", { code: run.errorCode ?? "?" })}</Notice>
+        // A code the panel has no sentence for is never shown: it says nothing to the reader.
+        <Notice tone="warning">{broken ? t(`failed.${broken}`) : t("failed.OTHER")}</Notice>
       ) : null}
       {run.total > 0 ? <p className="text-sm tabular-nums">{t("result", { laid: run.laid, total: run.total, placed: run.placed, moved: run.moved })}</p> : null}
 
@@ -347,7 +414,7 @@ function Summary({
                   <span className="font-medium">{t("leftRow", { group: row.group, subject: row.subject, count: row.count })}</span>
                   <span className="block text-muted-foreground">{t(`reasons.${row.reason}`, { count: row.count })}</span>
                 </p>
-                <Button type="button" variant="link" size="sm" className="min-h-11 h-auto p-0 sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
+                <Button type="button" variant="link" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal p-0 text-left sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
                   {t("showGroup", { group: row.group })}
                 </Button>
               </li>

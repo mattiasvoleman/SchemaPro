@@ -42,6 +42,8 @@ import { markedBricks } from "@/lib/marked-bricks";
 
 /** How long the applied toast, and with it Ångra, stays up (as after the room optimisation). */
 const UNDO_TOAST_MS = 15_000;
+/** How long Ångra stands on its own after *Föreslå det som blev över* took the toast it stood on: the fill's dialog is over it meanwhile. */
+const UNDO_KEPT_MS = 120_000;
 
 /** The soft rules in the order a school feels them: the pupils' day first. */
 const SOFT_ORDER = ["PUPIL_GAPS", "TEACHER_GAPS", "DISTRIBUTION", "TEACHER_DAY"] as const;
@@ -185,13 +187,24 @@ function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: 
       // A swap that laid a brick is taken back as a whole, by the version before it (undoLaid), and only while nothing else has changed the year since.
       if (result.laid) {
         // The board has changed under what the fill left over (E20): the toast offers *Föreslå det som blev över* again, which lays 0 to 9 more each time (DEPLOYMENT §35.18), on the whole school.
-        const askLeftOver = othersLeft !== false && how.brick ? { label: t("askLeftOver"), onClick: () => markedBricks.askLeftOver(how.brick!.yearId) } : null;
         const after = result.after;
+        // Sonner closes a toast when its second button is pressed, and Ångra with it: the Ångra is put back on a toast of its own (a Ta in that follows makes it stale, which the gateway says).
+        const takeBack = after === undefined ? null : { label: t("undo"), onClick: () => void undoLaid(result.versionId, after, result.removedCalendarLessons) };
+        const askLeftOver =
+          othersLeft !== false && how.brick
+            ? {
+                label: t("askLeftOver"),
+                onClick: () => {
+                  markedBricks.askLeftOver(how.brick!.yearId);
+                  if (takeBack) toast.message(t("undoKept"), { duration: UNDO_KEPT_MS, action: takeBack });
+                },
+              }
+            : null;
         toast.success(t(result.laid.noRoom ? "appliedAndLaidNoRoom" : "appliedAndLaid", { count: proposal.moves.length }), {
           ...(description ? { description } : {}),
           duration: UNDO_TOAST_MS,
-          ...(after !== undefined
-            ? { action: { label: t("undo"), onClick: () => void undoLaid(result.versionId, after, result.removedCalendarLessons) }, ...(askLeftOver ? { cancel: askLeftOver } : {}) }
+          ...(takeBack
+            ? { action: takeBack, ...(askLeftOver ? { cancel: askLeftOver } : {}) }
             : askLeftOver
               ? { action: askLeftOver }
               : {}),
