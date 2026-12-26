@@ -606,17 +606,22 @@ async function main(): Promise<void> {
         const version = await laidSinceSaved(s, svc);
         const laid = await ofLesson(s, s.wednesday);
         await substitute(laid[4]!.id, s);
+        // One has a register and one is cancelled: they stay, are not said as waiting, and do not keep the note alive.
+        const pupil = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Utkast', email: `elev-${randomUUID()}@probe.example.com`, studentGroupId: s.groupId } });
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: laid[1]!.id, studentId: pupil.id } });
+        await owner.calendarLesson.update({ where: { id: laid[2]!.id }, data: { status: 'CANCELLED' } });
+        const stays = [laid[1]!.id, laid[2]!.id];
         await svc.versions.restore(version.id, s.admin);
         assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), laid.map((row) => row.id), 'the calendar is not changed before the publication');
         assert.deepEqual(await trayOf(s), { weeks: [] });
         const state = await svc.drafts.state(s.yearId, s.admin);
-        assert.equal(state.pendingRemovals, laid.length);
+        assert.equal(state.pendingRemovals, laid.length - stays.length);
         await assert.rejects(svc.drafts.switchMode('DIRECT', s.admin), (error: { getResponse(): { code: string } }) => error.getResponse().code === 'PUBLISH_DRAFT_PENDING');
         const outcome = await publishDraft(s, svc);
-        assert.deepEqual(await ofLesson(s, s.wednesday), []);
+        assert.deepEqual((await ofLesson(s, s.wednesday)).map((row) => row.id), stays);
         const gate = outcome.gates.find((item) => item.code === 'PUB_DAY_OPS_LOST')!;
         assert.equal(gate?.count, 1, 'the vikarie is said to be lost');
-        assert.equal(outcome.draft?.removed, laid.length);
+        assert.equal(outcome.draft?.removed, laid.length - stays.length);
         assert.equal(await trayOf(s), null, 'the note is ended');
         assert.equal((await svc.drafts.state(s.yearId, s.admin)).pendingRemovals, 0);
         await svc.drafts.switchMode('DIRECT', s.admin);

@@ -1526,7 +1526,7 @@ async function main(): Promise<void> {
       });
     });
 
-    await check('(t10) a row laid since that has a register stays, in a version that records the weeks and in one saved before', async () => {
+    await check('(t10) a row laid since that has a register, has been held or is cancelled stays, in a version that records the weeks and in one saved before', async () => {
       for (const [suffix, older] of [['pXa', false], ['pXb', true]] as const) {
         await inSchool(suffix, async (s, svc) => {
           await svc.reach.acknowledge(s.admin);
@@ -1540,11 +1540,14 @@ async function main(): Promise<void> {
           }
           await lay(s, svc, s.wednesday, 2, '13:00', '14:00');
           await publish(s, svc);
-          const held = (await rowsUnder(s, s.wednesday))[0]!.id;
+          const [held, past, cancelled] = (await rowsUnder(s, s.wednesday)).map((row) => row.id);
           const pupil = await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'Elev', lastName: 'Aterstall', email: `elev-${MARKER}-${suffix}@probe.example.com`, studentGroupId: s.groupId } });
-          await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: held, studentId: pupil.id } });
+          await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: held!, studentId: pupil.id } });
+          // One was held long ago and one is cancelled: neither is in the recorded weeks, and neither is ever taken.
+          await owner.$executeRaw`UPDATE "CalendarLessons" SET "date" = '2000-01-04', "startsAt" = '2000-01-04T12:00:00Z', "endsAt" = '2000-01-04T13:00:00Z' WHERE "id" = ${past!}::uuid`;
+          await owner.calendarLesson.update({ where: { id: cancelled! }, data: { status: 'CANCELLED' } });
           await svc.versions.restore(version.id, s.admin);
-          assert.deepEqual((await rowsUnder(s, s.wednesday)).map((row) => row.id), [held]);
+          assert.deepEqual((await rowsUnder(s, s.wednesday)).map((row) => row.id), [past, held, cancelled]);
         });
       }
     });
