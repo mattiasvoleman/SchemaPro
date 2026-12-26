@@ -34,7 +34,7 @@ import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
-import { FILL_BLOCKED_BUDGET_MS, whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
+import { FILL_BLOCKED_BUDGET_MS, rulesThatShut, whatStandsInTheWay, type FillBlockedTime, type FillStoppingRule } from './fill-blockers';
 import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
@@ -159,6 +159,11 @@ export interface FillLeftView extends FillBrickView {
    * not the same as a brick the time ran out before it was begun on. The page says the first of them in other words (g536 L-6).
    */
   tried?: boolean;
+  /**
+   * With the reason NO_FREE_START: the board rules that shut the times the brick's teacher and classes are free at (fill-blockers.ts, rulesThatShut), the one that shuts most first. Absent
+   * when lessons or closed hours hold every time.
+   */
+  stoppedBy?: FillStoppingRule[];
   /**
    * With a reason a move can help against (NO_FREE_START, NO_ROOM, JUDGE): the times of the week the fewest lessons hold, and what each of them holds (fill-blockers.ts, E15).
    * Absent when a rule shuts every time, or nothing holds any of them.
@@ -445,20 +450,30 @@ export class BoardFillService {
         const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
         let inTheWay = new Map<string, FillBlockedTime[]>();
+        let stoppedBy = new Map<string, FillStoppingRule[]>();
+        const sentenceDeadline = Date.now() + FILL_BLOCKED_BUDGET_MS;
         try {
+          // The rule that stopped a brick is the cheap question, so it is asked first of the two that share the time.
+          stoppedBy = await rulesThatShut(
+            { ...around, data: { ...around.data, lessons: after } },
+            window,
+            leftEntries.filter((entry) => entry.reason === 'NO_FREE_START').map((entry) => entry.brick),
+            { stepMinutes: 5, starts: 'POINTS', deadline: sentenceDeadline, breathe },
+          );
           inTheWay = await whatStandsInTheWay(
             { ...around, data: { ...around.data, lessons: after } },
             window,
             leftEntries.filter((entry) => MOVABLE_REASONS.has(entry.reason)).map((entry) => entry.brick),
             proposed,
-            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS, breathe },
+            { stepMinutes: 5, starts: 'POINTS', deadline: sentenceDeadline, breathe },
           );
         } catch (error) {
           Logger.warn(`Vad som står i vägen kunde inte läsas för förslaget: ${error instanceof Error ? error.message : String(error)}`, BoardFillService.name);
         }
         for (const entry of leftEntries) {
           const times = inTheWay.get(entry.brick.key);
-          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
+          const rules = stoppedBy.get(entry.brick.key);
+          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(rules ? { stoppedBy: rules } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
         }
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search

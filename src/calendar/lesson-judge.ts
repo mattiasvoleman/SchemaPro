@@ -569,6 +569,8 @@ export async function judgeLessons(
      * Left out, they are a person's own edit: refused when Generera would be, told when only the week as it stands loses it (lunch-break.ts).
      */
     proposal?: boolean;
+    /** A change of many lessons counts "Max lektioner per dag" over the finished week itself: the judge reads no day for it. */
+    capByCaller?: boolean;
     /**
      * Gives the event loop back between items (common/breather.ts), for a caller that asks about many at once from memory: the awaits below are answered without a turn of the loop. A
      * caller that writes leaves it out, so that its transaction is not stretched.
@@ -749,6 +751,7 @@ export async function judgeLessons(
       spansOf: (item) => boardsOfDays.get(item.candidate.dayOfWeek)!.spans,
       reads: options.reads ?? readsOfTransaction(tx),
       held: options.reads,
+      ...(options.capByCaller === true ? { capByCaller: true } : {}),
     });
     for (const [index, { rast, dayCap }] of found) {
       if (options.proposal === true) {

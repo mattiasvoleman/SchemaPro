@@ -82,6 +82,22 @@ afterEach(() => {
   fillPreview.set(null);
 });
 
+describe("the rule that shut a left brick's free times (L2a)", () => {
+  const withRules = { ...PROPOSAL, left: [{ ...brick("k3"), reason: "NO_FREE_START" as const, stoppedBy: ["RAST", "DAY_CAP", "A_NEWER_ONE"] }] };
+
+  it.each([
+    ["sv" as const, "De tider då lärare och klass är lediga stängs av: klassens rast, högsta antalet lektioner per dag."],
+    ["en" as const, null],
+  ])("says the rules under the brick (%s), in the order given, and no code the page has no word for", async (locale, words) => {
+    propose.mockResolvedValue(withRules);
+    view({}, locale);
+    fireEvent.click(await screen.findByRole("button", { name: locale === "sv" ? /^Föreslå$/ : /^Propose$/ }));
+    const line = words ?? en.fillDialog.stoppedBy.replace("{rules}", `${en.fillDialog.stoppingRules.RAST}, ${en.fillDialog.stoppingRules.DAY_CAP}`);
+    expect(await screen.findByText(line)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("A_NEWER_ONE");
+  });
+});
+
 describe("what it asks for", () => {
   it("offers the classes that have a brick left with their counts, and the school, and draws no overlay: the board stays in view", async () => {
     view();

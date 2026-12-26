@@ -138,6 +138,8 @@ interface TimetableGridProps {
   lessons: TimetableLesson[];
   /** Optional dates rendered under each day header (index 0 = Monday). */
   dates?: Date[];
+  /** By ISO weekday: what the day holds against it (lib/day-flags.ts), said under the day's name; on a phone, under the day's buttons for the day shown. */
+  dayNotes?: ReadonlyMap<number, string>;
   onLessonClick?: (lesson: TimetableLesson) => void;
   /**
    * Enables drag-to-move, drag-to-resize and empty-slot clicks: the
@@ -806,6 +808,7 @@ export const TimetableGrid = forwardRef<TimetableGridHandle, TimetableGridProps>
 function TimetableGridInner({
   lessons,
   dates,
+  dayNotes,
   onLessonClick,
   editable = false,
   onLessonChange,
@@ -1553,11 +1556,14 @@ function TimetableGridInner({
                     {date.getDate()}/{date.getMonth() + 1}
                   </div>
                 ) : null}
+                {dayNotes?.get(i + 1) ? <p className="mt-0.5 text-[11px] font-medium leading-tight text-warning-foreground dark:text-warning">{dayNotes.get(i + 1)}</p> : null}
               </div>
             );
           })}
         </div>
         )}
+
+        {narrow && shownDay && dayNotes?.get(shownDay) ? <p className="border-b px-2 py-1 text-xs font-medium text-warning-foreground dark:text-warning">{dayNotes.get(shownDay)}</p> : null}
 
         {/* Body */}
         <div

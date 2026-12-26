@@ -6418,6 +6418,27 @@
       minuter för det stadium som behöver det.
     </p>
   </div>
+  <h4>Brädet håller rasterna och dagstaket</h4>
+  <p>
+    Förslagen på brädet (<em>Lägg det som går</em>, <em>Byten och bytkedjor</em>,
+    <em>Gör plats</em>, <em>Möjliga tider</em> och tiderna som föreslås för en
+    bricka) lägger aldrig en lektion på en rast för klassens årskurs, och låter
+    aldrig en klass få fler lektioner en dag än
+    <span class="ui">Max lektioner per dag och klass</span> (4.4). Rasten räknas
+    som Generera räknar den, avrundad utåt till hela fem minuter: en lektion får
+    börja när rasten slutar och sluta när den börjar.
+  </p>
+  <p>
+    Ändrar du själv går ändringen igenom med en varning, och varningen säger bara
+    det ändringen för in. En dag som redan bryter mot en regel går att ändra i.
+    Lektioner som redan ligger på en rast, och dagar som redan går över, visas i
+    dagens rubrik när klassens vecka visas (<em>2 lektioner på rast</em>,
+    <em>7 lektioner, högst 6</em>), och kontrollen före publicering (5.6) listar
+    dem med en länk till klassens vecka. Det gäller också låsta lektioner:
+    Generera flyttar dem inte och säger ingenting om en låst lektion på en rast, så
+    det är där du hittar den.
+  </p>
+
   <h3 id="s46"><span class="num">4.6</span>Rastvaktsschema</h3>
   <p>
     Gå till <span class="path">Planering › Rastvaktsschema</span>. Här bestämmer du
@@ -8849,7 +8870,7 @@
   <table>
     <thead><tr><th style="width:42%">Dialogen säger</th><th>Det betyder</th></tr></thead>
     <tbody>
-      <tr><td class="k"><em>N fick ingen ledig tid med det som ligger.</em></td><td>Läraren, klassen eller brädet håller varje tid brickan kunde ha. Frigör en tid och föreslå igen, eller lägg brickan själv.</td></tr>
+      <tr><td class="k"><em>N fick ingen ledig tid med det som ligger.</em></td><td>Läraren, klassen eller brädet håller varje tid brickan kunde ha. Finns det tider då lärare och klass är lediga men en regel stänger dem, säger en rad under brickan vilka regler det är: <em>De tider då lärare och klass är lediga stängs av: klassens rast, högsta antalet lektioner per dag.</em> Frigör en tid och föreslå igen, eller lägg brickan själv.</td></tr>
       <tr><td class="k"><em>N fick ingen ledig sal: tid finns, men salarna är upptagna eller stängda.</em></td><td>En tid är ledig för läraren och klassen, men vid varje sådan tid är salarna som reglerna tillåter upptagna eller stängda. Det är salen som tagit slut: frigörs en sal kan brickan läggas.</td></tr>
       <tr><td class="k"><em>N fick inga tider som kontrollen släppte igenom.</em></td><td>Kontrollen är den som prövar en tid mot schemats regler, samma som vid en flytt för hand. Förslaget frågade den om brickans sex bästa tider (alla, om brickan hade färre), och den nekade dem. Har förslagets tid inte tagit slut när varje bricka har prövats frågar det om fler tider för de brickor kontrollen nekade, i den ordning de prövades, så att en bricka prövas på högst 24 tider i allt, de sex första inräknade. Det betyder inte att ingen tid finns: lägg brickan själv och läs vad kontrollen säger om tiden du väljer. Förslaget kan ge upp i förtid: när åtta brickor i rad har prövats på allt de kunde och kontrollen inte släppt igenom någon av dem slutar det fråga om fler, så att inte hela förslagets tid går åt till brickor som kontrollen aldrig släpper igenom. En bricka som läggs börjar om räkningen. Det gäller också en lärare: när tre brickor i rad med samma lärare, och samma medlärare om de har en, har prövats på allt de kunde utan att kontrollen släppt igenom någon, frågar förslaget inte om fler tider för de andra brickorna med samma lärare och medlärare. Läggs en bricka med dem börjar räkningen om. Brickorna blir över med samma skäl som förut.</td></tr>
       <tr><td class="k"><em>N lades inte: skolans regel för Idrott pekar på inga salar som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet), så kan det läggas.</em></td><td>En regel under <span class="ui">Låsta salar</span> på <span class="path">Planering › Tillgänglighet</span> (4.4) pekar på salar som inte finns, på en salstyp skolan inte har, eller på salar som är för små eller av en annan sort än klassen behöver. Raden säger vilket ämne regeln gäller. Ämnena står i bokstavsordning, med å, ä och ö sist, och högst fyra får plats. Är det fler står det <em>och 2 ämnen till</em> efter dem: talet är hur många som inte fick plats. Vet sidan inte ämnets namn står <em>ämnet</em>. Generera nekar hela körningen för en sådan lektion, så förslaget lägger den inte heller <em>utan sal</em>. Rätta regeln under <span class="ui">Låsta salar</span>, och föreslå igen.</td></tr>
@@ -9782,6 +9803,11 @@
       publicerat schema, en giltighet som börjar före i dag eller mitt i en
       vecka, lunch som inte är inställd, klasser utan lunchrast en veckodag
       (räknat på alla lektioner som publiceras, låsta eller inte),
+      lektioner på en rast för klassens årskurs och klassdagar med fler
+      lektioner än <span class="ui">Max lektioner per dag och klass</span> (båda
+      med en länk till klassens vecka; de varnar eller stoppar efter samma val
+      som lunchen, <span class="ui">Lunchrast, raster och högsta antalet
+      lektioner per dag</span>),
       dagsändringar som försvinner,
       halvklasser som har lektioner men inga placerade elever (3.4), avsteg från
       skolans regler i det senast tillämpade schemaförslaget när du godtagit

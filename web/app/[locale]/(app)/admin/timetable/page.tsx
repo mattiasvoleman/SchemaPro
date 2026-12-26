@@ -417,7 +417,7 @@ export default function TimetablePage() {
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
     shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
-    lessonName, resourceBoards, everyWeek,
+    lessonName, resourceBoards, everyWeek, dayNotesFor,
   } = view;
   // In a period a drag is judged on the period's weeks, a block's card as its lessons moved together.
   const validateDrop = period
@@ -1807,6 +1807,7 @@ export default function TimetablePage() {
               <TimetableGrid
                 lessons={board.lessons}
                 dates={week?.dates}
+                dayNotes={groupBy === "group" ? dayNotesFor(board.key) : undefined}
                 editable={!readOnly}
                 board
                 onLessonCommand={handleLessonCommand}
@@ -1834,6 +1835,7 @@ export default function TimetablePage() {
           ref={gridRef}
           lessons={gridLessons}
           dates={week?.dates}
+          dayNotes={onlyGroup !== null ? dayNotesFor(onlyGroup) : undefined}
           editable={!readOnly}
           board
           onLessonCommand={handleLessonCommand}

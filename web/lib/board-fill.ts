@@ -40,10 +40,20 @@ export interface FillPlaced extends FillBrickView {
 export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "LOCK_NO_ROOM", "BLOCK", "NO_TEACHER"] as const;
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
+/** The board rules `stoppedBy` names that the page has words for (the gateway's HardCode without CLASH; board-fill.contract.test.ts). */
+export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "OTHER_SCHOOL"] as const;
+export type FillStoppingRule = (typeof FILL_STOPPING_RULES)[number];
+
+/** The rules of a left brick the page has a word for: a newer gateway's rule is left out and not said as a key. */
+export const stoppingRulesOf = (entry: { stoppedBy?: string[] }): FillStoppingRule[] =>
+  (entry.stoppedBy ?? []).filter((rule): rule is FillStoppingRule => (FILL_STOPPING_RULES as readonly string[]).includes(rule));
+
 export interface FillLeft extends FillBrickView {
   reason: FillLeftReason;
   /** With the reason TIME only: the brick was tried, and the time ran out before the rest of its starts were. Absent for a brick the time ran out before it was begun on. */
   tried?: boolean;
+  /** With the reason NO_FREE_START: the rules that shut the times the teacher and the classes are free at, the one that shuts most first (FILL_STOPPING_RULES). */
+  stoppedBy?: string[];
   /** With a reason a move can help against: the times of the week the fewest lessons hold, and what each of them holds (E15). Absent when a rule shuts every time, nothing holds any, or from an older gateway. */
   inTheWay?: FillBlockedTime[];
 }

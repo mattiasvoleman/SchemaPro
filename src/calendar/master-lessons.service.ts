@@ -310,6 +310,8 @@ export type TeacherDayWarning =
  */
 export interface LessonWriteOptions {
   proposal?: boolean;
+  /** A change of many lessons counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts). */
+  capByCaller?: boolean;
 }
 
 /**
@@ -1114,7 +1116,7 @@ export class MasterLessonsService {
               ...(looseAfter || onlyItsRowKeepsIt(lesson) ? { loose: true } : {}),
             },
           ],
-          { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}) },
+          { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}), ...(options?.capByCaller === true ? { capByCaller: true } : {}) },
         );
         // The exception filter forwards `message` as the problem detail, and a code with flat params beside it.
         if (!verdict!.ok) throw lessonRefusedConflict([{ verdict: verdict! }]);

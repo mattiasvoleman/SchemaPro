@@ -45,6 +45,8 @@ export interface DayRuleInput {
   reads: ConflictReads;
   /** Where the weekday's lessons are kept when the caller's laid lessons are not in the database (the fill); absent for a caller that writes between judgements, which reads them again each time. */
   held?: ConflictReads | undefined;
+  /** The caller counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts), so no day is read for it here. */
+  capByCaller?: boolean;
 }
 
 const dayText = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
@@ -73,8 +75,7 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
   const rasts = await reads.once(`rasts|${world.schoolId}`, async () =>
     tx.rast.findMany({ where: { schoolId: world.schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true } }),
   );
-  const setting = await reads.once(`lunchSetting|${world.schoolId}`, async () => tx.lunchSetting.findUnique({ where: { schoolId: world.schoolId }, select: LUNCH_SETTING_SELECT }));
-  const cap = setting?.maxLessonsPerDayPerGroup ?? null;
+  const cap = input.capByCaller ? null : await dayCapOf(tx, world.schoolId, reads);
 
   const hits: Hit[] = [];
   const entriesOf = new Map<number, DayEntry[]>();
@@ -123,7 +124,8 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
   }
   if (hits.length === 0) return found;
 
-  const named = await tx.studentGroup.findMany({ where: { id: { in: [...new Set(hits.map((hit) => hit.groupId))] } }, select: { id: true, name: true } });
+  // The year's names, once for the transaction: a mass edit asks lesson by lesson, and a statement for each lesson that is told of a rast would be over its budget.
+  const named = await reads.once(`dayRuleNames|${world.academicYearId}`, async () => tx.studentGroup.findMany({ where: { academicYearId: world.academicYearId }, select: { id: true, name: true } }));
   const names = new Map(named.map((group) => [group.id, group.name]));
   for (const hit of hits) {
     const day = items[hit.index]!.candidate.dayOfWeek;
@@ -134,6 +136,54 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
     found.set(hit.index, finding);
   }
   return found;
+}
+
+/** What the days hold, for a change of many lessons that counts the cap before and after itself: the entries of each weekday, read with `reads` (readDayEntries). */
+export async function readCapDays(tx: PrismaClient, world: Pick<JudgeWorld, 'academicYearId' | 'schoolId'>, weekdays: readonly number[], reads: ConflictReads): Promise<Map<number, DayEntry[]>> {
+  const days = new Map<number, DayEntry[]>();
+  for (const weekday of weekdays) days.set(weekday, await readDayEntries(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, weekday }, reads, true));
+  return days;
+}
+
+/**
+ * The days a change of many lessons brought past "Max lektioner per dag" (DAY_CAP_PASSED), asked of the finished week against the week as it stood and not of each lesson as it was written: a
+ * swap of two days is no day brought past the cap, though the first of the two writes holds one too many for a moment.
+ */
+export async function dayCapBrought(
+  tx: PrismaClient,
+  world: Pick<JudgeWorld, 'academicYearId' | 'schoolId'>,
+  reads: ConflictReads,
+  before: ReadonlyMap<number, DayEntry[]>,
+  after: ReadonlyMap<number, DayEntry[]>,
+  cap: number,
+): Promise<DayRuleWarning[]> {
+  let weeksOfTheYear: readonly CapWeek[] | null | undefined;
+  const hits: Array<{ groupId: string; day: number; count: number }> = [];
+  for (const [day, entries] of after) {
+    const had = before.get(day) ?? [];
+    for (const groupId of new Set(entries.flatMap((entry) => entry.groupIds))) {
+      const now = entries.filter((entry) => entry.groupIds.includes(groupId));
+      if (now.length <= cap) continue;
+      const was = had.filter((entry) => entry.groupIds.includes(groupId));
+      const all = [...was, ...now];
+      if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
+        const year = await reads.once(`lunchYear|${world.academicYearId}`, () => readYearSchoolDays(tx, world.academicYearId));
+        weeksOfTheYear = year ? capWeeksOfYear(year) : null;
+      }
+      const count = dayCapPassed(was, now, cap, day, capWeeksFor(all, () => weeksOfTheYear ?? null));
+      if (count !== null) hits.push({ groupId, day, count });
+    }
+  }
+  if (hits.length === 0) return [];
+  const named = await tx.studentGroup.findMany({ where: { id: { in: [...new Set(hits.map((hit) => hit.groupId))] } }, select: { id: true, name: true } });
+  const names = new Map(named.map((group) => [group.id, group.name]));
+  return hits.map(({ groupId, day, count }) => ({ code: DAY_CAP_PASSED, params: { className: names.get(groupId) ?? '', day, count, cap } }));
+}
+
+/** The school's "Max lektioner per dag", from the setting the reads in hand share with the lunch rule; null without one. */
+export async function dayCapOf(tx: PrismaClient, schoolId: string, reads: ConflictReads): Promise<number | null> {
+  const setting = await reads.once(`lunchSetting|${schoolId}`, async () => tx.lunchSetting.findUnique({ where: { schoolId }, select: LUNCH_SETTING_SELECT }));
+  return setting?.maxLessonsPerDayPerGroup ?? null;
 }
 
 /** The warnings of the day rules for an edit's verdicts, each once: the members of a card fill the same day. A day is said once, with the fullest count. */

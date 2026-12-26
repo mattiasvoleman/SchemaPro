@@ -2,7 +2,7 @@ import { costOf, roomsByFit, type PossibleSubject, type PossibleWorld } from '..
 import { createBreather, type Breathe } from '../common/breather';
 import { SwapContext } from '../swaps/swap-context';
 import { makeRoomWorldOf } from '../swaps/swap-rooms';
-import type { SwapLesson } from '../swaps/swap-types';
+import type { HardCode, SwapLesson } from '../swaps/swap-types';
 import { pointsOf, startTimesOf, type FillBrick, type FillWorld } from './fill-plan';
 
 /*
@@ -55,6 +55,49 @@ const whatOf = (brick: SwapLesson, blocker: SwapLesson, roomId: string | null): 
   if (roomId !== null && blocker.roomId === roomId) return 'ROOM';
   return 'CLASS';
 };
+
+/** A board rule that can shut a time nothing else holds. */
+export type FillStoppingRule = Exclude<HardCode, 'CLASH'>;
+
+/**
+ * VILKEN REGEL SOM STOPPADE: for each brick that found no free time, the board rules that shut the times its teacher and its classes are free at (the ramtid, the meal, the rast, the day cap,
+ * the årskurs rule, another school), the one that shuts most first. A brick with none has no such time: lessons or closed hours hold them all. Asked of the week as the proposal leaves it, as
+ * `whatStandsInTheWay` is, and of no room: the room has a reason of its own (NO_ROOM).
+ */
+export async function rulesThatShut(
+  world: FillWorld,
+  window: { days: readonly number[]; fromMinutes: number; toMinutes: number },
+  bricks: readonly FillBrick[],
+  options: FillBlockedOptions,
+): Promise<Map<string, FillStoppingRule[]>> {
+  const breathe = options.breathe ?? createBreather();
+  const awayBefore = breathe.away?.() ?? 0;
+  const out = new Map<string, FillStoppingRule[]>();
+  if (bricks.length === 0) return out;
+  const lessons = bricks.map((brick) => ({ key: brick.key, lesson: { ...brick.lesson, roomId: null } }));
+  const context = new SwapContext(world.data, { unplaced: lessons.map((entry) => entry.lesson), closedWeeks: world.closedWeeks, sharedRooms: world.sharedRooms });
+  await breathe();
+  const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  const now = options.now ?? Date.now;
+  for (const { key, lesson } of lessons) {
+    await breathe();
+    if (options.deadline !== undefined && now() - Math.min((breathe.away?.() ?? 0) - awayBefore, FILL_BLOCKED_WAIT_MS) >= options.deadline) break;
+    const length = lesson.endMinutes - lesson.startMinutes;
+    const shut = new Map<FillStoppingRule, number>();
+    for (const dayOfWeek of window.days) {
+      for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
+        await breathe();
+        const landing = { lesson, to: { dayOfWeek, startMinutes, endMinutes: startMinutes + length } };
+        const way = context.inTheWay(landing, new Set(), true);
+        if (way.lessons.length > 0 || way.closures.length > 0) continue;
+        const rule = context.boardRefusal(landing);
+        if (rule !== null) shut.set(rule, (shut.get(rule) ?? 0) + 1);
+      }
+    }
+    if (shut.size > 0) out.set(key, [...shut].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([rule]) => rule));
+  }
+  return out;
+}
 
 /**
  * The most the sentences wait for other requests before they give up all the same. The longest a proposal can then take, on the wall: the planners stop at their budget of 20 s,

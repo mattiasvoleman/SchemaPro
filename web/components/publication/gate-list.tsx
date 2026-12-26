@@ -18,6 +18,7 @@
 
 import { useTranslations } from "next-intl";
 import { Ban, Info, TriangleAlert } from "lucide-react";
+import { Link } from "@/i18n/navigation";
 import { GATE_CODES, type GateItem, type GateSeverity } from "@/lib/publication-types";
 import { cn } from "@/lib/utils";
 
@@ -36,7 +37,10 @@ const ICON_TONE: Record<GateSeverity, string> = {
   INFO: "text-foreground",
 };
 
-export function GateList({ gates }: { gates: readonly GateItem[] }) {
+/** The board filtered to the group of an entry, in the year checked. */
+const weekOfGroup = (groupId: string, yearId: string | undefined): string => `/admin/timetable?view=resources&group=${encodeURIComponent(groupId)}${yearId ? `&year=${encodeURIComponent(yearId)}` : ""}`;
+
+export function GateList({ gates, yearId }: { gates: readonly GateItem[]; yearId?: string }) {
   const t = useTranslations("publishing");
   if (gates.length === 0) {
     return <p className="text-sm">{t("gatesNone")}</p>;
@@ -58,7 +62,19 @@ export function GateList({ gates }: { gates: readonly GateItem[] }) {
                 {gate.items.length > 0 ? (
                   <ul className="list-disc space-y-0.5 pl-5 text-xs">
                     {gate.items.map((item, index) => (
-                      <li key={`${gate.code}-${index}`}>{item.label}</li>
+                      <li key={`${gate.code}-${index}`}>
+                        {item.label}
+                        {item.groupId ? (
+                          <>
+                            {" "}
+                            {/* A new tab: the review stays where it is while the lesson is moved. */}
+                            <Link className="underline underline-offset-2" href={weekOfGroup(item.groupId, yearId)} target="_blank" rel="noopener">
+                              {t("gateOpenWeek")}
+                              <span className="sr-only"> {t("gateNewTab", { entry: item.label })}</span>
+                            </Link>
+                          </>
+                        ) : null}
+                      </li>
                     ))}
                     {more > 0 ? <li>{t("gateMore", { count: more })}</li> : null}
                   </ul>

@@ -136,3 +136,35 @@ describe.each([
     expect(settable.filter((code) => typeof policy[code] !== "string")).toEqual([]);
   });
 });
+
+describe("the checks PUB_RAST and PUB_DAY_CAP (L2a)", () => {
+  const found: GateItem = {
+    code: "PUB_RAST",
+    severity: "WARN",
+    count: 1,
+    items: [{ label: "Matematik · 7A, mån 09:00", groupId: "g 1" }],
+    params: {},
+  };
+
+  it("links each class's lesson to that class's week in the year checked, in a new tab, and says which entry the link is for", () => {
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
+        <GateList gates={[found]} yearId="y1" />
+      </NextIntlClientProvider>,
+    );
+    const link = screen.getByRole("link", { name: /Visa klassens vecka/ });
+    expect(link.getAttribute("href")).toMatch(/\/admin\/timetable\?view=resources&group=g%201&year=y1$/);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.textContent).toContain("Matematik · 7A, mån 09:00, öppnas i en ny flik");
+  });
+
+  it("names both codes and draws no link for an entry that is no class's", () => {
+    for (const code of ["PUB_RAST", "PUB_DAY_CAP"]) {
+      expect(GATE_CODES).toContain(code);
+      expect(Object.keys(publishing(sv).gates)).toContain(code);
+      expect(Object.keys(publishing(en).gates)).toContain(code);
+    }
+    renderGates("sv", [gate("PUB_DAY_CAP", "WARN", 1, ["7A, mån: 8 lektioner (högst 7)"])]);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});

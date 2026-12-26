@@ -5945,12 +5945,14 @@ async function runChecks(
           // asked of CalendarLessons in one SELECT, once, and only when a row changes day (a new teacher or a new hour above asks nothing). The drag moves the published row to another day.
           // +1 since the day's edge (E12c): the lesson starts at 08:00 and lands on a weekday with nothing else on it, where its pupils' ombyte could start before the day
           // (marginPastTheDay), so their minutes are read there. On a day with another lesson the same read was made already.
-          'PATCH a drag': 41,
+          // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
+          'PATCH a drag': 42,
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): a lesson that moves is asked whether it leaves a class without the break the engine requires. The school's lunch rule
           // (one SELECT) and the meals the school placed that weekday (one SELECT) are all that is read for a landing outside the lunch window and next to no placed meal, as this one is.
           // +1 since the rows are held, as on the PATCH of a new teacher above (holdLessonRows).
           // +1 since NO TWIN, as on the drag above: the published row changes day again.
-          'PATCH a drag back beside 8A': 45,
+          // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
+          'PATCH a drag back beside 8A': 46,
           // +1 since Klassens måltid per del av läsåret (20270209090000): a
           // class has one meal on a DATE, which the table's exclusion
           // constraint says, so the placing reads the class's meals of the
@@ -6013,11 +6015,13 @@ async function runChecks(
           // they were four). A landing outside the window takes none (probe-lunchdagen.ts (ld-6) counts it both ways).
           // +1 each since the förläggningar with a room are read as the locks the engine is sent (g568 M-5, placement-locks.ts): the year's rows with their posts in ONE statement, once for the
           // transaction, whether the school has förläggningar or none.
-          'POST a lesson with a teacher': 38,
+          // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
+          'POST a lesson with a teacher': 39,
           // +9 since Klassens lunchrast i elevrymden (class-lunch.ts): this lesson lies in the lunch window, so it is asked in full: the school's lunch rule, the meals the school placed that
           // weekday, the classes that eat, the lessons Generera keeps that weekday, the groups in play with their halves and their pupils (two SELECTs), all once for the call. +1 for the
           // weekday's lunch lock and +1 for the förläggningar's rows, as above.
-          'POST a lesson without a teacher': 37,
+          // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
+          'POST a lesson without a teacher': 38,
           // A change of who attends a lesson that has published rows (E9, pinned deliberately: new). Beside what the PATCH reads and writes of the lesson itself (the
           // lesson's lock and its two lists as they stand: +2; the lists replaced: +6; the response read again: +3) it rewrites the rows' copy under the lesson's lock,
           // and the rewrite is EIGHT statements whatever the number of rows (asserted below, and by (pb)/(pc) of the propagation and participants probes on 43 rows):
@@ -6025,7 +6029,8 @@ async function runChecks(
           // a pupil moved onto the row by a move). Beside it the P5 question (+1, as for any PATCH that reached a row), the change log and the subject's name.
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): whom the lesson is for decides which classes' break it can take, so it is asked as a move is. This lesson lies
           // outside the lunch window and next to no placed meal, so only the school's lunch rule (one SELECT) and the meals placed that weekday (one SELECT) are read.
-          'PATCH a change of participants': 56,
+          // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
+          'PATCH a change of participants': 57,
         },
         JSON.stringify(sent, null, 1),
       );

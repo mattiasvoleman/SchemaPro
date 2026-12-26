@@ -1084,6 +1084,20 @@ MESSAGES: dict[str, str] = {
         "{periodFrom}–{periodTo}}}} other {}}}}. Generera may move the lessons that are not locked, "
         "but in the week as it stands the class has no break."
     ),
+    # Sent by the GATEWAY beside a hand edit that lays a lesson on a rast of the
+    # class's years, or brings a day past Max lektioner per dag (day-rules-judge.ts):
+    # the board's proposals are refused both and a person's own change is told.
+    # Warnings, never refusals.
+    "LESSON_ON_RAST": (
+        "The lesson lies on a break of {className} {day, select, 1 {on Monday} 2 {on Tuesday} 3 "
+        "{on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. "
+        "Generera lays no lesson on a break, but a locked lesson stays there."
+    ),
+    "DAY_CAP_PASSED": (
+        "{className} has {count, plural, one {# lesson} other {# lessons}} {day, select, 1 {on "
+        "Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day "
+        "{day}}}, more than the school's maximum of {cap} a day."
+    ),
     # Sent by the GATEWAY beside a hand edit that leaves a teacher, or the pupils
     # of a lesson, less time between two lessons at different skolområden than
     # the walk between them (master-lessons.service.ts, travel-warnings.ts): a
