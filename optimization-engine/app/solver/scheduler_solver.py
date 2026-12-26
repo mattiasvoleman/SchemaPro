@@ -421,7 +421,7 @@ def _class_locks(
 
 
 def _left_under_maximum(
-    cap: int, locks: list[tuple[int, Weeks | None]], week: Weeks | None, day_count: int, lessons: int = 0,
+    cap: int, locks: list[tuple[int, Weeks | None]], week: Weeks | None, day_count: int, lessons: int,
 ) -> list[int]:
     """How many lessons the daily maximum leaves each day of this week beside the locked ones.
 
@@ -466,8 +466,10 @@ def _locks_tighten_the_maximum(
         if not held:
             continue
         for week, part in week_parts(members, weeks_of, others=[weeks for _, weeks in held]):
-            most = min(cap, sum(requirement.lessons_per_week for requirement in part))
-            if any(room < most for room in _left_under_maximum(cap, held, week, day_count)):
+            # WITH THE CLASS'S LESSONS, as the model asks: a class that cannot fit has its days raised, and where that
+            # gives back the maximum on every day the model is the one without the locks.
+            lessons = sum(requirement.lessons_per_week for requirement in part)
+            if any(room < min(cap, lessons) for room in _left_under_maximum(cap, held, week, day_count, lessons)):
                 return True
     return False
 

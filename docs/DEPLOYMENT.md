@@ -606,7 +606,7 @@ The specs (`src/board-fill/breathing.spec.ts`, the two services', the cost spec 
 1. searches with the locks counted. The search for a first timetable has a quarter of the budget (`LOCKS_COUNTED_SHARE`) at most, from which the next pass's two builds are taken; on the best-effort and travel roads, whose clock runs from the request's arrival, this pass's own builds are taken from it too (below);
 2. if that ends refused or out of time, searches again without them in the count, which is the model the engine had before they counted, from its own start. It has at least three quarters of the seconds the week's one search would have had: 405 s of production's 540 s, less on a large week, whose builds take from the clock for one search too. The answer names the class-days over the maximum.
 
-A week the locks do not tighten is searched once, as before.
+A week the locks do not tighten is searched once, as before. So is a week where the only classes the locks would tighten are ones that do not fit, and whose raised days (below) come out at the maximum every day: the model with the locks is then the model without them.
 
 **A class that does not fit goes over alone.** A class or teaching group whose lessons are more than its days have room for beside its own locks (in any week of the year) has its days raised in the first search, by the fewest lessons a day that hold them: each day takes `min(maximum, raised − locked)` placed lessons. It goes over by as little as it can, its lines say why (`GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM`), and every other class keeps the maximum. This is a count and nothing more: a week that will not go for another reason (a teacher, a room, the hours, the time) is searched again as under 2.
 

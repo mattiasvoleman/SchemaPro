@@ -419,10 +419,14 @@ def test_a_week_the_locks_do_not_tighten_is_solved_once_on_the_whole_budget(
         ([(3, "ODD_WEEKS")], [(1, "ODD_WEEKS")], 3, True),
         ([(2, "ODD_WEEKS"), (2, "EVEN_WEEKS")], [(1, None)], 3, False),
         ([(3, None)], [(6, None)], 3, False),
+        ([(10, None)], [(1, None)], 2, False),
+        ([(11, None)], [(1, None)], 2, False),
+        ([(24, None)], [(1, None)] * 4, 5, True),
     ],
     ids=[
         "a day one short", "room enough", "two subjects together", "a lock of the other weeks",
         "a lock of the same weeks", "lessons of different weeks never meet", "a day with no school",
+        "a class that fills every day", "more lessons than every day takes", "a full day the raise does not give back",
     ],
 )
 def test_when_the_locks_tighten_the_maximum(
@@ -590,9 +594,9 @@ def test_a_week_over_the_limit_is_searched_once_with_the_locks_out_of_the_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     group = str(uuid4())
-    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 9)
-    # Ten lessons at two a day is two every day, Monday and its lock included.
-    payload = _week([_requirement(group, 10)], [_lock(group, 1)], 2)
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 7)
+    # Eight lessons and Tuesday closed is two on each day left, Monday and its lock included.
+    payload = _gives_way(group)
     searches = _watched(monkeypatch)
     client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
 
@@ -603,12 +607,22 @@ def test_a_week_over_the_limit_is_searched_once_with_the_locks_out_of_the_count(
     assert searches[0][2] == 40
     conflicts = body["conflicts"]
     assert conflicts["summaryCode"] == "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY"
-    assert conflicts["summaryParams"] == {"count": 1, "maxPerDay": 2, "limit": 9}
+    assert conflicts["summaryParams"] == {"count": 1, "maxPerDay": 2, "limit": 7}
     assert conflicts["summary"] == (
-        "1 class day is over the maximum of 2 lessons a day. In a week of more than 9 lessons to place, "
+        "1 class day is over the maximum of 2 lessons a day. In a week of more than 7 lessons to place, "
         "the locked lessons are not counted toward the maximum. They stay where they are."
     )
     assert [(line["params"]["day"], line["params"]["count"], line["params"]["locked"]) for line in conflicts["conflicts"]] == [(1, 3, 1)]
+
+
+def test_a_class_that_does_not_fit_is_not_put_down_to_the_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over the limit or under it, ten lessons at two a day beside a lock take three of Monday: the size changed nothing."""
+    group = str(uuid4())
+    monkeypatch.setattr(SchedulerSolver, "LOCKS_COUNTED_LIMIT", 9)
+
+    body = _solve(_week([_requirement(group, 10)], [_lock(group, 1)], 2))
+
+    assert _days_over(body, _NO_ROOM) == [(group, 1, 3, 1)]
 
 
 def test_a_week_at_the_limit_is_still_tried_with_the_locks_counted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -653,6 +667,21 @@ def test_a_class_that_cannot_fit_beside_its_locks_goes_over_alone() -> None:
         "3 lessons, 1 of them locked. At most 2 a day is set, and the group's lessons do not fit within that "
         "beside its locked ones.",
     )
+
+
+def test_a_week_of_a_class_that_has_to_go_over_on_every_day_is_searched_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ten lessons at two a day and a lock: the raise gives every day the maximum back, so there is one model to try."""
+    group = str(uuid4())
+    payload = _week([_requirement(group, 10)], [_lock(group, 1)], 2)
+    searches = _watched(monkeypatch)
+    client = TestClient(create_app(_settings(SOLVER_MAX_TIME_SECONDS=40)))
+
+    body = client.post("/api/v1/optimize", json=payload, headers=_HEADERS).json()
+
+    assert _days_over(body, _NO_ROOM) == [(group, 1, 3, 1)]
+    assert _gave_way(body) == 0
+    assert {(counted, more) for counted, more, _ in searches} == {(True, False)}
+    assert searches[0][2] >= 39
 
 
 def test_a_class_that_has_to_go_over_goes_over_by_as_little_as_it_can() -> None:
