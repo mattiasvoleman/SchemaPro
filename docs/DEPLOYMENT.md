@@ -590,20 +590,25 @@ A road that closes a silent request sooner or later than 300 s (another proxy in
 | The check before a version is restored | lesson asked of the judge | 0.3 s → 0.1 s |
 | The import of a timplan | row of the file judged | not measured on this week (see below) |
 
-**A bulk insert is written in pieces** (`src/common/insert-pieces.ts`, 250 rows each). Prisma builds and encodes a `createMany` in one synchronous stretch before it sends it, about 0.17 ms for each lesson, and no breather can pause inside that. Each piece is its own INSERT in the same transaction, and the database's answer to it lets what waits in. Up to 250 rows it is the one statement it was; above that there is one more for each further piece, so a statement-level trigger (SS12000's versions) runs once a piece, and the pieces' `createdAt` differ by milliseconds. A block's rows of a new year stay in one piece, since the trigger judges a block whole.
+**A bulk insert is written in pieces** (`src/common/insert-pieces.ts`, 250 rows each). Prisma builds and encodes a `createMany` in one synchronous stretch before it sends it, about 0.17 ms for each lesson, and no breather can pause inside that. Each piece is its own INSERT in the same transaction, and the database's answer to it lets what waits in. There is one INSERT for each piece, so up to 250 rows it is the one statement it was. Two writes were already cut at 1 000 rows, the timplan import's new posts and SS12000's changes, and have four statements where they had one for each 1 000. A statement-level trigger (SS12000's versions) runs once a piece, and the pieces' `createdAt` differ by milliseconds. A block's rows of a new year stay in one piece, since the trigger judges a block whole. The families' *Undervisningstid* (`POST /timplan-stages/statements`) writes one row for each pupil and subject, 32 000 for the school below: in one statement the insert alone held the loop 7–17 s, in pieces (128 statements) under 0.1 s. The change log of room optimisation (`POST /optimization/rooms/apply`) and of *Lås upp* held 0.16 s for 1 776 rows and 0.4 s for 5 000, in pieces under 0.05 s. A cancellation of up to 31 days (`POST /cancellation-batches`) writes a row for each lesson it cancels: 7 800 rows, a month of that school, held 0.3 s and in pieces under 0.01 s. Those four were measured as the inserts alone, on that school and rolled back, not through their addresses.
 
-**On a school of 2 000 pupils** (80 classes, 200 teachers, 904 posts, 1 776 lessons a week; the built API with the database beside it, one Mac with load 4–9, 2026-12-26; `scripts/bench/loop-stalls.ts`, the longest stretch while the request ran, four runs before and four after):
+**On a school of 2 000 pupils** (80 classes, 200 teachers, 904 posts, 1 776 lessons a week; the built API with the database beside it, one Mac with load 4–10, 2026-12-26; `scripts/bench/loop-stalls.ts`, the longest stretch while the request ran; before is `main`, after is this change, four runs of each and three of the publication's):
 
-| Path | Longest stretch before → after | Statements more |
-|---|---|---|
-| Generera writes the week | 0.28–0.33 s → under 0.1 s | 6 |
-| Schema exchange, *ta in* | 0.31–0.36 s → under 0.1 s | 13 |
-| SS12000's run (about 11 500 changes) | 0.13–0.17 s → under 0.1 s | 34 |
-| Import of a timplan, new rows | 0.19–0.2 s → under 0.1 s | 3 |
-| Import of a timplan, changed rows | about 0.1 s → 0.05 s | 0 |
-| Year rollover | 0.12–0.13 s → under 0.1 s | 3 |
-| The check before a version is restored | 0.12–0.15 s → 0.05 s | 0 |
-| Publishing the year | 0.10–0.11 s → 0.06 s | 0 |
+| Path | Address measured | Longest stretch before → after | Statements more |
+|---|---|---|---|
+| Generera writes the week | `POST /optimization/trigger` | 0.28–0.33 s → under 0.1 s | 6 |
+| Schema exchange, *ta in* | `POST /schedule-exchange/import/apply` | 0.31–0.36 s → under 0.1 s | 13 |
+| SS12000's run (about 11 500 changes) | `POST /ss12000-sync/runs` | 0.13–0.17 s → under 0.1 s | 34 |
+| Import of a timplan, new rows | `POST /import/requirements` | 0.19–0.2 s → under 0.1 s | 3 |
+| Import of a timplan, changed rows | `POST /import/requirements` | about 0.1 s → 0.05 s | 0 |
+| Year rollover | `POST /academic-years/:id/rollover` | 0.12–0.13 s → under 0.1 s | 3 |
+| The check before a version is restored | `GET /schedule-versions/:id/restore-check` | 0.12–0.15 s → 0.05 s | 0 |
+| Publicering, preview in Direkt | `POST /publications/preview` | 0.22–0.28 s → 0.07–0.08 s | 0 |
+| Publicering, publish in Direkt | `POST /publications` | 0.22 s → 0.07–0.11 s | 0 |
+| Switch to Utkast | `POST /publication-settings/mode` | 0.36–0.38 s → 0.05–0.08 s | 6 |
+| Generera in Utkast | `POST /optimization/trigger` | 0.3 s → under 0.1 s | 6 |
+| Publicering, preview in Utkast | `POST /publications/preview` | 0.21–0.25 s → 0.07–0.08 s | 0 |
+| Publicering, publish in Utkast, every lesson moved by Generera | `POST /publications` | 14.6–14.9 s → 14.6–17.8 s, not changed here (see below) | 6 |
 
 The check listed the rows the version replaces once for every lesson of it (three million ids at this size) and now once.
 
@@ -611,7 +616,7 @@ The check listed the rows the version replaces once for every lesson of it (thre
 
 The specs (`src/board-fill/breathing.spec.ts`, the services', the cost spec of *Gör plats*, `insert-pieces.spec.ts`, `loop-stall.spec.ts`) count turns, pauses and pieces, not time. They fail when the slice is widened or one of the pauses of the paths above is taken away, not for every way a path can stop giving the loop back: a new long loop over lessons, dates or candidates calls the breather and gets a test of its own.
 
-**Known limits.** On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version holds it 0.2–0.26 s where it puts back some 600 lessons of Provskolan's week, and 0.83–0.9 s where it puts back the 1 776 of the school of 2 000 pupils; it is not changed here.
+**Known limits.** A publication in Utkast of a week that Generera has laid again holds the loop about 15 s on the school of 2 000 pupils: the choice of whom to tell (`src/publication/rearranged-lessons.ts`) builds every published lesson's key once for every lesson that moved. It was so before this change and is not changed here. On a week twice the size of Provskolan's, the parts outside the loops (the reads, and building the school for the planners and the judge) are each one stretch of 0.13–0.2 s, and a proposal on its own was measured to hold the loop up to 455 ms (2026-12-25, one Mac under load); pausing inside them is not done. Restoring a version holds it 0.2–0.26 s where it puts back some 600 lessons of Provskolan's week, and 0.83–0.9 s where it puts back the 1 776 of the school of 2 000 pupils; it is not changed here.
 
 **Also measured, and under 0.2 s without a change** (same week): swap suggestions, a swap of two, *Möjliga tider*, saving and reading a version (the comparison itself is the browser's), the school's own export and the file exports, the print timetables, the SCB file, *Fråga Generera* up to the call, `Generera`'s payload, *Flera på en gång* at its limits and the service-distribution search with an engine that answers at once. On the school of 2 000 pupils also under 0.1 s without a change: the imports of room types, subjects, rooms, groups, teachers, guardians, group members and qualifications, the same files again, pupils 500 at a time (0.07–0.1 s), the schema exchange's export and preview, the preview of the year rollover, the teaching posts carried over, the activation of a year, SS12000's apply and saving a version.
 

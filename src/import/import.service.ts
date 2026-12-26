@@ -2391,7 +2391,7 @@ export class ImportService {
         }
 
         if (!current) {
-          // Written after the loop, in one statement for all the new rows; the id is made here so that the rows after this one are
+          // Written after the loop, in one INSERT for each piece of the new rows (createRequirements); the id is made here so that the rows after this one are
           // judged with it counted.
           const id = randomUUID();
           toCreate.push({
@@ -2743,7 +2743,7 @@ export class ImportService {
         }
       }
 
-      // Written when every row is judged, in one statement for each 500 (writePeople): the judging above reads nothing a person made earlier in the file (an address twice is
+      // Written when every row is judged, 500 to a transaction (writePeople): the judging above reads nothing a person made earlier in the file (an address twice is
       // skipped above, whoever it was), so what a row is told does not depend on when its person is written.
       toWrite.push({
         errorsBefore: report.errors.length,
@@ -2780,8 +2780,8 @@ export class ImportService {
   }
 
   /**
-   * The people of a file that were judged new, written as `UsersService.createUninvitedMany` writes them (E5a): one transaction and one statement for each 500 rows, and not a
-   * transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
+   * The people of a file that were judged new, written as `UsersService.createUninvitedMany` writes them (E5a): one transaction for each 500 rows, the rows in pieces
+   * (insert-pieces.ts), and not a transaction and five statements for each row. Each row is told what it was told when it was written one at a time: CREATED is created, KNOWN (the school already held the address)
    * is skipped as already registered, and a refusal is an error with the sentence `create` gave, except a Conflict, which is a skip as before.
    *
    * IF A BATCH FAILS (the database refused a row, or a connection went) nobody is lost or doubled. The batch is rolled back whole, or it committed and the answer was lost, or it is

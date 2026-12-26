@@ -409,9 +409,16 @@ async function main(): Promise<void> {
       await measured(bearer, 'generera (skriv in veckan)', 'POST', 'optimization/trigger', { academicYearId });
       const saved = await measured(bearer, 'spara version', 'POST', 'schedule-versions', { academicYearId, name: 'Bänkversion' });
       await measured(bearer, 'generera igen (skriv över)', 'POST', 'optimization/trigger', { academicYearId });
-      await measured(bearer, 'publicera (förhandsgranskning)', 'GET', `publication-settings/direct-reach?academicYearId=${academicYearId}`);
-      await measured(bearer, 'publicera läsåret', 'POST', 'calendar/publish', { academicYearId });
+      // The road of the web's Publicera: the dry run and the publication, in Direkt, then the switch to Utkast and both again there, with a week that Generera has moved, and back.
+      await measured(bearer, 'publicering förhandsgranska, Direkt', 'POST', 'publications/preview', { academicYearId });
+      await measured(bearer, 'publicering publicera, Direkt', 'POST', 'publications', { academicYearId, acknowledgeWarnings: true });
+      await measured(bearer, 'publiceringens fråga i Direkt', 'GET', `publication-settings/direct-reach?academicYearId=${academicYearId}`);
       await measured(bearer, 'svara på Direkt-frågan', 'POST', 'publication-settings/direct-reach/acknowledge', { academicYearId });
+      await measured(bearer, 'byt till Utkast', 'POST', 'publication-settings/mode', { publishMode: 'DRAFT' });
+      await measured(bearer, 'generera i Utkast', 'POST', 'optimization/trigger', { academicYearId });
+      await measured(bearer, 'publicering förhandsgranska, Utkast', 'POST', 'publications/preview', { academicYearId });
+      await measured(bearer, 'publicering publicera, Utkast', 'POST', 'publications', { academicYearId, acknowledgeWarnings: true });
+      await measured(bearer, 'byt till Direkt', 'POST', 'publication-settings/mode', { publishMode: 'DIRECT' });
 
       if (phases.has('exchange')) {
         for (const format of ['TABLE_XLSX', 'TABLE_CSV']) {
@@ -429,7 +436,7 @@ async function main(): Promise<void> {
             if (applied.status < 300) console.log('   ', JSON.stringify(applied.body).slice(0, 200));
           }
         }
-        await measured(bearer, 'publicera igen', 'POST', 'calendar/publish', { academicYearId });
+        await measured(bearer, 'publicering igen, efter schemautbytet', 'POST', 'publications', { academicYearId, acknowledgeWarnings: true });
       }
 
       if (phases.has('rollover')) {

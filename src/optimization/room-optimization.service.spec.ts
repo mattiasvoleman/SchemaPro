@@ -1894,6 +1894,21 @@ describe('RoomOptimizationService', () => {
       await expect(attempt).rejects.toThrow(`Lesson ${ELIN_SECOND} is moved more than once.`);
     });
 
+    it('writes the change log of a whole school’s moves in pieces of 250 (docs/DEPLOYMENT.md §5.5)', async () => {
+      const at = (minute: number) => new Date(Date.UTC(1970, 0, 1, 0, minute));
+      rows = Array.from({ length: 260 }, (_, n) => {
+        const start = 8 * 60 + 10 * Math.floor(n / 5);
+        return lesson(`d0000000-0000-4000-8000-${String(n).padStart(12, '0')}`, { dayOfWeek: 1 + (n % 5), startTime: at(start), endTime: at(start + 10) });
+      });
+      const basis = await basisNow();
+
+      await service.apply({ academicYearId: YEAR, basis, changes: rows.map((row) => ({ lessonId: row.id, fromRoomId: ROOM_1, toRoomId: ROOM_10 })) }, user);
+
+      const pieces = tx.scheduleChangeLog.createMany.mock.calls.map((call) => (call[0] as { data: { masterLessonId: string }[] }).data);
+      expect(pieces.map((piece) => piece.length)).toEqual([250, 10]);
+      expect(new Set(pieces.flat().map((entry) => entry.masterLessonId)).size).toBe(260);
+    });
+
     it('records every move in the audit trail and tells the other admins', async () => {
       await applyProposal();
 

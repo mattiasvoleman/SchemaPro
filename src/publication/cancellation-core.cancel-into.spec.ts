@@ -38,4 +38,13 @@ describe('cancelInto: the plans of the keys', () => {
     await cancelInto(tx as never, SCHOOL, BATCH, selection, lessons(199));
     expect(order()).toEqual(['createMany', 'updateMany']);
   });
+
+  it('writes a month of a school’s lessons in pieces of 250 (docs/DEPLOYMENT.md §5.5), each once, before they are cancelled', async () => {
+    tx.calendarLesson.updateMany.mockResolvedValue({ count: 260 });
+    await cancelInto(tx as never, SCHOOL, BATCH, selection, lessons(260));
+    const pieces = tx.cancellationBatchLesson.createMany.mock.calls.map((call) => (call[0] as { data: { calendarLessonId: string }[] }).data);
+    expect(pieces.map((piece) => piece.length)).toEqual([250, 10]);
+    expect(new Set(pieces.flat().map((row) => row.calendarLessonId)).size).toBe(260);
+    expect(order().slice(-3)).toEqual(['createMany', 'createMany', 'updateMany']);
+  });
 });
