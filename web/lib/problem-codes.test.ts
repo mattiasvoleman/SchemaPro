@@ -107,6 +107,7 @@ const SENT: Record<string, Record<string, string | number>> = {
   SPLIT_BLOCK: { block: "Språkval 7" },
   STAFF_RECORD_NEEDS_TEACHER: { what: "EMPLOYMENT" },
   STUDENTS_NOT_ACTIVE: { count: 1 },
+  TEACHER_HANDOVER_DATE_AFTER_YEAR: { end: "2027-06-11" },
   TERM_ADJUSTED_POST_INVALID: { kind: "NOT_THE_CLASS", className: "9A", subjects: "Slöjd" },
   TIME_INVALID: { value: "25:99" },
   TIMPLAN_ENTRY_TWICE: { row: 3, grade: 7, first: 1 },
