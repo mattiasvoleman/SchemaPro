@@ -1,4 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
+import { addFollow, followsNothing, teacherFollow, writeCollectedTeachers, type LessonTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
+import { reconcilableLessons } from '../calendar/propagate-template';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
 import type { LessonShare } from '../common/lesson-shares';
@@ -87,9 +89,12 @@ export async function undoStep(tx: PrismaClient, deps: StepDeps, run: HandoverRu
   const group = run.selection.groups[g];
   if (group && group.posts.length > 0) await undoPosts(tx, run, g, group.posts, items);
   const reached = await undoRows(tx, run, g, items);
-  const restored = await undoLessons(tx, deps, run, g, items);
-  if (mode === 'DIRECT' && reached.size > 0) {
-    await tellFamilies(tx, deps.notifications, run.schoolId, restored.filter((lesson) => reached.has(lesson.id) || (lesson.halfId !== null && reached.has(lesson.halfId))), told);
+  const { restored, followed } = await undoLessons(tx, deps, run, g, items);
+  if (mode === 'DIRECT') {
+    for (const lessonId of await followRows(tx, run, followed)) reached.add(lessonId);
+    if (reached.size > 0) {
+      await tellFamilies(tx, deps.notifications, run.schoolId, restored.filter((lesson) => reached.has(lesson.id) || (lesson.halfId !== null && reached.has(lesson.halfId))), told);
+    }
   }
   await markUndone(tx, run, g);
   await writeItems(tx, run, items);
@@ -203,6 +208,41 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
   return reached;
 }
 
+// --------------------------------------------------------------------------------------------------------------------- Direkt, after a publication
+
+/** A lesson whose teachers were put back: what it had as the run left it, and what it has now. */
+type Followed = ReadonlyMap<string, { before: LessonTeachers; after: LessonTeachers }>;
+
+/**
+ * A publication writes the successor on rows the run never wrote (a run made in Utkast writes none of its own). Undone in Direkt there is no publication to take them back, so
+ * the rows that still have the successor follow the lesson, by the rule a change of teacher has (teacherFollow: a row a vikarie holds is left, another given for the day
+ * stays). Only where the year has been published since the run: before that, a row with the successor that the run did not write was a decision about that day. A row the run
+ * did write is put back, or said as changed, by its own item. Answers the lessons whose rows changed.
+ */
+async function followRows(tx: PrismaClient, run: HandoverRun, followed: Followed): Promise<Set<string>> {
+  const reached = new Set<string>();
+  if (followed.size === 0) return reached;
+  const { createdAt } = await tx.teacherHandover.findUniqueOrThrow({ where: { id: run.runId }, select: { createdAt: true } });
+  const published = await tx.timetablePublication.count({ where: { academicYearId: run.academicYearId, outcome: 'PUBLISHED', kind: { not: 'REFILL' }, publishedAt: { gt: createdAt } } });
+  if (published === 0) return reached;
+  const where = { ...reconcilableLessons([...followed.keys()]), teachers: { some: { teacherId: run.toId, role: { not: 'SUBSTITUTE' as const } } } };
+  const found = (await tx.calendarLesson.findMany({ where, select: { id: true } })).map((row) => row.id);
+  if (found.length === 0) return reached;
+  await holdRows(tx, found);
+  const written = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW', refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
+  const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !written.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
+  const writes: TeacherWrites = { rewrite: [], create: [] };
+  for (const row of rows) {
+    const change = followed.get(row.masterLessonId!)!;
+    const follow = teacherFollow(row.teachers, change.before, change.after);
+    if (followsNothing(follow)) continue;
+    addFollow(writes, row.id, follow);
+    reached.add(row.masterLessonId!);
+  }
+  await writeCollectedTeachers(tx, run.schoolId, writes);
+  return reached;
+}
+
 // --------------------------------------------------------------------------------------------------------------------- lessons
 
 type Restored = ToldLesson & { halfId: string | null };
@@ -249,11 +289,12 @@ const rolesNow = (lesson: { teacherId: string | null; coTeacherId: string | null
   to: lesson.teacherId === toId ? 'LEAD' : lesson.coTeacherId === toId ? 'CO' : null,
 });
 
-async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g: number, items: ItemWrite[]): Promise<Restored[]> {
+async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g: number, items: ItemWrite[]): Promise<{ restored: Restored[]; followed: Followed }> {
   const written = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'LESSON' }, select: { refId: true, newRefId: true, wrote: true }, orderBy: { refId: 'asc' } }))
     .map((item) => ({ id: item.refId, halfId: item.newRefId, wrote: item.wrote as unknown as LessonItemWrote }))
     .filter((item) => item.wrote.g === g && item.wrote.u !== true);
-  if (written.length === 0) return [];
+  const followed = new Map<string, { before: LessonTeachers; after: LessonTeachers }>();
+  if (written.length === 0) return { restored: [], followed };
   const ids = written.flatMap((item) => [item.id, ...(item.halfId === null ? [] : [item.halfId])]);
   const year = await tx.academicYear.findUniqueOrThrow({ where: { id: run.academicYearId }, select: { startDate: true, endDate: true } });
   await tx.$queryRaw`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
@@ -301,6 +342,10 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     }
     await deps.lessons.updateIn(tx, change.id, { teacherId: change.next.teacherId, coTeacherId: change.next.coTeacherId, propagate: false }, run.user, undefined, { judged: true });
     restoredTeachers.add(change.id);
+    const was = rows.get(change.id)!;
+    const teachers = { before: { teacherId: was.teacherId, coTeacherId: was.coTeacherId }, after: change.next };
+    // Under both ids: where the halves come together the rows of the second move to the first.
+    followed.set(change.id, teachers).set(change.refId, teachers);
   }
 
   // ---------------------------------------------------------------- the halves back together, where nobody has made them differ
@@ -359,5 +404,5 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
   if (laid.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: laid } }, data: { isGenerated: true } });
   for (const lessonId of await putBackPlacements(tx, run, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
   if (announced.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(announced)]);
-  return restored;
+  return { restored, followed };
 }

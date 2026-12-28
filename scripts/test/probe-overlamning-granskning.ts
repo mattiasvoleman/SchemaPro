@@ -641,6 +641,27 @@ async function main(): Promise<void> {
     assert.equal(await toldFamilies(s.pupils[0]!), 0, 'familjen fick besked om ångringen i Utkast');
   });
 
+  await check('(gr-y) Utkast, publicering, Direkt: Ångra allt ger de publicerade passen tillbaka, men inte ett hållet pass och inte ett som fått en annan för dagen', async () => {
+    const { s, matteLesson, noLesson } = await two('lagesbyte');
+    const rows = () => owner.calendarLesson.findMany({ where: { masterLessonId: { in: [matteLesson, noLesson] }, date: { gte: day(monday(10)) } }, select: { id: true, masterLessonId: true }, orderBy: [{ date: 'asc' }, { startsAt: 'asc' }] });
+    const [dayRow, heldRow] = (await rows()).filter((row) => row.masterLessonId === matteLesson).slice(3, 5).map((row) => row.id);
+    await owner.calendarLessonTeacher.updateMany({ where: { calendarLessonId: dayRow!, role: 'LEAD' }, data: { teacherId: s.C } });
+    await drafts.switchMode('DRAFT', s.admin);
+    const { view, runId } = await run(s, monday(10));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+    assert.deepEqual(await onTheRow(heldRow!, s), ['LEAD:B'], 'publiceringen gav inte efterträdaren passet');
+    await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: heldRow!, studentId: s.pupils[0]!, status: 'PRESENT' } });
+    await drafts.switchMode('DIRECT', s.admin);
+    await reach.acknowledge(s.admin);
+    await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    const after = await Promise.all((await rows()).map(async (row) => ({ id: row.id, teachers: (await onTheRow(row.id, s)).join() })));
+    assert.ok(after.length > 20);
+    for (const row of after) assert.equal(row.teachers, row.id === dayRow ? 'LEAD:C' : row.id === heldRow ? 'LEAD:B' : 'LEAD:A', row.id === dayRow ? 'dagens lärare' : row.id === heldRow ? 'det hållna passet' : 'ett publicerat pass har kvar efterträdaren');
+    for (const pupil of s.pupils) assert.equal(await toldFamilies(pupil), 1, 'familjen fick inte ett besked');
+  });
+
   await check('(gr-u) posten läses under sitt lås: ett byte som någon annan håller på att skriva väntas in och står kvar', async () => {
     const { s, no, noLesson } = await two('postlas');
     const { body } = await preview(s, monday(10));
