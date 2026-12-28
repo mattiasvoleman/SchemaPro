@@ -1,4 +1,3 @@
-import { HttpException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
@@ -305,38 +304,44 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
   }
 
   // ---------------------------------------------------------------- the halves back together, where nobody has made them differ
+  // All pairs at once, then one read of what came out: neither grows with the card (M2).
+  const pairs = written.flatMap((item) => (item.halfId !== null && item.wrote.cut !== null && rows.has(item.id) && rows.has(item.halfId) ? [{ firstId: item.id, secondId: item.halfId }] : []));
+  const { refused } = pairs.length > 0 ? await deps.splits.mergeManyIn(tx, pairs, run.user) : { refused: new Set<string>() };
+  const now = new Map(
+    (
+      await tx.masterLesson.findMany({
+        where: { id: { in: written.map((item) => item.id) } },
+        select: { id: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, isLocked: true },
+      })
+    ).map((row) => [row.id, row]),
+  );
   const restored: Restored[] = [];
   const announced: string[] = [...restoredTeachers];
   const placed: { lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean }[] = [];
+  /** What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept. */
+  const laid: string[] = [];
   for (const item of written) {
     const target = item.halfId ?? item.id;
     const row = rows.get(target);
     if (!row) continue;
     let whole = item.wrote.cut === null;
-    if (item.halfId !== null && rows.has(item.id) && item.wrote.cut !== null) {
-      try {
-        await deps.splits.mergeIn(tx, { firstId: item.id, secondId: item.halfId }, run.user, { judged: true });
+    if (item.halfId !== null && item.wrote.cut !== null && rows.has(item.id)) {
+      // The halves differ: they stay as two, and are said.
+      if (refused.has(item.halfId)) items.push(left(item.halfId, 'HALVES_DIFFER', g));
+      else {
         whole = true;
         announced.push(item.id);
-      } catch (error) {
-        // Refused before anything is written (the halves differ): they stay as two, and are said.
-        if (!(error instanceof HttpException)) throw error;
-        items.push(left(item.halfId, 'HALVES_DIFFER', g));
       }
     }
     // A lesson whose teacher was put back, or one the step only cut (a card's sibling).
     const putBack = restoredTeachers.has(target) || item.wrote.a === null;
+    const found = now.get(item.id);
     if (item.wrote.fp === true) {
       // Written from its förläggning again only where it comes out whole and where the handover found it.
-      const now = whole ? await tx.masterLesson.findUnique({ where: { id: item.id }, select: { dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true } }) : null;
-      const asFound = !!now && putBack && placeOf(now) === item.wrote.at;
+      const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at;
       placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen });
     }
-    if (whole && item.wrote.gen && putBack) {
-      // What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept.
-      const now = await tx.masterLesson.findUnique({ where: { id: item.id }, select: { dayOfWeek: true, startTime: true, endTime: true, roomId: true, isLocked: true } });
-      if (now && now.isLocked === (item.wrote.lk === true) && placeOf(now) === item.wrote.at) await tx.masterLesson.update({ where: { id: item.id }, data: { isGenerated: true }, select: { id: true } });
-    }
+    if (whole && item.wrote.gen && putBack && found && found.isLocked === (item.wrote.lk === true) && placeOf(found) === item.wrote.at) laid.push(item.id);
     if (restoredTeachers.has(target)) {
       restored.push({
         id: item.id,
@@ -351,6 +356,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
       });
     }
   }
+  if (laid.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: laid } }, data: { isGenerated: true } });
   for (const lessonId of await putBackPlacements(tx, run.schoolId, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
   if (announced.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(announced)]);
   return restored;

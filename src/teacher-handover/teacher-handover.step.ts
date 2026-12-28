@@ -1,4 +1,4 @@
-import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { sameSlot, readLessonBlock, type BlockSlot } from '../calendar/block-lessons';
 import { LessonSplitService } from '../calendar/lesson-split.service';
 import type { LessonWindow, YearDays } from '../calendar/lesson-weeks';
@@ -446,21 +446,32 @@ async function writeGroupLessons(
     const block = await readLessonBlock(tx, lesson);
     for (const sibling of block ? block.siblings.filter((entry) => sameSlot(entry, slotOf(lesson)) && entry.isGenerated) : []) keptBeside.add(sibling.id);
   }
+  // The lessons cut at each week, with whether Generera laid them. Cut together, in statements that do not grow with the card (LessonSplitService.splitManyIn).
+  const toCut = new Map<string, Map<string, boolean>>();
+  const claimed = new Set<string>();
   for (const { lesson, cut } of going) {
-    if (cut?.kind !== 'CUT' || halves.has(lesson.id)) continue;
+    if (cut?.kind !== 'CUT' || claimed.has(lesson.id)) continue;
     // A block's card is cut whole: every lesson in the slot is cut at the same week, or the card would no longer be one card.
     const block = await readLessonBlock(tx, lesson);
     const card = block ? block.siblings.filter((sibling) => sameSlot(sibling, slotOf(lesson))) : [];
-    const wasGenerated = new Map<string, boolean>([[lesson.id, lesson.isGenerated], ...card.map((sibling): [string, boolean] => [sibling.id, sibling.isGenerated])]);
-    for (const id of [...wasGenerated.keys()].sort()) {
-      if (halves.has(id)) continue;
-      const split = await deps.splits.splitIn(tx, id, { from: cut.cutFrom }, run.user, true, true, { judged: true });
+    let chosen = toCut.get(cut.cutFrom);
+    if (!chosen) toCut.set(cut.cutFrom, (chosen = new Map()));
+    for (const [id, wasGenerated] of [[lesson.id, lesson.isGenerated] as const, ...card.map((sibling) => [sibling.id, sibling.isGenerated] as const)]) {
+      if (claimed.has(id)) continue;
+      claimed.add(id);
+      chosen.set(id, wasGenerated);
+    }
+  }
+  for (const [cutFrom, chosen] of toCut) {
+    const middles = await deps.splits.splitManyIn(tx, [...chosen.keys()], cutFrom, run.user);
+    for (const [id, wasGenerated] of chosen) {
+      const middle = middles.get(id)!;
       // Nothing before the week for this class (a lov of its årskurs): the lesson is not cut, and is kept whole beside the halves of the others.
-      if (split.middle.id === id) {
-        if (wasGenerated.get(id)) keptBeside.add(id);
+      if (middle === id) {
+        if (wasGenerated) keptBeside.add(id);
         continue;
       }
-      halves.set(id, { id: split.middle.id, cutFrom: cut.cutFrom, wasGenerated: wasGenerated.get(id)! });
+      halves.set(id, { id: middle, cutFrom, wasGenerated });
     }
   }
   // A cut lesson that was written from a förläggning is the school's from here: its förläggning goes, or Generera would lay it beside the two halves (teacher-handover.placements.ts).
@@ -514,8 +525,9 @@ async function writeGroupLessons(
   const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id), ...keptBeside];
   if (changed.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(changed)]);
 
-  // ---------------------------------------------------------------- the dated rows: in Utkast the publication writes them
-  if (mode !== 'DIRECT') return;
+  // ---------------------------------------------------------------- the dated rows
+  // In Utkast the publication writes them, but never the teachers of a row somebody stands in on (teacherFollow): those the job writes itself, or the one who leaves
+  // stays beside a colleague's vikarie for good. The families hear of the lesson from the publication.
   const successorLeads = new Map<string, boolean>();
   for (const { lesson } of [...going, ...over.map((lesson) => ({ lesson }))]) {
     const leads = teachersAfter(lesson, run.fromId, run.toId).teacherId === run.toId;
@@ -525,9 +537,11 @@ async function writeGroupLessons(
   }
   if (successorLeads.size === 0) return;
   const dated = { gte: asDate(run.fromDate), lte: year.endDate };
-  const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] } }, select: { id: true } });
+  const stoodInOn: Prisma.CalendarLessonWhereInput = mode === 'DIRECT' ? {} : { teachers: { some: { role: 'SUBSTITUTE' } } };
+  const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, ...stoodInOn }, select: { id: true } });
   const movingIds = new Set(successorLeads.keys());
   const written = await applyRows(tx, run, g, ids.map((row) => row.id), year, { movingIds, leavingIds: movingIds, everything: false, successorLeads }, items);
+  if (mode !== 'DIRECT') return;
 
   const reached = new Set(written.map((row) => row.masterLessonId));
   const toTell = going
