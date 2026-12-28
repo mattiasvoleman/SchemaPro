@@ -32,7 +32,7 @@ import { problemSentence } from "@/lib/problem-sentences";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
-import { warningSentences, warningText } from "@/lib/staffing-warnings";
+import { firstSentences, warningText } from "@/lib/staffing-warnings";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
@@ -414,10 +414,14 @@ export function VersionsDialog({
       setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
       // A restore is judged by nobody, so the gateway says what the restored week breaks that the week before did not: lunch breaks, rasts and the most lessons a day.
-      const lunch = warningSentences(tEngine, (count) => tCommon("andMore", { count }), result.warnings ?? []);
-      setRestoredWarnings([...new Set((result.warnings ?? []).map((warning) => warningText(tEngine, warning)))]);
-      if (lunch.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
-      else toast.warning(t("versionRestored", { count: result.restoredLessons }), { description: [calendarText(result), ...lunch].filter(Boolean).join(" "), duration: 12_000 });
+      // A lesson on a rast is said in words of its own here: the catalogue's sentence is about the one lesson a reader has just laid, and this is a whole week.
+      const warnings = [
+        ...new Set((result.warnings ?? []).map((warning) => (warning.code === "LESSON_ON_RAST" ? t("versionRestoredOnRast", warning.params) : warningText(tEngine, warning)))),
+      ];
+      const said = firstSentences(warnings, (count) => tCommon("andMore", { count }));
+      setRestoredWarnings(warnings);
+      if (said.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
+      else toast.warning(t("versionRestored", { count: result.restoredLessons }), { description: [calendarText(result), ...said].filter(Boolean).join(" "), duration: 12_000 });
     } catch (error) {
       setConfirmingId(null);
       setHandWork(null);
