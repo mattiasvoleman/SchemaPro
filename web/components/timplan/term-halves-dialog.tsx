@@ -74,10 +74,12 @@
 // periods anyway.
 
 import { useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { ApiError, api } from "@/lib/api";
+import { periodDay } from "@/lib/period-note";
+import { fetchHandoverChanges } from "@/lib/teacher-handover";
 import type { MessageLookup } from "@/lib/engine-message";
 import type { GradeSpan } from "@/lib/grade-span";
 import {
@@ -285,6 +287,10 @@ function TermHalvesForm({
   const locale = useLocale();
   const lengthsInWords = useLengthsInWords();
   const queryClient = useQueryClient();
+
+  // A post that has changed teacher from a date (Överlämna): said before it is split, since the weeks before the date keep their teacher. A read that fails says nothing.
+  const handovers = useQuery({ queryKey: ["teacher-handover-history", requirement.id], queryFn: () => fetchHandoverChanges(requirement.id), staleTime: 30_000, retry: false });
+  const changes = Array.isArray(handovers.data) ? handovers.data : [];
 
   const theClass = groups.find((group) => group.id === requirement.studentGroupId);
   const className = theClass?.name ?? "";
@@ -654,6 +660,19 @@ function TermHalvesForm({
           })}
         </DialogDescription>
       </DialogHeader>
+
+      {changes.length > 0 ? (
+        <Notice role={null} title={t("handover.title")}>
+          <ul className="list-disc pl-5">
+            {changes.map((change) => (
+              <li key={`${change.fromDate} ${change.from} ${change.to}`}>
+                {t("handover.line", { date: periodDay(change.fromDate, locale), from: change.from ?? t("handover.nobody"), to: change.to ?? t("handover.nobody") })}
+              </li>
+            ))}
+          </ul>
+          <p>{t("handover.keeps")}</p>
+        </Notice>
+      ) : null}
 
       {none ? (
         <Notice tone="warning" role={null}>

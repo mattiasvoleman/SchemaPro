@@ -155,6 +155,17 @@ describe("the proposals", () => {
 });
 
 describe("TermHalvesDialog", () => {
+  it("says that the post has changed teacher and who keeps the weeks before, and says nothing of a post that has not", async () => {
+    state.get.mockImplementation(async (url: string) =>
+      url.startsWith("/api/v1/teacher-handovers/history") ? { changes: [{ fromDate: "2026-10-12", from: "Anna Ek", to: null }] } : [],
+    );
+    renderDialog();
+
+    expect(await screen.findByText("handover.line(12 oktober 2026|Anna Ek|handover.nobody)")).toBeInTheDocument();
+    expect(screen.getByText("handover.keeps")).toBeInTheDocument();
+    expect(state.get).toHaveBeenCalledWith("/api/v1/teacher-handovers/history?requirementId=r-sl");
+  });
+
   it("draws the four posts before anything is sent: each half one subject in the autumn and the other in the spring", () => {
     renderDialog();
 

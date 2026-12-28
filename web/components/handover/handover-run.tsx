@@ -1,0 +1,125 @@
+"use client";
+
+import { useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Notice } from "@/components/ui/notice";
+import { periodDay } from "@/lib/period-note";
+import { problemSentence } from "@/lib/problem-sentences";
+import { isActive, leftReason, startedInstant } from "@/lib/teacher-handover";
+import type { HandoverRunData } from "@/lib/teacher-handover-types";
+
+/*
+ * The year's latest handover: its progress while it goes, and afterwards what it wrote, what stayed and why, with Fortsätt and Ångra allt. Everybody who may see it sees the
+ * same, whoever started it; the buttons are only for who may write (the gateway refuses the others).
+ */
+
+export interface HandoverRunPanelProps {
+  run: HandoverRunData;
+  writable: boolean;
+  busy: boolean;
+  onStop: (runId: string) => void;
+  onContinue: (runId: string) => void;
+  onUndo: (runId: string) => void;
+}
+
+export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUndo }: HandoverRunPanelProps) {
+  const t = useTranslations("teacherHandover");
+  const tCommon = useTranslations("common");
+  const locale = useLocale();
+  const [confirming, setConfirming] = useState(false);
+  const active = isActive(run);
+  const undone = run.status === "UNDONE";
+  const name = (teacher: HandoverRunData["fromTeacher"]) => teacher?.name ?? t("run.unnamed");
+  const phase = t(`run.phase.${run.status}`);
+  const error = run.errorCode ? (problemSentence(run.errorCode, run.errorParams, tCommon) ?? run.error) : null;
+  const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
+  const staying = run.staying.duties + run.staying.shifts + run.staying.classes + run.staying.exams > 0;
+  const named = (row: HandoverRunData["left"][number]) => {
+    if (!row.subjectName || !row.groupName) return null;
+    return row.date
+      ? t("run.leftDated", { subject: row.subjectName, group: row.groupName, date: periodDay(row.date, locale) })
+      : t("run.leftPost", { subject: row.subjectName, group: row.groupName });
+  };
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm font-medium [overflow-wrap:anywhere]">{t("run.title", { from: name(run.fromTeacher), to: name(run.toTeacher), date: periodDay(run.fromDate, locale) })}</p>
+      {/* Polite and without role="status": the page has a status line of its own. */}
+      <p className="text-sm" data-testid="handover-phase" aria-live="polite">
+        {phase}
+      </p>
+      {active && run.total > 0 ? (
+        <>
+          <div role="progressbar" aria-label={t("run.progress")} aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done} className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div className="h-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${Math.round((Math.min(run.done, run.total) / run.total) * 100)}%` }} />
+          </div>
+          <p className="text-sm tabular-nums">{t("run.doneOf", { done: run.done, total: run.total })}</p>
+        </>
+      ) : null}
+      <p className="text-xs text-muted-foreground">{t("run.startedAt", { time: startedInstant(run.createdAt, locale) })}</p>
+      {active ? <p className="max-w-prose text-xs text-muted-foreground">{t("run.leave")}</p> : null}
+
+      {error ? (
+        <Notice tone="destructive" role={null}>
+          <p>{error}</p>
+        </Notice>
+      ) : null}
+      {!active && !undone && wrote ? <p className="text-sm">{t("run.written", { ...run.written })}</p> : null}
+      {undone ? <p className="text-sm">{t("run.undone")}</p> : null}
+      {!active && !undone && run.mode === "DRAFT" && run.publishedSince === null && run.written.lessons > 0 ? (
+        <Notice role={null}>
+          <p>{t("run.publish")}</p>
+        </Notice>
+      ) : null}
+
+      {!active && run.leftCount > 0 ? (
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">{t("run.left")}</h3>
+          <p className="text-sm">{t("run.leftCount", { count: run.leftCount })}</p>
+          <ul className="list-disc space-y-0.5 pl-5 text-sm">
+            {run.left.map((row, index) => {
+              const what = named(row);
+              const why = t(`reason.${leftReason(row.reason)}`);
+              return <li key={index}>{what ? `${what}: ${why}` : why}</li>;
+            })}
+          </ul>
+          {run.leftCount > run.left.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - run.left.length })}</p> : null}
+        </div>
+      ) : null}
+      {!active && !undone && staying ? <p className="text-sm">{t("run.stayingNote", { ...run.staying })}</p> : null}
+
+      {writable ? (
+        <div className="flex flex-wrap items-center gap-2" data-writes="PLANERING SCHEMALAGGNING">
+          {active && !run.undoing ? (
+            <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy || run.status === "STOPPING"} onClick={() => onStop(run.id)}>
+              {t("run.stop")}
+            </Button>
+          ) : null}
+          {run.canContinue ? (
+            <Button type="button" className="min-h-11 sm:min-h-9" disabled={busy} onClick={() => onContinue(run.id)}>
+              {t("run.continue")}
+            </Button>
+          ) : null}
+          {run.canUndo ? (
+            <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" disabled={busy} onClick={() => setConfirming(true)}>
+              {t("run.undo")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t("run.undoTitle")}
+        description={t("run.undoBody")}
+        confirmLabel={t("run.undoConfirm")}
+        onConfirm={() => {
+          setConfirming(false);
+          onUndo(run.id);
+        }}
+      />
+    </div>
+  );
+}
