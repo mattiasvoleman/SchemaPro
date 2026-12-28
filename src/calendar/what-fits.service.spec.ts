@@ -1,6 +1,8 @@
 import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import * as accessLog from '../access-log/access-log';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from '../swaps/__fixtures__/swap-world';
+import { SwapContext } from '../swaps/swap-context';
 import { readSwapData } from '../swaps/swap-snapshot';
 import type { RoomChoicesDto, WhatFitsDto } from './dto/possible-times.dto';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from './lesson-judge';
@@ -271,3 +273,20 @@ describe('the room chooser, through the service', () => {
     await expect(choose(service(txOf()), { lessonId: lesson.id, brick: brick() })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('what can lie here: the read of a teacher’s post when a limit shuts the time', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('records it when the teacher’s days shut every brick there, though no brick fits', async () => {
+    jest.spyOn(SwapContext.prototype, 'weekRulesPassedBy').mockReturnValue({ code: 'TEACHER_DAYS', teacherId: 't1', worse: { kind: 'WORK_DAYS', days: 4, max: 3 } });
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const { day, start } = emptySlot();
+    const svc = service(txFor());
+    (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, postLimited: new Set(['t1']) });
+    const answer = await ask(svc, { dayOfWeek: day, startTime: clockOf(start), candidates: [{ brick: brick({ teacherId: 't1' }) } as never] });
+    expect(answer.fits).toEqual([]);
+    expect(answer.answers.map((entry) => entry.code)).toEqual(['TEACHER_DAYS']);
+    expect(recorded.mock.calls.map((call) => [call[1], [...(call[2] as Iterable<string>)]])).toEqual([['EMPLOYMENT', ['t1']]]);
+  });
+});
+

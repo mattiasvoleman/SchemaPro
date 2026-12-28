@@ -9868,6 +9868,18 @@ class SchedulerSolver:
         home, and the break's demand was excused by a lesson the school had
         already written down. Here the demand is unconditional instead.
 
+        ASKED ONLY WHERE A LESSON CAN LIE BEFORE THE BREAK. Where none can (the
+        teacher is away, a reservation fills the stretch) the caller keeps the
+        solver's own lessons out of the rest of the day and leaves the locked
+        one alone: the school put it there, no timetable could answer the
+        demand, and refusing the whole week for it would help nobody.
+
+        AFTER THE BREAK AND ON ITS DAY. A lock's window is counted from the
+        start of the week, so "after `base + last`" alone also named every
+        later day's lessons: Friday afternoon's made Monday to Thursday owe a
+        lesson before their breaks, and a class with fewer lessons than days
+        then had no timetable at all.
+
         In `week` only, as _locks_in_stretch reads it.
         """
         base = day_index * self._grid.slots_per_day
@@ -9877,7 +9889,7 @@ class SchedulerSolver:
             if not meet(weeks_of(fixed), week):
                 continue
             window = self._fixed_window(fixed)
-            if window is not None and window[0] >= base + last:
+            if window is not None and base + last <= window[0] < base + self._grid.slots_per_day:
                 return True
         return False
 

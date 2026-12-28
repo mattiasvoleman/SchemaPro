@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
@@ -320,7 +321,11 @@ export class AskEngineService {
           const start = clockMinutes(entry.startTime);
           return { key: entry.key, dayOfWeek: entry.dayOfWeek, startMinutes: start, endMinutes: start + brick.minutes, roomId: entry.roomId ?? null };
         });
-        return this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
+        const verdicts = await this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
+        // A brick the limit of days refuses: the answer says so, and that is a read of the teacher's post.
+        const shutByDays = verdicts.refused.filter((entry) => entry.refusals.some((refusal) => refusal.reason === 'TEACHER_DAYS')).flatMap((entry) => [entry.brick.teacherId, entry.brick.coTeacherId]);
+        if (shutByDays.length > 0) await recordRead(tx, 'EMPLOYMENT', shutByDays.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
+        return verdicts;
       },
       { timeoutMs: askJudgeTimeoutMs(read2.laid.length) },
     );

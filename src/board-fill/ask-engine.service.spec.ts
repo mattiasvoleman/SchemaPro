@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import * as accessLog from '../access-log/access-log';
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
 import type { OptimizationProxyService } from '../optimization/optimization-proxy.service';
@@ -250,6 +251,21 @@ describe('AskEngineService', () => {
     expect(answer.outcome).toBe('LAID');
     expect(answer.placed).toEqual([]);
     expect(answer.refused.map((entry) => [entry.brick.key, entry.refusals[0]!.reason])).toEqual([[keyOf(bricks[0]!), 'LUNCH']]);
+  });
+
+  it('records the read of the post of a teacher whose days the judge refused a brick at, and of no one for another no', async () => {
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(3, '10:00:00', '11:00:00')] });
+    (readSwapData as jest.Mock).mockResolvedValue({ academicYearId: YEAR, schoolId: 's', basis: 'CURRENT', gradeNumbering: 'NIOARIG', lessons: [], lunch: null, postLimited: new Set(['T1', 'T2']) });
+    const refusedAt = (reason: string) => fill.judgeLaid.mockResolvedValue({ placed: [], refused: [{ brick: { ...bricks[0]!, teacherId: 'T1', coTeacherId: 'T3' }, refusals: [{ reason, params: {} }] }] });
+    refusedAt('TEACHER_DAY_MINUTES');
+    await service.ask(dto, asAdmin);
+    expect(recorded).not.toHaveBeenCalled();
+    refusedAt('TEACHER_DAYS');
+    await service.ask(dto, asAdmin);
+    // T3 has no post with a limit: nothing of theirs was read.
+    expect(recorded.mock.calls.map((call) => [call[1], [...(call[2] as Iterable<string>)]])).toEqual([['EMPLOYMENT', ['T1']]]);
+    recorded.mockRestore();
   });
 
   describe('bricks held where a proposal put them (the question about what the fill left over)', () => {

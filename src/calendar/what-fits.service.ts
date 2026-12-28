@@ -265,9 +265,10 @@ export class WhatFitsService {
           return entry.index;
         });
 
-      // A teacher's day counted against a limit of their post is a read of that post.
-      const limited = accepted.flatMap(({ subject }) => subject.unit.members.flatMap((member) => [member.teacherId, member.coTeacherId])).filter((id): id is string => id !== null && data.postLimited.has(id));
-      if (fits.length > 0) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
+      // A teacher's day counted against a limit of their post is a read of that post, and so is a start the limit of days shuts.
+      const shutByDays = entries.filter((entry) => answers[entry.index]!.code === 'TEACHER_DAYS').flatMap((entry) => context.unitOf.get(entry.lesson.id)?.members ?? [entry.lesson]);
+      const limited = [...accepted.flatMap(({ subject }) => subject.unit.members), ...shutByDays].flatMap((member) => [member.teacherId, member.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
+      if (fits.length > 0 || shutByDays.length > 0) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
 
       return {
         academicYearId: dto.academicYearId,

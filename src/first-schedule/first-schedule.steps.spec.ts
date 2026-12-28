@@ -126,6 +126,7 @@ describe('partOf, layableOf and leftoverOf', () => {
   it('says what is left by ids, a reason and a count, a line for each post and reason', () => {
     const lines = leftoverOf([brick(), brick({ nth: 2 }), brick({ postId: 'p2', studentGroupId: 'g9', cannotPlace: 'NO_TEACHER' }), brick({ postId: 'p3' })], {
       reasons: new Map([['p1|t|60', 'NO_ROOM']]),
+      stoppedBy: new Map(),
       locked: new Set(),
       standing: new Set(),
       changed: new Set(),
@@ -138,9 +139,24 @@ describe('partOf, layableOf and leftoverOf', () => {
     ]);
   });
 
+  it('carries the rules that shut a part\u2019s free times, each once over the parts of a line, and only with the reason they belong to', () => {
+    const learnt = {
+      reasons: new Map([['p1|t|60', 'NO_FREE_START'], ['p1|t|40', 'NO_FREE_START']]),
+      stoppedBy: new Map<string, readonly string[]>([['p1|t|60', ['DISTRIBUTION', 'RAST']], ['p1|t|40', ['RAST', 'TEACHER_DAYS']]]),
+      locked: new Set<string>(),
+      standing: new Set<string>(),
+      changed: new Set<string>(),
+      changedRoom: new Set<string>(),
+    };
+    const bricks = [brick(), brick({ nth: 2, minutes: 40 })];
+    expect(leftoverOf(bricks, learnt)).toEqual([{ postId: 'p1', studentGroupId: 'g7', subjectId: 's', reason: 'NO_FREE_START', count: 2, stoppedBy: ['DISTRIBUTION', 'RAST', 'TEACHER_DAYS'] }]);
+    // Another reason said instead (a lesson in the way) takes none of them.
+    for (const line of leftoverOf(bricks, { ...learnt, locked: new Set(['p1|t|60', 'p1|t|40']) })) expect(line).not.toHaveProperty('stoppedBy');
+  });
+
   it('names a locked lesson in the way before the reason the fill gave, and only standing ones before a lock', () => {
     const reasons = new Map([['p1|t|60', 'JUDGE']]);
-    const none = { changed: new Set<string>(), changedRoom: new Set<string>() };
+    const none = { changed: new Set<string>(), changedRoom: new Set<string>(), stoppedBy: new Map<string, readonly string[]>() };
     expect(leftoverOf([brick()], { reasons, locked: new Set(['p1|t|60']), standing: new Set(), ...none })[0]!.reason).toBe('LOCKED_IN_THE_WAY');
     // One time holds a lock and another only lessons the run may not move: the box helps at the second.
     expect(leftoverOf([brick()], { reasons, locked: new Set(['p1|t|60']), standing: new Set(['p1|t|60']), ...none })[0]!.reason).toBe('STANDING_IN_THE_WAY');
@@ -148,7 +164,7 @@ describe('partOf, layableOf and leftoverOf', () => {
   });
 
   it('says that the board changed of a part whose write was missed, before anything learnt of it earlier; never of a brick with no teacher', () => {
-    const learnt = { reasons: new Map([['p1|t|60', 'JUDGE']]), locked: new Set(['p1|t|60']), standing: new Set(['p1|t|60']), changed: new Set(['p1|t|60']), changedRoom: new Set<string>() };
+    const learnt = { stoppedBy: new Map<string, readonly string[]>(), reasons: new Map([['p1|t|60', 'JUDGE']]), locked: new Set(['p1|t|60']), standing: new Set(['p1|t|60']), changed: new Set(['p1|t|60']), changedRoom: new Set<string>() };
     expect(leftoverOf([brick()], learnt)[0]!.reason).toBe(BOARD_CHANGED);
     expect(leftoverOf([brick()], { ...learnt, changed: new Set<string>(), changedRoom: new Set(['p1|t|60']) })[0]!.reason).toBe(BOARD_CHANGED);
     expect(leftoverOf([brick({ cannotPlace: 'NO_TEACHER' })], learnt)[0]!.reason).toBe('NO_TEACHER');
@@ -156,7 +172,7 @@ describe('partOf, layableOf and leftoverOf', () => {
 
   it('says of a block card what was learnt of it, not that it lies in a block: the fill lays it with its block', () => {
     const card = brick({ cannotPlace: 'BLOCK', card: 1 });
-    const nothing = { locked: new Set<string>(), standing: new Set<string>(), changed: new Set<string>(), changedRoom: new Set<string>() };
+    const nothing = { locked: new Set<string>(), standing: new Set<string>(), changed: new Set<string>(), changedRoom: new Set<string>(), stoppedBy: new Map<string, readonly string[]>() };
     expect(leftoverOf([card], { ...nothing, reasons: new Map([['p1|t|60', 'NO_ROOM']]) })[0]!.reason).toBe('NO_ROOM');
     expect(leftoverOf([card], { ...nothing, reasons: new Map() })[0]!.reason).toBe(NOT_TRIED);
     // A block the fill cannot lay is no card, and keeps what the tray says.
