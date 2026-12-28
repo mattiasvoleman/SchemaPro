@@ -10031,3 +10031,120 @@ BEGIN
   RAISE NOTICE 'fs 614: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 619: the owner's side of the four tables of a handover and their sweep (20270413090000; the API's side is sections 615-618 of rls-policies.sql). The helpers
+-- are section 554's (vo_tick, vo_expect, vo_try, vo_did, vo_as_role). What the API's role cannot ask of itself: every role by name past the claims; a person, a post,
+-- a run, a year and a school removed, and what each takes and keeps.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tables constant text[] := ARRAY['TeacherHandovers', 'TeacherHandoverPosts', 'TeacherHandoverPostShares', 'TeacherHandoverItems'];
+  teacher_sub text := '00000000-0000-4000-8000-000000000111';
+  admin_sub text := '00000000-0000-4000-8000-000000000105';
+  role_name text;
+  t text;
+  school uuid;
+  y1 uuid;
+  y2 uuid;
+  subj uuid;
+  grp uuid;
+  req1 uuid;
+  req2 uuid;
+  leaver uuid;
+  taker uuid;
+  co uuid;
+  h uuid;
+  h2 uuid;
+  p uuid;
+  n bigint;
+  counts text;
+BEGIN
+  INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ('th 619 skola', 'th-619-skola', 'Europe/Stockholm', now()) RETURNING id INTO school;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (school, 'th 619 år 1', '2031-08-15', '2032-06-15', true, now()) RETURNING id INTO y1;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (school, 'th 619 år 2', '2032-08-15', '2033-06-15', false, now()) RETURNING id INTO y2;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES (school, 'th-619-a@example.invalid', 'Th', 'A', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO leaver;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES (school, 'th-619-b@example.invalid', 'Th', 'B', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO taker;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES (school, 'th-619-c@example.invalid', 'Th', 'C', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO co;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (school, 'th 619', 'TH619', now()) RETURNING id INTO subj;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (school, y1, 'th 619 7A', now()) RETURNING id INTO grp;
+  INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "lessonsPerWeek", "minutesPerLesson", "updatedAt") VALUES (school, y1, subj, grp, 2, 60, now()) RETURNING id INTO req1;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (school, y1, 'th 619 7B', now()) RETURNING id INTO grp;
+  INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "lessonsPerWeek", "minutesPerLesson", "updatedAt") VALUES (school, y1, subj, grp, 2, 60, now()) RETURNING id INTO req2;
+  INSERT INTO "TeacherHandovers" ("schoolId", "academicYearId", "fromTeacherId", "toTeacherId", "fromDate", status, "finishedAt") VALUES (school, y1, leaver, taker, '2031-11-03', 'DONE', now()) RETURNING id INTO h;
+  INSERT INTO "TeacherHandoverPosts" ("schoolId", "handoverId", "requirementId", "fromDate", "fromTeacherId", "toTeacherId", "beforeTeacherId", "beforeCoTeacherId")
+  VALUES (school, h, req1, '2031-11-03', leaver, taker, leaver, co) RETURNING id INTO p;
+  INSERT INTO "TeacherHandoverPosts" ("schoolId", "handoverId", "requirementId", "fromDate", "fromTeacherId", "toTeacherId", "beforeTeacherId") VALUES (school, h, req2, '2031-11-03', leaver, taker, leaver);
+  INSERT INTO "TeacherHandoverPostShares" ("schoolId", "handoverPostId", "teacherId", lessons, minutes) VALUES (school, p, leaver, 1, 60), (school, p, co, 1, 45);
+  INSERT INTO "TeacherHandoverItems" ("schoolId", "handoverId", kind, "refId") VALUES (school, h, 'POST', req1), (school, h, 'POST', req2);
+  INSERT INTO "TeacherHandovers" ("schoolId", "academicYearId", "fromDate", status, "finishedAt") VALUES (school, y2, '2032-11-03', 'DONE', now()) RETURNING id INTO h2;
+
+  FOREACH t IN ARRAY tables LOOP
+    FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      PERFORM pg_temp.vo_expect('619 ' || role_name || ' ' || t || ' SELECT', pg_temp.vo_as_role(role_name, admin_sub, format('SELECT count(*) FROM %I', t)), '42501');
+      PERFORM pg_temp.vo_expect('619 ' || role_name || ' ' || t || ' INSERT', pg_temp.vo_as_role(role_name, admin_sub, format('INSERT INTO %I ("schoolId") VALUES (%L)', t, school)), '42501');
+      PERFORM pg_temp.vo_expect('619 ' || role_name || ' ' || t || ' UPDATE', pg_temp.vo_as_role(role_name, admin_sub, format('UPDATE %I SET "schoolId" = "schoolId"', t)), '42501');
+      PERFORM pg_temp.vo_expect('619 ' || role_name || ' ' || t || ' DELETE', pg_temp.vo_as_role(role_name, admin_sub, format('DELETE FROM %I', t)), '42501');
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+      PERFORM pg_temp.vo_expect('619 service_role ' || t || ' SELECT', pg_temp.vo_as_role('service_role', NULL, format('SELECT count(*) FROM %I', t)), 'ok');
+      PERFORM pg_temp.vo_expect('619 service_role ' || t || ' UPDATE', pg_temp.vo_as_role('service_role', NULL, format('UPDATE %I SET "schoolId" = "schoolId"', t)), '42501');
+      PERFORM pg_temp.vo_expect('619 service_role ' || t || ' DELETE', pg_temp.vo_as_role('service_role', NULL, format('DELETE FROM %I', t)), '42501');
+    END IF;
+    FOREACH role_name IN ARRAY ARRAY['no principal', 'a teacher'] LOOP
+      PERFORM set_config('request.jwt.claims', CASE role_name WHEN 'a teacher' THEN json_build_object('sub', teacher_sub)::text ELSE '' END, true);
+      SET LOCAL ROLE app_authenticated;
+      EXECUTE format('SELECT count(*) FROM %I WHERE "schoolId" = %L', t, school) INTO n;
+      PERFORM pg_temp.vo_expect('619 the API''s role as ' || role_name || ' reads no row of this school''s ' || t, n::text, '0');
+      PERFORM pg_temp.vo_expect('619 the API''s role as ' || role_name || ' UPDATE reaches no row of ' || t, pg_temp.vo_did(format('UPDATE %I SET "schoolId" = "schoolId" WHERE "schoolId" = %L', t, school)), '0');
+      PERFORM pg_temp.vo_expect('619 the API''s role as ' || role_name || ' DELETE reaches no row of ' || t, pg_temp.vo_did(format('DELETE FROM %I WHERE "schoolId" = %L', t, school)), '0');
+      RESET ROLE;
+    END LOOP;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    PERFORM pg_temp.vo_expect('619 service_role runs the sweep: no', pg_temp.vo_as_role('service_role', NULL, 'SELECT app.teacher_handover_sweep()'), '42501');
+  END IF;
+  PERFORM pg_temp.vo_expect('619 anon runs the sweep: no', pg_temp.vo_as_role('anon', NULL, 'SELECT app.teacher_handover_sweep()'), '42501');
+  PERFORM pg_temp.vo_expect('619 authenticated runs the sweep: no', pg_temp.vo_as_role('authenticated', NULL, 'SELECT app.teacher_handover_sweep()'), '42501');
+  PERFORM pg_temp.vo_expect('619 the API''s role runs the sweep with no login', pg_temp.vo_as_role('app_authenticated', NULL, 'SELECT app.teacher_handover_sweep()'), 'ok');
+  PERFORM pg_temp.vo_expect('619 the API''s role is refused with a login on it', pg_temp.vo_as_role('app_authenticated', admin_sub, 'SELECT app.teacher_handover_sweep()'), 'TH403');
+  PERFORM set_config('request.jwt.claims', '', true);
+
+  -- A person removed: every key to Users is set NULL and the rows stay.
+  DELETE FROM "Users" WHERE id = leaver;
+  PERFORM pg_temp.vo_expect('619 the leaver removed: the run keeps its date and its other person',
+    (SELECT format('%s %s', ("fromTeacherId" IS NULL)::text, ("toTeacherId" = taker)::text) FROM "TeacherHandovers" WHERE id = h), 'true true');
+  PERFORM pg_temp.vo_expect('619 ... its post rows lose who it was before and who left, and keep the rest',
+    (SELECT format('%s %s %s', ("beforeTeacherId" IS NULL)::text, ("fromTeacherId" IS NULL)::text, ("beforeCoTeacherId" = co)::text) FROM "TeacherHandoverPosts" WHERE id = p), 'true true true');
+  PERFORM pg_temp.vo_expect('619 ... and the share that was theirs is nobody''s, the other''s stays',
+    (SELECT format('%s %s', count(*) FILTER (WHERE "teacherId" IS NULL), count(*) FILTER (WHERE "teacherId" = co)) FROM "TeacherHandoverPostShares" WHERE "handoverPostId" = p), '1 1');
+  DELETE FROM "Users" WHERE id = co;
+  PERFORM pg_temp.vo_expect('619 the co-teacher removed: the post row loses them, the shares are nobody''s',
+    (SELECT format('%s %s', ("beforeCoTeacherId" IS NULL)::text, (SELECT count(*) FROM "TeacherHandoverPostShares" s WHERE s."handoverPostId" = p AND s."teacherId" IS NULL)) FROM "TeacherHandoverPosts" WHERE id = p), 'true 2');
+  DELETE FROM "Users" WHERE id = taker;
+  PERFORM pg_temp.vo_expect('619 the successor removed: nobody on the run', (SELECT ("toTeacherId" IS NULL)::text FROM "TeacherHandovers" WHERE id = h), 'true');
+
+  -- A post removed takes its post row and the row's shares; the run and the items stay (an item names no row).
+  DELETE FROM "TeachingRequirements" WHERE id = req1;
+  PERFORM pg_temp.vo_expect('619 a post removed takes its post row and its shares, not the other''s, not the run, not the items',
+    format('%s %s %s %s', (SELECT count(*) FROM "TeacherHandoverPosts" WHERE "handoverId" = h), (SELECT count(*) FROM "TeacherHandoverPostShares" WHERE "schoolId" = school),
+           (SELECT count(*) FROM "TeacherHandovers" WHERE id = h), (SELECT count(*) FROM "TeacherHandoverItems" WHERE "handoverId" = h)), '1 0 1 2');
+  -- A run removed takes its post rows and items.
+  DELETE FROM "TeacherHandovers" WHERE id = h;
+  PERFORM pg_temp.vo_expect('619 a run removed takes its post rows and items', format('%s %s', (SELECT count(*) FROM "TeacherHandoverPosts" WHERE "schoolId" = school), (SELECT count(*) FROM "TeacherHandoverItems" WHERE "schoolId" = school)), '0 0');
+  -- A year removed takes its runs and no other; a school removed takes them all.
+  INSERT INTO "TeacherHandovers" ("schoolId", "academicYearId", "fromDate", status, "finishedAt") VALUES (school, y1, '2031-12-01', 'DONE', now()) RETURNING id INTO h;
+  INSERT INTO "TeacherHandoverPosts" ("schoolId", "handoverId", "requirementId", "fromDate") VALUES (school, h, req2, '2031-12-01');
+  DELETE FROM "AcademicYears" WHERE id = y1;
+  PERFORM pg_temp.vo_expect('619 a year removed takes its runs and post rows, not another year''s',
+    format('%s %s %s', (SELECT count(*) FROM "TeacherHandovers" WHERE "schoolId" = school), (SELECT count(*) FROM "TeacherHandovers" WHERE id = h2), (SELECT count(*) FROM "TeacherHandoverPosts" WHERE "schoolId" = school)), '1 1 0');
+  DELETE FROM "Schools" WHERE id = school;
+  PERFORM pg_temp.vo_expect('619 a school removed takes its runs', (SELECT count(*) FROM "TeacherHandovers" WHERE "schoolId" = school)::text, '0');
+  PERFORM pg_temp.vo_expect('619 no post row names a post of another school',
+    (SELECT count(*) FROM "TeacherHandoverPosts" hp JOIN "TeachingRequirements" r ON r.id = hp."requirementId" WHERE r."schoolId" <> hp."schoolId")::text, '0');
+  RAISE NOTICE 'th 619: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;

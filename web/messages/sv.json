@@ -2711,7 +2711,15 @@
       "more": "{count, plural, one {och # lektion till. Avbryt för att se hela listan under Kontroll av veckan.} other {och # lektioner till. Avbryt för att se hela listan under Kontroll av veckan.}}",
       "body": "De här lektionerna går andra veckor än sin post, så posten fylls utan att de räknas. Vill du inte det: ändra lektionens veckor eller postens, eller parkera lektionen, och kontrollera veckan igen. Två lektioner som avlöser varandra räknas ihop när den andra börjar dagen efter att den första slutar."
     },
+    "handover": {
+      "title": "{count, plural, one {En post byter lärare längre fram} other {# poster byter lärare längre fram}}",
+      "entry": "{subject} för {group}: från {from}",
+      "more": "{count, plural, one {och # post till. Avbryt för att se hela listan under Kontroll av veckan.} other {och # poster till. Avbryt för att se hela listan under Kontroll av veckan.}}",
+      "body": "Generera lägger sina egna lektioner för hela läsåret med lärarna från datumet, också veckorna före det. Publicerar du schemat sedan får de veckorna de nya lärarna. Det gäller också förlagda posters lektioner, fast de är låsta. Andra låsta lektioner, och lektioner som Håll resten håller, behåller sina lärare. Vill du inte det: vänta med Generera till efter datumet, eller lås lektionerna först (förlagda posters lektioner går inte att skydda så)."
+    },
     "ask": {
+      "titleHandover": "Poster byter lärare längre fram. Kör ändå?",
+      "bodyHandover": "Veckan går att köra. Läs vad Generera gör med posterna nedan innan du kör.",
       "titleBeside": "Vissa veckor blir det fler lektioner än posterna ger",
       "bodyBeside": "Veckan går att köra, men posterna nedan får för många lektioner de veckorna. Kör ändå, eller avbryt och rätta först.",
       "titleTight": "{grades, select, any {Klasserna med okänd årskurs är} other {Åk {grades} är}} minst {percent} % full. Kör ändå?",

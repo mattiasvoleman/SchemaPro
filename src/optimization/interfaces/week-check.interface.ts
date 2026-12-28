@@ -97,6 +97,14 @@ export interface BesidePostView {
   lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; from: string | null; to: string | null }>;
 }
 
+/** A post that changes teacher from a date ahead (an överlämning already made): a run lays the whole year with the teacher it has from then. */
+export interface HandoverPostView {
+  groupName: string;
+  subjectName: string;
+  /** 'YYYY-MM-DD'. */
+  from: string;
+}
+
 /**
  * The answer as the school's administrator is shown it: a whitelist, built
  * field by field. The sentences are the engine's catalogue's (`code` and
@@ -118,6 +126,8 @@ export interface WeekCheckView {
    * whatever the verdict: the verdict is about whether the week can be laid.
    */
   besidePosts?: BesidePostView[];
+  /** The posts that change teacher after today. Absent when there is none. */
+  handovers?: HandoverPostView[];
   elapsedMs: number;
   /** The gateway's own pre-flight answered (a post without a teacher), or the engine did. */
   checkedBy: 'ENGINE' | 'GATEWAY';

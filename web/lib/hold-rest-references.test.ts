@@ -43,7 +43,8 @@ describe("the choice Håll resten, and everything that sends a school to it", ()
       const found = strings(catalogue).filter(([path, text]) => text.match(mention) !== null && !path.startsWith("generate.start"));
       // The question that holds too many bricks, and the lessons that cannot be held: both send the school to a choice of Generera. And the question before a run of Håll resten in Direkt,
       // which says what that run does.
-      expect(found.map(([path]) => path).sort()).toEqual(["directReach.holdRest", "fillDialog.askTooMany", "fillDialog.errors.askCannotHold"]);
+      // The week check's notice about posts that change teacher ahead says which lessons keep their teachers, and names the choice that holds them.
+      expect(found.map(([path]) => path).sort()).toEqual(["directReach.holdRest", "fillDialog.askTooMany", "fillDialog.errors.askCannotHold", "weekCheck.handover.body"]);
       // Every mention in a string is the label, word for word: a string that has five and spells one of them another way is the one a school reads.
       for (const [path, text] of found) for (const said of text.match(mention) ?? []) expect(said, path).toBe(label);
     }

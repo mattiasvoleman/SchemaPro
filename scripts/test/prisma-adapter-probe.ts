@@ -145,6 +145,7 @@ import { importTemplatesChecks, sweepImportTemplatesSchools } from './probe-impo
 import { behorighetChecks, sweepBehorighetSchools } from './probe-behorighet-som-i-amne';
 import { slapptChecks, sweepSlapptSchools } from './probe-slappt-for-motorn';
 import { sokningChecks, sweepSokningSchools } from './probe-lararval-sokning';
+import { agarbyteChecks } from './probe-agarbyte';
 import { adminAreaChecks, sweepRollerSchool } from './probe-admin-areas';
 import { huvudmanChecks } from './probe-huvudman';
 import { deladeChecks } from './probe-delade';
@@ -6568,6 +6569,8 @@ async function runChecks(
   await slapptChecks(owner, api, MARKER, check);
   // Lärarval F3: the search for the choice of teachers that eases the week, through the real services, the lease, the arms and the sweep's door.
   await sokningChecks(owner, api, MARKER, check);
+  // Ägarbyte: a post that changed teacher at a date, its lesson cut in two, read by the load, Att lägga, Generera and Håll resten, in a school of its own.
+  await agarbyteChecks(owner, api, check);
 }
 
 

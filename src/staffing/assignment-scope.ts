@@ -4,6 +4,7 @@ import { teacherPartsOf } from '../common/lesson-shares';
 import { changesDuringYear } from './employment-periods';
 import {
   activePercentOf,
+  everyRequirement,
   singleGrade,
   stretchLoads,
   type GradeSpan,
@@ -358,7 +359,7 @@ function hoursPerTeacher(input: LoadInput, bands: readonly ScopeBand[]): Map<str
     }
     return h;
   };
-  for (const requirement of input.requirements) {
+  for (const requirement of everyRequirement(input)) {
     const weeks = schoolDayWeeksOf(requirement, input);
     if (weeks === 0) continue;
     const placed = placeSpan(requirement.gradeSpan, bands);
@@ -547,9 +548,11 @@ export function scopeOfTeacher(
 ): TeacherScope | null {
   const mine: LoadInput = {
     ...input,
-    requirements: input.requirements.filter(
+    // With the earlier versions of the handed-over posts, which the hours are counted over too.
+    requirements: everyRequirement(input).filter(
       (row) => row.teacherId === userId || row.coTeacherId === userId || (row.shares ?? []).some((share) => share.teacherId === userId),
     ),
+    pastRequirements: undefined,
     employments: input.employments.filter((row) => row.userId === userId),
   };
   return buildScopeReport(mine, { teachers: [] }, versions, options).teachers.find((row) => row.userId === userId) ?? null;

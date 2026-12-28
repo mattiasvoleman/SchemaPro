@@ -129,6 +129,15 @@ const just = (gate: WriteGate, ...commands: (keyof TableWriteGates)[]): TableWri
   update: commands.includes('update') ? [gate] : [],
   delete: commands.includes('delete') ? [gate] : [],
 });
+/**
+ * A write that asks BOTH areas (the arm is an AND, the matrix's list an OR). The two give the same answer while every profile that holds one holds the
+ * other; section 116 runs every profile against every cell and fails when that stops being true.
+ */
+const both = (first: WriteGate, second: WriteGate): TableWriteGates => ({
+  insert: [first, second],
+  update: [first, second],
+  delete: [first, second],
+});
 /** Read by every administrator, written by none (a trigger or a job writes it). */
 const readOnly: TableWriteGates = { insert: [], update: [], delete: [] };
 
@@ -226,6 +235,11 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // Lärarval F3 (20270227090000): a search for the choice of teachers that eases the week; its row is the schemaläggare's.
   StaffingSearchRuns: only('SCHEMALAGGNING'),
   FirstScheduleRuns: only('SCHEMALAGGNING'),
+  // Överlämningen (20270413090000): it writes both the plan and the schedule. The posts' and shares' rows are read by the staff too (their own split report).
+  TeacherHandoverItems: both('PLANERING', 'SCHEMALAGGNING'),
+  TeacherHandoverPostShares: both('PLANERING', 'SCHEMALAGGNING'),
+  TeacherHandoverPosts: both('PLANERING', 'SCHEMALAGGNING'),
+  TeacherHandovers: both('PLANERING', 'SCHEMALAGGNING'),
   ScheduleCandidates: just('SCHEMALAGGNING', 'insert', 'delete'),
   ScheduleChangeLogs: just('SCHEMALAGGNING', 'insert'),
   ScheduleVersions: only('SCHEMALAGGNING'),

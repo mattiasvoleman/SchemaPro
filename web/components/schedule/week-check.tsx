@@ -20,7 +20,7 @@ import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
-import type { BesidePost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
+import type { BesidePost, HandoverPost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
 
 /*
  * Kontrollera veckan, drawn: the answer under the prerequisites, and the
@@ -76,6 +76,27 @@ function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) 
         </ul>
         {lines.length > shown.length ? <p>{t("beside.more", { count: lines.length - shown.length })}</p> : null}
         <p>{t("beside.body")}</p>
+      </div>
+    </Notice>
+  );
+}
+
+/** Posts that change teacher from a date ahead: which class and subject and from when, and what a run does with the weeks before. `limit` cuts the list. */
+function Handovers({ posts, limit }: { posts: HandoverPost[]; limit?: number }) {
+  const t = useTranslations("weekCheck");
+  const locale = useLocale();
+  const shown = limit === undefined ? posts : posts.slice(0, limit);
+  return (
+    <Notice tone="warning" role={null}>
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <p className="font-medium" role="status">{t("handover.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {shown.map((post, index) => (
+            <li key={index}>{t("handover.entry", { subject: post.subjectName, group: post.groupName, from: periodDay(post.from, locale) })}</li>
+          ))}
+        </ul>
+        {posts.length > shown.length ? <p>{t("handover.more", { count: posts.length - shown.length })}</p> : null}
+        <p>{t("handover.body")}</p>
       </div>
     </Notice>
   );
@@ -256,6 +277,7 @@ function Result({
       ) : null}
 
       {result.besidePosts?.length ? <BesidePosts posts={result.besidePosts} /> : null}
+      {result.handovers?.length ? <Handovers posts={result.handovers} /> : null}
 
       {/* What the week would be if teachers could be chosen: only for a year the check counted tight, by a button. */}
       {academicYearId && result.checkedBy === "ENGINE" && result.verdict !== "OK" && result.years.some((year) => year.year !== null) ? (
@@ -296,6 +318,7 @@ function AskBeforeRun({
   let body: string;
   let years: WeekCheckYear[] = [];
   const beside = outcome.kind === "result" ? (outcome.result.besidePosts ?? []) : [];
+  const handovers = outcome.kind === "result" ? (outcome.result.handovers ?? []) : [];
   const cut = outcome.kind === "result" && weekLoadCut(outcome.result);
   if (outcome.kind === "result" && outcome.result.verdict === "TIGHT") {
     const heaviest = outcome.result.years[0];
@@ -308,10 +331,13 @@ function AskBeforeRun({
     title = t("ask.titleImpossible");
     body = t("ask.bodyImpossible");
     years = outcome.result.years;
-  } else if (outcome.kind === "result") {
+  } else if (outcome.kind === "result" && beside.length > 0) {
     // The week can be laid; what is asked about is what it would hold in some weeks.
     title = t("ask.titleBeside");
     body = t("ask.bodyBeside");
+  } else if (outcome.kind === "result") {
+    title = t("ask.titleHandover");
+    body = t("ask.bodyHandover");
   } else {
     title = t("ask.titleRefused");
     body = t("ask.bodyImpossible");
@@ -327,6 +353,7 @@ function AskBeforeRun({
         <YearLines years={years} />
         {cut && years.length > 0 ? <AtLeastNote /> : null}
         {beside.length > 0 ? <BesidePosts posts={beside} limit={BESIDE_IN_QUESTION} /> : null}
+        {handovers.length > 0 ? <Handovers posts={handovers} limit={BESIDE_IN_QUESTION} /> : null}
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
             {tCommon("cancel")}

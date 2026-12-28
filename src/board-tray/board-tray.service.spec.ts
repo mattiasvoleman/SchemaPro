@@ -128,6 +128,33 @@ describe('BoardTrayService: Att lägga', () => {
     expect(byTeacher).toEqual([[null, 'NO_TEACHER'], [ANNA, null], [ANNA, null]]);
   });
 
+  it('counts the half before a handover as the successor’s share, and without the row as somebody else’s lesson (V2b1)', async () => {
+    // Cilla had one of the two lessons until the date and Bo from it: the share is Bo's now, and Cilla's lesson was cut in two.
+    const CILLA = '12121212-1212-4121-8121-121212121212';
+    lessons = [
+      lesson({ id: 'before', teacherId: CILLA, endDate: new Date('2026-11-01T00:00:00.000Z') }),
+      lesson({ id: 'after', teacherId: BO, startDate: new Date('2026-11-02T00:00:00.000Z') }),
+    ];
+    tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([
+      {
+        requirementId: POST_MATH,
+        fromDate: new Date('2026-11-02T00:00:00.000Z'),
+        fromTeacherId: CILLA,
+        toTeacherId: BO,
+        beforeTeacherId: ANNA,
+        beforeCoTeacherId: null,
+        shares: [{ teacherId: CILLA, lessons: 1, minutes: 60 }],
+      },
+    ]);
+    const shared = (handoverPosts: number) => [post({ lessonsPerWeek: 2, shares: [{ teacherId: BO, lessons: 1, minutes: 60 }], _count: { handoverPosts } })];
+    const teachers = async () => (await service.trayOfYear(YEAR, undefined, testUser())).bricks.map((brick) => brick.teacherId);
+    // Without the row the lesson is nobody's the post names, so it answers Anna's lesson and Bo's is the one left.
+    posts = shared(0);
+    expect(await teachers()).toEqual([BO]);
+    posts = shared(1);
+    expect(await teachers()).toEqual([ANNA]);
+  });
+
   it('says a lesson of a post in a parallel block is the block\'s: it is placed with the block', async () => {
     posts = [post({ id: POST_BLOCK, subjectId: KEM, blockId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', lessonsPerWeek: 1, shares: [] })];
     const tray = await service.trayOfYear(YEAR, undefined, testUser());

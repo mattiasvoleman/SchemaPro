@@ -703,6 +703,26 @@ export const ROLLOVER_REGISTRY: Readonly<Record<string, Disposition>> = {
     kind: 'SKIPPED',
     reason: 'A search for the choice of teachers was made against the old year’s week; it lives a day and is never a starting point.',
   },
+  // Överlämningen (20270413090000): the new year's posts carry the successor already (the post's teacher is carried), and the dates of the old year's
+  // handovers are its history.
+  TeacherHandover: {
+    kind: 'SKIPPED',
+    reason: 'A handover moved the old year’s posts from a date; the new year’s posts carry the successor already.',
+  },
+  TeacherHandoverPost: {
+    kind: 'SKIPPED',
+    reason: 'What a post was before a handover’s date is the old year’s history.',
+  },
+  TeacherHandoverPostShare: {
+    kind: 'FOLLOWS',
+    parent: 'TeacherHandoverPost',
+    reason: 'The shares of a post’s history, which is not carried.',
+  },
+  TeacherHandoverItem: {
+    kind: 'FOLLOWS',
+    parent: 'TeacherHandover',
+    reason: 'What a handover’s run wrote in the old year, for Ångra allt.',
+  },
   FirstScheduleRun: {
     kind: 'SKIPPED',
     reason: 'A run that laid the old year’s week is its history; it lives a month and is never a starting point.',

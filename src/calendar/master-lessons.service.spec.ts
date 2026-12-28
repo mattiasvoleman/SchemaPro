@@ -4297,6 +4297,46 @@ describe('MasterLessonsService', () => {
         expect(tx.teachingRequirementShare.findMany).toHaveBeenCalledTimes(1);
       });
 
+      it('counts the half before a handover as the successor’s lesson, and without the row as somebody else’s (V2b1)', async () => {
+        // The share was Cilla's until the date and is Bo's from it, so her lesson on Fridays was cut in two. A lead's lesson that ends before the date is given to Bo.
+        const CILLA = '00000000-bbbb-4bbb-8bbb-0000000000c0';
+        const POST_ID = '00000000-bbbb-4bbb-8bbb-0000000000a0';
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        const lessonsAsked = async (handedOver: boolean) => {
+          arrangeUpdate({ ...SHARING, endDate: UNTIL }, { teacherId: SHARE_TEACHER, endDate: UNTIL });
+          tx.teachingRequirementShare.findMany.mockResolvedValue([{ teacherId: SHARE_TEACHER, lessons: 1, minutes: 60 }]);
+          tx.teacherHandoverPost.findMany.mockResolvedValue([
+            {
+              requirementId: POST_ID,
+              fromDate: new Date('2026-11-02T00:00:00.000Z'),
+              fromTeacherId: CILLA,
+              toTeacherId: SHARE_TEACHER,
+              beforeTeacherId: TEACHER_ID,
+              beforeCoTeacherId: null,
+              shares: [{ teacherId: CILLA, lessons: 1, minutes: 60 }],
+            },
+          ]);
+          arrangeDistribution(
+            { subject: {} },
+            [
+              { id: LESSON_ID, teacherId: SHARE_TEACHER, dayOfWeek: 1, endDate: UNTIL },
+              { id: 'a2', teacherId: TEACHER_ID, dayOfWeek: 3 },
+              { id: 'b0', teacherId: CILLA, dayOfWeek: 5, endDate: UNTIL },
+              { id: 'b1', teacherId: SHARE_TEACHER, dayOfWeek: 5, startDate: new Date('2026-11-02T00:00:00.000Z') },
+            ],
+            { id: POST_ID, teacherId: TEACHER_ID, coTeacherId: null, lessonsPerWeek: 3, minutesPerLesson: 60, lessonLengths: [], shared: true, handedOver },
+          );
+          const updated = await service.update(LESSON_ID, { teacherId: SHARE_TEACHER }, testUser());
+          return shareWarnings(updated.warnings).map((warning) => (warning as { params?: { role?: string } }).params?.role);
+        };
+
+        // Without the row Bo has one of the post before the date, which is the share; the lead has one of two.
+        expect(await lessonsAsked(false)).toEqual(['PREVIOUS']);
+        expect(tx.teacherHandoverPost.findMany).not.toHaveBeenCalled();
+        // With it the earlier half is Bo's too: two, where the share is one.
+        expect(await lessonsAsked(true)).toEqual(['LESSON', 'PREVIOUS']);
+      });
+
       it('a school without a share reads no post for a teacher change that moves nothing', async () => {
         // The gate rides in the school's statement (teachingRequirementShares:
         // 0 here), so the PATCH sends what it sent before delade lektioner.

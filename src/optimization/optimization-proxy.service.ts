@@ -42,10 +42,11 @@ import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../c
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
 import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
-import type { BesidePostView } from './interfaces/week-check.interface';
+import type { BesidePostView, HandoverPostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
+import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -615,6 +616,8 @@ export interface PreparedSchedule {
   freeDayWishes: FreeDayWish[];
   /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts), for the check before a run. Never sent. */
   besidePosts: BesidePostView[];
+  /** The posts that change teacher after today (handover-history.ts), for the check before a run. Never sent. */
+  handovers: HandoverPostView[];
   /**
    * Every limit on teaching in a row the generator was asked to try to keep
    * (the school has the switch on and the teacher's rule has both figures), in
@@ -2051,9 +2054,13 @@ export class OptimizationProxyService {
       tx.teachingRequirement.findMany({
         where: { academicYearId },
         select: {
+          id: true,
           studentGroupId: true,
           subjectId: true,
           teacherId: true,
+          coTeacherId: true,
+          // Överlämningen: a half before its date counts as the successor's place (handover-history.ts).
+          _count: { select: { handoverPosts: true } },
           lessonsPerWeek: true,
           minutesPerLesson: true,
           lessonLengths: true,
@@ -2088,7 +2095,9 @@ export class OptimizationProxyService {
       startDate: row.startDate,
       endDate: row.endDate,
     }));
-    const choice = chooseHeldLessons(candidates.map(lessonOf), byHand.map(lessonOf), posts);
+    const history = await readHandoverHistory(tx, requirements);
+    const asNow = (rows: typeof candidates) => rows.map((row) => history.seenAsNow(lessonOf(row)));
+    const choice = chooseHeldLessons(asNow(candidates), asNow(byHand), posts);
     return { ...choice, keyOf: new Map(candidates.map((row) => [row.id, `${row.studentGroupId}:${row.subjectId}`])) };
   }
 
@@ -2435,6 +2444,7 @@ export class OptimizationProxyService {
       teacherAnonMap: data.teacherAnonMap,
       freeDayWishes: data.freeDayWishes,
       besidePosts: data.besidePosts,
+      handovers: data.handovers,
       consecutiveWishes: data.consecutiveWishes,
       // The förläggningar that are locks too: every candidate writes them where they stand. A pinned
       // lesson (a förläggning with no room) is in the answer, at its time, and is counted there.
@@ -3370,6 +3380,8 @@ export class OptimizationProxyService {
     preservedRows: PreservedLessonRow[];
     /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts). */
     besidePosts: BesidePostView[];
+    /** The posts that change teacher after today. */
+    handovers: HandoverPostView[];
     /** The läsår's numbering, for the refusals that echo a class span (yearGrades). */
     gradeNumbering: GradeNumbering;
     /** A day's läsår's numbering, for a dated årskursregel's echo (yearGrades). */
@@ -3445,6 +3457,8 @@ export class OptimizationProxyService {
         // anonymous id, and only for a block the engine can hold together —
         // see judgeBlocks.
         blockId: true,
+        // Överlämningen: how many versions of the post there were, for the lessons' teachers below.
+        _count: { select: { handoverPosts: true } },
         // Delade lektioner: the lessons other teachers take. Each lesson is
         // sent with its own teacher when the ones left to place have two or
         // more (lessonTeacherIds); a row nobody shares sends what it did.
@@ -3879,11 +3893,15 @@ export class OptimizationProxyService {
       string,
       (RecurrenceWindow & { id: string; dayOfWeek: number; startTime: Date; endTime: Date; teacherId: string | null })[]
     >();
+    // Överlämningen: the half of a lesson before a handover's date is still the earlier teacher's, and answers the post as the successor's (handover-history.ts).
+    // For the DEMAND only: the fixed lessons the engine plans around keep the teachers on their rows, who are the ones in those weeks.
+    const history = await readHandoverHistory(tx, rawRequirements);
     for (const lesson of preservedLessons) {
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+      const counted = history.seenAsNow(lesson);
       const forDemand = preservedByDemand.get(key);
-      if (forDemand) forDemand.push(lesson);
-      else preservedByDemand.set(key, [lesson]);
+      if (forDemand) forDemand.push(counted);
+      else preservedByDemand.set(key, [counted]);
     }
 
     // The lessons still to place, one length each (locked-coverage.ts): a
@@ -3943,6 +3961,16 @@ export class OptimizationProxyService {
       const inYear = daysOfYear ? besideInYear(beside, daysOfYear) : beside;
       return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear)] : [];
     });
+    // Överlämningen: the posts that change teacher ahead, by name. The school's day is read only for a year that has a handed-over post.
+    let handovers: HandoverPostView[] = [];
+    if (!history.isEmpty) {
+      const today = todayInZone(await schoolTimezone(tx, schoolId)).toISOString().slice(0, 10);
+      const subjectNames = new Map(rawRequirements.map((r) => [r.subjectId, r.subject?.name ?? '']));
+      handovers = history
+        .upcoming(today)
+        .map((post) => ({ groupName: nameById.get(post.studentGroupId) ?? '', subjectName: subjectNames.get(post.subjectId) ?? '', from: post.fromDate }))
+        .sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv'));
+    }
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
     const blocks = judgeBlocks(
       rawRequirements,
@@ -5322,6 +5350,7 @@ export class OptimizationProxyService {
       teacherAnonMap,
       subjectAnonMap,
       besidePosts: besidePosts.sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv')),
+      handovers,
       soleTeachers,
       requirementRows: rawRequirements.map((r) => ({
         id: r.id,

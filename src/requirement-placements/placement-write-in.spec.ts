@@ -1,4 +1,5 @@
 import type { PlacedPost, PlacementRead } from '../optimization/placed-lessons';
+import { HandoverHistory } from '../teacher-handover/handover-history';
 import type { PlacementVerdict } from './placement-judge';
 import { planWriteIn, type ExistingPlacedLesson } from './placement-write-in';
 
@@ -336,5 +337,38 @@ describe('planWriteIn', () => {
   it('writes nothing and replaces nothing for a year with no förläggning', () => {
     const plan = planWriteIn(input({ rows: [], verdicts: [] }));
     expect(plan).toEqual({ creates: [], deleteIds: [], notWritten: [], postsWritten: 0 });
+  });
+});
+
+describe('planWriteIn on a lesson a handover cut at its date (V2b1)', () => {
+  // The post is Cia's from Monday 2027-01-11; the lesson's first half stayed Anna's.
+  const after = post({ teacherId: CIA, coTeacherId: null });
+  const history = new HandoverHistory(
+    [{ id: POST_MATH, studentGroupId: G7A, subjectId: MATH, teacherId: CIA, coTeacherId: null }],
+    [{ requirementId: POST_MATH, fromDate: '2027-01-11', fromTeacherId: ANNA, toTeacherId: CIA, beforeTeacherId: ANNA, beforeCoTeacherId: null, beforeShares: [] }],
+  );
+  const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+  const halves = (room: string) => [
+    lesson({ id: 'first', teacherId: ANNA, coTeacherId: null, roomId: room, endDate: day('2027-01-10') }),
+    lesson({ id: 'second', teacherId: CIA, coTeacherId: null, roomId: room, startDate: day('2027-01-11') }),
+  ];
+
+  it('keeps both halves when together they are what the row writes', () => {
+    const plan = planWriteIn(input({ posts: posts(after), existing: halves(ROOM), history }));
+    expect([plan.creates, plan.deleteIds]).toEqual([[], []]);
+  });
+
+  it('replaces both halves when the row writes another lesson, and neither when the slot is left', () => {
+    const plan = planWriteIn(input({ posts: posts(after), existing: halves(OLD_ROOM), history }));
+    expect([...plan.deleteIds].sort()).toEqual(['first', 'second']);
+    expect(plan.creates).toHaveLength(1);
+    const left = planWriteIn(input({ posts: posts(after), rows: [row(), row({ id: 'row-2', dayOfWeek: 3 })], verdicts: [refused(0), ok(1)], existing: halves(OLD_ROOM), history }));
+    expect(left.deleteIds).toEqual([]);
+  });
+
+  it('asks every half: a second half that is another lesson is not kept on the first one’s word', () => {
+    const [first, second] = halves(ROOM);
+    const plan = planWriteIn(input({ posts: posts(after), existing: [first!, { ...second!, roomId: OLD_ROOM }], history }));
+    expect([...plan.deleteIds].sort()).toEqual(['first', 'second']);
   });
 });

@@ -71,6 +71,14 @@ export interface BesidePost {
   lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: "ALL_WEEKS" | "ODD_WEEKS" | "EVEN_WEEKS"; from: string | null; to: string | null }>;
 }
 
+/** A post that changes teacher from a date ahead: a run lays the whole year with the teacher it has from then. */
+export interface HandoverPost {
+  groupName: string;
+  subjectName: string;
+  /** "YYYY-MM-DD". */
+  from: string;
+}
+
 export interface WeekCheckResult {
   verdict: WeekCheckVerdict;
   /** The years at or above 85 % of their frame time, heaviest first. A year not here is not said anything of. */
@@ -84,6 +92,8 @@ export interface WeekCheckResult {
   skipped: WeekCheckSkipped[];
   /** Absent when there is none, and from a gateway that does not say. */
   besidePosts?: BesidePost[];
+  /** The posts that change teacher after today. Absent when there is none, and from a gateway that does not say. */
+  handovers?: HandoverPost[];
   elapsedMs: number;
   /** The gateway's own pre-flight refuses before the engine is asked (a post without a teacher). */
   checkedBy: "ENGINE" | "GATEWAY";
@@ -123,11 +133,17 @@ function waitOf(ms: number): AbortSignal | undefined {
 /** The gateway's code for an engine that does not know the route yet (deploys are minutes apart). */
 export const ENGINE_LACKS_WEEK_CHECK = "ENGINE_LACKS_WEEK_CHECK";
 
-/** Whether the week is one to ask about before a run: tight, impossible, refused by name, or one where some weeks would get more lessons than the timplan gives. */
+/**
+ * Whether the week is one to ask about before a run: tight, impossible, refused by name, one where some weeks would get more lessons than the timplan gives, or
+ * one where a post changes teacher ahead.
+ */
 export function warnsBeforeRun(outcome: WeekCheckOutcome | null | undefined): boolean {
   if (!outcome) return false;
   if (outcome.kind === "refused") return true;
-  return outcome.kind === "result" && (outcome.result.verdict !== "OK" || (outcome.result.besidePosts?.length ?? 0) > 0);
+  return (
+    outcome.kind === "result" &&
+    (outcome.result.verdict !== "OK" || (outcome.result.besidePosts?.length ?? 0) > 0 || (outcome.result.handovers?.length ?? 0) > 0)
+  );
 }
 
 export function classifyWeekCheckError(error: unknown): WeekCheckOutcome {

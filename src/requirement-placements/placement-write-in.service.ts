@@ -236,6 +236,7 @@ export class PlacementWriteInService {
       posts,
       blockRows: judged.ofBlocks.flatMap((entry) => entry.block.rows.map((row) => ({ id: row.id, blockId: entry.block.id }))),
       existing,
+      history: judged.history,
       roomRefusals,
     });
     return { plan, existing };
