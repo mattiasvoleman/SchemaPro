@@ -1021,7 +1021,7 @@ describe('ScheduleActivitiesService', () => {
         shrink();
         tx.masterLesson.findMany.mockResolvedValue(moved());
         await service.update(ACTIVITY, change(), user);
-        expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'l2', role: 'LEAD', teacherId: { not: T2 } } });
+        expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'l2', role: 'LEAD', teacherId: { not: T2 }, calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } } });
       });
 
       it('holds it against the OTHER batches still on, after the activity’s own is written; the activity itself judges it after the commit', async () => {
@@ -1362,7 +1362,7 @@ describe('ScheduleActivitiesService', () => {
             note: null,
           },
         });
-        expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'l2', role: 'LEAD', teacherId: { not: 'teacher-new' } } });
+        expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'l2', role: 'LEAD', teacherId: { not: 'teacher-new' }, calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } } });
         // Not deleted, and counted among the lessons that came back for the notices and the board.
         expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { in: ['l2'] }, status: 'CANCELLED' }) }));
         expect(digest).toHaveBeenCalledTimes(1);

@@ -358,6 +358,7 @@ describe('reversePlan and a template that moved', () => {
         endsAt: new Date('2026-08-14T11:00:00.000Z'),
         roomId: null,
         leadId: null,
+        coTeacherId: null,
       },
     ]);
     // One read of the new days, for the whole plan, by master and date, and not of the rows being carried: a template moved to another
@@ -589,27 +590,45 @@ describe('reversePlan and a template that moved', () => {
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     });
 
+    const UNHELD = { calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } };
+    const written = () =>
+      tx.$executeRaw.mock.calls.map(([strings, ...values]) => {
+        const sql = (strings as string[]).join('?');
+        expect(sql).toContain(`INSERT INTO "CalendarLessonTeachers"`);
+        expect(sql).toContain(`x."role" = 'SUBSTITUTE'`);
+        expect(sql).toContain(`x."teacherId" = `);
+        return values;
+      });
+
     it('gives the lesson the template’s LEAD: another teacher’s LEAD row goes, the template’s is written unless a vikarie holds the lesson', async () => {
       const plan = await planOf();
       await applyReinstatement(client(), 'EVENT', plan);
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', teacherId: { not: 'teacher-new' } } });
-      // The new lead's own co-teacher assignment goes too, except on a row a vikarie holds.
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
-        where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', teacherId: 'teacher-new', calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } },
-      });
-      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-      const [strings, ...values] = tx.$executeRaw.mock.calls[0]!;
-      const sql = (strings as string[]).join('?');
-      expect(values).toEqual(['teacher-new', 'cl-1', 'teacher-new']);
-      expect(sql).toContain(`INSERT INTO "CalendarLessonTeachers"`);
-      expect(sql).toContain(`x."role" = 'SUBSTITUTE'`);
-      expect(sql).toContain(`x."teacherId" = `);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', teacherId: { not: 'teacher-new' }, ...UNHELD } });
+      // The template names no co-teacher: none stays on the row, except on a row a vikarie holds.
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', ...UNHELD } });
+      expect(written()).toEqual([['teacher-new', 'LEAD', 'cl-1', 'teacher-new']]);
+    });
+
+    it('gives it the template’s co-teacher too: the one the row had goes, the template’s is written after the LEAD (g806b L4)', async () => {
+      const plan = await planOf({ coTeacherId: 'teacher-beside' });
+      await applyReinstatement(client(), 'EVENT', plan);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', teacherId: { not: 'teacher-beside' }, ...UNHELD } });
+      expect(written()).toEqual([
+        ['teacher-new', 'LEAD', 'cl-1', 'teacher-new'],
+        ['teacher-beside', 'ASSISTANT', 'cl-1', 'teacher-beside'],
+      ]);
+    });
+
+    it('lays one person named for both as the lead alone', async () => {
+      const plan = await planOf({ coTeacherId: 'teacher-new' });
+      await applyReinstatement(client(), 'EVENT', plan);
+      expect(written()).toEqual([['teacher-new', 'LEAD', 'cl-1', 'teacher-new']]);
     });
 
     it('takes the LEAD away when the template has no teacher, and writes none', async () => {
       const plan = await planOf({ teacherId: null });
       await applyReinstatement(client(), 'EVENT', plan);
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD' } });
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', ...UNHELD } });
       expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
 

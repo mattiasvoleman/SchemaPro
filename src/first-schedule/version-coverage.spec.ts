@@ -64,7 +64,8 @@ describe('the state Ångra allt compares covers everything a restore writes', ()
 
   it('writes no table of the grundschema beside the three the state reads; the calendar is guarded apart, by the Direkt question', () => {
     const writes = new Set<string>();
-    for (const path of [VERSIONS, 'calendar/restore-calendar.ts', 'calendar/restore-halves.ts']) {
+    // The rows' teachers are written through lesson-teacher-rows.ts, as a publication's are.
+    for (const path of [VERSIONS, 'calendar/restore-calendar.ts', 'calendar/restore-halves.ts', 'calendar/lesson-teacher-rows.ts']) {
       const source = read(path);
       for (const match of source.matchAll(/\btx\.(\w+)\.(?:create|createMany|update|updateMany|delete|deleteMany|upsert)\b/g)) writes.add(match[1]!);
       for (const match of source.matchAll(/(?:INSERT INTO|UPDATE|DELETE FROM) "(\w+)"/g)) writes.add(match[1]!);

@@ -1506,7 +1506,10 @@ export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
   calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number; unlaid?: number };
-  /** The class-days the restored week has no lunch break on and the week before had (LUNCH_BREAK_TAKEN). */
+  /**
+   * What the restored week breaks and the week before did not: class-days with no lunch break (LUNCH_BREAK_TAKEN), lessons on a rast (LESSON_ON_RAST) and
+   * days past "Max lektioner per dag" (DAY_CAP_PASSED).
+   */
   warnings?: StaffingWarning[];
 }
 

@@ -174,7 +174,7 @@ export async function joinHalvesTheVersionHolds(
  * subject, the other classes and pupils, the parity, and the first day of the first to the last day of the last).
  *
  * The first half stays. The rows of each later half that differs from the lesson the version holds are moved as that lesson is restored (moveRows: the day, the hour, the room, and the
- * lead teacher where nobody holds the lesson for a day, as for any lesson the version holds in another place) and then given to the first; the first, and every row it has, goes through the pairing that
+ * teachers where nobody holds the lesson for a day, as for any lesson the version holds in another place) and then given to the first; the first, and every row it has, goes through the pairing that
  * follows as any lesson. A later half that is equal to the lesson apart from the weeks needs no move.
  */
 

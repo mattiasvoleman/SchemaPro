@@ -16,11 +16,12 @@
 //   mc-j  medläraren väljs som huvudlärare utan att medlärarfältet nämns (brädets dialog): personen står en gång, och kalendern går att publicera vidare
 //   mc-k  samma person har varit både lärare och medlärare: medläraren är kvar när huvudläraren går vidare (dialogen, Byt lärare och Ångra, från en vecka, delad post)
 //   mc-l  ny medlärare från en vecka och sedan Ångra: familjen får besked, och halvan som slås ihop ger raderna den gamla medläraren igen
-//   mc-m  Direkt: en avbokad lektion vars två lärare byter plats och som flyttas, och sedan ångras avbokningen: den kommer tillbaka med huvudläraren
+//   mc-m  Direkt: en avbokad lektion vars två lärare byter plats och som flyttas, och sedan ångras avbokningen: den kommer tillbaka med båda lärarna
 //   mc-n  dagsbeslut och lärarbyten: en ny lärare får dagen som beslutet tömde, medläraren som håller dagen står kvar när hen tas bort och ger vika för en ny
 //         medlärare (också på en omgjord lektion), och Ångra tar bort den kvarhållna när dagen har sin huvudlärare, säger när den som får dagen har en annan
 //         lektion då och när lektionen inte har någon lärare
-//   mc-o  Direkt: en version återställd efter ett platsbyte går igenom och ger raderna den gamla huvudläraren
+//   mc-o  Direkt: en version återställd ger raderna versionens huvudlärare och medlärare: efter ett platsbyte, ett byte av medlärare och en tillagd medlärare,
+//         och ett tillfälle med vikarie lämnas som det är
 //   mc-p  en slumpad jämförelse med fast frö: samma steg i Utkast (publicerat efter varje byte) och i Direkt ger samma rader, och en rad saknar huvudlärare
 //         bara när ett beslut som gäller har tagit bort just lektionens lärare
 //
@@ -245,22 +246,35 @@ async function decisionsAndTeachers(services: Services): Promise<void> {
 
 /** mc-o. */
 async function restoreAfterSwap(services: Services): Promise<void> {
-  await check('DIRECT mc-o: en återställd version efter ett platsbyte', async () => {
-    const s = await smallSchool(services, 'aterstall', 'DIRECT', [['A', 'B']]);
-    const saved = (await services.versions.create(s.year.id, 'före bytet', s.admin)) as unknown as { id: string };
-    await s.teach(0, { teacher: 'B', co: 'A' });
-    assert.equal(await s.at(0, 1), 'A:A+B:L');
+  /** The restore, with the hand work it says it takes accepted. */
+  const restore = async (versionId: string, admin: AuthenticatedUser) => {
     try {
-      await services.versions.restore(saved.id, s.admin, {} as never);
+      await services.versions.restore(versionId, admin, {} as never);
     } catch (error) {
       const said = (error as { getResponse?: () => { params?: { handChanged?: number } } }).getResponse?.();
       if (said?.params?.handChanged === undefined) throw error;
-      await services.versions.restore(saved.id, s.admin, { confirmHandChanged: said.params.handChanged } as never);
+      await services.versions.restore(versionId, admin, { confirmHandChanged: said.params.handChanged } as never);
     }
-    // The co-teacher is not laid again by a restore in Direkt: that is for the PR on restored versions.
-    assert.equal(await s.at(0, 1), 'A:L');
-    assert.equal(await s.at(0, 2), 'A:L');
-  });
+  };
+  const cases: Array<[string, [string, string | null], { teacher?: string; co?: string | null }, string, string]> = [
+    ['platsbyte', ['A', 'B'], { teacher: 'B', co: 'A' }, 'A:A+B:L', 'A:L+B:A'],
+    ['bytt-medlarare', ['A', 'B'], { co: 'C' }, 'A:L+C:A', 'A:L+B:A'],
+    ['tillagd-medlarare', ['A', null], { co: 'B' }, 'A:L+B:A', 'A:L'],
+    ['borttagen-medlarare', ['A', 'B'], { co: null }, 'A:L', 'A:L+B:A'],
+  ];
+  for (const [key, lesson, change, changed, restored] of cases) {
+    await check(`DIRECT mc-o: en återställd version efter ${key}`, async () => {
+      const s = await smallSchool(services, `aterstall-${key}`, 'DIRECT', [lesson]);
+      const saved = (await services.versions.create(s.year.id, 'före bytet', s.admin)) as unknown as { id: string };
+      await s.teach(0, change);
+      assert.equal(await s.at(0, 1), changed);
+      // A day a vikarie holds is theirs, whatever the version says of the lesson.
+      await s.decide(0, 3, change.teacher ?? 'A', 'SUBSTITUTE', 'V');
+      const covered = await s.at(0, 3);
+      await restore(saved.id, s.admin);
+      assert.deepEqual([await s.at(0, 1), await s.at(0, 2), await s.at(0, 3)], [restored, restored, covered]);
+    });
+  }
 }
 
 const WORLDS = 8;
@@ -639,8 +653,8 @@ async function main(): Promise<void> {
         await masters.update(l.avbokad.id, { teacherId: id['B']!, coTeacherId: id['A']! } as never, admin);
         await masters.update(l.avbokad.id, { startTime: '18:00', endTime: '19:00' } as never, admin);
         await batches.reverse(cancelled.batch.id, admin);
-        await check(`${mode} mc-m: en ångrad avbokning efter platsbyte och flytt ger en huvudlärare`, async () => {
-          assert.equal(await shapeOn(l.avbokad.id, dateOf(l.avbokad.dayOfWeek, 9)), 'B:LEAD');
+        await check(`${mode} mc-m: en ångrad avbokning efter platsbyte och flytt ger båda lärarna`, async () => {
+          assert.equal(await shapeOn(l.avbokad.id, dateOf(l.avbokad.dayOfWeek, 9)), 'A:ASSISTANT+B:LEAD');
         });
       }
       await check(`${mode} mc-k: medläraren är kvar sedan samma person har haft båda rollerna`, async () => {
