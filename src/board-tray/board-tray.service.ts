@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readBlockCards } from '../board-fill/read-block-cards';
 import type { RunWrite } from '../board-fill/run-options';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -10,7 +10,7 @@ import type { RoomLockRule } from '../calendar/room-locks';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockCoversDemand } from '../optimization/locked-coverage';
-import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { lockWeekRules, lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
@@ -26,7 +26,7 @@ import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/prob
 import { lessonsOfHalves } from '../common/halves';
 import { lessonRefusedConflict } from '../calendar/lesson-refusal';
 import { weekRuleParams } from '../swaps/swap-context';
-import { weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
+import { logDaysRefusal, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
@@ -124,6 +124,8 @@ const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60))
 
 @Injectable()
 export class BoardTrayService {
+  private readonly logger = new Logger(BoardTrayService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly masters: MasterLessonsService,
@@ -174,6 +176,17 @@ export class BoardTrayService {
    * hand edit's write would have to ask the question itself.
    */
   async lay(dto: LayBrickDto, user: AuthenticatedUser, run?: RunWrite): Promise<LayBrickResult> {
+    // As a swap's (swaps.service.ts apply): a run's brick refused at a teacher's days has read the post, and the transaction that read it is rolled back.
+    const shutByDays = new Set<string>();
+    try {
+      return await this.layAlone(dto, user, shutByDays, run);
+    } catch (error) {
+      await logDaysRefusal(this.prisma, user, shutByDays, this.logger);
+      throw error;
+    }
+  }
+
+  private layAlone(dto: LayBrickDto, user: AuthenticatedUser, shutByDays: Set<string>, run?: RunWrite): Promise<LayBrickResult> {
     return this.prisma.withRls(user, async (tx) => {
       await run?.enter?.(tx);
       // A run's Lägg (F1: the brick Gör plats found a free place for, with nothing to move) is the machine's choice, and takes no class's lunch break, as its other writes.
@@ -181,7 +194,10 @@ export class BoardTrayService {
       // The machine's brick makes no post's or teacher's week worse (week-rules.ts); a person's own lay is told of it, not refused.
       if (run !== undefined) {
         const worse = await weekRulesBroughtByWrite(tx, user, dto.academicYearId, [result.lesson], new Map());
-        if (worse !== null) throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: weekRuleParams(worse) }] } }]);
+        if (worse !== null) {
+          if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
+          throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: weekRuleParams(worse) }] } }]);
+        }
       }
       await run?.record(tx, { laid: [result.lesson.id], moved: [] });
       return result;
@@ -201,6 +217,8 @@ export class BoardTrayService {
     if (!post || post.academicYearId !== dto.academicYearId) throw new NotFoundException({ message: 'Timplansposten finns inte i läsåret.', code: TEACHING_POST_NOT_FOUND });
     await enterGrundschemaWrite(tx, requireSchoolId(user));
     await lockYearForGrundschemaEdit(tx, dto.academicYearId);
+    // A proposal's brick takes its turn with the swaps (L2b, lockWeekRules): after the year's lock and before the post.
+    if (proposal) await lockWeekRules(tx, { academicYearId: dto.academicYearId });
     await lockPostForShares(tx, dto.postId);
 
     const bricks = (await this.trayIn(tx, dto.academicYearId, undefined)).bricks.filter(

@@ -23,6 +23,8 @@
  *   (br-10) ämnesfördelningen och lärarens dag (L2b): Möjliga tider stänger tider som DISTRIBUTION, TEACHER_DAYS (med en förläggning med sal räknad som en undervisningsdag) och TEACHER_DAY_MINUTES,
  *           byten dit nekas som SWAP_BREAKS_BOARD_RULE med regelns namn och ingenting skrivs, Lägg det som går lägger brickan på den enda dag reglerna lämnar, Ta in på en annan dag är inaktuell
  *           (409) och skriver ingenting, och Ta in på den föreslagna skriver.
+ *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
+ *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -409,6 +411,71 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(await lessonsOfPost(), 2, 'nothing was written');
     await fill.apply(item(4, clockOf(proposal.placed[0]!.startMinutes)), admin);
     assert.equal(await lessonsOfPost(), 3);
+  });
+
+  await check('(br-11) two proposals at the same moment cannot pass a teacher’s days together, a swap beside a swap and a run’s brick beside a swap, and the refusal is a recorded read', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const g7e = await group('BR 7E');
+    const g7f = await group('BR 7F');
+    await person('pupil7e', 'STUDENT', undefined, g7e);
+    await person('pupil7f', 'STUDENT', undefined, g7f);
+    const t9 = await person('t9', 'TEACHER');
+    // t9 teaches on at most three days a week, and teaches on Monday and Tuesday: one new day is within it, two are not.
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxTeachingDaysPerWeek", "updatedAt") VALUES ($1, $2, $3, 100, 3, now())`, [s, t9.id, year]);
+    const stands = async (name: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, await subject(name), groupId, t9.id, day, from, to],
+        )
+      ).id;
+    await stands('BR Hemkunskap', g7e, 1, '08:00', '09:00');
+    const first = await stands('BR Musik', g7e, 1, '10:00', '11:00');
+    await stands('BR Teknik', g7f, 2, '08:00', '09:00');
+    const second = await stands('BR Franska', g7e, 2, '10:00', '11:00');
+    const kemi = await subject('BR Kemi');
+    const post = (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [s, year, kemi, g7f, t9.id],
+      )
+    ).id;
+    const reset = async () => {
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [first]);
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [second]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2`, [g7f, kemi]);
+    };
+    const days = async () => (await one<{ n: number }>(`SELECT count(DISTINCT "dayOfWeek")::int AS n FROM "MasterLessons" WHERE "teacherId" = $1 AND NOT "isParked"`, [t9.id])).n;
+    const move = (lessonId: string, fromDay: number, toDay: number) =>
+      swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: fromDay, startTime: '10:00', endTime: '11:00' }, to: { dayOfWeek: toDay, startTime: '10:00', endTime: '11:00' } }] } as never, admin);
+    /** The two asked at once: exactly one is written, the other is refused at the days, and the week holds three. */
+    const atOnce = async (round: string, both: ReadonlyArray<() => Promise<unknown>>) => {
+      const outcomes = await Promise.all(both.map((ask) => refusedFor(ask())));
+      const refused = outcomes.filter((outcome) => outcome.text !== '');
+      assert.equal(refused.length, 1, `${round}: ${refused.length === 0 ? 'both were written' : refused.map((outcome) => outcome.text).join(' and ')}`);
+      assert.match(refused[0]!.text, /TEACHER_DAYS/, round);
+      assert.equal(await days(), 3, round);
+    };
+
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      await atOnce(`two swaps, round ${round}`, [() => move(first, 1, 3), () => move(second, 2, 4)]);
+    }
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === post)!;
+      const lay = () =>
+        tray.lay(
+          { academicYearId: year, postId: post, teacherId: t9.id, minutes: 60, partKey: brick.partKey, dayOfWeek: 4, startTime: '13:00', roomId: null } as never,
+          admin,
+          { frozen: new Set<string>(), versionId: randomUUID(), record: async () => undefined },
+        );
+      await atOnce(`a run’s brick and a swap, round ${round}`, [lay, () => move(first, 1, 3)]);
+    }
+    const reads = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [s, t9.id])).n;
+    assert.ok(reads >= 1, 'no read of t9’s post was recorded');
   });
 }
 

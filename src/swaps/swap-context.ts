@@ -566,6 +566,12 @@ export class SwapContext {
   }
 
   /**
+   * The teachers whose limit of days a count of this world has stopped something at. The number is the post's (HR data), so whoever is told of it has read that much, and the service that
+   * answers records the read (week-rules-of-a-write.ts logDaysRefusal, swaps.service.ts). The minutes a day are a work rule every member of staff reads, and are not kept here.
+   */
+  readonly shutByDays = new Set<string>();
+
+  /**
    * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
    * class and subject; a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
    */
@@ -599,7 +605,10 @@ export class SwapContext {
       const { rule, lessons } = facts.teachers.get(teacherId)!;
       const worse = teacherDayWorsened(rule, lessons, [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving], year);
       if (worse?.kind === 'DAILY_CAP') return { code: 'TEACHER_DAY_MINUTES', teacherId, worse };
-      if (worse) return { code: 'TEACHER_DAYS', teacherId, worse };
+      if (worse) {
+        this.shutByDays.add(teacherId);
+        return { code: 'TEACHER_DAYS', teacherId, worse };
+      }
     }
     return null;
   }

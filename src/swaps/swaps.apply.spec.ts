@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import * as accessLog from '../access-log/access-log';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import * as layRoom from '../board-tray/lay-room';
 import * as roomLocks from '../calendar/room-locks';
@@ -6,11 +7,12 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
-import { SwapContext } from './swap-context';
+import { SwapContext, type WeekRuleBreach } from './swap-context';
 import { isSwapOfTwo, movesOfUnit } from './swap-make-room';
 import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
+import * as weekRules from './week-rules-of-a-write';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
 jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => 'f'.repeat(32)) }));
@@ -1629,7 +1631,69 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     expect(written).toHaveLength(0);
     expect(layIn).not.toHaveBeenCalled();
   });
+
+  const DAYS: WeekRuleBreach = { code: 'TEACHER_DAYS', teacherId: 't-shut', worse: { kind: 'WORK_DAYS', days: 4, max: 3 } };
+  const MINUTES: WeekRuleBreach = { code: 'TEACHER_DAY_MINUTES', teacherId: 't-shut', worse: { kind: 'DAILY_CAP', dayOfWeek: 5, minutes: 300, cap: 240 } };
+  const SPREAD: WeekRuleBreach = { code: 'DISTRIBUTION', groupId: 'c1', subjectId: 's1', worse: { kind: 'PER_DAY', dayOfWeek: 5, count: 2, max: 1 } };
+  const farAway = { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 };
+  /** The teachers each read of a post named. */
+  const reads = (recorded: jest.SpyInstance) => recorded.mock.calls.map((call) => [call[1], [...(call[2] as Iterable<string>)]]);
+
+  it.each([DAYS, MINUTES, SPREAD])('asks the week of the moves and the brick as one, and takes the whole write back when it was made worse ($code)', async (breach) => {
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const asked = jest.spyOn(weekRules, 'weekRulesBroughtByWrite').mockResolvedValue(breach);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const built = build(world, applyTx(world).tx);
+    await expect(built.swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, farAway)] } as never, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, params: { rule: breach.code } } });
+    expect(asked.mock.calls[0]![3].map((written) => written.id)).toEqual([mover.id, 'laid-1']);
+    expect([...asked.mock.calls[0]![4].keys()]).toEqual([mover.id]);
+    // The number of days is the post's (HR data): a no that names it is a read, recorded beside the write that was taken back. Nothing else of the three is.
+    expect(reads(recorded)).toEqual(breach.code === 'TEACHER_DAYS' ? [['EMPLOYMENT', ['t-shut']]] : []);
+  });
+
+  /** The board's count refusing everything as `breach` would: what a school whose limit a move passes answers. */
+  const boardRefuses = (breach: WeekRuleBreach) =>
+    jest.spyOn(SwapContext.prototype, 'weekRulesPassedBy').mockImplementation(function (this: SwapContext) {
+      if (breach.code === 'TEACHER_DAYS') this.shutByDays.add(breach.teacherId);
+      return breach;
+    });
+
+  it.each([DAYS, MINUTES])('records the read when the board refuses the move itself at a teacher’s days, and only at the days ($code)', async (breach) => {
+    boardRefuses(breach);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    await expect(build(world, tx).swaps.apply({ forBrick: true, moves: [moveOf(mover, farAway)] } as never, user)).rejects.toMatchObject({ response: { params: { rule: breach.code } } });
+    expect(written).toHaveLength(0);
+    expect(reads(recorded)).toEqual(breach.code === 'TEACHER_DAYS' ? [['EMPLOYMENT', ['t-shut']]] : []);
+  });
+
+  it.each([
+    ['a swap', {}],
+    ['room made', { makeRoom: { dayOfWeek: 2, startTime: '08:00' } }],
+  ])('records the read when the search for %s found nothing because a teacher’s days shut it', async (_what, ask) => {
+    boardRefuses(DAYS);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const { tx } = applyTx(world);
+    // Gör plats reads the lesson with its names, which the apply's own reads do not.
+    Object.assign(tx.masterLesson, {
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        const lesson = world.data.lessons.find((found) => found.id === where.id)!;
+        return { ...rowOf(lesson), isLocked: false, isParked: false, fromPlacement: false, subject: { name: lesson.subjectName }, studentGroup: { name: lesson.groupName }, extraGroups: [], participants: [] };
+      }),
+    });
+    const { swaps } = build(world, tx);
+    const found: unknown[] = [];
+    for (const lesson of world.data.lessons.slice(0, 6)) found.push(...(await swaps.suggest({ lessonId: lesson.id, ...ask } as never, user)).proposals);
+    expect(found).toEqual([]);
+    expect(reads(recorded)).toContainEqual(['EMPLOYMENT', ['t-shut']]);
+  });
 });
+
 
 /*
  * Ångra of a proposed swap, where the week lacked a lunch break before the swap (g784). 7A's Monday window is 11:00-12:30 and the break 30 minutes. A lesson the generation laid and nobody has

@@ -28,6 +28,12 @@ export type DistributionWorse =
 
 export type TeacherDayWorse = { kind: 'DAILY_CAP'; dayOfWeek: number; minutes: number; cap: number } | { kind: 'WORK_DAYS'; days: number; max: number };
 
+/** The weekdays of the lessons of `after` that are not of `before` (the same object, or it has arrived). */
+function arrivingDays(before: readonly TeachingLesson[], after: readonly TeachingLesson[]): Set<number> {
+  const stood = new Set(before);
+  return new Set(after.filter((lesson) => !stood.has(lesson)).map((lesson) => lesson.dayOfWeek));
+}
+
 /** The first week of `before` and `after` together in which `worse` finds something. The weeks are those the two read together (teacher-day.ts weeksOf), inside the year when it is known. */
 function firstWeek<T>(
   before: readonly TeachingLesson[],
@@ -51,7 +57,9 @@ export function distributionWorsened(rule: DistributionRule, before: readonly Te
   if (!hasDistributionRule(rule)) return null;
   // All the lessons at once is more than any week holds: a rule that holds against them holds in every week, and no week need be read.
   const everyWeek = after.map((lesson) => ({ id: lesson.id, dayOfWeek: lesson.dayOfWeek }));
-  if (distributionBreaches(rule, everyWeek).length === 0) return null;
+  // Only a day a lesson arrives on can grow, and only a pair with such a day can be new: a breach that holds none of them is as old as the week.
+  const arriving = arrivingDays(before, after);
+  if (!distributionBreaches(rule, everyWeek).some((breach) => (breach.kind === 'PER_DAY' ? arriving.has(breach.dayOfWeek) : arriving.has(breach.firstDay) || arriving.has(breach.secondDay)))) return null;
   return firstWeek(before, after, year, (was, now): DistributionWorse | null => {
     const had = distributionBreaches(rule, was);
     for (const breach of distributionBreaches(rule, now)) {
@@ -81,17 +89,18 @@ function hardLimits(rule: TeacherDayRule): TeacherDayRule {
 }
 
 /** Whether all the lessons at once, which is more than any week holds, pass neither limit. */
-function withinEveryWeek({ maxTeachingMinutesPerDay: cap, maxTeachingDaysPerWeek: max }: TeacherDayRule, lessons: readonly TeachingLesson[]): boolean {
+function withinEveryWeek({ maxTeachingMinutesPerDay: cap, maxTeachingDaysPerWeek: max }: TeacherDayRule, lessons: readonly TeachingLesson[], arriving: ReadonlySet<number>): boolean {
   const taking = lessons.filter((lesson) => lesson.endMinutes > lesson.startMinutes);
   const days = new Set(taking.map((lesson) => lesson.dayOfWeek));
   if (max !== null && days.size > max) return false;
-  return cap === null || [...days].every((day) => unionMinutes(taking.filter((lesson) => lesson.dayOfWeek === day)) <= cap);
+  // Minutes grow only on a day a lesson arrives on.
+  return cap === null || [...days].every((day) => !arriving.has(day) || unionMinutes(taking.filter((lesson) => lesson.dayOfWeek === day)) <= cap);
 }
 
 /** Whether the teacher's lessons as they stand `after` break a hard limit of their day further than `before`, in some week: the first way they do, or null. */
 export function teacherDayWorsened(rule: TeacherDayRule, before: readonly TeachingLesson[], after: readonly TeachingLesson[], year?: YearSpan): TeacherDayWorse | null {
   const limits = hardLimits(rule);
-  if (!holdsTeacherDay(limits) || withinEveryWeek(limits, after)) return null;
+  if (!holdsTeacherDay(limits) || withinEveryWeek(limits, after, arrivingDays(before, after))) return null;
   return firstWeek(before, after, year, (was, now): TeacherDayWorse | null => {
     const had = teacherDayBreaches(limits, was);
     for (const breach of teacherDayBreaches(limits, now)) {

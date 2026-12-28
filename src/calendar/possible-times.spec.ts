@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { SwapContext } from '../swaps/swap-context';
@@ -17,6 +19,7 @@ import {
   runsOf,
   startsOf,
   wishesOf,
+  type ClosedCode,
   type PossibleSubject,
   type PossibleWindow,
   type PossibleWorld,
@@ -747,5 +750,28 @@ describe('runs', () => {
       { dayOfWeek: 1, fromMinutes: 485, toMinutes: 485, kind: 'IN_THE_WAY', blockerId: 'b' },
       { dayOfWeek: 1, fromMinutes: 490, toMinutes: 495, kind: 'CROWDED', units: 3, locked: true },
     ]);
+  });
+});
+
+// A closed start is drawn with a word: Möjliga tider and Vad kan ligga här look up `boardPossible.closed.<code>`, and a code with no sentence shows as that key.
+describe('the words of a closed start', () => {
+  // Every ClosedCode, by name: tsc (test/tsconfig.json) refuses this record when the type has a code it lacks.
+  const every: Record<ClosedCode, true> = {
+    FRAME: true,
+    LUNCH: true,
+    GRADE_RULE: true,
+    RAST: true,
+    DAY_CAP: true,
+    OTHER_SCHOOL: true,
+    DISTRIBUTION: true,
+    TEACHER_DAY_MINUTES: true,
+    TEACHER_DAYS: true,
+    AVAILABILITY: true,
+    CHANGEOVER: true,
+  };
+
+  it.each(['sv', 'en'])('are in the web catalogue for every code (%s)', (locale) => {
+    const catalogue = JSON.parse(readFileSync(join(__dirname, '..', '..', `web/messages/${locale}.json`), 'utf8')) as { boardPossible: { closed: Record<string, string> } };
+    expect(Object.keys(every).filter((code) => !catalogue.boardPossible.closed[code])).toEqual([]);
   });
 });

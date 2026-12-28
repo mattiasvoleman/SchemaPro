@@ -1,7 +1,10 @@
+import type { Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import type { LessonWarning, MasterLessonResult } from '../calendar/master-lessons.service';
 import { wroteUnderWeekRules } from '../calendar/ruled-writes';
+import type { PrismaService } from '../database/prisma.service';
 import { SwapContext, type WeekRuleBreach } from './swap-context';
 import { readSwapData } from './swap-snapshot';
 import type { SwapSlot } from './swap-types';
@@ -61,4 +64,18 @@ export async function weekRulesBroughtByWrite(
     written.map((lesson) => ({ lesson, to: slotOfWritten(lesson) })),
     ids,
   );
+}
+
+/**
+ * THE LÄSLOG ROW OF A NO THAT NAMED THE LIMIT OF DAYS. A teacher's number of days is a figure of their tjänst (HR data), and whoever is told that a write stopped at it has read that
+ * much. The write's transaction is rolled back with its refusal, so the row is written in one of its own. Best effort, as Generera's refused write (logRolledBackReads): the refusal
+ * is the answer, and a log that cannot be written is said and does not hide it.
+ */
+export async function logDaysRefusal(prisma: PrismaService, user: AuthenticatedUser, teacherIds: ReadonlySet<string>, logger: Logger): Promise<void> {
+  if (teacherIds.size === 0) return;
+  try {
+    await prisma.withRls(user, (tx) => recordRead(tx, 'EMPLOYMENT', teacherIds, user.channel));
+  } catch (error) {
+    logger.warn(`The Läslogg row of a refusal at a teacher's days could not be written: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
