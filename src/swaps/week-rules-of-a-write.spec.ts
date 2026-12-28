@@ -1,11 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 import { testUser } from '../../test/utils/prisma-mock';
-import { noteRuledWrite } from '../calendar/ruled-writes';
+import { noteAskingRast, noteRuledWrite } from '../calendar/ruled-writes';
 import type { LessonWarning } from '../calendar/master-lessons.service';
 import { makeWorld } from './__fixtures__/swap-world';
 import { readSwapData, type SwapData } from './swap-snapshot';
 import type { SwapLesson, SwapSlot } from './swap-types';
-import { warnsOfWeekRules, weekRulesBroughtByWrite, type WrittenLesson } from './week-rules-of-a-write';
+import { broughtParams, rastBeforeWarnings, warnsOfWeekRules, weekRulesBroughtByWrite, type WrittenLesson } from './week-rules-of-a-write';
 
 jest.mock('./swap-snapshot', () => ({ ...jest.requireActual('./swap-snapshot'), readSwapData: jest.fn() }));
 
@@ -134,5 +134,60 @@ describe('weekRulesBroughtByWrite', () => {
     expect(await ask([nowTue, nowMon], [written(nowTue, ['TEACHER_WEEK_TOO_MANY_DAYS']), written(nowMon)], from)).toBeNull();
     const nowWed = { ...tue, dayOfWeek: 3 };
     expect(await ask([mon, nowWed, lesson('z', 2, 600, { subjectId: 's4' })], [written(nowWed, ['TEACHER_WEEK_TOO_MANY_DAYS'])], new Map([['y', slot(tue)]]))).toMatchObject({ code: 'TEACHER_DAYS' });
+  });
+});
+
+// The classes of the world are year 7; the rast is 10:00-10:20 every day and asks for a lesson before it.
+describe('a rast that asks for a lesson before it, asked of a write (L2c)', () => {
+  const RAST = { name: 'Rasten', minGradeLevel: 7, maxGradeLevel: 7, dayOfWeek: null, startTime: new Date(Date.UTC(1970, 0, 1, 10, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 10, 20)), requiresLessonBefore: true };
+  const morning = lesson('m', 1, 480);
+  const later = lesson('l', 1, 630);
+  const week = (lessons: SwapLesson[]): SwapData => ({ ...school(lessons), posts: [], teacherRules: new Map(), rasts: [RAST], lunch: null });
+  const askedOfThe = (tx = transaction(0, false)) => {
+    noteAskingRast(tx);
+    return tx;
+  };
+  const MONDAY_LOST = { code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C1', day: 1, rast: 'Rasten' } };
+
+  /** The morning lesson moved to Wednesday: Monday keeps the lesson after the rast. */
+  const moved = lesson('m', 3, 480);
+  const tell = (lessons: SwapLesson[], writes: WrittenLesson[], from: Map<string, SwapSlot>, tx = askedOfThe()) => {
+    (readSwapData as jest.Mock).mockResolvedValue(week(lessons));
+    return rastBeforeWarnings(tx, user, base.data.academicYearId, writes, from);
+  };
+
+  it('says nothing and reads no week where the judge met no rast that asks', async () => {
+    expect(await tell([moved, later], [written(moved)], new Map([['m', slot(morning)]]), transaction())).toEqual([]);
+    expect(readSwapData).not.toHaveBeenCalled();
+  });
+
+  it('names the class, the day and the rast a moved lesson leaves without one before it', async () => {
+    expect(await tell([moved, later], [written(moved)], new Map([['m', slot(morning)]]))).toEqual([MONDAY_LOST]);
+  });
+
+  it('says nothing of a day that lacked the lesson before the write, or of a write that brings another', async () => {
+    // Monday had only the lesson after the rast, and the write moved it within the afternoon.
+    expect(await tell([later], [written(later)], new Map([['l', { dayOfWeek: 1, startMinutes: 720, endMinutes: 780 }]]))).toEqual([]);
+    // Two written together: one leaves Monday morning and the other comes to it.
+    const coming = lesson('c', 1, 480);
+    const from = new Map([
+      ['m', slot(morning)],
+      ['c', { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }],
+    ]);
+    expect(await tell([moved, coming, later], [written(moved), written(coming)], from)).toEqual([]);
+  });
+
+  it('counts a lesson that stood nowhere as the write’s: laid after the rast on an empty day it is told of', async () => {
+    expect(await tell([later], [written(later)], new Map())).toEqual([MONDAY_LOST]);
+  });
+
+  it('is asked of a Ta in too, with no rule of a week written under, and said with the class and the rast', async () => {
+    (readSwapData as jest.Mock).mockResolvedValue(week([moved, later]));
+    const tx = askedOfThe();
+    const breach = await weekRulesBroughtByWrite(tx, user, base.data.academicYearId, [written(moved)], new Map([['m', slot(morning)]]));
+    expect(breach).toEqual({ code: 'RAST_BEFORE', groupId: 'c1', className: 'C1', dayOfWeek: 1, rast: 'Rasten' });
+    expect(broughtParams(breach!)).toEqual({ className: 'C1', rast: 'Rasten' });
+    // No rule of a post or a teacher stood, so no förläggning was counted.
+    expect(tx.teachingRequirementPlacement.count).not.toHaveBeenCalled();
   });
 });

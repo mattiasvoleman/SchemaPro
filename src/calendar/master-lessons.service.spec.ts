@@ -19,6 +19,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
+import * as weekRulesOfAWrite from '../swaps/week-rules-of-a-write';
 import { wroteUnderWeekRules } from './ruled-writes';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
@@ -586,6 +587,24 @@ describe('MasterLessonsService', () => {
       expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
       expect(prisma.withSystemTransaction).not.toHaveBeenCalled();
       expect(prisma.withServicePrincipal).not.toHaveBeenCalled();
+    });
+
+    it('asks of a person’s own lesson whether it leaves a class with no lesson before a rast that asks for one, and not of a proposal (L2c)', async () => {
+      arrangeCreate();
+      const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 1, rast: 'Rasten' } };
+      const asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+      try {
+        const saved = await service.create(createDto(), testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        // The written lesson, which stood nowhere.
+        expect(asked.mock.calls.map((call) => call.slice(2))).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
+        asked.mockClear();
+        const proposed = await service.create(createDto(), testUser(), undefined, { proposal: true });
+        expect(proposed.warnings).not.toContainEqual(warning);
+        expect(asked).not.toHaveBeenCalled();
+      } finally {
+        asked.mockRestore();
+      }
     });
 
     it('says the judge’s lunch warning with the lesson it wrote, and asks the judge as of a proposal only when it is told to (L1)', async () => {
@@ -2960,6 +2979,40 @@ describe('MasterLessonsService', () => {
         return earlier ? earlier(...args) : [];
       });
     };
+
+    describe('the lesson a rast asks before it (L2c)', () => {
+      const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 2, rast: 'Rasten' } };
+      let asked: jest.SpyInstance;
+      beforeEach(() => {
+        asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+      });
+      afterEach(() => asked.mockRestore());
+      const askedOf = () => asked.mock.calls.map((call: unknown[]) => call.slice(2));
+
+      it('asks a change with the lesson as it now stands and where it stood', async () => {
+        arrangeUpdate({}, { dayOfWeek: 2 });
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 }]])]]);
+      });
+
+      it('says a lesson taken out of the tray stood nowhere', async () => {
+        arrangeUpdate({ isParked: true }, { dayOfWeek: 2 });
+        await service.update(LESSON_ID, { dayOfWeek: 2, isParked: false }, testUser());
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
+      });
+
+      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of a lesson put in the tray', async () => {
+        arrangeUpdate({}, { dayOfWeek: 2 });
+        for (const options of [{ proposal: true }, { rastByCaller: true }]) {
+          const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser(), undefined, undefined, options);
+          expect(saved.warnings).not.toContainEqual(warning);
+        }
+        arrangeUpdate({}, { isParked: true });
+        await service.update(LESSON_ID, { isParked: true }, testUser());
+        expect(asked).not.toHaveBeenCalled();
+      });
+    });
 
     describe('a room the generator would not use is told, never refused (E18c, g771)', () => {
       // What is a room's to say (seats, kind, years, the school's LOCK rules) is lay-room.spec's and the database probe's: here, what the service asks it, when, and how it says what it answers.
@@ -6239,6 +6292,34 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks of the whole card as one move whether a class is left with no lesson before a rast that asks for one, and not of a card that stays or a caller that asks itself (L2c)', async () => {
+        const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: 'Ty7', day: 2, rast: 'Rasten' } };
+        const asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          const moved = await move();
+          expect(moved.warnings).toContainEqual(warning);
+          // Once for the card, with both its lessons as they now stand, and the time both stood on.
+          const stood = { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 };
+          expect(asked.mock.calls.map((call) => call.slice(2))).toEqual([
+            [
+              YEAR_ID,
+              [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2, startTime: '09:00' }), expect.objectContaining({ id: FR_LESSON, dayOfWeek: 2, startTime: '09:00' })],
+              new Map([
+                [LESSON_ID, stood],
+                [FR_LESSON, stood],
+              ]),
+            ],
+          ]);
+          asked.mockClear();
+          await move({ dayOfWeek: 1, startTime: '10:00', endTime: '11:00' });
+          await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), undefined, undefined, { rastByCaller: true });
+          expect(asked).not.toHaveBeenCalled();
+        } finally {
+          asked.mockRestore();
+        }
       });
 
       it('goes through with the judge’s lunch warning, said once for the card’s lessons (L1)', async () => {
