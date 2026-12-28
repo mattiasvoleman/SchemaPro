@@ -18,6 +18,10 @@ describe('neutralizeFormula', () => {
     }
   });
 
+  it('quotes a cell that holds a line feed alone', () => {
+    expect(csvLine(['a\nb'])).toBe('"a\nb"\r\n');
+  });
+
   it('is what a line writes, quoted where the cell holds a separator', () => {
     expect(csvLine(['=a;b', 'c"d'])).toBe('"\'=a;b";"c""d"\r\n');
   });

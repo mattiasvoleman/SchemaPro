@@ -73,9 +73,10 @@ export function AbsenceEndDialog({
     setAskUndo(null);
   }, [absence]);
 
-  // While the fields stand as they were filled in, the end is the moment of asking: they hold whole
+  // An admin may end it in the past, so what the fields show is what is sent. A teacher may not: while
+  // their fields stand as they were filled in, the end is the moment of asking. The fields hold whole
   // minutes, and read back after a minute has turned they would name a time that has passed.
-  const endAt = (now: Date) => (edited ? new Date(`${date}T${time || "00:00"}:00`) : now);
+  const endAt = (now: Date) => (edited || mode === "ADMIN" ? new Date(`${date}T${time || "00:00"}:00`) : now);
   const rendered = new Date();
   const problem = absence ? endProblem(absence, endAt(rendered), mode, rendered) : null;
 

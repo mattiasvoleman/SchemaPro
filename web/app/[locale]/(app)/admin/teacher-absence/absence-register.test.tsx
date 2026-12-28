@@ -163,7 +163,7 @@ describe("the absence register", () => {
     return dialog;
   }
 
-  it("ends from the moment of the click when the fields are untouched, and undoes the decisions from that same moment", async () => {
+  it("sends the time the admin is shown, however long the dialog has stood, and undoes the decisions from that same moment", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(MINUTE + 59_000);
     post
@@ -173,13 +173,13 @@ describe("the absence register", () => {
     const dialog = await openEndDialog(user);
     vi.setSystemTime(MINUTE + 125_000);
     await user.click(within(dialog).getByRole("button", { name: "Avsluta" }));
-    const clicked = new Date(MINUTE + 125_000).toISOString();
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-1/end", { at: clicked }));
+    const shown = new Date(MINUTE).toISOString();
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-1/end", { at: shown }));
     // The second question is answered later: what was counted is what is undone.
     vi.setSystemTime(MINUTE + 200_000);
     await user.click(await screen.findByRole("button", { name: "Ångra och avsluta" }));
     await waitFor(() =>
-      expect(post).toHaveBeenLastCalledWith("/api/v1/teacher-absences/a-1/end", { at: clicked, undoDecisions: true }),
+      expect(post).toHaveBeenLastCalledWith("/api/v1/teacher-absences/a-1/end", { at: shown, undoDecisions: true }),
     );
   });
 

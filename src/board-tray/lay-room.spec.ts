@@ -238,6 +238,8 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
       expect(roomWasAllowed(tx, brick)).toBe(false);
       expect(roomWasAllowed(tx, { ...asked, extraGroupIds: [G8A] })).toBe(false);
       expect(roomWasAllowed(tx, { ...asked, studentIds: ['pupil-4'] })).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, subjectId: OTHER })).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, academicYearId: OTHER })).toBe(false);
     });
   });
   describe('the reason with what it needs to say (roomRefusalOf), and what a caller may hand it (g771)', () => {

@@ -308,6 +308,13 @@ describe('PUT the source: a change', () => {
     }
   });
 
+  it('to no skolenhet at all is another choice too: it asks first', async () => {
+    const { tx, service } = harness(linked());
+    tx.user.count.mockResolvedValue(3);
+    await expect(service.put(admin, bearer({ organisationIds: [] }))).rejects.toMatchObject({ response: { code: 'SS12000_SOURCE_RELINK_REQUIRED' } });
+    expect(tx.ss12000Source.update).not.toHaveBeenCalled();
+  });
+
   it('to another host asks the same, also for one linked class and no person', async () => {
     const { tx, service } = harness(linked());
     tx.studentGroup.count.mockResolvedValue(1);

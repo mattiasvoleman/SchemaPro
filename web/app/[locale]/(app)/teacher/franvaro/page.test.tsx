@@ -324,6 +324,25 @@ describe("/teacher/franvaro", () => {
     expect(screen.queryByText("Du kan inte avsluta frånvaron bakåt i tiden.")).not.toBeInTheDocument();
   });
 
+  it("forgets what was typed when the dialog is opened again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 30_000);
+    answer(true);
+    post.mockResolvedValue({ ...MINE, phase: "ENDED" });
+    const user = userEvent.setup();
+    renderPage();
+    const first = await openEndDialog(user);
+    fireEvent.change(within(first).getByLabelText("Klockan"), { target: { value: "00:01" } });
+    await user.click(within(first).getByRole("button", { name: "Avbryt" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const again = await openEndDialog(user);
+    vi.setSystemTime(MINUTE + 125_000);
+    await user.click(within(again).getByRole("button", { name: "Avsluta" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-me/end", { at: new Date(MINUTE + 125_000).toISOString() }),
+    );
+  });
+
   it("still refuses a time the teacher has typed that has passed", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(MINUTE + 30_000);
