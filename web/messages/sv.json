@@ -14316,6 +14316,8 @@
       "undone": "Överlämningen är ångrad.",
       "publish": "Publicera grundschemat så följer kalendern med.",
       "left": "Står kvar hos den som lämnar",
+      "notBack": "Kunde inte läggas tillbaka",
+      "notBackCount": "{count, plural, one {# sak är inte tillbaka.} other {# saker är inte tillbaka.}}",
       "leftCount": "{count, plural, one {# sak står kvar.} other {# saker står kvar.}}",
       "leftMore": "och {count} till.",
       "leftPost": "{subject} i {group}",
@@ -14350,6 +14352,7 @@
       "LESSON_CHANGED": "lektionen har ändrats sedan körningen",
       "HALVES_DIFFER": "de två delarna har ändrats var för sig",
       "PLACEMENT_KEPT_AWAY": "den förlagda tiden gick inte att lägga tillbaka",
+      "HELD": "lektionen har hållits",
       "OTHER": "kunde inte bytas"
     },
     "note": {

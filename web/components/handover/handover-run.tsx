@@ -45,6 +45,11 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
   const error = run.errorCode ? (problemSentence(run.errorCode, run.errorParams, tCommon) ?? run.error) : null;
   const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
   const byHand = BY_HAND.filter(([kind]) => run.staying[kind] > 0);
+  // Once Ångra allt has begun, what the handover itself left is no news: it is all with the leaving teacher. What matters is what could not be put back (UNDO_LEFT), which is
+  // NOT with them. The gateway lists both in one list and counts both in `leftCount`, so the count of an undo is the rows of its own.
+  const undo = run.undoing || undone;
+  const rows = run.left.filter((row) => (row.kind === "UNDO_LEFT") === undo);
+  const rowsCount = undo ? rows.length : run.leftCount;
   const named = (row: HandoverRunData["left"][number]) => {
     if (!row.subjectName || !row.groupName) return null;
     return row.date
@@ -83,18 +88,18 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
         </Notice>
       ) : null}
 
-      {!active && run.leftCount > 0 ? (
+      {!active && rowsCount > 0 ? (
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{t("run.left")}</h3>
-          <p className="text-sm">{t("run.leftCount", { count: run.leftCount })}</p>
+          <h3 className="text-sm font-semibold">{t(undo ? "run.notBack" : "run.left")}</h3>
+          <p className="text-sm">{t(undo ? "run.notBackCount" : "run.leftCount", { count: rowsCount })}</p>
           <ul className="list-disc space-y-0.5 pl-5 text-sm">
-            {run.left.map((row, index) => {
+            {rows.map((row, index) => {
               const what = named(row);
               const why = t(`reason.${leftReason(row.reason)}`);
               return <li key={index}>{what ? `${what}: ${why}` : why}</li>;
             })}
           </ul>
-          {run.leftCount > run.left.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - run.left.length })}</p> : null}
+          {!undo && run.leftCount > rows.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - rows.length })}</p> : null}
         </div>
       ) : null}
       {!active && !undone && byHand.length > 0 ? (

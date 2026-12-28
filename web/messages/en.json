@@ -14316,6 +14316,8 @@
       "undone": "The handover has been undone.",
       "publish": "Publish the master timetable and the calendar follows.",
       "left": "Stays with the leaving teacher",
+      "notBack": "Could not be put back",
+      "notBackCount": "{count, plural, one {# thing is not back.} other {# things are not back.}}",
       "leftCount": "{count, plural, one {# thing stays.} other {# things stay.}}",
       "leftMore": "and {count} more.",
       "leftPost": "{subject} in {group}",
@@ -14350,6 +14352,7 @@
       "LESSON_CHANGED": "the lesson has changed since the run",
       "HALVES_DIFFER": "the two parts have been changed apart",
       "PLACEMENT_KEPT_AWAY": "the placed time could not be put back",
+      "HELD": "the lesson has been held",
       "OTHER": "could not be changed"
     },
     "note": {

@@ -212,6 +212,31 @@ describe("Överlämna", () => {
     expect(state.asked).toEqual([{ change: "teacherHandoverUndo", academicYearId: "y1" }]);
   });
 
+  it("after Ångra allt says only what could not be put back, not what the handover itself left", async () => {
+    state.run = run({
+      status: "UNDONE",
+      undoing: true,
+      canUndo: false,
+      leftCount: 2,
+      left: [
+        { kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null },
+        { kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12" },
+      ],
+    });
+    show();
+    expect(await screen.findByText("teacherHandover.run.notBackCount(1)")).toBeInTheDocument();
+    expect(screen.getByText(/run\.leftDated\(Slöjd\|7B\|12 januari( 2027)?\): teacherHandover\.reason\.HELD/)).toBeInTheDocument();
+    expect(screen.queryByText(/Bild\|9C/)).not.toBeInTheDocument();
+    expect(screen.queryByText("teacherHandover.run.left")).not.toBeInTheDocument();
+  });
+
+  it("says nothing was left behind by an undo that put everything back", async () => {
+    state.run = run({ status: "UNDONE", undoing: true, canUndo: false });
+    show();
+    expect(await screen.findByText("teacherHandover.run.undone")).toBeInTheDocument();
+    expect(screen.queryByText(/run\.(left|notBack)/)).not.toBeInTheDocument();
+  });
+
   it("shows a going run's progress and Stoppa, and no form beside it", async () => {
     state.run = run({ status: "RUNNING", done: 1, canUndo: false, finishedAt: null });
     show();

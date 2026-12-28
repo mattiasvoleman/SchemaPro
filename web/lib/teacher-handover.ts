@@ -86,6 +86,7 @@ export const LEFT_REASONS = [
   "LESSON_CHANGED",
   "HALVES_DIFFER",
   "PLACEMENT_KEPT_AWAY",
+  "HELD",
 ] as const;
 export type LeftReason = (typeof LEFT_REASONS)[number] | "OTHER";
 export const leftReason = (reason: string): LeftReason => ((LEFT_REASONS as readonly string[]).includes(reason) ? (reason as LeftReason) : "OTHER");
