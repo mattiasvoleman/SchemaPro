@@ -21,7 +21,8 @@
  *   (oj-i) Utkast: inga pass byter lärare förrän publiceringen; efter den gäller samma regler, och *Ångra allt* plus publicering ger passen tillbaka;
  *   (oj-j) en klippt lektion som skrevs från en förläggning, ensam eller i ett blockkort, tar förläggningen med sig, så att Generera inte nekas; *Ångra allt* lägger tillbaka den;
  *   (oj-k) en lektion som lämnas för att efterträdaren är upptagen: posten går över, lektionen står kvar på den gamla läraren, och Generera lägger varken en lektion för mycket
- *          eller för lite bredvid den.
+ *          eller för lite bredvid den;
+ *   (oj-l) en lektion som läggs efter ett stopp, på en post vars steg inte är skrivet, går över med posten vid *Fortsätt*, och ingen elev får mer än en notis.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -680,6 +681,32 @@ async function main(): Promise<void> {
       // One fewer than before: the machine's matte lesson that the run cut is the school's own now, and its two halves answer one lesson of the post. The left lesson answers its
       // post as it did before.
       assert.equal(await generate(s, '(oj-k) after the run'), asked - 1, '(oj-k) Generera asks for a lesson too many or too few beside the left lesson and the halves');
+    });
+
+    await check('(oj-l) a lesson laid after a stop, on a post the run has not reached, goes over with its post at Fortsätt, and each pupil is still told once', async () => {
+      const { s } = await prepare('l', DATE);
+      const { body } = await startBody(s);
+      let done = false;
+      hook = async (index, runId) => {
+        if (index !== 0 || done) return;
+        done = true;
+        await jobs.stop(runId, s.admin);
+      };
+      const since = new Date();
+      const { runId } = await jobs.start(body, s.admin);
+      const stopped = await settled(s);
+      hook = null;
+      assert.equal(stopped.status, 'STOPPED', stopped.status);
+      const post = await owner.teachingRequirement.findFirstOrThrow({ where: { id: { in: s.posts }, teacherId: s.leaving } });
+      const laid = await owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: post.subjectId, studentGroupId: post.studentGroupId, teacherId: s.leaving, dayOfWeek: 3, startTime: time('14:00'), endTime: time('15:00') } });
+      await jobs.continueRun(runId, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      const items = await owner.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: 'LESSON' }, select: { refId: true, newRefId: true } });
+      const own = items.find((item) => item.refId === laid.id);
+      assert.ok(own, '(oj-l) the lesson laid after the stop was not handed over');
+      assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: own.newRefId ?? laid.id } })).teacherId, s.successor, '(oj-l) the lesson laid after the stop has not the successor');
+      assert.deepEqual((await familyNoticesSince(s, since)).map((entry) => entry._count), [1, 1], '(oj-l) each pupil is told once');
     });
   } finally {
     hook = null;
