@@ -34,9 +34,9 @@ import { isoWeekday } from './publish-days';
  *      raderna lämnar aldrig sin lektion, så de som redan har hänt följer med utan särskild omläggning. Vikarien följer med, en
  *      sal som ändrats för en dag blir kvar, en anteckning följer med. En elev som är flyttad för dagen (Elevens lektion för dagen) följer med
  *      så länge de två lektionerna fortfarande överlappar i tid; annars släpper databasen flytten (CalendarLessons_pupil_moves_lapse, som
- *      när en lektion flyttas för hand), och det räknas som handarbete som går (6). Två saker görs INTE vid flytten, som när en lektion flyttas
- *      för hand i Direkt (propagateTemplateChange i läget 'update' gör dem inte heller, "avvikelse 3" där): landningsdagen frågas inte, så en rad
- *      som landar på ett lov eller en stängning varken tas bort eller ställs in av det, och medlärarens rad skrivs inte (bara ledarens). En rad
+ *      när en lektion flyttas för hand), och det räknas som handarbete som går (6). Lärarens och medlärarens rader följer versionen efter samma regel
+ *      som en publicering (teacherFollow, lesson-teacher-rows.ts). En sak görs INTE vid flytten, som när en lektion flyttas för hand i Direkt:
+ *      landningsdagen frågas inte, så en rad som landar på ett lov eller en stängning varken tas bort eller ställs in av det. En rad
  *      som den nya mallen inte kan stå på (en dag som faller före i
  *      dag, en vecka mallen inte kör) tas bort. En rad som inte kan flyttas, för att den har hänt (närvaro, inställd, påbörjad), står kvar
  *      där den hände och följer sin lektion. Vilken lektion som är vilken avgör pairTemplates: samma ämne, samma klass och samma deltagare,
@@ -510,8 +510,8 @@ export interface MoveContext {
  * the lessons (by id) that had a row moved or removed: the ones the families are told of (tellFamilies).
  *
  * The plan of a year is a long count (each row's new hours in the school's clock), so the API's other requests are let in between one lesson and the
- * next (common/breather.ts). The rows read are held FOR UPDATE since handWorkedRows, under the year's lessons and locks, so a pause between the read
- * and the writes opens nothing to another writer: it waits, as it did.
+ * next (common/breather.ts). The rows read are held FOR UPDATE, under the year's lessons and locks (since handWorkedRows, and here once more), so a
+ * pause between the read and the writes opens nothing to another writer: it waits, as it did.
  */
 export async function moveRows(
   tx: PrismaClient,
@@ -520,6 +520,16 @@ export async function moveRows(
 ): Promise<{ moved: number; removed: number; reached: string[] }> {
   if (lessons.length === 0) return { moved: 0, removed: 0, reached: [] };
   const lessonOf = new Map(lessons.map((lesson) => [lesson.to.id, lesson]));
+  // Held again before they are read: a row that was cancelled when handWorkedRows took its hold, and reinstated since, is reconcilable now and held by nobody, and
+  // the pause below would let a vikarie or a register onto it between the read and the writes. A statement of its own, so that the read is a new snapshot.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT count(*)::int AS "held" FROM (
+      SELECT c."id" FROM "CalendarLessons" c
+       WHERE c."masterLessonId" = ANY(${[...lessonOf.keys()]}::uuid[])
+         AND ${reconcilableRowsSql(context.now)}
+       ORDER BY c."id" FOR UPDATE OF c
+    ) held
+  `);
   // Read in one statement with the teachers of each row: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",

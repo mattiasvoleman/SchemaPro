@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import * as breather from '../common/breather';
 import {
   lessonKey,
   moveRows,
@@ -735,25 +736,42 @@ describe("moveRows: the rows a restore moves are stamped with the API's clock (E
 });
 
 describe('moveRows: the API’s other requests are let in while a year is planned (common/breather.ts)', () => {
+  const rows = ['one', 'two', 'three'].map((lesson) => ({
+    id: `row-${lesson}`,
+    masterLessonId: lesson,
+    date: new Date('2096-01-09T00:00:00Z'),
+    startsAt: new Date('2096-01-09T07:00:00Z'),
+    endsAt: new Date('2096-01-09T08:00:00Z'),
+    roomId: 'room-1',
+    teachers: [],
+  }));
+  const lessons = ['one', 'two', 'three'].map((id) => ({
+    from: { id, ...template({ dayOfWeek: 1 }) },
+    to: { id, ...template({ dayOfWeek: 1, roomId: 'room-2' }) },
+  }));
+  const context = { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2095-01-01T00:00:00Z') };
+  const database = () => ({ $queryRaw: jest.fn().mockResolvedValue(rows), $executeRaw: jest.fn().mockResolvedValue(1) });
+  afterEach(() => jest.restoreAllMocks());
+
   it('gives the loop back between one lesson’s plan and the next', async () => {
-    const rows = ['one', 'two', 'three'].map((lesson) => ({
-      id: `row-${lesson}`,
-      masterLessonId: lesson,
-      date: new Date('2096-01-09T00:00:00Z'),
-      startsAt: new Date('2096-01-09T07:00:00Z'),
-      endsAt: new Date('2096-01-09T08:00:00Z'),
-      roomId: 'room-1',
-      teachers: [],
-    }));
-    const tx = { $queryRaw: jest.fn().mockResolvedValue(rows), $executeRaw: jest.fn().mockResolvedValue(1) };
     const breathe = jest.fn().mockResolvedValue(undefined);
-    const lessons = ['one', 'two', 'three'].map((id) => ({
-      from: { id, ...template({ dayOfWeek: 1 }) },
-      to: { id, ...template({ dayOfWeek: 1, roomId: 'room-2' }) },
-    }));
-
-    await moveRows(tx as never, lessons, { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2095-01-01T00:00:00Z'), breathe });
-
+    await moveRows(database() as never, lessons, { ...context, breathe });
     expect(breathe).toHaveBeenCalledTimes(3);
+  });
+
+  it('makes a breather of its own for a caller that has none, which is how a restore asks it', async () => {
+    const breathe = jest.fn().mockResolvedValue(undefined);
+    const made = jest.spyOn(breather, 'createBreather').mockReturnValue(breathe);
+    await moveRows(database() as never, lessons, context);
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(breathe).toHaveBeenCalledTimes(3);
+  });
+
+  it('holds the rows in a statement of its own before it reads them: a row reinstated since the first hold is held by nobody', async () => {
+    const tx = database();
+    await moveRows(tx as never, lessons, context);
+    const [held, read] = tx.$queryRaw.mock.calls.map((call) => (call[0] as { sql: string }).sql);
+    expect(held).toContain('ORDER BY c."id" FOR UPDATE OF c');
+    expect(read).toContain('"CalendarLessonTeachers"');
   });
 });
