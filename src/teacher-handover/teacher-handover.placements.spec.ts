@@ -32,7 +32,7 @@ const ROW: NonNullable<TakenPlacements['pl']>[number] = {
   startTime: '08:00',
   minutes: 60,
   roomId: null,
-  recurrence: 'WEEKLY',
+  recurrence: 'ALL_WEEKS',
   teacherId: null,
 };
 
