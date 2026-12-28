@@ -1,0 +1,579 @@
+/**
+ * Överlämningens jobb (V2b2) mot en riktig databas, som API-rollen under RLS, genom de riktiga tjänsterna: det jobbet skriver är det *Pröva* sa, *Ångra allt* lägger tillbaka
+ * raderna, och ett avbrott eller ett stopp efter vilket steg som helst går att fortsätta.
+ *
+ *   DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4' \
+ *   PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:5432/schemapro' \
+ *   ./node_modules/.bin/ts-node --transpile-only scripts/test/probe-overlamning-jobbet.ts
+ *
+ * Skolan: en lärare slutar och har två klassers poster (en som huvudlärare, en som medlärare), en post ämnad för en sen lektion, en lektion utan post och en dag där efterträdaren
+ * redan har lektion (krock). Kalendern är lagd, med vikarie, närvaro, inställt, annan sal och flyttade dagar på raderna.
+ *
+ *   (oj-a) *Pröva* och sedan jobbet: samma antal poster, lektioner och rader; inget pass före datumet har bytt lärare; varje kommande pass från datumet av en lektion som gick
+ *          över har efterträdaren; lärarna får en notis var och ingen elev mer än en;
+ *   (oj-b) *Ångra allt*: poster, lektioner och pass är rad för rad som före, och historiken är borta;
+ *   (oj-c) ett avbrott före vilket steg som helst: FAILED, *Fortsätt* ger samma rader som utan avbrott, och notiserna går inte två gånger;
+ *   (oj-d) *Stoppa* efter vilket steg som helst: STOPPED, *Fortsätt* ger samma rader;
+ *   (oj-e) medan körningen går nekas publicering (båda vägarna), byte av publiceringsläge, återställning och borttagning av versionen och en andra start;
+ *   (oj-f) efterträdaren inaktiveras mitt i: steget faller med en kod, och *Fortsätt* går efter att personen finns igen;
+ *   (oj-g) en post ur ett annat läsår på körningens rad nekas av steget, och inget av steget sparas;
+ *   (oj-h) starten nekas när något har ändrats sedan *Pröva*, när Generera räknar och för en annan skola;
+ *   (oj-i) Utkast: inga pass byter lärare förrän publiceringen; efter den gäller samma regler, och *Ångra allt* plus publicering ger passen tillbaka.
+ *
+ * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import { HttpException, Logger } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
+import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { createPgAdapter } from '../../src/database/pool-config';
+import { PrismaService } from '../../src/database/prisma.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { DraftService } from '../../src/publication/draft.service';
+import { PublicationsService } from '../../src/publication/publications.service';
+import type { RealtimeService } from '../../src/realtime/realtime.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TeacherHandoverJobService, type HandoverRunView } from '../../src/teacher-handover/teacher-handover.job';
+import { TeacherHandoverService } from '../../src/teacher-handover/teacher-handover.service';
+import { TeacherHandoverSweep } from '../../src/teacher-handover/teacher-handover.sweep';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+
+type Owner = PrismaClient;
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}.`);
+  return value;
+}
+
+let failures = 0;
+async function check(label: string, body: () => Promise<void>): Promise<void> {
+  try {
+    await body();
+    console.log(`ok   ${label}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`FAIL ${label}\n     ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+  }
+}
+
+const MARKER = 'probe-overlamning-jobbet';
+const YEAR_START = '2096-08-13'; // a Monday
+const YEAR_END = '2097-06-11';
+const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
+const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+const iso = (value: Date) => value.toISOString().slice(0, 10);
+const plusDays = (value: string, days: number) => iso(new Date(day(value).getTime() + days * 86_400_000));
+const weekdayOf = (value: string) => day(value).getUTCDay() || 7;
+const MONDAYS = Array.from({ length: 43 }, (_unused, week) => plusDays(YEAR_START, week * 7));
+const mondayOfDate = (value: string) => plusDays(value, 1 - weekdayOf(value));
+
+let seed = Number(process.env['SEED'] ?? 20261228);
+const random = () => {
+  seed = (seed * 48271) % 2147483647;
+  return seed / 2147483647;
+};
+const pick = <T>(values: readonly T[]): T => values[Math.floor(random() * values.length)]!;
+
+const notificationsOff = { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService;
+
+interface School {
+  schoolId: string;
+  yearId: string;
+  admin: AuthenticatedUser;
+  leaving: string;
+  successor: string;
+  other: string;
+  pupils: string[];
+  /** The posts that are the leaving teacher's: the two 7A ones and the 7B one where they are the co-teacher. */
+  posts: string[];
+  otherYearPost: string;
+  date: string;
+}
+
+async function givenSchool(owner: Owner, suffix: string, date: string): Promise<School> {
+  const slug = `${MARKER}-${suffix}`;
+  await owner.school.deleteMany({ where: { slug } });
+  const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
+  const person = (key: string, role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT', extra: Record<string, unknown> = {}) =>
+    owner.user.create({ data: { schoolId: school.id, authId: randomUUID(), role, firstName: key, lastName: 'Jobb', email: `${key.toLowerCase()}-${slug}@probe.example.com`, ...extra } });
+  const admin = await person('Admin', 'SCHOOL_ADMIN', { adminProfile: 'FULL' });
+  const leaving = await person('Slutar', 'TEACHER');
+  const successor = await person('Tar', 'TEACHER');
+  const other = await person('Tredje', 'TEACHER');
+  const year = await owner.academicYear.create({ data: { schoolId: school.id, name: slug, startDate: day(YEAR_START), endDate: day(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true } });
+  const lastYear = await owner.academicYear.create({ data: { schoolId: school.id, name: `${slug} förra`, startDate: day('2095-08-13'), endDate: day('2096-06-11'), gradeNumbering: 'NIOARIG', isActive: false } });
+  const group = async (name: string, yearId: string) => owner.studentGroup.create({ data: { schoolId: school.id, academicYearId: yearId, name: `${slug} ${name}`, kind: 'CLASS', gradeLevel: 7 } });
+  const a = await group('7A', year.id);
+  const b = await group('7B', year.id);
+  const old = await group('6A', lastYear.id);
+  const pupils = [(await person('Elev1', 'STUDENT', { studentGroupId: a.id })).id, (await person('Elev2', 'STUDENT', { studentGroupId: b.id })).id];
+  const subject = async (name: string) => owner.subject.create({ data: { schoolId: school.id, name: `${slug} ${name}` } });
+  const matte = await subject('matte');
+  const no = await subject('NO');
+  const sv = await subject('svenska');
+  const room = async (name: string) => owner.room.create({ data: { schoolId: school.id, name: `${slug} ${name}`, capacity: 30 } });
+  const rooms = [await room('sal 1'), await room('sal 2'), await room('sal 3')];
+
+  const post = async (yearId: string, groupId: string, subjectId: string, teacherId: string, coTeacherId: string | null) =>
+    (await owner.teachingRequirement.create({ data: { schoolId: school.id, academicYearId: yearId, studentGroupId: groupId, subjectId, teacherId, coTeacherId, lessonsPerWeek: 2, minutesPerLesson: 60 } })).id;
+  const posts = [await post(year.id, a.id, matte.id, leaving.id, null), await post(year.id, a.id, sv.id, leaving.id, null), await post(year.id, b.id, no.id, other.id, leaving.id)];
+  await post(year.id, b.id, matte.id, successor.id, null);
+  const otherYearPost = await post(lastYear.id, old.id, matte.id, leaving.id, null);
+
+  const lesson = (groupId: string, subjectId: string, teacherId: string, coTeacherId: string | null, roomIndex: number, dayOfWeek: number, start: string, window: { startDate?: string; endDate?: string; recurrence?: 'ODD_WEEKS' } = {}) =>
+    owner.masterLesson.create({
+      data: {
+        schoolId: school.id,
+        academicYearId: year.id,
+        subjectId,
+        studentGroupId: groupId,
+        teacherId,
+        coTeacherId,
+        roomId: rooms[roomIndex]!.id,
+        dayOfWeek,
+        startTime: time(start),
+        endTime: time(`${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:${start.slice(3)}`),
+        recurrence: window.recurrence ?? 'ALL_WEEKS',
+        startDate: window.startDate ? day(window.startDate) : null,
+        endDate: window.endDate ? day(window.endDate) : null,
+      },
+    });
+  // 7A matte twice, one of them from a week (some before the date, some after it); 7A svenska; 7B NO where the leaving teacher is the co-teacher; a lesson of theirs without a post.
+  await lesson(a.id, matte.id, leaving.id, null, 0, 1, '08:00');
+  await lesson(a.id, matte.id, leaving.id, null, 0, 3, '08:00', { startDate: MONDAYS[pick([1, 4])]! });
+  await lesson(a.id, sv.id, leaving.id, null, 0, 2, '10:00', { recurrence: 'ODD_WEEKS' });
+  await lesson(b.id, no.id, other.id, leaving.id, 1, 4, '10:00');
+  await lesson(a.id, no.id, leaving.id, null, 0, 5, '13:00');
+  // The successor already teaches on Friday at 13:00: the lesson without a post clashes and stays.
+  await lesson(b.id, matte.id, successor.id, null, 2, 5, '13:00');
+
+  return {
+    schoolId: school.id,
+    yearId: year.id,
+    admin: { authId: admin.authId, userId: admin.id, schoolId: school.id, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', hrRead: false, channel: 'OTHER' },
+    leaving: leaving.id,
+    successor: successor.id,
+    other: other.id,
+    pupils,
+    posts,
+    otherYearPost,
+    date,
+  };
+}
+
+async function main(): Promise<void> {
+  Logger.overrideLogger(['error']);
+  const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
+  const api = new PrismaService();
+  const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
+  const notifications = new NotificationsService(api, notificationsOff);
+  const calendar = new CalendarService(api);
+  const versions = new ScheduleVersionsService(api, notifications);
+  const masters = new MasterLessonsService(api, realtime, notifications);
+  const splits = new LessonSplitService(api, realtime, masters);
+  const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+  const publications = new Publications(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions);
+  const drafts = new DraftService(api, calendar, versions, realtime);
+  const reach = new DirectReachService(api);
+  const handovers = new TeacherHandoverService(api, masters);
+  const jobs = new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, new TeacherHandoverSweep(api));
+
+  /** What a check does before a step of the run is written: crash, stop, or ask another writer. */
+  let hook: ((index: number, runId: string) => Promise<void>) | null = null;
+  const internals = jobs as unknown as { step: (flight: { run: { runId: string } }, index: number, write: unknown) => Promise<void> };
+  const original = internals.step.bind(jobs);
+  internals.step = async (flight, index, write) => {
+    if (hook) await hook(index, flight.run.runId);
+    await original(flight, index, write);
+  };
+
+  const sweepSchools = async () => {
+    await owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
+  };
+
+  const codeOf = (error: unknown): string | undefined => (error instanceof HttpException ? ((error.getResponse() as { code?: string }).code ?? String(error.getStatus())) : undefined);
+  const refused = async (label: string, code: string, body: () => Promise<unknown>) => {
+    await assert.rejects(body, (error: unknown) => {
+      assert.equal(codeOf(error), code, `${label}: ${error instanceof Error ? error.message : String(error)}`);
+      return true;
+    });
+  };
+
+  const settled = async (s: School): Promise<HandoverRunView> => {
+    for (let waited = 0; jobs.running.length > 0; waited += 1) {
+      assert.ok(waited < 3000, 'the run did not end in 60 s');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const { run } = await jobs.latest(s.yearId, s.admin);
+    assert.ok(run, 'the year has no run');
+    return run;
+  };
+
+  const layOut = async (s: School) => void (await publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin));
+
+  const rowsOf = async (s: School) => {
+    const rows = await owner.calendarLesson.findMany({
+      where: { schoolId: s.schoolId },
+      select: { id: true, date: true, startsAt: true, status: true, roomId: true, masterLessonId: true, teachers: { select: { role: true, teacherId: true } }, attendanceRecords: { select: { id: true } } },
+      orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      date: iso(row.date),
+      starts: row.startsAt.toISOString().slice(11, 16),
+      status: row.status,
+      roomId: row.roomId,
+      lesson: row.masterLessonId,
+      teachers: row.teachers.map((teacher) => `${teacher.role}:${teacher.teacherId}`).sort().join(','),
+      held: row.attendanceRecords.length > 0,
+      substitute: row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'),
+    }));
+  };
+  type Row = Awaited<ReturnType<typeof rowsOf>>[number];
+
+  /** The posts, the lessons and the dated rows as text: what a run changes and *Ångra allt* puts back. */
+  const stateOf = async (s: School) => {
+    const posts = await owner.teachingRequirement.findMany({
+      where: { schoolId: s.schoolId },
+      select: { id: true, teacherId: true, coTeacherId: true, lessonsPerWeek: true, shares: { select: { teacherId: true, lessons: true, minutes: true } } },
+      orderBy: { id: 'asc' },
+    });
+    const lessons = await owner.masterLesson.findMany({
+      where: { schoolId: s.schoolId },
+      select: { id: true, teacherId: true, coTeacherId: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, startDate: true, endDate: true, recurrence: true, isLocked: true, isGenerated: true },
+      orderBy: { id: 'asc' },
+    });
+    const history = await owner.teacherHandoverPost.count({ where: { schoolId: s.schoolId } });
+    return JSON.stringify({ posts, lessons, rows: await rowsOf(s), history });
+  };
+
+  /** A lesson moved to another day of its week, as a klasslärare's published change leaves it. */
+  const moveRow = async (s: School, row: { id: string; date: string }, to: string, groupId: string) => {
+    const startsAt = new Date(`${to}T12:00:00.000Z`);
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) } });
+    await owner.classTeacherChange.create({
+      data: {
+        schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
+        date: day(row.date), targetDate: day(to), targetStart: time('12:00'), targetEnd: time('13:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date(),
+      },
+    });
+  };
+
+  /** What the days leave on a calendar. The moves stay in their week and out of the weeks around the date, so that the cut does not take them (the spread probe, om-e and om-f). */
+  const mark = async (s: School) => {
+    const named = await owner.calendarLesson.findMany({ where: { schoolId: s.schoolId }, select: { id: true, studentGroupId: true, studentGroup: { select: { name: true } }, subject: { select: { name: true } } } });
+    const groupOf = new Map(named.map((row) => [row.id, row.studentGroupId]));
+    // In an order the ids have no say in, so that two schools of one seed are marked alike.
+    const nameOf = new Map(named.map((row) => [row.id, `${row.studentGroup.name.split(' ').at(-1)}|${row.subject.name.split(' ').at(-1)}`]));
+    const rows = (await rowsOf(s)).sort((x, y) => `${x.date}|${x.starts}|${nameOf.get(x.id)}`.localeCompare(`${y.date}|${y.starts}|${nameOf.get(y.id)}`));
+    const busyWeek = mondayOfDate(s.date);
+    const moved = new Set<string>();
+    for (const row of rows) {
+      const draw = random();
+      if (draw < 0.05) {
+        await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
+        await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, teacherId: s.other, role: 'SUBSTITUTE' } }).catch(() => undefined);
+      } else if (draw < 0.09) {
+        await owner.attendanceRecord.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, studentId: s.pupils[0]!, status: 'PRESENT' } });
+      } else if (draw < 0.13) {
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { status: 'CANCELLED', cancelCause: 'MANUAL' } });
+      } else if (draw < 0.17 && Math.abs(day(mondayOfDate(row.date)).getTime() - day(busyWeek).getTime()) > 7 * 86_400_000) {
+        await moveRow(s, row, plusDays(mondayOfDate(row.date), pick([0, 1, 2, 3, 4].filter((offset) => offset !== weekdayOf(row.date) - 1))), groupOf.get(row.id)!);
+        moved.add(row.id);
+      }
+    }
+    return moved;
+  };
+
+  const startBody = async (s: School) => {
+    const body = { academicYearId: s.yearId, fromTeacherId: s.leaving, toTeacherId: s.successor, fromDate: s.date };
+    const preview = await handovers.preview(body, s.admin);
+    return { preview, body: { ...body, hash: preview.hash } };
+  };
+
+  const prepare = async (suffix: string, date: string, mode: 'DIRECT' | 'DRAFT' = 'DIRECT') => {
+    const s = await givenSchool(owner, suffix, date);
+    await layOut(s);
+    await reach.acknowledge(s.admin);
+    if (mode === 'DRAFT') await drafts.switchMode('DRAFT', s.admin);
+    const moved = await mark(s);
+    return { s, moved };
+  };
+
+  /** The rows before the date as they were; the unheld, unmoved scheduled rows from the date of a lesson that goes have the successor in the leaving teacher's place. */
+  const judge = (s: School, moved: ReadonlySet<string>, was: readonly Row[], is: readonly Row[], what: string) => {
+    const now = new Map(is.map((row) => [row.id, row]));
+    const clashing = was.filter((row) => row.date >= s.date && row.teachers.includes(s.leaving) && weekdayOf(row.date) === 5 && !moved.has(row.id)).length;
+    for (const row of was) {
+      const after = now.get(row.id);
+      if (row.date < s.date) {
+        assert.equal(after?.teachers, row.teachers, `${what}: the row of ${row.date}, before ${s.date}, has other teachers or is gone`);
+        continue;
+      }
+      // A row moved by hand may be taken by the publication of a changed lesson, as at a teacher change by hand (the spread probe says the same).
+      if (!after && moved.has(row.id)) continue;
+      assert.ok(after, `${what}: the row of ${row.date} is gone`);
+      if (row.substitute) assert.equal(after.teachers, row.teachers, `${what}: the row of ${row.date}, which a vikarie holds, has other teachers`);
+      if (moved.has(row.id) || row.held || row.substitute || row.status !== 'SCHEDULED' || !row.teachers.includes(s.leaving)) continue;
+      // The lesson without a post on Fridays clashes with the successor's own and stays.
+      if (weekdayOf(row.date) === 5) {
+        assert.equal(after.teachers, row.teachers, `${what}: the clashing row of ${row.date} has other teachers`);
+        continue;
+      }
+      assert.ok(after.teachers.includes(s.successor), `${what}: the row of ${row.date} has not got the successor: ${after.teachers}`);
+      assert.ok(!after.teachers.includes(s.leaving), `${what}: the row of ${row.date} still has the leaving teacher`);
+    }
+    return clashing;
+  };
+
+  /** The notices of the handover: by person and direction. */
+  const noticesOf = async (s: School, runId: string) => {
+    const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId }, select: { userId: true, type: true, meta: true } });
+    return rows.filter((row) => (row.meta as { handoverId?: string }).handoverId === runId);
+  };
+  const familyNoticesSince = async (s: School, since: Date) =>
+    owner.notification.groupBy({ by: ['userId'], where: { schoolId: s.schoolId, userId: { in: s.pupils }, type: 'SCHEDULE_CHANGED', createdAt: { gt: since } }, _count: true });
+
+  const DATE = plusDays(MONDAYS[12]!, 2);
+  await sweepSchools();
+  try {
+    await check('(oj-a, oj-b, oj-e) the job writes what the preview said, refuses the other writers while it runs, and Ångra allt puts it all back', async () => {
+      const { s, moved } = await prepare('a', DATE);
+      const before = await stateOf(s);
+      const was = await rowsOf(s);
+      const { preview, body } = await startBody(s);
+      assert.equal(preview.canRun, true);
+      let asked = 0;
+      hook = async (index, runId) => {
+        if (index !== 0 || asked > 0) return;
+        asked += 1;
+        const versionId = (await owner.teacherHandover.findUniqueOrThrow({ where: { id: runId }, select: { versionId: true } })).versionId!;
+        await refused('publish', 'TEACHER_HANDOVER_ACTIVE', () => publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin));
+        await refused('legacy publish', 'TEACHER_HANDOVER_ACTIVE', () => publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin));
+        await refused('switch mode', 'TEACHER_HANDOVER_ACTIVE', () => drafts.switchMode('DRAFT', s.admin));
+        await refused('restore', 'TEACHER_HANDOVER_ACTIVE', () => versions.restore(versionId, s.admin));
+        await refused('remove version', 'TEACHER_HANDOVER_ACTIVE', () => versions.remove(versionId, s.admin));
+        await refused('a second start', 'TEACHER_HANDOVER_ACTIVE', () => jobs.start(body, s.admin));
+      };
+      const since = new Date();
+      const { runId } = await jobs.start(body, s.admin);
+      const run = await settled(s);
+      hook = null;
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      assert.equal(asked, 1, 'the other writers were not asked');
+      assert.equal(run.done, run.total);
+      assert.equal(run.written.posts, preview.summary.posts);
+      assert.equal(run.written.lessons, preview.summary.lessonsGoing, 'the lessons written are those the preview said go');
+      const expected = preview.calendar.takenOver + preview.calendar.becomesOrdinary + preview.calendar.cancelled + preview.calendar.manual;
+      assert.equal(run.written.rows, expected, `the preview said ${expected} rows and the job wrote ${run.written.rows}: ${JSON.stringify(preview.calendar)}`);
+      assert.ok(run.versionId, 'the run saved no version');
+      const clashing = judge(s, moved, was, await rowsOf(s), '(oj-a)');
+      assert.ok(clashing > 0, 'the school has no clashing row');
+      const post = await owner.teachingRequirement.findMany({ where: { id: { in: s.posts } }, select: { teacherId: true, coTeacherId: true } });
+      for (const row of post) assert.ok(row.teacherId === s.successor || row.coTeacherId === s.successor, 'a post of the leaving teacher has not the successor');
+      const teacherNotices = (await noticesOf(s, runId)).map((row) => row.userId).sort();
+      assert.deepEqual(teacherNotices, [s.leaving, s.successor].sort(), 'one notice to each of the two teachers');
+      assert.deepEqual((await familyNoticesSince(s, since)).map((entry) => entry._count), [1, 1], 'each pupil is told once');
+
+      await jobs.undo(runId, s.admin);
+      const undone = await settled(s);
+      assert.equal(undone.status, 'UNDONE', `${undone.errorCode} ${JSON.stringify(undone.errorParams)}`);
+      assert.equal(undone.leftCount, run.leftCount, `Ångra allt left more than the run did: ${JSON.stringify(undone.left)}`);
+      assert.equal(await stateOf(s), before, '(oj-b) Ångra allt did not put it back');
+      assert.equal((await noticesOf(s, runId)).length, 4, 'one notice a teacher for each direction');
+      await refused('undo again', 'TEACHER_HANDOVER_NOT_UNDOABLE', () => jobs.undo(runId, s.admin));
+    });
+
+    /** The same school, handed over without a disturbance: what every interrupted or stopped run has to come to. */
+    const clean = async (suffix: string) => {
+      const start = seed;
+      const { s } = await prepare(suffix, DATE);
+      const { body } = await startBody(s);
+      await jobs.start(body, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode}`);
+      return { seed: start, total: run.total, rows: run.written.rows, state: await comparable(s) };
+    };
+    /** The state with the ids of this school replaced by what they name, so that two schools of the same seed can be compared. */
+    async function comparable(s: School): Promise<string> {
+      const names = new Map((await owner.user.findMany({ where: { schoolId: s.schoolId }, select: { id: true, firstName: true } })).map((user) => [user.id, user.firstName]));
+      const lessons = await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, select: { teacherId: true, coTeacherId: true, dayOfWeek: true, startTime: true, startDate: true, endDate: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+      const posts = await owner.teachingRequirement.findMany({ where: { schoolId: s.schoolId }, select: { teacherId: true, coTeacherId: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+      const rows = await rowsOf(s);
+      const short = (value: string) => value.replace(new RegExp(`${MARKER}-[a-z0-9-]+ `), '');
+      return JSON.stringify({
+        lessons: lessons.map((row) => `${short(row.studentGroup.name)}|${short(row.subject.name)}|${row.dayOfWeek}|${row.startTime.toISOString()}|${row.startDate?.toISOString() ?? ''}|${row.endDate?.toISOString() ?? ''}|${names.get(row.teacherId ?? '') ?? ''}|${names.get(row.coTeacherId ?? '') ?? ''}`).sort(),
+        posts: posts.map((row) => `${short(row.studentGroup.name)}|${short(row.subject.name)}|${names.get(row.teacherId ?? '') ?? ''}|${names.get(row.coTeacherId ?? '') ?? ''}`).sort(),
+        rows: rows.map((row) => `${row.date}|${row.starts}|${row.status}|${row.teachers.split(',').map((part) => `${part.split(':')[0]}:${names.get(part.split(':')[1] ?? '') ?? ''}`).sort().join('+')}`).sort(),
+      });
+    }
+
+    /** What one school has that the other has not, by kind: short enough to read. */
+    const differences = (actual: string, expected: string, what: string) => {
+      const a = JSON.parse(actual) as Record<string, string[]>;
+      const b = JSON.parse(expected) as Record<string, string[]>;
+      for (const kind of Object.keys(b)) {
+        const extra = a[kind]!.filter((line) => !b[kind]!.includes(line));
+        const missing = b[kind]!.filter((line) => !a[kind]!.includes(line));
+        assert.ok(a[kind]!.length === b[kind]!.length && extra.length === 0 && missing.length === 0, `${what}: ${kind}: ${a[kind]!.length} for ${b[kind]!.length}, extra ${JSON.stringify(extra.slice(0, 4))}, missing ${JSON.stringify(missing.slice(0, 4))}`);
+      }
+    };
+
+    const disturbed = async (suffix: string, at: number, how: 'crash' | 'stop', expected: { seed: number; state: string; rows: number }) => {
+      seed = expected.seed;
+      const { s } = await prepare(suffix, DATE);
+      const { body } = await startBody(s);
+      let done = false;
+      hook = async (index, runId) => {
+        if (index !== at || done) return;
+        done = true;
+        if (how === 'stop') await jobs.stop(runId, s.admin);
+        else throw new Error('the process went away');
+      };
+      const since = new Date();
+      const { runId } = await jobs.start(body, s.admin);
+      let run = await settled(s);
+      hook = null;
+      if (how === 'crash') {
+        assert.equal(run.status, 'FAILED', `step ${at}: ${run.status}`);
+        assert.equal(run.errorCode, 'TEACHER_HANDOVER_FAILED');
+      } else {
+        // The step that was about to be written finishes: a stop at the last step is the end of the run.
+        assert.equal(run.status, at === run.total - 1 ? 'DONE' : 'STOPPED', `step ${at}: ${run.status}`);
+      }
+      if (run.status !== 'DONE') {
+        assert.equal(run.canContinue, true);
+        await jobs.continueRun(runId, s.admin);
+        run = await settled(s);
+      }
+      assert.equal(run.status, 'DONE', `${how} at ${at}: ${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      assert.equal(run.written.rows, expected.rows, `${how} at ${at}: ${run.written.rows} rows, ${expected.rows} without`);
+      differences(await comparable(s), expected.state, `${how} at ${at}`);
+      assert.deepEqual((await familyNoticesSince(s, since)).map((entry) => entry._count), [1, 1], `${how} at ${at}: each pupil is told once, also across Fortsätt`);
+      assert.equal((await noticesOf(s, runId)).length, 2, `${how} at ${at}: one notice a teacher`);
+    };
+
+    await check('(oj-c) a crash before any step, continued, comes to the same rows as a run without it', async () => {
+      const expected = await clean('c');
+      for (let at = 0; at < expected.total; at += 1) await disturbed(`c-${at}`, at, 'crash', expected);
+    });
+
+    await check('(oj-d) Stoppa at any step, continued, comes to the same rows', async () => {
+      const expected = await clean('d');
+      for (let at = 0; at < expected.total; at += 1) await disturbed(`d-${at}`, at, 'stop', expected);
+    });
+
+    await check('(oj-f) the successor deactivated mid-run stops the step with a code; reactivated, Fortsätt goes on', async () => {
+      const { s } = await prepare('f', DATE);
+      const { body } = await startBody(s);
+      hook = async (index) => {
+        if (index === 1) await owner.user.update({ where: { id: s.successor }, data: { isActive: false, deactivatedAt: new Date() } });
+      };
+      const { runId } = await jobs.start(body, s.admin);
+      let run = await settled(s);
+      hook = null;
+      assert.equal(run.status, 'FAILED');
+      assert.equal(run.errorCode, 'TEACHER_HANDOVER_PERSON_GONE', JSON.stringify(run.errorParams));
+      assert.equal(run.errorParams?.['who'], 'TO');
+      assert.equal(run.done, 1, 'the step before it stands, the failing one is not saved');
+      await owner.user.update({ where: { id: s.successor }, data: { isActive: true, deactivatedAt: null } });
+      await jobs.continueRun(runId, s.admin);
+      run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+    });
+
+    await check('(oj-g) a post of another year on the run row is refused by the step, and nothing of it is saved', async () => {
+      const { s } = await prepare('g', DATE);
+      const { body } = await startBody(s);
+      hook = async (index) => {
+        if (index === 0) throw new Error('the process went away');
+      };
+      const { runId } = await jobs.start(body, s.admin);
+      await settled(s);
+      hook = null;
+      const row = await owner.teacherHandover.findUniqueOrThrow({ where: { id: runId }, select: { selection: true } });
+      const selection = row.selection as unknown as { groups: { posts: string[]; lessons: string[] }[]; hand: boolean };
+      selection.groups[0]!.posts.push(s.otherYearPost);
+      await owner.teacherHandover.update({ where: { id: runId }, data: { selection: selection as never } });
+      const before = await stateOf(s);
+      await jobs.continueRun(runId, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'FAILED');
+      assert.equal(run.errorCode, 'TEACHER_HANDOVER_OTHER_YEAR');
+      assert.equal(await stateOf(s), before, 'a refused step wrote something');
+    });
+
+    await check('(oj-h) the start refuses a changed answer and a running Generera, and another school sees nothing', async () => {
+      const { s } = await prepare('h', DATE);
+      const { body } = await startBody(s);
+      const job = await owner.optimizationJob.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, status: 'RUNNING', leaseUntil: new Date(Date.now() + 600_000) } });
+      await refused('Generera running', 'TEACHER_HANDOVER_GENERATE_RUNNING', () => jobs.start(body, s.admin));
+      await owner.optimizationJob.delete({ where: { id: job.id } });
+      await owner.teachingRequirement.update({ where: { id: s.posts[0]! }, data: { teacherId: s.other } });
+      await refused('changed since the preview', 'TEACHER_HANDOVER_CHANGED', () => jobs.start(body, s.admin));
+      assert.equal(await owner.teacherHandover.count({ where: { schoolId: s.schoolId } }), 0, 'a refused start left a run');
+
+      const { s: stranger } = await prepare('h2', DATE);
+      await refused('another school', 'ACADEMIC_YEAR_NOT_FOUND', () => jobs.start(body, stranger.admin));
+      const { body: again } = await startBody(s);
+      const { runId } = await jobs.start(again, s.admin);
+      await settled(s);
+      assert.deepEqual(await jobs.latest(s.yearId, stranger.admin), { run: null });
+      await refused('another school stops', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.stop(runId, stranger.admin));
+      await refused('another school undoes', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.undo(runId, stranger.admin));
+      await refused('another school continues', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.continueRun(runId, stranger.admin));
+    });
+
+    await check('(oj-i) Utkast: no row changes until the publication, and Ångra allt plus a publication puts the rows back', async () => {
+      const { s, moved } = await prepare('i', DATE, 'DRAFT');
+      // A publication of its own first, so that what it lays without any handover (a day a lesson was moved from) is part of the start.
+      await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+      const was = await rowsOf(s);
+      const before = was.map((row) => `${row.id}|${row.teachers}`);
+      const { body } = await startBody(s);
+      const { runId } = await jobs.start(body, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      assert.deepEqual((await rowsOf(s)).map((row) => `${row.id}|${row.teachers}`), before, 'Utkast writes no row before the publication');
+      await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+      judge(s, moved, was, await rowsOf(s), '(oj-i)');
+      await jobs.undo(runId, s.admin);
+      const undone = await settled(s);
+      assert.equal(undone.status, 'UNDONE', `${undone.errorCode}`);
+      assert.equal(undone.publishedSince, 'DRAFT');
+      await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+      const back = await rowsOf(s);
+      const then = new Map(was.map((row) => [row.id, row]));
+      const now = new Map(back.map((row) => [row.id, row]));
+      for (const row of was) {
+        if (!now.has(row.id) && moved.has(row.id)) continue;
+        assert.equal(now.get(row.id)?.teachers, row.teachers, `(oj-i) the row of ${row.date} has other teachers than before, or is gone (moved ${moved.has(row.id)})`);
+      }
+      // What the publications lay again where a moved row was taken has no successor on it.
+      for (const row of back) if (!then.has(row.id)) assert.ok(!row.teachers.includes(s.successor) || row.lesson === null, `(oj-i) a row laid on ${row.date} has the successor`);
+    });
+  } finally {
+    hook = null;
+    await sweepSchools();
+    await owner.$disconnect();
+    await api.$disconnect();
+  }
+  if (failures > 0) {
+    console.error(`${failures} failed`);
+    process.exit(1);
+  }
+}
+
+void main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

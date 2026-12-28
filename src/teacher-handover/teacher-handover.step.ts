@@ -6,7 +6,7 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
 import type { LessonShare } from '../common/lesson-shares';
-import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
+import { TEACHER_HANDOVER_OTHER_YEAR, TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -172,10 +172,12 @@ async function writeGroupPosts(tx: PrismaClient, run: HandoverRun, g: number, gr
   await lockEmploymentsOf(tx, run.academicYearId, [run.fromId, run.toId]);
   await lockPostsForShares(tx, group.posts);
   const rows = (await tx.teachingRequirement.findMany({
-    where: { id: { in: [...group.posts] }, academicYearId: run.academicYearId },
-    select: POST_SELECT,
+    where: { id: { in: [...group.posts] } },
+    select: { ...POST_SELECT, academicYearId: true },
     orderBy: { id: 'asc' },
-  })) as PostRow[];
+  })) as (PostRow & { academicYearId: string })[];
+  // A run takes only its own year's posts: one of another year on the run's row stops the step, and nothing of it is saved.
+  if (rows.some((row) => row.academicYearId !== run.academicYearId)) throw new StepRefused(TEACHER_HANDOVER_OTHER_YEAR);
   const found = new Set(rows.map((row) => row.id));
   for (const id of group.posts) if (!found.has(id)) items.push({ kind: 'POST_LEFT', refId: id, wrote: { g }, reason: 'POST_GONE' });
   const going: PostRow[] = [];
