@@ -25,8 +25,7 @@ import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, kept
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { lessonsOfHalves } from '../common/halves';
 import { lessonRefusedConflict } from '../calendar/lesson-refusal';
-import { weekRuleParams } from '../swaps/swap-context';
-import { weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
+import { broughtParams, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
@@ -181,7 +180,7 @@ export class BoardTrayService {
       // The machine's brick makes no post's or teacher's week worse (week-rules.ts); a person's own lay is told of it, not refused.
       if (run !== undefined) {
         const worse = await weekRulesBroughtByWrite(tx, user, dto.academicYearId, [result.lesson], new Map());
-        if (worse !== null) throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: weekRuleParams(worse) }] } }]);
+        if (worse !== null) throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: broughtParams(worse) }] } }]);
       }
       await run?.record(tx, { laid: [result.lesson.id], moved: [] });
       return result;

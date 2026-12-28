@@ -113,3 +113,52 @@ describe('"Max lektioner per dag", on the board', () => {
     expect(context.boardVerdict([lay, shift], true)).toBeNull();
   });
 });
+
+describe('a rast that asks for a lesson before it, on the board', () => {
+  const ASKS = { ...RAST, requiresLessonBefore: true };
+  const morning = lessonOf('M', 'c1', 1, 480);
+  const after = lessonOf('E', 'c1', 1, 630);
+  const tuesday = lessonOf('T', 'c1', 2, 480);
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { isGenerated: false });
+  const asking = (lessons: SwapLesson[], over: Partial<SwapData> = {}) => contextOf(lessons, { rasts: [ASKS], lunch: null, ...over }, [brick]);
+
+  it('refuses a proposal that lays a lesson after the rast on a day with none before it, and not on a day that has one', () => {
+    const context = asking([morning]);
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 630) })).toBeNull();
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 630) })).toBe('RAST_BEFORE');
+    // A lesson before the rast is the one it asks for.
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 480) })).toBeNull();
+    // A person's own change is told instead, and the prune of one landing of a longer move leaves it to the whole move.
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 630) }, undefined, true)).toBeNull();
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 630) }, undefined, false, false)).toBeNull();
+    // Without the tick there is nothing to ask.
+    expect(contextOf([morning], { lunch: null }, [brick]).boardRefusal({ lesson: brick, to: slot(2, 630) })).toBeNull();
+  });
+
+  it('refuses a move that takes the only lesson before the rast while one stays after it, and not one that brings another', () => {
+    const context = asking([morning, after, tuesday]);
+    expect(context.boardVerdict([move(morning, slot(3, 480))])).toBe('RAST_BEFORE');
+    expect(context.boardVerdict([move(morning, slot(1, 720))])).toBe('RAST_BEFORE');
+    // The move as a whole: Tuesday's takes its place.
+    expect(context.boardVerdict([move(morning, slot(2, 480)), move(tuesday, slot(1, 480))])).toBeNull();
+    // With the lesson after the rast gone too the day asks nothing.
+    expect(context.boardVerdict([move(morning, slot(3, 480)), move(after, slot(3, 630))])).toBeNull();
+    expect(context.boardVerdict([move(morning, slot(3, 480))], true)).toBeNull();
+  });
+
+  it('lets a day that lacks the lesson already be changed, and brings the lack to no other day', () => {
+    const context = asking([after]);
+    expect(context.boardVerdict([move(after, slot(1, 720))])).toBeNull();
+    expect(context.boardVerdict([move(after, slot(2, 630))])).toBe('RAST_BEFORE');
+    expect(context.rastBeforeLost([{ lesson: after, to: slot(2, 630) }], new Set([after.id]))).toEqual({ groupId: 'c1', dayOfWeek: 2, rast: 'Rasten' });
+  });
+
+  it('counts a lesson of a group that shares a pupil with the class, and a förläggning that is on no board', () => {
+    const half = lessonOf('H', 'g1', 1, 480);
+    const sharing = { ...base.data.rosters, groupsByStudent: new Map([['p1', new Set(['c1', 'g1'])]]) };
+    expect(asking([half]).boardRefusal({ lesson: brick, to: slot(1, 630) })).toBe('RAST_BEFORE');
+    expect(asking([half], { rosters: sharing }).boardRefusal({ lesson: brick, to: slot(1, 630) })).toBeNull();
+    const placement = { id: 'p', dayOfWeek: 1, startMinutes: 480, endMinutes: 540, groupIds: ['c1'] };
+    expect(asking([], { placementLocks: [placement] }).boardRefusal({ lesson: brick, to: slot(1, 630) })).toBeNull();
+  });
+});

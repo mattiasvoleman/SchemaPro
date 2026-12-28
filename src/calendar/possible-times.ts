@@ -51,7 +51,7 @@ export const POSSIBLE_SCORE = {
  * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
  * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
  */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'AVAILABILITY' | 'CHANGEOVER';
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {
@@ -288,6 +288,9 @@ export function probeAt(
   // Ämnesfördelningen and the teachers' days the same way, and of the whole unit: none of them for a lesson that stands where it is asked (`standsAt` answered STANDS above).
   const worse = context.weekRulesPassedBy(landings, gone);
   if (worse !== null) return { kind: 'CLOSED', code: worse.code, params: weekRuleParams(worse) };
+  // And the lesson a rast asks before it, of the whole unit too: a class's afternoon lesson may not be what leaves a day with no lesson before the morning's rast.
+  const lost = context.rastBeforeLost(landings, gone);
+  if (lost !== null) return { kind: 'CLOSED', code: 'RAST_BEFORE', params: { className: context.groupName(lost.groupId), rast: lost.rast } };
   if (blockers.size > 0) return blockedBy(context, blockers.values());
 
   // The teacher and the class are free. The room: keep it if it is free, else the best free one that fits.

@@ -28,6 +28,7 @@ import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/writ
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
+import { asksALessonBefore } from '../calendar/board-rast-before';
 import { hasWeekRules } from '../common/week-rules';
 import { SwapContext, weekRuleParams, type Landing } from '../swaps/swap-context';
 import { weekRulesBroughtByWrite, type WrittenLesson } from '../swaps/week-rules-of-a-write';
@@ -675,13 +676,17 @@ export class BoardFillService {
       reads.add(lesson);
       held.push(lesson);
     }
-    // "Max lektioner per dag", ämnesfördelningen and the teachers' days (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
-    const week = data.maxLessonsPerDay == null && !hasWeekRules(data.posts, data.teacherRules) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
+    // "Max lektioner per dag", ämnesfördelningen, the teachers' days and the lesson a rast asks before it (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was
+    // let through standing for the next.
+    const week = data.maxLessonsPerDay == null && !hasWeekRules(data.posts, data.teacherRules) && !asksALessonBefore(data.rasts) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
     const accepted: Landing[] = [];
     const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
     const placed: FillPlacedView[] = [];
     const refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> = [];
-    for (const entry of [...laid].sort((a, b) => a.key.localeCompare(b.key))) {
+    // By key, as ever. Where a rast asks for a lesson before it, the earlier time first: a brick after the rast is one the day may not lose its lesson before it by, and is asked with the
+    // bricks of the morning already let through.
+    const byTime = asksALessonBefore(data.rasts);
+    for (const entry of [...laid].sort((a, b) => (byTime ? a.startMinutes - b.startMinutes : 0) || a.key.localeCompare(b.key))) {
       const brick = byKey.get(entry.key)!;
       const lesson = withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? ''));
       const candidate: FillCandidate = { brick: { key: entry.key, lesson }, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId };
@@ -691,6 +696,7 @@ export class BoardFillService {
       // The ones let through before broke no day and no rule, so a day found on this brick's weekday for one of its classes is brought past by this brick, and a week made worse is its doing.
       const gone = new Set([...accepted.map((other) => other.lesson.id), lesson.id]);
       const worse = week?.weekRulesPassedBy([...accepted, landing], gone) ?? null;
+      const lost = week?.rastBeforeLost([...accepted, landing], gone) ?? null;
       const full = (week?.dayCapPassedBy([...accepted, landing], gone) ?? []).filter(
         (found) => found.dayOfWeek === to.dayOfWeek && (found.groupId === lesson.studentGroupId || lesson.extraGroupIds.includes(found.groupId)),
       );
@@ -698,6 +704,7 @@ export class BoardFillService {
         ...(verdict.ok ? [] : verdict.refusals.map((refusal) => ({ reason: refusal.reason as string, params: refusal.params as Record<string, unknown> }))),
         ...full.map((found) => ({ reason: 'DAY_CAP', params: { className: week!.groupName(found.groupId), day: found.dayOfWeek, count: found.count, cap: found.cap } as Record<string, unknown> })),
         ...(worse === null ? [] : [{ reason: worse.code, params: weekRuleParams(worse) as Record<string, unknown> }]),
+        ...(lost === null ? [] : [{ reason: 'RAST_BEFORE', params: { className: week!.groupName(lost.groupId), rast: lost.rast } as Record<string, unknown> }]),
       ];
       if (refusals.length > 0) {
         refused.push({ brick, refusals });

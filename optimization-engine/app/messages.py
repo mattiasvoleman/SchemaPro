@@ -1116,6 +1116,14 @@ MESSAGES: dict[str, str] = {
         "{on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. "
         "Generera lays no lesson on a break, but a locked lesson stays there."
     ),
+    # Sent by the GATEWAY beside a hand edit that leaves a class's day with a
+    # lesson after a rast that asks for one before it, and none before it
+    # (week-rules-of-a-write.ts). A warning, never a refusal.
+    "NO_LESSON_BEFORE_RAST": (
+        "{className} has a lesson after the break {rast} {day, select, 1 {on Monday} 2 {on Tuesday} "
+        "3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}} but none before it, "
+        "though the break requires one. Generera keeps the requirement when it lays the week."
+    ),
     "DAY_CAP_PASSED": (
         "{className} has {count, plural, one {# lesson} other {# lessons}} {day, select, 1 {on "
         "Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day "

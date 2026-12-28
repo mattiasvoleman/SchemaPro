@@ -1,9 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, isDatedLesson, type CapLesson, type CapWeek } from './board-day-cap';
+import { asksALessonBefore } from './board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from './board-rasts';
 import type { ConflictReads } from './conflict-reads';
 import type { JudgeItem, JudgeWorld, LessonRefusalParams } from './lesson-judge';
 import { LUNCH_SETTING_SELECT, readDayEntries, type DayEntry } from './lunch-break-reads';
+import { noteAskingRast } from './ruled-writes';
 import { readYearSchoolDays } from './school-weeks';
 
 /*
@@ -12,6 +14,8 @@ import { readYearSchoolDays } from './school-weeks';
  * The board's proposals are refused both and a person's own change is told (lesson-judge.ts makes the difference; this file only finds). The rules themselves are board-rasts.ts and
  * board-day-cap.ts, which the board held in memory asks too (swaps/swap-context.ts).
  *
+ * A rast that asks for a lesson BEFORE it is not asked here: it is a matter of a whole day and of the finished week (swaps/week-rules-of-a-write.ts). This file only notes that one does.
+ *
  * WHAT IS READ. The school's rasts (one statement, once for the reads in hand). The setting, which is the lunch rule's row and costs no statement of its own where the lunch is asked. Only a
  * school with a cap reads more: the weekday's lessons and förläggningar (readDayEntries, shared with the lunch rule where the reads are kept), the läsår's days only for a dated lesson,
  * and a group's name only when something is found.
@@ -19,10 +23,11 @@ import { readYearSchoolDays } from './school-weeks';
 
 export const LESSON_ON_RAST = 'LESSON_ON_RAST';
 export const DAY_CAP_PASSED = 'DAY_CAP_PASSED';
+export const NO_LESSON_BEFORE_RAST = 'NO_LESSON_BEFORE_RAST';
 
-/** What a person's own edit is told beside the write: it lays a lesson on a rast, or brings a day past "Max lektioner per dag". */
+/** What a person's own edit is told beside the write: it lays a lesson on a rast, brings a day past "Max lektioner per dag", or leaves a day with no lesson before a rast that asks for one. */
 export interface DayRuleWarning {
-  code: typeof LESSON_ON_RAST | typeof DAY_CAP_PASSED;
+  code: typeof LESSON_ON_RAST | typeof DAY_CAP_PASSED | typeof NO_LESSON_BEFORE_RAST;
   params: LessonRefusalParams;
 }
 
@@ -82,8 +87,9 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
   if (indexes.length === 0) return found;
 
   const rasts = await reads.rastsOfSchool(world.schoolId, async () =>
-    tx.rast.findMany({ where: { schoolId: world.schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true } }),
+    tx.rast.findMany({ where: { schoolId: world.schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, requiresLessonBefore: true } }),
   );
+  if (asksALessonBefore(rasts)) noteAskingRast(tx);
   const cap = input.capByCaller ? null : await dayCapOf(tx, world.schoolId, reads);
 
   const hits: Hit[] = [];

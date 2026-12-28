@@ -1,3 +1,4 @@
+import { asksALessonBefore } from '../calendar/board-rast-before';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
@@ -449,6 +450,7 @@ export class SwapsService {
     if (data.sittings.length > 0) hard.push('LUNCH');
     if (data.constraints.some((row) => row.resourceType === 'GRADE_LEVEL')) hard.push('GRADE_RULE');
     if ((data.rasts?.length ?? 0) > 0) hard.push('RAST');
+    if (asksALessonBefore(data.rasts)) hard.push('RAST_BEFORE');
     if ((data.maxLessonsPerDay ?? null) !== null) hard.push('DAY_CAP');
     if (data.posts.some((post) => hasDistributionRule(post.distribution))) hard.push('DISTRIBUTION');
     // The teachers' rules of this proposal's own lessons: a limit of days is HR data of the post, and the read is logged for these teachers (recordPostReads), no others.

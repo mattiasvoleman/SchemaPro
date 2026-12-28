@@ -9,3 +9,15 @@ export const noteRuledWrite = (tx: object): void => {
 };
 
 export const wroteUnderWeekRules = (tx: object): boolean => ruled.has(tx);
+
+/*
+ * The same of a rast that asks for a lesson before it (board-rast-before.ts): the judge notes it as it reads the school's rasts for a lesson that moves (day-rules-judge.ts), at no
+ * statement of its own, and a school without one notes nothing.
+ */
+const asking = new WeakSet<object>();
+
+export const noteAskingRast = (tx: object): void => {
+  asking.add(tx);
+};
+
+export const wroteWhereARastAsks = (tx: object): boolean => asking.has(tx);

@@ -78,6 +78,8 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return `${params?.['className'] ?? 'Klassen'} har rast då${params?.['rast'] ? ` (${params['rast']} ${params['start']}–${params['end']})` : ''}.`;
     case 'DAY_CAP':
       return `${params?.['className'] ?? 'Klassen'} har redan så många lektioner den dagen som skolan tillåter${params?.['cap'] ? ` (${params['cap']} per dag)` : ''}.`;
+    case 'RAST_BEFORE':
+      return `${params?.['className'] ?? 'Klassen'} skulle sakna en lektion före rasten${params?.['rast'] ? ` ${params['rast']}` : ''}.`;
     case 'DISTRIBUTION':
       return 'Ämnets fördelningsregel tillåter inte lektionen den dagen.';
     case 'TEACHER_DAY_MINUTES':

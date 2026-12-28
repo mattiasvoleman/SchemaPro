@@ -23,6 +23,8 @@ import { forgetWrittenLessons, markAsQuestion, readsOfTransaction, readStandingD
 import { DAY_CAP_PASSED, dayCapBrought, dayCapOf, readCapDays, type DayRuleWarning } from './day-rules-judge';
 import { frameRowsOf, LUNCH_BREAK_TAKEN, lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, type LunchWarning } from './lesson-judge';
 import { widestCorridor } from '../swaps/changeover';
+import type { SwapSlot } from '../swaps/swap-types';
+import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
 import { changedSince, LESSON_CHANGED, lessonChanged } from './lesson-expectation';
 import { exemptionsOf, type ExemptableRule } from './lesson-exemption';
 import { BLOCK_CARD_STALE, LESSON_IS_PLACED, MasterLessonsService, NOT_A_BLOCK_CARD, type LessonWriteOptions, type MasterLessonResult, type MoveBlockCardResult } from './master-lessons.service';
@@ -814,7 +816,8 @@ export class MassEditService {
     const capWorld = { academicYearId: yearId, schoolId: requireSchoolId(user) };
     // Also when the request only lifts lessons off the tray: a lifted lesson fills a day, and one reading of the week serves them all where the judge would read the day for each.
     const cap = taking.length > 0 ? await dayCapOf(tx, capWorld.schoolId, readsOfTransaction(tx)) : null;
-    const counted: LessonWriteOptions | undefined = cap === null ? undefined : { capByCaller: true };
+    // Nor does a write ask for itself whether a class is left with no lesson before a rast that asks for one: asked once, of the finished week (below).
+    const counted: LessonWriteOptions = { ...(cap === null ? {} : { capByCaller: true }), rastByCaller: true };
     if (cap !== null && lunchWorld === null) await readStandingDays(tx, lunchReads, yearId, lunchDays);
     const heldBefore = cap === null ? null : await readCapDays(tx, capWorld, lunchDays, lunchReads);
 
@@ -883,6 +886,20 @@ export class MassEditService {
         taken = [...taken, ...(await dayCapBrought(tx, capWorld, lunchReads, heldBefore!, await readCapDays(tx, capWorld, days, lunchReads), cap))];
       }
     }
+    // The lesson a rast asks before it (board-rast-before.ts), of the finished week against the week as it stood; a school with no such rast notes none and asks nothing.
+    const written: MasterLessonResult[] = [];
+    const stood = new Map<string, SwapSlot>();
+    for (const { item, result } of outcome.applied) {
+      if (result === null) continue;
+      const row = byId.get(item.lessonId)!;
+      // The lessons of a card, and of one that followed it, stood on the card's one time.
+      for (const lesson of item.card ? (result as CardWrite).moved.lessons : [result as CutWrite]) {
+        written.push(lesson);
+        if (!row.isParked) stood.set(lesson.id, { dayOfWeek: row.dayOfWeek, startMinutes: minutes(row.startTime), endMinutes: minutes(row.endTime) });
+      }
+    }
+    if (written.length > 0) taken = [...taken, ...(await rastBeforeWarnings(tx, user, yearId, written, stood))];
+
     // The judge's own statements of the lunch and of the day cap give way to these, which are of the finished week; each is said on a lesson that stands on its day (a card's on its first).
     const holding = (warnings: readonly LessonWarning[]): LessonWarning[] =>
       warnings.filter((warning) => (lunchWorld === null || warning.code !== LUNCH_BREAK_TAKEN) && (cap === null || warning.code !== DAY_CAP_PASSED));
@@ -969,7 +986,7 @@ export class MassEditService {
    * One lesson of the request that is no card: written as a PATCH of it, or, from a week, cut there and written on the part from it (a lesson that stands as asked
    * already is not cut), or, undoing that, written back and put together with the lesson it was cut from.
    */
-  private async writeLesson(tx: PrismaClient, item: Item, row: Row, from: string | undefined, user: AuthenticatedUser, told: MasterLessonResult[], options?: LessonWriteOptions): Promise<CutWrite> {
+  private async writeLesson(tx: PrismaClient, item: Item, row: Row, from: string | undefined, user: AuthenticatedUser, told: MasterLessonResult[], options: LessonWriteOptions): Promise<CutWrite> {
     if (item.mergeInto !== undefined) {
       const written = await this.masters.updateIn(tx, item.lessonId, item.patch, user, told, options);
       await this.splits.mergeIn(tx, { firstId: item.mergeInto, secondId: item.lessonId }, user);
@@ -1135,6 +1152,8 @@ export class MassEditService {
       },
       user,
       told,
+      undefined,
+      { rastByCaller: true },
     );
     let unlocked: string[] = [];
     if (card.extras?.unlock && card.extras.unlock.length > 0) {
