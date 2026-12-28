@@ -124,11 +124,14 @@ describe('splitAtHandovers: the post in the parts it was held in', () => {
     // Over before the date: the earlier teacher has all of it.
     expect(after.past).toEqual([{ ...autumn, teacherId: A }]);
     expect(after.current.startDate).toBe('2027-02-01');
+    // The successor has no day of it: no current part.
+    expect(after.current.noDays).toBe(true);
     const spring = { ...row, startDate: '2027-03-01', endDate: '2027-06-11' };
     const before = splitAtHandovers(spring, [entry()]);
     // Not yet begun at the date: nothing before it.
     expect(before.past).toEqual([]);
     expect(before.current.startDate).toBe('2027-03-01');
+    expect(before.current.noDays).toBeUndefined();
   });
 
   it('carries the shares of the earlier version, fitted', () => {
@@ -216,6 +219,15 @@ describe('the edges of the history (V2b1)', () => {
   it('gives a teacher one place when the half’s co-teacher reads as the same person as its lead', () => {
     const history = new HandoverHistory([post({ teacherId: B, coTeacherId: B })], [entry({ beforeCoTeacherId: C })]);
     expect(history.seenAsNow(lesson({ coTeacherId: C }))).toEqual(lesson({ teacherId: B, coTeacherId: null }));
+  });
+
+  it('counts no handover ahead on a post that ends before its date', () => {
+    const of = (endDate: string | Date | null) => new HandoverHistory([post({ endDate })], [entry()]).upcoming('2027-01-04');
+    expect(of('2027-01-29')).toEqual([]);
+    expect(of(new Date('2027-01-29T00:00:00.000Z'))).toEqual([]);
+    // The date itself is the successor's: a post that runs on to it changes teacher.
+    expect(of(entry().fromDate)).toHaveLength(1);
+    expect(of(null)).toHaveLength(1);
   });
 
   it('counts a handover as ahead until its date, not on it', () => {

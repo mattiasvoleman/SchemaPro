@@ -34,6 +34,9 @@ import { scopeModeOf } from '../staffing/staffing-checks';
 import { weeklyMinutesOf } from '../common/lesson-lengths';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { HandoverPreviewDto } from './dto/handover-preview.dto';
+import { handoverViews } from './handover-history';
+import { readHandoverHistory } from './handover-history.read';
+import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { fromDateInput, handoverInput, splitYearInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverFinding, type HandoverShiftRow, type LoadFigure } from './handover-load';
 import {
   classifyRow,
@@ -342,6 +345,36 @@ export class TeacherHandoverService {
     private readonly prisma: PrismaService,
     private readonly masters: MasterLessonsService,
   ) {}
+
+  /**
+   * The year's posts that change teacher after today, by name. A year with no handed-over post is answered from the posts' read alone (their names come with it);
+   * the history and the school's day are read only for one that has.
+   */
+  async upcoming(academicYearId: string, user: AuthenticatedUser): Promise<{ posts: HandoverPostView[] }> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const posts = await tx.teachingRequirement.findMany({
+        where: { academicYearId, handoverPosts: { some: {} } },
+        select: {
+          id: true,
+          studentGroupId: true,
+          subjectId: true,
+          teacherId: true,
+          coTeacherId: true,
+          endDate: true,
+          studentGroup: { select: { name: true } },
+          subject: { select: { name: true } },
+          _count: { select: { handoverPosts: true } },
+        },
+      });
+      if (posts.length === 0) return { posts: [] };
+      const history = await readHandoverHistory(tx, posts);
+      const today = todayInZone(await schoolTimezone(tx, schoolId)).toISOString().slice(0, 10);
+      const groups = new Map(posts.map((post) => [post.studentGroupId, post.studentGroup.name]));
+      const subjects = new Map(posts.map((post) => [post.subjectId, post.subject.name]));
+      return { posts: handoverViews(history, today, (id) => groups.get(id) ?? '', (id) => subjects.get(id) ?? '') };
+    });
+  }
 
   async preview(dto: HandoverPreviewDto, user: AuthenticatedUser): Promise<HandoverPreview> {
     if (dto.fromTeacherId === dto.toTeacherId) {
