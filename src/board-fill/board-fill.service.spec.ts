@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import * as holds from '../calendar/hold-lesson-rows';
+import * as weekRulesWrite from '../swaps/week-rules-of-a-write';
 import * as layRoom from '../board-tray/lay-room';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
 import type { PossibleTimesService } from '../calendar/possible-times.service';
@@ -838,6 +839,26 @@ describe('BoardFillService', () => {
         refusal = jest.spyOn(layRoom, 'layRoomRefusal').mockResolvedValue(null);
       });
       afterEach(() => refusal.mockRestore());
+
+      // Ämnesfördelningen and the teachers' days (common/week-rules.ts): no write is refused for them, so the finished week is asked, with what was written and where the moved stood.
+      it('asks the finished week of the rules with every lesson written and where the moved one stood, and is stale when the write made a week worse', async () => {
+        const asked = jest.spyOn(weekRulesWrite, 'weekRulesBroughtByWrite').mockResolvedValue(null);
+        try {
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1, { dayOfWeek: 1 })]);
+          await go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }]);
+          expect(asked).toHaveBeenCalledTimes(1);
+          const [, , year, writes, stoodAt] = asked.mock.calls[0]!;
+          expect(year).toBe(YEAR);
+          expect(writes.map((lesson) => lesson.id)).toEqual([L1, expect.stringMatching(/^lesson-/), expect.stringMatching(/^lesson-/)]);
+          expect([...stoodAt]).toEqual([[L1, { dayOfWeek: 1, startMinutes: 540, endMinutes: 600 }]]);
+          expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
+
+          asked.mockResolvedValue({ code: 'DISTRIBUTION' } as never);
+          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE } });
+        } finally {
+          asked.mockRestore();
+        }
+      });
 
       it('writes each lesson that stands first, through the hand edit\'s write, to the place the proposal found, locked, and then the brick: the version before them all', async () => {
         tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1), row(L2)]);

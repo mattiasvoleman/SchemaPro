@@ -79,7 +79,7 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
     case 'DAY_CAP':
       return `${params?.['className'] ?? 'Klassen'} har redan så många lektioner den dagen som skolan tillåter${params?.['cap'] ? ` (${params['cap']} per dag)` : ''}.`;
     case 'DISTRIBUTION':
-      return 'Postens ämnesfördelning tillåter inte lektionen den dagen.';
+      return 'Ämnets fördelningsregel tillåter inte lektionen den dagen.';
     case 'TEACHER_DAY_MINUTES':
       return `Läraren skulle undervisa längre den dagen än arbetstidsregeln tillåter${params?.['cap'] ? ` (${params['cap']} minuter per dag)` : ''}.`;
     case 'TEACHER_DAYS':

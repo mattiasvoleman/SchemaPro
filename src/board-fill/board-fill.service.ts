@@ -491,7 +491,11 @@ export class BoardFillService {
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
         // record the same read (EMPLOYMENT).
         // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
-        const costed = [...placedEntries.map((entry) => entry.brick), ...leftEntries.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0)).map((entry) => entry.brick)];
+        // And a brick the limit of days shuts out of every free time (stoppedBy): the answer says so, and that is the post read.
+        const costed = [
+          ...placedEntries.map((entry) => entry.brick),
+          ...leftEntries.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0) || stoppedBy.get(entry.brick.key)?.includes('TEACHER_DAYS') === true).map((entry) => entry.brick),
+        ];
         // A lesson that moves is costed with BOTH its teachers (swap-soft.ts: "Teachers: both of a lesson's"), as the swap search records both (swaps.service.ts); FillMoved names the teacher only, so
         // the co-teacher is read from the lesson as the world holds it.
         const coTeacherOf = new Map(data.lessons.map((lesson) => [lesson.id, lesson.coTeacherId]));

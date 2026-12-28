@@ -342,6 +342,18 @@ const DAYS_READERS: Record<string, { use: DaysUse; why: string }> = {
     use: 'WORDS',
     why: 'Byten och flyttar judges with the days and the limit for every reader alike and answers a COUNT of breaches per proposal: no figure, no teacher named, no weekday (swap-soft.ts); the read of the posts is a row in the läslogg (EMPLOYMENT)',
   },
+  'src/common/week-rules.ts': {
+    use: 'SHAPE',
+    why: 'says whether a proposed week breaks a day limit further than the week did, over limits handed to it; reads no post and words nothing for a reader',
+  },
+  'src/swaps/swap-context.ts': {
+    use: 'WORDS',
+    why: 'the board refuses a proposal a teaching day past the limit for every reader alike, as TEACHER_DAYS with no figure and no teacher named (weekRuleParams drops the count); the read of the posts is a row in the läslogg (EMPLOYMENT)',
+  },
+  'src/swaps/swaps.service.ts': {
+    use: 'WORDS',
+    why: 'a swap proposal names TEACHER_DAYS among the rules it holds when a teacher of a lesson it moves has a day limit: the rule’s name alone, and the read of the post is logged (recordPostReads)',
+  },
   'src/cover/cover-context.ts': {
     use: 'WORDS',
     why: 'the Vikarietavla’s WORK_DAYS and CONSECUTIVE_TEACHING rules read each candidate’s days and limit in the post read it already makes; maskFindings words them for the reader',

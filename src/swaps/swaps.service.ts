@@ -451,8 +451,10 @@ export class SwapsService {
     if ((data.rasts?.length ?? 0) > 0) hard.push('RAST');
     if ((data.maxLessonsPerDay ?? null) !== null) hard.push('DAY_CAP');
     if (data.posts.some((post) => hasDistributionRule(post.distribution))) hard.push('DISTRIBUTION');
-    if ([...data.teacherRules.values()].some((rule) => rule.maxTeachingMinutesPerDay !== null)) hard.push('TEACHER_DAY_MINUTES');
-    if ([...data.teacherRules.values()].some((rule) => rule.maxTeachingDaysPerWeek !== null)) hard.push('TEACHER_DAYS');
+    // The teachers' rules of this proposal's own lessons: a limit of days is HR data of the post, and the read is logged for these teachers (recordPostReads), no others.
+    const theirs = lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).flatMap((id) => (id === null ? [] : (data.teacherRules.get(id) ?? [])));
+    if (theirs.some((rule) => rule.maxTeachingMinutesPerDay !== null)) hard.push('TEACHER_DAY_MINUTES');
+    if (theirs.some((rule) => rule.maxTeachingDaysPerWeek !== null)) hard.push('TEACHER_DAYS');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
     return {
       id: proposalId(proposal.moves),

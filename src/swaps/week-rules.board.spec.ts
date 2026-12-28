@@ -148,7 +148,7 @@ describe('the board and the week’s rules, against a count of its own', () => {
       const bricks: FillBrick[] = taken.map((lesson, index) => ({ key: `k${String(index).padStart(3, '0')}`, lesson: { ...lesson, id: `fill:k${String(index).padStart(3, '0')}`, isGenerated: false } }));
       const data: SwapData = { ...world.data, lessons: standing };
       const fill: FillWorld = { data, rooms: [], wishes: [], needsOf: () => null, closedWeeks: null, sharedRooms: new Set() };
-      const plan = await planFill(fill, bricks, window, { order: 'FEWEST', judge: async () => true, deadline: Number.POSITIVE_INFINITY, stepMinutes: 60 });
+      const plan = await planFill(fill, bricks, window, { order: 'FEWEST', choice: 'COST', judge: async () => true, stepMinutes: 60 });
       const laid = plan.placed.map((entry) => ({ ...entry.brick.lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes }));
       expect({ seed, worse: madeWorse(rules, standing, [...standing, ...laid]) }).toEqual({ seed, worse: [] });
       placed += plan.placed.length;
