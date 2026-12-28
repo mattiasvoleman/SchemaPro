@@ -59,25 +59,34 @@ export function AbsenceEndDialog({
   const { end } = useAbsenceActions();
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  const [edited, setEdited] = useState(false);
   const [shown, setShown] = useState(false);
-  const [askUndo, setAskUndo] = useState<DecisionCounts | null>(null);
+  const [askUndo, setAskUndo] = useState<{ counts: DecisionCounts; at: Date } | null>(null);
 
   useEffect(() => {
     if (!absence) return;
     const now = localParts(new Date().toISOString());
     setDate(now.date);
     setTime(now.time);
+    setEdited(false);
     setShown(false);
     setAskUndo(null);
   }, [absence]);
 
-  const at = new Date(`${date}T${time || "00:00"}:00`);
-  const problem = absence ? endProblem(absence, at, mode, new Date()) : null;
+  // An admin may end it in the past, so what the fields show is what is sent. A teacher may not: while
+  // their fields stand as they were filled in, the end is the moment of asking. The fields hold whole
+  // minutes, and read back after a minute has turned they would name a time that has passed.
+  const endAt = (now: Date) => (edited || mode === "ADMIN" ? new Date(`${date}T${time || "00:00"}:00`) : now);
+  const rendered = new Date();
+  const problem = absence ? endProblem(absence, endAt(rendered), mode, rendered) : null;
 
-  const submit = async (undoDecisions = false) => {
+  // `asked` is the moment the decisions were counted for, when the second question is answered.
+  const submit = async (undoDecisions = false, asked?: Date) => {
     if (!absence) return;
     setShown(true);
-    if (problem) return;
+    const now = new Date();
+    const at = asked ?? endAt(now);
+    if (endProblem(absence, at, mode, now)) return;
     try {
       await end.mutateAsync({ id: absence.id, at: at.toISOString(), undoDecisions });
       toast.success(t("done"));
@@ -91,7 +100,7 @@ export function AbsenceEndDialog({
           toast.error(t("teacherHasDecisions"));
           return;
         }
-        setAskUndo(decisionCounts(error));
+        setAskUndo({ counts: decisionCounts(error), at });
         return;
       }
       toast.error(coverErrorText(tErrors, error, tCommon));
@@ -109,11 +118,27 @@ export function AbsenceEndDialog({
           <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
             <div className="space-y-1.5">
               <Label htmlFor="absence-end-date">{t("date")}</Label>
-              <DateField id="absence-end-date" label={t("date")} value={date} onChange={setDate} />
+              <DateField
+                id="absence-end-date"
+                label={t("date")}
+                value={date}
+                onChange={(value) => {
+                  setDate(value);
+                  setEdited(true);
+                }}
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="absence-end-time">{t("time")}</Label>
-              <Input id="absence-end-time" type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+              <Input
+                id="absence-end-time"
+                type="time"
+                value={time}
+                onChange={(event) => {
+                  setTime(event.target.value);
+                  setEdited(true);
+                }}
+              />
             </div>
           </div>
           {shown && problem ? <Notice tone="destructive">{t(`errors.${problem}`)}</Notice> : null}
@@ -132,10 +157,10 @@ export function AbsenceEndDialog({
         open={askUndo !== null}
         onOpenChange={(next) => !next && setAskUndo(null)}
         title={t("undoTitle")}
-        description={t("undoBody", { ...(askUndo ?? { count: 0, lessons: 0, passes: 0 }) })}
+        description={t("undoBody", { ...(askUndo?.counts ?? { count: 0, lessons: 0, passes: 0 }) })}
         confirmLabel={t("undoConfirm")}
         loading={end.isPending}
-        onConfirm={() => void submit(true)}
+        onConfirm={() => void submit(true, askUndo?.at)}
       />
     </>
   );
