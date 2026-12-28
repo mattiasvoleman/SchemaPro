@@ -25,6 +25,7 @@
  *           (409) och skriver ingenting, och Ta in på den föreslagna skriver.
  *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
  *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
+ *   (br-12) en återställd version som lägger en lektion på rasten och för en dag över taket säger båda i svaret och nekas inte; en återställning som inte för in något nytt säger ingenting.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -98,6 +99,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { MassEditService } = await import('../../src/calendar/mass-edit.service');
   const { SwapsService } = await import('../../src/swaps/swaps.service');
   const { PublicationsService } = await import('../../src/publication/publications.service');
+  const { ScheduleVersionsService } = await import('../../src/calendar/schedule-versions.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const masters = resolve(MasterLessonsService);
   const possible = resolve(PossibleTimesService);
@@ -106,6 +108,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const massEdit = resolve(MassEditService);
   const swaps = resolve(SwapsService);
   const publications = resolve(PublicationsService);
+  const versions = resolve(ScheduleVersionsService);
   // A loaded host: the fill's clock is not what this probe asks about.
   fill.budgetMs = 120_000;
 
@@ -194,6 +197,24 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.deepEqual(codesOf(within.warnings), []);
     const back = await masters.update(en, { dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }, admin);
     assert.deepEqual(codesOf(back.warnings), []);
+  });
+
+  await check('(br-12) a restored version that lays a lesson on the rast and brings a day past the maximum says both and is not refused; one that brings nothing new says nothing', async () => {
+    const save = async (name: string) => (await versions.create(year, name, admin)).id;
+    const clean = await save('BR ren vecka');
+    await masters.update(en, { dayOfWeek: 1, startTime: '09:00', endTime: '10:00' }, admin);
+    const breaking = await save('BR över taket och på rasten');
+    // Back to the clean week: what the week before broke, and the restored one does not, is not said.
+    assert.deepEqual(codesOf((await versions.restore(clean, admin)).warnings), []);
+    const said = await versions.restore(breaking, admin);
+    assert.deepEqual(codesOf(said.warnings), ['DAY_CAP_PASSED', 'LESSON_ON_RAST']);
+    assert.deepEqual(paramsOf(said.warnings, 'LESSON_ON_RAST'), { className: 'BR 7A', day: 1, rast: 'Förmiddagsrast', start: '09:42', end: '09:58' });
+    assert.deepEqual(paramsOf(said.warnings, 'DAY_CAP_PASSED'), { className: 'BR 7A', day: 1, count: 3, cap: 2 });
+    assert.equal((await slotOf(en)).start, '09:00', 'the version is restored all the same');
+    // The same week again brings nothing in.
+    assert.deepEqual(codesOf((await versions.restore(breaking, admin)).warnings), []);
+    assert.deepEqual(codesOf((await versions.restore(clean, admin)).warnings), []);
+    assert.equal((await slotOf(en)).day, 2);
   });
 
   await check('(br-3) a move that is not the person\'s own (Gör plats, a proposal) to the full day or onto the rast is refused as a rule the board holds, and nothing is written', async () => {
