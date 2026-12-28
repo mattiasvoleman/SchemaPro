@@ -167,11 +167,101 @@ describe('layRoomRefusal: the generator\'s rule for a room, asked of the room a 
     tx['room']!['findUnique']!.mockResolvedValue(null);
     expect(await ask()).toBeNull();
   });
+
+  // The fakes answer whatever is asked, so what is asked for is held here: a column left out of a select, or a filter lost, is read only by a database.
+  it('reads the year, the room, the subject and the year\'s classes by their ids, with every column the rule uses', async () => {
+    await ask();
+    expect(tx['academicYear']!['findUnique']).toHaveBeenCalledWith({ where: { id: YEAR }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } });
+    expect(tx['room']!['findUnique']).toHaveBeenCalledWith({ where: { id: ROOM }, select: { id: true, name: true, capacity: true, roomTypeId: true, minGradeLevel: true, maxGradeLevel: true, building: true } });
+    expect(tx['subject']!['findUnique']).toHaveBeenCalledWith({ where: { id: KEM }, select: { name: true, requiredRoomTypeId: true } });
+    expect(tx['studentGroup']!['findMany']).toHaveBeenCalledWith({ where: { academicYearId: YEAR }, select: { id: true, name: true, gradeLevel: true, halfOfId: true } });
+  });
+
+  it('says a room of a kind the subject does not ask for is refused for its years, not its kind', async () => {
+    rooms = room({ roomTypeId: LAB, minGradeLevel: 8, maxGradeLevel: 9 });
+    expect(await ask()).toBe('YEARS');
+  });
+
+  it('reads no LOCK rule to say that a room is too small', async () => {
+    rooms = room({ capacity: 2 });
+    expect(await ask()).toBe('SEATS');
+    expect(tx['roomPreference']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  describe('what a transaction of many lessons reads once is read for what was asked', () => {
+    const G8A = '88888888-8888-4888-8888-888888888888';
+    const brick = { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM };
+    const OTHER = '24242424-2424-4242-8242-242424242424';
+
+    beforeEach(() => {
+      beginReadMemo(tx);
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, name: '7A', gradeLevel: 7, halfOfId: null }, { id: G8A, name: '8A', gradeLevel: 8, halfOfId: null }]);
+      tx['user']!['findMany']!.mockResolvedValue([
+        ...[1, 2, 3].map((n) => ({ id: `pupil-${n}`, studentGroupId: G7A })),
+        ...[4, 5, 6].map((n) => ({ id: `pupil-${n}`, studentGroupId: G8A })),
+      ]);
+    });
+
+    const refusedFor = async (over: Partial<typeof brick> & { extraGroupIds?: string[]; studentIds?: string[] } = {}) => layRoomRefusal(tx as never, testUser(), { ...brick, ...over });
+
+    it('another room, another subject and another year are asked about anew', async () => {
+      tx['room']!['findUnique']!.mockImplementation(async ({ where }: { where: { id: string } }) => room({ id: where.id, capacity: where.id === ROOM ? 30 : 1 }));
+      tx['subject']!['findUnique']!.mockImplementation(async ({ where }: { where: { id: string } }) => ({ name: 'x', requiredRoomTypeId: where.id === KEM ? null : LAB }));
+      expect(await refusedFor()).toBeNull();
+      expect(await refusedFor({ roomId: OTHER })).toBe('SEATS');
+      expect(await refusedFor({ subjectId: OTHER })).toBe('TYPE');
+      await refusedFor({ academicYearId: OTHER });
+      expect(tx['academicYear']!['findUnique']).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: OTHER } }));
+      expect(tx['studentGroup']!['findMany']).toHaveBeenLastCalledWith(expect.objectContaining({ where: { academicYearId: OTHER } }));
+    });
+
+    it('another set of classes or of named pupils is counted anew, and the same set in another order is not', async () => {
+      rooms = room({ capacity: 4 });
+      expect(await refusedFor()).toBeNull();
+      expect(await refusedFor({ extraGroupIds: [G8A] })).toBe('SEATS');
+      tx['user']!['findMany']!.mockClear();
+      expect(await refusedFor({ studentGroupId: G7A, extraGroupIds: [G8A] })).toBe('SEATS');
+      expect(tx['user']!['findMany']).not.toHaveBeenCalled();
+      // Two pupils named, then the same two the other way round.
+      await refusedFor({ studentIds: ['pupil-4', 'pupil-5'] });
+      const reads = tx['user']!['findMany']!.mock.calls.length;
+      expect(reads).toBeGreaterThan(0);
+      await refusedFor({ studentIds: ['pupil-5', 'pupil-4'] });
+      expect(tx['user']!['findMany']!.mock.calls.length).toBe(reads);
+    });
+
+    it('a room let through is remembered for those classes and pupils, in whatever order, and for no others', async () => {
+      rooms = room();
+      const asked = { ...brick, extraGroupIds: [G8A, OTHER], studentIds: ['pupil-5', 'pupil-4'] };
+      expect(await layRoomRefusal(tx as never, testUser(), asked)).toBeNull();
+      expect(roomWasAllowed(tx, { ...brick, extraGroupIds: [OTHER, G8A], studentIds: ['pupil-4', 'pupil-5'] })).toBe(true);
+      expect(roomWasAllowed(tx, brick)).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, extraGroupIds: [G8A] })).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, studentIds: ['pupil-4'] })).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, subjectId: OTHER })).toBe(false);
+      expect(roomWasAllowed(tx, { ...asked, academicYearId: OTHER })).toBe(false);
+    });
+  });
   describe('the reason with what it needs to say (roomRefusalOf), and what a caller may hand it (g771)', () => {
     const brick = { academicYearId: YEAR, studentGroupId: G7A, subjectId: KEM, roomId: ROOM };
     beforeEach(() => {
       tx['subject']!['findUnique']!.mockImplementation(async () => ({ name: 'Kemi', requiredRoomTypeId }));
       tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7A, name: '7A', gradeLevel: 7, halfOfId: null }]);
+    });
+
+    it('names the brick\'s own class though the year has others before it, and no name where the subject is not found', async () => {
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: 'other', name: '9C', gradeLevel: 9, halfOfId: null }, { id: G7A, name: '7A', gradeLevel: 7, halfOfId: null }]);
+      tx['subject']!['findUnique']!.mockResolvedValue(null);
+      rooms = room({ capacity: 2 });
+      expect(await roomRefusalOf(tx as never, testUser(), brick)).toMatchObject({ groupName: '7A', subjectName: '', requiredRoomTypeId: null });
+    });
+
+    it('reads the year itself when the caller has it but not its rosters, or the rosters but not the year', async () => {
+      rooms = room({ capacity: 2 });
+      const year = { id: YEAR, schoolId: SCHOOL, gradeNumbering: 'NIOARIG' as const };
+      expect(await roomRefusalOf(tx as never, testUser(), brick, { year })).toMatchObject({ reason: 'SEATS', size: 3 });
+      expect(await roomRefusalOf(tx as never, testUser(), brick, { basis: { kind: 'CURRENT', viewer: undefined } as never })).toMatchObject({ reason: 'SEATS', size: 3 });
+      expect(tx['academicYear']!['findUnique']).toHaveBeenCalledTimes(2);
     });
 
     it('names the post, the room and the figures: the seats against the headcount, the years of the room against the lesson\'s', async () => {
@@ -237,12 +327,16 @@ describe('roomNotAllowed: the refusal of a request that names a room the generat
   it('is a 400 for a moved lesson and a 409 for a lay, with the same code, the room, the reason, and the lesson when it is one', () => {
     const moved = roomNotAllowed('r1', 'YEARS', 'l1');
     expect(moved.getStatus()).toBe(400);
-    expect(moved.getResponse()).toMatchObject({ code: 'BOARD_ROOM_NOT_ALLOWED', params: { roomId: 'r1', reason: 'YEARS', lessonId: 'l1' } });
+    expect(moved.getResponse()).toMatchObject({
+      message: 'Salen passar inte lektionen (platser, typ, årskurser eller skolans låsta salar för ämnet).',
+      code: 'BOARD_ROOM_NOT_ALLOWED',
+      params: { roomId: 'r1', reason: 'YEARS', lessonId: 'l1' },
+    });
     // The advice to lay it without a room is a lay's alone (g771b F8).
     expect(JSON.stringify(moved.getResponse())).not.toContain('lägg den utan sal');
     const laid = roomNotAllowed('r1', 'LOCK', undefined, 409);
     expect(laid.getStatus()).toBe(409);
     expect(JSON.stringify(laid.getResponse())).toContain('lägg den utan sal');
-    expect((laid.getResponse() as { params: object }).params).toEqual({ roomId: 'r1', reason: 'LOCK' });
+    expect((laid.getResponse() as { params: object }).params).toStrictEqual({ roomId: 'r1', reason: 'LOCK' });
   });
 });
