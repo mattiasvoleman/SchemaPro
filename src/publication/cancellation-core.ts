@@ -392,9 +392,10 @@ export interface Relocation {
   endsAt: Date;
   roomId: string | null;
   leadId: string | null;
+  coTeacherId: string | null;
 }
 
-type Slot = { to: string; startsAt: Date; endsAt: Date; roomId: string | null; leadId: string | null };
+type Slot = { to: string; startsAt: Date; endsAt: Date; roomId: string | null; leadId: string | null; coTeacherId: string | null };
 
 const shiftDay = (iso: string, by: number): string => new Date(Date.parse(`${iso}T00:00:00.000Z`) + by * 86_400_000).toISOString().slice(0, 10);
 
@@ -469,6 +470,7 @@ async function relocationsOf(
       endsAt,
       roomId: template.roomId ?? null,
       leadId: template.teacherId ?? null,
+      coTeacherId: template.coTeacherId ?? null,
     });
   }
   if (wanted.length === 0) return out;
@@ -503,7 +505,7 @@ async function relocationsOf(
     const key = `${entry.masterLessonId}|${entry.to}`;
     if (taken.has(key)) continue;
     taken.add(key);
-    out.set(entry.id, { to: entry.to, startsAt: entry.startsAt, endsAt: entry.endsAt, roomId: entry.roomId, leadId: entry.leadId });
+    out.set(entry.id, { to: entry.to, startsAt: entry.startsAt, endsAt: entry.endsAt, roomId: entry.roomId, leadId: entry.leadId, coTeacherId: entry.coTeacherId });
   }
   return out;
 }
@@ -655,7 +657,7 @@ export async function reversePlan(
       }
     }
     if (moved) {
-      relocate.push({ id: lesson.id, previousNote: entry.previousNote, from: asDay(lesson.date), to: moved.to, startsAt, endsAt, roomId: moved.roomId, leadId: moved.leadId });
+      relocate.push({ id: lesson.id, previousNote: entry.previousNote, from: asDay(lesson.date), to: moved.to, startsAt, endsAt, roomId: moved.roomId, leadId: moved.leadId, coTeacherId: moved.coTeacherId });
     } else {
       reinstate.push({ id: lesson.id, previousNote: entry.previousNote });
     }
@@ -681,23 +683,33 @@ export function reversed(): ConflictException {
 export type ReversalPlan = Awaited<ReturnType<typeof reversePlan>>;
 
 /**
- * The LEAD of a lesson carried to the template's slot is the template's, as it is for a row a DIRECT edit carries
- * (propagate-template.ts): the LEAD row of another teacher goes, the template's is written, and neither when a vikarie holds the
- * lesson (assignSubstitute replaced every row of it with the SUBSTITUTE, which goes with the lesson) or the teacher has a row on it
- * already. A lesson the template gives no teacher loses its LEAD. One statement for the write, as the edit's.
+ * The teachers of a lesson carried to the template's slot are the template's, the LEAD as it is for a row a DIRECT edit carries
+ * (propagate-template.ts) and the ASSISTANT with it: another teacher in either place goes, the template's are written, and nothing
+ * of it when a vikarie holds the lesson (assignSubstitute replaced every row of it with the SUBSTITUTE, which goes with the lesson)
+ * or the teacher has a row on it already. A lesson the template gives no teacher loses its LEAD, and one it gives no co-teacher its
+ * ASSISTANT. One statement for each write, as the edit's.
  */
-async function leadFollowsTemplate(tx: PrismaClient, lessonId: string, teacherId: string | null): Promise<void> {
+async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teacherId: string | null, coTeacherId: string | null): Promise<void> {
+  // Nobody is beside themselves: a lesson that names one person for both is laid with them as lead (coTeacherOf).
+  const beside = coTeacherId === teacherId ? null : coTeacherId;
+  const unheld = { calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' as const } } } };
   await tx.calendarLessonTeacher.deleteMany({
     where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}) },
   });
-  if (!teacherId) return;
-  // Who takes over as lead is on the row once: their co-teacher assignment goes first (a lesson whose two teachers changed places was left with no lead).
+  // The co-teacher who is not the template's goes first: who takes over as lead may be that very person, and is on the row once
+  // (a lesson whose two teachers changed places was left with no lead).
   await tx.calendarLessonTeacher.deleteMany({
-    where: { calendarLessonId: lessonId, role: 'ASSISTANT', teacherId, calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } },
+    where: { calendarLessonId: lessonId, role: 'ASSISTANT', ...(beside ? { teacherId: { not: beside } } : {}), ...unheld },
   });
+  if (teacherId) await putOnLesson(tx, lessonId, teacherId, 'LEAD');
+  if (beside) await putOnLesson(tx, lessonId, beside, 'ASSISTANT');
+}
+
+/** One teacher written on one row, unless a vikarie holds it or they have a place on it already. */
+async function putOnLesson(tx: PrismaClient, lessonId: string, teacherId: string, role: 'LEAD' | 'ASSISTANT'): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-    SELECT l."schoolId", l."id", ${teacherId}::uuid, 'LEAD'::"TeacherAssignmentRole"
+    SELECT l."schoolId", l."id", ${teacherId}::uuid, ${role}::"TeacherAssignmentRole"
       FROM "CalendarLessons" l
      WHERE l."id" = ${lessonId}::uuid
        AND NOT EXISTS (
@@ -728,7 +740,7 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
       data: { status: 'SCHEDULED', cancelCause: null, note },
     });
   }
-  // A lesson carried to the template's slot: the same guards, and the new date, hours and room with it, and the template's LEAD.
+  // A lesson carried to the template's slot: the same guards, and the new date, hours and room with it, and the template's teachers.
   for (const move of plan.relocate) {
     const { count } = await tx.calendarLesson.updateMany({
       where: { id: move.id, status: 'CANCELLED', cancelCause: cause, startsAt: { gt: new Date() }, attendanceRecords: { none: {} } },
@@ -742,7 +754,7 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
         note: move.previousNote,
       },
     });
-    if (count > 0) await leadFollowsTemplate(tx, move.id, move.leadId);
+    if (count > 0) await teachersFollowTemplate(tx, move.id, move.leadId, move.coTeacherId);
   }
   if (plan.templateMoved.length > 0) {
     await tx.calendarLesson.deleteMany({
