@@ -94,6 +94,8 @@ export type HandoverNoteCode =
   | 'LEAVING_ABSENCES'
   /** The school writes drafts: the calendar rows follow at the next publication. */
   | 'DRAFT_ROWS_FOLLOW_PUBLISH'
+  /** Utkast: of the busy rows, those of a lesson that goes over get the successor at the publication all the same (it asks nobody what else they hold), who then has two lessons at once. */
+  | 'DRAFT_BUSY_ROWS_FOLLOW_PUBLISH'
   /** Direkt, and the school has not answered whether changes may reach families: the answer is asked before the handover. */
   | 'DIRECT_ASK'
   /** Samlästa lessons follow when any of their classes' posts is chosen. */
@@ -256,7 +258,7 @@ export interface HandoverCalendar {
   cancelled: number;
   /** Rows of the lessons that clash: they stay with the leaving teacher. */
   clashing: number;
-  /** Rows of lessons that do go, at a time the successor already has a lesson: they stay with the leaving teacher, since nobody is put on two at once. Listed in `busyRows`. */
+  /** Rows of lessons that do go, at a time the successor already has a lesson: they stay with the leaving teacher, since nobody is put on two at once. Listed in `busyRows`. In Utkast a publication moves them over: DRAFT_BUSY_ROWS_FOLLOW_PUBLISH. */
   busy: number;
   /** Rows that keep what they have: of a lesson not taken over, before a cut lesson's week, or with no teacher of the two. */
   staying: number;
@@ -784,6 +786,9 @@ export class TeacherHandoverService {
       : [];
     const settled = settleRows(classified, theirRows, fromTeacher.id, toTeacher.id);
     const left = settled.busy;
+    // A row of a lesson that goes over is written by the publication in Utkast, whatever the successor holds then; a hand-made row and a vikarie's are the job's or nobody's.
+    const leftIds = new Set(left.map(({ row }) => row.id));
+    const busyAtPublish = classified.filter((entry) => entry.kind === 'TAKEN_OVER' && leftIds.has(entry.row.id)).length;
     let absentRows = 0;
     let firstAbsent: string | null = null;
     for (const entry of settled.going) {
@@ -916,6 +921,7 @@ export class TeacherHandoverService {
     if (firstAbsent !== null) note('SUCCESSOR_ABSENT', { count: absentRows, first: firstAbsent });
     if (!showsPeriods && fromDateFindings.some((finding) => finding.mode === 'REFUSE' && !notQualified(finding))) note('REFUSED_ON_WHOLE_YEAR');
     if (mode === 'DRAFT') note('DRAFT_ROWS_FOLLOW_PUBLISH');
+    if (mode === 'DRAFT' && busyAtPublish > 0) note('DRAFT_BUSY_ROWS_FOLLOW_PUBLISH', { count: busyAtPublish });
     if (facts !== null && mustAsk(mode, facts) && calendar.takenOver + calendar.becomesOrdinary + calendar.manual > 0) {
       note('DIRECT_ASK', { validFrom: facts.validFrom, validTo: facts.validTo });
     }

@@ -572,17 +572,26 @@ async function main(): Promise<void> {
 
     await check('(oj-i) Utkast: no row changes until the publication, and Ångra allt plus a publication puts the rows back', async () => {
       const { s, moved } = await prepare('i', DATE, 'DRAFT');
+      // The successor is given a lesson at the hour of the first svenska lesson after the date: the publication puts them on that row all the same, and Pröva says so.
+      const svenska = await owner.teachingRequirement.findUniqueOrThrow({ where: { id: s.posts[1]! } });
+      const target = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, subjectId: svenska.subjectId, date: { gt: day(s.date) } }, orderBy: { date: 'asc' } });
+      const otherClass = await owner.studentGroup.findFirstOrThrow({ where: { academicYearId: s.yearId, id: { not: target.studentGroupId } } });
+      const busy = await owner.calendarLesson.create({ data: { schoolId: s.schoolId, date: target.date, startsAt: target.startsAt, endsAt: target.endsAt, subjectId: target.subjectId, studentGroupId: otherClass.id, status: 'SCHEDULED' } });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: busy.id, teacherId: s.successor, role: 'LEAD' } });
       // A publication of its own first, so that what it lays without any handover (a day a lesson was moved from) is part of the start.
       await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
       const was = await rowsOf(s);
       const before = was.map((row) => `${row.id}|${row.teachers}`);
-      const { body } = await startBody(s);
+      const { preview, body } = await startBody(s);
+      assert.ok(preview.calendar.busyRows.some((row) => row.date === iso(target.date)), '(oj-i) the row the successor is busy at is not listed');
+      assert.ok(preview.notes.some((note) => note.code === 'DRAFT_BUSY_ROWS_FOLLOW_PUBLISH'), '(oj-i) Pröva does not say that the publication gives the successor busy rows all the same');
       const { runId } = await jobs.start(body, s.admin);
       const run = await settled(s);
       assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
       assert.deepEqual((await rowsOf(s)).map((row) => `${row.id}|${row.teachers}`), before, 'Utkast writes no row before the publication');
       await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
       judge(s, moved, was, await rowsOf(s), '(oj-i)');
+      assert.equal((await rowsOf(s)).find((row) => row.id === target.id)?.teachers, `LEAD:${s.successor}`, '(oj-i) the busy row did not follow the publication');
       await jobs.undo(runId, s.admin);
       const undone = await settled(s);
       assert.equal(undone.status, 'UNDONE', `${undone.errorCode}`);

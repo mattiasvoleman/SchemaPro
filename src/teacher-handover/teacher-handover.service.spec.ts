@@ -883,6 +883,17 @@ describe('pröva en överlämning: nobody is put on two dated lessons at once', 
     expect(preview.calendar).toMatchObject({ takenOver: 1, manual: 0, busy: 1 });
   });
 
+  it('says in Utkast that the publication puts the successor on a lesson’s busy row, and not on a hand-made one', async () => {
+    jest.mocked(publishModeOf).mockResolvedValue('DRAFT' as never);
+    const ofLesson = await ask([lesson('c1')], [theirs()]);
+    expect(ofLesson.preview.notes).toContainEqual({ code: 'DRAFT_BUSY_ROWS_FOLLOW_PUBLISH', params: { count: 1 } });
+    const byHand = await ask([lesson('c1', { masterLessonId: null })], [theirs()]);
+    expect(byHand.preview.notes.map((note) => note.code)).not.toContain('DRAFT_BUSY_ROWS_FOLLOW_PUBLISH');
+    jest.mocked(publishModeOf).mockResolvedValue('DIRECT' as never);
+    const direct = await ask([lesson('c1')], [theirs()]);
+    expect(direct.preview.notes.map((note) => note.code)).not.toContain('DRAFT_BUSY_ROWS_FOLLOW_PUBLISH');
+  });
+
   it.each([
     ['a hand-made row', { masterLessonId: null }],
     ['a row another stands in on beside the leaving teacher', { teachers: [{ teacherId: FROM, role: 'LEAD' }, { teacherId: OTHER, role: 'SUBSTITUTE' }] }],
