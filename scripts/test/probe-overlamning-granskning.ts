@@ -586,6 +586,21 @@ async function main(): Promise<void> {
     assert.deepEqual(await placements(post), before);
   });
 
+  await check('(gr-z) en förlagd lektion som lämnas för att efterträdaren är upptagen: Pröva och körningen säger att Generera nekas', async () => {
+    const s = await school('nekas');
+    const post = await s.post('7A', 'matte', s.A);
+    await s.post('7B', 'NO', s.B);
+    await placement(s, post, 1, '08:00');
+    await laid(s, s.A, 1);
+    await s.lesson('7B', 'NO', s.B, 1, '08:00', { roomId: s.rooms[1] });
+    await layOut(s);
+    const { view, preview: asked } = await run(s, monday(10));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    assert.deepEqual(asked.notes.find((note) => note.code === 'PLACED_LESSON_REFUSES_GENERATE')?.params, { count: 1 });
+    assert.deepEqual(view.left.filter((entry) => entry.kind === 'LESSON_LEFT').map((entry) => entry.generateRefused), [true]);
+    assert.equal((await placements(post)).length, 1);
+  });
+
   await check('(gr-r) en förare som har tappat körningen skriver inget i den som en annan har tagit över', async () => {
     const { s } = await two('forare');
     const second = new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, new TeacherHandoverSweep(api));

@@ -37,6 +37,13 @@ export type BlockPlacementRecord = {
   rooms: { id: string; requirementId: string; roomId: string }[];
 };
 
+/**
+ * A förläggning means the post's teacher at its day and hour, so a placed lesson left with the leaving teacher, while its post goes over, means the successor at a time they
+ * do not have: Generera refuses the year (PLACEMENTS_REFUSED_SUMMARY) for as long as the lesson stands. These are the reasons for leaving it that the förläggning is judged
+ * by too; a rast duty or a behörighet is not.
+ */
+export const REFUSES_THE_PLACEMENT_TOO: ReadonlySet<string> = new Set(['LESSON', 'CHANGEOVER', 'UNAVAILABLE', 'OTHER_SCHOOL']);
+
 /** What a lesson's item keeps of the förläggningar the cut took away. */
 export type TakenPlacements = {
   fp: true;

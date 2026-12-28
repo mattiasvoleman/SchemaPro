@@ -607,9 +607,23 @@ describe('the read of the latest run', () => {
     });
     // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
-      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null },
-      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01' },
+      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, generateRefused: false },
+      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', generateRefused: false },
     ]);
+  });
+
+  it.each<[string, string, Record<string, unknown>, boolean]>([
+    ['a placed lesson left for a time the successor does not have', 'LESSON', { fromPlacement: true, teacherId: FROM, coTeacherId: null }, true],
+    ['one the leaving teacher is the medlärare of', 'UNAVAILABLE', { fromPlacement: true, teacherId: null, coTeacherId: FROM }, true],
+    ['one left for a reason the förläggning is not judged by', 'SUPERVISION', { fromPlacement: true, teacherId: FROM, coTeacherId: null }, false],
+    ['one the school has since given somebody else', 'LESSON', { fromPlacement: true, teacherId: TO, coTeacherId: null }, false],
+    ['one that is no förläggning\'s', 'LESSON', { fromPlacement: false, teacherId: FROM, coTeacherId: null }, false],
+  ])('says that Generera is refused while such a lesson stands: %s', async (_name, reason, lesson, refused) => {
+    const run = await read({ status: 'DONE' }, (b) => {
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON_LEFT', refId: LESSON, reason }]);
+      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
+    });
+    expect(run!.left[0]).toMatchObject({ generateRefused: refused });
   });
 
   it.each([
@@ -619,7 +633,7 @@ describe('the read of the latest run', () => {
   ])('lists only what could not be put back once Ångra allt is %s: what never moved is as it was', async (_name, row) => {
     const run = await read(row, listed);
     expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1 });
-    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null }]);
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, generateRefused: false }]);
   });
 
   it('counts all that was left when the list is cut', async () => {

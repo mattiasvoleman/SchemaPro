@@ -52,6 +52,7 @@ import { HANDOVER_ACTIVE, teacherHandoverRunning } from './teacher-handover.runn
 import { stepRef, writeStep, type StepDeps, type StepOutcome } from './teacher-handover.step';
 import { stepsToUndo, undoRemainingPosts, undoStep } from './teacher-handover.undo';
 import { TeacherHandoverSweep } from './teacher-handover.sweep';
+import { REFUSES_THE_PLACEMENT_TOO } from './teacher-handover.placements';
 
 /** How often a run renews its lease and looks for the school's stop. */
 export const HANDOVER_HEARTBEAT_MS = 5_000;
@@ -89,6 +90,8 @@ export interface HandoverLeft {
   groupName: string | null;
   /** A dated lesson's day. */
   date: string | null;
+  /** A placed lesson left with the leaving teacher while its post went over: Generera refuses the year while it stands. Asked at the read, so it ends with the lesson. */
+  generateRefused: boolean;
 }
 
 export interface HandoverRunView {
@@ -391,7 +394,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           written: { posts: count('POST'), lessons: count('LESSON'), rows: count('CALENDAR_ROW') },
           leftList: undoing ? 'UNDO' : 'HANDOVER',
           leftCount: left.length,
-          left: await this.named(tx, left.slice(0, LEFT_LISTED)),
+          left: await this.named(tx, left.slice(0, LEFT_LISTED), row.fromTeacherId),
           errorCode: gone ? TEACHER_HANDOVER_ABANDONED : row.errorCode,
           error: gone ? TEACHER_HANDOVER_ERRORS[TEACHER_HANDOVER_ABANDONED]! : row.error,
           errorParams: (row.errorParams as Record<string, string | number> | null) ?? null,
@@ -410,18 +413,24 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
     });
   }
 
-  private async named(tx: PrismaClient, items: ReadonlyArray<{ kind: string; refId: string; reason: string | null }>): Promise<HandoverLeft[]> {
+  private async named(tx: PrismaClient, items: ReadonlyArray<{ kind: string; refId: string; reason: string | null }>, fromId: string | null): Promise<HandoverLeft[]> {
     if (items.length === 0) return [];
     const ids = items.map((item) => item.refId);
     const posts = await tx.teachingRequirement.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
-    const lessons = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+    const lessons = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, fromPlacement: true, teacherId: true, coTeacherId: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+    const stillPlaced = new Set(lessons.filter((lesson) => lesson.fromPlacement && fromId !== null && (lesson.teacherId === fromId || lesson.coTeacherId === fromId)).map((lesson) => lesson.id));
     const rows = await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: { id: true, date: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
     const nameOf = (row: { subject: { name: string }; studentGroup: { name: string } }, date: string | null) => ({ subjectName: row.subject.name, groupName: row.studentGroup.name, date });
     const found = new Map<string, Pick<HandoverLeft, 'subjectName' | 'groupName' | 'date'>>([
       ...[...posts, ...lessons].map((row) => [row.id, nameOf(row, null)] as const),
       ...rows.map((row) => [row.id, nameOf(row, row.date.toISOString().slice(0, 10))] as const),
     ]);
-    return items.map((item) => ({ kind: item.kind, reason: item.reason ?? 'UNKNOWN', ...(found.get(item.refId) ?? { subjectName: null, groupName: null, date: null }) }));
+    return items.map((item) => ({
+      kind: item.kind,
+      reason: item.reason ?? 'UNKNOWN',
+      ...(found.get(item.refId) ?? { subjectName: null, groupName: null, date: null }),
+      generateRefused: item.kind === 'LESSON_LEFT' && stillPlaced.has(item.refId) && REFUSES_THE_PLACEMENT_TOO.has(item.reason ?? ''),
+    }));
   }
 
   private async stayingOf(tx: PrismaClient, academicYearId: string, fromId: string, fromDate: string): Promise<Staying> {
