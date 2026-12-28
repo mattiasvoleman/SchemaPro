@@ -155,8 +155,19 @@ describe("Överlämna", () => {
     choose();
     const box = await screen.findByRole("checkbox", { name: "teacherHandover.preview.take(NO|8B)" });
     fireEvent.click(box);
+    // The answer stays on screen while the choice is checked again.
+    expect(screen.getByTestId("handover-summary")).toBeInTheDocument();
     await waitFor(() => expect(state.posts).toHaveLength(2));
+    expect(screen.getByTestId("handover-summary")).toBeInTheDocument();
     expect(state.posts[1]!.body).toEqual(expect.objectContaining({ requirementIds: ["r1"] }));
+  });
+
+  it("forgets the answer when the form changes, and chooses nobody for a link that names no teacher", async () => {
+    show();
+    choose();
+    await screen.findByTestId("handover-summary");
+    fireEvent.change(screen.getByLabelText("teacherHandover.form.from"), { target: { value: "gone" } });
+    expect(screen.queryByTestId("handover-summary")).not.toBeInTheDocument();
   });
 
   it("asks before it starts, says that families get a notice in Direkt, and starts with the hash of what was checked", async () => {

@@ -137,7 +137,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
                   </TableCell>
                   <TableCell className="whitespace-nowrap">{t("preview.perWeek", { lessons: post.lessonsPerWeek, minutes: post.minutesPerWeek })}</TableCell>
                   <TableCell>
-                    {post.status === "GOES" ? t("preview.goes") : post.status === "ENDED" ? t("preview.ended") : t("preview.onPost", { name: to })}
+                    {!post.selected ? t("preview.stays") : post.status === "GOES" ? t("preview.goes") : post.status === "ENDED" ? t("preview.ended") : t("preview.onPost", { name: to })}
                     {post.findings.length > 0 ? (
                       <ul className="mt-1 list-disc pl-5 text-muted-foreground">
                         {post.findings.map((found, index) => (

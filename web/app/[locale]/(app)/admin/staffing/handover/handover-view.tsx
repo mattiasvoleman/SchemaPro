@@ -73,21 +73,29 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
     if (error instanceof DirectReachDeclined) return;
     toast.error(apiErrorText(error as Error, tCommon));
   };
+  // The last answer and what it was asked with, kept on screen while a tick is checked again (a mutation forgets its data when it is run again).
+  const [checked, setChecked] = useState<{ choice: HandoverChoice; preview: HandoverPreviewView } | null>(null);
   const check = useMutation({ mutationFn: (choice: HandoverChoice) => previewHandover(choice), onError: said });
+  // The callback is given to `mutate` itself: it is dropped when the form changes (reset) or the choice is asked again, so an answer to an old question is never shown.
+  const ask = (choice: HandoverChoice) => check.mutate(choice, { onSuccess: (preview) => setChecked({ choice, preview }) });
+  const forget = () => {
+    check.reset();
+    setChecked(null);
+  };
   const readRun = () => queryClient.invalidateQueries({ queryKey: handoverKey(yearId ?? "") });
   const start = useMutation({
     mutationFn: ({ choice, hash }: { choice: HandoverChoice; hash: string }) =>
       reach.ask(() => startHandover(choice, hash), { change: "teacherHandover", academicYearId: choice.academicYearId }),
     onSuccess: () => {
       toast.success(t("start.started"));
-      check.reset();
+      forget();
       void readRun();
     },
     onError: (error, { choice }) => {
       // What was checked is not what there is now: it is checked again, and the person starts again from what it says.
       if ((error as { code?: unknown }).code === "TEACHER_HANDOVER_CHANGED") {
         toast.error(t("start.changed"));
-        check.mutate(choice);
+        ask(choice);
         return;
       }
       said(error);
@@ -106,14 +114,14 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
     onError: said,
   });
 
-  /** A field of the form changed: what was checked is for another question. */
-  const changed = () => check.reset();
-  const base: HandoverChoice | null = yearId && fromId && toId && date ? { academicYearId: yearId, fromTeacherId: fromId, toTeacherId: toId, fromDate: date } : null;
-  const choice = check.variables;
-  const preview = check.data;
+  const teachers = (people.data ?? []).filter(teachesLike);
+  // A link may name somebody who is not a teacher: nobody is then chosen, rather than a choice the list does not show.
+  const leaving = teachers.some((person) => person.id === fromId) ? fromId : "";
+  const base: HandoverChoice | null = yearId && leaving && toId && date ? { academicYearId: yearId, fromTeacherId: leaving, toTeacherId: toId, fromDate: date } : null;
+  const choice = checked?.choice;
+  const preview = checked?.preview;
   const running = run.data ? isActive(run.data) : false;
 
-  const teachers = (people.data ?? []).filter(teachesLike);
   const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
   const option = (person: (typeof teachers)[number]) => (
     <option key={person.id} value={person.id}>
@@ -163,7 +171,7 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                 data-writes="PLANERING SCHEMALAGGNING"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (base) check.mutate(base);
+                  if (base) ask(base);
                 }}
               >
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -175,7 +183,7 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                       onChange={(event) => {
                         setChosenYear(event.target.value);
                         setPicked(null);
-                        changed();
+                        forget();
                       }}
                     >
                       {(years.data ?? []).map((candidate) => (
@@ -194,7 +202,7 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                       max={year.endDate.slice(0, 10)}
                       onChange={(value) => {
                         setPicked(value);
-                        changed();
+                        forget();
                       }}
                     />
                   </div>
@@ -202,11 +210,11 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                     <Label htmlFor={ids.from}>{t("form.from")}</Label>
                     <NativeSelect
                       id={ids.from}
-                      value={fromId}
+                      value={leaving}
                       onChange={(event) => {
                         setFromId(event.target.value);
                         if (event.target.value === toId) setToId("");
-                        changed();
+                        forget();
                       }}
                     >
                       <option value="">{t("form.choose")}</option>
@@ -220,11 +228,11 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                       value={toId}
                       onChange={(event) => {
                         setToId(event.target.value);
-                        changed();
+                        forget();
                       }}
                     >
                       <option value="">{t("form.choose")}</option>
-                      {teachers.filter((person) => person.isActive && person.id !== fromId).map(option)}
+                      {teachers.filter((person) => person.isActive && person.id !== leaving).map(option)}
                     </NativeSelect>
                   </div>
                 </div>
@@ -242,8 +250,8 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                 <HandoverPreview
                   preview={preview}
                   checking={check.isPending}
-                  onPosts={(requirementIds) => check.mutate({ ...choice, requirementIds })}
-                  onLessons={(lessonIds) => check.mutate({ ...choice, lessonIds })}
+                  onPosts={(requirementIds) => ask({ ...choice, requirementIds })}
+                  onLessons={(lessonIds) => ask({ ...choice, lessonIds })}
                 />
                 <HandoverByHand preview={preview} />
                 <div className="space-y-2" data-writes="PLANERING SCHEMALAGGNING">
