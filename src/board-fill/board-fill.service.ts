@@ -43,7 +43,8 @@ import { planCards, type FillCard } from './fill-cards';
 import { FILL_BLOCKED_BUDGET_MS, rulesThatShut, whatStandsInTheWay, type FillBlockedTime, type FillStoppingRule } from './fill-blockers';
 import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
-import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
+import { windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced, type FillPlan } from './fill-plan';
+import { planSingles, standingOf } from './fill-rast';
 import { planUnits } from './fill-units';
 import { cardsAmong } from './block-cards';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
@@ -375,7 +376,6 @@ export class BoardFillService {
         const byBrickKey = new Map(fillBricks.map((brick) => [brick.key, brick]));
         // The blocks first, whole or not at all: they are the hardest to place, and the single bricks are then laid around them.
         const fillCards: FillCard[] = cards.map((card) => ({ blockId: card.blockId, bricks: card.bricks.map((brick) => byBrickKey.get(keyOf(brick))!) }));
-        const standingFor = (entry: FillPlaced): SwapLesson => ({ ...entry.brick.lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
         const blocks =
           fillCards.length === 0
             ? { placed: [], left: [], standing: [] as SwapLesson[] }
@@ -385,7 +385,7 @@ export class BoardFillService {
                 budgetMs: budget,
                 breathe,
                 judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
-                onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
+                onPlaced: (laid) => laid.forEach((entry) => reads.add(standingOf(entry))),
               });
         const aroundBlocks = blocks.standing.length === 0 ? world : { ...world, data: { ...data, lessons: [...data.lessons, ...blocks.standing] } };
         // The groups a subject has in a year (pupils from several classes) are laid as one unit, a lesson for each group at one time (E14, fill-units.ts); what no unit lays goes on one at a time.
@@ -397,11 +397,12 @@ export class BoardFillService {
           budgetMs: budget - (fillCards.length === 0 ? 0 : Date.now() - proposalStart),
           breathe,
           judge: (card, blockSoFar) => this.judgeCard(tx, judgeWorld, card, blockSoFar, reads, breathe),
-          onPlaced: (laid) => laid.forEach((entry) => reads.add(standingFor(entry))),
+          onPlaced: (laid) => laid.forEach((entry) => reads.add(standingOf(entry))),
         });
         const around = units.standing.length === 0 ? aroundBlocks : { ...aroundBlocks, data: { ...aroundBlocks.data, lessons: [...aroundBlocks.data.lessons, ...units.standing] } };
         const singles = units.singles;
-        const planned = await planFill(around, singles, window, {
+        // Where a rast asks for a lesson before it the bricks are laid first and repaired after (fill-rast.ts); elsewhere this is one call of the planner.
+        const planned = await planSingles(around, singles, window, {
           order: 'FEWEST',
           choice: 'KEEP_OPEN',
           stepMinutes: 5,
@@ -412,10 +413,10 @@ export class BoardFillService {
           breathe,
           judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL, breathe }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
-        });
+        }, reads);
 
         // "Får flytta": the bricks the plan left for want of a time or a room, laid by moving the lessons that stand in their way, up to the cap, with what the proposal's time has left.
-        let plan = planned;
+        let plan: FillPlan = planned;
         let moved: FillMoved[] = [];
         if (dto.mayMove !== undefined) {
           const moving = await fillByMoving(around, window, planned.placed, planned.left, {
@@ -459,7 +460,7 @@ export class BoardFillService {
             const to = movedTo.get(lesson.id);
             return to ? { ...lesson, dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes, roomId: to.roomId, isLocked: true, isGenerated: false } : lesson;
           }),
-          ...plan.placed.map(standingFor),
+          ...plan.placed.map(standingOf),
         ];
         const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
@@ -495,6 +496,7 @@ export class BoardFillService {
         // A brick the time ran out on in the middle of the second round was costed too (its freeStarts is not -1, which is what a brick that was never begun has).
         // And a brick the limit of days shuts out of every free time (stoppedBy): the answer says so, and that is the post read.
         const costed = [
+          ...planned.alsoCosted,
           ...placedEntries.map((entry) => entry.brick),
           ...leftEntries.filter((entry) => entry.reason === 'JUDGE' || (entry.reason === 'TIME' && entry.freeStarts >= 0) || stoppedBy.get(entry.brick.key)?.includes('TEACHER_DAYS') === true).map((entry) => entry.brick),
         ];
