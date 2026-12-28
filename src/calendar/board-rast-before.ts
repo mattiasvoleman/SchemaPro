@@ -85,6 +85,10 @@ function earliestMealEnd({ lunch, servings, years, dayOfWeek }: StretchInput): n
   return Math.max(lunch.start, starts.length > 0 ? Math.min(...starts) : lunch.start) + lunch.minutes;
 }
 
+/** The earliest minute a rast that asks ends: no stretch wants a lesson of a day whose lessons all start before it. Infinity when none asks. */
+export const firstAskedEnd = (rasts: readonly AskingRast[] | undefined): number =>
+  Math.min(...(rasts ?? []).filter((rast) => rast.requiresLessonBefore === true).map((rast) => Math.min(up(minutesOf(rast.endTime)), DAY_END_MINUTES)));
+
 /** The stretches the rasts ask a lesson of, that weekday: none on a day the frames close. */
 export function askedStretchesOf(input: StretchInput): AskedStretch[] {
   const { frame, lunch } = input;
@@ -105,9 +109,15 @@ interface Hours {
   endMinutes: number;
 }
 
+/** Whether the lesson lies before the stretch's rast, so that it is the lesson the rast asks for. */
+export const liesBefore = (stretch: AskedStretch, lesson: Hours): boolean => down(lesson.startMinutes) >= stretch.from && up(lesson.endMinutes) <= stretch.to;
+
+/** A lesson of every week of the year: what holds with it holds in each, and no week need be read for it. */
+export const runsEveryWeek = (lesson: Pick<TeachingLesson, 'recurrence' | 'startDate' | 'endDate'>): boolean => (lesson.recurrence ?? 'ALL_WEEKS') === 'ALL_WEEKS' && !lesson.startDate && !lesson.endDate;
+
 /** Whether a day's lessons, one real week of them, leave the rast without the lesson it asks for: one starts after it and none lies before it. */
 export function missesLessonBefore(stretch: AskedStretch, lessons: readonly Hours[]): boolean {
-  return lessons.some((lesson) => down(lesson.startMinutes) >= stretch.after) && !lessons.some((lesson) => down(lesson.startMinutes) >= stretch.from && up(lesson.endMinutes) <= stretch.to);
+  return lessons.some((lesson) => down(lesson.startMinutes) >= stretch.after) && !lessons.some((lesson) => liesBefore(stretch, lesson));
 }
 
 /**
@@ -115,8 +125,11 @@ export function missesLessonBefore(stretch: AskedStretch, lessons: readonly Hour
  * A week that misses one already is not locked by it, and a day whose lessons after the rast are gone misses nothing.
  */
 export function lessonBeforeLost(stretches: readonly AskedStretch[], before: readonly TeachingLesson[], after: readonly TeachingLesson[], year?: YearSpan): AskedStretch | null {
-  // With no lesson left after a rast, no week can miss the one before it, and no week need be read.
-  const asked = stretches.filter((stretch) => after.some((lesson) => down(lesson.startMinutes) >= stretch.after));
+  // With no lesson left after a rast, or one every week before it, no week can miss it, and no week need be read.
+  const asked = stretches.filter((stretch) => after.some((lesson) => down(lesson.startMinutes) >= stretch.after) && !after.some((lesson) => runsEveryWeek(lesson) && liesBefore(stretch, lesson)));
   if (asked.length === 0) return null;
-  return firstWeek(before, after, year, (was, now) => asked.find((stretch) => missesLessonBefore(stretch, now) && !missesLessonBefore(stretch, was)) ?? null);
+  const lost = (was: readonly TeachingLesson[], now: readonly TeachingLesson[]) => asked.find((stretch) => missesLessonBefore(stretch, now) && !missesLessonBefore(stretch, was)) ?? null;
+  // Where every lesson of the day runs every week, one reading is all of them. The fill's planner asks this of every start of every brick (L2c): read week by week it took nine tenths of its time.
+  if (before.every(runsEveryWeek) && after.every(runsEveryWeek)) return lost(before, after);
+  return firstWeek(before, after, year, lost);
 }

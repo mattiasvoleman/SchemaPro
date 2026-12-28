@@ -8,7 +8,7 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, type CapLesson, type CapWeek } from '../calendar/board-day-cap';
-import { askedStretchesOf, asksALessonBefore, lessonBeforeLost, type AskedStretch } from '../calendar/board-rast-before';
+import { askedStretchesOf, asksALessonBefore, firstAskedEnd, lessonBeforeLost, liesBefore, runsEveryWeek, type AskedStretch } from '../calendar/board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from '../calendar/board-rasts';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
 import { corridorOfSpan, marginPastTheDay } from './changeover';
@@ -80,6 +80,11 @@ export interface RastBeforeBreach {
   rast: string;
 }
 
+/** A breach and the stretch that wants a lesson: what a repair needs to know where to put one (board-fill/fill-rast.ts). */
+export interface RastLoss extends RastBeforeBreach {
+  stretch: AskedStretch;
+}
+
 /** A lesson and where it goes, as much of it as the week's rules read: the board's landing, or a lesson a write has laid. */
 export interface WeekLanding {
   lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'extraGroupIds' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
@@ -133,6 +138,12 @@ export class SwapContext {
   private groupDays: Map<string, TeachingLesson[]> | null = null;
   /** The relation of pupils as the rosters give it, for the rast rule: made when first asked, at a school where the prune keeps none (`sharing`). */
   private pupilSharing: Map<string, string[]> | null = null;
+  /** `group` -> the group and every group that holds a pupil of it, made when first asked. */
+  private readonly sharerSets = new Map<string, ReadonlySet<string>>();
+  /** `group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
+  private readonly sharedDays = new Map<string, TeachingLesson[][]>();
+  /** The earliest a rast that asks for a lesson before it ends: a move that lands before it and takes nothing away loses none. */
+  private readonly firstAskedEnd: number;
   private readonly gapConstraints: GapConstraint[];
   /** The lessons the school plans that stand nowhere yet (the constructor's `unplaced`). */
   private readonly unplacedIds: ReadonlySet<string>;
@@ -182,6 +193,7 @@ export class SwapContext {
   ) {
     this.closedWeeks = options.closedWeeks ?? null;
     this.asksBefore = asksALessonBefore(data.rasts);
+    this.firstAskedEnd = firstAskedEnd(data.rasts);
     this.sharedRooms = options.sharedRooms ?? new Set();
     const unplaced = options.unplaced ?? [];
     const everyLesson = [...data.lessons, ...unplaced];
@@ -684,20 +696,35 @@ export class SwapContext {
    * a whole move and never landing by landing.
    */
   rastBeforeLost(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastBeforeBreach | null {
-    if (!this.asksBefore || landings.length === 0) return null;
-    const touched = new Map<string, { groupId: string; dayOfWeek: number }>();
-    const touch = (groups: readonly string[], dayOfWeek: number) => {
-      for (const groupId of groups) for (const reached of this.sharersOf(groupId)) touched.set(`${reached}|${dayOfWeek}`, { groupId: reached, dayOfWeek });
-    };
-    for (const { lesson, to } of landings) touch([lesson.studentGroupId, ...lesson.extraGroupIds], to.dayOfWeek);
+    const first = this.lossesBefore(landings, leaving).next();
+    if (first.done) return null;
+    const { groupId, dayOfWeek, rast } = first.value;
+    return { groupId, dayOfWeek, rast };
+  }
+
+  /** Every group's day the landings bring to miss a lesson before a rast, as one move: each with the stretch that wants it. */
+  rastLosses(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastLoss[] {
+    return [...this.lossesBefore(landings, leaving)];
+  }
+
+  private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
+    if (!this.asksBefore || landings.length === 0) return;
     const gone: SwapLesson[] = [];
     for (const id of leaving) {
       const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);
-      if (!lesson) continue;
-      gone.push(lesson);
-      touch([lesson.studentGroupId, ...lesson.extraGroupIds], lesson.dayOfWeek);
+      if (lesson) gone.push(lesson);
     }
-    for (const { groupId, dayOfWeek } of touched.values()) {
+    if (gone.length === 0 && landings.every(({ to }) => to.startMinutes < this.firstAskedEnd)) return;
+    /** weekday -> the groups whose day the move can change. */
+    const touched = new Map<number, Set<string>>();
+    const touch = (groups: readonly string[], dayOfWeek: number) => {
+      let found = touched.get(dayOfWeek);
+      if (!found) touched.set(dayOfWeek, (found = new Set()));
+      for (const groupId of groups) for (const reached of this.sharersOf(groupId)) found.add(reached);
+    };
+    for (const { lesson, to } of landings) touch([lesson.studentGroupId, ...lesson.extraGroupIds], to.dayOfWeek);
+    for (const lesson of gone) touch([lesson.studentGroupId, ...lesson.extraGroupIds], lesson.dayOfWeek);
+    for (const [dayOfWeek, groupIds] of touched) for (const groupId of groupIds) {
       const stretches = this.stretchesFor(groupId, dayOfWeek);
       if (stretches.length === 0) continue;
       const members = this.sharersOf(groupId);
@@ -709,20 +736,38 @@ export class SwapContext {
           arriving.some(({ to }) => to.startMinutes >= stretch.after) ||
           gone.some((lesson) => lesson.dayOfWeek === dayOfWeek && lesson.startMinutes >= stretch.from && lesson.endMinutes <= stretch.to && holds(lesson)),
       );
-      if (asked.length === 0) continue;
-      const before = new Map<string, TeachingLesson>();
-      for (const member of members) for (const lesson of this.lessonsOfGroupDay(member, dayOfWeek)) before.set(lesson.id, lesson);
-      const after = [...[...before.values()].filter((lesson) => !leaving.has(lesson.id)), ...arriving.map(({ lesson, to }) => teachingLessonOf(lesson, to))];
-      const lost = lessonBeforeLost(asked, [...before.values()], after, this.data.year);
-      if (lost) return { groupId, dayOfWeek, rast: lost.rast };
+      const before = this.lessonsSharedDay(groupId, dayOfWeek);
+      // A lesson that stays, runs every week and lies before the rast holds the stretch in each of them: the day need not be put together.
+      const open = asked.filter((stretch) => !before.some((lesson) => !leaving.has(lesson.id) && runsEveryWeek(lesson) && liesBefore(stretch, lesson)));
+      if (open.length === 0) continue;
+      const after = [...before.filter((lesson) => !leaving.has(lesson.id)), ...arriving.map(({ lesson, to }) => teachingLessonOf(lesson, to))];
+      // Each stretch on its own, so that a day that loses the lesson before both its rasts is told of both.
+      for (const stretch of open) {
+        if (lessonBeforeLost([stretch], before, after, this.data.year)) yield { groupId, dayOfWeek, rast: stretch.rast, stretch };
+      }
     }
-    return null;
+  }
+
+  private lessonsSharedDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    let days = this.sharedDays.get(groupId);
+    if (!days) this.sharedDays.set(groupId, (days = []));
+    let found = days[dayOfWeek];
+    if (!found) {
+      const once = new Map<string, TeachingLesson>();
+      for (const member of this.sharersOf(groupId)) for (const lesson of this.lessonsOfGroupDay(member, dayOfWeek)) once.set(lesson.id, lesson);
+      days[dayOfWeek] = found = [...once.values()];
+    }
+    return found;
   }
 
   /** The group and every group that holds a pupil of it. */
-  private sharersOf(groupId: string): ReadonlySet<string> {
-    const sharing = this.sharing ?? (this.pupilSharing ??= sharingOf(this.data));
-    return new Set([groupId, ...(sharing.get(groupId) ?? [])]);
+  sharersOf(groupId: string): ReadonlySet<string> {
+    let found = this.sharerSets.get(groupId);
+    if (!found) {
+      const sharing = this.sharing ?? (this.pupilSharing ??= sharingOf(this.data));
+      this.sharerSets.set(groupId, (found = new Set([groupId, ...(sharing.get(groupId) ?? [])])));
+    }
+    return found;
   }
 
   private stretchesFor(groupId: string, dayOfWeek: number): AskedStretch[] {

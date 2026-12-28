@@ -161,6 +161,24 @@ describe('a rast that asks for a lesson before it, on the board', () => {
     const placement = { id: 'p', dayOfWeek: 1, startMinutes: 480, endMinutes: 540, groupIds: ['c1'] };
     expect(asking([], { placementLocks: [placement] }).boardRefusal({ lesson: brick, to: slot(1, 630) })).toBeNull();
   });
+
+  it('asks from the minute the rast ends, and tells every day and every rast a move leaves without its lesson', () => {
+    const LATER = { ...ASKS, name: 'Eftermiddagsrasten', startTime: new Date(Date.UTC(1970, 0, 1, 13, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 13, 20)) };
+    expect(asking([]).boardRefusal({ lesson: brick, to: slot(2, 620) })).toBe('RAST_BEFORE');
+    const second = lessonOf('fill:l', 'c1', 1, 0, { isGenerated: false });
+    const context = contextOf([], { rasts: [ASKS, LATER], lunch: null }, [brick, second]);
+    const landings = [
+      { lesson: brick, to: slot(2, 800) },
+      { lesson: second, to: slot(3, 620) },
+    ];
+    expect(context.rastLosses(landings, new Set()).map((loss) => [loss.groupId, loss.dayOfWeek, loss.rast, loss.stretch.from, loss.stretch.to, loss.stretch.after])).toEqual([
+      ['c1', 2, 'Rasten', 480, 600, 620],
+      ['c1', 2, 'Eftermiddagsrasten', 620, 780, 800],
+      ['c1', 3, 'Rasten', 480, 600, 620],
+    ]);
+    // The first of them is what a single question is told.
+    expect(context.rastBeforeLost(landings, new Set())).toEqual({ groupId: 'c1', dayOfWeek: 2, rast: 'Rasten' });
+  });
 });
 
 describe('a förläggning that is on no board, in a teacher’s week', () => {
