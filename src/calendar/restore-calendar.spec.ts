@@ -284,6 +284,7 @@ describe('pairTemplates', () => {
 describe('planMoves: where the rows of a lesson that was moved go', () => {
   const NOW = new Date('2026-11-02T06:00:00Z');
   const STOCKHOLM = 'Europe/Stockholm';
+  const NONE = { rewrite: [], create: [] };
   const from = (over: Partial<TemplateFields> = {}) => ({ id: A, ...template(over) });
   const to = (over: Partial<TemplateFields> = {}) => ({ id: B, ...template(over) });
   const moved = (before: Partial<TemplateFields>, after: Partial<TemplateFields>): MovedLesson => ({ from: from(before), to: to(after) });
@@ -445,8 +446,8 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
   });
 
   it('writes nothing for a row that is where the restored lesson puts it, and says it reached none', () => {
-    const plan = planMoves([monday('r1', '2026-11-09')], moved({}, { coTeacherId: 'teacher-9' }), STOCKHOLM, NOW);
-    expect(plan).toEqual({ writes: [], leads: [], stale: [], landedOn: [], moved: 0, rivals: [] });
+    const plan = planMoves([monday('r1', '2026-11-09')], moved({}, {}), STOCKHOLM, NOW);
+    expect(plan).toEqual({ writes: [], teachers: NONE, stale: [], landedOn: [], moved: 0, rivals: [] });
   });
 
   describe('the room', () => {
@@ -470,7 +471,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
   describe('the lead teacher', () => {
     it('is the restored teacher on a row whose lead is the teacher the lesson is leaving', () => {
       const plan = planMoves([monday('r1', '2026-11-09')], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW);
-      expect(plan.leads).toEqual([{ id: 'r1', teacherId: 'teacher-2' }]);
+      expect(plan.teachers).toEqual({ rewrite: ['r1'], create: [{ id: 'r1', teacherId: 'teacher-2' }] });
       expect(plan.writes).toEqual([]);
       expect(plan.moved).toBe(1);
     });
@@ -478,7 +479,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     it('stays with the vikarie on a row that has one: the vikarie follows the lesson', () => {
       const row = monday('r1', '2026-11-09', { teachers: [{ teacherId: 'teacher-5', role: 'SUBSTITUTE' }] });
       const plan = planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2', dayOfWeek: 2 }), STOCKHOLM, NOW);
-      expect(plan.leads).toEqual([]);
+      expect(plan.teachers).toEqual(NONE);
       expect(plan.writes).toEqual([expect.objectContaining({ id: 'r1', date: '2026-11-10' })]);
     });
 
@@ -486,27 +487,65 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       const row = monday('r1', '2026-11-09', {
         teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-5', role: 'SUBSTITUTE' }],
       });
-      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([]);
+      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).teachers).toEqual(NONE);
     });
 
     it('stays on a row whose lead is somebody else than the teacher the lesson is leaving', () => {
       const row = monday('r1', '2026-11-09', { teachers: [{ teacherId: 'teacher-7', role: 'LEAD' }] });
-      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([]);
+      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).teachers).toEqual(NONE);
     });
 
     it('takes the restored teacher on a row with no lead when the lesson had none, and takes none away when the restored lesson has none', () => {
       const bare = monday('r1', '2026-11-09', { teachers: [] });
-      expect(planMoves([bare], moved({ teacherId: null }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([{ id: 'r1', teacherId: 'teacher-2' }]);
-      expect(planMoves([monday('r1', '2026-11-09')], moved({ teacherId: 'teacher-1' }, { teacherId: null }), STOCKHOLM, NOW).leads).toEqual([{ id: 'r1', teacherId: null }]);
-      // A row with no lead of a lesson that had one is not the lesson's row to change.
-      expect(planMoves([bare], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([]);
+      expect(planMoves([bare], moved({ teacherId: null }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).teachers).toEqual({ rewrite: ['r1'], create: [{ id: 'r1', teacherId: 'teacher-2' }] });
+      expect(planMoves([monday('r1', '2026-11-09')], moved({ teacherId: 'teacher-1' }, { teacherId: null }), STOCKHOLM, NOW).teachers).toEqual({ rewrite: ['r1'], create: [] });
+      // A day whose lead a decision took off is the restored teacher's, as a hand edit and a publication write it.
+      expect(planMoves([bare], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).teachers).toEqual({ rewrite: [], create: [{ id: 'r1', teacherId: 'teacher-2' }] });
     });
 
     it('takes the lead of a row the restored teacher stands on as co-teacher: the write takes that place first', () => {
       const row = monday('r1', '2026-11-09', {
-        teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-2', role: 'CO_TEACHER' }],
+        teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-2', role: 'ASSISTANT' }],
       });
-      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).leads).toEqual([{ id: 'r1', teacherId: 'teacher-2' }]);
+      expect(planMoves([row], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }), STOCKHOLM, NOW).teachers).toEqual({
+        rewrite: ['r1'],
+        create: [{ id: 'r1', teacherId: 'teacher-2' }],
+        unassist: [{ id: 'r1', teacherId: 'teacher-2' }],
+      });
+    });
+  });
+
+  describe('the co-teacher', () => {
+    const lead = { teacherId: 'teacher-1', role: 'LEAD' };
+    const beside = (teacherId: string) => ({ teacherId, role: 'ASSISTANT' });
+
+    it('is put on a row where the restored lesson has one the year’s lesson had not, and the row is counted as reached', () => {
+      const plan = planMoves([monday('r1', '2026-11-09')], moved({ teacherId: 'teacher-1' }, { teacherId: 'teacher-1', coTeacherId: 'teacher-9' }), STOCKHOLM, NOW);
+      expect(plan.teachers).toEqual({ rewrite: [], create: [], assist: [{ id: 'r1', teacherId: 'teacher-9' }] });
+      expect(plan.writes).toEqual([]);
+      expect(plan.moved).toBe(1);
+    });
+
+    it('takes the place of the one the lesson is leaving', () => {
+      const row = monday('r1', '2026-11-09', { teachers: [lead, beside('teacher-8')] });
+      const plan = planMoves([row], moved({ teacherId: 'teacher-1', coTeacherId: 'teacher-8' }, { teacherId: 'teacher-1', coTeacherId: 'teacher-9' }), STOCKHOLM, NOW);
+      expect(plan.teachers).toEqual({ rewrite: [], create: [], unassist: [{ id: 'r1', teacherId: 'teacher-8' }], assist: [{ id: 'r1', teacherId: 'teacher-9' }] });
+    });
+
+    it('is taken off where the restored lesson has none, and stays on a row a vikarie holds', () => {
+      const held = monday('r1', '2026-11-09', { teachers: [lead, beside('teacher-8')] });
+      const covered = monday('r2', '2026-11-16', { teachers: [{ teacherId: 'teacher-5', role: 'SUBSTITUTE' }, beside('teacher-8')] });
+      const plan = planMoves([held, covered], moved({ teacherId: 'teacher-1', coTeacherId: 'teacher-8' }, { teacherId: 'teacher-1', coTeacherId: null }), STOCKHOLM, NOW);
+      expect(plan.teachers).toEqual({ rewrite: [], create: [], unassist: [{ id: 'r1', teacherId: 'teacher-8' }] });
+      expect(plan.moved).toBe(1);
+    });
+
+    it('goes with the row that NO TWIN takes, not written on a row that is gone', () => {
+      const back = moved({ dayOfWeek: 4 }, { dayOfWeek: 3, coTeacherId: 'teacher-9' });
+      const thursday = monday('twin', '2026-11-12', { startsAt: new Date('2026-11-12T07:00:00Z'), endsAt: new Date('2026-11-12T08:00:00Z') });
+      const plan = planMoves([thursday], back, STOCKHOLM, NOW, new Set(['2026-11-11']));
+      expect(plan.stale).toEqual(['twin']);
+      expect(plan.teachers.assist ?? []).toEqual([]);
     });
   });
 
@@ -548,7 +587,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     const rows = [monday('r1', '2026-11-09'), monday('r2', '2026-11-16'), monday('r3', '2026-11-23', { roomId: 'room-3' })];
     const plan = planMoves(rows, moved({ roomId: 'room-1', teacherId: 'teacher-1' }, { roomId: 'room-2', teacherId: 'teacher-2' }), STOCKHOLM, NOW);
     expect(plan.writes.map((write) => write.id)).toEqual(['r1', 'r2']);
-    expect(plan.leads.map((lead) => lead.id)).toEqual(['r1', 'r2', 'r3']);
+    expect(plan.teachers.create.map((lead) => lead.id)).toEqual(['r1', 'r2', 'r3']);
     expect(plan.moved).toBe(3);
   });
 });
@@ -695,3 +734,26 @@ describe("moveRows: the rows a restore moves are stamped with the API's clock (E
   });
 });
 
+describe('moveRows: the API’s other requests are let in while a year is planned (common/breather.ts)', () => {
+  it('gives the loop back between one lesson’s plan and the next', async () => {
+    const rows = ['one', 'two', 'three'].map((lesson) => ({
+      id: `row-${lesson}`,
+      masterLessonId: lesson,
+      date: new Date('2096-01-09T00:00:00Z'),
+      startsAt: new Date('2096-01-09T07:00:00Z'),
+      endsAt: new Date('2096-01-09T08:00:00Z'),
+      roomId: 'room-1',
+      teachers: [],
+    }));
+    const tx = { $queryRaw: jest.fn().mockResolvedValue(rows), $executeRaw: jest.fn().mockResolvedValue(1) };
+    const breathe = jest.fn().mockResolvedValue(undefined);
+    const lessons = ['one', 'two', 'three'].map((id) => ({
+      from: { id, ...template({ dayOfWeek: 1 }) },
+      to: { id, ...template({ dayOfWeek: 1, roomId: 'room-2' }) },
+    }));
+
+    await moveRows(tx as never, lessons, { schoolId: 's', academicYearId: 'y', timezone: 'Europe/Stockholm', now: new Date('2095-01-01T00:00:00Z'), breathe });
+
+    expect(breathe).toHaveBeenCalledTimes(3);
+  });
+});
