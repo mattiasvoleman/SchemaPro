@@ -37,6 +37,8 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
+import { weekRulesBroughtByWrite } from './week-rules-of-a-write';
+import { hasDistributionRule } from '../common/subject-distribution';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
 import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
@@ -272,6 +274,18 @@ function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): Lu
  * draft like any hand edit, and the publish gates read it when it is
  * published.
  */
+/** A write of moves (and of the brick they made room for) that a rule the schedule holds refuses. Nothing is written: the throw takes the transaction with it. */
+function breaksBoardRule(rule: HardCode): ConflictException {
+  return new ConflictException({
+    message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
+    code: SWAP_BREAKS_BOARD_RULE,
+    // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
+    // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
+    params: { rule },
+    rule,
+  });
+}
+
 @Injectable()
 export class SwapsService {
   private readonly logger = new Logger(SwapsService.name);
@@ -436,6 +450,9 @@ export class SwapsService {
     if (data.constraints.some((row) => row.resourceType === 'GRADE_LEVEL')) hard.push('GRADE_RULE');
     if ((data.rasts?.length ?? 0) > 0) hard.push('RAST');
     if ((data.maxLessonsPerDay ?? null) !== null) hard.push('DAY_CAP');
+    if (data.posts.some((post) => hasDistributionRule(post.distribution))) hard.push('DISTRIBUTION');
+    if ([...data.teacherRules.values()].some((rule) => rule.maxTeachingMinutesPerDay !== null)) hard.push('TEACHER_DAY_MINUTES');
+    if ([...data.teacherRules.values()].some((rule) => rule.maxTeachingDaysPerWeek !== null)) hard.push('TEACHER_DAYS');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
     return {
       id: proposalId(proposal.moves),
@@ -779,8 +796,8 @@ export class SwapsService {
     reads: SwapReads,
     unplacedIds: ReadonlySet<string>,
   ): Promise<boolean[]> {
-    // A set that brings a day past "Max lektioner per dag" is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
-    const ok = sets.map((moves) => context.dayCapHolds(moves));
+    // A set that brings a day past "Max lektioner per dag", or makes a post's or a teacher's week worse, is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
+    const ok = sets.map((moves) => context.wholeMoveHolds(moves));
     const owner: number[] = [];
     const items = sets.flatMap((moves, index) => {
       if (!ok[index]) return [];
@@ -1038,16 +1055,7 @@ export class SwapsService {
       const picked = dto.alsoPicked ?? [];
       const own = dto.forBrick !== true && ((picked.length === 1 && isSwapOfTwo(context.unitOf, moves, dto.lessonId!, picked[0]!)) || takesOnlyMovesBack(moves, logs));
       const board = context.boardVerdict(moves, own);
-      if (board !== null) {
-        throw new ConflictException({
-          message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
-          code: SWAP_BREAKS_BOARD_RULE,
-          // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
-          // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
-          params: { rule: board },
-          rule: board,
-        });
-      }
+      if (board !== null) throw breaksBoardRule(board);
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
       const warnings = [...lunchTakenByMoves(context, moves), ...(own ? dayRulesTakenByMoves(context, moves) : [])];
       // The write path's own rule, read from the database: the snapshot is the
@@ -1161,6 +1169,12 @@ export class SwapsService {
 
       // The brick the moves made room for, laid in this transaction with the checks and the write of Att lägga: refused, it takes the moves with it.
       const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true);
+      // The brick is part of the one move: ämnesfördelningen and the teachers' days are asked of the week with the moves and the brick together (boardVerdict above had the moves alone).
+      if (laid !== undefined) {
+        const stoodAt = new Map(moves.map((move) => [move.lessonId, move.from]));
+        const worse = await weekRulesBroughtByWrite(tx, user, leader.academicYearId, [...results, laid.lesson], stoodAt);
+        if (worse !== null) throw breaksBoardRule(worse.code);
+      }
 
       this.logger.log(
         `Swap applied [lessons=${moves.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}, version=${versionId}${laid ? ', laid=1' : ''}]`,

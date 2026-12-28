@@ -28,12 +28,13 @@ import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/writ
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
-import { SwapContext, type Landing } from '../swaps/swap-context';
+import { hasWeekRules, SwapContext, weekRuleParams, type Landing } from '../swaps/swap-context';
+import { weekRulesBroughtByWrite, type WrittenLesson } from '../swaps/week-rules-of-a-write';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { frozenFor, type RunSearch, type RunWrite } from './run-options';
 import { dayLessonOf } from '../swaps/swap-reads';
-import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
+import type { SoftCost, SwapLesson, SwapMove, SwapSlot } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
@@ -669,8 +670,8 @@ export class BoardFillService {
       reads.add(lesson);
       held.push(lesson);
     }
-    // "Max lektioner per dag" (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
-    const week = data.maxLessonsPerDay == null ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
+    // "Max lektioner per dag", ämnesfördelningen and the teachers' days (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
+    const week = data.maxLessonsPerDay == null && !hasWeekRules(data) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
     const accepted: Landing[] = [];
     const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
     const placed: FillPlacedView[] = [];
@@ -682,13 +683,16 @@ export class BoardFillService {
       const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL }))[0]!;
       const to = { dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes };
       const landing: Landing = { lesson: { ...lesson, roomId: entry.roomId }, to };
-      // The ones let through before broke no day, so a day found on this brick's weekday for one of its classes is brought past by this brick.
-      const full = (week?.dayCapPassedBy([...accepted, landing], new Set([...accepted.map((other) => other.lesson.id), lesson.id])) ?? []).filter(
+      // The ones let through before broke no day and no rule, so a day found on this brick's weekday for one of its classes is brought past by this brick, and a week made worse is its doing.
+      const gone = new Set([...accepted.map((other) => other.lesson.id), lesson.id]);
+      const worse = week?.weekRulesPassedBy([...accepted, landing], gone) ?? null;
+      const full = (week?.dayCapPassedBy([...accepted, landing], gone) ?? []).filter(
         (found) => found.dayOfWeek === to.dayOfWeek && (found.groupId === lesson.studentGroupId || lesson.extraGroupIds.includes(found.groupId)),
       );
       const refusals = [
         ...(verdict.ok ? [] : verdict.refusals.map((refusal) => ({ reason: refusal.reason as string, params: refusal.params as Record<string, unknown> }))),
         ...full.map((found) => ({ reason: 'DAY_CAP', params: { className: week!.groupName(found.groupId), day: found.dayOfWeek, count: found.count, cap: found.cap } as Record<string, unknown> })),
+        ...(worse === null ? [] : [{ reason: worse.code, params: weekRuleParams(worse) as Record<string, unknown> }]),
       ];
       if (refusals.length > 0) {
         refused.push({ brick, refusals });
@@ -869,7 +873,7 @@ export class BoardFillService {
         const own = dto.items.some((item) => item.roomId) ? await this.ownOfLessons(tx, bricks) : new Map<string, OwnOfLesson>();
         // A lesson that stands is moved only if the generation does not keep it: not locked, not on the tray, not written from a förläggning and without an exemption, which is
         // what Gör plats's search holds as walls. A lesson that is none of those is not the one the proposal read (a lock or a move changes the basis too), so it is stale.
-        const movedRows = new Map<string, { startTime: Date; endTime: Date }>();
+        const movedRows = new Map<string, { dayOfWeek: number; startTime: Date; endTime: Date }>();
         if (moves.length > 0) {
           const rows = await tx.masterLesson.findMany({
             where: { id: { in: moves.map((move) => move.lessonId) }, academicYearId: dto.academicYearId },
@@ -879,6 +883,7 @@ export class BoardFillService {
               isParked: true,
               fromPlacement: true,
               exemptFrom: true,
+              dayOfWeek: true,
               startTime: true,
               endTime: true,
               // The room's own question (below): what the lesson is for, and who sits in it.
@@ -893,7 +898,7 @@ export class BoardFillService {
           for (const move of moves) {
             const row = byId.get(move.lessonId);
             if (!row || row.isLocked || row.isParked || row.fromPlacement || row.exemptFrom.length > 0 || run?.frozen.has(row.id)) throw stale();
-            movedRows.set(row.id, { startTime: row.startTime, endTime: row.endTime });
+            movedRows.set(row.id, { dayOfWeek: row.dayOfWeek, startTime: row.startTime, endTime: row.endTime });
           }
           // A room a move GIVES a lesson is one the generator would put it in, as every room this road chooses is (`roomsByFit`): a request that names another is not the proposal's, and is refused
           // as a lay in such a room is (BOARD_ROOM_NOT_ALLOWED), whoever wrote it. Nothing is written yet; the version of this Ta in goes with the transaction. A move that keeps the lesson's
@@ -931,6 +936,9 @@ export class BoardFillService {
         await holdRowsOfLessons(tx, mode, [...moves.map((move) => move.lessonId), ...bricks.flatMap((brick) => (brick.lessonId === null ? [] : [brick.lessonId]))]);
         const laid: FillApplyResult['laid'] = [];
         const movedIds: string[] = [];
+        // What is asked of the finished week (weekRulesBroughtByWrite): every lesson written, and where the moved ones stood.
+        const writes: WrittenLesson[] = [];
+        const stoodAt = new Map<string, SwapSlot>();
         // The lessons whose published lessons moved: the families are told once for all of them, and not once for each lesson written (a pupil of both classes of a brick laid with
         // a move got two notices, and a Ta in of twenty moves forty), as a change of many lessons says it (Flera på en gång).
         const told: MasterLessonResult[] = [];
@@ -967,6 +975,8 @@ export class BoardFillService {
             // would split the block with a warning that nobody reads here (g546 L-6). The whole Ta in is stale, and rolls back.
             if (written.warnings.some((warning) => warning.code === BLOCK_SPLIT)) throw stale();
             movedIds.push(move.lessonId);
+            writes.push(written);
+            stoodAt.set(move.lessonId, { dayOfWeek: row.dayOfWeek, startMinutes: minutesOfDay(row.startTime), endMinutes: minutesOfDay(row.endTime) });
           }
           const ownLessonIds = new Set(trayOfYear.bricks.filter((entry) => entry.postId === brick.postId && entry.teacherId === brick.teacherId && entry.minutes === brick.minutes).flatMap((entry) => (entry.lessonId === null ? [] : [entry.lessonId])));
           const result = await this.tray.writeBrick(
@@ -976,11 +986,14 @@ export class BoardFillService {
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
+          writes.push(result.lesson);
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
         // A day past the maximum now was not in the week the proposal read: someone else's lesson, or a maximum lowered since.
         if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw stale();
+        // The same of ämnesfördelningen and the teachers' days: no write is refused for them, and a week made worse now was not so in the week the proposal read.
+        if ((await weekRulesBroughtByWrite(tx, user, dto.academicYearId, writes, stoodAt)) !== null) throw stale();
         await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
         return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };

@@ -24,6 +24,9 @@ import { loadBlocksOfYear } from '../requirement-placements/block-placement-judg
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { lessonsOfHalves } from '../common/halves';
+import { lessonRefusedConflict } from '../calendar/lesson-refusal';
+import { weekRuleParams } from '../swaps/swap-context';
+import { weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
@@ -175,6 +178,11 @@ export class BoardTrayService {
       await run?.enter?.(tx);
       // A run's Lägg (F1: the brick Gör plats found a free place for, with nothing to move) is the machine's choice, and takes no class's lunch break, as its other writes.
       const result = await this.layIn(tx, dto, user, run !== undefined);
+      // The machine's brick makes no post's or teacher's week worse (week-rules.ts); a person's own lay is told of it, not refused.
+      if (run !== undefined) {
+        const worse = await weekRulesBroughtByWrite(tx, user, dto.academicYearId, [result.lesson], new Map());
+        if (worse !== null) throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: weekRuleParams(worse) }] } }]);
+      }
       await run?.record(tx, { laid: [result.lesson.id], moved: [] });
       return result;
     });

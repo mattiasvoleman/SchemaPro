@@ -1394,7 +1394,7 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];
     const made = withRooms(world);
-    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ id: 'laid-1' } as never);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: { id: 'laid-1' }, noRoom: false } as never);
     const move = { lessonId: mover.id, from: { dayOfWeek: mover.dayOfWeek, ...clock(mover) }, to: { dayOfWeek: 5, startTime: '19:00', endTime: '20:00' }, room: { from: mover.roomId!, to: 'r6' } };
     const lay = { academicYearId: YEAR, postId: '11111111-1111-4111-8111-111111111111', minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00', roomId: 'r5' };
     await build(world, made.tx).swaps.apply({ forBrick: true, lay, moves: [move] } as never, user);

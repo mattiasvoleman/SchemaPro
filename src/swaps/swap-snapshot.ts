@@ -7,7 +7,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
-import { effectiveDistribution } from '../common/subject-distribution';
+import { effectiveDistribution, hasDistributionRule } from '../common/subject-distribution';
 import { answeringTogether, releaseKeptReason } from '../board-fill/fill-release-kept';
 import { exemptFromLunch } from '../calendar/lesson-exemption';
 import type { SchoolDays } from '../calendar/school-weeks';
@@ -363,21 +363,27 @@ export async function readSwapData(
     });
   }
 
+  const snapshotPosts = postRows.map((row) => ({
+    ...(row.startDate != null || row.endDate != null ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) } } : {}),
+    studentGroupId: row.studentGroupId,
+    subjectId: row.subjectId,
+    blockId: row.blockId,
+    minutesBefore: row.minutesBefore,
+    minutesAfter: row.minutesAfter,
+    distribution: effectiveDistribution(row, row.subject),
+  }));
+  // A post's ämnesfördelning and a teacher's day count a förläggning that is not written in yet, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
+  // of either of these two and neither of those reads them here, and a school with none of the four reads nothing.
+  const weekRules = teacherRules.size > 0 || snapshotPosts.some((post) => hasDistributionRule(post.distribution));
+  const placed = lunchYear === null && weekRules ? (await readLunchYear(tx, { academicYearId, schoolId })).placements : placementLocks;
+
   return {
     schoolId,
     academicYearId,
     gradeNumbering: year.gradeNumbering as GradeNumbering,
     basis,
     lessons,
-    posts: postRows.map((row) => ({
-      ...(row.startDate != null || row.endDate != null ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate) } } : {}),
-      studentGroupId: row.studentGroupId,
-      subjectId: row.subjectId,
-      blockId: row.blockId,
-      minutesBefore: row.minutesBefore,
-      minutesAfter: row.minutesAfter,
-      distribution: effectiveDistribution(row, row.subject),
-    })),
+    posts: snapshotPosts,
     blocks: blockRows,
     groups,
     rosters,
@@ -386,7 +392,7 @@ export async function readSwapData(
     lunch,
     sittings,
     holds,
-    placementLocks,
+    placementLocks: placed,
     servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,
