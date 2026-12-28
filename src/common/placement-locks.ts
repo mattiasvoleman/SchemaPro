@@ -30,6 +30,9 @@ export interface PlacementLock {
   groupIds: string[];
   /** The post's subject, which with the weeks tells a lesson written from the row from a lesson of another one at the same time (the day maximum). */
   subjectId?: string;
+  /** Whose lesson it is (the row's own teacher on a post that shares its lessons, else the post's), and the post's medlärare: a teacher's day counts the row. */
+  teacherId?: string;
+  coTeacherId?: string;
   /** The weeks it runs in, absent for every week: the post's dates, and the row's odd or even weeks. */
   window?: { startDate: string | null; endDate: string | null; recurrence: LessonRecurrence };
 }
@@ -42,6 +45,8 @@ export interface PlacementRow {
   recurrence: LessonRecurrence;
   studentGroupId: string;
   subjectId?: string;
+  teacherId?: string | null;
+  coTeacherId?: string | null;
   startDate: Date | null;
   endDate: Date | null;
 }
@@ -60,6 +65,8 @@ export function placementLockOfRow(row: PlacementRow): PlacementLock {
     endMinutes: start + row.minutes,
     groupIds: [row.studentGroupId],
     ...(row.subjectId ? { subjectId: row.subjectId } : {}),
+    ...(row.teacherId ? { teacherId: row.teacherId } : {}),
+    ...(row.coTeacherId ? { coTeacherId: row.coTeacherId } : {}),
     ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
       ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
       : {}),

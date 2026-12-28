@@ -20,6 +20,11 @@
  *   (br-8)  över slumpade veckor (extraklasser, datum, udda och jämna veckor, undanlagda lektioner och förläggningar med sal) och slumpade förslag räknar brädets minne samma dagar över taket som
  *           databasen gör om förslaget skrivs: det är därför domaren inte räknar taket i ett förslag (board-fill.service.ts, OF_A_PROPOSAL);
  *   (br-9)  Ta in med en flytt från en full dag: brickans enda tid ligger på en dag med två lektioner, förslaget flyttar den ena till en annan dag, och Ta in skriver båda utan att taket passeras.
+ *   (br-10) ämnesfördelningen och lärarens dag (L2b): Möjliga tider stänger tider som DISTRIBUTION, TEACHER_DAYS (med en förläggning med sal räknad som en undervisningsdag) och TEACHER_DAY_MINUTES,
+ *           byten dit nekas som SWAP_BREAKS_BOARD_RULE med regelns namn och ingenting skrivs, Lägg det som går lägger brickan på den enda dag reglerna lämnar, Ta in på en annan dag är inaktuell
+ *           (409) och skriver ingenting, och Ta in på den föreslagna skriver.
+ *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
+ *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -327,6 +332,150 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const days = await all<{ day: number; n: number }>(`SELECT "dayOfWeek" AS day, count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "isParked" = false GROUP BY 1 ORDER BY 1`, [g7b]);
     assert.deepEqual(days.map((entry) => entry.n).sort(), [1, 2], JSON.stringify(days));
     assert.equal(days.find((entry) => entry.day === 1)!.n, 2, 'Monday holds two, as before: one left and the brick came');
+  });
+
+  await check('(br-10) a post’s distribution and a teacher’s day are held by what the board proposes: Möjliga tider, a swap, the fill and Ta in', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const g7c = await group('BR 7C');
+    const g7d = await group('BR 7D');
+    await person('pupil7c', 'STUDENT', undefined, g7c);
+    await person('pupil7d', 'STUDENT', undefined, g7d);
+    const t8 = await person('t8', 'TEACHER');
+    const slojd = await subject('BR Slöjd');
+    const bild = await subject('BR Bild');
+    // At most one lesson of slöjd a day; t8 teaches at most 150 minutes a day and on at most three days a week.
+    await owner.query(`UPDATE "Subjects" SET "maxLessonsPerDay" = 1 WHERE id = $1`, [slojd]);
+    await owner.query(`INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "maxTeachingMinutesPerDay", "updatedAt") VALUES ($1, $2, 150, now())`, [s, t8.id]);
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxTeachingDaysPerWeek", "updatedAt") VALUES ($1, $2, $3, 100, 3, now())`, [s, t8.id, year]);
+    const stands = async (subjectId: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, subjectId, groupId, t8.id, day, from, to],
+        )
+      ).id;
+    await stands(slojd, g7c, 1, '08:00', '09:00');
+    await stands(bild, g7c, 2, '08:00', '09:00');
+    const tuesday = await stands(slojd, g7c, 2, '10:00', '11:00');
+    const monday = await stands(bild, g7d, 1, '10:00', '11:00');
+    const postOf = async (subjectId: string, groupId: string, perWeek: number) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [s, year, subjectId, groupId, t8.id, perWeek],
+        )
+      ).id;
+    const slojdPost = await postOf(slojd, g7c, 3);
+    // A förläggning with a room on Thursday, written as no lesson: t8 teaches there too.
+    const bildPost = await postOf(bild, g7d, 2);
+    const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'BR-bildsal', now()) RETURNING id`, [s])).id;
+    await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 4, '13:00', 60, $3, now())`, [s, bildPost, room]);
+
+    const kindAt = async (lessonId: string, day: number, at: number): Promise<string> => {
+      const times = await possible.possibleTimes({ lessonId, days: [day], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+      const found = times.days.find((entry) => entry.dayOfWeek === day)!.runs.find((entry) => entry.fromMinutes <= at && at <= entry.toMinutes);
+      return found ? `${found.kind}${found.code ? `:${found.code}` : ''}` : 'NOTHING';
+    };
+    assert.equal(await kindAt(tuesday, 1, 13 * 60), 'CLOSED:DISTRIBUTION', 'Monday has its slöjd');
+    assert.equal(await kindAt(tuesday, 3, 8 * 60), 'CLOSED:TEACHER_DAYS', 'Wednesday would be a fourth day, the förläggning’s Thursday counted');
+    assert.equal((await kindAt(tuesday, 4, 8 * 60)).startsWith('CLOSED'), false, 'Thursday is a day t8 teaches already');
+    assert.equal(await kindAt(monday, 2, 13 * 60), 'CLOSED:TEACHER_DAY_MINUTES', 'Tuesday would hold 180 minutes');
+
+    const swapTo = async (lessonId: string, to: { dayOfWeek: number; startTime: string; endTime: string }) => {
+      const from = await slotOf(lessonId);
+      return refusedFor(swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: from.day, startTime: from.start, endTime: from.end }, to }] } as never, admin));
+    };
+    for (const [lessonId, to, rule] of [
+      [tuesday, { dayOfWeek: 1, startTime: '13:00', endTime: '14:00' }, 'DISTRIBUTION'],
+      [tuesday, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }, 'TEACHER_DAYS'],
+      [monday, { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, 'TEACHER_DAY_MINUTES'],
+    ] as const) {
+      const stood = await slotOf(lessonId);
+      const refused = await swapTo(lessonId, to);
+      assert.equal(refused.code, 'SWAP_BREAKS_BOARD_RULE', `${rule}: ${refused.text || 'was let through'}`);
+      assert.match(refused.text, new RegExp(`"rule":"${rule}"`));
+      assert.deepEqual(await slotOf(lessonId), stood, 'nothing was written');
+    }
+
+    const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === slojdPost)!;
+    const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: slojdPost, teacherId: t8.id, minutes: 60, nth: brick.nth }] } as never, admin);
+    assert.equal(proposal.placed.length, 1, JSON.stringify(proposal.left));
+    assert.equal(proposal.placed[0]!.dayOfWeek, 4, 'Monday and Tuesday have their slöjd, Wednesday and Friday would be a fourth day');
+    const clockOf = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+    const lessonsOfPost = async () => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2`, [g7c, slojd])).n;
+    const item = (day: number, at: string) => ({ academicYearId: year, basis: proposal.basis, items: [{ key: proposal.placed[0]!.key, dayOfWeek: day, startTime: at, roomId: null }] }) as never;
+    const stale = await refusedFor(fill.apply(item(3, '08:00'), admin));
+    assert.equal(stale.code, 'BOARD_FILL_STALE', stale.text || 'was let through');
+    assert.equal(await lessonsOfPost(), 2, 'nothing was written');
+    await fill.apply(item(4, clockOf(proposal.placed[0]!.startMinutes)), admin);
+    assert.equal(await lessonsOfPost(), 3);
+  });
+
+  await check('(br-11) two proposals at the same moment cannot pass a teacher’s days together, a swap beside a swap and a run’s brick beside a swap, and the refusal is a recorded read', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const g7e = await group('BR 7E');
+    const g7f = await group('BR 7F');
+    await person('pupil7e', 'STUDENT', undefined, g7e);
+    await person('pupil7f', 'STUDENT', undefined, g7f);
+    const t9 = await person('t9', 'TEACHER');
+    // t9 teaches on at most three days a week, and teaches on Monday and Tuesday: one new day is within it, two are not.
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxTeachingDaysPerWeek", "updatedAt") VALUES ($1, $2, $3, 100, 3, now())`, [s, t9.id, year]);
+    const stands = async (name: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, await subject(name), groupId, t9.id, day, from, to],
+        )
+      ).id;
+    await stands('BR Hemkunskap', g7e, 1, '08:00', '09:00');
+    const first = await stands('BR Musik', g7e, 1, '10:00', '11:00');
+    await stands('BR Teknik', g7f, 2, '08:00', '09:00');
+    const second = await stands('BR Franska', g7e, 2, '10:00', '11:00');
+    const kemi = await subject('BR Kemi');
+    const post = (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [s, year, kemi, g7f, t9.id],
+      )
+    ).id;
+    const reset = async () => {
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [first]);
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [second]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2`, [g7f, kemi]);
+    };
+    const days = async () => (await one<{ n: number }>(`SELECT count(DISTINCT "dayOfWeek")::int AS n FROM "MasterLessons" WHERE "teacherId" = $1 AND NOT "isParked"`, [t9.id])).n;
+    const move = (lessonId: string, fromDay: number, toDay: number) =>
+      swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: fromDay, startTime: '10:00', endTime: '11:00' }, to: { dayOfWeek: toDay, startTime: '10:00', endTime: '11:00' } }] } as never, admin);
+    /** The two asked at once: exactly one is written, the other is refused at the days, and the week holds three. */
+    const atOnce = async (round: string, both: ReadonlyArray<() => Promise<unknown>>) => {
+      const outcomes = await Promise.all(both.map((ask) => refusedFor(ask())));
+      const refused = outcomes.filter((outcome) => outcome.text !== '');
+      assert.equal(refused.length, 1, `${round}: ${refused.length === 0 ? 'both were written' : refused.map((outcome) => outcome.text).join(' and ')}`);
+      assert.match(refused[0]!.text, /TEACHER_DAYS/, round);
+      assert.equal(await days(), 3, round);
+    };
+
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      await atOnce(`two swaps, round ${round}`, [() => move(first, 1, 3), () => move(second, 2, 4)]);
+    }
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === post)!;
+      const lay = () =>
+        tray.lay(
+          { academicYearId: year, postId: post, teacherId: t9.id, minutes: 60, partKey: brick.partKey, dayOfWeek: 4, startTime: '13:00', roomId: null } as never,
+          admin,
+          { frozen: new Set<string>(), versionId: randomUUID(), record: async () => undefined },
+        );
+      await atOnce(`a run’s brick and a swap, round ${round}`, [lay, () => move(first, 1, 3)]);
+    }
+    const reads = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [s, t9.id])).n;
+    assert.ok(reads >= 1, 'no read of t9’s post was recorded');
   });
 }
 

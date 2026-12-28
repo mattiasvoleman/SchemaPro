@@ -303,9 +303,10 @@ export class PossibleTimesService {
         };
       }
 
-      // A teacher's day counted against a limit of their post is a read of that post.
+      // A teacher's day counted against a limit of their post is a read of that post, and so is a start the limit of days shuts.
       const limited = unit.members.flatMap((member) => [member.teacherId, member.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
-      if (options.length > 0) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
+      const shutByDays = settled.some(({ answer }) => answer.kind === 'CLOSED' && answer.code === 'TEACHER_DAYS');
+      if (options.length > 0 || shutByDays) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
 
       const runs = runsOf(settled, stepMinutes);
       const count = (kind: Settled['kind']) => settled.filter(({ answer }) => answer.kind === kind).length;
