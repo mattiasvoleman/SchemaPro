@@ -779,6 +779,22 @@ describe("a batch the draft has moved away from", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("holds Uppdatera förslagen while the list is read", async () => {
+    state.check = { ...CHECK, stale: true, changed: ["draft"] };
+    start.mutateAsync.mockResolvedValue({ runId: "run-2" });
+    let answer: (posts: unknown[]) => void = () => {};
+    upcoming.upcomingHandovers.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(<CandidatesPage />);
+    const user = userEvent.setup();
+    const button = () => screen.getByRole("button", { name: "scheduleCandidates.stale.refresh" });
+
+    await user.click(button());
+
+    expect(button()).toBeDisabled();
+    answer([]);
+    await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledTimes(1));
+  });
+
   it("asks about posts that change teacher ahead before Uppdatera förslagen starts anything", async () => {
     state.check = { ...CHECK, stale: true, changed: ["draft"] };
     start.mutateAsync.mockResolvedValue({ runId: "run-2" });

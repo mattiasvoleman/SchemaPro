@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import type { CandidatesOverview } from "@/lib/candidates/types";
 import { CandidatesSection, type CandidatesSectionProps } from "./candidates-section";
@@ -156,6 +156,97 @@ describe("the Schemaförslag section on /admin/generate", () => {
 
       await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledTimes(1));
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("names eight of them and says how many more there are", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(Array.from({ length: 11 }, (_, index) => ({ ...POSTS[0]!, groupName: `7${index}` })));
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getAllByRole("listitem")).toHaveLength(8);
+      expect(within(dialog).getByText("scheduleCandidates.handover.more(3)")).toBeInTheDocument();
+    });
+
+    it("describes the dialog with what a proposal does with the weeks before", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(POSTS);
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+
+      expect(await screen.findByRole("dialog")).toHaveAccessibleDescription("scheduleCandidates.handover.body");
+    });
+
+    it("holds both buttons while the list is read, so one click reads it once", async () => {
+      let answer: (posts: unknown[]) => void = () => {};
+      handovers.upcomingHandovers.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      start.mutateAsync.mockResolvedValue({ runId: "run-9" });
+      const user = userEvent.setup();
+      renderSection({ bestEffort: true });
+      const bestEffortButton = () => screen.getByRole("button", { name: "scheduleCandidates.section.startBestEffort" });
+
+      await user.click(startButton());
+
+      expect(startButton()).toBeDisabled();
+      expect(bestEffortButton()).toBeDisabled();
+      await user.click(startButton());
+      expect(handovers.upcomingHandovers).toHaveBeenCalledTimes(1);
+
+      answer([]);
+      await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledTimes(1));
+    });
+
+    it.each([
+      ["Escape", async (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+      ["Avbryt", async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "common.cancel" }))],
+    ])("gives the focus back to the start button after %s, although it was disabled while the list was read", async (_how, close) => {
+      // A browser drops the focus of a button that is disabled; jsdom keeps it, so the drop is made here.
+      handovers.upcomingHandovers.mockImplementation(async () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+        return POSTS;
+      });
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+      await screen.findByRole("dialog");
+      await close(user);
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(startButton()).toHaveFocus();
+    });
+
+    it("starts once when the answer yes is pressed twice while the dialog closes", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(POSTS);
+      start.mutateAsync.mockResolvedValue({ runId: "run-9" });
+      // A dialog that animates out stays in the page: the closing animation is another one than the opening, which is what holds it there.
+      const real = window.getComputedStyle.bind(window);
+      const styles = vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+        const style = real(element);
+        return new Proxy(style, {
+          get: (target, property) => {
+            const state = element.getAttribute("data-state");
+            if (property === "animationName" && state) return state === "closed" ? "out" : "in";
+            const value = Reflect.get(target, property) as unknown;
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      });
+      onTestFinished(() => styles.mockRestore());
+      const user = userEvent.setup();
+      renderSection();
+      await user.click(startButton());
+      const confirm = within(await screen.findByRole("dialog")).getByRole("button", { name: "scheduleCandidates.handover.confirm" });
+
+      fireEvent.click(confirm);
+      expect(confirm).toBeInTheDocument();
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(start.mutateAsync).toHaveBeenCalled());
+      expect(start.mutateAsync).toHaveBeenCalledTimes(1);
     });
 
     it("asks before the mode's button too, and then goes on as that button does", async () => {

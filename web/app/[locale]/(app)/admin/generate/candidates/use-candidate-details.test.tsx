@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useApplyCandidate } from "./use-candidate-details";
+import { useApplyCandidate, useUpcomingHandovers } from "./use-candidate-details";
 import { useStartCandidates } from "../use-schedule-candidates";
 
 /*
@@ -18,6 +18,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   api: { post, get: vi.fn(), delete: vi.fn() },
 }));
 vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({}) }));
+const upcoming = vi.hoisted(() => ({ upcomingHandovers: vi.fn() }));
+vi.mock("../upcoming-handovers", () => upcoming);
 
 function wrapper({ children }: { children: React.ReactNode }) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -65,5 +67,25 @@ describe("the start", () => {
       mode: "BEST_EFFORT",
       weights: { spread: 3 },
     });
+  });
+});
+
+describe("the posts that change teacher ahead, for the apply dialog", () => {
+  it("reads them only while the dialog is open, and again each time it opens", async () => {
+    upcoming.upcomingHandovers.mockResolvedValue([]);
+    const client = new QueryClient();
+    const kept = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const { result, rerender } = renderHook(({ open }) => useUpcomingHandovers("y-1", open), { wrapper: kept, initialProps: { open: false } });
+    expect(upcoming.upcomingHandovers).not.toHaveBeenCalled();
+
+    rerender({ open: true });
+    await waitFor(() => expect(result.current.data).toEqual([]));
+    expect(upcoming.upcomingHandovers).toHaveBeenCalledWith("y-1");
+
+    // Closed and opened again: the list is the moment's, not the last dialog's.
+    rerender({ open: false });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    rerender({ open: true });
+    await waitFor(() => expect(upcoming.upcomingHandovers).toHaveBeenCalledTimes(2));
   });
 });

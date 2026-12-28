@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { periodDay } from "@/lib/period-note";
 import type { HandoverPost } from "@/lib/week-check";
@@ -10,8 +10,8 @@ import { upcomingHandovers } from "./upcoming-handovers";
 /** The posts a question names before it says how many more there are. */
 const SHOWN = 8;
 
-/** The posts that change teacher ahead, and what a proposal does with their weeks before the date. */
-export function HandoverPosts({ posts }: { posts: readonly HandoverPost[] }) {
+/** The posts that change teacher ahead, by name. */
+function HandoverPostList({ posts }: { posts: readonly HandoverPost[] }) {
   const t = useTranslations("scheduleCandidates");
   const tWeek = useTranslations("weekCheck");
   const locale = useLocale();
@@ -24,6 +24,16 @@ export function HandoverPosts({ posts }: { posts: readonly HandoverPost[] }) {
         ))}
       </ul>
       {posts.length > shown.length ? <p>{t("handover.more", { count: posts.length - shown.length })}</p> : null}
+    </div>
+  );
+}
+
+/** The list, and what a proposal does with those posts' weeks before the date. */
+export function HandoverPosts({ posts }: { posts: readonly HandoverPost[] }) {
+  const t = useTranslations("scheduleCandidates");
+  return (
+    <div className="space-y-1">
+      <HandoverPostList posts={posts} />
       <p>{t("handover.body")}</p>
     </div>
   );
@@ -39,9 +49,12 @@ export function useHandoverQuestion(academicYearId: string | null) {
   /** Kept while the dialog closes, so its sentences do not empty. */
   const [asked, setAsked] = useState<{ posts: HandoverPost[]; go: () => Promise<void> } | null>(null);
   const [open, setOpen] = useState(false);
+  /** The button the question was asked from: it is disabled while the list is read, which drops the focus to <body> before the dialog can see its opener. */
+  const opener = useRef<HTMLElement | null>(null);
 
   const ask = async (go: () => Promise<void>) => {
     if (!academicYearId) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setChecking(true);
     let posts: HandoverPost[] = [];
     try {
@@ -61,14 +74,24 @@ export function useHandoverQuestion(academicYearId: string | null) {
       open={open}
       onOpenChange={setOpen}
       title={t("handover.title", { count: asked?.posts.length ?? 0 })}
+      // The dialog's description, so that it is read with the question; the list follows it.
+      description={t("handover.body")}
       confirmLabel={t("handover.confirm")}
       destructive={false}
+      onCloseAutoFocus={(event) => {
+        const target = opener.current;
+        if (!target?.isConnected || target.matches(":disabled")) return;
+        event.preventDefault();
+        target.focus();
+      }}
       onConfirm={() => {
+        // The dialog stays in the page while it animates out: a second click there must not start a second run.
+        if (!open) return;
         setOpen(false);
         void asked?.go();
       }}
     >
-      {asked ? <HandoverPosts posts={asked.posts} /> : null}
+      {asked ? <HandoverPostList posts={asked.posts} /> : null}
     </ConfirmDialog>
   );
 

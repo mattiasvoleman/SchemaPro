@@ -184,6 +184,10 @@ export function ApplyDialog({
           </Notice>
         ) : null}
 
+        {/* There from the start, so that a screen reader says the warning when the list arrives after the dialog has opened. */}
+        <p role="status" className="sr-only">
+          {handovers.length > 0 ? `${t("handover.applyTitle", { count: handovers.length })}. ${t("handover.body")}` : ""}
+        </p>
         {handovers.length > 0 ? (
           <Notice tone="warning" title={t("handover.applyTitle", { count: handovers.length })} role={null}>
             <HandoverPosts posts={handovers} />
