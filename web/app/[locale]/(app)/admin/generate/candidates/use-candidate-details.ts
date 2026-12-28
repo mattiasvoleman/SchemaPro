@@ -11,6 +11,7 @@ import type {
 } from "@/lib/candidates/types";
 import { createClient } from "@/utils/supabase/client";
 import { CANDIDATES_KEY, CANDIDATES_OVERVIEW_KEY } from "../use-schedule-candidates";
+import { upcomingHandovers } from "../upcoming-handovers";
 
 /*
  * The compare page's reads and writes, beside it for the reason
@@ -19,6 +20,7 @@ import { CANDIDATES_KEY, CANDIDATES_OVERVIEW_KEY } from "../use-schedule-candida
  */
 
 const CHECK_KEY = [...CANDIDATES_KEY, "check"] as const;
+const HANDOVERS_KEY = [...CANDIDATES_KEY, "handovers"] as const;
 const LESSONS_KEY = [...CANDIDATES_KEY, "lessons"] as const;
 
 /**
@@ -181,6 +183,20 @@ export function useApplyCandidate() {
         void queryClient.invalidateQueries({ queryKey });
       }
     },
+  });
+}
+
+/**
+ * The year's posts that change teacher ahead, read each time the apply dialog opens. A read that fails leaves the question unasked, as before Generera.
+ */
+export function useUpcomingHandovers(academicYearId: string | null, open: boolean) {
+  return useQuery({
+    queryKey: [...HANDOVERS_KEY, academicYearId],
+    queryFn: () => upcomingHandovers(academicYearId!),
+    enabled: open && academicYearId !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
   });
 }
 

@@ -34,7 +34,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
 
   'src/requirement-placements/block-placement-judge.ts': { basis: 'HANDS_ON', why: 'a block’s members, whose lessons RequirementPlacementsService.locksOf counts' },
 
-  'src/teacher-handover/teacher-handover.service.ts': { basis: 'CURRENT', why: 'the preview of a handover: the posts the leaver has now, whose load it reads from readLoadInput’s split posts' },
+  'src/teacher-handover/teacher-handover.service.ts': { basis: 'DATED', why: 'the list of posts that change teacher ahead reads the history; the preview takes the posts the leaver has now, their load from readLoadInput’s split posts', proof: 'src/teacher-handover/teacher-handover.service.spec.ts' },
   'src/staffing/staffing-load.service.ts': { basis: 'CURRENT', why: 'one post asked who could take it: the teachers it wants from now on' },
   'src/staffing/unstaffed-requirements.ts': { basis: 'CURRENT', why: 'the posts that want a teacher now' },
   'src/staffing/last-year-teachers.ts': { basis: 'CURRENT', why: 'who had the class at the end of last year, which is the successor after a handover' },
@@ -54,7 +54,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/resources/teaching-requirements.service.ts': { basis: 'WRITES', why: 'the post by hand' },
   'src/resources/requirement-shares.ts': { basis: 'WRITES', why: 'the post’s row lock and shares' },
   'src/resources/teaching-blocks.service.ts': { basis: 'WRITES', why: 'a block’s members' },
-  'src/resources/term-halves.service.ts': { basis: 'WRITES', why: 'splits a post into term halves; the new half has no history (the gap V2b2 closes)' },
+  'src/resources/term-halves.service.ts': { basis: 'WRITES', why: 'splits a post into term halves; the history goes on to the halves that keep the post’s teacher (handover-history.carry.ts)' },
   'src/timplan/timplan-requirements.service.ts': { basis: 'WRITES', why: 'fills the year’s posts from the timplan' },
 
   'src/timplan/timplan-coverage.service.ts': { basis: 'NONE', why: 'minutes per class and subject against the timplan' },

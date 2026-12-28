@@ -342,6 +342,8 @@ export function buildReconciliation(input: ReconciliationInput): StaffingReconci
   // for them; the medlärare is on every lesson and charged the whole row.
   // A row without a share is one part, the whole row, as it always was.
   for (const row of input.requirements) {
+    // A post that ended before a handover: the teacher of today has no day of it, and gets no line for it.
+    if (row.noDays) continue;
     const minutes = comparison
       ? plannedMinutesBetween(row, comparison.from, comparison.to, input.year, [...input.closures], gradeOfGroup.get(row.studentGroupId) ?? null)
       : 0;

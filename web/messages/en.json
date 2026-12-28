@@ -9951,6 +9951,13 @@
     "countLoading": "Counting the subscriptions…"
   },
   "scheduleCandidates": {
+    "handover": {
+      "title": "{count, plural, one {One post changes teacher later. Create proposals anyway?} other {# posts change teacher later. Create proposals anyway?}}",
+      "applyTitle": "{count, plural, one {One post changes teacher later} other {# posts change teacher later}}",
+      "more": "{count, plural, one {and # more post.} other {and # more posts.}}",
+      "body": "A proposal lays its own lessons for the whole school year with the teachers from the date, the weeks before it too. If you apply it and then publish, those weeks get the new teachers. That includes placed lessons, although they are locked. Other locked lessons keep their teachers. If you do not want that: wait until after the date, or lock the lessons first (placed lessons cannot be protected that way).",
+      "confirm": "Create anyway"
+    },
     "section": {
       "title": "Timetable proposals",
       "description": "Compute two to four alternative base timetables, each with its own emphasis, and compare them before you choose. Nothing is published, and the draft changes only when you apply a proposal.",

@@ -17,6 +17,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useStartCandidates } from "./use-schedule-candidates";
+import { useHandoverQuestion } from "./handover-posts";
 
 /** 2–4 candidates (the gateway's bounds); three unless the admin says otherwise. */
 const COUNTS = [2, 3, 4] as const;
@@ -73,6 +74,8 @@ export function CandidatesSection({
   /** How many proposals the question names: the count at the moment it was asked, not whatever the cache says later. */
   const [replaceCount, setReplaceCount] = useState(0);
   const [checking, setChecking] = useState(false);
+  /** A proposal lays the whole year with today's teachers, so a year with posts that change teacher ahead is asked first, as before Generera. */
+  const handovers = useHandoverQuestion(year?.id ?? null);
 
   const runDate = useMemo(
     () =>
@@ -236,8 +239,8 @@ export function CandidatesSection({
             data-writes="SCHEMALAGGNING"
             variant="outline"
             className="w-full sm:w-auto"
-            disabled={startDisabled}
-            onClick={run}
+            disabled={startDisabled || handovers.checking}
+            onClick={() => void handovers.ask(run)}
             aria-describedby={reason ? reasonId : active ? statusId : undefined}
           >
             {start.isPending && !startingBestEffort ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
@@ -248,8 +251,8 @@ export function CandidatesSection({
               data-writes="SCHEMALAGGNING"
               variant="outline"
               className="w-full sm:w-auto"
-              disabled={startDisabled || checking}
-              onClick={askBestEffort}
+              disabled={startDisabled || checking || handovers.checking}
+              onClick={() => void handovers.ask(askBestEffort)}
               aria-describedby={[reason ? reasonId : active ? statusId : null, bestEffortHintId]
                 .filter(Boolean)
                 .join(" ")}
@@ -294,6 +297,7 @@ export function CandidatesSection({
           {t("section.bestEffortHint")}
         </p>
       ) : null}
+      {handovers.question}
       {/* The mode's button asks before it replaces the saved proposals; a portal, so it sits wherever. */}
       <ConfirmDialog
         open={confirmingReplace}

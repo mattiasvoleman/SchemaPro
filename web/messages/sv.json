@@ -9951,6 +9951,13 @@
     "countLoading": "Räknar prenumerationerna…"
   },
   "scheduleCandidates": {
+    "handover": {
+      "title": "{count, plural, one {En post byter lärare längre fram. Ta fram förslag ändå?} other {# poster byter lärare längre fram. Ta fram förslag ändå?}}",
+      "applyTitle": "{count, plural, one {En post byter lärare längre fram} other {# poster byter lärare längre fram}}",
+      "more": "{count, plural, one {och # post till.} other {och # poster till.}}",
+      "body": "Ett förslag lägger sina egna lektioner för hela läsåret med lärarna från datumet, också veckorna före det. Tillämpar du det och publicerar sedan får de veckorna de nya lärarna. Det gäller också förlagda posters lektioner, fast de är låsta. Andra låsta lektioner behåller sina lärare. Vill du inte det: vänta till efter datumet, eller lås lektionerna först (förlagda posters lektioner går inte att skydda så).",
+      "confirm": "Ta fram ändå"
+    },
     "section": {
       "title": "Schemaförslag",
       "description": "Ta fram två till fyra alternativa grundscheman, vart och ett med sin egen tyngdpunkt, och jämför dem innan du väljer. Inget publiceras, och utkastet ändras först när du tillämpar ett förslag.",

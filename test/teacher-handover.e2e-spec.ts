@@ -36,6 +36,18 @@ describe('pröva en överlämning (e2e)', () => {
     tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
   });
 
+  it('lists the posts that change teacher ahead to every administrator, and refuses a year that is no id', async () => {
+    const list = '/api/v1/teacher-handovers/upcoming';
+    harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    await http().get(`${list}?academicYearId=${YEAR}`).expect(401);
+    await http().get(`${list}?academicYearId=${YEAR}`).set('x-test-user', asUser({ role: 'TEACHER' as never })).expect(403);
+    for (const profile of ['FULL', 'SCHEMALAGGARE', 'EXPEDITION', 'LASARE']) {
+      const answer = await http().get(`${list}?academicYearId=${YEAR}`).set('x-test-user', admin(profile)).expect(200);
+      expect(answer.body).toEqual({ posts: [] });
+    }
+    await http().get(`${list}?academicYearId=next`).set('x-test-user', admin()).expect(400);
+  });
+
   it('refuses a request with no token and everybody who is no administrator', async () => {
     await http().post(URL).send(body).expect(401);
     for (const role of ['TEACHER', 'STUDENT', 'GUARDIAN']) {
