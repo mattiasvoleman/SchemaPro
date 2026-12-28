@@ -28,6 +28,8 @@ export interface PlacementLock {
   startMinutes: number;
   endMinutes: number;
   groupIds: string[];
+  /** The post's subject, which with the weeks tells a lesson written from the row from a lesson of another one at the same time (the day maximum). */
+  subjectId?: string;
   /** The weeks it runs in, absent for every week: the post's dates, and the row's odd or even weeks. */
   window?: { startDate: string | null; endDate: string | null; recurrence: LessonRecurrence };
 }
@@ -39,6 +41,7 @@ export interface PlacementRow {
   minutes: number;
   recurrence: LessonRecurrence;
   studentGroupId: string;
+  subjectId?: string;
   startDate: Date | null;
   endDate: Date | null;
 }
@@ -56,8 +59,16 @@ export function placementLockOfRow(row: PlacementRow): PlacementLock {
     startMinutes: start,
     endMinutes: start + row.minutes,
     groupIds: [row.studentGroupId],
+    ...(row.subjectId ? { subjectId: row.subjectId } : {}),
     ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
       ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
       : {}),
   };
 }
+
+/**
+ * A lesson of a class by when it is held: its subject, hours, weeks (odd or even) and dates. A lesson written from a förläggning and the row it was written from have the same, so the two are
+ * one lesson of the day; a row of another post at the same time has not.
+ */
+export const placementKey = (groupId: string, subjectId: string | undefined, start: number, end: number, recurrence: string | null | undefined, from: string | null | undefined, to: string | null | undefined): string =>
+  `${groupId}|${subjectId ?? ''}|${start}|${end}|${recurrence ?? 'ALL_WEEKS'}|${from ?? ''}|${to ?? ''}`;

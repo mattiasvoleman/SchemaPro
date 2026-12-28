@@ -1576,7 +1576,7 @@ async function main() {
       for (let g = 0; g < classes.length * Math.ceil(pupilsPerClass / 4); g += 1) guardians.push((await owner.query<{ id: string }>(`INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt") VALUES ($1, $2, 'g', 'g', 'GUARDIAN', gen_random_uuid(), true, now()) RETURNING id`, [heavy.school, `${SLUG}-tung-g${g}@example.invalid`])).rows[0]!.id);
       for (const [index, pupil] of [...heavy.pupilId.values()].entries()) await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [heavy.school, guardians[Math.floor(index / 4) % guardians.length], pupil]);
       await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true, "isLocked" = false WHERE "schoolId" = $1`, [heavy.school]);
-      await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [heavy.school]);
+      await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt", "maxLessonsPerDayPerGroup") VALUES ($1, true, '10:30', '13:00', 30, now(), 16)`, [heavy.school]);
       await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2, "endDate" = $3 WHERE id = $1`, [heavy.year, ahead('2027-08-14'), ahead('2028-06-10')]);
       await new CalendarService(api).publish({ academicYearId: heavy.year, fromDate: ahead('2027-08-16'), toDate: ahead('2028-06-09') } as never, heavy.caller);
       // The real notification service: the guardians a write finds and the notices it writes are statements, and the stub above leaves them out.
@@ -1692,7 +1692,7 @@ async function main() {
           }
           await owner.query(`UPDATE "MasterLessons" SET "fromPlacement" = true WHERE "schoolId" = $1`, [school.school]);
         }
-        await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, '10:30', '13:00', 30, now())`, [school.school]);
+        await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt", "maxLessonsPerDayPerGroup") VALUES ($1, true, '10:30', '13:00', 30, now(), 16)`, [school.school]);
         await owner.query(`UPDATE "AcademicYears" SET "startDate" = $2, "endDate" = $3 WHERE id = $1`, [school.year, ahead('2027-08-14'), ahead('2028-06-10')]);
         await new CalendarService(api).publish({ academicYearId: school.year, fromDate: ahead('2027-08-16'), toDate: ahead('2028-06-09') } as never, school.caller);
         const real = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as never);

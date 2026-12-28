@@ -18,6 +18,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
+import * as dayRulesJudge from '../calendar/day-rules-judge';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapLesson } from '../swaps/swap-types';
 import { BOARD_FILL_STALE, BOARD_FILL_TIMED_OUT, BoardFillService, FILL_APPLY_CEILING_MS, applyTimeoutMs, teachersOfBricks } from './board-fill.service';
@@ -27,6 +28,7 @@ import { fillByMoving, type FillMoveOptions } from './fill-move';
 import * as fillPlanModule from './fill-plan';
 import { FillReads } from './fill-reads';
 import * as fillUnitsModule from './fill-units';
+import * as fillBlockers from './fill-blockers';
 
 /*
  * LÄGG DET SOM GÅR, the service (E7a): what it reads and what it writes, with the tray, the judge and the world faked. The planner has its own spec
@@ -209,7 +211,8 @@ describe('BoardFillService', () => {
       const items = (judgeLessons as jest.Mock).mock.calls.flatMap((call) => call[3] as Array<Record<string, unknown>>);
       expect(items.length).toBe(2);
       // As a proposal of the system's: it takes no class's lunch break, whichever lessons are locked (L1).
-      for (const call of (judgeLessons as jest.Mock).mock.calls) expect(call[4]).toMatchObject({ proposal: true });
+      // And it counts no day maximum: the board does, which holds the week as the proposal leaves it (OF_A_PROPOSAL).
+      for (const call of (judgeLessons as jest.Mock).mock.calls) expect(call[4]).toMatchObject({ proposal: true, capByCaller: true });
       for (const item of items) {
         expect(item).toMatchObject({ lesson: { id: null, studentGroupId: 'c1', subjectId: SUBJECT }, stands: null });
         expect(item).not.toHaveProperty('exempt');
@@ -429,6 +432,25 @@ describe('BoardFillService', () => {
       }
     });
 
+    it('gives the search for what stands in the way its own time, whatever the question before it took', async () => {
+      let clock = 1_000_000;
+      const now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      const rules = jest.spyOn(fillBlockers, 'rulesThatShut').mockImplementation(async () => {
+        clock += 2_000;
+        return new Map();
+      });
+      const way = jest.spyOn(fillBlockers, 'whatStandsInTheWay').mockResolvedValue(new Map());
+      try {
+        await service.propose(asks, asAdmin);
+        expect(rules.mock.calls[0]![3].deadline).toBe(1_000_000 + fillBlockers.FILL_BLOCKED_BUDGET_MS);
+        expect(way.mock.calls[0]![4].deadline).toBe(1_002_000 + fillBlockers.FILL_BLOCKED_BUDGET_MS);
+      } finally {
+        now.mockRestore();
+        rules.mockRestore();
+        way.mockRestore();
+      }
+    });
+
     it('keeps the bricks the plan laid as they were: a brick it lays by moving comes after them, and the plan\'s own bricks carry no `moves`', async () => {
       (fillByMoving as jest.Mock).mockImplementation(async (_w, _win, _laid, left) => ({ placed: [], moved: [], left, cut: false, stats: {} }));
       const proposal = await service.propose({ ...asks, mayMove: { max: 4 } }, asAdmin);
@@ -479,11 +501,47 @@ describe('BoardFillService', () => {
         new Set(['fill:k']),
       );
       expect(verdicts).toEqual([true, false]);
+      expect((judgeLessons as jest.Mock).mock.calls[0]![4]).toMatchObject({ proposal: true, capByCaller: true });
       const items = (judgeLessons as jest.Mock).mock.calls[0]![3] as Array<{ lesson: { id: string | null }; stands: unknown; excludeIds: string[]; candidate: { dayOfWeek: number } }>;
       expect(items).toHaveLength(4);
       // The brick: no id, nothing to stand down from. The lesson that moves: its own id, where it stood, and itself left out of the week the others are asked in.
       expect(items[0]).toMatchObject({ lesson: { id: null }, stands: null, excludeIds: ['L1'], candidate: { dayOfWeek: 2 } });
       expect(items[1]).toMatchObject({ lesson: { id: 'L1' }, stands: { dayOfWeek: 2, startMinutes: 540 }, excludeIds: ['L1'], candidate: { dayOfWeek: 4, startMinutes: 540 } });
+    });
+  });
+
+  describe('the places the engine laid (Fråga motorn) are held to "Max lektioner per dag" by the board', () => {
+    const stands = (id: string, start: number): SwapLesson => ({ id, subjectId: SUBJECT, subjectName: 'Matematik', studentGroupId: 'c1', groupName: 'C1', teacherId: `t-${id}`, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: start, endMinutes: start + 60, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [] });
+    const at = (entry: TrayBrick, dayOfWeek: number, startMinutes: number) => ({ key: keyOf(entry), dayOfWeek, startMinutes, endMinutes: startMinutes + 60, roomId: null });
+    const two = () => [brick(), brick({ nth: 2 })];
+
+    it('refuses a brick on a day that is full, naming the class, the day and the count, and lays the one on another day', async () => {
+      bricks = two();
+      const data = { ...world.data, lessons: [stands('L1', 480), stands('L2', 540)], posts: [], maxLessonsPerDay: 2 };
+      const answer = await service.judgeLaid(tx as never, data, bricks, [at(bricks[0]!, 1, 600), at(bricks[1]!, 2, 480)]);
+      expect(answer.placed.map((entry) => [entry.key, entry.dayOfWeek])).toEqual([[keyOf(bricks[1]!), 2]]);
+      expect(answer.refused).toEqual([{ brick: bricks[0], refusals: [{ reason: 'DAY_CAP', params: { className: expect.any(String), day: 1, count: 3, cap: 2 } }] }]);
+      for (const call of (judgeLessons as jest.Mock).mock.calls) expect(call[4]).toMatchObject({ proposal: true, capByCaller: true });
+    });
+
+    it('counts the bricks laid before and the ones held where they were proposed, and adds the judge\'s own refusals to the day\'s', async () => {
+      bricks = [...two(), brick({ nth: 3 })];
+      const data = { ...world.data, lessons: [], posts: [], maxLessonsPerDay: 2 };
+      (judgeLessons as jest.Mock)
+        .mockResolvedValueOnce([{ ok: true, refusals: [], exempted: [], exemptable: false }])
+        .mockResolvedValueOnce([{ ok: false, refusals: [{ reason: 'FRAME', params: {} }], exempted: [], exemptable: false }]);
+      // One held on Monday, one laid on Monday: the day is full for the next, which the judge refuses for a reason of its own too.
+      const answer = await service.judgeLaid(tx as never, data, bricks, [at(bricks[0]!, 1, 540), at(bricks[1]!, 1, 600)], [at(bricks[2]!, 1, 480)]);
+      expect(answer.placed.map((entry) => entry.key)).toEqual([keyOf(bricks[0]!)]);
+      expect(answer.refused.map((entry) => entry.refusals.map((refusal) => refusal.reason))).toEqual([['FRAME', 'DAY_CAP']]);
+    });
+
+    it('counts no day for a school with no maximum', async () => {
+      bricks = two();
+      const data = { ...world.data, lessons: [stands('L1', 480), stands('L2', 540)], posts: [], maxLessonsPerDay: null };
+      const answer = await service.judgeLaid(tx as never, data, bricks, [at(bricks[0]!, 1, 600), at(bricks[1]!, 1, 660)]);
+      expect(answer.refused).toEqual([]);
+      expect(answer.placed).toHaveLength(2);
     });
   });
 
@@ -634,7 +692,7 @@ describe('BoardFillService', () => {
         const judge = service as unknown as { judgeCard: (...args: unknown[]) => Promise<boolean> };
         const breathe = async (): Promise<void> => {};
         await judge.judgeCard(tx, { academicYearId: YEAR, schoolId: 's', basis: null, gradeNumbering: 'NIOARIG' }, [], [], new FillReads([]), breathe);
-        expect((judgeLessons as jest.Mock).mock.calls.at(-1)![4]).toMatchObject({ breathe });
+        expect((judgeLessons as jest.Mock).mock.calls.at(-1)![4]).toMatchObject({ breathe, proposal: true, capByCaller: true });
       });
 
       it('lays no block for one class: its bricks are left to the block', async () => {
@@ -855,6 +913,44 @@ describe('BoardFillService', () => {
         const given = (prisma.withRls.mock.calls.at(-1) as unknown[])[2] as { timeoutMs: number };
         expect(given.timeoutMs).toBe(applyTimeoutMs(32));
         expect(given.timeoutMs).toBeGreaterThan(applyTimeoutMs(2));
+      });
+
+      // "Max lektioner per dag": the moves and the bricks are written one at a time, so the maximum is asked of the finished week and of no write (g805 F2).
+      describe('at a school with a day maximum', () => {
+        let read: jest.SpyInstance;
+        let brought: jest.SpyInstance;
+        beforeEach(() => {
+          tx['lunchSetting']!['findUnique']!.mockResolvedValue({ lunchEnabled: false, lunchStartTime: null, lunchEndTime: null, lunchMinutes: 30, maxLessonsPerDayPerGroup: 2 });
+          tx['masterLesson']!['findMany']!.mockResolvedValue([row(L1)]);
+          read = jest.spyOn(dayRulesJudge, 'readCapDays').mockResolvedValue(new Map());
+          brought = jest.spyOn(dayRulesJudge, 'dayCapBrought').mockResolvedValue([]);
+        });
+        afterEach(() => [read, brought].forEach((spy) => spy.mockRestore()));
+
+        it('tells every write that the caller counts the day, and counts it before the first write and after the last', async () => {
+          await go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }]);
+          expect(masters.updateIn.mock.calls[0]![5]).toEqual({ proposal: true, capByCaller: true });
+          for (const call of tray.writeBrick.mock.calls) expect(call[2]).toMatchObject({ proposal: true, capByCaller: true });
+          expect(read).toHaveBeenCalledTimes(2);
+          // The days written to: the moves' and the bricks'.
+          expect([...(read.mock.calls[0]![2] as number[])].sort()).toEqual([2, 3, 4]);
+          expect(read.mock.invocationCallOrder[0]!).toBeLessThan(masters.updateIn.mock.invocationCallOrder[0]!);
+          expect(read.mock.invocationCallOrder[1]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
+          expect(brought).toHaveBeenCalledTimes(1);
+          expect(brought.mock.calls[0]![5]).toBe(2);
+        });
+
+        it('is stale when the finished week holds a day past the maximum that the week before did not', async () => {
+          brought.mockResolvedValue([{ code: 'DAY_CAP_PASSED', params: { className: 'C1', day: 3, count: 3, cap: 2 } }]);
+          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE } });
+        });
+
+        it('counts a Ta in that moves nothing write by write, as a hand edit, and reads no day for it', async () => {
+          await service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin);
+          for (const call of tray.writeBrick.mock.calls) expect((call[2] as { capByCaller?: boolean }).capByCaller).toBeUndefined();
+          expect(read).not.toHaveBeenCalled();
+          expect(brought).not.toHaveBeenCalled();
+        });
       });
 
       it('moves nothing and reads no lesson when the proposal moved nothing', async () => {

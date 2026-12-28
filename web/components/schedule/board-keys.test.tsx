@@ -504,6 +504,17 @@ describe("the board on a phone", () => {
     expect(buttons[0]).toHaveAttribute("aria-pressed", "true");
   });
 
+  // The line under the buttons is said for the day drawn only, so a day that breaks a rule is marked in the picker, for the eye and in its name (g805 F11).
+  it("marks each day that has something against it, in the button's name and not only in colour", async () => {
+    phone();
+    await setup({ dayNotes: new Map([[2, "7 lektioner, högst 6"]]) });
+    const buttons = within(screen.getByRole("group", { name: "dayPicker" })).getAllByRole("button");
+    expect(buttons[1]).toHaveAccessibleName("dayTab 2 1. 7 lektioner, högst 6");
+    expect(buttons[1]!.textContent).toContain("!");
+    expect(buttons[0]).toHaveAccessibleName("dayTab 1 2");
+    expect(buttons[0]!.textContent).not.toContain("!");
+  });
+
   it("has no width of its own to scroll sideways in", async () => {
     phone();
     const { container } = await setup();

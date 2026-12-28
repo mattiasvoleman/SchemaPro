@@ -1,0 +1,115 @@
+import { makeWorld } from './__fixtures__/swap-world';
+import { SwapContext } from './swap-context';
+import type { SwapData } from './swap-snapshot';
+import type { SwapLesson, SwapMove, SwapSlot } from './swap-types';
+
+/*
+ * THE BOARD'S OWN READING OF THE RASTS AND "Max lektioner per dag" (swap-context.ts), which the proposals are refused by and a person's own change is told by.
+ *
+ * The classes are year 7 and the rast is 10:00-10:20 every day.
+ */
+
+const base = makeWorld({ seed: 5, classes: 2, perClass: 0 });
+const RAST = { name: 'Rasten', minGradeLevel: 7, maxGradeLevel: 7, dayOfWeek: null, startTime: new Date(Date.UTC(1970, 0, 1, 10, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 10, 20)) };
+
+const lessonOf = (id: string, classId: string, day: number, start: number, over: Partial<SwapLesson> = {}): SwapLesson => ({
+  id,
+  subjectId: 's1',
+  subjectName: 'Matematik',
+  studentGroupId: classId,
+  groupName: classId.toUpperCase(),
+  teacherId: `t-${id}`,
+  coTeacherId: null,
+  roomId: null,
+  dayOfWeek: day,
+  startMinutes: start,
+  endMinutes: start + 60,
+  recurrence: 'ALL_WEEKS',
+  startDate: null,
+  endDate: null,
+  isLocked: false,
+  isGenerated: true,
+  extraGroupIds: [],
+  studentIds: [],
+  ...over,
+});
+
+const slot = (dayOfWeek: number, startMinutes: number, length = 60): SwapSlot => ({ dayOfWeek, startMinutes, endMinutes: startMinutes + length });
+const contextOf = (lessons: SwapLesson[], over: Partial<SwapData> = {}, unplaced: SwapLesson[] = []): SwapContext =>
+  new SwapContext({ ...base.data, lessons, posts: [], constraints: [], rasts: [RAST], ...over }, { unplaced, closedWeeks: null, sharedRooms: new Set() });
+const move = (lesson: SwapLesson, to: SwapSlot): SwapMove => ({ lessonId: lesson.id, from: slot(lesson.dayOfWeek, lesson.startMinutes), to });
+
+describe('the rasts, on the board', () => {
+  const standing = lessonOf('A', 'c1', 1, 585);
+
+  it('refuses a proposal that lays a lesson on a rast, and not one that leaves it where it stands', () => {
+    const context = contextOf([standing]);
+    expect(context.boardRefusal({ lesson: standing, to: slot(1, 570) })).toBe('RAST');
+    expect(context.boardRefusal({ lesson: standing, to: slot(1, 585) })).toBeNull();
+    // A person's own change is told instead.
+    expect(context.boardRefusal({ lesson: standing, to: slot(1, 570) }, undefined, true)).toBeNull();
+  });
+
+  it('tells an own change the rast it brings the class onto: a new day, or more of it, and nothing when the class takes no more', () => {
+    const context = contextOf([standing]);
+    const classes = (to: SwapSlot) => context.rastsTakenBy(standing, to).map((taken) => taken.groupId);
+    expect(classes(slot(2, 585))).toEqual(['c1']);
+    expect(classes(slot(1, 585, 60))).toEqual([]);
+    // Starting earlier takes the same 20 minutes of the rast; ending inside it takes fewer.
+    expect(classes(slot(1, 540, 120))).toEqual([]);
+    expect(classes(slot(1, 585, 20))).toEqual([]);
+    expect(classes(slot(1, 480))).toEqual([]);
+  });
+
+  it('tells each class of a lesson of two, and tells a lesson that stands nowhere yet wherever it lands', () => {
+    const both = lessonOf('B', 'c1', 1, 480, { extraGroupIds: ['c2'] });
+    expect(contextOf([both]).rastsTakenBy(both, slot(1, 570)).map((taken) => taken.groupId)).toEqual(['c1', 'c2']);
+    const brick = lessonOf('fill:k', 'c1', 1, 585);
+    expect(contextOf([], {}, [brick]).rastsTakenBy(brick, slot(1, 585)).map((taken) => taken.groupId)).toEqual(['c1']);
+  });
+
+  it('knows no rast when the school has none', () => {
+    const context = contextOf([standing], { rasts: [] });
+    expect(context.rastAt(['c1'], slot(1, 585))).toBeNull();
+    expect(context.rastsTakenBy(standing, slot(2, 585))).toEqual([]);
+  });
+});
+
+describe('"Max lektioner per dag", on the board', () => {
+  const a = lessonOf('A', 'c1', 1, 480);
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { isGenerated: false });
+
+  it('counts a förläggning that is on no board as a lesson of the day', () => {
+    const placement = { id: 'p', dayOfWeek: 1, startMinutes: 540, endMinutes: 600, groupIds: ['c1'] };
+    const without = contextOf([a], { maxLessonsPerDay: 2, rasts: [], placementLocks: [] }, [brick]);
+    const withRow = contextOf([a], { maxLessonsPerDay: 2, rasts: [], placementLocks: [placement] }, [brick]);
+    expect(without.boardRefusal({ lesson: brick, to: slot(1, 660) })).toBeNull();
+    expect(withRow.boardRefusal({ lesson: brick, to: slot(1, 660) })).toBe('DAY_CAP');
+  });
+
+  it('counts a lesson written from a förläggning once with its row, and a row of another subject or term for itself', () => {
+    const autumn = { startDate: '2026-08-17', endDate: '2026-12-18' };
+    const written = lessonOf('W', 'c1', 1, 540, { placedOnly: true, ...autumn });
+    const rowOf = (subjectId: string, window: { startDate: string; endDate: string }) => ({ id: 'row:p', dayOfWeek: 1, startMinutes: 540, endMinutes: 600, groupIds: ['c1'], subjectId, window: { ...window, recurrence: 'ALL_WEEKS' as const } });
+    const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
+    const refusal = (row: ReturnType<typeof rowOf>) => contextOf([written], { maxLessonsPerDay: 2, rasts: [], placementLocks: [row], year }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 660) });
+    expect(refusal(rowOf('s1', autumn))).toBeNull();
+    expect(refusal(rowOf('s2', autumn))).toBe('DAY_CAP');
+    // The row of the spring term holds no day of the autumn's, so the brick, which runs every week, meets one of them at a time.
+    expect(refusal(rowOf('s1', { startDate: '2027-01-11', endDate: '2027-06-11' }))).toBeNull();
+    expect(
+      contextOf([written], { maxLessonsPerDay: 1, rasts: [], placementLocks: [rowOf('s1', { startDate: '2027-01-11', endDate: '2027-06-11' })], year }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 660) }),
+    ).toBe('DAY_CAP');
+  });
+
+  it('refuses a set of two that together fill a day past it, though neither does alone, and not an own change', () => {
+    const c = lessonOf('C', 'c1', 2, 480);
+    const context = contextOf([a, c], { maxLessonsPerDay: 2, rasts: [] }, [brick]);
+    const lay = move(brick, slot(1, 540));
+    const shift = move(c, slot(1, 660));
+    expect(context.boardVerdict([lay])).toBeNull();
+    expect(context.boardVerdict([shift])).toBeNull();
+    expect(context.boardVerdict([lay, shift])).toBe('DAY_CAP');
+    expect(context.boardVerdict([lay, shift], true)).toBeNull();
+  });
+});

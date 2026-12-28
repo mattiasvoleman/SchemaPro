@@ -94,18 +94,21 @@ const COMMAND_OF_KEY: Readonly<Record<string, LessonCommand>> = { l: "lock", L: 
 
 /**
  * The header of the board on a phone: a button for each day, the one that is drawn pressed, and how many lessons each has (in its
- * name too: a screen reader is told "Måndag: 2 lektioner", not "Mån 2"). In this module because it is drawn only on a phone.
+ * name too: a screen reader is told "Måndag: 2 lektioner", not "Mån 2"). A day with something against it (`notes`, the day heading's line) has a mark, and the line is in its
+ * name: the line under the buttons is said only for the day drawn. In this module because it is drawn only on a phone.
  */
 export function DayTabs({
   lessons,
   dayCount,
   shown,
   onChoose,
+  notes,
 }: {
   lessons: readonly KeyLesson[];
   dayCount: number;
   shown: number | null;
   onChoose: (day: number) => void;
+  notes?: ReadonlyMap<number, string> | undefined;
 }) {
   const t = useTranslations("boardKeys");
   const tCommon = useTranslations("common");
@@ -115,12 +118,14 @@ export function DayTabs({
       {Array.from({ length: dayCount }, (_, i) => {
         const day = i + 1;
         const count = lessons.filter((lesson) => lesson.dayOfWeek === day).length;
+        const note = notes?.get(day);
+        const name = t("dayTab", { day: tDays(String(day)), count });
         return (
           <button
             key={day}
             type="button"
             aria-pressed={shown === day}
-            aria-label={t("dayTab", { day: tDays(String(day)), count })}
+            aria-label={note ? `${name}. ${note}` : name}
             onClick={() => onChoose(day)}
             className={cn(
               "min-h-11 flex-1 px-1 text-center text-xs font-semibold uppercase tracking-wide focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
@@ -130,6 +135,7 @@ export function DayTabs({
             {tCommon(DAY_KEYS[i] as string)}
             <span aria-hidden className="block text-[10px] font-medium tabular-nums">
               {count}
+              {note ? <span className="ml-1 font-bold text-warning-foreground dark:text-warning">!</span> : null}
             </span>
           </button>
         );

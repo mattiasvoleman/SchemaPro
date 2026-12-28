@@ -1,5 +1,6 @@
 import { useMemo, useCallback } from "react";
 import { recurrenceBadge } from "@/components/schedule/recurrence-badge";
+import { dayFlags } from "@/lib/day-flags";
 import type { MasterLesson } from "@/lib/types";
 import { timeToMinutes } from "@/lib/utils";
 import { cardColour, type ColourBy } from "@/lib/card-palette";
@@ -21,7 +22,7 @@ type Translator = ReturnType<typeof useTranslations>;
  * What the grid shows: the filtered lessons, their labels, the lunch and rast bands behind them, the
  * tray and the resource boards of the "group by" view.
  */
-export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | "rasts" | "lessons" | "rooms" | "groups"> & Pick<ScheduleEngine, "yearGroups" | "gradeSpanOf" | "rosterIndex" | "groupById" | "pupilBuffers" | "subjectById" | "teacherById" | "roomById" | "conflictMap" | "exemptionMap" | "exemptionStanding" | "remoteEditors" | "validateChange" | "teachers"> & {
+export function useTimetableView(inputs: Pick<TimetableReads, "lunchSettings" | "lunchSittings" | "rasts" | "lessons" | "rooms" | "groups"> & Pick<ScheduleEngine, "yearGroups" | "gradeSpanOf" | "rosterIndex" | "groupById" | "pupilBuffers" | "subjectById" | "teacherById" | "roomById" | "conflictMap" | "exemptionMap" | "exemptionStanding" | "remoteEditors" | "validateChange" | "teachers"> & {
   /** What each clashing card says, in words (use-conflict-notes.ts): absent until the module that makes them has come. */
   conflictNotes?: ReadonlyMap<string, string>;
   t: Translator;
@@ -38,7 +39,7 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
   /** What runs in the week or the period the board shows (components/schedule/board-week.tsx); absent when it shows every week. */
   inWeek?: (lesson: { dayOfWeek: number; startDate: string | null; endDate: string | null }) => boolean;
 }) {
-  const { lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy, colour, inWeek } = inputs;
+  const { lunchSettings, lunchSittings, rasts, lessons, rooms, groups, yearGroups, gradeSpanOf, rosterIndex, groupById, pupilBuffers, subjectById, teacherById, roomById, conflictMap, exemptionMap, exemptionStanding, remoteEditors, validateChange, teachers, conflictNotes, t, locale, tLunch, onlyGroup, groupFilters, teacherFilters, roomFilters, blockKit, groupBy, colour, inWeek } = inputs;
   const groupSections = useMemo(() => {
     const named = (group: { id: string; name: string }) => ({ id: group.id, name: group.name });
     // The schedule on screen is one year's, so its groups are the filter's:
@@ -427,5 +428,21 @@ export function useTimetableView(inputs: Pick<TimetableReads, "lunchSittings" | 
     return boards;
   }, [groupBy, filtered, toGridLesson, teachers, rooms, groups, t, blockKit]);
 
-  return { groupSections, lunchBands, audienceByLesson, filtered, everyWeek, groupLabel, shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked, lessonName, resourceBoards };
+  // What breaks in each day of a class's week, for its headings (lib/day-flags.ts): the lessons of the weeks shown, asked when a board of the class is drawn.
+  const dayNotesFor = useMemo(() => {
+    const shown = (lessons ?? []).filter((lesson) => !inWeek || inWeek(lesson));
+    const cap = lunchSettings?.maxLessonsPerDayPerGroup ?? null;
+    const made = new Map<string, ReadonlyMap<number, string>>();
+    return (groupId: string): ReadonlyMap<number, string> => {
+      let notes = made.get(groupId);
+      if (!notes) {
+        const flags = dayFlags(shown, groupId, rasts ?? [], gradeSpanOf.get(groupId), cap);
+        notes = new Map([...flags].map(([day, flag]) => [day, [flag.over !== null ? t("dayOverCap", { count: flag.over, cap: cap! }) : null, flag.onRast > 0 ? t("dayOnRast", { count: flag.onRast }) : null].filter(Boolean).join(" · ")]));
+        made.set(groupId, notes);
+      }
+      return notes;
+    };
+  }, [lessons, inWeek, rasts, gradeSpanOf, lunchSettings, t]);
+
+  return { groupSections, lunchBands, audienceByLesson, filtered, everyWeek, groupLabel, shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked, lessonName, resourceBoards, dayNotesFor };
 }

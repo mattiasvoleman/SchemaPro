@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { brickRefOfKey, FILL_MOVABLE_REASONS, ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
+import { brickRefOfKey, FILL_MOVABLE_REASONS, ASK_CANNOT_HOLD_REASONS, ASK_MAX_BRICKS, ASK_OUTCOMES, ASK_SECONDS, ASK_WARN_BRICKS, BOARD_FILL_ASK_BUSY, BOARD_FILL_ASK_CANNOT_HOLD, BOARD_FILL_ASK_ENGINE_FAULT, BOARD_FILL_ASK_TOO_MANY, BOARD_FILL_ASK_WEEK_REFUSED, BOARD_FILL_STALE, LUNCH_REFUSAL, FILL_LEFT_REASONS, FILL_MAX_BRICKS, FILL_STOPPING_RULES, FILL_MAY_MOVE_MAX, FILL_VERSION_NAME_MAX } from "./board-fill";
 import sv from "../messages/sv.json";
 import en from "../messages/en.json";
 
@@ -25,6 +25,7 @@ const VERSIONS = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.s
 const VERSIONS_CONTROLLER = readFileSync(join(ROOT, "src", "calendar", "schedule-versions.controller.ts"), "utf8");
 const MOVE = readFileSync(join(ROOT, "src", "board-fill", "fill-move.ts"), "utf8");
 const BLOCKERS = readFileSync(join(ROOT, "src", "board-fill", "fill-blockers.ts"), "utf8");
+const SWAP_TYPES = readFileSync(join(ROOT, "src", "swaps", "swap-types.ts"), "utf8");
 const WEB = readFileSync(join(__dirname, "board-fill.ts"), "utf8");
 
 /** The quoted names of a declaration, from `start` to the next semicolon: comments between the members are skipped. */
@@ -45,6 +46,18 @@ function fieldsOf(source: string, name: string): string[] {
 }
 
 const sorted = (names: readonly string[]) => [...names].sort();
+
+describe("the rules that can shut a free time of a left brick (L2a)", () => {
+  // The gateway's FillStoppingRule is every HardCode but CLASH (fill-blockers.ts): a rule added there is a word added here.
+  const rules = quoted(SWAP_TYPES, /export type HardCode =/).filter((rule) => rule !== "CLASH");
+
+  it("are the web's list, each with a word in both languages", () => {
+    expect(BLOCKERS).toContain("export type FillStoppingRule = Exclude<HardCode, 'CLASH'>;");
+    expect(rules).toEqual(expect.arrayContaining(["DAY_CAP", "FRAME", "LUNCH", "RAST"]));
+    expect(sorted(FILL_STOPPING_RULES)).toEqual(sorted(rules));
+    for (const messages of [sv, en]) for (const rule of rules) expect(Object.keys(messages.fillDialog.stoppingRules), `fillDialog.stoppingRules.${rule}`).toContain(rule);
+  });
+});
 
 describe("what the gateway leaves a brick for", () => {
   const gateway = [...quoted(PLAN, /export type FillLeftReason =/), ...quoted(SERVICE, /export type FillLeftViewReason =/)];

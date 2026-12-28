@@ -137,6 +137,8 @@ export type HardCode =
   | 'FRAME' // the stage's ramtid
   | 'LUNCH' // the class's meal
   | 'GRADE_RULE' // a weekly rule on whole årskurser
+  | 'RAST' // a rast of the class's years: a proposal lays no lesson on one
+  | 'DAY_CAP' // "Max lektioner per dag": a proposal brings no day past it
   | 'OTHER_SCHOOL'; // a shared teacher's lessons, a lent or borrowed room
 
 export interface ParallelTouch extends ParallelLink {
