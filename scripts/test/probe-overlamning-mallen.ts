@@ -280,6 +280,13 @@ async function main(): Promise<void> {
     const told = `${what} ${JSON.stringify(w)}`;
     const now = new Map(is.map((row) => [row.id, row]));
     const then = new Map(was.map((row) => [row.id, row]));
+    // No row that was not moved by hand is gone, before the date or from it, and a row a vikarie holds keeps its teachers.
+    for (const row of was) {
+      if (moved.has(row.id)) continue;
+      const after = now.get(row.id);
+      assert.ok(after, `${told}: the row of ${row.date} is gone`);
+      if (row.substitute) assert.equal(after.teachers, row.teachers, `${told}: the row of ${row.date}, which a vikarie holds, has other teachers`);
+    }
     for (const row of was) {
       if (row.date >= w.date) continue;
       const after = now.get(row.id);

@@ -1,6 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../database/prisma.service';
 import type { JobRunner } from '../jobs/job-runner';
+import { TeacherHandoverModule } from './teacher-handover.module';
 import { TEACHER_HANDOVER_SWEEP_INTERVAL_MS, TEACHER_HANDOVER_SWEEP_JOB, TeacherHandoverSweep } from './teacher-handover.sweep';
 
 function harness(background = true) {
@@ -13,6 +14,10 @@ function harness(background = true) {
 }
 
 describe('the handovers’ sweep', () => {
+  it('is a provider of the handovers’ module, so it is run by the API', () => {
+    expect(Reflect.getMetadata('providers', TeacherHandoverModule)).toContain(TeacherHandoverSweep);
+  });
+
   it('registers itself every minute, leaves the runner on shutdown, and stays out when background jobs are off', () => {
     const on = harness();
     on.sweep.onModuleInit();
