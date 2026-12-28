@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { ApiError, api } from "@/lib/api";
 import type { Absence, AbsenceReason } from "@/lib/cover-types";
 import { AbsenceDialog } from "@/components/cover/absence-dialog";
+import { localParts } from "@/lib/cover-absence-form";
 import { AbsenceRegister } from "./absence-register";
 
 Element.prototype.hasPointerCapture ??= () => false;
@@ -53,6 +54,8 @@ const REASONS: AbsenceReason[] = [
 ];
 
 const local = (date: string, time: string) => new Date(`${date}T${time}:00`).toISOString();
+/** A whole minute a little ahead, for the tests that fix the clock: the end dialog fills in whole minutes. */
+const MINUTE = Math.ceil(Date.now() / 60_000) * 60_000;
 const ONGOING: Absence = {
   id: "a-1",
   userId: "t-anna",
@@ -77,6 +80,10 @@ function wrap(children: React.ReactNode) {
     </QueryClientProvider>,
   );
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -144,6 +151,50 @@ describe("the absence register", () => {
       }),
     );
     expect(toast.success).toHaveBeenCalledWith("Frånvaron är avslutad");
+  });
+
+  /** Opens "Avsluta i förtid" on Anna's absence, once the fields are filled in. */
+  async function openEndDialog(user: ReturnType<typeof userEvent.setup>) {
+    wrap(<AbsenceRegister teachers={TEACHERS} poolCandidates={TEACHERS} />);
+    const row = (await screen.findByText("Anna Lind")).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: /^Avsluta i förtid Anna Lind/ }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByLabelText("Klockan")).not.toHaveValue(""));
+    return dialog;
+  }
+
+  it("ends from the moment of the click when the fields are untouched, and undoes the decisions from that same moment", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 59_000);
+    post
+      .mockRejectedValueOnce(new ApiError(409, "Det finns beslut…", "ABSENCE_HAS_DECISIONS", { count: 1, lessons: 1, passes: 0 }))
+      .mockResolvedValueOnce({ ...ONGOING, phase: "ENDED" });
+    const user = userEvent.setup();
+    const dialog = await openEndDialog(user);
+    vi.setSystemTime(MINUTE + 125_000);
+    await user.click(within(dialog).getByRole("button", { name: "Avsluta" }));
+    const clicked = new Date(MINUTE + 125_000).toISOString();
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-1/end", { at: clicked }));
+    // The second question is answered later: what was counted is what is undone.
+    vi.setSystemTime(MINUTE + 200_000);
+    await user.click(await screen.findByRole("button", { name: "Ångra och avsluta" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith("/api/v1/teacher-absences/a-1/end", { at: clicked, undoDecisions: true }),
+    );
+  });
+
+  it("sends the fields' time, not the click's, once either of them is changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 30_000);
+    post.mockResolvedValue({ ...ONGOING, phase: "ENDED" });
+    const user = userEvent.setup();
+    const dialog = await openEndDialog(user);
+    const filled = localParts(new Date(MINUTE).toISOString());
+    fireEvent.change(within(dialog).getByLabelText("Dag"), { target: { value: "2026-10-02" } });
+    await user.click(within(dialog).getByRole("button", { name: "Avsluta" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-1/end", { at: local("2026-10-02", filled.time) }),
+    );
   });
 
   it("withdraws an absence, asking first to undo what is decided on it", async () => {

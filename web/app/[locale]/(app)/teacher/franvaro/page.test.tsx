@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { ApiError, api } from "@/lib/api";
 import type { Absence } from "@/lib/cover-types";
 import type { MyCover, MyCoverRequest, MyCoverPass } from "@/lib/cover-request-types";
 import { orderRequests } from "@/components/cover/cover-requests-section";
+import { localParts } from "@/lib/cover-absence-form";
 import TeacherCoverPage, { mayWithdraw } from "./page";
 
 Element.prototype.hasPointerCapture ??= () => false;
@@ -56,6 +57,8 @@ vi.mock("@/components/profile-context", () => ({
 }));
 
 const SOON = new Date(Date.now() + 2 * 86_400_000);
+/** A whole minute a little ahead, for the tests that fix the clock: the end dialog fills in whole minutes. */
+const MINUTE = Math.ceil(Date.now() / 60_000) * 60_000;
 const day = SOON.toISOString().slice(0, 10);
 vi.mock("@/lib/queries", () => ({
   useTeacherLessons: () => ({
@@ -164,6 +167,10 @@ function renderPage(seed?: (queryClient: QueryClient) => void) {
     </QueryClientProvider>,
   );
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -293,7 +300,49 @@ describe("/teacher/franvaro", () => {
     expect(within(dialog).queryByRole("combobox", { name: "Lärare" })).not.toBeInTheDocument();
   });
 
+  /** Opens "Avsluta i förtid" on the teacher's own ongoing absence, once the fields are filled in. */
+  async function openEndDialog(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: /^Avsluta i förtid/ }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByLabelText("Klockan")).not.toHaveValue(""));
+    return dialog;
+  }
+
+  it("ends from the moment of the click when the teacher has touched neither field, though the minute has turned since they were filled in", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 59_000);
+    answer(true);
+    post.mockResolvedValue({ ...MINE, phase: "ENDED" });
+    const user = userEvent.setup();
+    renderPage();
+    const dialog = await openEndDialog(user);
+    vi.setSystemTime(MINUTE + 125_000);
+    await user.click(within(dialog).getByRole("button", { name: "Avsluta" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/teacher-absences/a-me/end", { at: new Date(MINUTE + 125_000).toISOString() }),
+    );
+    expect(screen.queryByText("Du kan inte avsluta frånvaron bakåt i tiden.")).not.toBeInTheDocument();
+  });
+
+  it("still refuses a time the teacher has typed that has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 30_000);
+    answer(true);
+    const user = userEvent.setup();
+    renderPage();
+    const dialog = await openEndDialog(user);
+    const typed = localParts(new Date(MINUTE - 5 * 60_000).toISOString());
+    fireEvent.change(within(dialog).getByLabelText("Dag"), { target: { value: typed.date } });
+    fireEvent.change(within(dialog).getByLabelText("Klockan"), { target: { value: typed.time } });
+    await user.click(within(dialog).getByRole("button", { name: "Avsluta" }));
+    expect(await within(dialog).findByText("Du kan inte avsluta frånvaron bakåt i tiden.")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("tells a teacher whose lessons already have cover to ask the school, instead of offering to undo it", async () => {
+    // The middle of a minute, so that none turns between the fields being filled in and the click.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(MINUTE + 30_000);
     answer(true);
     post.mockRejectedValue(new ApiError(409, "…", "ABSENCE_HAS_DECISIONS", { count: 2 }));
     const user = userEvent.setup();
