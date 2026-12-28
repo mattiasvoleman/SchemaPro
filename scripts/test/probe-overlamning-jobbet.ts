@@ -354,8 +354,9 @@ async function main(): Promise<void> {
       // A row moved by hand may be taken by the publication of a changed lesson, as at a teacher change by hand (the spread probe says the same).
       if (!after && moved.has(row.id)) continue;
       assert.ok(after, `${what}: the row of ${row.date} is gone`);
-      if (row.substitute) assert.equal(after.teachers, row.teachers, `${what}: the row of ${row.date}, which a vikarie holds, has other teachers`);
-      if (moved.has(row.id) || row.held || row.substitute || row.status !== 'SCHEDULED' || !row.teachers.includes(s.leaving)) continue;
+      // A vikarie with the leaving teacher gone from the row stands in for them, and it stays. One beside them stands in for somebody else: they are swapped as on any row.
+      if (row.substitute && !row.teachers.includes(s.leaving)) assert.equal(after.teachers, row.teachers, `${what}: the row of ${row.date}, which a vikarie holds, has other teachers`);
+      if (moved.has(row.id) || row.held || row.status !== 'SCHEDULED' || !row.teachers.includes(s.leaving)) continue;
       // The lesson without a post on Fridays clashes with the successor's own and stays.
       if (weekdayOf(row.date) === 5) {
         assert.equal(after.teachers, row.teachers, `${what}: the clashing row of ${row.date} has other teachers`);
@@ -425,7 +426,9 @@ async function main(): Promise<void> {
       await jobs.undo(runId, s.admin);
       const undone = await settled(s);
       assert.equal(undone.status, 'UNDONE', `${undone.errorCode} ${JSON.stringify(undone.errorParams)}`);
-      assert.equal(undone.leftCount, run.leftCount, `Ångra allt left more than the run did: ${JSON.stringify(undone.left)}`);
+      // What the run left with the leaving teacher is back where it started and is not said again: under Ångra allt the list is what could not be put back.
+      assert.deepEqual([undone.leftList, undone.leftCount], ['UNDO', 0], `Ångra allt left something behind: ${JSON.stringify(undone.left)}`);
+      assert.ok(run.leftCount > 0 && run.leftList === 'HANDOVER', 'the school has nothing the run leaves');
       assert.equal(await stateOf(s), before, '(oj-b) Ångra allt did not put it back');
       assert.equal((await noticesOf(s, runId)).length, 4, 'one notice a teacher for each direction');
       await refused('undo again', 'TEACHER_HANDOVER_NOT_UNDOABLE', () => jobs.undo(runId, s.admin));
@@ -466,6 +469,8 @@ async function main(): Promise<void> {
       }
     };
 
+    const writtenItems = (runId: string) => owner.teacherHandoverItem.count({ where: { handoverId: runId, kind: { in: ['POST', 'LESSON', 'CALENDAR_ROW'] } } });
+
     const disturbed = async (suffix: string, at: number, how: 'crash' | 'stop', expected: { seed: number; state: string; rows: number }) => {
       seed = expected.seed;
       const { s } = await prepare(suffix, DATE);
@@ -481,6 +486,7 @@ async function main(): Promise<void> {
       const { runId } = await jobs.start(body, s.admin);
       let run = await settled(s);
       hook = null;
+      const before = await writtenItems(runId);
       if (how === 'crash') {
         assert.equal(run.status, 'FAILED', `step ${at}: ${run.status}`);
         assert.equal(run.errorCode, 'TEACHER_HANDOVER_FAILED');
@@ -494,10 +500,13 @@ async function main(): Promise<void> {
         run = await settled(s);
       }
       assert.equal(run.status, 'DONE', `${how} at ${at}: ${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      // A notice a teacher for each ending that had written something the last notice did not cover: the first one, and the rest after Fortsätt.
+      const written = await writtenItems(runId);
+      const endings = (before > 0 ? 1 : 0) + (written > before ? 1 : 0);
       assert.equal(run.written.rows, expected.rows, `${how} at ${at}: ${run.written.rows} rows, ${expected.rows} without`);
       differences(await comparable(s), expected.state, `${how} at ${at}`);
       assert.deepEqual((await familyNoticesSince(s, since)).map((entry) => entry._count), [1, 1], `${how} at ${at}: each pupil is told once, also across Fortsätt`);
-      assert.equal((await noticesOf(s, runId)).length, 2, `${how} at ${at}: one notice a teacher`);
+      assert.equal((await noticesOf(s, runId)).length, 2 * endings, `${how} at ${at}: a notice a teacher for each ending that wrote something new`);
     };
 
     await check('(oj-c) a crash before any step, continued, comes to the same rows as a run without it', async () => {
@@ -589,7 +598,9 @@ async function main(): Promise<void> {
       const { runId } = await jobs.start(body, s.admin);
       const run = await settled(s);
       assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
-      assert.deepEqual((await rowsOf(s)).map((row) => `${row.id}|${row.teachers}`), before, 'Utkast writes no row before the publication');
+      // Only the rows a vikarie holds, which no publication writes the teachers of, are written by the run.
+      const plain = (rows: readonly Row[]) => rows.filter((row) => !row.substitute).map((row) => `${row.id}|${row.teachers}`);
+      assert.deepEqual(plain(await rowsOf(s)), plain(was), 'Utkast writes no other row before the publication');
       await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
       judge(s, moved, was, await rowsOf(s), '(oj-i)');
       assert.equal((await rowsOf(s)).find((row) => row.id === target.id)?.teachers, `LEAD:${s.successor}`, '(oj-i) the busy row did not follow the publication');
