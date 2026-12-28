@@ -1,6 +1,8 @@
+import { ConflictException } from '@nestjs/common';
 import * as boardRules from '../swaps/board-rules';
 import * as rosters from '../year-rollover/projected-rosters';
 import * as lessonJudge from './lesson-judge';
+import * as schoolWeeks from './school-weeks';
 import { dayRulesBrought, weekRulesOf, type Week, type WeekRules } from './day-rules-week';
 import type { DayEntry } from './lunch-break-reads';
 
@@ -100,5 +102,36 @@ describe('dayRulesBrought: what the week after a restore breaks and the week bef
     expect(await brought(new Map(), new Map())).toEqual([]);
     expect(boardRules.readBoardFacts).not.toHaveBeenCalled();
     expect(tx.studentGroup.findMany).not.toHaveBeenCalled();
+  });
+
+  it('reads the classes as they stand in a year with no roster basis (two steps ahead), and passes on any other failure', async () => {
+    const onIt = week(1, entry('a', '09:00', '10:00'));
+    jest.spyOn(rosters, 'rostersOfYear').mockRejectedValue(new ConflictException());
+    expect(await brought(new Map(), onIt)).toEqual([onRast('7A', 1)]);
+    expect(boardRules.readBoardFacts).toHaveBeenCalledWith(tx, expect.objectContaining({ basis: rosters.CURRENT }));
+    jest.spyOn(rosters, 'rostersOfYear').mockRejectedValue(new Error('the database is gone'));
+    await expect(brought(new Map(), onIt)).rejects.toThrow('the database is gone');
+  });
+
+  it('asks one week at a time: a lesson of the even weeks put on a rast that only the odd weeks took', async () => {
+    const odd: DayEntry = { ...entry('a', '09:00', '10:00'), recurrence: 'ODD_WEEKS' };
+    const even = (start: string, end: string): DayEntry => ({ ...entry('b', start, end), recurrence: 'EVEN_WEEKS' });
+    expect(await brought(week(1, odd, even('12:00', '13:00')), week(1, odd, even('09:00', '10:00')))).toEqual([onRast('7A', 1)]);
+    // Moved to the other weeks, it takes the rast of weeks where it was free.
+    expect(await brought(week(1, odd), week(1, { ...odd, recurrence: 'EVEN_WEEKS' }))).toEqual([onRast('7A', 1)]);
+  });
+
+  it('asks one week at a time of dated lessons: the spring half put on a rast that only the autumn half took', async () => {
+    jest.spyOn(schoolWeeks, 'readYearSchoolDays').mockResolvedValue({ span: { startDate: '2026-08-17', endDate: '2026-10-30' } });
+    const autumn: DayEntry = { ...entry('a', '09:00', '10:00'), startDate: '2026-08-17', endDate: '2026-09-18' };
+    const later = (start: string, end: string): DayEntry => ({ ...entry('b', start, end), startDate: '2026-09-21', endDate: '2026-10-30' });
+    expect(await brought(week(1, autumn, later('12:00', '13:00')), week(1, autumn, later('09:00', '10:00')))).toEqual([onRast('7A', 1)]);
+  });
+
+  it('reads a rast of one weekday on that day alone, and every class of a co-read lesson', async () => {
+    const monday = { ...RAST, dayOfWeek: 1 };
+    expect(await brought(new Map(), week(2, entry('a', '09:00', '10:00')), { rasts: [monday] })).toEqual([]);
+    expect(await brought(new Map(), week(1, entry('a', '09:00', '10:00', ['7A', '8B'])), { rasts: [monday] })).toEqual([onRast('7A', 1), onRast('8B', 1)]);
+    expect(await brought(new Map(), week(3, entry('a', '09:00', '10:00')), { rasts: [{ ...RAST, dayOfWeek: 3 }] })).toEqual([onRast('7A', 3)]);
   });
 });

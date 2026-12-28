@@ -3,12 +3,14 @@ import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { readBoardFacts } from '../swaps/board-rules';
 import { CURRENT, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
+import { capWeeksFor, capWeeksOfYear, isDatedLesson, runsInCapWeek, type CapWeek } from './board-day-cap';
 import { rastBlocksOf } from './board-rasts';
 import { ConflictReads } from './conflict-reads';
 import { dayCapBrought, dayCapOf, LESSON_ON_RAST, readCapDays, type DayRuleWarning } from './day-rules-judge';
 import { gradeNumberingOf, SCHOOL_WEEKDAYS } from './lesson-judge';
 import { type DayEntry, readsOfTransaction, readStandingDays } from './lunch-break-reads';
 import type { RastRow } from './rasts-for-span';
+import { readYearSchoolDays } from './school-weeks';
 
 /*
  * RASTERNA OCH DAGSTAKET, OF A WHOLE WEEK: for a write that lays many lessons and asks no judge of them (a restore of a version). The week is read before the
@@ -53,8 +55,27 @@ interface Taken {
   rast: string;
   from: string;
   to: string;
-  /** The minutes of the rast that a lesson of the group lies on. */
-  minutes: Set<number>;
+}
+
+/** A lesson that lies on a rast of one of its groups, and the minutes of the rast it lies on. */
+interface OnRast {
+  key: string;
+  entry: DayEntry;
+  from: number;
+  to: number;
+  taken: Taken;
+}
+
+/** The minutes of each rast that are taken in the week. */
+function minutesIn(lying: readonly OnRast[], week: CapWeek): Map<string, Set<number>> {
+  const minutes = new Map<string, Set<number>>();
+  for (const { key, entry, from, to, taken } of lying) {
+    if (!runsInCapWeek(entry, week, taken.day)) continue;
+    let held = minutes.get(key);
+    if (!held) minutes.set(key, (held = new Set()));
+    for (let minute = from; minute < to; minute += 1) held.add(minute);
+  }
+  return minutes;
 }
 
 async function rastsBrought(tx: PrismaClient, user: AuthenticatedUser, rules: WeekRules, before: Week, after: Week): Promise<DayRuleWarning[]> {
@@ -77,8 +98,8 @@ async function rastsBrought(tx: PrismaClient, user: AuthenticatedUser, rules: We
     weekday: 1,
   });
 
-  const takenIn = (week: Week): Map<string, Taken> => {
-    const taken = new Map<string, Taken>();
+  const onRasts = (week: Week): OnRast[] => {
+    const lying: OnRast[] = [];
     for (const [day, entries] of week) {
       const blocksOf = new Map<string, ReturnType<typeof rastBlocksOf>>();
       for (const entry of entries) {
@@ -92,20 +113,34 @@ async function rastsBrought(tx: PrismaClient, user: AuthenticatedUser, rules: We
           for (const block of blocks) {
             const from = Math.max(entry.startMinutes, block.start);
             const to = Math.min(entry.endMinutes, block.end);
-            if (from >= to) continue;
-            const key = `${groupId}|${day}|${block.name}|${block.from}`;
-            const held = taken.get(key) ?? { groupId, day, rast: block.name, from: block.from, to: block.to, minutes: new Set<number>() };
-            for (let minute = from; minute < to; minute += 1) held.minutes.add(minute);
-            taken.set(key, held);
+            if (from < to) lying.push({ key: `${groupId}|${day}|${block.name}|${block.from}`, entry, from, to, taken: { groupId, day, rast: block.name, from: block.from, to: block.to } });
           }
         }
       }
     }
-    return taken;
+    return lying;
   };
+  const now = onRasts(after);
+  if (now.length === 0) return [];
+  const had = onRasts(before);
 
-  const had = takenIn(before);
-  const brought = [...takenIn(after)].filter(([key, now]) => [...now.minutes].some((minute) => !had.get(key)?.minutes.has(minute))).map(([, now]) => now);
+  // Asked one week at a time, as the day cap is: an odd week's lesson on a rast is no reason to say nothing of the even week's, nor the autumn's of the spring's.
+  const lessons = [...had, ...now].map((lying) => lying.entry);
+  const year = lessons.some(isDatedLesson) ? await readYearSchoolDays(tx, rules.academicYearId) : null;
+  const found = new Map<string, Taken>();
+  for (const week of capWeeksFor(lessons, () => (year ? capWeeksOfYear(year) : null))) {
+    const minutesBefore = minutesIn(had, week);
+    for (const lying of now) {
+      if (found.has(lying.key) || !runsInCapWeek(lying.entry, week, lying.taken.day)) continue;
+      const held = minutesBefore.get(lying.key);
+      for (let minute = lying.from; minute < lying.to; minute += 1) {
+        if (held?.has(minute)) continue;
+        found.set(lying.key, lying.taken);
+        break;
+      }
+    }
+  }
+  const brought = [...found.values()];
   if (brought.length === 0) return [];
   const named = await tx.studentGroup.findMany({ where: { id: { in: [...new Set(brought.map((taken) => taken.groupId))] } }, select: { id: true, name: true } });
   const names = new Map(named.map((group) => [group.id, group.name]));
