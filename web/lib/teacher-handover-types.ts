@@ -189,6 +189,8 @@ export interface HandoverLeftRow {
   subjectName: string | null;
   groupName: string | null;
   date: string | null;
+  /** A förlagd lesson left with the leaving teacher for a reason Generera refuses it on: the year is refused while it stands. */
+  generateRefused: boolean;
 }
 
 export type HandoverStatus = "PENDING" | "RUNNING" | "STOPPING" | "DONE" | "STOPPED" | "FAILED" | "UNDOING" | "UNDONE";
@@ -205,6 +207,9 @@ export interface HandoverRunData {
   total: number;
   done: number;
   written: { posts: number; lessons: number; rows: number };
+  /** Which list `left` and `leftCount` are: what stays with the leaving teacher, or, once Ångra allt has begun, what could not be put back (it is with the successor). */
+  leftList: "HANDOVER" | "UNDO";
+  /** All of the list; `left` is its first rows, no more than the gateway lists. */
   leftCount: number;
   left: HandoverLeftRow[];
   errorCode: string | null;
@@ -216,6 +221,8 @@ export interface HandoverRunData {
   versionId: string | null;
   canContinue: boolean;
   canUndo: boolean;
+  /** Why `canUndo` is false although the run wrote something: a later handover has taken over what this one gave. */
+  undoRefused: { code: string; params: Record<string, string | number>; message: string } | null;
   mode: HandoverMode;
   publishedSince: HandoverMode | null;
   staying: HandoverStaying;

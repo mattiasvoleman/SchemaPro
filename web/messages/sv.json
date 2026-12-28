@@ -14333,6 +14333,7 @@
       "leftMore": "och {count} till.",
       "leftPost": "{subject} i {group}",
       "leftDated": "{subject} i {group}, {date}",
+      "generateRefused": "Lektionen är förlagd: Generera nekas så länge den ligger kvar.",
       "stayingNote": "Byts för hand:",
       "staying": {
         "duties": "{count, plural, one {# uppdrag} other {# uppdrag}}",
@@ -14372,6 +14373,7 @@
       "PLANNED_LOAD_WHOLE_YEAR": "{posts, plural, one {# post saknar datum för bytet i den planerade tjänsten, så hela årets tid räknas på efterträdaren.} other {# poster saknar datum för bytet i den planerade tjänsten, så hela årets tid räknas på efterträdaren.}}",
       "CUT_LESSONS_KEPT": "{count, plural, one {# lektion delas vid datumet. Generera behåller båda delarna där de står.} other {# lektioner delas vid datumet. Generera behåller båda delarna där de står.}}",
       "PLACED_LESSONS": "{count, plural, one {# förlagd lektion delas också. Generera eller Skriv in det före datumet skriver den hel.} other {# förlagda lektioner delas också. Generera eller Skriv in det före datumet skriver dem hela.}}",
+      "PLACED_LESSON_REFUSES_GENERATE": "{count, plural, one {# förlagd lektion står kvar hos den som lämnar. Generera nekas så länge den ligger kvar.} other {# förlagda lektioner står kvar hos den som lämnar. Generera nekas så länge de ligger kvar.}}",
       "BLOCK_LESSONS": "{count, plural, one {# lektion hör till ett block.} other {# lektioner hör till block.}}",
       "PARKED_LESSONS": "{count, plural, one {# parkerad lektion går med.} other {# parkerade lektioner går med.}}",
       "SUCCESSOR_ALREADY_ON": "{count, plural, one {Efterträdaren står redan på # lektion och blir ensam ordinarie på den.} other {Efterträdaren står redan på # lektioner och blir ordinarie på dem.}}",

@@ -96,8 +96,8 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "run1", academicYearId: "y1", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 2, lessons: 3, rows: 12 }, leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null }], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, mode: "DRAFT", publishedSince: null,
+  written: { posts: 2, lessons: 3, rows: 12 }, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, mode: "DRAFT", publishedSince: null,
   staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 
@@ -212,26 +212,45 @@ describe("Överlämna", () => {
     expect(state.asked).toEqual([{ change: "teacherHandoverUndo", academicYearId: "y1" }]);
   });
 
-  it("after Ångra allt says only what could not be put back, not what the handover itself left", async () => {
+  it("after Ångra allt heads the list as what could not be put back, and says when the gateway has capped it", async () => {
     state.run = run({
       status: "UNDONE",
       undoing: true,
       canUndo: false,
-      leftCount: 2,
-      left: [
-        { kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null },
-        { kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12" },
-      ],
+      leftList: "UNDO",
+      leftCount: 3,
+      left: [{ kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12", generateRefused: false }],
     });
     show();
-    expect(await screen.findByText("teacherHandover.run.notBackCount(1)")).toBeInTheDocument();
+    expect(await screen.findByText("teacherHandover.run.notBackCount(3)")).toBeInTheDocument();
+    expect(screen.getByText("teacherHandover.run.notBack")).toBeInTheDocument();
     expect(screen.getByText(/run\.leftDated\(Slöjd\|7B\|12 januari( 2027)?\): teacherHandover\.reason\.HELD/)).toBeInTheDocument();
-    expect(screen.queryByText(/Bild\|9C/)).not.toBeInTheDocument();
+    expect(screen.getByText("teacherHandover.run.leftMore(2)")).toBeInTheDocument();
     expect(screen.queryByText("teacherHandover.run.left")).not.toBeInTheDocument();
   });
 
+  it("takes the heading from the list the gateway names, not from the run's state", async () => {
+    state.run = run({ status: "UNDOING", undoing: false, canUndo: false, leftList: "UNDO" });
+    show();
+    expect(await screen.findByText("teacherHandover.run.phase.UNDOING")).toBeInTheDocument();
+    expect(screen.queryByText("teacherHandover.run.left")).not.toBeInTheDocument();
+  });
+
+  it("says under a förlagd lesson that was left that Generera is refused", async () => {
+    state.run = run({ left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: true }] });
+    show();
+    expect(await screen.findByText("teacherHandover.run.generateRefused")).toBeInTheDocument();
+  });
+
+  it("says why Ångra allt is not offered when a later handover has taken over", async () => {
+    state.run = run({ canUndo: false, undoRefused: { code: "TEACHER_HANDOVER_TAKEN_OVER_LATER", params: { posts: "9C Bild" }, message: "En senare överlämning har tagit över 9C Bild. Ångra den först." } });
+    show();
+    expect(await screen.findByText(/TEACHER_HANDOVER_TAKEN_OVER_LATER|En senare överlämning har tagit över 9C Bild/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "teacherHandover.run.undo" })).not.toBeInTheDocument();
+  });
+
   it("says nothing was left behind by an undo that put everything back", async () => {
-    state.run = run({ status: "UNDONE", undoing: true, canUndo: false });
+    state.run = run({ status: "UNDONE", undoing: true, canUndo: false, leftList: "UNDO", leftCount: 0, left: [] });
     show();
     expect(await screen.findByText("teacherHandover.run.undone")).toBeInTheDocument();
     expect(screen.queryByText(/run\.(left|notBack)/)).not.toBeInTheDocument();

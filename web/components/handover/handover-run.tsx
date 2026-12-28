@@ -45,11 +45,8 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
   const error = run.errorCode ? (problemSentence(run.errorCode, run.errorParams, tCommon) ?? run.error) : null;
   const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
   const byHand = BY_HAND.filter(([kind]) => run.staying[kind] > 0);
-  // Once Ångra allt has begun, what the handover itself left is no news: it is all with the leaving teacher. What matters is what could not be put back (UNDO_LEFT), which is
-  // NOT with them. The gateway lists both in one list and counts both in `leftCount`, so the count of an undo is the rows of its own.
-  const undo = run.undoing || undone;
-  const rows = run.left.filter((row) => (row.kind === "UNDO_LEFT") === undo);
-  const rowsCount = undo ? rows.length : run.leftCount;
+  // The gateway says which list it sends: what stays with the leaving teacher, or, once Ångra allt has begun, what could not be put back, which is NOT with them.
+  const undo = run.leftList === "UNDO";
   const named = (row: HandoverRunData["left"][number]) => {
     if (!row.subjectName || !row.groupName) return null;
     return row.date
@@ -88,18 +85,23 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
         </Notice>
       ) : null}
 
-      {!active && rowsCount > 0 ? (
+      {!active && run.leftCount > 0 ? (
         <div className="space-y-1">
           <h3 className="text-sm font-semibold">{t(undo ? "run.notBack" : "run.left")}</h3>
-          <p className="text-sm">{t(undo ? "run.notBackCount" : "run.leftCount", { count: rowsCount })}</p>
+          <p className="text-sm">{t(undo ? "run.notBackCount" : "run.leftCount", { count: run.leftCount })}</p>
           <ul className="list-disc space-y-0.5 pl-5 text-sm">
-            {rows.map((row, index) => {
+            {run.left.map((row, index) => {
               const what = named(row);
               const why = t(`reason.${leftReason(row.reason)}`);
-              return <li key={index}>{what ? `${what}: ${why}` : why}</li>;
+              return (
+                <li key={index}>
+                  {what ? `${what}: ${why}` : why}
+                  {row.generateRefused ? <span className="block text-muted-foreground">{t("run.generateRefused")}</span> : null}
+                </li>
+              );
             })}
           </ul>
-          {!undo && run.leftCount > rows.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - rows.length })}</p> : null}
+          {run.leftCount > run.left.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - run.left.length })}</p> : null}
         </div>
       ) : null}
       {!active && !undone && byHand.length > 0 ? (
@@ -116,6 +118,8 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
           .
         </p>
       ) : null}
+
+      {writable && !active && run.undoRefused ? <p className="max-w-prose text-sm">{problemSentence(run.undoRefused.code, run.undoRefused.params, tCommon) ?? run.undoRefused.message}</p> : null}
 
       {writable ? (
         <div className="flex flex-wrap items-center gap-2" data-writes="PLANERING SCHEMALAGGNING">

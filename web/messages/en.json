@@ -14333,6 +14333,7 @@
       "leftMore": "and {count} more.",
       "leftPost": "{subject} in {group}",
       "leftDated": "{subject} in {group}, {date}",
+      "generateRefused": "The lesson is placed: Generate is refused while it stands.",
       "stayingNote": "To change by hand:",
       "staying": {
         "duties": "{count, plural, one {# duty} other {# duties}}",
@@ -14372,6 +14373,7 @@
       "PLANNED_LOAD_WHOLE_YEAR": "{posts, plural, one {# post has no date for the change in the planned load, so the whole year's time is counted on the successor.} other {# posts have no date for the change in the planned load, so the whole year's time is counted on the successor.}}",
       "CUT_LESSONS_KEPT": "{count, plural, one {# lesson is cut at the date. Generate keeps both parts where they stand.} other {# lessons are cut at the date. Generate keeps both parts where they stand.}}",
       "PLACED_LESSONS": "{count, plural, one {# placed lesson is cut too. Generate or writing it in before the date writes it whole.} other {# placed lessons are cut too. Generate or writing them in before the date writes them whole.}}",
+      "PLACED_LESSON_REFUSES_GENERATE": "{count, plural, one {# placed lesson stays with the leaving teacher. Generate is refused while it stands.} other {# placed lessons stay with the leaving teacher. Generate is refused while they stand.}}",
       "BLOCK_LESSONS": "{count, plural, one {# lesson belongs to a block.} other {# lessons belong to blocks.}}",
       "PARKED_LESSONS": "{count, plural, one {# parked lesson goes along.} other {# parked lessons go along.}}",
       "SUCCESSOR_ALREADY_ON": "{count, plural, one {The successor is already on # lesson and becomes its own teacher.} other {The successor is already on # lessons and becomes their teacher.}}",
