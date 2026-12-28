@@ -84,6 +84,8 @@ export interface FirstScheduleDoors {
    * written; null, anything else, which ends the run.
    */
   recover(failure: unknown): 'REFUSED' | 'CHANGED' | null;
+  /** Whether an unrecovered failure of the last step only leaves the rooms: everything the run was asked for is laid by then. False: it ends the run, as in any other step. */
+  leaveRooms(failure: unknown): boolean;
   /** The school has said stop, or the run is no longer this process's: asked between steps. */
   stopAsked(): boolean;
   /** Said before each step: the row's progress. */
@@ -386,8 +388,7 @@ async function makeRoom(doors: FirstScheduleDoors, learnt: Learnt, deadline: num
 
 /**
  * A ROOM FOR WHAT WAS LAID WITHOUT ONE, last of all. The fill takes a time only with a room for it, but *Gör plats* lays a brick without one where none was free then, and a
- * later step may have freed one; measured (M15), a run left 6 to 10 lessons so and a room was found for some of them. A lesson keeps its time: only the room is written, and
- * only on the run's own lessons. One that has none to take stays without.
+ * later step may have freed one. A lesson keeps its time: only the room is written, and only on the run's own lessons. One that has none to take stays without.
  */
 async function giveRooms(doors: FirstScheduleDoors, deadline: number): Promise<void> {
   const lessons = await doors.roomless();
@@ -445,7 +446,14 @@ export async function runFirstSchedule(doors: FirstScheduleDoors, options: { pas
     await phase();
   }
   // Also when the phases above laid everything: what they laid may stand without a room.
-  if (!doors.stopAsked()) await giveRooms(doors, doors.now() + (options.giveRoomsMs ?? GIVE_ROOMS_MS));
+  if (!doors.stopAsked()) {
+    try {
+      await giveRooms(doors, doors.now() + (options.giveRoomsMs ?? GIVE_ROOMS_MS));
+    } catch (failure) {
+      // The lessons are laid: a step that only adds to them does not make the run a failed one, nor take the list of what is left with it.
+      if (!doors.leaveRooms(failure)) throw failure;
+    }
+  }
   const view = await doors.read();
   const leftover = leftoverOf(view.bricks, learnt);
   return { ended: doors.stopAsked() ? 'ASKED' : leftover.length === 0 ? 'ALL_LAID' : 'NOTHING_MORE', leftover, laid: view.laid, lessons: view.lessons };

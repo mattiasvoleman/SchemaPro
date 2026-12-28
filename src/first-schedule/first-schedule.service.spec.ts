@@ -109,6 +109,7 @@ function harness(config?: { background?: boolean }): Harness {
     roomless: jest.fn(async () => []),
     giveRoom: jest.fn(),
     recover: () => null,
+    leaveRooms: () => false,
     stopAsked: () => controls.at(-1)?.stopping ?? false,
     step: jest.fn(),
     now: () => Date.now(),

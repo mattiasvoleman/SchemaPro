@@ -6,8 +6,9 @@ import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { GrundschemaDigests } from '../calendar/grundschema-state';
 import type { SwapProposalView } from '../swaps/swaps.service';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { LESSON_NOT_FOUND } from '../common/problems';
+import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, PUBLICATION_TRIES, RunGone, strangersBeside, waitedOutPublication, type RunControl, type RunState } from './first-schedule.writer';
 
@@ -429,6 +430,17 @@ describe('a room for what the run laid without one', () => {
     expect(h.release.handOverIn).not.toHaveBeenCalled();
   });
 
+  it('waits out a publication that holds the school’s lock', async () => {
+    const before = digests('before', { mine: lesson('1') });
+    const h = primed(before, digests('after', { mine: lesson('2') }));
+    // The first try was rolled back: the second one reads what stood before it again.
+    const answers = [rows(before), rows(before), rows(digests('after', { mine: lesson('2') }))];
+    h.tx.$queryRaw.mockImplementation(async (query: { strings: readonly string[] }) => (query.strings?.join('?').includes('WITH lesson') ? answers.shift() : []));
+    h.masters.updateIn.mockRejectedValueOnce(new ConflictException({ message: 'Publicering pågår.', code: PUBLISH_IN_PROGRESS }));
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), control()).giveRoom(at)).resolves.toBe(true);
+    expect(h.masters.updateIn).toHaveBeenCalledTimes(2);
+  });
+
   it('writes nothing when no room is free and allowed', async () => {
     const h = harness();
     h.whatFits.roomChoices.mockResolvedValue({ rooms: [{ state: 'BUSY', rank: null, roomId: 'taken' }, { state: 'FREE', rank: null, roomId: 'not-allowed' }] });
@@ -453,6 +465,25 @@ describe('a room for what the run laid without one', () => {
     await expect(h.writer.doorsFor(state, control()).giveRoom(at)).resolves.toBe(false);
     expect(h.masters.updateIn).not.toHaveBeenCalled();
     expect(state.boardState).toBe('before');
+  });
+
+  it('leaves the rooms at a failure nobody answered with, and ends the run at a refusal or when the run is gone', () => {
+    const doors = harness().writer.doorsFor(stateOf(), control());
+    expect(doors.leaveRooms(new Error('Transaction already closed'))).toBe(true);
+    expect(doors.leaveRooms(new RunGone())).toBe(false);
+    expect(doors.leaveRooms(new ConflictException({ message: 'x', code: DIRECT_REACH_UNANSWERED }))).toBe(false);
+    expect(doors.leaveRooms(new ForbiddenException())).toBe(false);
+  });
+
+  it('writes nothing when the stop came while the field was asked', async () => {
+    const h = primed(digests('before', { mine: lesson('1') }), digests('after', { mine: lesson('2') }));
+    const signals = control();
+    h.whatFits.roomChoices.mockImplementation(async () => {
+      signals.stopping = true;
+      return choices;
+    });
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), signals).giveRoom(at)).resolves.toBe(false);
+    expect(h.masters.updateIn).not.toHaveBeenCalled();
   });
 });
 

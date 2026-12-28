@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BoardFillService, type FillProposal } from '../board-fill/board-fill.service';
@@ -14,6 +14,7 @@ import { WhatFitsService } from '../calendar/what-fits.service';
 import { LESSON_NOT_FOUND } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
+import { errorName } from '../jobs/job-runner';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { abandonedAt } from '../optimization/generate-runs';
 import { enterGrundschemaWrite, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
@@ -114,6 +115,8 @@ interface Pending {
  */
 @Injectable()
 export class FirstScheduleWriter {
+  private readonly logger = new Logger(FirstScheduleWriter.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tray: BoardTrayService,
@@ -146,8 +149,9 @@ export class FirstScheduleWriter {
       makeRoom: (brick, time) => this.makeRoom(state, brick, time),
       writeRoom: (brick, proposal) => waitedOutPublication(() => this.writeRoom(state, brick, proposal), stopAsked),
       roomless: () => this.roomless(state),
-      giveRoom: (lesson) => waitedOutPublication(() => this.giveRoom(state, lesson), stopAsked),
+      giveRoom: (lesson) => waitedOutPublication(() => this.giveRoom(state, lesson, stopAsked), stopAsked),
       recover: recoverOf,
+      leaveRooms: (failure) => this.leaveRooms(state, failure),
       stopAsked,
       step: (at) => this.step(state, control, at),
       now: () => Date.now(),
@@ -276,7 +280,7 @@ export class FirstScheduleWriter {
    * The room the lesson's own field shows first (*Välj sal*: free at the time, allowed by the subject's and the salsregler's rules, the best fit), written as a person writes it,
    * and judged as a machine's proposal. Chosen outside the write and judged inside it: a room taken meanwhile is refused.
    */
-  private async giveRoom(state: RunState, lesson: RoomlessLesson): Promise<boolean> {
+  private async giveRoom(state: RunState, lesson: RoomlessLesson, stopAsked: () => boolean): Promise<boolean> {
     const question = { lessonId: lesson.lessonId, dayOfWeek: lesson.dayOfWeek, startTime: clockOf(lesson.startMinutes) };
     const choices = await this.whatFits.roomChoices(question, state.user).catch((error: unknown) => {
       // Taken away since the run read its own: nothing to give a room to, and no reason to end the run.
@@ -284,7 +288,8 @@ export class FirstScheduleWriter {
       throw error;
     });
     const roomId = choices?.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId;
-    if (roomId === undefined) return false;
+    // A stop that came while the field was asked writes nothing, as between every other question of the run and its write.
+    if (roomId === undefined || stopAsked()) return false;
     const { write, commit } = this.writeOf(state);
     const given = await this.prisma.withRls(
       state.user,
@@ -300,6 +305,16 @@ export class FirstScheduleWriter {
     );
     commit();
     return given;
+  }
+
+  /**
+   * A failure of the last step that no answer of the services stands behind (a transaction that timed out, a lost connection) leaves the rooms and is logged. A refusal still ends
+   * the run with its code, and so does a run that is no longer this attempt's.
+   */
+  private leaveRooms(state: RunState, failure: unknown): boolean {
+    if (failure instanceof RunGone || failure instanceof HttpException) return false;
+    this.logger.warn(`First schedule left the rooms [runId=${state.runId}, ${errorName(failure)}]`);
+    return true;
   }
 
   /** The row's progress, and a sign of life; reads the school's stop off the row. A row that is not this attempt's any more ends the run. */
