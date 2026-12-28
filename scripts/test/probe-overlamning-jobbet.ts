@@ -18,7 +18,8 @@
  *   (oj-f) efterträdaren inaktiveras mitt i: steget faller med en kod, och *Fortsätt* går efter att personen finns igen;
  *   (oj-g) en post ur ett annat läsår på körningens rad nekas av steget, och inget av steget sparas;
  *   (oj-h) starten nekas när något har ändrats sedan *Pröva*, när Generera räknar och för en annan skola;
- *   (oj-i) Utkast: inga pass byter lärare förrän publiceringen; efter den gäller samma regler, och *Ångra allt* plus publicering ger passen tillbaka.
+ *   (oj-i) Utkast: inga pass byter lärare förrän publiceringen; efter den gäller samma regler, och *Ångra allt* plus publicering ger passen tillbaka;
+ *   (oj-j) en klippt lektion som skrevs från en förläggning, ensam eller i ett blockkort, tar förläggningen med sig, så att Generera inte nekas; *Ångra allt* lägger tillbaka den.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -26,6 +27,7 @@ import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 import { HttpException, Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { throwError } from 'rxjs';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarService } from '../../src/calendar/calendar.service';
@@ -35,6 +37,7 @@ import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.se
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
 import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { DraftService } from '../../src/publication/draft.service';
@@ -187,6 +190,12 @@ async function main(): Promise<void> {
   const reach = new DirectReachService(api);
   const handovers = new TeacherHandoverService(api, masters);
   const jobs = new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, new TeacherHandoverSweep(api));
+  const proxy = new OptimizationProxyService(
+    api,
+    { post: () => throwError(() => new Error('engine stub')), get: () => throwError(() => new Error('engine stub')) } as never,
+    { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 1 }) } as never,
+    masters,
+  );
 
   /** What a check does before a step of the run is written: crash, stop, or ask another writer. */
   let hook: ((index: number, runId: string) => Promise<void>) | null = null;
@@ -567,6 +576,62 @@ async function main(): Promise<void> {
       }
       // What the publications lay again where a moved row was taken has no successor on it.
       for (const row of back) if (!then.has(row.id)) assert.ok(!row.teachers.includes(s.successor) || row.lesson === null, `(oj-i) a row laid on ${row.date} has the successor`);
+    });
+    await check('(oj-j) a lesson written from a förläggning that the run cuts takes the förläggning with it, so Generera is not refused; Ångra allt lays it back', async () => {
+      const s = await givenSchool(owner, 'j', DATE);
+      // The matte post asks one lesson, written from a förläggning on Monday; and a block of spanska (the leaving teacher's) and tyska, written from the block's förläggning on Thursday.
+      const matte = s.posts[0]!;
+      await owner.teachingRequirement.update({ where: { id: matte }, data: { lessonsPerWeek: 1 } });
+      await owner.masterLesson.deleteMany({ where: { academicYearId: s.yearId, startDate: { not: null } } });
+      const written = await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, isGenerated: true } });
+      await owner.masterLesson.update({ where: { id: written.id }, data: { isLocked: true, fromPlacement: true } });
+      await owner.teachingRequirementPlacement.create({ data: { schoolId: s.schoolId, requirementId: matte, dayOfWeek: 1, startTime: time('08:00'), minutes: 60, roomId: written.roomId, recurrence: 'ALL_WEEKS' } });
+      const block = await owner.teachingBlock.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${MARKER} språk` } });
+      const rooms = await owner.room.findMany({ where: { schoolId: s.schoolId }, orderBy: { name: 'asc' } });
+      const card: { requirementId: string; roomId: string }[] = [];
+      // Two classes in the block: 7A has spanska, 7B tyska, in the same hour.
+      const otherClass = (await owner.studentGroup.findFirstOrThrow({ where: { academicYearId: s.yearId, id: { not: written.studentGroupId } } })).id;
+      for (const [name, teacherId, room, groupId] of [['spanska', s.leaving, rooms[1]!, written.studentGroupId], ['tyska', s.other, rooms[2]!, otherClass]] as const) {
+        const subject = await owner.subject.create({ data: { schoolId: s.schoolId, name: `${MARKER}-j ${name}` } });
+        const post = await owner.teachingRequirement.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: groupId, subjectId: subject.id, teacherId, lessonsPerWeek: 1, minutesPerLesson: 60, blockId: block.id } });
+        await owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: subject.id, studentGroupId: groupId, teacherId, roomId: room.id, dayOfWeek: 4, startTime: time('13:00'), endTime: time('14:00'), isLocked: true, isGenerated: true, fromPlacement: true } });
+        card.push({ requirementId: post.id, roomId: room.id });
+      }
+      await owner.teachingBlockPlacement.create({
+        data: { schoolId: s.schoolId, academicYearId: s.yearId, blockId: block.id, dayOfWeek: 4, startTime: time('13:00'), minutes: 60, rooms: { create: card.map((row) => ({ school: { connect: { id: s.schoolId } }, requirement: { connect: { id_schoolId: { id: row.requirementId, schoolId: s.schoolId } } }, room: { connect: { id_schoolId: { id: row.roomId, schoolId: s.schoolId } } } })) } },
+      });
+      await layOut(s);
+      await reach.acknowledge(s.admin);
+
+      const placements = async () =>
+        JSON.stringify({
+          rows: await owner.teachingRequirementPlacement.findMany({ where: { schoolId: s.schoolId }, select: { id: true, requirementId: true, dayOfWeek: true, startTime: true, minutes: true, roomId: true, recurrence: true, teacherId: true }, orderBy: { id: 'asc' } }),
+          cards: await owner.teachingBlockPlacement.findMany({ where: { schoolId: s.schoolId }, select: { id: true, blockId: true, dayOfWeek: true, startTime: true, minutes: true, recurrence: true, rooms: { select: { id: true, requirementId: true, roomId: true }, orderBy: { id: 'asc' } } }, orderBy: { id: 'asc' } }),
+          lessons: await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, select: { id: true, startDate: true, endDate: true, isGenerated: true, fromPlacement: true, isLocked: true, teacherId: true }, orderBy: { id: 'asc' } }),
+        });
+      /** Generera's read of the year, up to the engine: a refusal of the placements is answered without asking it. */
+      const generate = async (what: string) => {
+        const answer = await proxy.triggerScheduling(s.yearId, s.admin).then(
+          (value: unknown) => JSON.stringify(value),
+          (error: { response?: { code?: string } }) => error.response?.code,
+        );
+        assert.equal(answer, 'ENGINE_UNAVAILABLE', `${what}: Generera did not reach the engine: ${answer}`);
+      };
+      await generate('(oj-j) before');
+      const before = await placements();
+      const { body } = await startBody(s);
+      const { runId } = await jobs.start(body, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      assert.equal(await owner.teachingRequirementPlacement.count({ where: { schoolId: s.schoolId } }), 0, 'the förläggning of the cut lesson stands');
+      assert.equal(await owner.teachingBlockPlacement.count({ where: { schoolId: s.schoolId } }), 0, 'the förläggning of the cut card stands');
+      assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId, fromPlacement: true } }), 0, 'a half of a cut lesson is still written from a förläggning');
+      await generate('(oj-j) after the run');
+      await jobs.undo(runId, s.admin);
+      const undone = await settled(s);
+      assert.equal(undone.status, 'UNDONE', `${undone.errorCode} ${JSON.stringify(undone.errorParams)}`);
+      assert.equal(await placements(), before, `(oj-j) Ångra allt did not put the förläggningar back: ${JSON.stringify(undone.left)}`);
+      await generate('(oj-j) after Ångra allt');
     });
   } finally {
     hook = null;

@@ -80,6 +80,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/resources/subjects.service.ts': 'one subject: one statement for each key',
   'src/schedule-exchange/exchange.service.ts': 'writes lessons (templates) whose keys are to classes, subjects and people, not to a dated lesson',
   'src/swaps/swaps.service.ts': 'updates only: no key to a lesson is written',
+  'src/teacher-handover/teacher-handover.placements.ts': "a handover's step: the two flags of the lessons the step cut, and the förläggningar they were written from: a few rows",
   'src/teacher-handover/teacher-handover.run.ts': "a handover's step: the teacher rows of one group's dated lessons (one post's year, a block card's posts together), two statements by the set: some hundreds of rows (follow-up if a step grows: the renewal right before them)",
   'src/users/users.service.ts': "a person removed: one cascade statement for each key of the person, read once each (a bulk removal is at most some hundreds of persons)",
 };

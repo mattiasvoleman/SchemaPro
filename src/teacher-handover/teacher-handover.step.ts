@@ -25,6 +25,7 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { handoverDutyRow, handoverShiftRow, judgePostsOfHandover, yearDaysReader } from './handover-load';
 import { cutOfLesson, handoverPost, postRoles, teachersAfter, twiceOnPost, type LessonCut } from './handover-plan';
 import { postKeyOf, postKeysOfLesson, type HandoverGroup } from './teacher-handover.groups';
+import { takePlacements } from './teacher-handover.placements';
 import {
   classifyDatedRows,
   hasOtherLead,
@@ -450,6 +451,16 @@ async function writeGroupLessons(
       halves.set(id, { id: split.middle.id, cutFrom: cut.cutFrom, wasGenerated: wasGenerated.get(id)! });
     }
   }
+  // A cut lesson that was written from a förläggning is the school's from here: its förläggning goes, or Generera would lay it beside the two halves (teacher-handover.placements.ts).
+  const cutNow =
+    halves.size === 0
+      ? []
+      : await tx.masterLesson.findMany({
+          where: { id: { in: [...halves.keys()] } },
+          select: { id: true, studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, fromPlacement: true },
+          orderBy: { id: 'asc' },
+        });
+  const taken = await takePlacements(tx, run, cutNow);
   const targetOf = (id: string): string => halves.get(id)?.id ?? id;
   for (const { lesson, cut } of going) {
     const target = targetOf(lesson.id);
@@ -467,12 +478,16 @@ async function writeGroupLessons(
         at: placeOf(lesson),
         b: { from: lessonRole(lesson, run.fromId), to: lessonRole(lesson, run.toId) },
         a: { from: lessonRole(next, run.fromId), to: lessonRole(next, run.toId) },
+        ...taken.get(lesson.id),
       },
     });
   }
   const goingIds = new Set(going.map(({ lesson }) => lesson.id));
   for (const [id, half] of halves) {
-    if (!goingIds.has(id)) items.push({ kind: 'LESSON', refId: id, newRefId: half.id, wrote: { g, cut: half.cutFrom, gen: half.wasGenerated, at: null, b: null, a: null } });
+    if (goingIds.has(id)) continue;
+    // A card's sibling only cut: where it stood, so that *Ångra allt* gives the machine's lesson back only where nobody has moved it since.
+    const stood = cutNow.find((row) => row.id === id);
+    items.push({ kind: 'LESSON', refId: id, newRefId: half.id, wrote: { g, cut: half.cutFrom, gen: half.wasGenerated, at: stood ? placeOf(stood) : null, b: null, a: null, ...taken.get(id) } });
   }
   const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id)];
   if (changed.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(changed)]);

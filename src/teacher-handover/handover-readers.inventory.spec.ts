@@ -34,6 +34,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
 
   'src/requirement-placements/block-placement-judge.ts': { basis: 'HANDS_ON', why: 'a block’s members, whose lessons RequirementPlacementsService.locksOf counts' },
 
+  'src/teacher-handover/teacher-handover.placements.ts': { basis: 'CURRENT', why: 'the post’s id and block when a förläggning is taken away, and whether the teacher its row names is on the post again before it is laid back' },
   'src/teacher-handover/teacher-handover.service.ts': { basis: 'DATED', why: 'the list of posts that change teacher ahead reads the history; the preview takes the posts the leaver has now, their load from readLoadInput’s split posts', proof: 'src/teacher-handover/teacher-handover.service.spec.ts' },
   'src/teacher-handover/teacher-handover.job.ts': { basis: 'CURRENT', why: 'the posts as they are when the run starts, to put them in groups; a run’s own view names the posts it left' },
   'src/teacher-handover/teacher-handover.step.ts': { basis: 'WRITES', why: 'the handover’s own write: it keeps what a post was in the history and changes the post, in one transaction; the load it judges by is readLoadInput’s, which reads the history' },

@@ -14,6 +14,7 @@ import { handoverPost } from './handover-plan';
 import { rowRolesOf, sameRoles, type RowRoles } from './teacher-handover.rows';
 import { advance, enterStep, holdRows, placeOf, ROW_SELECT, StepRefused, writeItems, writeRowRoles, type HandoverRun, type ItemWrite } from './teacher-handover.run';
 import type { StepDeps, StepOutcome } from './teacher-handover.step';
+import { putBackPlacements, type TakenPlacements } from './teacher-handover.placements';
 
 /*
  * ONE STEP BACK, in one transaction, the steps in reverse order under the same locks: what a step wrote is put back where it still stands as the step left it, and what
@@ -24,10 +25,14 @@ interface LessonItemWrote {
   g: number;
   cut: string | null;
   gen: boolean;
-  /** Where the lesson stood when the step read it (placeOf); null on a lesson that was only cut. */
+  /** Where the lesson stood when the step read it (placeOf). */
   at: string | null;
   b: LessonRoles | null;
   a: LessonRoles | null;
+  /** The förläggning the cut took away (teacher-handover.placements.ts). */
+  fp?: boolean;
+  pl?: TakenPlacements['pl'];
+  bpl?: TakenPlacements['bpl'];
   u?: boolean;
 }
 
@@ -300,6 +305,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
   // ---------------------------------------------------------------- the halves back together, where nobody has made them differ
   const restored: Restored[] = [];
   const announced: string[] = [...restoredTeachers];
+  const placed: { lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean }[] = [];
   for (const item of written) {
     const target = item.halfId ?? item.id;
     const row = rows.get(target);
@@ -316,7 +322,15 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
         items.push(left(item.halfId, 'HALVES_DIFFER', g));
       }
     }
-    if (whole && item.wrote.gen && restoredTeachers.has(target)) {
+    // A lesson whose teacher was put back, or one the step only cut (a card's sibling).
+    const putBack = restoredTeachers.has(target) || item.wrote.a === null;
+    if (item.wrote.fp === true) {
+      // Written from its förläggning again only where it comes out whole and where the handover found it.
+      const now = whole ? await tx.masterLesson.findUnique({ where: { id: item.id }, select: { dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true } }) : null;
+      const asFound = !!now && putBack && placeOf(now) === item.wrote.at;
+      placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen });
+    }
+    if (whole && item.wrote.gen && putBack) {
       // What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept.
       const now = await tx.masterLesson.findUnique({ where: { id: item.id }, select: { dayOfWeek: true, startTime: true, endTime: true, roomId: true, isLocked: true } });
       if (now && !now.isLocked && placeOf(now) === item.wrote.at) await tx.masterLesson.update({ where: { id: item.id }, data: { isGenerated: true }, select: { id: true } });
@@ -335,6 +349,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
       });
     }
   }
+  for (const lessonId of await putBackPlacements(tx, run.schoolId, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
   if (announced.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(announced)]);
   return restored;
 }
