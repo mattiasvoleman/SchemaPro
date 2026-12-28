@@ -1,7 +1,7 @@
-import { recordRead } from '../access-log/access-log';
 import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
