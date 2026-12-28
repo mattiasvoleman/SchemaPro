@@ -555,17 +555,23 @@ describe('the read of the latest run', () => {
     expect(await read(null)).toBeNull();
   });
 
+  /** What a run that moved some things, left two and then could not put one back has written. */
+  const ITEMS = [
+    { kind: 'POST', refId: POST, reason: null },
+    { kind: 'LESSON', refId: LESSON, reason: null },
+    { kind: 'CALENDAR_ROW', refId: 'row', reason: null },
+    { kind: 'LESSON_LEFT', refId: LESSON, reason: 'CLASH' },
+    { kind: 'CALENDAR_ROW_LEFT', refId: 'row2', reason: 'SUCCESSOR_BUSY' },
+    { kind: 'UNDO_LEFT', refId: 'unknown', reason: null },
+  ];
+  const listed = (b: Built): void => {
+    b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue(ITEMS);
+    b.tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'row2', date: day('2027-02-01'), subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
+  };
+
   it('counts what is written and left, names what was left and says whether it can be put back', async () => {
     const run = await read({ status: 'DONE' }, (b) => {
-      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([
-        { kind: 'POST', refId: POST, reason: null },
-        { kind: 'LESSON', refId: LESSON, reason: null },
-        { kind: 'CALENDAR_ROW', refId: 'row', reason: null },
-        { kind: 'LESSON_LEFT', refId: LESSON, reason: 'CLASH' },
-        { kind: 'CALENDAR_ROW_LEFT', refId: 'row2', reason: 'SUCCESSOR_BUSY' },
-        { kind: 'UNDO_LEFT', refId: 'unknown', reason: null },
-      ]);
-      b.tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'row2', date: day('2027-02-01'), subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
+      listed(b);
       b.tx['timetablePublication']!['count']!.mockResolvedValue(1);
     });
     expect(run).toMatchObject({
@@ -574,17 +580,50 @@ describe('the read of the latest run', () => {
       fromTeacher: { id: FROM, name: 'Fia Före' },
       toTeacher: null,
       written: { posts: 1, lessons: 1, rows: 1 },
-      leftCount: 3,
+      leftList: 'HANDOVER',
+      leftCount: 2,
       canContinue: false,
       canUndo: true,
+      undoRefused: null,
       mode: 'DIRECT',
       publishedSince: 'DIRECT',
     });
+    // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
       { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null },
       { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01' },
-      { kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null },
     ]);
+  });
+
+  it.each([
+    ['done', { status: 'UNDONE', undoStartedAt: new Date(), undoneAt: new Date() }],
+    ['going', { status: 'UNDOING', undoStartedAt: new Date(), finishedAt: new Date() }],
+    ['broken off', { status: 'FAILED', undoStartedAt: new Date(), errorCode: 'TEACHER_HANDOVER_INTERRUPTED' }],
+  ])('lists only what could not be put back once Ångra allt is %s: what never moved is as it was', async (_name, row) => {
+    const run = await read(row, listed);
+    expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1 });
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null }]);
+  });
+
+  it('counts all that was left when the list is cut', async () => {
+    const run = await read({ status: 'DONE' }, (b) => {
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue(Array.from({ length: 201 }, (_unused, at) => ({ kind: 'LESSON_LEFT', refId: `l${at}`, reason: 'CLASH' })));
+    });
+    expect(run!.leftCount).toBe(201);
+    expect(run!.left).toHaveLength(200);
+  });
+
+  it('offers no Ångra allt while a later handover holds the posts, and says which', async () => {
+    const run = await read({ status: 'FAILED', undoStartedAt: new Date(), errorCode: 'TEACHER_HANDOVER_INTERRUPTED' }, (b) => {
+      b.tx['teacherHandoverPost']!['findMany']!
+        .mockResolvedValueOnce([{ requirementId: POST }])
+        .mockResolvedValueOnce([{ requirement: { subject: { name: 'Matematik' }, studentGroup: { name: '7A' } } }]);
+    });
+    expect(run).toMatchObject({
+      canUndo: false,
+      undoRefused: { code: 'TEACHER_HANDOVER_TAKEN_OVER_LATER', params: { posts: '7A Matematik' } },
+    });
+    expect(run!.undoRefused!.message).toContain('Ångra den först');
   });
 
   it('shows a run whose lease has run out as what the sweep will make of it', async () => {

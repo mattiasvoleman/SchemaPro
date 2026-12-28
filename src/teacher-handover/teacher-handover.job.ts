@@ -68,7 +68,10 @@ const UNDO_DAYS = 30;
 const LEFT_LISTED = 200;
 
 const WRITTEN_KINDS = ['POST', 'LESSON', 'CALENDAR_ROW'];
-const LEFT_KINDS = ['POST_LEFT', 'LESSON_LEFT', 'CALENDAR_ROW_LEFT', 'UNDO_LEFT'];
+/** What the handover did not move, and what *Ångra allt* could not put back: the run's view lists one of them. */
+const HANDOVER_LEFT_KINDS = ['POST_LEFT', 'LESSON_LEFT', 'CALENDAR_ROW_LEFT'];
+const UNDO_LEFT_KINDS = ['UNDO_LEFT'];
+const LEFT_KINDS = [...HANDOVER_LEFT_KINDS, ...UNDO_LEFT_KINDS];
 
 /** How many of the leaving teacher's duties, shifts, classes and exams from the date are still theirs: a handover does not move them (beslut 2). */
 export interface Staying {
@@ -101,6 +104,12 @@ export interface HandoverRunView {
   /** How many steps stand: it goes down while *Ångra allt* puts them back. */
   done: number;
   written: { posts: number; lessons: number; rows: number };
+  /**
+   * Which list `left` is. HANDOVER: what the run did not move and is still the leaving teacher's. UNDO, once *Ångra allt* has begun: what it could not put back and is
+   * still the successor's; what was never moved is as it was, and is not in it.
+   */
+  leftList: 'HANDOVER' | 'UNDO';
+  /** All of the list; `left` is the first LEFT_LISTED of it. */
   leftCount: number;
   left: HandoverLeft[];
   errorCode: string | null;
@@ -112,6 +121,8 @@ export interface HandoverRunView {
   versionId: string | null;
   canContinue: boolean;
   canUndo: boolean;
+  /** Why *Ångra allt* is not offered, where it would have been: a later handover has taken over the posts. */
+  undoRefused: { code: string; params: Record<string, string | number>; message: string } | null;
   /** The school's publication mode: in Utkast the dated rows of the lessons come with the next publication. */
   mode: PublishMode;
   /** A publication has written what people see since the run began: what *Ångra allt* puts back reaches them at the next one in Utkast. Null: nothing published since. */
@@ -137,6 +148,8 @@ class StepFailure extends Error {
     super('A step failed');
   }
 }
+
+const takenOverSentence = (posts: string): string => `En senare överlämning har tagit över ${posts}. Ångra den först.`;
 
 /**
  * EN NY LÄRARE TAR ÖVER, the job (V2b2). A RUN IS A ROW (TeacherHandovers): a lease, a heartbeat, one active per school and year, a sweep, as Lägg ett första schema. A
@@ -351,24 +364,32 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       const count = (kind: string) => items.filter((item) => item.kind === kind).length;
-      const left = items.filter((item) => LEFT_KINDS.includes(item.kind));
+      const undoing = row.undoStartedAt !== null;
+      const left = items.filter((item) => (undoing ? UNDO_LEFT_KINDS : HANDOVER_LEFT_KINDS).includes(item.kind));
       const mode = await publishModeOf(tx, schoolId);
       const fromDate = row.fromDate.toISOString().slice(0, 10);
       const ended = status === 'DONE' || status === 'STOPPED' || status === 'FAILED';
       const published =
         (await tx.timetablePublication.count({ where: { academicYearId, outcome: 'PUBLISHED', kind: { not: 'REFILL' }, publishedAt: { gt: row.createdAt } } })) > 0;
+      const offered =
+        ended &&
+        row.fromTeacherId !== null &&
+        row.toTeacherId !== null &&
+        (undoing || (items.some((item) => WRITTEN_KINDS.includes(item.kind)) && !(await this.tooLate(tx, schoolId, row))));
+      const takenOver = offered ? await this.takenOverLater(tx, row) : null;
       return {
         run: {
           id: row.id,
           academicYearId: row.academicYearId,
           status,
-          undoing: row.undoStartedAt !== null,
+          undoing,
           fromTeacher: teacher(row.fromTeacherId),
           toTeacher: teacher(row.toTeacherId),
           fromDate,
           total: row.total,
           done: row.done,
           written: { posts: count('POST'), lessons: count('LESSON'), rows: count('CALENDAR_ROW') },
+          leftList: undoing ? 'UNDO' : 'HANDOVER',
           leftCount: left.length,
           left: await this.named(tx, left.slice(0, LEFT_LISTED)),
           errorCode: gone ? TEACHER_HANDOVER_ABANDONED : row.errorCode,
@@ -379,11 +400,8 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           undoneAt: row.undoneAt?.toISOString() ?? null,
           versionId: row.versionId,
           canContinue: (status === 'STOPPED' || status === 'FAILED') && row.fromTeacherId !== null && row.toTeacherId !== null,
-          canUndo:
-            ended &&
-            row.fromTeacherId !== null &&
-            row.toTeacherId !== null &&
-            (row.undoStartedAt !== null || (items.some((item) => WRITTEN_KINDS.includes(item.kind)) && !(await this.tooLate(tx, schoolId, row)))),
+          canUndo: offered && takenOver === null,
+          undoRefused: takenOver === null ? null : { code: TEACHER_HANDOVER_TAKEN_OVER_LATER, params: { posts: takenOver }, message: takenOverSentence(takenOver) },
           mode,
           publishedSince: published ? mode : null,
           staying: row.fromTeacherId === null ? { duties: 0, shifts: 0, classes: 0, exams: 0 } : await this.stayingOf(tx, academicYearId, row.fromTeacherId, fromDate),
@@ -504,20 +522,22 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
 
   /** A later run that took one of this run's posts over: putting this one back would write over it. */
   private async refuseTakenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt'>): Promise<void> {
+    const posts = await this.takenOverLater(tx, row);
+    if (posts === null) return;
+    throw new ConflictException({ message: takenOverSentence(posts), code: TEACHER_HANDOVER_TAKEN_OVER_LATER, params: { posts } });
+  }
+
+  /** The posts of this run that a handover made after it has taken over and not given back, as the sentence names them; null when there is none. */
+  private async takenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt'>): Promise<string | null> {
     const mine = await tx.teacherHandoverPost.findMany({ where: { handoverId: row.id }, select: { requirementId: true } });
-    if (mine.length === 0) return;
+    if (mine.length === 0) return null;
     const later = await tx.teacherHandoverPost.findMany({
       where: { requirementId: { in: mine.map((entry) => entry.requirementId) }, handoverId: { not: row.id }, createdAt: { gt: row.createdAt } },
       select: { requirement: { select: { subject: { select: { name: true } }, studentGroup: { select: { name: true } } } } },
       orderBy: { requirementId: 'asc' },
     });
-    if (later.length === 0) return;
-    const posts = [...new Set(later.map((entry) => `${entry.requirement.studentGroup.name} ${entry.requirement.subject.name}`))].join(', ').slice(0, 200);
-    throw new ConflictException({
-      message: `En senare överlämning har tagit över ${posts}. Ångra den först.`,
-      code: TEACHER_HANDOVER_TAKEN_OVER_LATER,
-      params: { posts },
-    });
+    if (later.length === 0) return null;
+    return [...new Set(later.map((entry) => `${entry.requirement.studentGroup.name} ${entry.requirement.subject.name}`))].join(', ').slice(0, 200);
   }
 
   private async rowOf(tx: PrismaClient, runId: string): Promise<TeacherHandover> {
