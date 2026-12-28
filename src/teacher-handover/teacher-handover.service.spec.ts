@@ -1106,7 +1106,8 @@ describe('pröva en överlämning: without HR-läs the date says nothing about t
 
   /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
   const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
-    const { fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    // The hash is of the answer with its date (handover-hash.ts): it differs from day to day and holds nothing of the tjänst.
+    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
     const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
     return {
       ...rest,
