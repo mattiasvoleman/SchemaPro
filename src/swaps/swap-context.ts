@@ -643,11 +643,12 @@ export class SwapContext {
         .filter((lesson) => lesson.placedOnly === true)
         .map((lesson) => `${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`),
     );
-    return this.data.placementLocks.filter((row) =>
-      row.groupIds.some(
+    return this.data.placementLocks.flatMap((row) => {
+      const groupIds = row.groupIds.filter(
         (groupId) => !written.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, row.window?.recurrence ?? 'ALL_WEEKS', row.window?.startDate, row.window?.endDate)}`),
-      ),
-    );
+      );
+      return groupIds.length === 0 ? [] : [{ ...row, groupIds }];
+    });
   }
 
   /** Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning or a teacher's day. Null when they bring none past. */
