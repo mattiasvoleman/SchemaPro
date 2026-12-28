@@ -1111,3 +1111,59 @@ describe('pröva en överlämning: the edges', () => {
     await expect(service().service.preview(dto({ lessonIds: ['no-such-lesson'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SELECTION_UNKNOWN' } });
   });
 });
+
+describe('the posts that change teacher ahead', () => {
+  const post = (id: string, group: string, subject: string, over: Record<string, unknown> = {}) => ({
+    id,
+    studentGroupId: `group-${group}`,
+    subjectId: `subject-${subject}`,
+    teacherId: TO,
+    coTeacherId: null,
+    studentGroup: { name: group },
+    subject: { name: subject },
+    _count: { handoverPosts: 1 },
+    ...over,
+  });
+  const entry = (requirementId: string, fromDate: string) => ({
+    requirementId,
+    fromDate: day(fromDate),
+    fromTeacherId: FROM,
+    toTeacherId: TO,
+    beforeTeacherId: FROM,
+    beforeCoTeacherId: null,
+    shares: [],
+  });
+  const asked = (posts: unknown[], rows: unknown[]) => {
+    const teachingRequirement = { findMany: jest.fn(async () => posts) };
+    const teacherHandoverPost = { findMany: jest.fn(async () => rows) };
+    const tx = { teachingRequirement, teacherHandoverPost };
+    const prisma = { withRls: jest.fn(async (_user: unknown, fn: (tx: unknown) => unknown) => fn(tx)) } as unknown as PrismaService;
+    return { tx, run: () => new TeacherHandoverService(prisma, {} as MasterLessonsService).upcoming(YEAR, admin) };
+  };
+
+  beforeEach(() => jest.useFakeTimers({ now: new Date('2026-09-01T10:00:00.000Z') }));
+  afterEach(() => jest.useRealTimers());
+
+  it('names them by class and subject in order, with the date each one changes, and leaves out what has changed', async () => {
+    const { tx, run } = asked(
+      [post('r2', '8B', 'NO'), post('r1', '7A', 'Matematik'), post('r3', '7A', 'Bild')],
+      [entry('r2', '2027-01-11'), entry('r1', '2027-03-01'), entry('r3', '2026-08-31')],
+    );
+
+    await expect(run()).resolves.toEqual({
+      posts: [
+        { groupName: '7A', subjectName: 'Matematik', from: '2027-03-01' },
+        { groupName: '8B', subjectName: 'NO', from: '2027-01-11' },
+      ],
+    });
+    expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, handoverPosts: { some: {} } } }));
+  });
+
+  it('asks nothing further of a year with no handed-over post', async () => {
+    const { tx, run } = asked([], []);
+
+    await expect(run()).resolves.toEqual({ posts: [] });
+    expect(tx.teacherHandoverPost.findMany).not.toHaveBeenCalled();
+    expect(schoolTimezone).not.toHaveBeenCalled();
+  });
+});

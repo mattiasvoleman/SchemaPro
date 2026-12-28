@@ -17,6 +17,8 @@ const start = vi.hoisted(() => ({
   variables: undefined as { mode?: string } | undefined,
 }));
 vi.mock("./use-schedule-candidates", () => ({ useStartCandidates: () => start }));
+const handovers = vi.hoisted(() => ({ upcomingHandovers: vi.fn() }));
+vi.mock("./upcoming-handovers", () => handovers);
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
@@ -103,9 +105,72 @@ beforeEach(() => {
   start.variables = undefined;
   toast.success.mockReset();
   toast.error.mockReset();
+  handovers.upcomingHandovers.mockReset();
+  handovers.upcomingHandovers.mockResolvedValue([]);
 });
 
 describe("the Schemaförslag section on /admin/generate", () => {
+  describe("posts that change teacher ahead", () => {
+    const POSTS = [{ groupName: "7A", subjectName: "Matematik", from: "2027-03-01" }];
+    const startButton = () => screen.getByRole("button", { name: "scheduleCandidates.section.start" });
+
+    it("asks before it starts, names them, and starts only when the admin says yes", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(POSTS);
+      start.mutateAsync.mockResolvedValue({ runId: "run-9" });
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+
+      const dialog = await screen.findByRole("dialog");
+      expect(handovers.upcomingHandovers).toHaveBeenCalledWith(YEAR.id);
+      expect(within(dialog).getByText("scheduleCandidates.handover.title(1)")).toBeInTheDocument();
+      expect(within(dialog).getByText(/weekCheck\.handover\.entry\(Matematik\|7A\|/)).toBeInTheDocument();
+      expect(start.mutateAsync).not.toHaveBeenCalled();
+
+      await user.click(within(dialog).getByRole("button", { name: "scheduleCandidates.handover.confirm" }));
+
+      await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledWith({ academicYearId: YEAR.id, count: 3, weights: WEIGHTS }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("starts nothing when the admin says no", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(POSTS);
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "common.cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(start.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("starts as it always did when the list cannot be read", async () => {
+      handovers.upcomingHandovers.mockRejectedValue(new Error("offline"));
+      start.mutateAsync.mockResolvedValue({ runId: "run-9" });
+      const user = userEvent.setup();
+      renderSection();
+
+      await user.click(startButton());
+
+      await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("asks before the mode's button too, and then goes on as that button does", async () => {
+      handovers.upcomingHandovers.mockResolvedValue(POSTS);
+      start.mutateAsync.mockResolvedValue({ runId: "run-9" });
+      const user = userEvent.setup();
+      renderSection({ bestEffort: true });
+
+      await user.click(screen.getByRole("button", { name: "scheduleCandidates.section.startBestEffort" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "scheduleCandidates.handover.confirm" }));
+
+      await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledWith({ academicYearId: YEAR.id, mode: "BEST_EFFORT", weights: WEIGHTS }));
+    });
+  });
+
   it("says the proposals are kept for 7 days, and starts three with the page's profile", async () => {
     start.mutateAsync.mockResolvedValue({ runId: "run-9" });
     renderSection();

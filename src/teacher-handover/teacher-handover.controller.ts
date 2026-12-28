@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
 import { Area } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -7,6 +7,8 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { HandoverPreviewDto } from './dto/handover-preview.dto';
+import { UpcomingHandoversQuery } from './dto/upcoming-handovers.query';
+import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { TeacherHandoverService, type HandoverPreview } from './teacher-handover.service';
 
 /**
@@ -24,6 +26,15 @@ export class TeacherHandoverController {
    * `POST /api/v1/teacher-handovers/preview` — try a handover: what would change hands, what clashes, what the successor's tjänst becomes, and what happens to the dated lessons. It
    * writes nothing (a POST because it takes a selection).
    */
+  /**
+   * `GET /api/v1/teacher-handovers/upcoming?academicYearId=` — the year's posts that change teacher ahead, by name: what a run that lays the whole year is asked
+   * about before it starts (the question before Förslag; the check before Generera carries the same list).
+   */
+  @Get('upcoming')
+  upcoming(@Query() query: UpcomingHandoversQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ posts: HandoverPostView[] }> {
+    return this.handovers.upcoming(query.academicYearId, user);
+  }
+
   @Post('preview')
   @HttpCode(200)
   preview(@Body() dto: HandoverPreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<HandoverPreview> {

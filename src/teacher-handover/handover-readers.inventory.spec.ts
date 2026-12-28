@@ -34,7 +34,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
 
   'src/requirement-placements/block-placement-judge.ts': { basis: 'HANDS_ON', why: 'a block’s members, whose lessons RequirementPlacementsService.locksOf counts' },
 
-  'src/teacher-handover/teacher-handover.service.ts': { basis: 'CURRENT', why: 'the preview of a handover: the posts the leaver has now, whose load it reads from readLoadInput’s split posts' },
+  'src/teacher-handover/teacher-handover.service.ts': { basis: 'DATED', why: 'the list of posts that change teacher ahead reads the history; the preview takes the posts the leaver has now, their load from readLoadInput’s split posts', proof: 'src/teacher-handover/teacher-handover.service.spec.ts' },
   'src/staffing/staffing-load.service.ts': { basis: 'CURRENT', why: 'one post asked who could take it: the teachers it wants from now on' },
   'src/staffing/unstaffed-requirements.ts': { basis: 'CURRENT', why: 'the posts that want a teacher now' },
   'src/staffing/last-year-teachers.ts': { basis: 'CURRENT', why: 'who had the class at the end of last year, which is the successor after a handover' },

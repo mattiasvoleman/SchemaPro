@@ -59,6 +59,8 @@ const candidateOf = (candidateId: string | undefined) => {
 const modeOf = (scenario: string | null): PublishMode => (scenario === SCENARIOS.direct ? "DIRECT" : "DRAFT");
 
 export const candidateRoutes: GatewayRoute[] = [
+  // Asked by a start of proposals and by the apply dialog: no post of the stub's school changes teacher ahead.
+  route("GET", "/api/v1/teacher-handovers/upcoming", () => ({ posts: [] })),
   route("GET", "/api/v1/optimization/candidates", ({ query, scenario }) => {
     const year = yearOf(query.get("academicYearId"));
     if (!year) return noYear();

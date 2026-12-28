@@ -46,6 +46,7 @@ import type { BesidePostView, HandoverPostView } from './interfaces/week-check.i
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
+import { handoverViews } from '../teacher-handover/handover-history';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 import { requirementName } from '../common/requirement-name';
 import {
@@ -3966,10 +3967,7 @@ export class OptimizationProxyService {
     if (!history.isEmpty) {
       const today = todayInZone(await schoolTimezone(tx, schoolId)).toISOString().slice(0, 10);
       const subjectNames = new Map(rawRequirements.map((r) => [r.subjectId, r.subject?.name ?? '']));
-      handovers = history
-        .upcoming(today)
-        .map((post) => ({ groupName: nameById.get(post.studentGroupId) ?? '', subjectName: subjectNames.get(post.subjectId) ?? '', from: post.fromDate }))
-        .sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv'));
+      handovers = handoverViews(history, today, (id) => nameById.get(id) ?? '', (id) => subjectNames.get(id) ?? '');
     }
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
     const blocks = judgeBlocks(

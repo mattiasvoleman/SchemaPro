@@ -16,6 +16,8 @@ interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  /** What the question is about, when it is more than a sentence. */
+  children?: React.ReactNode;
   confirmLabel?: string;
   destructive?: boolean;
   loading?: boolean;
@@ -33,6 +35,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  children,
   confirmLabel,
   destructive = true,
   loading = false,
@@ -61,6 +64,7 @@ export function ConfirmDialog({
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
             {t("cancel")}

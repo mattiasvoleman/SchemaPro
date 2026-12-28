@@ -100,6 +100,8 @@ const state = vi.hoisted(() => ({
   checkPaused: false,
   checkRefetch: vi.fn(),
   checkFailed: false,
+  handovers: [] as { groupName: string; subjectName: string; from: string }[],
+  handoversFetching: false,
   lessons: {} as Record<string, unknown>,
   origin: undefined as unknown,
 }));
@@ -205,10 +207,17 @@ vi.mock("./use-candidate-details", () => ({
   useOriginMasters: () => ({ data: state.origin, isError: false }),
   useApplyCandidate: () => apply,
   useDiscardCandidates: () => discard,
+  useUpcomingHandovers: (_yearId: string | null, open: boolean) => ({
+    data: open && !state.handoversFetching ? state.handovers : undefined,
+    fetchStatus: open && state.handoversFetching ? "fetching" : "idle",
+  }),
 }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+// What *Uppdatera förslagen* asks with.
+const upcoming = vi.hoisted(() => ({ upcomingHandovers: vi.fn() }));
+vi.mock("../upcoming-handovers", () => upcoming);
 // The school's question in Direkt is a hook of its own, with its own test (lib/use-direct-reach-ask.test.tsx): here it runs the apply as it is, with what it was told, or says no.
 const reach = vi.hoisted(() => ({ ask: vi.fn(), question: null }));
 vi.mock("@/lib/use-direct-reach-ask", () => ({ useDirectReachAsk: () => reach }));
@@ -239,6 +248,10 @@ beforeEach(() => {
   state.checkPaused = false;
   state.checkRefetch = vi.fn();
   state.checkFailed = false;
+  state.handovers = [];
+  state.handoversFetching = false;
+  upcoming.upcomingHandovers.mockReset();
+  upcoming.upcomingHandovers.mockResolvedValue([]);
   state.origin = DRAFT;
   state.lessons = { "c-1": KEPT, "c-2": MOVED };
   SCHOOL.memberships.length = 0;
@@ -640,6 +653,35 @@ describe("applying", () => {
     expect(apply.mutateAsync).not.toHaveBeenCalled();
   });
 
+  it("asks about the posts that change teacher ahead in the dialog, and holds the confirm until they are read", async () => {
+    state.handoversFetching = true;
+    const { rerender } = render(<CandidatesPage />);
+    const user = userEvent.setup();
+
+    await user.click(applyButton(2, "TEACHER_GAPS"));
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "scheduleCandidates.apply.confirm" })).toBeDisabled();
+
+    state.handoversFetching = false;
+    state.handovers = [{ groupName: "7A", subjectName: "Matematik", from: "2027-03-01" }];
+    rerender(<CandidatesPage />);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("scheduleCandidates.handover.applyTitle(1)")).toBeInTheDocument();
+    expect(within(dialog).getByText(/weekCheck\.handover\.entry\(Matematik\|7A\|/)).toBeInTheDocument();
+    expect(within(dialog).getByText("scheduleCandidates.handover.body")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "scheduleCandidates.apply.confirm" })).toBeEnabled();
+  });
+
+  it("asks nothing in the dialog of a year with no post that changes teacher", async () => {
+    render(<CandidatesPage />);
+    const user = userEvent.setup();
+
+    await user.click(applyButton(2, "TEACHER_GAPS"));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText(/scheduleCandidates\.handover/)).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "scheduleCandidates.apply.confirm" })).toBeEnabled();
+  });
+
   it("confirms nothing on the page-load counts when the dialog's re-read fails, and offers it again", async () => {
     state.check = { ...CHECK, mode: "DIRECT", futureCalendarLessons: 12, coverAssignments: 3 };
     const { rerender } = render(<CandidatesPage />);
@@ -733,7 +775,25 @@ describe("a batch the draft has moved away from", () => {
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toContain("scheduleCandidates.stale.title");
 
     await userEvent.setup().click(within(banner).getByRole("button", { name: "scheduleCandidates.stale.refresh" }));
-    expect(start.mutateAsync).toHaveBeenCalledWith({ academicYearId: "y-1", refreshOf: "run-1" });
+    await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledWith({ academicYearId: "y-1", refreshOf: "run-1" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks about posts that change teacher ahead before Uppdatera förslagen starts anything", async () => {
+    state.check = { ...CHECK, stale: true, changed: ["draft"] };
+    start.mutateAsync.mockResolvedValue({ runId: "run-2" });
+    upcoming.upcomingHandovers.mockResolvedValue([{ groupName: "7A", subjectName: "Matematik", from: "2027-03-01" }]);
+    render(<CandidatesPage />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "scheduleCandidates.stale.refresh" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(upcoming.upcomingHandovers).toHaveBeenCalledWith("y-1");
+    expect(within(dialog).getByText("scheduleCandidates.handover.title(1)")).toBeInTheDocument();
+    expect(start.mutateAsync).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "scheduleCandidates.handover.confirm" }));
+    await waitFor(() => expect(start.mutateAsync).toHaveBeenCalledWith({ academicYearId: "y-1", refreshOf: "run-1" }));
   });
 
   it("names a refusal today's draft would meet", () => {

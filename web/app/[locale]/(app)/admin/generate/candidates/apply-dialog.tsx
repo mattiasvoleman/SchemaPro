@@ -15,6 +15,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
+import { HandoverPosts } from "../handover-posts";
+import type { HandoverPost } from "@/lib/week-check";
 import { DeviationList } from "./deviation-list";
 
 export interface ApplyDialogProps {
@@ -32,6 +34,10 @@ export interface ApplyDialogProps {
    */
   checkFailed: boolean;
   onRetryCheck: () => void;
+  /** The year's posts that change teacher ahead, read as the dialog opens: the confirm asks the same question as before Generera. */
+  handovers: readonly HandoverPost[];
+  /** That read is on its way: nothing is confirmed before the question could be asked. */
+  handoversPending: boolean;
   /**
    * Bästa möjliga schema: the rules the candidate's timetable breaks. With at
    * least one the confirm waits for an explicit tick, because the gateway
@@ -78,6 +84,8 @@ export function ApplyDialog({
   checking,
   checkFailed,
   onRetryCheck,
+  handovers,
+  handoversPending,
   deviations,
   onCloseAutoFocus,
   pending,
@@ -100,7 +108,7 @@ export function ApplyDialog({
     setAccepted(false);
   }, [candidateId]);
   const blocked =
-    pending || checking || failed || noLonger || check === null || (needsAcceptance && !accepted);
+    pending || checking || handoversPending || failed || noLonger || check === null || (needsAcceptance && !accepted);
 
   return (
     <Dialog open={candidate !== null} onOpenChange={(open) => (pending ? undefined : onOpenChange(open))}>
@@ -173,6 +181,12 @@ export function ApplyDialog({
               <li>{t("apply.coverAssignments", { count: check.coverAssignments })}</li>
             </ul>
             <p className="mt-2">{t("apply.switchFirstHint")}</p>
+          </Notice>
+        ) : null}
+
+        {handovers.length > 0 ? (
+          <Notice tone="warning" title={t("handover.applyTitle", { count: handovers.length })} role={null}>
+            <HandoverPosts posts={handovers} />
           </Notice>
         ) : null}
 

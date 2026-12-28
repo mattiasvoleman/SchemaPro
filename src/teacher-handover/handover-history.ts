@@ -1,6 +1,7 @@
 import { addDays, dayOf, mondayOf, parseDay } from '../calendar/school-weeks';
 import { lengthPartsOf, lessonCountOf, type LessonShape } from '../common/lesson-lengths';
 import type { LessonShare } from '../common/lesson-shares';
+import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { cutMondayFor, dayBefore, weekdayOf } from './handover-plan';
 
 /*
@@ -100,6 +101,17 @@ export function splitAtHandovers<T extends SplitRow>(
     start = later(start, boundary);
   }
   return { current: { ...row, startDate: start, handoverFrom: boundary, ...whole }, past };
+}
+
+/**
+ * The posts that change teacher after `today` ('YYYY-MM-DD'), by name, in the order of class and subject: the list the check before Generera shows, and the one
+ * the question before Förslag shows.
+ */
+export function handoverViews(history: HandoverHistory, today: string, groupName: (id: string) => string, subjectName: (id: string) => string): HandoverPostView[] {
+  return history
+    .upcoming(today)
+    .map((post) => ({ groupName: groupName(post.studentGroupId), subjectName: subjectName(post.subjectId), from: post.fromDate }))
+    .sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv'));
 }
 
 /** A grundschema lesson as the readers have it: its class and subject (the post's key), its teachers, its weekday and the last day it runs. */
