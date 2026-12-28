@@ -317,7 +317,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
   );
   const restored: Restored[] = [];
   const announced: string[] = [...restoredTeachers];
-  const placed: { lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean }[] = [];
+  const placed: { lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean; leadId: string | null }[] = [];
   /** What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept. */
   const laid: string[] = [];
   for (const item of written) {
@@ -339,7 +339,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     if (item.wrote.fp === true) {
       // Written from its förläggning again only where it comes out whole and where the handover found it.
       const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at;
-      placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen });
+      placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen, leadId: found?.teacherId ?? null });
     }
     if (whole && item.wrote.gen && putBack && found && found.isLocked === (item.wrote.lk === true) && placeOf(found) === item.wrote.at) laid.push(item.id);
     if (restoredTeachers.has(target)) {
@@ -357,7 +357,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     }
   }
   if (laid.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: laid } }, data: { isGenerated: true } });
-  for (const lessonId of await putBackPlacements(tx, run.schoolId, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
+  for (const lessonId of await putBackPlacements(tx, run, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
   if (announced.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(announced)]);
   return restored;
 }

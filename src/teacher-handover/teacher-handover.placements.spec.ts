@@ -33,8 +33,10 @@ const ROW: NonNullable<TakenPlacements['pl']>[number] = {
   minutes: 60,
   roomId: null,
   recurrence: 'ALL_WEEKS',
-  teacherId: null,
+  teacher: null,
 };
+
+const RUN = { schoolId: 's1', fromId: 'leaving', toId: 'successor' };
 
 /** A transaction whose förläggning write fails with what it is given. */
 const txThatFails = (error: unknown) => {
@@ -51,7 +53,7 @@ const txThatFails = (error: unknown) => {
   return { tx, run, updateMany: (tx as unknown as { masterLesson: { updateMany: jest.Mock } }).masterLesson.updateMany };
 };
 
-const items = [{ lessonId: 'l1', taken: { fp: true as const, pl: [ROW] }, whole: true, generated: true }];
+const items = [{ lessonId: 'l1', taken: { fp: true as const, pl: [ROW] }, whole: true, generated: true, leadId: 'own' }];
 
 describe('what a förläggning may be refused for (V2b2, granskningen H3)', () => {
   it.each(REFUSALS)('is the database saying no to the row: %s', (_name, error) => {
@@ -64,14 +66,28 @@ describe('what a förläggning may be refused for (V2b2, granskningen H3)', () =
 
   it('leaves a refused förläggning away, says its lesson, and takes the lesson off it, with the rest of the step standing', async () => {
     const { tx, run, updateMany } = txThatFails(statementError('P2039', 'FP409'));
-    await expect(putBackPlacements(tx, 's1', items)).resolves.toEqual(['l1']);
+    await expect(putBackPlacements(tx, RUN, items)).resolves.toEqual(['l1']);
     expect(run).toEqual(['SAVEPOINT handover_placement', 'ROLLBACK TO']);
     expect(updateMany).toHaveBeenLastCalledWith({ where: { id: { in: ['l1'] } }, data: { fromPlacement: false, isGenerated: false } });
   });
 
+  it.each<[NonNullable<TakenPlacements['pl']>[number]['teacher'], string | null]>([
+    ['FROM', 'leaving'],
+    ['TO', 'successor'],
+    ['LEAD', 'own'],
+    [null, null],
+  ])('lays the row back for the teacher its mark names: %s', async (teacher, teacherId) => {
+    const { tx } = txThatFails(new Error('unused'));
+    const create = (tx as unknown as { teachingRequirementPlacement: { create: jest.Mock } }).teachingRequirementPlacement.create.mockResolvedValue({ id: 'p1' });
+    (tx as unknown as { teachingRequirement: { findMany: jest.Mock } }).teachingRequirement.findMany.mockResolvedValue([{ id: 'r1', teacherId, coTeacherId: null, shares: [] }]);
+    (tx as unknown as { $queryRaw: jest.Mock }).$queryRaw = jest.fn().mockResolvedValue([]);
+    await expect(putBackPlacements(tx, RUN, [{ ...items[0]!, taken: { fp: true, pl: [{ ...ROW, teacher }] } }])).resolves.toEqual([]);
+    expect(create).toHaveBeenCalledWith({ data: { id: 'p1', requirementId: 'r1', dayOfWeek: 1, startTime: new Date('1970-01-01T08:00:00.000Z'), minutes: 60, roomId: null, recurrence: 'ALL_WEEKS', teacherId, schoolId: 's1' }, select: { id: true } });
+  });
+
   it.each(NOT_REFUSALS)('throws on what is not a refusal, so that the step is tried again and the förläggning is not lost: %s', async (_name, error) => {
     const { tx, run } = txThatFails(error);
-    await expect(putBackPlacements(tx, 's1', items)).rejects.toBe(error);
+    await expect(putBackPlacements(tx, RUN, items)).rejects.toBe(error);
     expect(run).toEqual(['SAVEPOINT handover_placement']);
   });
 });
