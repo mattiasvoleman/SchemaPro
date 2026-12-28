@@ -223,7 +223,7 @@ export async function fillByMoving(
         const way = other && !other.closed && (own.closed || other.lessons.length < own.lessons.length) ? other : own;
         if (way.closed || way.lessons.length > movable || way.lessons.some((blocker) => context.unitOf.get(blocker.id)?.locked !== false)) continue;
         // A day that stays full with what stands there gone is no time to search ("Max lektioner per dag"): it would take the place of one that can be opened.
-        if (context.dayCapPassedBy(context.landingsOf(unit, to), new Set([lesson.id, ...way.lessons.map((blocker) => blocker.id)])).length > 0) continue;
+        if (context.countedRefusal(context.landingsOf(unit, to), new Set([lesson.id, ...way.lessons.map((blocker) => blocker.id)])) !== null) continue;
         const costed = costOf(possible, subject, { dayOfWeek, startMinutes, rooms: new Map([[lesson.id, lesson.roomId]]), roomChanged: false });
         targets.push({ dayOfWeek, startMinutes, inTheWay: way.lessons.length, score: costed.score });
       }
@@ -253,7 +253,7 @@ export async function fillByMoving(
         soft: (moves) => context.soft.evaluate(moves),
         judge: async (sets) => {
           // "Max lektioner per dag" is the whole move's, counted by the board against the week as the proposal leaves it; only the sets it lets through are asked of the judge.
-          const within = sets.map((moves) => context.dayCapHolds(moves));
+          const within = sets.map((moves) => context.wholeMoveHolds(moves));
           const asked = sets.filter((_, index) => within[index]);
           stats.judged += asked.length;
           const verdicts = asked.length === 0 ? [] : await options.judge(asked, context, unplacedIds);

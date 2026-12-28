@@ -15,6 +15,8 @@ export interface Leftover {
   subjectId: string;
   reason: string;
   count: number;
+  /** With NO_FREE_START: the rules that shut the free times (FILL_STOPPING_RULES, lib/board-fill.ts). */
+  stoppedBy?: string[];
 }
 
 export interface FirstScheduleRun {
@@ -128,6 +130,8 @@ export interface LeftRow {
   subject: string;
   reason: LeftReason;
   count: number;
+  /** The rules of all its posts' lines, each once. */
+  stoppedBy?: string[];
 }
 
 /** The leftover as the panel lists it: by class, then subject, then reason; a class or subject the page has no name for is left out of the name, not the list. */
@@ -136,9 +140,10 @@ export function leftRows(leftover: readonly Leftover[], groupName: (id: string) 
   for (const line of leftover) {
     const reason = reasonOf(line.reason);
     const key = `${line.studentGroupId}|${line.subjectId}|${reason}`;
-    const row = rows.get(key);
+    let row = rows.get(key);
     if (row) row.count += line.count;
-    else rows.set(key, { studentGroupId: line.studentGroupId, subjectId: line.subjectId, group: groupName(line.studentGroupId) ?? "?", subject: subjectName(line.subjectId) ?? "?", reason, count: line.count });
+    else rows.set(key, (row = { studentGroupId: line.studentGroupId, subjectId: line.subjectId, group: groupName(line.studentGroupId) ?? "?", subject: subjectName(line.subjectId) ?? "?", reason, count: line.count }));
+    if (line.stoppedBy) row.stoppedBy = [...new Set([...(row.stoppedBy ?? []), ...line.stoppedBy])];
   }
   const byName = new Intl.Collator("sv", { numeric: true });
   return [...rows.values()].sort((a, b) => byName.compare(a.group, b.group) || byName.compare(a.subject, b.subject) || a.reason.localeCompare(b.reason));

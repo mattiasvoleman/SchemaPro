@@ -126,8 +126,10 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // which group; the pin is of the school without, as the other pins are.
   // One more since L2a: the school's rasts, read once in the snapshot the proposal is made from (swap-snapshot.ts) and handed to the judge with the warmed reads
   // (FillReads.warm), not once for each brick. "Max lektioner per dag" stands on the lunch setting's row and costs no statement of its own.
-  'propose 1 brick': 67,
-  'propose 3 bricks': 69,
+  // One more since L2b: the fixture has an ämnesfördelning and teachers' limits, which the board holds, and both count a förläggning with a room that is not written in yet: the year's are read
+  // once in the snapshot (swap-snapshot.ts). A school with a lunch rule or a day cap read them already, and one with none of the four reads nothing.
+  'propose 1 brick': 68,
+  'propose 3 bricks': 70,
   // Ta in: the mode, the year's lock, the post's lock, the tray read under them, the basis, the version, the school's LOCK rules for rooms (once, whatever the number
   // of lessons: the same rules go to the question each lesson's room is asked) and then the write of each lesson through the tray (writeBrick, which is createIn): 39 or
   // 40 for a lesson in a room (79 for the two more), against 27 for the hand edit's POST of one in (z) of the adapter probe. A read added to a lesson's write or to the
@@ -141,7 +143,8 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // 74 since E7c: one statement more a Ta in, after its last write, reads what it left the year as (grundschema-state.ts), which its Ångra sends back.
   // 75 since g697: and one before its first, the year's runs of Generera, beside which no Ta in writes.
   // 76 since L2a: the school's rasts, read once for the transaction and not once for each lesson written.
-  'Ta in 1 lesson': 76,
+  // 77 since L2b: the fixture has an ämnesfördelning, so a Ta in whose writes warned of nothing counts the year's förläggningar with a room (week-rules-of-a-write.ts). None here, and the week is not read.
+  'Ta in 1 lesson': 77,
 };
 /**
  * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
@@ -1639,13 +1642,21 @@ async function main(): Promise<void> {
       // Whether the teacher has a lesson in the hour of `at`, not counting the lessons named.
       const busy = async (teacher: string, at: Row, but: string[]) =>
         Number((await q<{ n: string }>(`SELECT count(*) AS n FROM "MasterLessons" WHERE "academicYearId" = $1 AND "teacherId" = $2 AND "dayOfWeek" = $3 AND "startTime" < $5::time AND "endTime" > $4::time AND NOT (id = ANY($6::uuid[]))`, [seeded_.year, teacher, at.day, at.start, at.end, but]))[0]!.n) > 0;
+      // The fixture's ämnesfördelning, a subject once a day, which the board holds as Generera does: the chain is chosen so that X in A's hour, A in D's and D in X's break none of it.
+      const once = new Set((await q<{ id: string }>(`SELECT id FROM "Subjects" WHERE "schoolId" = $1 AND "maxLessonsPerDay" = 1`, [seeded_.school])).map((row) => row.id));
+      assert.ok(once.size > 0, 'the fixture has subjects allowed once a day');
+      const twiceADay = (gone: Row, a: Row, d: Row) => {
+        const rest = lessonsOf.filter((row) => ![gone.id, a.id, d.id].includes(row.id));
+        const keys = [...rest, { ...gone, day: a.day }, { ...a, day: d.day }, { ...d, day: gone.day }].filter((row) => once.has(row.subjectId)).map((row) => `${row.subjectId}|${row.day}`);
+        return new Set(keys).size < keys.length;
+      };
       // X becomes the brick, A stands in the one hour left to X's teacher, and D in the one hour A's teacher may move to.
       const triples: Array<{ gone: Row; a: Row; d: Row }> = [];
       for (const gone of lessonsOf)
         for (const a of lessonsOf)
           for (const d of lessonsOf) {
             if (new Set([gone.id, a.id, d.id]).size !== 3 || new Set([gone.teacherId, a.teacherId, d.teacherId]).size !== 3) continue;
-            if (length(gone) !== length(a) || length(a) !== length(d) || a.day === d.day || d.day === gone.day) continue;
+            if (length(gone) !== length(a) || length(a) !== length(d) || a.day === d.day || d.day === gone.day || twiceADay(gone, a, d)) continue;
             if (triples.length >= 1) continue;
             if (!(await busy(gone.teacherId, a, [gone.id])) && !(await busy(a.teacherId, d, [a.id])) && !(await busy(d.teacherId, gone, [d.id]))) triples.push({ gone, a, d });
           }

@@ -235,6 +235,20 @@ describe("FirstSchedulePanel: when it has ended", () => {
     expect(props.onShowGroup).toHaveBeenCalledWith("g2");
   });
 
+  it("says which rules shut the free times of what is left, once each over the posts of a row, in the words of the fill", async () => {
+    mount(
+      run({
+        laid: 37,
+        leftover: [
+          { postId: "p2", studentGroupId: "g1", subjectId: "sv", reason: "NO_FREE_START", count: 2, stoppedBy: ["DISTRIBUTION", "TEACHER_DAYS"] },
+          { postId: "p3", studentGroupId: "g1", subjectId: "sv", reason: "NO_FREE_START", count: 1, stoppedBy: ["DISTRIBUTION", "TEACHER_DAY_MINUTES"] },
+        ],
+      }),
+    );
+    const [row] = within(await screen.findByRole("list")).getAllByRole("listitem");
+    expect(row!.textContent).toContain("De tider då lärare och klass är lediga stängs av: ämnets fördelningsregel, lärarens undervisningsdagar per vecka, lärarens undervisningstid per dag.");
+  });
+
   it("says the end of a run that laid everything, was stopped and was broken off", async () => {
     mount(run());
     expect((await screen.findByTestId("first-schedule-ended")).textContent).toBe("Klart: alla lektioner ligger på brädet.");

@@ -25,7 +25,7 @@ import { parseTimeString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requirementName } from '../optimization/optimization-proxy.service';
-import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { lockWeekRules, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { BoardTrayService, type LayBrickResult } from '../board-tray/board-tray.service';
@@ -37,6 +37,8 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
+import { logDaysRefusal, weekRulesBroughtByWrite } from './week-rules-of-a-write';
+import { hasDistributionRule } from '../common/subject-distribution';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
 import { blockerOf, type SwapBlocker } from './swap-blockers';
 import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
@@ -251,6 +253,18 @@ function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): Lu
   return lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
 }
 
+/** A write of moves (and of the brick they made room for) that a rule the schedule holds refuses. Nothing is written: the throw takes the transaction with it. */
+function breaksBoardRule(rule: HardCode): ConflictException {
+  return new ConflictException({
+    message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
+    code: SWAP_BREAKS_BOARD_RULE,
+    // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
+    // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
+    params: { rule },
+    rule,
+  });
+}
+
 /**
  * Byten och flyttar (G1): swap suggestions and chains of three on the
  * grundschema, and their apply.
@@ -390,6 +404,8 @@ export class SwapsService {
         );
         await recordRead(tx, 'EMPLOYMENT', [...teachers].filter((id) => data.postLimited.has(id)), user.channel);
       }
+      // And one that found nothing because a teacher's days shut it: the empty answer is told from the post too.
+      if (proposals.length === 0) await recordRead(tx, 'EMPLOYMENT', context.shutByDays, user.channel);
 
       const partners = new Set([...context.unitOf.values()].map((candidate) => candidate.id)).size - 1;
       return {
@@ -436,6 +452,11 @@ export class SwapsService {
     if (data.constraints.some((row) => row.resourceType === 'GRADE_LEVEL')) hard.push('GRADE_RULE');
     if ((data.rasts?.length ?? 0) > 0) hard.push('RAST');
     if ((data.maxLessonsPerDay ?? null) !== null) hard.push('DAY_CAP');
+    if (data.posts.some((post) => hasDistributionRule(post.distribution))) hard.push('DISTRIBUTION');
+    // The teachers' rules of this proposal's own lessons: a limit of days is HR data of the post, and the read is logged for these teachers (recordPostReads), no others.
+    const theirs = lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).flatMap((id) => (id === null ? [] : (data.teacherRules.get(id) ?? [])));
+    if (theirs.some((rule) => rule.maxTeachingMinutesPerDay !== null)) hard.push('TEACHER_DAY_MINUTES');
+    if (theirs.some((rule) => rule.maxTeachingDaysPerWeek !== null)) hard.push('TEACHER_DAYS');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
     return {
       id: proposalId(proposal.moves),
@@ -598,6 +619,7 @@ export class SwapsService {
           : viewed.map(() => 0);
       const proposals = viewed.map((proposal, index) => ({ ...proposal, removedCalendarLessons: removals[index] ?? 0 }));
       await this.recordPostReads(tx, data, proposals, user, alsoTeacherIds);
+      if (proposals.length === 0) await recordRead(tx, 'EMPLOYMENT', context.shutByDays, user.channel);
 
       return {
         lessonId: isNewLesson(lesson.id) ? '' : lesson.id,
@@ -779,8 +801,8 @@ export class SwapsService {
     reads: SwapReads,
     unplacedIds: ReadonlySet<string>,
   ): Promise<boolean[]> {
-    // A set that brings a day past "Max lektioner per dag" is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
-    const ok = sets.map((moves) => context.dayCapHolds(moves));
+    // A set that brings a day past "Max lektioner per dag", or makes a post's or a teacher's week worse, is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
+    const ok = sets.map((moves) => context.wholeMoveHolds(moves));
     const owner: number[] = [];
     const items = sets.flatMap((moves, index) => {
       if (!ok[index]) return [];
@@ -872,15 +894,18 @@ export class SwapsService {
     // A brick is laid by a swap that makes room for one, said before anything is read.
     if (dto.lay !== undefined && dto.forBrick !== true) throw new BadRequestException({ message: 'lay: a brick is laid only by a swap that makes room for one (forBrick).', code: REQUEST_NOT_VALID, params: { reason: 'LAY_WITHOUT_BRICK' } });
     if (dto.forBrick !== true && dto.lessonId === undefined) throw new BadRequestException({ message: 'lessonId: name the lesson the schemaläggare picked.', code: REQUEST_NOT_VALID, params: { reason: 'PICKED_MISSING' } });
+    // A no that names the limit of days is told from a post read in the transaction the no rolls back: the teachers are kept here and recorded beside it.
+    const shutByDays = new Set<string>();
     try {
-      return await this.applyIn(dto, user, run);
+      return await this.applyIn(dto, user, shutByDays, run);
     } catch (error) {
+      await logDaysRefusal(this.prisma, user, shutByDays, this.logger);
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, run?: RunWrite): Promise<SwapApplyResult> {
+  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, shutByDays: Set<string>, run?: RunWrite): Promise<SwapApplyResult> {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // A run (F1) reads what stands before this write, under its own lock on the year (RunWrite.enter).
@@ -896,6 +921,8 @@ export class SwapsService {
       // COMMIT in id order, before anything is read: the slots compared below
       // are the slots written over.
       await lockYearsOfLessonsForGrundschemaEdit(tx, ids);
+      // The week rules' turn (L2b, lockWeekRules): after the year's lock and before the post, the rooms and the rows.
+      await lockWeekRules(tx, { lessonIds: ids });
       // The brick's post before the lessons' rows: the order Att lägga takes them in (the year, the post, then the lessons it writes), so that a lay
       // beside a swap cannot wait for each other.
       if (dto.lay !== undefined) await lockPostForShares(tx, dto.lay.postId);
@@ -1039,14 +1066,8 @@ export class SwapsService {
       const own = dto.forBrick !== true && ((picked.length === 1 && isSwapOfTwo(context.unitOf, moves, dto.lessonId!, picked[0]!)) || takesOnlyMovesBack(moves, logs));
       const board = context.boardVerdict(moves, own);
       if (board !== null) {
-        throw new ConflictException({
-          message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
-          code: SWAP_BREAKS_BOARD_RULE,
-          // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
-          // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
-          params: { rule: board },
-          rule: board,
-        });
+        if (board === 'TEACHER_DAYS') for (const teacherId of context.shutByDays) shutByDays.add(teacherId);
+        throw breaksBoardRule(board);
       }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
       const warnings = [...lunchTakenByMoves(context, moves), ...(own ? dayRulesTakenByMoves(context, moves) : [])];
@@ -1161,6 +1182,15 @@ export class SwapsService {
 
       // The brick the moves made room for, laid in this transaction with the checks and the write of Att lägga: refused, it takes the moves with it.
       const laid = dto.lay === undefined ? undefined : await this.tray.layIn(tx, dto.lay, user, true);
+      // The brick is part of the one move: ämnesfördelningen and the teachers' days are asked of the week with the moves and the brick together (boardVerdict above had the moves alone).
+      if (laid !== undefined) {
+        const stoodAt = new Map(moves.map((move) => [move.lessonId, move.from]));
+        const worse = await weekRulesBroughtByWrite(tx, user, leader.academicYearId, [...results, laid.lesson], stoodAt);
+        if (worse !== null) {
+          if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
+          throw breaksBoardRule(worse.code);
+        }
+      }
 
       this.logger.log(
         `Swap applied [lessons=${moves.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}, version=${versionId}${laid ? ', laid=1' : ''}]`,

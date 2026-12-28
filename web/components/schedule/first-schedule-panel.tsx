@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
-import { handWorkOf } from "@/lib/board-fill";
+import { handWorkOf, stoppingRulesOf } from "@/lib/board-fill";
 import { DirectReachDeclined, type DirectReachChange } from "@/lib/direct-reach";
 import {
   continueFirstSchedule,
@@ -389,6 +389,8 @@ function Summary({
   onUndo: () => void;
 }) {
   const t = useTranslations("firstSchedule");
+  // The rules' names are the fill dialog's own: the same rules, shutting the same times.
+  const tFill = useTranslations("fillDialog");
   const locale = useLocale();
   const rows = leftRows(run.leftover ?? [], (id) => groupById.get(id)?.name, (id) => subjectById.get(id)?.name);
   const broken = (BROKEN as readonly string[]).includes(run.errorCode ?? "") ? (run.errorCode as (typeof BROKEN)[number]) : null;
@@ -414,6 +416,7 @@ function Summary({
                 <p className="min-w-0 flex-1 basis-48 text-sm">
                   <span className="font-medium">{t("leftRow", { group: row.group, subject: row.subject, count: row.count })}</span>
                   <span className="block text-muted-foreground">{t(`reasons.${row.reason}`, { count: row.count })}</span>
+                  {stoppingRulesOf(row).length > 0 ? <span className="block text-xs text-muted-foreground">{tFill("stoppedBy", { rules: stoppingRulesOf(row).map((rule) => tFill(`stoppingRules.${rule}`)).join(", ") })}</span> : null}
                 </p>
                 <Button type="button" variant="link" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal p-0 text-left sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
                   {t("showGroup", { group: row.group })}
