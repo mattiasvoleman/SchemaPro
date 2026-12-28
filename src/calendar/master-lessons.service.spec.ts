@@ -19,6 +19,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
+import { wroteUnderWeekRules } from './ruled-writes';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
@@ -1838,6 +1839,18 @@ describe('MasterLessonsService', () => {
         });
       });
 
+      it.each([
+        ['a post with a rule that the lesson keeps', { maxLessonsPerDay: 5 }, true],
+        ['a post without one', {}, false],
+      ])('notes the transaction as one the board asks the finished week of, for %s', async (_what, subject, noted) => {
+        arrangeCreate();
+        arrangeDistribution({ subject }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+
+        await expect(service.create(createDto({ teacherId: null }), testUser())).resolves.toMatchObject({ warnings: [] });
+
+        expect(wroteUnderWeekRules(tx)).toBe(noted);
+      });
+
       it('reads no week at all for a post without a rule', async () => {
         arrangeCreate();
         arrangeDistribution({ subject: {} }, [MONDAY_AFTERNOON, { id: LESSON_ID, dayOfWeek: 1 }]);
@@ -2047,6 +2060,20 @@ describe('MasterLessonsService', () => {
 
         await expect(service.create(createDto(), testUser())).resolves.toMatchObject({ warnings: [] });
         expect(tx.teacherEmployment.findMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a cap of the day', { caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 600 }] }, 0, true],
+        ['a limit of days', { limits: [{ userId: TEACHER_ID, maxTeachingDaysPerWeek: 5 }] }, 1, true],
+        ['the wish for teaching in a row alone, which no proposal holds', { limits: [{ userId: TEACHER_ID, maxConsecutiveTeachingMinutes: 600, consecutiveBreakMinutes: 30 }] }, 1, false],
+      ])('notes the transaction as one the board asks the finished week of, for a teacher with %s', async (_what, rules, posts, noted) => {
+        arrangeCreate();
+        arrangeYear(posts);
+        arrangeTeacherDay({ ...rules, week: [taught(LESSON_ID, 1, '08:00', '09:00')] });
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({ warnings: [] });
+
+        expect(wroteUnderWeekRules(tx)).toBe(noted);
       });
 
       it('a lesson created without a teacher asks nothing about a teacher’s day', async () => {

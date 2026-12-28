@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { testUser } from '../../test/utils/prisma-mock';
+import { noteRuledWrite } from '../calendar/ruled-writes';
 import type { LessonWarning } from '../calendar/master-lessons.service';
 import { makeWorld } from './__fixtures__/swap-world';
 import { readSwapData, type SwapData } from './swap-snapshot';
@@ -10,7 +11,13 @@ jest.mock('./swap-snapshot', () => ({ ...jest.requireActual('./swap-snapshot'), 
 
 const base = makeWorld({ seed: 3, classes: 2, perClass: 0 });
 const user = testUser();
-const tx = {} as PrismaClient;
+
+/** A transaction with that many förläggningar with a room in the year, and whether its writes stood under a rule. */
+const transaction = (placements = 0, ruled = true) => {
+  const tx = { teachingRequirementPlacement: { count: jest.fn(async () => placements) } };
+  if (ruled) noteRuledWrite(tx);
+  return tx as typeof tx & PrismaClient;
+};
 
 const lesson = (id: string, day: number, start: number, over: Partial<SwapLesson> = {}): SwapLesson => ({
   id,
@@ -68,7 +75,7 @@ const school = (lessons: SwapLesson[]): SwapData => ({
 
 const slot = (of: SwapLesson): SwapSlot => ({ dayOfWeek: of.dayOfWeek, startMinutes: of.startMinutes, endMinutes: of.endMinutes });
 
-const ask = (lessons: SwapLesson[], writes: WrittenLesson[], from = new Map<string, SwapSlot>()) => {
+const ask = (lessons: SwapLesson[], writes: WrittenLesson[], from = new Map<string, SwapSlot>(), tx = transaction()) => {
   (readSwapData as jest.Mock).mockResolvedValue(school(lessons));
   return weekRulesBroughtByWrite(tx, user, base.data.academicYearId, writes, from);
 };
@@ -79,20 +86,37 @@ describe('weekRulesBroughtByWrite', () => {
   const monday = lesson('a', 1, 480);
   const second = lesson('b', 1, 600);
 
-  it('reads nothing when no write warned of a rule a proposal holds, whatever else they warned of', async () => {
-    expect(await ask([monday, second], [written(second, ['LUNCH_BROKEN', 'TEACHER_CONSECUTIVE_TOO_LONG', 'TEACHER_CONSECUTIVE_TOO_LONG_HIDDEN'])])).toBeNull();
-    expect(await ask([monday, second], [written(second)])).toBeNull();
+  it('asks nothing at all when no written lesson stands under a rule a proposal holds, förläggningar or not', async () => {
+    const tx = transaction(3, false);
+    expect(await ask([monday, second], [written(second)], new Map(), tx)).toBeNull();
+    expect(tx.teachingRequirementPlacement.count).not.toHaveBeenCalled();
     expect(readSwapData).not.toHaveBeenCalled();
   });
 
-  it.each(['DISTRIBUTION_TOO_MANY_ON_DAY', 'DISTRIBUTION_DAYS_TOO_CLOSE', 'TEACHER_DAY_TOO_LONG', 'TEACHER_WEEK_TOO_MANY_DAYS', 'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN'])('asks the week when a write warned %s', (code) => {
+  it('counts the förläggningar and reads no week when no write warned and the year has none, whatever else they warned of', async () => {
+    const tx = transaction();
+    expect(await ask([monday, second], [written(second, ['LUNCH_BROKEN', 'TEACHER_CONSECUTIVE_TOO_LONG', 'TEACHER_CONSECUTIVE_TOO_LONG_HIDDEN'])], new Map(), tx)).toBeNull();
+    expect(await ask([monday, second], [written(second)], new Map(), tx)).toBeNull();
+    expect(tx.teachingRequirementPlacement.count).toHaveBeenCalledWith({ where: { roomId: { not: null }, requirement: { academicYearId: base.data.academicYearId } } });
+    expect(readSwapData).not.toHaveBeenCalled();
+  });
+
+  it('asks the week without a warning when the year has a förläggning with a room, which no warning sees', async () => {
+    expect(await ask([monday, second], [written(second)], new Map(), transaction(1))).toMatchObject({ code: 'DISTRIBUTION' });
+  });
+
+  it.each(['DISTRIBUTION_TOO_MANY_ON_DAY', 'DISTRIBUTION_DAYS_TOO_CLOSE', 'TEACHER_DAY_TOO_LONG', 'TEACHER_WEEK_TOO_MANY_DAYS', 'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN'])('asks the week when a write warned %s, without counting förläggningar', async (code) => {
     expect(warnsOfWeekRules([written(second), written(monday, [code])])).toBe(true);
+    const tx = transaction();
+    await ask([monday, second], [written(second, [code])], new Map(), tx);
+    expect(readSwapData).toHaveBeenCalledTimes(1);
+    expect(tx.teachingRequirementPlacement.count).not.toHaveBeenCalled();
   });
 
   it('takes a written lesson that stood nowhere out of the week before: a second lesson on the day is the write’s', async () => {
     expect(await ask([monday, second], [written(second, ['DISTRIBUTION_TOO_MANY_ON_DAY'])])).toMatchObject({ code: 'DISTRIBUTION', worse: { kind: 'PER_DAY', dayOfWeek: 1, count: 2 } });
     // The teachers of the written lessons are read, though none of their lessons stood.
-    expect(readSwapData).toHaveBeenCalledWith(tx, user, base.data.academicYearId, { alsoTeacherIds: ['t1'] });
+    expect(readSwapData).toHaveBeenCalledWith(expect.anything(), user, base.data.academicYearId, { alsoTeacherIds: ['t1'] });
   });
 
   it('puts a moved lesson back where it stood: a day that was over before the write is not the write’s', async () => {

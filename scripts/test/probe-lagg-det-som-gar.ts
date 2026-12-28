@@ -143,7 +143,8 @@ const EXPECTED_STATEMENTS: Record<string, number> = {
   // 74 since E7c: one statement more a Ta in, after its last write, reads what it left the year as (grundschema-state.ts), which its Ångra sends back.
   // 75 since g697: and one before its first, the year's runs of Generera, beside which no Ta in writes.
   // 76 since L2a: the school's rasts, read once for the transaction and not once for each lesson written.
-  'Ta in 1 lesson': 76,
+  // 77 since L2b: the fixture has an ämnesfördelning, so a Ta in whose writes warned of nothing counts the year's förläggningar with a room (week-rules-of-a-write.ts). None here, and the week is not read.
+  'Ta in 1 lesson': 77,
 };
 /**
  * The three lessons of the Ta in of (fp-o), Väg A: 104 to 109 statements measured on lessons of different classes, subjects and rooms (the hand edit's road was 150). The board's facts
