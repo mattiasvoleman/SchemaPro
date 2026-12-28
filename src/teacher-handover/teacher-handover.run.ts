@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { LessonSplitService } from '../calendar/lesson-split.service';
+import { claimYearBesidePublication } from '../calendar/lesson-split.service';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite, type PublishMode } from '../publication/publish-mode';
 import type { RowRoles } from './teacher-handover.rows';
@@ -96,7 +96,7 @@ export async function writeItems(tx: PrismaClient, run: HandoverRun, items: read
  */
 export async function enterStep(tx: PrismaClient, run: HandoverRun): Promise<PublishMode> {
   const mode = await enterGrundschemaWrite(tx, run.schoolId);
-  await LessonSplitService.claimYearBesidePublication(tx, run.schoolId, run.academicYearId);
+  await claimYearBesidePublication(tx, run.schoolId, run.academicYearId);
   await lockYearForRegeneration(tx, run.academicYearId, SCHEDULE_BUSY);
   return mode;
 }
