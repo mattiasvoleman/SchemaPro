@@ -665,6 +665,82 @@ describe('TermHalvesService', () => {
     expect(tx.teachingRequirement.createManyAndReturn).not.toHaveBeenCalled();
   });
 
+  describe('a post that has been handed over (V2b)', () => {
+    /** Cecilia had the post before 1 March; the rows go with a removed post, so they are written again on the halves that keep its teacher. */
+    const row = {
+      schoolId: 'school',
+      handoverId: 'handover',
+      fromDate: day('2027-03-01'),
+      fromTeacherId: CECILIA,
+      toTeacherId: ANNA,
+      beforeTeacherId: CECILIA,
+      beforeCoTeacherId: null,
+      createdAt: new Date('2026-09-01T08:00:00.000Z'),
+      shares: [{ teacherId: BO, lessons: 1, minutes: 40 }],
+    };
+    const handedOver = (overrides: Record<string, unknown> = {}) => source({ _count: { shares: 0, handoverPosts: 1 }, ...overrides });
+    const written = () => tx.teacherHandoverPost.create.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
+    /** The created posts' ids by their subject: what the split made, as the mock answered it. */
+    const madeFor = (subjectId: string) => {
+      const [{ data }] = tx.teachingRequirement.createManyAndReturn.mock.calls.at(-1) as [{ data: Record<string, unknown>[] }];
+      return data.flatMap((post, index) => (post.subjectId === subjectId ? [`created-${index}`] : []));
+    };
+    const staffed = (textile: string | null, wood: string | null) => ({ ...DTO, subjects: [{ subjectId: TEXTIL, teacherId: textile }, { subjectId: TRA, teacherId: wood }] });
+
+    beforeEach(() => {
+      givenPost(handedOver());
+      tx.teacherHandoverPost.findMany.mockResolvedValue([row]);
+    });
+
+    it('writes the history on both halves of the subject that goes on with the post’s teacher, with its shares and its own stamp', async () => {
+      await service.split(POST, DTO, admin);
+
+      expect(tx.teacherHandoverPost.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { requirementId: POST } }));
+      const { shares, ...fields } = row;
+      expect(written()).toEqual(madeFor(TEXTIL).map((requirementId) => ({ ...fields, requirementId, shares: { create: shares } })));
+      expect(madeFor(TEXTIL)).toHaveLength(2);
+      // Read before the post is removed, since its rows go with it.
+      expect(tx.teacherHandoverPost.findMany.mock.invocationCallOrder[0]!).toBeLessThan(tx.teachingRequirement.deleteMany.mock.invocationCallOrder[0]!);
+    });
+
+    it('follows the teacher and not the place in the list', async () => {
+      await service.split(POST, staffed(BO, ANNA), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TRA));
+    });
+
+    it('leaves the history behind when both subjects get new teachers: the school has said who has the whole year', async () => {
+      await service.split(POST, staffed(CECILIA, BO), admin);
+
+      expect(written()).toEqual([]);
+    });
+
+    it('a post without a teacher hands its history to one subject only: the first', async () => {
+      givenPost(handedOver({ teacherId: null }));
+
+      await service.split(POST, staffed(null, null), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TEXTIL));
+    });
+
+    it('a post without a teacher hands its history to its own subject when that is one of the two', async () => {
+      givenPost(handedOver({ teacherId: null, subjectId: TRA }));
+
+      await service.split(POST, staffed(null, null), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TRA));
+    });
+
+    it('asks nothing of the history for a post that has none', async () => {
+      givenPost(source({ _count: { shares: 0, handoverPosts: 0 } }));
+
+      await service.split(POST, DTO, admin);
+
+      expect(tx.teacherHandoverPost.findMany).not.toHaveBeenCalled();
+      expect(tx.teacherHandoverPost.create).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the staffing policy', () => {
     const finding = (mode: 'WARN' | 'REFUSE'): StaffingFinding =>
       ({ code: 'STAFF_TEACHER_NOT_QUALIFIED', mode, params: { teacherName: 'Bo', subjectName: 'Trä- och metallslöjd', gradeLevels: '7' } }) as unknown as StaffingFinding;

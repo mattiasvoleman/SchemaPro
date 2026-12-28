@@ -54,7 +54,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/resources/teaching-requirements.service.ts': { basis: 'WRITES', why: 'the post by hand' },
   'src/resources/requirement-shares.ts': { basis: 'WRITES', why: 'the post’s row lock and shares' },
   'src/resources/teaching-blocks.service.ts': { basis: 'WRITES', why: 'a block’s members' },
-  'src/resources/term-halves.service.ts': { basis: 'WRITES', why: 'splits a post into term halves; the new half has no history (the gap V2b2 closes)' },
+  'src/resources/term-halves.service.ts': { basis: 'WRITES', why: 'splits a post into term halves; the history goes on to the halves that keep the post’s teacher (handover-history.carry.ts)' },
   'src/timplan/timplan-requirements.service.ts': { basis: 'WRITES', why: 'fills the year’s posts from the timplan' },
 
   'src/timplan/timplan-coverage.service.ts': { basis: 'NONE', why: 'minutes per class and subject against the timplan' },

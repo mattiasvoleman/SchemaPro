@@ -16,7 +16,8 @@
  *          the post names then, and answers the lead's;
  *   (ag-d) Generera sends that one lesson with the lead, and without the rows with Bea; the fixed lessons keep the teachers on their rows, so Alf is on the
  *          Friday before the date and on Kemi 7B from it;
- *   (ag-e) Håll resten holds both halves, and without the rows lets the earlier one go.
+ *   (ag-e) Håll resten holds both halves, and without the rows lets the earlier one go;
+ *   (ag-f) Kemi 7B, handed from Alf to Bea on the same date, split into halves by term: the history goes on to the new posts, and each is charged the hours they were.
  *
  * It works in a school of its own (slug `probe-agarbyte`) and drops it.
  */
@@ -28,6 +29,7 @@ import { BoardTrayService } from '../../src/board-tray/board-tray.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { PrismaService } from '../../src/database/prisma.service';
 import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
+import { TermHalvesService } from '../../src/resources/term-halves.service';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { plant, type World } from './probe-domaren';
 
@@ -163,6 +165,40 @@ export async function agarbyteChecks(owner: Client, api: PrismaService, check: C
       await dropRows();
       const without = await held();
       assert.ok(!without.has(before), 'the half before the date is nobody’s the post names');
+    });
+
+    await check('(ag-f) a handed-over post split into halves by term keeps its history: the same hours for each teacher, over the new posts', async () => {
+      const kemi = w.subjectId.get('Kemi')!;
+      const source = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS'::"LessonRecurrence", date_trunc('milliseconds', now())) RETURNING id`,
+          // Stamped as Prisma stamps it: the split removes the post only as it read it, to the millisecond.
+          [w.school, w.year, kemi, w.classId.get('7B'), bea],
+        )
+      ).rows[0]!.id;
+      await api.withRls(w.caller, async (tx) => {
+        const run = await tx.teacherHandover.create({
+          data: { schoolId: w.school, academicYearId: w.year, fromTeacherId: alf, toTeacherId: bea, fromDate: new Date(FROM), status: 'DONE', finishedAt: new Date() },
+        });
+        await tx.teacherHandoverPost.create({
+          data: { schoolId: w.school, handoverId: run.id, requirementId: source, fromDate: new Date(FROM), fromTeacherId: alf, toTeacherId: bea, beforeTeacherId: alf },
+        });
+      });
+      const hoursFor = async (ids: ReadonlySet<string>) => {
+        const report = await reportOf();
+        return [alf, bea].map((userId) => (report.get(userId)?.assignments ?? []).filter((assignment) => ids.has(assignment.requirementId)).reduce((sum, assignment) => sum + assignment.hoursPerYear, 0));
+      };
+      const [alfBefore, beaBefore] = (await hoursFor(new Set([source]))) as [number, number];
+      assert.ok(alfBefore > 0 && beaBefore > 0, `both had a part of the post: ${alfBefore} and ${beaBefore}`);
+
+      const made = await new TermHalvesService(api).split(source, { subjects: [{ subjectId: kemi, teacherId: bea }], springStartDate: '2027-01-11' }, w.caller);
+      const posts = new Set(made.requirements.map((requirement) => requirement.id));
+      assert.equal(posts.size, 2);
+      const [alfAfter, beaAfter] = (await hoursFor(posts)) as [number, number];
+      assert.ok(Math.abs(alfAfter - alfBefore) < 0.2 && Math.abs(beaAfter - beaBefore) < 0.2, `Alf ${alfBefore} → ${alfAfter}, Bea ${beaBefore} → ${beaAfter}`);
+      const carried = (await owner.query<{ posts: string }>(`SELECT count(*) AS posts FROM "TeacherHandoverPosts" WHERE "requirementId" = ANY($1)`, [[...posts]])).rows[0]!.posts;
+      assert.equal(carried, '2');
     });
   } finally {
     await cleanup();

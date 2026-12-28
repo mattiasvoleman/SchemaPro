@@ -32,6 +32,7 @@ import {
 } from './teaching-blocks.service';
 import { requirementResponse, type TeachingRequirementResponse } from './teaching-requirements.service';
 import { SHARE_SELECT, lockPostForShares, sharesRefusal } from './requirement-shares';
+import { readHistoryToCarry, writeCarriedHistory } from '../teacher-handover/handover-history.carry';
 import type { AdjustedPostDto, SplitByTermDto } from './dto/term-halves.dto';
 import { HALF_CO_TEACHER_IS_TEACHER, SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW } from '../common/kept-sentences';
@@ -449,9 +450,9 @@ export class TermHalvesService {
           include: {
             subject: { select: { name: true, nationalCode: true } },
             block: { select: { name: true } },
-            // Delade lektioner: whether the post has a share, counted in
-            // this statement.
-            _count: { select: { shares: true } },
+            // Delade lektioner: whether the post has a share, and whether it
+            // has been handed over, counted in this statement.
+            _count: { select: { shares: true, handoverPosts: true } },
             studentGroup: {
               select: {
                 id: true,
@@ -653,6 +654,8 @@ export class TermHalvesService {
         if ((await tx.teachingRequirementShare.count({ where: { requirementId: source.id } })) > 0) {
           throw splitHasShares(postName);
         }
+        // Who had the post before a handover's date: read before the post goes, and its rows with it.
+        const history = source._count.handoverPosts > 0 ? await readHistoryToCarry(tx, source.id) : [];
 
         const { count } = await tx.teachingRequirement.deleteMany({
           where: {
@@ -712,6 +715,14 @@ export class TermHalvesService {
         // In the planned order, by the (group, subject) the unique key makes one row.
         const byDemand = new Map(created.map((row) => [`${row.studentGroupId}:${row.subjectId}`, row]));
         const rows = planned.map((row) => byDemand.get(`${row.half.id}:${row.subjectId}`)!);
+        // The history follows the post's teacher: to the halves' posts in the one subject that teacher goes on with. Two
+        // subjects name the same teacher only when neither has one, and then it is the post's own subject, else the first.
+        // With new teachers in both, the school has said who has the whole year, and no half carries it.
+        if (history.length > 0) {
+          const following = pair.filter((_, index) => staff[index]!.teacherId === source.teacherId);
+          const heir = following.find((subject) => subject.subjectId === source.subjectId) ?? following[0];
+          if (heir) await writeCarriedHistory(tx, history, rows.filter((_, index) => planned[index]!.subjectId === heir.subjectId).map((row) => row.id));
+        }
         // The class's post in the second subject, last: its block's trigger
         // (TB409) and its shares' (TS409) judge the week as the PATCH would.
         const adjustedRow = adjusted
