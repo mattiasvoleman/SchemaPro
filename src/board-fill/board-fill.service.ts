@@ -28,7 +28,8 @@ import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/writ
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
-import { hasWeekRules, SwapContext, weekRuleParams, type Landing } from '../swaps/swap-context';
+import { hasWeekRules } from '../common/week-rules';
+import { SwapContext, weekRuleParams, type Landing } from '../swaps/swap-context';
 import { weekRulesBroughtByWrite, type WrittenLesson } from '../swaps/week-rules-of-a-write';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
@@ -675,7 +676,7 @@ export class BoardFillService {
       held.push(lesson);
     }
     // "Max lektioner per dag", ämnesfördelningen and the teachers' days (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
-    const week = data.maxLessonsPerDay == null && !hasWeekRules(data) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
+    const week = data.maxLessonsPerDay == null && !hasWeekRules(data.posts, data.teacherRules) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
     const accepted: Landing[] = [];
     const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
     const placed: FillPlacedView[] = [];

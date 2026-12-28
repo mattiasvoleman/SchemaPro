@@ -2,7 +2,7 @@ import { toNioarigSpan } from '../common/grade-numbering';
 import { placementKey } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule, TeachingLesson } from '../common/teacher-day';
-import { distributionWorsened, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
+import { distributionWorsened, holdsTeacherDay, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
 import { pupilCohortsOf, lockMarginOf } from '../optimization/pupil-cohorts';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
@@ -77,9 +77,6 @@ export interface WeekLanding {
   lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
   to: SwapSlot;
 }
-
-/** Whether anything of the year has a rule the board holds: a post's ämnesfördelning, or a teacher's day. */
-export const hasWeekRules = (data: SwapData): boolean => data.teacherRules.size > 0 || data.posts.some((post) => hasDistributionRule(post.distribution));
 
 /** The posts with a distribution rule and the teachers with a hard limit of their day, and the lessons each of them has standing. */
 interface WeekFacts {
@@ -615,7 +612,7 @@ export class SwapContext {
     );
     const teachers = new Map(
       [...data.teacherRules]
-        .filter(([, rule]) => rule.maxTeachingMinutesPerDay !== null || rule.maxTeachingDaysPerWeek !== null)
+        .filter(([, rule]) => holdsTeacherDay(rule))
         .map(([teacherId, rule]) => [teacherId, { rule, lessons: [] as TeachingLesson[] }]),
     );
     if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);

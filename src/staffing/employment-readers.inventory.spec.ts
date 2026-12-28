@@ -346,9 +346,9 @@ const DAYS_READERS: Record<string, { use: DaysUse; why: string }> = {
     use: 'SHAPE',
     why: 'says whether a proposed week breaks a day limit further than the week did, over limits handed to it; reads no post and words nothing for a reader',
   },
-  'src/swaps/swap-context.ts': {
-    use: 'WORDS',
-    why: 'the board refuses a proposal a teaching day past the limit for every reader alike, as TEACHER_DAYS with no figure and no teacher named (weekRuleParams drops the count); the read of the posts is a row in the läslogg (EMPLOYMENT)',
+  'src/swaps/__fixtures__/ruled-world.ts': {
+    use: 'SHAPE',
+    why: 'a fixture of the board’s specs: draws day limits over a made-up school; nothing of the product reads it',
   },
   'src/swaps/swaps.service.ts': {
     use: 'WORDS',

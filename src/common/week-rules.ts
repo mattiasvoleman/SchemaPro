@@ -68,6 +68,13 @@ export function distributionWorsened(rule: DistributionRule, before: readonly Te
   });
 }
 
+/** Whether a teacher's day has a limit a proposal holds: a teacher with only the stretch (a wish) has none. */
+export const holdsTeacherDay = (rule: TeacherDayRule): boolean => rule.maxTeachingMinutesPerDay !== null || rule.maxTeachingDaysPerWeek !== null;
+
+/** Whether anything has a rule a proposal holds: a post's ämnesfördelning, or a limit of a teacher's day. A school with neither is asked nothing more than before. */
+export const hasWeekRules = (posts: ReadonlyArray<{ distribution: DistributionRule }>, teacherRules: ReadonlyMap<string, TeacherDayRule>): boolean =>
+  posts.some((post) => hasDistributionRule(post.distribution)) || [...teacherRules.values()].some(holdsTeacherDay);
+
 /** The two hard limits of a teacher's day: the stretch is left out, a wish. */
 function hardLimits(rule: TeacherDayRule): TeacherDayRule {
   return { ...NO_TEACHER_DAY_RULE, maxTeachingMinutesPerDay: rule.maxTeachingMinutesPerDay, maxTeachingDaysPerWeek: rule.maxTeachingDaysPerWeek };
@@ -84,7 +91,7 @@ function withinEveryWeek({ maxTeachingMinutesPerDay: cap, maxTeachingDaysPerWeek
 /** Whether the teacher's lessons as they stand `after` break a hard limit of their day further than `before`, in some week: the first way they do, or null. */
 export function teacherDayWorsened(rule: TeacherDayRule, before: readonly TeachingLesson[], after: readonly TeachingLesson[], year?: YearSpan): TeacherDayWorse | null {
   const limits = hardLimits(rule);
-  if ((limits.maxTeachingMinutesPerDay === null && limits.maxTeachingDaysPerWeek === null) || withinEveryWeek(limits, after)) return null;
+  if (!holdsTeacherDay(limits) || withinEveryWeek(limits, after)) return null;
   return firstWeek(before, after, year, (was, now): TeacherDayWorse | null => {
     const had = teacherDayBreaches(limits, was);
     for (const breach of teacherDayBreaches(limits, now)) {

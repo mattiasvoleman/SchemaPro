@@ -315,6 +315,14 @@ describe('readSwapData', () => {
       expect(data.servings).toEqual([]);
     });
 
+    it('asks for none with only a teacher\u2019s wish for teaching in a row, which no proposal holds', async () => {
+      const placements = jest.fn(async () => [rowOf()]);
+      const wish = { findMany: jest.fn(async () => [{ userId: 't1', maxTeachingDaysPerWeek: null, maxConsecutiveTeachingMinutes: 180, consecutiveBreakMinutes: 20 }]) };
+      const data = await readSwapData(tx({ ...noLunch, ...noWeekRules, teacherEmployment: wish, $queryRaw: placements }) as never, user, YEAR);
+      expect(data.teacherRules.size).toBe(1);
+      expect(placements).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['a post\u2019s ämnesfördelning', { teacherWorkRule: noWeekRules.teacherWorkRule, teacherEmployment: noWeekRules.teacherEmployment }],
       ['a teacher\u2019s day rule', { teachingRequirement: noWeekRules.teachingRequirement }],
