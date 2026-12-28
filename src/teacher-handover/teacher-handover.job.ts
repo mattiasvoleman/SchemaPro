@@ -301,8 +301,9 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
         if (row.undoStartedAt === null) {
           if ((await tx.teacherHandoverItem.count({ where: { handoverId: runId, kind: { in: WRITTEN_KINDS } } })) === 0) throw notUndoable('NOTHING_WRITTEN');
           if (await this.tooLate(tx, schoolId, row)) throw notUndoable('TOO_LATE');
-          await this.refuseTakenOverLater(tx, row);
         }
+        // Also for an undo that fell: a handover made since holds posts this one has not yet put back, and finishing it would write over that one.
+        await this.refuseTakenOverLater(tx, row);
         await lockYearForRegeneration(tx, row.academicYearId, SCHEDULE_BUSY);
         await this.refuseBesideRuns(tx, row.academicYearId);
         await this.refuseUnansweredReach(tx, row.academicYearId, await publishModeOf(tx, schoolId));
@@ -779,7 +780,11 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       (item) => direction === 'HANDOVER' || (item.wrote as { u?: boolean }).u === true,
     );
     if (items.length === 0) return;
-    const idsOf = (wanted: string) => items.filter((item) => item.kind === wanted).flatMap((item) => [item.refId, ...(item.newRefId === null ? [] : [item.newRefId])]);
+    // A card's sibling that was only cut is neither of the two teachers': its subject is not in their notice.
+    const idsOf = (wanted: string) =>
+      items
+        .filter((item) => item.kind === wanted && !(wanted === 'LESSON' && (item.wrote as { a?: unknown }).a === null))
+        .flatMap((item) => [item.refId, ...(item.newRefId === null ? [] : [item.newRefId])]);
     const select = { subject: { select: { name: true } } } as const;
     const subjects = [
       ...(await tx.teachingRequirement.findMany({ where: { id: { in: idsOf('POST') } }, select })),

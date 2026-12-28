@@ -25,6 +25,8 @@ interface LessonItemWrote {
   g: number;
   cut: string | null;
   gen: boolean;
+  /** It was locked when the step read it: a lesson laid by Generera and locked is given back locked and Generera's. */
+  lk?: boolean;
   /** Where the lesson stood when the step read it (placeOf). */
   at: string | null;
   b: LessonRoles | null;
@@ -333,7 +335,7 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     if (whole && item.wrote.gen && putBack) {
       // What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept.
       const now = await tx.masterLesson.findUnique({ where: { id: item.id }, select: { dayOfWeek: true, startTime: true, endTime: true, roomId: true, isLocked: true } });
-      if (now && !now.isLocked && placeOf(now) === item.wrote.at) await tx.masterLesson.update({ where: { id: item.id }, data: { isGenerated: true }, select: { id: true } });
+      if (now && now.isLocked === (item.wrote.lk === true) && placeOf(now) === item.wrote.at) await tx.masterLesson.update({ where: { id: item.id }, data: { isGenerated: true }, select: { id: true } });
     }
     if (restoredTeachers.has(target)) {
       restored.push({
