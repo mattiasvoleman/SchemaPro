@@ -35,7 +35,7 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { HandoverPreviewDto } from './dto/handover-preview.dto';
 import { handoverHash } from './handover-hash';
 import { handoverViews } from './handover-history';
-import { readHandoverHistory } from './handover-history.read';
+import { readHandoverEntries, readHandoverHistory } from './handover-history.read';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { fromDateInput, handoverDutyRow, handoverShiftRow, judgePostsOfHandover, loadFigureOf, yearDaysReader, type HandoverFinding, type LoadFigure } from './handover-load';
 import {
@@ -117,6 +117,13 @@ export type HandoverNoteCode =
   | 'CLASSES_KEPT'
   /** Every teacher, pupil and guardian concerned gets at most one notice for the whole handover. */
   | 'ONE_NOTICE_PER_PERSON';
+
+/** A post's change of teacher from a date: who left it and who took it, by name. Null: that side had nobody, or the person is gone. */
+export interface HandoverChange {
+  fromDate: string;
+  from: string | null;
+  to: string | null;
+}
 
 export interface HandoverTeacher {
   id: string;
@@ -377,6 +384,19 @@ export class TeacherHandoverService {
       const groups = new Map(posts.map((post) => [post.studentGroupId, post.studentGroup.name]));
       const subjects = new Map(posts.map((post) => [post.subjectId, post.subject.name]));
       return { posts: handoverViews(history, today, (id) => groups.get(id) ?? '', (id) => subjects.get(id) ?? '') };
+    });
+  }
+
+  /** `GET /api/v1/teacher-handovers/history?requirementId=` — the post's changes of teacher by a date, oldest first, by name: what the dialog that splits the post into halves says. */
+  async postHistory(requirementId: string, user: AuthenticatedUser): Promise<{ changes: HandoverChange[] }> {
+    return this.prisma.withRls(user, async (tx) => {
+      const entries = await readHandoverEntries(tx, [requirementId]);
+      if (entries.length === 0) return { changes: [] };
+      const ids = [...new Set(entries.flatMap((entry) => [entry.fromTeacherId, entry.toTeacherId]).filter((id): id is string => id !== null))];
+      const people = await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } });
+      const names = new Map(people.map((person) => [person.id, `${person.firstName} ${person.lastName}`]));
+      const nameOf = (id: string | null): string | null => (id === null ? null : (names.get(id) ?? null));
+      return { changes: entries.map((entry) => ({ fromDate: entry.fromDate, from: nameOf(entry.fromTeacherId), to: nameOf(entry.toTeacherId) })) };
     });
   }
 

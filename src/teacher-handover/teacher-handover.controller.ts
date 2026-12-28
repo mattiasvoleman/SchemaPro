@@ -6,11 +6,12 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
+import { HandoverHistoryQuery } from './dto/handover-history.query.dto';
 import { HandoverPreviewDto, HandoverRunQuery, HandoverStartDto } from './dto/handover-preview.dto';
 import { UpcomingHandoversQuery } from './dto/upcoming-handovers.query.dto';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { TeacherHandoverJobService, type HandoverRunView, type Staying } from './teacher-handover.job';
-import { TeacherHandoverService, type HandoverPreview } from './teacher-handover.service';
+import { TeacherHandoverService, type HandoverChange, type HandoverPreview } from './teacher-handover.service';
 
 /**
  * En ny lärare tar över (V2). The handover touches the tjänstefördelning (planering) and the grundschema (schemaläggning), so both areas are asked: the same person could not do the
@@ -33,6 +34,12 @@ export class TeacherHandoverController {
   @Get('upcoming')
   upcoming(@Query() query: UpcomingHandoversQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ posts: HandoverPostView[] }> {
     return this.handovers.upcoming(query.academicYearId, user);
+  }
+
+  /** `GET /api/v1/teacher-handovers/history?requirementId=` — the post's changes of teacher by a date: what the dialog that splits it into halves says. */
+  @Get('history')
+  history(@Query() query: HandoverHistoryQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ changes: HandoverChange[] }> {
+    return this.handovers.postHistory(query.requirementId, user);
   }
 
   /**
