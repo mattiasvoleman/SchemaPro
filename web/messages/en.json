@@ -14320,7 +14320,13 @@
       "leftMore": "and {count} more.",
       "leftPost": "{subject} in {group}",
       "leftDated": "{subject} in {group}, {date}",
-      "stayingNote": "To change by hand: {duties, plural, one {# duty} other {# duties}}, {shifts, plural, one {# supervision shift} other {# supervision shifts}}, {classes, plural, one {# class teacher assignment} other {# class teacher assignments}} and {exams, plural, one {# exam} other {# exams}}."
+      "stayingNote": "To change by hand:",
+      "staying": {
+        "duties": "{count, plural, one {# duty} other {# duties}}",
+        "shifts": "{count, plural, one {# supervision shift} other {# supervision shifts}}",
+        "classes": "{count, plural, one {# class teacher assignment} other {# class teacher assignments}}",
+        "exams": "{count, plural, one {# exam} other {# exams}}"
+      }
     },
     "reason": {
       "POST_GONE": "the post no longer exists",

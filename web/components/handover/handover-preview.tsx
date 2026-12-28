@@ -111,7 +111,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
             <TableHeader>
               <TableRow>
                 <TableHead>{t("preview.colPost")}</TableHead>
-                <TableHead>{t("preview.colWeek")}</TableHead>
+                <TableHead className="hidden sm:table-cell">{t("preview.colWeek")}</TableHead>
                 <TableHead>{t("preview.colWhat")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -130,12 +130,14 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
                           onChange={(event) => onPosts(tick(chosenPosts, post.requirementId, event.target.checked))}
                         />
                       ) : null}
-                      <span className="[overflow-wrap:anywhere]">
+                      <span className="break-words">
                         {post.groupName} {post.subjectName}
+                        {/* The column of its own is left out on a phone, so that what happens to the post fits. */}
+                        <span className="block text-xs text-muted-foreground sm:hidden">{t("preview.perWeek", { lessons: post.lessonsPerWeek, minutes: post.minutesPerWeek })}</span>
                       </span>
                     </label>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap">{t("preview.perWeek", { lessons: post.lessonsPerWeek, minutes: post.minutesPerWeek })}</TableCell>
+                  <TableCell className="hidden sm:table-cell">{t("preview.perWeek", { lessons: post.lessonsPerWeek, minutes: post.minutesPerWeek })}</TableCell>
                   <TableCell>
                     {!post.selected ? t("preview.stays") : post.status === "GOES" ? t("preview.goes") : post.status === "ENDED" ? t("preview.ended") : t("preview.onPost", { name: to })}
                     {post.findings.length > 0 ? (

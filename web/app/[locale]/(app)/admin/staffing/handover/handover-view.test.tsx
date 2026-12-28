@@ -202,6 +202,9 @@ describe("Överlämna", () => {
     expect(await screen.findByText("teacherHandover.run.phase.DONE")).toBeInTheDocument();
     expect(screen.getByText("teacherHandover.run.leftPost(Bild|9C): teacherHandover.reason.LESSON")).toBeInTheDocument();
     expect(screen.getByText("teacherHandover.run.publish")).toBeInTheDocument();
+    // What is changed by hand is named only for the kinds there are any of, each with its page.
+    expect(screen.getByRole("link", { name: "teacherHandover.run.staying.duties(1)" })).toHaveAttribute("href", "/admin/staffing");
+    expect(screen.queryByRole("link", { name: /run\.staying\.exams/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "teacherHandover.run.undo" }));
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog"));
     fireEvent.click(within(dialog).getByRole("button", { name: "teacherHandover.run.undoConfirm" }));

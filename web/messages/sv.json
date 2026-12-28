@@ -14320,7 +14320,13 @@
       "leftMore": "och {count} till.",
       "leftPost": "{subject} i {group}",
       "leftDated": "{subject} i {group}, {date}",
-      "stayingNote": "Byts för hand: {duties, plural, one {# uppdrag} other {# uppdrag}}, {shifts, plural, one {# rastvaktspass} other {# rastvaktspass}}, {classes, plural, one {# klasslärarskap} other {# klasslärarskap}} och {exams, plural, one {# prov} other {# prov}}."
+      "stayingNote": "Byts för hand:",
+      "staying": {
+        "duties": "{count, plural, one {# uppdrag} other {# uppdrag}}",
+        "shifts": "{count, plural, one {# rastvaktspass} other {# rastvaktspass}}",
+        "classes": "{count, plural, one {# klasslärarskap} other {# klasslärarskap}}",
+        "exams": "{count, plural, one {# prov} other {# prov}}"
+      }
     },
     "reason": {
       "POST_GONE": "posten finns inte längre",

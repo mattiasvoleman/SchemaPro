@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Notice } from "@/components/ui/notice";
+import { Link } from "@/i18n/navigation";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
 import { isActive, leftReason, startedInstant } from "@/lib/teacher-handover";
@@ -24,6 +25,14 @@ export interface HandoverRunPanelProps {
   onUndo: (runId: string) => void;
 }
 
+/** Where each kind the handover does not move is changed by hand. */
+const BY_HAND = [
+  ["duties", "/admin/staffing"],
+  ["shifts", "/admin/supervision"],
+  ["classes", "/admin/class-teachers"],
+  ["exams", "/admin/activities/exams"],
+] as const;
+
 export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUndo }: HandoverRunPanelProps) {
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
@@ -35,7 +44,7 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
   const phase = t(`run.phase.${run.status}`);
   const error = run.errorCode ? (problemSentence(run.errorCode, run.errorParams, tCommon) ?? run.error) : null;
   const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
-  const staying = run.staying.duties + run.staying.shifts + run.staying.classes + run.staying.exams > 0;
+  const byHand = BY_HAND.filter(([kind]) => run.staying[kind] > 0);
   const named = (row: HandoverRunData["left"][number]) => {
     if (!row.subjectName || !row.groupName) return null;
     return row.date
@@ -88,7 +97,20 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
           {run.leftCount > run.left.length ? <p className="text-sm text-muted-foreground">{t("run.leftMore", { count: run.leftCount - run.left.length })}</p> : null}
         </div>
       ) : null}
-      {!active && !undone && staying ? <p className="text-sm">{t("run.stayingNote", { ...run.staying })}</p> : null}
+      {!active && !undone && byHand.length > 0 ? (
+        <p className="text-sm">
+          {t("run.stayingNote")}{" "}
+          {byHand.map(([kind, href], index) => (
+            <span key={kind}>
+              {index > 0 ? ", " : ""}
+              <Link href={href} className="underline underline-offset-2">
+                {t(`run.staying.${kind}`, { count: run.staying[kind] })}
+              </Link>
+            </span>
+          ))}
+          .
+        </p>
+      ) : null}
 
       {writable ? (
         <div className="flex flex-wrap items-center gap-2" data-writes="PLANERING SCHEMALAGGNING">
