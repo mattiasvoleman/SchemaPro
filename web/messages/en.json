@@ -3518,6 +3518,7 @@
     "versionRestore": "Restore",
     "versionSaved": "Snapshot saved",
     "versionRestored": "{count} lessons restored from snapshot",
+    "versionRestoredOnRast": "{className} has a lesson on a break {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}.",
     "versionRestoredWarnings": "This is true of the timetable after the restore:",
     "versionRestoreBusy": "The timetable is being rewritten right now (Generate, a schedule candidate or another restore). Try again in a moment.",
     "versionsEmpty": "No snapshots yet. Save one before making big changes.",
