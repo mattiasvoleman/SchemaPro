@@ -10,6 +10,7 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { claimYearPublication } from '../publication/publish-mode';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { runsOn } from './lesson-recurrence';
 import {
   breakCoversGroup as breakCoversGrade,
@@ -201,6 +202,7 @@ export class CalendarService {
       user,
       async (tx) => {
         await claimYearPublication(tx, schoolId, dto.academicYearId);
+        if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
         return this.materialise(tx, schoolId, dto);
       },
       { timeoutMs: 120_000 },

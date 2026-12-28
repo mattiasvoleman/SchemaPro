@@ -33,6 +33,7 @@ import { scopeModeOf } from '../staffing/staffing-checks';
 import { weeklyMinutesOf } from '../common/lesson-lengths';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { HandoverPreviewDto } from './dto/handover-preview.dto';
+import { handoverHash } from './handover-hash';
 import { handoverViews } from './handover-history';
 import { readHandoverHistory } from './handover-history.read';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
@@ -291,6 +292,8 @@ export interface HandoverLoad {
 }
 
 export interface HandoverPreview {
+  /** What the start sends back: the answer as it was read, hashed (handover-hash.ts). */
+  hash: string;
   academicYearId: string;
   /** The date as judged: clamped to the year's first day. */
   fromDate: string;
@@ -382,10 +385,11 @@ export class TeacherHandoverService {
     if (!isDay(dto.fromDate)) {
       throw new BadRequestException({ message: `fromDate: ${dto.fromDate} är inget datum.`, code: DATE_INVALID, params: { value: dto.fromDate, kind: 'NO_SUCH_DATE' } });
     }
-    return this.prisma.withRls(user, (tx) => this.read(tx, dto, user), { timeoutMs: HANDOVER_PREVIEW_TIMEOUT_MS });
+    return this.prisma.withRls(user, (tx) => this.readIn(tx, dto, user), { timeoutMs: HANDOVER_PREVIEW_TIMEOUT_MS });
   }
 
-  private async read(tx: PrismaClient, dto: HandoverPreviewDto, user: AuthenticatedUser): Promise<HandoverPreview> {
+  /** Pröva's read in the caller's transaction: the start runs it again under the year's lock. */
+  async readIn(tx: PrismaClient, dto: HandoverPreviewDto, user: AuthenticatedUser): Promise<HandoverPreview> {
     const schoolId = requireSchoolId(user);
     const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, startDate: true, endDate: true } });
     if (!year) throw new NotFoundException({ message: `Academic year ${dto.academicYearId} not found.`, code: ACADEMIC_YEAR_NOT_FOUND });
@@ -924,7 +928,7 @@ export class TeacherHandoverService {
     if (absences > 0) await recordRead(tx, 'STAFF_ABSENCES', [fromTeacher.id], user.channel);
     if (firstAbsent !== null) await recordRead(tx, 'STAFF_ABSENCES', [toTeacher.id], user.channel);
 
-    return {
+    const answer: Omit<HandoverPreview, 'hash'> = {
       academicYearId: dto.academicYearId,
       fromDate,
       today,
@@ -952,6 +956,7 @@ export class TeacherHandoverService {
       calendar,
       load,
     };
+    return { hash: handoverHash(answer), ...answer };
   }
 }
 
