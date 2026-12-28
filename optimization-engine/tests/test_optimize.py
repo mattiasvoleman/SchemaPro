@@ -8070,10 +8070,10 @@ def test_a_lesson_locked_later_in_the_week_asks_nothing_of_the_days_before_it() 
 def test_a_lesson_locked_after_the_break_still_asks_for_one_before_it_that_day() -> None:
     """The mirror of the test above: on its own day the lock keeps the demand.
 
-    The same week, and the teacher is away before Friday's break. The one lesson
-    could lie on any other day, but Friday would then have nothing before its
-    break, so there is no timetable. There is one as soon as the break asks for
-    nothing, so it is the demand that closes the week and not the absence.
+    One lesson a week, and two locks after the break: Monday's from the minute
+    the break ends and Friday's in the grid's last slot. Each of the two days
+    owes a lesson before its break and there is one lesson, so there is no
+    timetable. There is one as soon as the break asks for nothing.
     """
     from app.schemas.schedule import OptimizeScheduleRequest
     from app.solver.scheduler_solver import SchedulerSolver
@@ -8081,24 +8081,29 @@ def test_a_lesson_locked_after_the_break_still_asks_for_one_before_it_that_day()
     def solved(*, asks: bool) -> str:
         payload = _rast_payload([_rast("09:40", "10:00", asks=asks)], lessons_per_week=1)
         payload["fixedLessons"] = [
-            {"id": str(uuid4()), "studentGroupId": payload["groups"][0]["id"], "dayOfWeek": 5, "startTime": "10:00:00", "endTime": "11:00:00"},  # type: ignore[index]
-        ]
-        payload["constraints"] = [
-            {
-                "id": str(uuid4()),
-                "resourceKind": "TEACHER",
-                "resourceId": payload["requirements"][0]["teacherId"],  # type: ignore[index]
-                "kind": "UNAVAILABLE",
-                "dayOfWeek": 5,
-                "date": None,
-                "startTime": "08:00:00",
-                "endTime": "09:40:00",
-            },
+            {"id": str(uuid4()), "studentGroupId": payload["groups"][0]["id"], "dayOfWeek": 1, "startTime": "10:00:00", "endTime": "11:00:00"},  # type: ignore[index]
+            {"id": str(uuid4()), "studentGroupId": payload["groups"][0]["id"], "dayOfWeek": 5, "startTime": "17:55:00", "endTime": "18:00:00"},  # type: ignore[index]
         ]
         return SchedulerSolver(_settings()).solve(OptimizeScheduleRequest.model_validate(payload)).status
 
     assert solved(asks=True) == "INFEASIBLE"
     assert solved(asks=False) in {"OPTIMAL", "FEASIBLE"}
+
+
+def test_a_lesson_locked_first_thing_the_next_day_asks_nothing_of_today() -> None:
+    """A day ends where the next begins: 08:00 tomorrow is not after today's break."""
+    from app.schemas.schedule import OptimizeScheduleRequest
+    from app.solver.scheduler_solver import SchedulerSolver
+
+    payload = _rast_payload([_rast("09:40", "10:00", asks=True)], lessons_per_week=1)
+    payload["fixedLessons"] = [
+        {"id": str(uuid4()), "studentGroupId": payload["groups"][0]["id"], "dayOfWeek": day, "startTime": "08:00:00", "endTime": "09:00:00"}  # type: ignore[index]
+        for day in (2, 4)
+    ]
+
+    response = SchedulerSolver(_settings()).solve(OptimizeScheduleRequest.model_validate(payload))
+
+    assert response.status in {"OPTIMAL", "FEASIBLE"}
 
 
 def test_a_stretch_only_a_locked_lesson_fits_is_not_refused() -> None:

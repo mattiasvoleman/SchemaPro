@@ -9868,6 +9868,12 @@ class SchedulerSolver:
         home, and the break's demand was excused by a lesson the school had
         already written down. Here the demand is unconditional instead.
 
+        ASKED ONLY WHERE A LESSON CAN LIE BEFORE THE BREAK. Where none can (the
+        teacher is away, a reservation fills the stretch) the caller keeps the
+        solver's own lessons out of the rest of the day and leaves the locked
+        one alone: the school put it there, no timetable could answer the
+        demand, and refusing the whole week for it would help nobody.
+
         AFTER THE BREAK AND ON ITS DAY. A lock's window is counted from the
         start of the week, so "after `base + last`" alone also named every
         later day's lessons: Friday afternoon's made Monday to Thursday owe a
