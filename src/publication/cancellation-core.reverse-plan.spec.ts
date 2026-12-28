@@ -603,7 +603,7 @@ describe('reversePlan and a template that moved', () => {
     it('gives the lesson the template’s LEAD: another teacher’s LEAD row goes, the template’s is written unless a vikarie holds the lesson', async () => {
       const plan = await planOf();
       await applyReinstatement(client(), 'EVENT', plan);
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', teacherId: { not: 'teacher-new' } } });
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', teacherId: { not: 'teacher-new' }, ...UNHELD } });
       // The template names no co-teacher: none stays on the row, except on a row a vikarie holds.
       expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', ...UNHELD } });
       expect(written()).toEqual([['teacher-new', 'LEAD', 'cl-1', 'teacher-new']]);
@@ -628,7 +628,7 @@ describe('reversePlan and a template that moved', () => {
     it('takes the LEAD away when the template has no teacher, and writes none', async () => {
       const plan = await planOf({ teacherId: null });
       await applyReinstatement(client(), 'EVENT', plan);
-      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD' } });
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'LEAD', ...UNHELD } });
       expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
 

@@ -694,7 +694,7 @@ async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teache
   const beside = coTeacherId === teacherId ? null : coTeacherId;
   const unheld = { calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' as const } } } };
   await tx.calendarLessonTeacher.deleteMany({
-    where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}) },
+    where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}), ...unheld },
   });
   // The co-teacher who is not the template's goes first: who takes over as lead may be that very person, and is on the row once
   // (a lesson whose two teachers changed places was left with no lead).
