@@ -31391,6 +31391,15 @@
         "operationId": "TeacherHandoverController_upcoming",
         "parameters": [
           {
+            "name": "academicYearId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],
