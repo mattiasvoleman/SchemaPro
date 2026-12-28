@@ -240,6 +240,17 @@ describe("what the restore says it did", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  // The catalogue's sentence is about the lesson a reader has just laid ("Lektionen ligger på en rast"), and tells of Generera: after a restore no lesson has been named (g816 F7).
+  it("names the class and the rast of a lesson the restored week lays on it", async () => {
+    const warnings = [{ code: "LESSON_ON_RAST", params: { className: "7A", day: 1, rast: "Förmiddagsrast", start: "09:40", end: "10:00" } }];
+    gateway([ANSWERED], () => ({ ...RESTORED, warnings }));
+    await renderDialog();
+    await pressRestore();
+    const list = await screen.findByRole("list", { name: "Det här gäller i schemat efter återställningen:" });
+    expect(within(list).getByRole("listitem")).toHaveTextContent(/^7A har en lektion på en rast på måndag: Förmiddagsrast 09:40–10:00\.$/);
+    expect((toast.warning.mock.calls[0]![1] as { description: string }).description).toContain("7A har en lektion på en rast på måndag");
+  });
+
   // The toast says three and is gone in twelve seconds: the dialog keeps the whole list until it is closed (g789 LÅG 4).
   it("says three sentences and how many more in the toast, and keeps them all in the dialog until it is closed", async () => {
     const lunch = (className: string) => ({ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className, day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } });
