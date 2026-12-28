@@ -58,7 +58,7 @@ export interface SoftCost {
   delta: number;
 }
 
-export type HardCode = "CLASH" | "FRAME" | "LUNCH" | "GRADE_RULE" | "OTHER_SCHOOL";
+export type HardCode = "CLASH" | "FRAME" | "LUNCH" | "GRADE_RULE" | "RAST" | "DAY_CAP" | "OTHER_SCHOOL";
 
 export interface ExternalTouch {
   kind: "SHARED_TEACHER" | "ROOM_LENT" | "ROOM_BORROWED";

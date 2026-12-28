@@ -72,6 +72,11 @@ export interface MakeRoomWorld {
    */
   inTheWay: (unit: SwapUnit, to: SwapSlot) => MakeRoomWay;
   /**
+   * Whether the landings bring a day past "Max lektioner per dag" with the units named gone from where they stand. A landing that does is tried last: the judge refuses every set that
+   * holds it unless a unit found deeper leaves the day, and tried first (the same day is the nearest) it would use up `perUnit`.
+   */
+  overfull?: (placements: readonly Placement[], leaving: readonly SwapUnit[]) => boolean;
+  /**
    * ANNAN LEDIG SAL. When the room a lesson stands in is held (or shut) at `to`, and the unit is one lesson that has another room that
    * fits and is free then, the same landing in that room: its way leaves the holders of the own room out, and `rooms` names the room.
    * Absent where the landing has no such room to take. It is a second way to the same landing and not a replacement for the first:
@@ -295,7 +300,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
     interface Option {
       placement: Placement;
       found: SwapUnit[];
-      weight: [number, number, number, number];
+      weight: [number, number, number, number, number];
     }
     const options: Option[] = [];
     const length = durationOf(unit);
@@ -325,7 +330,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
             found,
             // The cap keeps what stands in the way of fewest, then the nearest: a landing in another room competes by where it is like any other, and
             // only between the two ways to ONE landing does the own room come first (g524: a cap of eight on a school with room to spare cut every room change).
-            weight: [found.length, dayOfWeek === unit.slot.dayOfWeek ? 0 : 1, Math.abs(startMinutes - unit.slot.startMinutes), placement.rooms ? 1 : 0],
+            weight: [world.overfull?.([...assigned, placement], [...rest, ...next.values(), ...found]) === true ? 1 : 0, found.length, dayOfWeek === unit.slot.dayOfWeek ? 0 : 1, Math.abs(startMinutes - unit.slot.startMinutes), placement.rooms ? 1 : 0],
           });
         }
       }
@@ -336,6 +341,7 @@ export async function searchMakeRoom(input: MakeRoomInput): Promise<MakeRoomResu
         a.weight[1] - b.weight[1] ||
         a.weight[2] - b.weight[2] ||
         a.weight[3] - b.weight[3] ||
+        a.weight[4] - b.weight[4] ||
         a.placement.to.dayOfWeek - b.placement.to.dayOfWeek ||
         a.placement.to.startMinutes - b.placement.to.startMinutes,
     );

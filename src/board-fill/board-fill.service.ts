@@ -4,6 +4,9 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons, knowYearGroups, type JudgeItem } from '../calendar/lesson-judge';
+import { ConflictReads } from '../calendar/conflict-reads';
+import { dayCapBrought, dayCapOf, readCapDays } from '../calendar/day-rules-judge';
+import { readsOfTransaction, readStandingDays } from '../calendar/lunch-break-reads';
 import { MasterLessonsService, type MasterLessonResult } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { roomLockRulesOf } from '../calendar/room-locks';
@@ -25,7 +28,7 @@ import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/writ
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
-import { SwapContext } from '../swaps/swap-context';
+import { SwapContext, type Landing } from '../swaps/swap-context';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { frozenFor, type RunSearch, type RunWrite } from './run-options';
@@ -34,7 +37,7 @@ import type { SoftCost, SwapLesson, SwapMove } from '../swaps/swap-types';
 import { keyOf } from './brick-key';
 import { FILL_MAX_BRICKS, FILL_MAX_MOVED, FILL_MAX_WRITES, type FillApplyDto, type FillBrickRefDto, type FillProposeDto } from './dto/fill.dto';
 import { planCards, type FillCard } from './fill-cards';
-import { FILL_BLOCKED_BUDGET_MS, whatStandsInTheWay, type FillBlockedTime } from './fill-blockers';
+import { FILL_BLOCKED_BUDGET_MS, rulesThatShut, whatStandsInTheWay, type FillBlockedTime, type FillStoppingRule } from './fill-blockers';
 import { fillByMoving, MOVABLE_REASONS, type FillMoved } from './fill-move';
 import { FillReads } from './fill-reads';
 import { planFill, windowOfFrames, type FillBrick, type FillCandidate, type FillLeftReason, type FillPlaced } from './fill-plan';
@@ -160,6 +163,11 @@ export interface FillLeftView extends FillBrickView {
    */
   tried?: boolean;
   /**
+   * With the reason NO_FREE_START: the board rules that shut the times the brick's teacher and classes are free at (fill-blockers.ts, rulesThatShut), the one that shuts most first. Absent
+   * when lessons or closed hours hold every time.
+   */
+  stoppedBy?: FillStoppingRule[];
+  /**
    * With a reason a move can help against (NO_FREE_START, NO_ROOM, JUDGE): the times of the week the fewest lessons hold, and what each of them holds (fill-blockers.ts, E15).
    * Absent when a rule shuts every time, or nothing holds any of them.
    */
@@ -245,6 +253,12 @@ export function lessonOfBrick(brick: TrayBrick): SwapLesson {
 }
 
 const dayOf = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
+
+/**
+ * How the judge is asked about a proposal. "Max lektioner per dag" is counted by the board (SwapContext.dayCapPassedBy: the planners' probe of each lesson, a card's and a unit's too since no two
+ * of their lessons share a class, fill-move.ts's count of a whole move and Fråga motorn's own check), which holds the week as the proposal leaves it. The database does not: it has no lesson of the proposal and still has the moved ones where they stood (`capByCaller`).
+ */
+const OF_A_PROPOSAL = { proposal: true, capByCaller: true } as const;
 
 /** The brick as the lesson it is when it is one: updateIn keeps these of the lesson, so the proposal judges them too. */
 export function withOwn(lesson: SwapLesson, own: OwnOfLesson | undefined): SwapLesson {
@@ -393,7 +407,7 @@ export class BoardFillService {
           // What the blocks and the units took is taken from the single bricks' time; with none left they are left TIME at once.
           budgetMs: budget - (fillCards.length === 0 && units.stats.cards === 0 ? 0 : Date.now() - proposalStart),
           breathe,
-          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true, breathe }))[0]!.ok,
+          judge: async (candidate) => (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL, breathe }))[0]!.ok,
           onPlaced: (placed: FillPlaced) => reads.add({ ...placed.brick.lesson, dayOfWeek: placed.dayOfWeek, startMinutes: placed.startMinutes, endMinutes: placed.endMinutes, roomId: placed.roomId, isLocked: true }),
         });
 
@@ -447,7 +461,16 @@ export class BoardFillService {
         const proposed = new Set([...blocks.standing, ...units.standing, ...plan.placed.map((entry) => entry.brick.lesson)].map((lesson) => lesson.id));
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
         let inTheWay = new Map<string, FillBlockedTime[]>();
+        let stoppedBy = new Map<string, FillStoppingRule[]>();
         try {
+          // Each question has its own deadline. The rule that stopped a brick takes tens of milliseconds on a school of 724 bricks, but the search for what stands in the way
+          // of them takes the whole of its time on such a school, and Lägg ett första schema makes room by what it finds (Gör plats): none of it is the rules' to use.
+          stoppedBy = await rulesThatShut(
+            { ...around, data: { ...around.data, lessons: after } },
+            window,
+            leftEntries.filter((entry) => entry.reason === 'NO_FREE_START').map((entry) => entry.brick),
+            { stepMinutes: 5, starts: 'POINTS', deadline: Date.now() + FILL_BLOCKED_BUDGET_MS, breathe },
+          );
           inTheWay = await whatStandsInTheWay(
             { ...around, data: { ...around.data, lessons: after } },
             window,
@@ -460,7 +483,8 @@ export class BoardFillService {
         }
         for (const entry of leftEntries) {
           const times = inTheWay.get(entry.brick.key);
-          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
+          const rules = stoppedBy.get(entry.brick.key);
+          left.push({ ...viewOf(byKey.get(entry.brick.key)!), reason: entry.reason, ...(entry.reason === 'TIME' && entry.freeStarts >= 0 ? { tried: true } : {}), ...(rules ? { stoppedBy: rules } : {}), ...(times && times.length > 0 ? { inTheWay: times } : {}) });
         }
         // A teacher's day or stretch counted against a limit of their post is a read of that post (HR data): the cost every start was ranked by read it, for each brick
         // that was costed (laid, or tried and refused by the judge), and for each lesson moved (its teacher's day changes as much as the brick's). Möjliga tider, Vad får plats and the swap search
@@ -495,7 +519,7 @@ export class BoardFillService {
       ...this.judgeItemOf(candidate),
       alongside: beside.filter((other) => other.entry !== candidate && other.lesson.dayOfWeek === candidate.dayOfWeek).map((other) => dayLessonOf(other.lesson)),
     }));
-    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) })).every((verdict) => verdict.ok);
+    return (await judgeLessons(tx, this.masters, judgeWorld, items, { reads, ...OF_A_PROPOSAL, ...(breathe ? { breathe } : {}) })).every((verdict) => verdict.ok);
   }
 
   /** The lessons on the tray that the bricks asked for are, with what each has of its own. One read, and none when no brick is a lesson. */
@@ -583,7 +607,7 @@ export class BoardFillService {
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, proposal: true, ...(breathe ? { breathe } : {}) });
+    const verdicts = await judgeLessons(tx, this.masters, judgeWorld, items, { reads, ...OF_A_PROPOSAL, ...(breathe ? { breathe } : {}) });
     const ok = sets.map(() => true);
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
@@ -637,10 +661,17 @@ export class BoardFillService {
     const own = await this.ownOfLessons(tx, bricks);
     const reads = new FillReads(data.lessons);
     await reads.warm(tx, data);
+    const held: SwapLesson[] = [];
     for (const entry of standing) {
       const brick = byKey.get(entry.key);
-      if (brick) reads.add({ ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
+      if (!brick) continue;
+      const lesson = { ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false };
+      reads.add(lesson);
+      held.push(lesson);
     }
+    // "Max lektioner per dag" (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was let through standing for the next.
+    const week = data.maxLessonsPerDay == null ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
+    const accepted: Landing[] = [];
     const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
     const placed: FillPlacedView[] = [];
     const refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> = [];
@@ -648,11 +679,22 @@ export class BoardFillService {
       const brick = byKey.get(entry.key)!;
       const lesson = withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? ''));
       const candidate: FillCandidate = { brick: { key: entry.key, lesson }, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId };
-      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, proposal: true }))[0]!;
-      if (!verdict.ok) {
-        refused.push({ brick, refusals: verdict.refusals.map((refusal) => ({ reason: refusal.reason, params: refusal.params as Record<string, unknown> })) });
+      const verdict = (await judgeLessons(tx, this.masters, judgeWorld, [this.judgeItemOf(candidate)], { reads, ...OF_A_PROPOSAL }))[0]!;
+      const to = { dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes };
+      const landing: Landing = { lesson: { ...lesson, roomId: entry.roomId }, to };
+      // The ones let through before broke no day, so a day found on this brick's weekday for one of its classes is brought past by this brick.
+      const full = (week?.dayCapPassedBy([...accepted, landing], new Set([...accepted.map((other) => other.lesson.id), lesson.id])) ?? []).filter(
+        (found) => found.dayOfWeek === to.dayOfWeek && (found.groupId === lesson.studentGroupId || lesson.extraGroupIds.includes(found.groupId)),
+      );
+      const refusals = [
+        ...(verdict.ok ? [] : verdict.refusals.map((refusal) => ({ reason: refusal.reason as string, params: refusal.params as Record<string, unknown> }))),
+        ...full.map((found) => ({ reason: 'DAY_CAP', params: { className: week!.groupName(found.groupId), day: found.dayOfWeek, count: found.count, cap: found.cap } as Record<string, unknown> })),
+      ];
+      if (refusals.length > 0) {
+        refused.push({ brick, refusals });
         continue;
       }
+      accepted.push(landing);
       reads.add({ ...lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
       placed.push({ ...viewOf(brick), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, noRoom: entry.roomId === null, freeStarts: 0, rank: 1, costs: [] });
     }
@@ -892,6 +934,19 @@ export class BoardFillService {
         // The lessons whose published lessons moved: the families are told once for all of them, and not once for each lesson written (a pupil of both classes of a brick laid with
         // a move got two notices, and a Ta in of twenty moves forty), as a change of many lessons says it (Flera på en gång).
         const told: MasterLessonResult[] = [];
+        // "Max lektioner per dag" of a Ta in that moves lessons is asked of the finished week (dayCapBrought) and of no write: the lessons are written one at a time, and one that lands on a day
+        // another leaves holds one too many until both are written. A Ta in that moves nothing is counted write by write, as a hand edit.
+        const capWorld = { academicYearId: dto.academicYearId, schoolId: requireSchoolId(user) };
+        const cap = moves.length > 0 ? await dayCapOf(tx, capWorld.schoolId, readsOfTransaction(tx)) : null;
+        const capDays = [...new Set([...moves.map((move) => move.dayOfWeek), ...dto.items.map((item) => item.dayOfWeek)])];
+        /** The days' lessons as they stand: all of them in one statement, and the förläggningar in one more. */
+        const readDays = async () => {
+          const reads = new ConflictReads();
+          await readStandingDays(tx, reads, dto.academicYearId, capDays);
+          return readCapDays(tx, capWorld, capDays, reads);
+        };
+        const heldBefore = cap === null ? null : await readDays();
+        const counted = cap === null ? {} : ({ capByCaller: true } as const);
         for (const [index, item] of dto.items.entries()) {
           const brick = bricks[index]!;
           // The lessons that stand in the way go first, each through the hand edit's own write (judged, logged, locked by the move, announced, and in Direkt the school's question),
@@ -906,7 +961,7 @@ export class BoardFillService {
               user,
               told,
               // Ta in is the machine's: what it writes takes no class's lunch break (lunch-break.ts), the tray's own write included.
-              { proposal: true },
+              { proposal: true, ...counted },
             );
             // The move round moves only lessons that stand alone, so a lesson of a parallel block is never in a proposal; a request that names one is not the proposal's, and the hand edit
             // would split the block with a warning that nobody reads here (g546 L-6). The whole Ta in is stale, and rolls back.
@@ -917,13 +972,15 @@ export class BoardFillService {
           const result = await this.tray.writeBrick(
             tx,
             brick,
-            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, proposal: true, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
+            { academicYearId: dto.academicYearId, postId: brick.postId, dayOfWeek: item.dayOfWeek, startTime: item.startTime, roomId: item.roomId ?? null, ...(brick.lessonId !== null ? { lessonId: brick.lessonId } : {}), ownLessonIds, roomLocks, told, proposal: true, ...counted, ...(brick.lessonId !== null && own.has(brick.lessonId) ? { own: own.get(brick.lessonId)! } : {}) },
             user,
           );
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
         }
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
+        // A day past the maximum now was not in the week the proposal read: someone else's lesson, or a maximum lowered since.
+        if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw stale();
         await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
         return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };

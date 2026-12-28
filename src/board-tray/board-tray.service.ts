@@ -263,10 +263,12 @@ export class BoardTrayService {
       told?: MasterLessonResult[];
       /** The place is the machine's (Ta in, Gör plats): the write takes no class's lunch break (lunch-break.ts). Left out, it is the person's own lay, which is told. */
       proposal?: boolean;
+      /** The caller counts "Max lektioner per dag" over the finished week itself (a Ta in that moves lessons). */
+      capByCaller?: boolean;
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
-    const options = at.proposal === true ? ({ proposal: true } as const) : undefined;
+    const options = at.proposal === true ? ({ proposal: true, ...(at.capByCaller === true ? { capByCaller: true } : {}) } as const) : undefined;
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
     // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).

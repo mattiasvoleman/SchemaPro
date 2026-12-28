@@ -12,6 +12,7 @@ import { grundschemaState } from '../calendar/grundschema-state';
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
+import { DAY_CAP_PASSED, dayRuleWarningsOf, LESSON_ON_RAST, type DayRuleWarning } from '../calendar/day-rules-judge';
 import { judgeLessons, lunchParamsOf, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
@@ -182,7 +183,7 @@ export interface SwapPair {
   immovable?: 'PARKED' | 'PLACED' | 'NOT_PLACED' | 'SAME_UNIT' | 'SAME_PLACE';
   immovableLessonId?: string;
   /** What the swap takes of the week that Generera would not be refused for (a class's lunch break on a day): said before the person chooses it, and the swap goes through. */
-  warnings?: LunchWarning[];
+  warnings?: Array<LunchWarning | DayRuleWarning>;
 }
 
 export interface SwapApplyResult {
@@ -203,7 +204,7 @@ export interface SwapApplyResult {
    */
   after?: string;
   /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it. */
-  warnings?: LunchWarning[];
+  warnings?: Array<LunchWarning | DayRuleWarning>;
   /**
    * Undantag med flit: a moved lesson that stood against a rule of the board on purpose lost it (MasterLessons_exemption_ends: an exemption is for the
    * time it was given for). `rules` are the names, comma-joined, as on a PATCH's EXEMPTION_ENDED. Empty when no moved lesson had one.
@@ -222,6 +223,27 @@ const WEEKDAY_MAX = 7;
 
 /** A clash `clashesOf` found: the rule's own hit, and what the refusal needs of the lesson it was found for. */
 type ClashOf = MasterLessonConflict & { requirement: string; groupIds: string[]; slot: SwapSlot };
+
+/**
+ * The rasts a person's own change brings a lesson onto, and the days it brings past "Max lektioner per dag" (LESSON_ON_RAST, DAY_CAP_PASSED): the preview's and the apply's one reading. A proposal
+ * that passed lays none (SwapContext.boardRefusal refuses it), so only an own change has anything to say.
+ */
+function dayRulesTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): DayRuleWarning[] {
+  const landings = moves.flatMap((move) => {
+    const lesson = context.standingAt(move);
+    return lesson ? [{ lesson, to: move.to }] : [];
+  });
+  const leaving = new Set(moves.map((move) => move.lessonId));
+  const rasts = landings.flatMap(({ lesson, to }) =>
+    context
+      .rastsTakenBy(lesson, to)
+      .map(({ groupId, rast }): DayRuleWarning => ({ code: LESSON_ON_RAST, params: { className: context.groupName(groupId), day: to.dayOfWeek, rast: rast.name, start: rast.from, end: rast.to } })),
+  );
+  const caps = context
+    .dayCapPassedBy(landings, leaving)
+    .map(({ groupId, dayOfWeek, count, cap }): DayRuleWarning => ({ code: DAY_CAP_PASSED, params: { className: context.groupName(groupId), day: dayOfWeek, count, cap } }));
+  return dayRuleWarningsOf([{ dayRules: [...rasts, ...caps] }]);
+}
 
 /** What the moves, all landed, take of the classes' lunch breaks: the preview's and the apply's one reading (LUNCH_BREAK_TAKEN). */
 function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): LunchWarning[] {
@@ -412,6 +434,8 @@ export class SwapsService {
     if (data.frames.length > 0) hard.push('FRAME');
     if (data.sittings.length > 0) hard.push('LUNCH');
     if (data.constraints.some((row) => row.resourceType === 'GRADE_LEVEL')) hard.push('GRADE_RULE');
+    if ((data.rasts?.length ?? 0) > 0) hard.push('RAST');
+    if ((data.maxLessonsPerDay ?? null) !== null) hard.push('DAY_CAP');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
     return {
       id: proposalId(proposal.moves),
@@ -668,7 +692,7 @@ export class SwapsService {
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
       // Read as the apply reads it (lunchTakenByMoves): the judge's verdicts name a class and a period once a lesson, and both moves landed can take more than either says (g789 LÅG 5).
-      const warnings = lunchTakenByMoves(context, moves);
+      const warnings = [...lunchTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)];
       return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
@@ -755,14 +779,16 @@ export class SwapsService {
     reads: SwapReads,
     unplacedIds: ReadonlySet<string>,
   ): Promise<boolean[]> {
+    // A set that brings a day past "Max lektioner per dag" is refused from the board's count, with no question to the database: the search prunes no landing by it (swap-rooms.ts).
+    const ok = sets.map((moves) => context.dayCapHolds(moves));
     const owner: number[] = [];
     const items = sets.flatMap((moves, index) => {
+      if (!ok[index]) return [];
       const own = this.itemsOf(context, moves, unplacedIds);
       for (let at = 0; at < own.length; at += 1) owner.push(index);
       return own;
     });
-    const verdicts = await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads, proposal: true });
-    const ok = sets.map(() => true);
+    const verdicts = items.length === 0 ? [] : await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), items, { reads, proposal: true });
     verdicts.forEach((verdict, index) => {
       if (!verdict.ok) ok[owner[index]!] = false;
     });
@@ -1023,7 +1049,7 @@ export class SwapsService {
         });
       }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
-      const warnings = lunchTakenByMoves(context, moves);
+      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? dayRulesTakenByMoves(context, moves) : [])];
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);

@@ -268,7 +268,7 @@ describe('LessonSplitService', () => {
         return { id: NEW, dayOfWeek: 2, propagatedLessons: 4, warnings: [] };
       });
       const result = await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user, undefined, undefined);
       expect(order).toEqual(['rows', 'change']);
       expect(result.middle).toMatchObject({ id: NEW, dayOfWeek: 2 });
       expect(result.changed).toMatchObject({ propagatedLessons: 4 });
@@ -279,7 +279,7 @@ describe('LessonSplitService', () => {
       tx.masterLesson.findUnique.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user, undefined, undefined);
       // The lesson itself is the part, and it is no longer Generera's (g684 F3).
       expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: LESSON }, data: { isGenerated: false }, select: { id: true } });
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
@@ -296,7 +296,7 @@ describe('LessonSplitService', () => {
     it('locks the part and makes it somebody\'s, whatever the change said of the lock, and says the lock it put on as a move says it (g684 F3)', async () => {
       cut();
       const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2', isLocked: false } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user, undefined, undefined);
       expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: NEW }, data: { isGenerated: false }, select: { id: true } });
       expect(result.changed).toMatchObject({ lockedByMove: true });
     });

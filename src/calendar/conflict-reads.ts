@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { readHomePupils, type HomeRow, type RosterBasis } from '../year-rollover/projected-rosters';
+import type { RastRow } from './rasts-for-span';
 
 /**
  * What `MasterLessonsService.findConflicts` reads from the database, kept for
@@ -140,6 +141,11 @@ export class ConflictReads {
       answer.catch(() => this.memo.delete(key));
     }
     return answer;
+  }
+
+  /** The school's rasts, read once: by the judge (day-rules-judge.ts), or handed over by a caller whose snapshot of the board has read them already (the same fields). */
+  rastsOfSchool(schoolId: string, load: () => Promise<RastRow[]>): Promise<RastRow[]> {
+    return this.once(`rasts|${schoolId}`, load);
   }
 
   /** The groups `rosterOf`'s first statement returns: asked, halves of the asked, and the replacing groups. */

@@ -1,7 +1,7 @@
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
-import { FILL_BLOCKED_TIMES, whatStandsInTheWay } from './fill-blockers';
+import { FILL_BLOCKED_TIMES, rulesThatShut, whatStandsInTheWay } from './fill-blockers';
 import type { FillBrick, FillWorld } from './fill-plan';
 
 /*
@@ -167,5 +167,29 @@ describe('what stands in the way of a brick that was left (E15)', () => {
     expect([...two.keys()]).toEqual(['k1', 'k2']);
     expect(told(two.get('k2')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
     expect((await whatStandsInTheWay(world, WINDOW, [], new Set(), { stepMinutes: 60 })).size).toBe(0);
+  });
+});
+
+describe('which rule shut the times that were free (L2a)', () => {
+  const at = (clock: string): Date => new Date(`1970-01-01T${clock}:00.000Z`);
+  // A rast of year 7 over both starts of the window: 08:00-09:00 and 09:00-10:00 each touch 08:55-09:05.
+  const rasts = [{ name: 'Förmiddagsrast', minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: at('08:55'), endTime: at('09:05') }];
+  const rules = async (world: FillWorld, brick: FillBrick) => (await rulesThatShut(world, WINDOW, [brick], { stepMinutes: 60 })).get(brick.key);
+
+  it('names the rast where the teacher and the class are free and the rast is what shuts every start', async () => {
+    await expect(rules(worldWith([], { rasts }), brickOf('k', 'c1', 'T'))).resolves.toEqual(['RAST']);
+  });
+
+  it('names the day’s maximum, and both with the one that shuts the most times first', async () => {
+    const full = [lessonOf('A', 'c1', 1, 480)];
+    // Monday holds its one lesson: the maximum shuts Monday 09:00, the only start free of the lesson; Tuesday is free.
+    await expect(rules(worldWith(full, { maxLessonsPerDay: 1 }), brickOf('k', 'c1', 'T'))).resolves.toEqual(['DAY_CAP']);
+    // With the rast as well, Tuesday's two starts lie on it and Monday 09:00 does too: the rast is asked first of each, so it is the one rule said.
+    await expect(rules(worldWith(full, { maxLessonsPerDay: 1, rasts }), brickOf('k', 'c1', 'T'))).resolves.toEqual(['RAST']);
+  });
+
+  it('says nothing of a brick no rule shuts, and of one that only lessons and closures shut', async () => {
+    await expect(rules(worldWith([]), brickOf('k', 'c1', 'T'))).resolves.toBeUndefined();
+    await expect(rules(worldWith([], { constraints: [closed('T', 1), closed('T', 2)] }), brickOf('k', 'c1', 'T'))).resolves.toBeUndefined();
   });
 });

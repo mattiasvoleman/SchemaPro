@@ -29,6 +29,8 @@ export const GATE_CODES = [
   "PUB_EMPTY_HALF",
   "PUB_DEVIATIONS",
   "PUB_LUNCH_BREAK",
+  "PUB_RAST",
+  "PUB_DAY_CAP",
   "PUB_RANGE_OVERLAP",
   "PUB_RANGE_GAP",
   "PUB_WEEK_SPLIT",
@@ -146,6 +148,8 @@ export interface GateEntry {
   /** What the admin reads: "Matematik · 7B, mån 08:00", never a pupil. */
   label: string;
   masterLessonId?: string;
+  /** The class or group the entry is about: the list links to its week on the board. */
+  groupId?: string;
   requirementId?: string;
   teacherId?: string;
   calendarLessonId?: string;

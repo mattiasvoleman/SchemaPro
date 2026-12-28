@@ -190,7 +190,7 @@ export function PublishReviewDialog({
             <DialogTitle>{t("publishedSinceTitle")}</DialogTitle>
             <DialogDescription>{t("publishedSinceBody")}</DialogDescription>
           </DialogHeader>
-          <GateList gates={published} />
+          <GateList gates={published} yearId={year?.id} />
           <DialogFooter>
             <Button onClick={() => close(false)}>{tCommon("close")}</Button>
           </DialogFooter>
@@ -288,7 +288,7 @@ export function PublishReviewDialog({
                 </p>
               ) : null}
               <h3 className="pt-1 text-sm font-semibold">{t("gatesTitle")}</h3>
-              <GateList gates={result.gates} />
+              <GateList gates={result.gates} yearId={year?.id} />
               {result.refused ? (
                 <p className="text-sm font-medium">{t("refusedHint")}</p>
               ) : result.needsAcknowledgement ? (

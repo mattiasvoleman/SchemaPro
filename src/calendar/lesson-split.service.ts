@@ -20,7 +20,7 @@ import {
   type SplitRefusal,
   type YearDays,
 } from './lesson-weeks';
-import { LESSON_SELECT, lessonIsPlaced, MasterLessonsService, toResult, type MasterLessonResult, type UpdateMasterLessonResult } from './master-lessons.service';
+import { LESSON_SELECT, lessonIsPlaced, MasterLessonsService, type LessonWriteOptions, toResult, type MasterLessonResult, type UpdateMasterLessonResult } from './master-lessons.service';
 import { addDays, dayOf, parseDay } from './school-weeks';
 import { breakCoversGroup, breakDaysOf, toDateString } from './publish-days';
 import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-master-lesson.dto';
@@ -342,8 +342,8 @@ export class LessonSplitService {
    * Generera's, also when nothing stood before the week and the part is the lesson itself. `lockedByMove` when the lesson was not locked before. `told` collects the
    * lessons a mass change tells the classes of once (E6-4).
    */
-  async changePart(tx: PrismaClient, id: string, change: UpdateMasterLessonDto, wasLocked: boolean, user: AuthenticatedUser, told?: MasterLessonResult[]): Promise<UpdateMasterLessonResult> {
-    const written = await this.lessons.updateIn(tx, id, { ...change, isLocked: true }, user, told);
+  async changePart(tx: PrismaClient, id: string, change: UpdateMasterLessonDto, wasLocked: boolean, user: AuthenticatedUser, told?: MasterLessonResult[], options?: LessonWriteOptions): Promise<UpdateMasterLessonResult> {
+    const written = await this.lessons.updateIn(tx, id, { ...change, isLocked: true }, user, told, options);
     await tx.masterLesson.update({ where: { id }, data: { isGenerated: false }, select: { id: true } });
     return wasLocked ? written : { ...written, lockedByMove: true as const };
   }
