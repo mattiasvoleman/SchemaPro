@@ -11,13 +11,14 @@ import type { SwapProposalView } from '../swaps/swaps.service';
 /*
  * LÄGG ETT FÖRSTA SCHEMA: THE ORDER (F1b). The board's own way through a week that is empty or half laid, as a person presses it and as the measurement runs it
  * (scripts/bench/first-schedule-judge.ts): the whole school in rounds, a year at a time with the highest first; then *Föreslå det som blev över*, pass over pass, with *Får flytta*;
- * then *Gör plats*, one brick at a time, on the times the proposals said were in the way; then the passes once more over what the hand left.
+ * then *Gör plats*, one brick at a time, on the times the proposals said were in the way; then the passes once more over what the hand left; and last, a room for what the run
+ * laid with a time and none.
  *
  * It chooses, judges and writes nothing itself. Every question and every write goes through the doors it is handed, which are the board's own services (first-schedule.writer.ts).
  */
 
 /** The steps of a run, in the order they are taken, as the row's `phase` names them. */
-export type FirstSchedulePhase = 'ROUNDS' | 'PASSES' | 'ROOM' | 'AGAIN';
+export type FirstSchedulePhase = 'ROUNDS' | 'PASSES' | 'ROOM' | 'AGAIN' | 'CLASSROOMS';
 
 /** Why a run that finished did: everything is laid, nothing more could be, or the school said stop. */
 export type FirstScheduleEnd = 'ALL_LAID' | 'NOTHING_MORE' | 'ASKED';
@@ -47,6 +48,13 @@ export interface MakeRoomAnswer {
   stuck?: 'CLOSED' | 'LOCKED_IN_THE_WAY' | 'STANDING_IN_THE_WAY' | 'TOO_MANY';
 }
 
+/** A lesson of the run's own that stands without a room, at the time it stands. */
+export interface RoomlessLesson {
+  lessonId: string;
+  dayOfWeek: number;
+  startMinutes: number;
+}
+
 /** Where the run is, for the row and the panel. */
 export interface StepAt {
   phase: FirstSchedulePhase;
@@ -67,6 +75,10 @@ export interface FirstScheduleDoors {
   makeRoom(brick: TrayBrick, time: FillBlockedTime): Promise<MakeRoomAnswer>;
   /** What *Gör plats* proposed, written: *Lägg* when nothing has to move, else *Tillämpa*. */
   writeRoom(brick: TrayBrick, proposal: SwapProposalView): Promise<StepWritten>;
+  /** The lessons of the run's own that stand without a room. */
+  roomless(): Promise<readonly RoomlessLesson[]>;
+  /** The field's best free room at the lesson's time written to it. False: there is none, or the lesson is no longer the run's. */
+  giveRoom(lesson: RoomlessLesson): Promise<boolean>;
   /**
    * What a failure of a question or a write means: `REFUSED`, the check said no and nothing was written; `CHANGED`, the board was another than the question read, and nothing was
    * written; null, anything else, which ends the run.
@@ -97,6 +109,8 @@ export interface FirstScheduleOutcome {
 
 /** *Gör plats* has this long in all: the measured runs took 80 to 119 s of it (M10, f1-steg0). */
 export const MAKE_ROOM_MS = 4 * 60_000;
+/** The rooms of what was laid without one have this long in all (f1-steg0's times for a pass of the same size were well under it). */
+export const GIVE_ROOMS_MS = 2 * 60_000;
 /** The most bricks of one part *Gör plats* is pressed for. */
 const MAKE_ROOM_PER_PART = 40;
 /** The times a part is tried at: the first two the proposal named under *I vägen*. */
@@ -365,6 +379,30 @@ async function makeRoom(doors: FirstScheduleDoors, learnt: Learnt, deadline: num
   }
 }
 
+/**
+ * A ROOM FOR WHAT WAS LAID WITHOUT ONE, last of all. The fill takes a time only with a room for it, but *Gör plats* lays a brick without one where none was free then, and a
+ * later step may have freed one; measured (M15), a run left 6 to 10 lessons so and a room was found for some of them. A lesson keeps its time: only the room is written, and
+ * only on the run's own lessons. One that has none to take stays without.
+ */
+async function giveRooms(doors: FirstScheduleDoors, deadline: number): Promise<void> {
+  const lessons = await doors.roomless();
+  for (const [index, lesson] of lessons.entries()) {
+    // A write that found the board changed is asked again: the room was there.
+    for (let tries = 0; tries <= CHANGED_PASSES; tries += 1) {
+      if (doors.stopAsked() || doors.now() >= deadline) return;
+      await doors.step({ phase: 'CLASSROOMS', pass: 1, round: index + 1, rounds: lessons.length, grade: null });
+      try {
+        await doors.giveRoom(lesson);
+        break;
+      } catch (failure) {
+        const kind = doors.recover(failure);
+        if (kind === null) throw failure;
+        if (kind !== 'CHANGED') break;
+      }
+    }
+  }
+}
+
 /** What is left on the tray, a line for each post and reason. */
 export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'reasons' | 'locked' | 'standing' | 'changed' | 'changedRoom'>): Leftover[] {
   const lines = new Map<string, Leftover>();
@@ -384,7 +422,7 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
 }
 
 /** The whole way. Throws what a door throws and does not recover; what was written before it stands. */
-export async function runFirstSchedule(doors: FirstScheduleDoors, options: { passCap?: number; makeRoomMs?: number } = {}): Promise<FirstScheduleOutcome> {
+export async function runFirstSchedule(doors: FirstScheduleDoors, options: { passCap?: number; makeRoomMs?: number; giveRoomsMs?: number } = {}): Promise<FirstScheduleOutcome> {
   const passCap = options.passCap ?? FILL_PASSES_MAX;
   const learnt: Learnt = { reasons: new Map(), times: new Map(), locked: new Set(), standing: new Set(), changed: new Set(), changedRoom: new Set() };
   const phases: Array<() => Promise<void>> = [
@@ -398,6 +436,8 @@ export async function runFirstSchedule(doors: FirstScheduleDoors, options: { pas
     if (layableOf((await doors.read()).bricks).length === 0) break;
     await phase();
   }
+  // Also when the phases above laid everything: what they laid may stand without a room.
+  if (!doors.stopAsked()) await giveRooms(doors, doors.now() + (options.giveRoomsMs ?? GIVE_ROOMS_MS));
   const view = await doors.read();
   const leftover = leftoverOf(view.bricks, learnt);
   return { ended: doors.stopAsked() ? 'ASKED' : leftover.length === 0 ? 'ALL_LAID' : 'NOTHING_MORE', leftover, laid: view.laid, lessons: view.lessons };

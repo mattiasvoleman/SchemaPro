@@ -106,6 +106,8 @@ function harness(config?: { background?: boolean }): Harness {
     take: jest.fn(),
     makeRoom: jest.fn(),
     writeRoom: jest.fn(),
+    roomless: jest.fn(async () => []),
+    giveRoom: jest.fn(),
     recover: () => null,
     stopAsked: () => controls.at(-1)?.stopping ?? false,
     step: jest.fn(),

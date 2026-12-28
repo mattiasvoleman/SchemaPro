@@ -185,6 +185,7 @@ describe("FirstSchedulePanel: while it goes", () => {
     [{ status: "RUNNING", phase: "PASSES", pass: 2, round: 3, rounds: 5, roundGrade: 4 }, "Lägger det som blev över, varv 2: omgång 3 av 5, årskurs 4."],
     [{ status: "RUNNING", phase: "ROOM", round: 6, rounds: 11 }, "Gör plats för det som inte fick plats: 6 av 11."],
     [{ status: "RUNNING", phase: "AGAIN", round: 1, rounds: 2, roundGrade: 2 }, "Lägger det som blev över en gång till: omgång 1 av 2, årskurs 2."],
+    [{ status: "RUNNING", phase: "CLASSROOMS", round: 3, rounds: 8, roundGrade: null }, "Söker sal åt lektioner utan sal: 3 av 8."],
     [{ status: "RUNNING", phase: null }, "Körningen börjar."],
     [{ status: "PENDING", phase: null }, "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut."],
     [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],

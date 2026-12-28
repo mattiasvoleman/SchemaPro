@@ -14102,12 +14102,14 @@
       "ROUNDS": "Körningen lägger timplanens lektioner.",
       "PASSES": "Körningen lägger det som blev över.",
       "ROOM": "Körningen gör plats för det som inte fick plats.",
-      "AGAIN": "Körningen lägger det som blev över en sista gång."
+      "AGAIN": "Körningen lägger det som blev över en sista gång.",
+      "CLASSROOMS": "Körningen söker sal åt de lektioner som saknar en."
     },
     "phaseRounds": "Lägger omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phasePasses": "Lägger det som blev över, varv {pass}: omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phaseRoom": "Gör plats för det som inte fick plats: {round} av {rounds}.",
     "phaseAgain": "Lägger det som blev över en gång till: omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
+    "phaseClassrooms": "Söker sal åt lektioner utan sal: {round} av {rounds}.",
     "progressLabel": "Lagda lektioner",
     "laidOf": "Lagda {laid} av {total} lektioner",
     "startedBy": "Startad {time} av {name}.",

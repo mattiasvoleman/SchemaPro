@@ -313,7 +313,13 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
 
 type Words = ReturnType<typeof useTranslations>;
 
-const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain"> = { ROUNDS: "phaseRounds", PASSES: "phasePasses", ROOM: "phaseRoom", AGAIN: "phaseAgain" };
+const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+  ROUNDS: "phaseRounds",
+  PASSES: "phasePasses",
+  ROOM: "phaseRoom",
+  AGAIN: "phaseAgain",
+  CLASSROOMS: "phaseClassrooms",
+};
 
 /** Where a going run is, in one sentence. */
 function phaseText(t: Words, run: FirstScheduleRun): string {
