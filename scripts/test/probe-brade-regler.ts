@@ -23,7 +23,9 @@
  *   (br-10) ämnesfördelningen och lärarens dag (L2b): Möjliga tider stänger tider som DISTRIBUTION, TEACHER_DAYS (med en förläggning med sal räknad som en undervisningsdag) och TEACHER_DAY_MINUTES,
  *           byten dit nekas som SWAP_BREAKS_BOARD_RULE med regelns namn och ingenting skrivs, Lägg det som går lägger brickan på den enda dag reglerna lämnar, Ta in på en annan dag är inaktuell
  *           (409) och skriver ingenting, och Ta in på den föreslagna skriver.
- *   (br-11) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
+ *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
+ *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
+ *   (br-12) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
@@ -413,13 +415,78 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(await lessonsOfPost(), 3);
   });
 
-  await check('(br-11) a rast that asks for a lesson before it is held by what the board proposes, warned on a person’s own change, and listed by Kontroll', async () => {
+  await check('(br-11) two proposals at the same moment cannot pass a teacher’s days together, a swap beside a swap and a run’s brick beside a swap, and the refusal is a recorded read', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const g7e = await group('BR 7E');
+    const g7f = await group('BR 7F');
+    await person('pupil7e', 'STUDENT', undefined, g7e);
+    await person('pupil7f', 'STUDENT', undefined, g7f);
+    const t9 = await person('t9', 'TEACHER');
+    // t9 teaches on at most three days a week, and teaches on Monday and Tuesday: one new day is within it, two are not.
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxTeachingDaysPerWeek", "updatedAt") VALUES ($1, $2, $3, 100, 3, now())`, [s, t9.id, year]);
+    const stands = async (name: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, await subject(name), groupId, t9.id, day, from, to],
+        )
+      ).id;
+    await stands('BR Hemkunskap', g7e, 1, '08:00', '09:00');
+    const first = await stands('BR Musik', g7e, 1, '10:00', '11:00');
+    await stands('BR Teknik', g7f, 2, '08:00', '09:00');
+    const second = await stands('BR Franska', g7e, 2, '10:00', '11:00');
+    const kemi = await subject('BR Kemi');
+    const post = (
+      await one<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+        [s, year, kemi, g7f, t9.id],
+      )
+    ).id;
+    const reset = async () => {
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 1, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [first]);
+      await owner.query(`UPDATE "MasterLessons" SET "dayOfWeek" = 2, "startTime" = '10:00', "endTime" = '11:00', "isLocked" = false WHERE id = $1`, [second]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2`, [g7f, kemi]);
+    };
+    const days = async () => (await one<{ n: number }>(`SELECT count(DISTINCT "dayOfWeek")::int AS n FROM "MasterLessons" WHERE "teacherId" = $1 AND NOT "isParked"`, [t9.id])).n;
+    const move = (lessonId: string, fromDay: number, toDay: number) =>
+      swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: fromDay, startTime: '10:00', endTime: '11:00' }, to: { dayOfWeek: toDay, startTime: '10:00', endTime: '11:00' } }] } as never, admin);
+    /** The two asked at once: exactly one is written, the other is refused at the days, and the week holds three. */
+    const atOnce = async (round: string, both: ReadonlyArray<() => Promise<unknown>>) => {
+      const outcomes = await Promise.all(both.map((ask) => refusedFor(ask())));
+      const refused = outcomes.filter((outcome) => outcome.text !== '');
+      assert.equal(refused.length, 1, `${round}: ${refused.length === 0 ? 'both were written' : refused.map((outcome) => outcome.text).join(' and ')}`);
+      assert.match(refused[0]!.text, /TEACHER_DAYS/, round);
+      assert.equal(await days(), 3, round);
+    };
+
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      await atOnce(`two swaps, round ${round}`, [() => move(first, 1, 3), () => move(second, 2, 4)]);
+    }
+    for (let round = 1; round <= 8; round += 1) {
+      await reset();
+      const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === post)!;
+      const lay = () =>
+        tray.lay(
+          { academicYearId: year, postId: post, teacherId: t9.id, minutes: 60, partKey: brick.partKey, dayOfWeek: 4, startTime: '13:00', roomId: null } as never,
+          admin,
+          { frozen: new Set<string>(), versionId: randomUUID(), record: async () => undefined },
+        );
+      await atOnce(`a run’s brick and a swap, round ${round}`, [lay, () => move(first, 1, 3)]);
+    }
+    const reads = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [s, t9.id])).n;
+    assert.ok(reads >= 1, 'no read of t9’s post was recorded');
+  });
+
+  await check('(br-12) a rast that asks for a lesson before it is held by what the board proposes, warned on a person’s own change, and listed by Kontroll', async () => {
     // The last step: the tick stands on the rast for every class of the school from here on.
     await owner.query(`UPDATE "Rasts" SET "requiresLessonBefore" = true WHERE "schoolId" = $1`, [s]);
-    const g7e = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7E', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
-    await person('pupil7e', 'STUDENT', undefined, g7e);
-    const [t9, t10] = [await person('t9', 'TEACHER'), await person('t10', 'TEACHER')];
-    const [hemkunskap, musik, teknik, media] = [await subject('BR Hemkunskap'), await subject('BR Musik'), await subject('BR Teknik'), await subject('BR Media')];
+    const g7e = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7G', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    await person('pupil7g', 'STUDENT', undefined, g7e);
+    const [t9, t10] = [await person('t12', 'TEACHER'), await person('t13', 'TEACHER')];
+    const [hemkunskap, musik, teknik, media] = [await subject('BR Biologi'), await subject('BR Fysik'), await subject('BR Geografi'), await subject('BR Media')];
     const stands = async (subjectId: string, teacherId: string, from: string, to: string) =>
       (
         await one<{ id: string }>(
@@ -449,7 +516,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
 
     const warned = (warnings: ReadonlyArray<{ code?: string; params?: unknown }> | undefined) => paramsOf(warnings, 'NO_LESSON_BEFORE_RAST');
     const dryRun = await massEdit.edit({ items: [{ lessonId: after, patch: { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' } }], dryRun: true } as never, admin);
-    assert.deepEqual(warned(dryRun.lessons[0]!.warnings), { className: 'BR 7E', day: 2, rast: 'Förmiddagsrast' });
+    assert.deepEqual(warned(dryRun.lessons[0]!.warnings), { className: 'BR 7G', day: 2, rast: 'Förmiddagsrast' });
     const together = await massEdit.edit(
       {
         items: [
@@ -463,13 +530,13 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.deepEqual(together.lessons.map((lesson) => warned(lesson.warnings)), [undefined, undefined], 'the finished week has a lesson before the break');
 
     const moved = await masters.update(after, { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, admin);
-    assert.deepEqual(warned(moved.warnings), { className: 'BR 7E', day: 2, rast: 'Förmiddagsrast' });
+    assert.deepEqual(warned(moved.warnings), { className: 'BR 7G', day: 2, rast: 'Förmiddagsrast' });
     const preview = await publications.preview({ academicYearId: year } as never, admin);
     const gate = preview.gates.find((entry) => entry.code === 'PUB_RAST_BEFORE');
     assert.ok(gate, JSON.stringify(preview.gates.map((entry) => entry.code)));
     const mine = gate!.items.filter((entry) => entry.groupId === g7e);
     assert.equal(mine.length, 1, JSON.stringify(gate!.items));
-    assert.match(mine[0]!.label, /^BR 7E, .*: ingen lektion före Förmiddagsrast$/);
+    assert.match(mine[0]!.label, /^BR 7G, .*: ingen lektion före Förmiddagsrast$/);
     const back = await masters.update(after, { dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }, admin);
     assert.equal(warned(back.warnings), undefined);
 
@@ -484,7 +551,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       ).id;
     const brickOf = async (postId: string) => (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === postId)!;
     // A teacher who can Wednesday from 10:00 and no other time: the brick has times after the break only, on a day with nothing before it.
-    const t11 = await person('t11', 'TEACHER');
+    const t11 = await person('t14', 'TEACHER');
     for (const day of [1, 2, 3, 4, 5]) {
       await owner.query(
         `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'TEACHER', $2, $3, '00:00', $4, 'UNAVAILABLE', now())`,
@@ -498,7 +565,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.ok(none.left[0]!.stoppedBy?.includes('RAST_BEFORE'), JSON.stringify(none.left[0]));
     // By hand the same time goes, and says so. Taken away again, so that the class stands as it did.
     const byHand = await tray.lay({ academicYearId: year, postId: late, teacherId: t11.id, minutes: 60, partKey: lateBrick.partKey, dayOfWeek: 3, startTime: '13:00', roomId: null } as never, admin);
-    assert.deepEqual(warned(byHand.lesson.warnings), { className: 'BR 7E', day: 3, rast: 'Förmiddagsrast' });
+    assert.deepEqual(warned(byHand.lesson.warnings), { className: 'BR 7G', day: 3, rast: 'Förmiddagsrast' });
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [byHand.lesson.id]);
 
     const free = await postOf(media, t9.id);

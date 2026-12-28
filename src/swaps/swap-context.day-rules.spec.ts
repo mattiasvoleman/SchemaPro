@@ -162,3 +162,25 @@ describe('a rast that asks for a lesson before it, on the board', () => {
     expect(asking([], { placementLocks: [placement] }).boardRefusal({ lesson: brick, to: slot(1, 630) })).toBeNull();
   });
 });
+
+describe('a förläggning that is on no board, in a teacher’s week', () => {
+  const oneDay = new Map([['t9', { maxTeachingMinutesPerDay: null, maxTeachingDaysPerWeek: 1, maxConsecutiveTeachingMinutes: null, consecutiveBreakMinutes: null }]]);
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { teacherId: 't9', recurrence: 'EVEN_WEEKS', isGenerated: false });
+  const row = (over: Partial<NonNullable<SwapData['placementLocks']>[number]> = {}) => ({ id: 'row:p', dayOfWeek: 1, startMinutes: 540, endMinutes: 600, groupIds: ['c2'], subjectId: 's1', teacherId: 't9', ...over });
+  /** What laying t9's brick on Tuesday makes worse, with that row on Monday. */
+  const worse = (placement: ReturnType<typeof row>) =>
+    contextOf([], { rasts: [], teacherRules: oneDay, placementLocks: [placement] }, [brick]).weekRulesPassedBy([{ lesson: brick, to: slot(2, 660) }], new Set())?.code ?? null;
+
+  it('counts the row for its teacher and for its co-teacher', () => {
+    expect(worse(row())).toBe('TEACHER_DAYS');
+    expect(worse(row({ teacherId: 't-other', coTeacherId: 't9' }))).toBe('TEACHER_DAYS');
+    expect(worse(row({ teacherId: 't-other' }))).toBeNull();
+  });
+
+  it('counts it in its own weeks alone: a row of the odd weeks holds no day of a brick of the even ones', () => {
+    const inWeeks = (recurrence: 'ODD_WEEKS' | 'EVEN_WEEKS' | 'ALL_WEEKS') => worse(row({ window: { recurrence, startDate: null, endDate: null } }));
+    expect(inWeeks('ODD_WEEKS')).toBeNull();
+    expect(inWeeks('EVEN_WEEKS')).toBe('TEACHER_DAYS');
+    expect(inWeeks('ALL_WEEKS')).toBe('TEACHER_DAYS');
+  });
+});

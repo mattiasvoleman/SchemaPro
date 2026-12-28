@@ -26,7 +26,7 @@ import { parseTimeString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { requirementName } from '../optimization/optimization-proxy.service';
-import { lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { lockWeekRules, lockYearsOfLessonsForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { lockPostForShares } from '../resources/requirement-shares';
 import { BoardTrayService, type LayBrickResult } from '../board-tray/board-tray.service';
@@ -38,7 +38,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
 import { SwapContext } from './swap-context';
-import { weekRulesBroughtByWrite } from './week-rules-of-a-write';
+import { logDaysRefusal, weekRulesBroughtByWrite } from './week-rules-of-a-write';
 import { hasDistributionRule } from '../common/subject-distribution';
 import { lessonsLeftUnlockedByBlock } from './swap-block-lock';
 import { blockerOf, type SwapBlocker } from './swap-blockers';
@@ -405,6 +405,8 @@ export class SwapsService {
         );
         await recordRead(tx, 'EMPLOYMENT', [...teachers].filter((id) => data.postLimited.has(id)), user.channel);
       }
+      // And one that found nothing because a teacher's days shut it: the empty answer is told from the post too.
+      if (proposals.length === 0) await recordRead(tx, 'EMPLOYMENT', context.shutByDays, user.channel);
 
       const partners = new Set([...context.unitOf.values()].map((candidate) => candidate.id)).size - 1;
       return {
@@ -619,6 +621,7 @@ export class SwapsService {
           : viewed.map(() => 0);
       const proposals = viewed.map((proposal, index) => ({ ...proposal, removedCalendarLessons: removals[index] ?? 0 }));
       await this.recordPostReads(tx, data, proposals, user, alsoTeacherIds);
+      if (proposals.length === 0) await recordRead(tx, 'EMPLOYMENT', context.shutByDays, user.channel);
 
       return {
         lessonId: isNewLesson(lesson.id) ? '' : lesson.id,
@@ -893,15 +896,18 @@ export class SwapsService {
     // A brick is laid by a swap that makes room for one, said before anything is read.
     if (dto.lay !== undefined && dto.forBrick !== true) throw new BadRequestException({ message: 'lay: a brick is laid only by a swap that makes room for one (forBrick).', code: REQUEST_NOT_VALID, params: { reason: 'LAY_WITHOUT_BRICK' } });
     if (dto.forBrick !== true && dto.lessonId === undefined) throw new BadRequestException({ message: 'lessonId: name the lesson the schemaläggare picked.', code: REQUEST_NOT_VALID, params: { reason: 'PICKED_MISSING' } });
+    // A no that names the limit of days is told from a post read in the transaction the no rolls back: the teachers are kept here and recorded beside it.
+    const shutByDays = new Set<string>();
     try {
-      return await this.applyIn(dto, user, run);
+      return await this.applyIn(dto, user, shutByDays, run);
     } catch (error) {
+      await logDaysRefusal(this.prisma, user, shutByDays, this.logger);
       if (isWriteConflict(error)) throw writeConflict();
       throw error;
     }
   }
 
-  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, run?: RunWrite): Promise<SwapApplyResult> {
+  private applyIn(dto: ApplySwapDto, user: AuthenticatedUser, shutByDays: Set<string>, run?: RunWrite): Promise<SwapApplyResult> {
     return this.prisma.withRls(user, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
       // A run (F1) reads what stands before this write, under its own lock on the year (RunWrite.enter).
@@ -917,6 +923,8 @@ export class SwapsService {
       // COMMIT in id order, before anything is read: the slots compared below
       // are the slots written over.
       await lockYearsOfLessonsForGrundschemaEdit(tx, ids);
+      // The week rules' turn (L2b, lockWeekRules): after the year's lock and before the post, the rooms and the rows.
+      await lockWeekRules(tx, { lessonIds: ids });
       // The brick's post before the lessons' rows: the order Att lägga takes them in (the year, the post, then the lessons it writes), so that a lay
       // beside a swap cannot wait for each other.
       if (dto.lay !== undefined) await lockPostForShares(tx, dto.lay.postId);
@@ -1059,7 +1067,10 @@ export class SwapsService {
       const picked = dto.alsoPicked ?? [];
       const own = dto.forBrick !== true && ((picked.length === 1 && isSwapOfTwo(context.unitOf, moves, dto.lessonId!, picked[0]!)) || takesOnlyMovesBack(moves, logs));
       const board = context.boardVerdict(moves, own);
-      if (board !== null) throw breaksBoardRule(board);
+      if (board !== null) {
+        if (board === 'TEACHER_DAYS') for (const teacherId of context.shutByDays) shutByDays.add(teacherId);
+        throw breaksBoardRule(board);
+      }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
       const warnings = [...lunchTakenByMoves(context, moves), ...(own ? dayRulesTakenByMoves(context, moves) : [])];
       // The write path's own rule, read from the database: the snapshot is the
@@ -1177,7 +1188,10 @@ export class SwapsService {
       if (laid !== undefined) {
         const stoodAt = new Map(moves.map((move) => [move.lessonId, move.from]));
         const worse = await weekRulesBroughtByWrite(tx, user, leader.academicYearId, [...results, laid.lesson], stoodAt);
-        if (worse !== null) throw breaksBoardRule(worse.code);
+        if (worse !== null) {
+          if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
+          throw breaksBoardRule(worse.code);
+        }
       }
 
       this.logger.log(

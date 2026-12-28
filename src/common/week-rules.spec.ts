@@ -74,6 +74,12 @@ describe('distributionWorsened', () => {
     const [mon, tue, thu] = [lesson(MON), lesson(TUE), lesson(THU)];
     expect(distributionWorsened(notInARow, [mon, tue, thu], [{ ...mon, dayOfWeek: WED }, tue, thu])).toEqual({ kind: 'DAYS_APART', firstDay: TUE, secondDay: WED, min: 2 });
   });
+
+  it('tells two pairs with the same first day apart', () => {
+    // Tre dagar mellan, tisdag, onsdag och fredag ligger redan. Fredagens lektion till torsdag gör två nya par, och båda börjar på en dag som redan har ett brutet par.
+    const [tue, wed, fri] = [lesson(TUE), lesson(WED), lesson(5)];
+    expect(distributionWorsened({ maxLessonsPerDay: null, minDaysBetween: 3 }, [tue, wed, fri], [tue, wed, { ...fri, dayOfWeek: THU }])).toMatchObject({ kind: 'DAYS_APART', secondDay: THU });
+  });
 });
 
 describe('teacherDayWorsened', () => {

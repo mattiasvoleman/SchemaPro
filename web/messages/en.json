@@ -2856,6 +2856,12 @@
       "FRAME": "School hours",
       "LUNCH": "Lunch",
       "GRADE_RULE": "Year rule",
+      "RAST": "Break",
+      "DAY_CAP": "Most lessons a day",
+      "RAST_BEFORE": "Lesson before a break",
+      "DISTRIBUTION": "Subject distribution",
+      "TEACHER_DAY_MINUTES": "Teacher’s day",
+      "TEACHER_DAYS": "Teacher’s days",
       "OTHER_SCHOOL": "Other school",
       "AVAILABILITY": "Unavailable",
       "CHANGEOVER": "Day's edge"

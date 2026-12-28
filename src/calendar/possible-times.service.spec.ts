@@ -1,5 +1,6 @@
 import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import * as accessLog from '../access-log/access-log';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from '../swaps/__fixtures__/swap-world';
 import { SwapContext } from '../swaps/swap-context';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
@@ -395,3 +396,20 @@ describe('possible times: what the service reads, asks and says', () => {
     expect(at(wished, 420).score).toBeCloseTo(at(plain, 420).score, 9);
   });
 });
+
+describe('possible times: the read of a teacher’s post when a limit shuts every start', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['TEACHER_DAYS', { kind: 'WORK_DAYS', days: 4, max: 3 }, 1],
+    ['TEACHER_DAY_MINUTES', { kind: 'DAILY_CAP', dayOfWeek: 1, minutes: 300, cap: 240 }, 0],
+  ] as const)('records it for %s as for a number of the post, or not at all', async (code, worse, times) => {
+    jest.spyOn(SwapContext.prototype, 'weekRulesPassedBy').mockReturnValue({ code, teacherId: mover.teacherId!, worse } as never);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const svc = service(txFor(), undefined, { ...world.data, postLimited: new Set([mover.teacherId!]) });
+    const answer = await ask(svc, { lessonId: mover.id });
+    expect(answer.options).toEqual([]);
+    expect(recorded.mock.calls.map((call) => [call[1], [...(call[2] as Iterable<string>)]])).toEqual(times === 1 ? [['EMPLOYMENT', [mover.teacherId]]] : []);
+  });
+});
+

@@ -2856,6 +2856,12 @@
       "FRAME": "Ramtid",
       "LUNCH": "Lunch",
       "GRADE_RULE": "Årskursregel",
+      "RAST": "Rast",
+      "DAY_CAP": "Dagens högsta antal",
+      "RAST_BEFORE": "Lektion före rasten",
+      "DISTRIBUTION": "Ämnesfördelning",
+      "TEACHER_DAY_MINUTES": "Lärarens dag",
+      "TEACHER_DAYS": "Lärarens dagar",
       "OTHER_SCHOOL": "Annan skola",
       "AVAILABILITY": "Inte tillgänglig",
       "CHANGEOVER": "Skoldagens kant"
