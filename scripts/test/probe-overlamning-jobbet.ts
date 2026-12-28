@@ -19,7 +19,9 @@
  *   (oj-g) en post ur ett annat läsår på körningens rad nekas av steget, och inget av steget sparas;
  *   (oj-h) starten nekas när något har ändrats sedan *Pröva*, när Generera räknar och för en annan skola;
  *   (oj-i) Utkast: inga pass byter lärare förrän publiceringen; efter den gäller samma regler, och *Ångra allt* plus publicering ger passen tillbaka;
- *   (oj-j) en klippt lektion som skrevs från en förläggning, ensam eller i ett blockkort, tar förläggningen med sig, så att Generera inte nekas; *Ångra allt* lägger tillbaka den.
+ *   (oj-j) en klippt lektion som skrevs från en förläggning, ensam eller i ett blockkort, tar förläggningen med sig, så att Generera inte nekas; *Ångra allt* lägger tillbaka den;
+ *   (oj-k) en lektion som lämnas för att efterträdaren är upptagen: posten går över, lektionen står kvar på den gamla läraren, och Generera lägger varken en lektion för mycket
+ *          eller för lite bredvid den.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -190,12 +192,31 @@ async function main(): Promise<void> {
   const reach = new DirectReachService(api);
   const handovers = new TeacherHandoverService(api, masters);
   const jobs = new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, new TeacherHandoverSweep(api));
+  /** What Generera last sent the engine: the stub keeps it and answers nothing. */
+  let sent: { requirements: { lessonsPerWeek: number }[] } | null = null;
   const proxy = new OptimizationProxyService(
     api,
-    { post: () => throwError(() => new Error('engine stub')), get: () => throwError(() => new Error('engine stub')) } as never,
+    {
+      post: (_url: string, body: typeof sent) => {
+        sent = body;
+        return throwError(() => new Error('engine stub'));
+      },
+      get: () => throwError(() => new Error('engine stub')),
+    } as never,
     { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 1 }) } as never,
     masters,
   );
+
+  /** Generera's read of the year, up to the engine (a refusal is answered without asking it): how many lessons a week it asks the engine to lay. */
+  const generate = async (s: School, what: string): Promise<number> => {
+    sent = null;
+    const answer = await proxy.triggerScheduling(s.yearId, s.admin).then(
+      (value: unknown) => JSON.stringify(value),
+      (error: { response?: { code?: string } }) => error.response?.code,
+    );
+    assert.equal(answer, 'ENGINE_UNAVAILABLE', `${what}: Generera did not reach the engine: ${answer}`);
+    return sent!.requirements.reduce((sum, requirement) => sum + requirement.lessonsPerWeek, 0);
+  };
 
   /** What a check does before a step of the run is written: crash, stop, or ask another writer. */
   let hook: ((index: number, runId: string) => Promise<void>) | null = null;
@@ -609,15 +630,7 @@ async function main(): Promise<void> {
           cards: await owner.teachingBlockPlacement.findMany({ where: { schoolId: s.schoolId }, select: { id: true, blockId: true, dayOfWeek: true, startTime: true, minutes: true, recurrence: true, rooms: { select: { id: true, requirementId: true, roomId: true }, orderBy: { id: 'asc' } } }, orderBy: { id: 'asc' } }),
           lessons: await owner.masterLesson.findMany({ where: { schoolId: s.schoolId }, select: { id: true, startDate: true, endDate: true, isGenerated: true, fromPlacement: true, isLocked: true, teacherId: true }, orderBy: { id: 'asc' } }),
         });
-      /** Generera's read of the year, up to the engine: a refusal of the placements is answered without asking it. */
-      const generate = async (what: string) => {
-        const answer = await proxy.triggerScheduling(s.yearId, s.admin).then(
-          (value: unknown) => JSON.stringify(value),
-          (error: { response?: { code?: string } }) => error.response?.code,
-        );
-        assert.equal(answer, 'ENGINE_UNAVAILABLE', `${what}: Generera did not reach the engine: ${answer}`);
-      };
-      await generate('(oj-j) before');
+      const asked = await generate(s, '(oj-j) before');
       const before = await placements();
       const { body } = await startBody(s);
       const { runId } = await jobs.start(body, s.admin);
@@ -626,12 +639,38 @@ async function main(): Promise<void> {
       assert.equal(await owner.teachingRequirementPlacement.count({ where: { schoolId: s.schoolId } }), 0, 'the förläggning of the cut lesson stands');
       assert.equal(await owner.teachingBlockPlacement.count({ where: { schoolId: s.schoolId } }), 0, 'the förläggning of the cut card stands');
       assert.equal(await owner.masterLesson.count({ where: { schoolId: s.schoolId, fromPlacement: true } }), 0, 'a half of a cut lesson is still written from a förläggning');
-      await generate('(oj-j) after the run');
+      // Before, the engine lays the two förlagda lessons at their pinned times; after, their halves are the school's own and answer the posts themselves, each lesson once.
+      assert.equal(await generate(s, '(oj-j) after the run'), asked - 2, '(oj-j) after the run Generera asks for a lesson too many or too few beside the halves');
       await jobs.undo(runId, s.admin);
       const undone = await settled(s);
       assert.equal(undone.status, 'UNDONE', `${undone.errorCode} ${JSON.stringify(undone.errorParams)}`);
       assert.equal(await placements(), before, `(oj-j) Ångra allt did not put the förläggningar back: ${JSON.stringify(undone.left)}`);
-      await generate('(oj-j) after Ångra allt');
+      assert.equal(await generate(s, '(oj-j) after Ångra allt'), asked, '(oj-j) Generera asks for another number of lessons after Ångra allt');
+    });
+
+    await check('(oj-k) a lesson left because the successor is busy stays on the old teacher while the post goes over, and Generera lays no lesson too many beside it', async () => {
+      const s = await givenSchool(owner, 'k', DATE);
+      // 7A svenska every week on Tuesday at 10:00, and the successor teaching 7B at that hour.
+      const svenska = await owner.teachingRequirement.findUniqueOrThrow({ where: { id: s.posts[1]! } });
+      const stays = await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, subjectId: svenska.subjectId } });
+      await owner.masterLesson.update({ where: { id: stays.id }, data: { recurrence: 'ALL_WEEKS' } });
+      const busy = await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.yearId, teacherId: s.successor } });
+      await owner.masterLesson.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: busy.subjectId, studentGroupId: busy.studentGroupId, teacherId: s.successor, roomId: busy.roomId, dayOfWeek: 2, startTime: time('10:00'), endTime: time('11:00') } });
+      await layOut(s);
+      await reach.acknowledge(s.admin);
+
+      const asked = await generate(s, '(oj-k) before');
+      const { body } = await startBody(s);
+      const { runId } = await jobs.start(body, s.admin);
+      const run = await settled(s);
+      assert.equal(run.status, 'DONE', `${run.errorCode} ${JSON.stringify(run.errorParams)}`);
+      const left = await owner.teacherHandoverItem.findFirst({ where: { handoverId: runId, kind: 'LESSON_LEFT', refId: stays.id } });
+      assert.ok(left, '(oj-k) the clashing lesson was not left');
+      assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: stays.id } })).teacherId, s.leaving, '(oj-k) the left lesson has another teacher');
+      assert.equal((await owner.teachingRequirement.findUniqueOrThrow({ where: { id: svenska.id } })).teacherId, s.successor, '(oj-k) the post did not go over');
+      // One fewer than before: the machine's matte lesson that the run cut is the school's own now, and its two halves answer one lesson of the post. The left lesson answers its
+      // post as it did before.
+      assert.equal(await generate(s, '(oj-k) after the run'), asked - 1, '(oj-k) Generera asks for a lesson too many or too few beside the left lesson and the halves');
     });
   } finally {
     hook = null;
