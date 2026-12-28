@@ -116,8 +116,8 @@ async function writeGroup(
   items: ItemWrite[],
 ): Promise<void> {
   const year = await readYear(tx, run);
-  const keys = await writePosts(tx, run, g, group, year, items);
-  await writeLessons(tx, deps, run, g, group, keys, mode, year, told, items);
+  const keys = await writeGroupPosts(tx, run, g, group, year, items);
+  await writeGroupLessons(tx, deps, run, g, group, keys, mode, year, told, items);
 }
 
 // --------------------------------------------------------------------------------------------------------------------- posts
@@ -164,7 +164,7 @@ function postStaysBecause(row: PostRow, run: HandoverRun): 'ENDED' | 'NOT_THE_LE
   return twiceOnPost(handoverPost(row, run.fromId, run.toId)) ? 'ON_POST' : null;
 }
 
-async function writePosts(tx: PrismaClient, run: HandoverRun, g: number, group: HandoverGroup, year: { start: string }, items: ItemWrite[]): Promise<PostKeys> {
+async function writeGroupPosts(tx: PrismaClient, run: HandoverRun, g: number, group: HandoverGroup, year: { start: string }, items: ItemWrite[]): Promise<PostKeys> {
   const keys: PostKeys = { going: new Set(), left: new Set() };
   if (group.posts.length === 0) return keys;
   // The order every writer of the tjänstefördelning takes them in: the year's apply key, the two tjänster, then the posts' rows.
@@ -356,7 +356,7 @@ const slotOf = (lesson: LessonRow): BlockSlot => ({
 const keptByTheWrite = (lesson: LessonRow): boolean =>
   lesson.isGenerated && !lesson.isLocked && !lesson.fromPlacement && lesson.extraGroups.length === 0 && lesson.participants.length === 0;
 
-async function writeLessons(
+async function writeGroupLessons(
   tx: PrismaClient,
   deps: StepDeps,
   run: HandoverRun,

@@ -463,6 +463,9 @@ describe('the roster-reader inventory', () => {
       // years for the frames, the raster and the lunch. The export reads the
       // lessons only and so asks for no basis.
       //
+      // En ny lärare (V2): the preview reads the pupils through the year's basis for the clash rule, the start runs the same
+      // read again before it inserts the run, and *Fortsätt* and *Ångra allt* launch the job whose steps judge with it.
+      //
       // Byten och flyttar (G1): the suggestion reads the year's pupils through
       // its basis for the clash rule, the pupils' håltimmar and the frames'
       // grade spans, and the apply asks the clash rule again under its row
@@ -632,7 +635,10 @@ describe('the roster-reader inventory', () => {
         'SwapsController.apply',
         'SwapsController.pair',
         'SwapsController.suggest',
+        'TeacherHandoverController.continueRun',
         'TeacherHandoverController.preview',
+        'TeacherHandoverController.start',
+        'TeacherHandoverController.undo',
         'TeachingBlocksController.update',
         'TeachingRequirementsController.create',
         'TeachingRequirementsController.splitByTerm',
