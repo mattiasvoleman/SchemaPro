@@ -298,6 +298,11 @@ export interface LoadRequirement extends TeachingPeriod {
   handoverFrom?: string;
   /** A part of a post that ran the whole year before a handover split it (splitAtHandovers): see standardWeekWeight. */
   partOfWholeYear?: boolean;
+  /**
+   * The post ended before a handover's date, so its teachers of today have no day of it (splitAtHandovers): the earlier parts are the whole post. The row stays for
+   * whoever looks a post up by id; the report charges it to nobody and lists it nowhere.
+   */
+  noDays?: boolean;
 }
 
 /** One uppdrag of the year: what it costs a week, whether it is teaching, and when it runs. */
@@ -1192,6 +1197,7 @@ export function buildTeacherLoadReport(input: LoadInput): TeacherLoadReport {
   const past = new Set(input.pastRequirements ?? []);
   const summed = overParts(input);
   for (const requirement of everyRequirement(input)) {
+    if (requirement.noDays) continue;
     const isPast = past.has(requirement);
     const weeklyMinutes = weeklyMinutesOf(requirement);
     const charged = chargedMinutes(requirement, year, closures);

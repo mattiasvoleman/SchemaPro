@@ -1159,6 +1159,20 @@ describe('the posts that change teacher ahead', () => {
     expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR, handoverPosts: { some: {} } } }));
   });
 
+  it('counts today as the school’s day, not the server’s', async () => {
+    // Half past eleven in the evening UTC is already the 11th in Stockholm: the post has changed teacher.
+    jest.setSystemTime(new Date('2027-01-10T23:30:00.000Z'));
+    const { run } = asked([post('r1', '7A', 'Matematik')], [entry('r1', '2027-01-11')]);
+
+    await expect(run()).resolves.toEqual({ posts: [] });
+  });
+
+  it('leaves out a post that ends before its date', async () => {
+    const { run } = asked([post('r1', '7A', 'Matematik', { endDate: day('2026-12-18') })], [entry('r1', '2027-01-11')]);
+
+    await expect(run()).resolves.toEqual({ posts: [] });
+  });
+
   it('asks nothing further of a year with no handed-over post', async () => {
     const { tx, run } = asked([], []);
 

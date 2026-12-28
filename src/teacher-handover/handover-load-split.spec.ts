@@ -106,6 +106,18 @@ describe('a handed-over post in the load report', () => {
     expect(past.map((row) => [row.teacherId, row.endDate])).toEqual([[A, '2027-01-10']]);
   });
 
+  it('gives a post that ended before the date to the earlier teacher alone: no line and no vacancy for today’s', () => {
+    const autumn = post({ startDate: '2026-08-17', endDate: '2026-12-18' });
+    const rows = split(autumn);
+    const report = buildTeacherLoadReport(rows);
+    expect(report.teachers.filter((row) => row.requirementCount > 0).map((row) => [row.userId, row.requirementCount])).toEqual([[A, 1]]);
+    expect(report.teachers.flatMap((row) => row.assignments.map((line) => line.endDate))).toEqual(['2026-12-18']);
+    expect(countedMinutesByTeacher(rows).get(B) ?? 0).toBe(0);
+    expect(buildTeacherLoadReport(split({ ...autumn, teacherId: null })).unstaffedRequirements).toEqual([]);
+    // The row is still there for whoever looks the post up by id.
+    expect(rows.requirements.map((row) => row.id)).toEqual(['post-1']);
+  });
+
   it('wants no teacher for weeks nobody taught before the date', () => {
     const rows = split(post(), { ...handover, beforeTeacherId: null });
     expect(buildTeacherLoadReport(rows).unstaffedRequirements).toEqual([]);

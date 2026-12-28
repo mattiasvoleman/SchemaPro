@@ -66,16 +66,18 @@ interface SplitRow extends LessonShape {
   shares?: readonly LessonShare[];
   startDate?: string | null;
   endDate?: string | null;
+  noDays?: boolean;
 }
 
 /**
  * A post split at its handovers: `past` is one row per earlier version that runs on a day, with that version's teachers and dates, and `current` is the post
- * itself from the last date. `handoverFrom` is that date: a write that sets the post's own start earlier keeps it (mergeRequirement).
+ * itself from the last date. `handoverFrom` is that date: a write that sets the post's own start earlier keeps it (mergeRequirement). A post that ends before the
+ * date has no current part: `current` is then marked `noDays`.
  */
 export function splitAtHandovers<T extends SplitRow>(
   row: T,
   entries: readonly HandoverEntry[],
-): { current: T & { handoverFrom?: string }; past: T[] } {
+): { current: T & { handoverFrom?: string; noDays?: boolean }; past: T[] } {
   if (entries.length === 0) return { current: row, past: [] };
   // A part of a post that runs the whole year is weighed as its share of the post's own weeks, so that the parts sum to what the post counted before.
   const whole = row.startDate == null && row.endDate == null ? { partOfWholeYear: true } : {};
@@ -100,7 +102,8 @@ export function splitAtHandovers<T extends SplitRow>(
     }
     start = later(start, boundary);
   }
-  return { current: { ...row, startDate: start, handoverFrom: boundary, ...whole }, past };
+  const over = start !== null && row.endDate != null && start > row.endDate;
+  return { current: { ...row, startDate: start, handoverFrom: boundary, ...whole, ...(over ? { noDays: true } : {}) }, past };
 }
 
 /**
@@ -132,6 +135,8 @@ export interface PostNow {
   subjectId: string;
   teacherId: string | null;
   coTeacherId: string | null;
+  /** The post's last day, where the reader has it: a post that ends before its next date changes teacher never (upcoming). */
+  endDate?: string | Date | null;
 }
 
 const keyOf = (row: { studentGroupId: string; subjectId: string }): string => `${row.studentGroupId}:${row.subjectId}`;
@@ -164,11 +169,12 @@ export class HandoverHistory {
     return this.posts.size === 0;
   }
 
-  /** The posts that change teacher after `today` ('YYYY-MM-DD'), each with the next date it does. */
+  /** The posts that change teacher after `today` ('YYYY-MM-DD'), each with the next date it does. A post that ends before that date is not one. */
   upcoming(today: string): Array<{ studentGroupId: string; subjectId: string; fromDate: string }> {
     return [...this.posts.values()].flatMap(({ post, entries }) => {
       const next = entries.find((entry) => entry.fromDate > today);
-      return next ? [{ studentGroupId: post.studentGroupId, subjectId: post.subjectId, fromDate: next.fromDate }] : [];
+      const last = post.endDate == null ? null : typeof post.endDate === 'string' ? post.endDate : dayOf(post.endDate);
+      return next && (last === null || last >= next.fromDate) ? [{ studentGroupId: post.studentGroupId, subjectId: post.subjectId, fromDate: next.fromDate }] : [];
     });
   }
 

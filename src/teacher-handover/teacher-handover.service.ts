@@ -347,8 +347,8 @@ export class TeacherHandoverService {
   ) {}
 
   /**
-   * The year's posts that change teacher after today, by name. One statement for a year that has no handed-over post, the history and the school's day only for
-   * one that has.
+   * The year's posts that change teacher after today, by name. A year with no handed-over post is answered from the posts' read alone (their names come with it);
+   * the history and the school's day are read only for one that has.
    */
   async upcoming(academicYearId: string, user: AuthenticatedUser): Promise<{ posts: HandoverPostView[] }> {
     const schoolId = requireSchoolId(user);
@@ -361,6 +361,7 @@ export class TeacherHandoverService {
           subjectId: true,
           teacherId: true,
           coTeacherId: true,
+          endDate: true,
           studentGroup: { select: { name: true } },
           subject: { select: { name: true } },
           _count: { select: { handoverPosts: true } },
