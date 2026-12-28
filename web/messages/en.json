@@ -360,7 +360,7 @@
       "TEACHER_HANDOVER_NOT_ACTIVE": "The run is no longer going.",
       "TEACHER_HANDOVER_NOT_CONTINUABLE": "The run cannot be continued. Only the year's latest run that was stopped or broken off can be.",
       "TEACHER_HANDOVER_NOT_FOUND": "The run does not exist.",
-      "TEACHER_HANDOVER_NOT_UNDOABLE": "{reason, select, UNDONE {The handover is already undone.} ACTIVE {The handover is running. Stop it first.} NOTHING_WRITTEN {The handover has written nothing to undo.} TOO_LATE {More than 30 days have passed since the handover finished, and its date has passed.} other {The handover has changed since you pressed. Reload the page and try again.}}",
+      "TEACHER_HANDOVER_NOT_UNDOABLE": "{reason, select, UNDONE {The handover has already been undone} ACTIVE {The handover is running. Stop it first} NOTHING_WRITTEN {The handover has written nothing to undo} TOO_LATE {More than 30 days have passed since the handover finished, and its date has passed} other {The handover has changed since you pressed. Reload the page and try again}}.",
       "TEACHER_HANDOVER_OTHER_YEAR": "A post does not belong to the school year. Reload the page and try again.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {The teacher who is leaving} other {The successor}} is no longer an active teacher, so the run cannot go on.",
       "TEACHER_HANDOVER_SAME_TEACHER": "The successor is the same person as the one leaving.",

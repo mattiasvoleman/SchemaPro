@@ -360,7 +360,7 @@
       "TEACHER_HANDOVER_NOT_ACTIVE": "Körningen går inte längre.",
       "TEACHER_HANDOVER_NOT_CONTINUABLE": "Körningen går inte att fortsätta. Bara läsårets senaste körning, som har stoppats eller avbrutits, kan fortsätta.",
       "TEACHER_HANDOVER_NOT_FOUND": "Körningen finns inte.",
-      "TEACHER_HANDOVER_NOT_UNDOABLE": "{reason, select, UNDONE {Överlämningen är redan ångrad.} ACTIVE {Överlämningen pågår. Stoppa den först.} NOTHING_WRITTEN {Överlämningen har inte skrivit något att ångra.} TOO_LATE {Det har gått mer än 30 dagar sedan överlämningen blev klar och datumet har passerat.} other {Överlämningen har ändrats sedan du tryckte. Läs om sidan och försök igen.}}",
+      "TEACHER_HANDOVER_NOT_UNDOABLE": "{reason, select, UNDONE {Överlämningen är redan ångrad} ACTIVE {Överlämningen pågår. Stoppa den först} NOTHING_WRITTEN {Överlämningen har inte skrivit något att ångra} TOO_LATE {Det har gått mer än 30 dagar sedan överlämningen blev klar, och datumet har passerat} other {Överlämningen har ändrats sedan du tryckte. Läs om sidan och försök igen}}.",
       "TEACHER_HANDOVER_OTHER_YEAR": "En post hör inte till läsåret. Läs om sidan och försök igen.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {Den lärare som slutar} other {Efterträdaren}} finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.",
       "TEACHER_HANDOVER_SAME_TEACHER": "Efterträdaren är samma person som den som slutar.",
