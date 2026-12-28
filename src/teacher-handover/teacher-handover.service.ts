@@ -772,7 +772,7 @@ export class TeacherHandoverService {
     const clashing = clashingRows.length;
 
     // Only when a row would put the successor on a lesson, or one they are to hold: only then is their own calendar asked.
-    const asked = classified.some((entry) => joinsSuccessor(entry, fromTeacher.id, toTeacher.id) || holdsForSuccessor(entry));
+    const asked = classified.some((entry) => joinsSuccessor(entry, toTeacher.id) || holdsForSuccessor(entry));
     // What the successor already has, by date: the rows the vikarie rule asks of a substitute (CalendarLessonsService.teacherHasClash), and each row that goes over joins them.
     const theirRows: Booked[] = asked
       ? await tx.calendarLesson.findMany({
@@ -784,7 +784,7 @@ export class TeacherHandoverService {
     const successorAbsences = asked
       ? await tx.teacherAbsence.findMany({ where: { userId: toTeacher.id, status: 'ACTIVE', endsAt: { gt: datesAhead.gte } }, select: { startsAt: true, endsAt: true } })
       : [];
-    const settled = settleRows(classified, theirRows, fromTeacher.id, toTeacher.id);
+    const settled = settleRows(classified, theirRows, toTeacher.id);
     const left = settled.busy;
     // A row of a lesson that goes over is written by the publication in Utkast, whatever the successor holds then; a hand-made row and a vikarie's are the job's or nobody's.
     const leftIds = new Set(left.map(({ row }) => row.id));

@@ -585,9 +585,9 @@ async function applyRows(
     select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
-  const settled = settleRows(classified, theirs, run.fromId, run.toId);
+  const settled = settleRows(classified, theirs, run.toId);
   const written = settled.going
-    .filter((entry) => writesRow(entry, run.toId))
+    .filter((entry) => writesRow(entry, run.fromId, run.toId))
     .flatMap(({ row }): WrittenRow[] => {
       const before = rowRolesOf(row.teachers, run.fromId, run.toId);
       const after = rowRolesAfter(before, {
