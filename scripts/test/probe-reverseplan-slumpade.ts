@@ -117,6 +117,7 @@ async function oracle(tx: PrismaClient, schoolId: string, row: BatchRow, timezon
         endsAt,
         roomId: moved.roomId,
         leadId: moved.leadId,
+        coTeacherId: moved.coTeacherId,
       });
     } else {
       reinstate.push({ id: lesson.id, previousNote: entry.previousNote });
