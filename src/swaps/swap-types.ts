@@ -139,6 +139,9 @@ export type HardCode =
   | 'GRADE_RULE' // a weekly rule on whole årskurser
   | 'RAST' // a rast of the class's years: a proposal lays no lesson on one
   | 'DAY_CAP' // "Max lektioner per dag": a proposal brings no day past it
+  | 'DISTRIBUTION' // the post's ämnesfördelning: a proposal makes no week worse
+  | 'TEACHER_DAY_MINUTES' // a teacher's teaching minutes a day, as the work rule caps them
+  | 'TEACHER_DAYS' // a teacher's teaching days a week, a limit of their post (HR)
   | 'OTHER_SCHOOL'; // a shared teacher's lessons, a lent or borrowed room
 
 export interface ParallelTouch extends ParallelLink {

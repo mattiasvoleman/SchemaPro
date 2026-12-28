@@ -50,7 +50,11 @@ export const TOAST_WARNINGS = 3;
 
 /** The sentences a toast says: each once, three at most, and "och N till" for the rest (`more`, the reader's own words for it). */
 export function warningSentences(t: MessageLookup, more: (count: number) => string, warnings: readonly StaffingWarning[]): string[] {
-  const texts = [...new Set(warnings.map((warning) => warningText(t, warning)))];
+  return firstSentences([...new Set(warnings.map((warning) => warningText(t, warning)))], more);
+}
+
+/** The first three of a list of sentences, and "och N till" for the rest. */
+export function firstSentences(texts: string[], more: (count: number) => string): string[] {
   return texts.length <= TOAST_WARNINGS ? texts : [...texts.slice(0, TOAST_WARNINGS), more(texts.length - TOAST_WARNINGS)];
 }
 

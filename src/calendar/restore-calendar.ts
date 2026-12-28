@@ -1,10 +1,12 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
+import { createBreather, type Breathe } from '../common/breather';
 import { zonedTimeToUtc } from '../common/utils/time';
 import type { NotificationsService } from '../notifications/notifications.service';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
+import { addFollow, appendWrites, followsNothing, teacherFollow, withoutRows, writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
@@ -32,9 +34,9 @@ import { isoWeekday } from './publish-days';
  *      raderna lämnar aldrig sin lektion, så de som redan har hänt följer med utan särskild omläggning. Vikarien följer med, en
  *      sal som ändrats för en dag blir kvar, en anteckning följer med. En elev som är flyttad för dagen (Elevens lektion för dagen) följer med
  *      så länge de två lektionerna fortfarande överlappar i tid; annars släpper databasen flytten (CalendarLessons_pupil_moves_lapse, som
- *      när en lektion flyttas för hand), och det räknas som handarbete som går (6). Två saker görs INTE vid flytten, som när en lektion flyttas
- *      för hand i Direkt (propagateTemplateChange i läget 'update' gör dem inte heller, "avvikelse 3" där): landningsdagen frågas inte, så en rad
- *      som landar på ett lov eller en stängning varken tas bort eller ställs in av det, och medlärarens rad skrivs inte (bara ledarens). En rad
+ *      när en lektion flyttas för hand), och det räknas som handarbete som går (6). Lärarens och medlärarens rader följer versionen efter samma regel
+ *      som en publicering (teacherFollow, lesson-teacher-rows.ts). En sak görs INTE vid flytten, som när en lektion flyttas för hand i Direkt:
+ *      landningsdagen frågas inte, så en rad som landar på ett lov eller en stängning varken tas bort eller ställs in av det. En rad
  *      som den nya mallen inte kan stå på (en dag som faller före i
  *      dag, en vecka mallen inte kör) tas bort. En rad som inte kan flyttas, för att den har hänt (närvaro, inställd, påbörjad), står kvar
  *      där den hände och följer sin lektion. Vilken lektion som är vilken avgör pairTemplates: samma ämne, samma klass och samma deltagare,
@@ -397,13 +399,13 @@ export interface MovableRow {
 export interface MovePlan {
   /** Rows that change place: the new date and time, and the room they stand in. */
   writes: Array<{ id: string; date: string; startsAt: Date; endsAt: Date; roomId: string | null }>;
-  /** Rows whose lead teacher is replaced: by this teacher, or by none. */
-  leads: Array<{ id: string; teacherId: string | null }>;
+  /** The teacher assignments the rows are to lose and to get (lesson-teacher-rows.ts, teacherFollow). */
+  teachers: TeacherWrites;
   /** Rows the restored lesson cannot stand on: removed. */
   stale: string[];
   /** The dates the rows that changed day landed on. */
   landedOn: string[];
-  /** Rows that change place or lead, which is the rows the move reached. */
+  /** Rows that change place or teachers, which is the rows the move reached. */
   moved: number;
   /** The rows that compete for one day that no row stays on (NO TWIN keeps the one that carries most of its day): what `extra` of planMoves is asked of. */
   rivals: string[];
@@ -413,17 +415,17 @@ const dateOrNull = (value: string | null): Date | null => (value ? new Date(`${v
 
 /**
  * Where each row of a moved lesson goes: the rule of a template change that is carried to rows the school has been running its days on
- * (propagateTemplateChange: the room and lead rules of its 'publish' mode, which this follows and the equivalence probe holds it to, and not its
- * 'update' mode's overwriting of a room and of a lead under a vikarie. Its landing date and the co-teacher are not asked or written: a hand edit in
- * Direkt, which is what a restore is held to, does neither):
+ * (propagateTemplateChange: the room and teacher rules of its 'publish' mode, which this follows and the equivalence probe holds it to, and not its
+ * 'update' mode's overwriting of a room and of a lead under a vikarie. Its landing date is not asked: a hand edit in Direkt, which is what a restore
+ * is held to, does not ask it either):
  *
  *   - the date is the restored weekday of the row's own week, and the times are the restored ones in the school's clock;
  *   - a row the restored lesson cannot stand on (standsAt: not into the past, and only a day its weeks run) is stale and removed;
  *   - a row that changes day and would land where the lesson already has a row that stays (cancelled, held, with a register, or one that is already on the day) is removed as well:
  *     it would stand beside the day's row (NO TWIN, propagateTemplateChange, which a restore of a version made before a change of weekday meets as much as an edit that takes it back);
  *   - the room only on a row still in the room the lesson is leaving, so a room changed for one day stays;
- *   - the lead teacher only on a row whose lead is the teacher the lesson is leaving and that has no vikarie, and a teacher who already has
- *     a place on the row is not added a second time.
+ *   - the lead teacher and the co-teacher by the one rule of a row's teachers (teacherFollow): never on a row a vikarie holds, only where the row has
+ *     the one the lesson is leaving or nobody a decision has not given the day, and nobody twice on a row.
  *
  * Pure: what the restore reads in, and what it then writes.
  */
@@ -439,7 +441,7 @@ export function planMoves(
 ): MovePlan {
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
-  const plan: MovePlan = { writes: [], leads: [], stale: [], landedOn: [], moved: 0, rivals: [] };
+  const plan: MovePlan = { writes: [], teachers: { rewrite: [], create: [] }, stale: [], landedOn: [], moved: 0, rivals: [] };
   const arriving: Arrival[] = [];
   const staying = new Set(standing);
   for (const row of rows) {
@@ -468,14 +470,9 @@ export function planMoves(
       arriving.push({ id: row.id, from: day, date: newDay, weight });
     } else staying.add(newDay);
 
-    const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
-    const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
-    const followsLesson =
-      after.teacherId !== before.teacherId && !substituted && (lead === undefined ? before.teacherId === null : lead.teacherId === before.teacherId);
-    if (followsLesson) {
-      plan.leads.push({ id: row.id, teacherId: after.teacherId });
-    }
-    if (changesPlace || followsLesson) plan.moved += 1;
+    const follow = teacherFollow(row.teachers, before, after);
+    if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
+    if (changesPlace || !followsNothing(follow)) plan.moved += 1;
   }
   // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that carries more of its day (weight, with what dayWorkOf adds) or, of equals, stood earlier is carried there.
   if (arriving.length > 1) {
@@ -487,7 +484,7 @@ export function planMoves(
     const twins = twinsOf(arriving, staying);
     if (twins.size > 0) {
       plan.writes = plan.writes.filter((write) => !twins.has(write.id));
-      plan.leads = plan.leads.filter((lead) => !twins.has(lead.id));
+      plan.teachers = withoutRows(plan.teachers, twins);
       plan.stale.push(...arriving.filter((row) => twins.has(row.id)).map((row) => row.id));
       plan.landedOn = arriving.filter((row) => !twins.has(row.id)).map((row) => row.date);
       // Each of them changed day, so each was counted as moved once.
@@ -502,6 +499,8 @@ export interface MoveContext {
   academicYearId: string;
   timezone: string;
   now: Date;
+  /** The restore's own breather; left out, one is made for the call. */
+  breathe?: Breathe;
 }
 
 /**
@@ -509,6 +508,10 @@ export interface MoveContext {
  * every lesson of a school reaches tens of thousands of rows, and a hand edit's statement per row would not be done in the API's 15 s). The
  * rows are read under their lessons' ids (a lesson that is moved keeps its id, C of g534). Returns how many rows moved and how many were removed, and
  * the lessons (by id) that had a row moved or removed: the ones the families are told of (tellFamilies).
+ *
+ * The plan of a year is a long count (each row's new hours in the school's clock), so the API's other requests are let in between one lesson and the
+ * next (common/breather.ts). The rows read are held FOR UPDATE, under the year's lessons and locks (since handWorkedRows, and here once more), so a
+ * pause between the read and the writes opens nothing to another writer: it waits, as it did.
  */
 export async function moveRows(
   tx: PrismaClient,
@@ -517,6 +520,16 @@ export async function moveRows(
 ): Promise<{ moved: number; removed: number; reached: string[] }> {
   if (lessons.length === 0) return { moved: 0, removed: 0, reached: [] };
   const lessonOf = new Map(lessons.map((lesson) => [lesson.to.id, lesson]));
+  // Held again before they are read: a row that was cancelled when handWorkedRows took its hold, and reinstated since, is reconcilable now and held by nobody, and
+  // the pause below would let a vikarie or a register onto it between the read and the writes. A statement of its own, so that the read is a new snapshot.
+  await tx.$queryRaw(Prisma.sql`
+    SELECT count(*)::int AS "held" FROM (
+      SELECT c."id" FROM "CalendarLessons" c
+       WHERE c."masterLessonId" = ANY(${[...lessonOf.keys()]}::uuid[])
+         AND ${reconcilableRowsSql(context.now)}
+       ORDER BY c."id" FOR UPDATE OF c
+    ) held
+  `);
   // Read in one statement with the teachers of each row: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
@@ -527,10 +540,15 @@ export async function moveRows(
        AND ${reconcilableRowsSql(context.now)}
   `);
   const rowsOf = new Map<string, MovableRow[]>();
-  for (const row of rows) rowsOf.set(row.masterLessonId, [...(rowsOf.get(row.masterLessonId) ?? []), row]);
+  for (const row of rows) {
+    const own = rowsOf.get(row.masterLessonId);
+    if (own) own.push(row);
+    else rowsOf.set(row.masterLessonId, [row]);
+  }
 
+  const breathe = context.breathe ?? createBreather();
   const writes: MovePlan['writes'] = [];
-  const leads: MovePlan['leads'] = [];
+  const teachers: TeacherWrites = { rewrite: [], create: [] };
   const stale: string[] = [];
   const landedOn: string[] = [];
   const reached: string[] = [];
@@ -540,17 +558,20 @@ export async function moveRows(
   const standing = await standingDays(tx, changesWeekday, context.now);
   // NO TWIN keeps, of two rows that land on one day, the one that carries most of it. What a row says itself (a vikarie, a note, a room) planMoves weighs; the rest (a lesson log, a pupil moved, a
   // decision on an absence, a request, a lesson a klasslärare has moved) is asked once, of the rows that compete for a day no row stays on, so that a restore keeps the row an edit keeps.
-  const plans = new Map(
-    [...rowsOf].map(([lessonId, own]) => [lessonId, planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId))] as const),
-  );
+  const plans = new Map<string, MovePlan>();
+  for (const [lessonId, own] of rowsOf) {
+    await breathe();
+    plans.set(lessonId, planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId)));
+  }
   const rivals = [...plans.values()].flatMap((plan) => plan.rivals);
   const extra = rivals.length > 0 ? await dayWorkOf(tx, rivals) : new Map<string, number>();
   for (const [lessonId, own] of rowsOf) {
     const first = plans.get(lessonId)!;
+    if (first.rivals.length > 0) await breathe();
     const plan = first.rivals.length > 0 ? planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), extra) : first;
     if (plan.moved > 0 || plan.stale.length > 0) reached.push(lessonId);
     writes.push(...plan.writes);
-    leads.push(...plan.leads);
+    appendWrites(teachers, plan.teachers);
     stale.push(...plan.stale);
     landedOn.push(...plan.landedOn);
     moved += plan.moved;
@@ -571,23 +592,7 @@ export async function moveRows(
        WHERE c."id" = u."id"
     `);
   }
-  if (leads.length > 0) {
-    // The teacher who takes the lead may stand on the row as co-teacher (the two changed places): that place goes with the old lead, so that they are on the row once, as lead.
-    await tx.$executeRaw(Prisma.sql`
-      DELETE FROM "CalendarLessonTeachers" t
-       USING unnest(${leads.map((lead) => lead.id)}::uuid[], ${leads.map((lead) => lead.teacherId ?? '')}::text[]) AS u("id", "teacherId")
-       WHERE t."calendarLessonId" = u."id"
-         AND (t."role" = 'LEAD' OR (t."role" = 'ASSISTANT' AND t."teacherId" = NULLIF(u."teacherId", '')::uuid))
-    `);
-    const put = leads.filter((lead) => lead.teacherId !== null);
-    if (put.length > 0) {
-      await tx.$executeRaw(Prisma.sql`
-        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-        SELECT ${context.schoolId}::uuid, u."id", u."teacherId", 'LEAD'::"TeacherAssignmentRole"
-          FROM unnest(${put.map((lead) => lead.id)}::uuid[], ${put.map((lead) => lead.teacherId)}::uuid[]) AS u("id", "teacherId")
-      `);
-    }
-  }
+  await writeCollectedTeachers(tx, context.schoolId, teachers);
   if (stale.length > 0) {
     await tx.$executeRaw(Prisma.sql`DELETE FROM "CalendarLessons" WHERE "id" = ANY(${stale}::uuid[])`);
   }

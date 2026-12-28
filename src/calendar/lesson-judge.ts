@@ -83,6 +83,10 @@ export type LessonRefusalReason =
   /** A rast of the class's years, and "Max lektioner per dag": the machine's proposals are refused them, a person's own change is told (day-rules-judge.ts). */
   | 'RAST'
   | 'DAY_CAP'
+  /** The post's ämnesfördelning or a teacher's day made worse: the machine's proposals are refused it (common/week-rules.ts), a person's own change is warned. */
+  | 'DISTRIBUTION'
+  | 'TEACHER_DAY_MINUTES'
+  | 'TEACHER_DAYS'
   | 'OTHER_SCHOOL';
 
 /** Flat, as the exception filter forwards it: strings and numbers only. */

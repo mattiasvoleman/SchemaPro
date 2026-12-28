@@ -98,6 +98,8 @@ export interface Leftover {
   subjectId: string;
   reason: string;
   count: number;
+  /** With the reason NO_FREE_START: the rules that shut the times the teacher and the classes are free at, as the last proposal named them (FillLeft.stoppedBy). */
+  stoppedBy?: string[];
 }
 
 export interface FirstScheduleOutcome {
@@ -134,6 +136,8 @@ export const layableOf = (bricks: readonly TrayBrick[]): TrayBrick[] => bricks.f
 /** What the run has learnt of each part it asked about. */
 interface Learnt {
   reasons: Map<string, string>;
+  /** The rules the last proposal said shut a part's free times. */
+  stoppedBy: Map<string, readonly string[]>;
   times: Map<string, FillBlockedTime[]>;
   /** The parts *Gör plats* found a locked lesson in the way of: what the school can free. */
   locked: Set<string>;
@@ -154,6 +158,7 @@ function learnFrom(proposal: FillProposal, learnt: Learnt): void {
     // No time for any of its bricks this time: the answer is newer than the write that was missed.
     if (!found.has(part)) learnt.changed.delete(part);
     learnt.reasons.set(part, entry.reason);
+    learnt.stoppedBy.set(part, entry.stoppedBy ?? []);
     if (entry.inTheWay && entry.inTheWay.length > 0) learnt.times.set(part, entry.inTheWay);
   }
 }
@@ -404,7 +409,7 @@ async function giveRooms(doors: FirstScheduleDoors, deadline: number): Promise<v
 }
 
 /** What is left on the tray, a line for each post and reason. */
-export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'reasons' | 'locked' | 'standing' | 'changed' | 'changedRoom'>): Leftover[] {
+export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'reasons' | 'stoppedBy' | 'locked' | 'standing' | 'changed' | 'changedRoom'>): Leftover[] {
   const lines = new Map<string, Leftover>();
   // Where one time holds a locked lesson and another only standing ones, the second is said: the school has a box to tick.
   const inTheWay = (part: string) => (learnt.standing.has(part) ? 'STANDING_IN_THE_WAY' : learnt.locked.has(part) ? 'LOCKED_IN_THE_WAY' : null);
@@ -414,9 +419,12 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
     const missed = learnt.changed.has(part) || learnt.changedRoom.has(part);
     const reason = brick.cannotPlace !== null && brick.card === undefined ? brick.cannotPlace : missed ? BOARD_CHANGED : (inTheWay(part) ?? learnt.reasons.get(part) ?? NOT_TRIED);
     const key = `${brick.postId}|${brick.studentGroupId}|${brick.subjectId}|${reason}`;
-    const line = lines.get(key);
+    let line = lines.get(key);
     if (line) line.count += 1;
-    else lines.set(key, { postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, reason, count: 1 });
+    else lines.set(key, (line = { postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, reason, count: 1 }));
+    // The rules belong to the proposal's "no free start", and to no other reason said instead of it.
+    const rules = reason === 'NO_FREE_START' ? (learnt.stoppedBy.get(part) ?? []) : [];
+    if (rules.length > 0) line.stoppedBy = [...new Set([...(line.stoppedBy ?? []), ...rules])];
   }
   return [...lines.values()].sort((a, b) => a.studentGroupId.localeCompare(b.studentGroupId) || a.postId.localeCompare(b.postId) || a.reason.localeCompare(b.reason));
 }
@@ -424,7 +432,7 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
 /** The whole way. Throws what a door throws and does not recover; what was written before it stands. */
 export async function runFirstSchedule(doors: FirstScheduleDoors, options: { passCap?: number; makeRoomMs?: number; giveRoomsMs?: number } = {}): Promise<FirstScheduleOutcome> {
   const passCap = options.passCap ?? FILL_PASSES_MAX;
-  const learnt: Learnt = { reasons: new Map(), times: new Map(), locked: new Set(), standing: new Set(), changed: new Set(), changedRoom: new Set() };
+  const learnt: Learnt = { reasons: new Map(), stoppedBy: new Map(), times: new Map(), locked: new Set(), standing: new Set(), changed: new Set(), changedRoom: new Set() };
   const phases: Array<() => Promise<void>> = [
     () => passes(doors, learnt, 'ROUNDS', false, 1),
     () => passes(doors, learnt, 'PASSES', true, passCap),

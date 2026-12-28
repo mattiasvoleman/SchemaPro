@@ -6599,7 +6599,7 @@
       minuter för det stadium som behöver det.
     </p>
   </div>
-  <h4>Brädet håller rasterna och dagstaket</h4>
+  <h4>Brädet håller rasterna, fördelningen och lärarens dag</h4>
   <p>
     Förslagen på brädet (<em>Lägg det som går</em>, <em>Byten och bytkedjor</em>,
     <em>Gör plats</em>, <em>Möjliga tider</em> och tiderna som föreslås för en
@@ -6608,6 +6608,21 @@
     <span class="ui">Max lektioner per dag och klass</span> (4.4). Rasten räknas
     som Generera räknar den, avrundad utåt till hela fem minuter: en lektion får
     börja när rasten slutar och sluta när den börjar.
+  </p>
+  <p>
+    Förslagen gör inte heller veckan sämre mot ämnenas fördelningsregler (4.1)
+    eller lärarnas dag (4.3): en post får inte fler lektioner samma dag än
+    <span class="ui">Högst lektioner per dag</span> ger, eller nya dagar i följd
+    under <span class="ui">Inte dagar i följd</span>, och en lärare får inte mer
+    undervisningstid en dag än <span class="ui">Högst minuter undervisning per
+    dag</span> eller fler dagar i veckan än tjänsten har. Det räknas vecka för
+    vecka, med de lektioner läraren har som ansvarig eller medlärare. En vecka
+    som redan bryter en regel låses inte av den: förslag som inte gör det värre
+    går igenom. Gränsen för undervisning i följd är ett önskemål här också.
+    <em>Ta in</em> och <em>Gör plats</em> räknar hela draget, alltså brickan och
+    de lektioner som flyttas tillsammans. Generera räknar de låsta lektionerna
+    i ämnets regel per veckodag oavsett vecka, så den kan vara strängare än
+    brädet för en post som går olika veckor.
   </p>
   <p>
     Ändrar du själv går ändringen igenom med en varning, och varningen säger bara
@@ -9943,7 +9958,10 @@
       tid eller andra veckor) är samma lektion, flyttad: dess publicerade
       lektioner som inte har börjat flyttas till den återställda tiden i
       kalendern. Vikarien följer med, och en sal som ändrats för en enda dag
-      blir kvar. En lektion som den nya tiden inte kan stå på, till exempel en
+      blir kvar. Har versionen en annan lärare eller medlärare får de
+      publicerade lektionerna dem, utom en lektion som en vikarie håller eller
+      som någon annan har fått för en enskild dag. Lektioner med närvaro och
+      inställda lektioner rörs inte. En lektion som den nya tiden inte kan stå på, till exempel en
       vecka lektionen inte längre har, tas bort. Hur Rastra ser vilken
       lektion som är vilken: samma ämne och klass och samma övriga grupper och
       elever, och av dem den av versionens lektioner som liknar mest. Ändras
@@ -10033,6 +10051,12 @@
     ingen kontroll, och frågan säger det; återställningen går ändå. Kommer
     kontrollen inte fram, eller är tjänsten äldre än den, ställs frågan som
     förut.
+  </p>
+  <p>
+    Efter återställningen visar fönstret vad den återställda veckan går emot och
+    veckan före inte gjorde: en klass som blivit utan lunchrast en dag, en
+    lektion på en rast och en dag med fler lektioner än skolans högsta antal per
+    dag (5.3). Det är ett besked och inget stopp.
   </p>
   <p>
     Tar återställningen i <em>Direkt</em> bort publicerade lektioner säger frågan

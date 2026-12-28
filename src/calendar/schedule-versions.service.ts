@@ -41,6 +41,8 @@ import {
 import { clearTrayNotes, noteTrayRows, takeTrayRows, trayWeeksOf, trayWouldTakeAny, type CalendarWeeks, type TrayHold } from './tray-rows';
 import { reconcilableRowsSql } from './propagate-template';
 import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard';
+import { dayRulesBrought, readRuleWeek, weekRulesOf } from './day-rules-week';
+import type { DayRuleWarning } from './day-rules-judge';
 import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from './lesson-judge';
 import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
@@ -245,8 +247,11 @@ export interface RestoreResult {
   calendar?: RestoredCalendar;
   /** How many halves of a lesson the restore put together (restore-halves.ts) so that it could write the version's lessons: absent when it joined none (g566b L-4). */
   joinedHalves?: number;
-  /** The class-days the restored week has no lunch break on and the week before it had (LUNCH_BREAK_TAKEN): absent when it took none. */
-  warnings?: LunchWarning[];
+  /**
+   * What the restored week breaks and the week before it did not: class-days with no lunch break (LUNCH_BREAK_TAKEN), lessons on a rast
+   * (LESSON_ON_RAST) and days past "Max lektioner per dag" (DAY_CAP_PASSED). Said, never refused; absent when there is nothing to say.
+   */
+  warnings?: Array<LunchWarning | DayRuleWarning>;
 }
 
 export interface ScheduleVersionSummary {
@@ -437,6 +442,9 @@ export class ScheduleVersionsService {
     // No judge puts a version's lessons back, so the break a restored week takes of a class is said by comparing it with the week it replaces, both read from the database.
     const lunchWorld = await lunchWorldOf(tx, user, version.academicYearId, version.schoolId);
     const lackedBefore = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS);
+    // The rasts and "Max lektioner per dag" are said the same way: the week before and the week after (day-rules-week.ts).
+    const weekRules = await weekRulesOf(tx, version.academicYearId, version.schoolId);
+    const weekBefore = weekRules === null ? null : await readRuleWeek(tx, weekRules);
 
     const lessons = version.lessons as unknown as VersionLesson[];
     if (!Array.isArray(lessons)) {
@@ -488,7 +496,10 @@ export class ScheduleVersionsService {
       }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}${joinedHalves > 0 ? `, joinedHalves=${joinedHalves}` : ''}]`,
     );
 
-    const warnings = lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS));
+    const warnings: Array<LunchWarning | DayRuleWarning> = [
+      ...(lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS))),
+      ...(weekRules === null ? [] : await dayRulesBrought(tx, user, weekRules, weekBefore!, await readRuleWeek(tx, weekRules))),
+    ];
     return {
       restoredLessons: lessons.length,
       safetyVersionId: safety.id,

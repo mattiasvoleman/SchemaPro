@@ -520,6 +520,14 @@ export class CalendarService {
 
     // A läsår is a couple of hundred dates and every lesson, meal and rast of a date is converted to the school's time zone: given back between dates, or nobody else is answered meanwhile.
     const breathe = createBreather();
+    // Many classes share the few clock times of a date (their lessons, meals and rasts): each pair is converted once. A date object of its own for every row.
+    const instants = new Map<string, number>();
+    const instantOf = (date: string, time: string): Date => {
+      const key = `${date} ${time}`;
+      let instant = instants.get(key);
+      if (instant === undefined) instants.set(key, (instant = zonedTimeToUtc(date, time, timezone).getTime()));
+      return new Date(instant);
+    };
     for (const date of iterateDates(fromDate, toDate)) {
       await breathe();
       const weekday = isoWeekday(date);
@@ -554,12 +562,8 @@ export class CalendarService {
          * key is what makes it idempotent, rather than an ordering this
          * loop would have to maintain.
          */
-        const startsAt = zonedTimeToUtc(
-          date,
-          timeToString(sitting.startTime),
-          timezone,
-        );
-        const endsAt = zonedTimeToUtc(date, timeToString(sitting.endTime), timezone);
+        const startsAt = instantOf(date, timeToString(sitting.startTime));
+        const endsAt = instantOf(date, timeToString(sitting.endTime));
         lunchRows.push({ studentGroupId: sitting.studentGroupId, date, startsAt, endsAt });
         lunchesCreated++;
       }
@@ -586,8 +590,8 @@ export class CalendarService {
         // Rasts are school-wide and NIOARIG (grade-numbering.ts): the class's
         // årskurs is read so.
         for (const rast of rastsForSpan(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
-          const startsAt = zonedTimeToUtc(date, timeToString(rast.startTime), timezone);
-          const endsAt = zonedTimeToUtc(date, timeToString(rast.endTime), timezone);
+          const startsAt = instantOf(date, timeToString(rast.startTime));
+          const endsAt = instantOf(date, timeToString(rast.endTime));
           rastRows.push({ studentGroupId, name: rast.name, date, startsAt, endsAt });
           rastsCreated++;
         }
@@ -621,8 +625,8 @@ export class CalendarService {
           continue;
         }
 
-        const startsAt = zonedTimeToUtc(date, timeToString(template.startTime), timezone);
-        const endsAt = zonedTimeToUtc(date, timeToString(template.endTime), timezone);
+        const startsAt = instantOf(date, timeToString(template.startTime));
+        const endsAt = instantOf(date, timeToString(template.endTime));
 
         // A DRAFT publish never writes a lesson that has already begun
         // (Publicering): the past is not rewritten, and a row created there

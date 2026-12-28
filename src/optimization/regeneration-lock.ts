@@ -198,6 +198,29 @@ export function lunchDayBusy(): ConflictException {
 }
 
 /**
+ * The week rules' turn (L2b). A post's ämnesfördelning and a teacher's days are counted over a whole week, and the proposals that write under the year's SHARED lock (a swap, Gör plats, a
+ * run's brick) would each count without the other's lessons. Taken straight after the year's lock, before the post, the rooms and the rows, by every one of them, so that no two can wait for each
+ * other. Waited for at most 5 s, and the transaction's own lock_timeout is put back, as lockApplyYearKey does.
+ */
+export async function lockWeekRules(tx: PrismaClient, of: { lessonIds: readonly string[] } | { academicYearId: string }): Promise<void> {
+  const lessonIds = 'lessonIds' in of ? [...of.lessonIds] : [];
+  const yearId = 'academicYearId' in of ? of.academicYearId : null;
+  try {
+    // One statement, as lockLunchDays: the caller's lock_timeout is read, set to 5 s for this wait and put back.
+    await tx.$executeRaw`
+      WITH prev AS MATERIALIZED (SELECT current_setting('lock_timeout') AS p),
+           armed AS MATERIALIZED (SELECT prev.p, set_config('lock_timeout', '5s', true) AS armed FROM prev),
+           years AS MATERIALIZED (SELECT "academicYearId" AS id FROM "MasterLessons" WHERE "id" = ANY(${lessonIds}::uuid[])
+                                  UNION SELECT ${yearId}::uuid WHERE ${yearId}::uuid IS NOT NULL ORDER BY 1),
+           locked AS MATERIALIZED (SELECT armed.p, pg_advisory_xact_lock(hashtext('grundschema-week-rules'), hashtext(years.id::text)) AS got FROM armed, years)
+      SELECT set_config('lock_timeout', coalesce(min(locked.p), current_setting('lock_timeout')), true) FROM locked`;
+  } catch (error) {
+    if (isLockTimeout(error)) throw scheduleBusy(SCHEDULE_BUSY);
+    throw error;
+  }
+}
+
+/**
  * A hand edit's share of the year's regeneration lock (see the header): taken
  * after the edit has read which year it touches and before it locks or writes
  * any row. One statement, app.lock_years_for_grundschema_edit

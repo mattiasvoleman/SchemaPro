@@ -74,6 +74,8 @@ import {
   type TeacherDayBreach,
   type TeacherDayRule,
 } from '../common/teacher-day';
+import { holdsTeacherDay } from '../common/week-rules';
+import { noteRuledWrite } from './ruled-writes';
 import { readsHr } from '../staffing/hr-visibility';
 import { recordRead } from '../access-log/access-log';
 import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/site-travel';
@@ -2645,6 +2647,7 @@ export class MasterLessonsService {
       minDaysBetween: post.subjectMinDaysBetween,
     });
     if (!hasDistributionRule(rule)) return [];
+    noteRuledWrite(tx);
 
     const batch = batchOf(tx);
     const week = batch
@@ -2775,6 +2778,7 @@ export class MasterLessonsService {
         .filter(([, rule]) => hasTeacherDayRule(rule)),
     );
     if (rules.size === 0) return [];
+    if ([...rules.values()].some(holdsTeacherDay)) noteRuledWrite(tx);
 
     const ruled = [...rules.keys()];
     const week = batch
