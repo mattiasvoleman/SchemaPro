@@ -413,7 +413,7 @@ export function VersionsDialog({
       setConfirmingId(null);
       setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
-      // A restore is judged by nobody, so the gateway says which classes the restored week leaves without their lunch break (L1b).
+      // A restore is judged by nobody, so the gateway says what the restored week breaks that the week before did not: lunch breaks, rasts and the most lessons a day.
       const lunch = warningSentences(tEngine, (count) => tCommon("andMore", { count }), result.warnings ?? []);
       setRestoredWarnings([...new Set((result.warnings ?? []).map((warning) => warningText(tEngine, warning)))]);
       if (lunch.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
