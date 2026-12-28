@@ -8044,6 +8044,29 @@ def test_a_reservation_on_one_teacher_leaves_the_stretch_open_to_the_others() ->
     assert response.status in {"OPTIMAL", "FEASIBLE"}
 
 
+def test_a_lesson_locked_later_in_the_week_asks_nothing_of_the_days_before_it() -> None:
+    """Still at school after the break is a question of one day.
+
+    One lesson a week to place, and Friday's late morning held by hand: Friday
+    owes a lesson before its break, and no other day does. The lock was read by
+    its slot in the week, so Monday to Thursday owed one too and the week was
+    INFEASIBLE.
+    """
+    from app.schemas.schedule import OptimizeScheduleRequest
+    from app.solver.scheduler_solver import SchedulerSolver
+
+    payload = _rast_payload([_rast("09:40", "10:00", asks=True)], lessons_per_week=1)
+    payload["fixedLessons"] = [
+        {"id": str(uuid4()), "studentGroupId": payload["groups"][0]["id"], "dayOfWeek": 5, "startTime": "10:00:00", "endTime": "11:00:00"},  # type: ignore[index]
+    ]
+
+    response = SchedulerSolver(_settings()).solve(OptimizeScheduleRequest.model_validate(payload))
+
+    assert response.status in {"OPTIMAL", "FEASIBLE"}
+    [lesson] = response.lessons
+    assert lesson.day_of_week == 5 and lesson.end_time <= "09:40:00", lesson
+
+
 def test_a_stretch_only_a_locked_lesson_fits_is_not_refused() -> None:
     """The refusal asks whether a lesson CAN be there, not whether one can be placed.
 
