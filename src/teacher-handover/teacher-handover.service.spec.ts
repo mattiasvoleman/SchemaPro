@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { strykerSize } from '../../test/utils/stryker-bound';
 import { recordRead } from '../access-log/access-log';
 import * as lessonJudge from '../calendar/lesson-judge';
 import { Role } from '../auth/enums/role.enum';
@@ -742,11 +743,20 @@ const loadOf = (input: LoadInput): void => {
 
 const planner = { ...admin, adminProfile: 'SCHEMALAGGARE', hrRead: false } as unknown as AuthenticatedUser;
 
-/** Every day of the spec's year. */
+/** The days on which a post, an uppdrag, a vakt or a period of the sweeps' fixtures begins or ends. */
+const TURNING_DAYS = ['2026-12-14', '2026-12-18', '2027-01-31', '2027-03-29'];
+
+/**
+ * Every day of the spec's year. In a mutation run every sixth, which meets each weekday in turn, with the turning days, the day on
+ * each side of them and the year's last: the sweeps over the year are run again for every mutant they cover, and were most of the
+ * time this spec took for one (slice 1 of the nightly gate, 2026-12-27). An ordinary run asks every day.
+ */
 const yearDays = (): string[] => {
   const days: string[] = [];
   for (let at = day('2026-08-17'); at <= day('2027-06-11'); at = new Date(at.getTime() + 86_400_000)) days.push(at.toISOString().slice(0, 10));
-  return days;
+  const step = strykerSize(1, 6);
+  const near = new Set(TURNING_DAYS.flatMap((date) => [-1, 0, 1].map((by) => new Date(day(date).getTime() + by * 86_400_000).toISOString().slice(0, 10))));
+  return days.filter((date, index) => index % step === 0 || near.has(date) || index === days.length - 1);
 };
 
 describe('pröva en överlämning: the ordinance’s span is a limit on the year', () => {
@@ -815,128 +825,6 @@ describe('pröva en överlämning: the ordinance’s span is a limit on the year
 const othersOnly = (input: LoadInput): LoadInput => ({
   ...input,
   qualifications: [{ userId: OTHER, subjectId: 'subject-Matematik', minGradeLevel: 7, maxGradeLevel: 9, kind: 'LEGITIMATION', validFrom: null, validTo: null }],
-});
-
-describe('pröva en överlämning: without HR-läs the date says nothing about the tjänst', () => {
-  // A period in the successor's post, a post and an uppdrag that end in the year, and both the load and the span refused.
-  const changing = (): LoadInput => ({
-    ...loadInput(),
-    employments: [
-      {
-        userId: TO,
-        employmentPercent: 100,
-        reductionPercent: 0,
-        contractKind: 'FERIE',
-        teachingTargetMinutesPerWeek: 700,
-        signature: null,
-        periods: [{ validFrom: '2027-01-31', validTo: '2027-03-29', employmentPercent: 37, reductionPercent: 0, teachingTargetMinutesPerWeek: 260 }],
-      },
-    ],
-    requirements: [
-      requirement('r1', '7A', 'Matematik'),
-      requirement('r2', '7B', 'NO', { teacherId: OTHER, coTeacherId: FROM }),
-      requirement('r3', '7C', 'Bild', { endDate: '2026-12-18', lessonsPerWeek: 8 }),
-      requirement('r4', '8A', 'Matematik', { teacherId: TO, lessonsPerWeek: 9 }),
-    ],
-  });
-
-  /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
-  const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
-    const { fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
-    const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
-    return {
-      ...rest,
-      notes: notes.filter((note) => !ofTheDate.includes(note.code)),
-      posts: posts.map(({ status: _status, ...post }) => post),
-      duties: duties.map(({ action: _action, conflicts: _conflicts, ...duty }) => duty),
-      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, ...shift }) => shift),
-    };
-  };
-
-  const answers = async (user: AuthenticatedUser, over: Partial<HandoverPreviewDto>, days: string[] = yearDays()): Promise<Set<string>> => {
-    const { service: handover } = service();
-    const seen = new Set<string>();
-    for (const fromDate of days) seen.add(JSON.stringify(beyondLessons(await handover.preview(dto({ ...over, fromDate }), user))));
-    return seen;
-  };
-  // The post r3 and the uppdrag d2 end on this day, and the reader sees that. What is over is not counted, so the answer may differ after it, and nowhere else.
-  const END = '2026-12-18';
-
-  beforeEach(() => {
-    loadOf(changing());
-    jest.mocked(readScopeVersions).mockResolvedValue([SCOPE]);
-    policyOf({ overAllocationMode: 'REFUSE', assignmentScopeMode: 'REFUSE' });
-    findConflicts.mockResolvedValue([]);
-  });
-
-  it.each([
-    ['everything', {}],
-    ['one post', { requirementIds: ['r1'] }],
-    ['the post that ends', { requirementIds: ['r3'] }],
-    ['a co-taught post, no uppdrag, no pass', { requirementIds: ['r2'], dutyIds: [], supervisionShiftIds: [] }],
-    ['uppdrag and passes only', { requirementIds: [] }],
-  ])('answers the same on every day up to an end the reader sees, and on every day after it: %s', async (_name, selection) => {
-    expect((await answers(planner, selection, yearDays().filter((date) => date <= END))).size).toBe(1);
-    expect((await answers(planner, selection, yearDays().filter((date) => date > END))).size).toBe(1);
-  });
-
-  it('answers the same all year when nothing chosen ends', async () => {
-    expect((await answers(planner, { requirementIds: ['r1', 'r2'], dutyIds: ['d1'], supervisionShiftIds: ['s1'] })).size).toBe(1);
-  });
-
-  it.each([
-    ['a post', { requirementIds: ['r3'], dutyIds: [], supervisionShiftIds: [] }, '2026-12-18', ['STAFF_TEACHER_NOT_QUALIFIED']],
-    ['an uppdrag', { requirementIds: [], dutyIds: ['d2'], supervisionShiftIds: [] }, '2026-12-18', []],
-    ['a pass', { requirementIds: [], dutyIds: [], supervisionShiftIds: ['s1'] }, '2026-12-14', []],
-  ])('counts for a reader without HR-läs nothing that is over before the date: %s', async (_name, selection, last, onTheLastDay) => {
-    loadOf(othersOnly(loadInput()));
-    policyOf({ qualificationMode: 'WARN' });
-    const { service: handover, tx } = service();
-    tx.teacherDuty.findMany.mockResolvedValue([{ id: 'd2', userId: FROM, kind: 'OTHER', label: 'Slut', minutesPerWeek: 30, countsAsTeaching: true, validFrom: null, validTo: day('2026-12-18'), slots: [] }] as never);
-    tx.supervisionShift.findMany.mockResolvedValue([{ id: 's1', userId: FROM, dayOfWeek: 1, startTime: time('15:45'), endTime: time('16:05'), validFrom: null, validTo: day('2026-12-14'), area: { name: 'Gården', countsAsTeaching: true } }] as never);
-    const told = async (fromDate: string, chosen: Partial<HandoverPreviewDto>) => (await handover.preview(dto({ ...chosen, fromDate }), planner)).load;
-    const without = await told('2027-01-11', { requirementIds: [], dutyIds: [], supervisionShiftIds: [] });
-    const over = await told('2027-01-11', selection);
-    expect(over.successor.year.minutes).toBe(without.successor.year.minutes);
-    expect(over.yearFindings).toEqual([]);
-    // On its last day it still goes over, and is counted whole.
-    const still = await told(last, selection);
-    expect(still.successor.year.minutes).toBeGreaterThan(without.successor.year.minutes);
-    expect(still.yearFindings.map((finding) => finding.code)).toEqual(onTheLastDay);
-  });
-
-  it('counts for nobody a post that stays because the database would refuse it', async () => {
-    loadOf({ ...loadInput(), requirements: [requirement('r1', '7A', 'Matematik', { teacherId: OTHER, coTeacherId: FROM, shares: [{ teacherId: TO, lessons: 1, minutes: 60 }] })] });
-    const { service: handover } = service();
-    const minutes = async (requirementIds: string[]) => (await handover.preview(dto({ requirementIds }), planner)).load.successor.year.minutes;
-    expect(await minutes(['r1'])).toBe(await minutes([]));
-  });
-
-  it('does not lay a no on the behörighet to the whole year', async () => {
-    loadOf(othersOnly(loadInput()));
-    policyOf({ qualificationMode: 'REFUSE' });
-    const preview = await service().service.preview(dto(), planner);
-    expect(preview.canRun).toBe(false);
-    expect(preview.notes.map((note) => note.code)).not.toContain('REFUSED_ON_WHOLE_YEAR');
-  });
-
-  it('answers a reader with HR-läs by the date, which is what the sweep would see', async () => {
-    expect((await answers(admin, {})).size).toBeGreaterThan(1);
-  });
-
-  it('says that a no on the load or the span may be another answer to somebody who sees the employments', async () => {
-    const note = { code: 'REFUSED_ON_WHOLE_YEAR', params: {} };
-    const { service: handover } = service();
-    const told = await handover.preview(dto(), planner);
-    expect(told.canRun).toBe(false);
-    expect(told.notes).toContainEqual(note);
-    // Not to the reader who sees them, and not beside a yes.
-    expect((await handover.preview(dto(), admin)).notes).not.toContainEqual(note);
-    policyOf({ overAllocationMode: 'WARN', assignmentScopeMode: 'WARN' });
-    const warned = await handover.preview(dto(), planner);
-    expect(warned.canRun).toBe(true);
-    expect(warned.notes).not.toContainEqual(note);
-  });
 });
 
 describe('pröva en överlämning: nobody is put on two dated lessons at once', () => {
@@ -1109,5 +997,128 @@ describe('pröva en överlämning: the edges', () => {
   it('refuses a post’s lesson chosen by name with its own sentence', async () => {
     await expect(service().service.preview(dto({ lessonIds: ['l1'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_LESSON_ON_POST' } });
     await expect(service().service.preview(dto({ lessonIds: ['no-such-lesson'] }), admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_SELECTION_UNKNOWN' } });
+  });
+});
+
+// Last in the file: a mutation run stops at the first test that fails, so a mutant that any test above kills never pays for the sweeps.
+describe('pröva en överlämning: without HR-läs the date says nothing about the tjänst', () => {
+  // A period in the successor's post, a post and an uppdrag that end in the year, and both the load and the span refused.
+  const changing = (): LoadInput => ({
+    ...loadInput(),
+    employments: [
+      {
+        userId: TO,
+        employmentPercent: 100,
+        reductionPercent: 0,
+        contractKind: 'FERIE',
+        teachingTargetMinutesPerWeek: 700,
+        signature: null,
+        periods: [{ validFrom: '2027-01-31', validTo: '2027-03-29', employmentPercent: 37, reductionPercent: 0, teachingTargetMinutesPerWeek: 260 }],
+      },
+    ],
+    requirements: [
+      requirement('r1', '7A', 'Matematik'),
+      requirement('r2', '7B', 'NO', { teacherId: OTHER, coTeacherId: FROM }),
+      requirement('r3', '7C', 'Bild', { endDate: '2026-12-18', lessonsPerWeek: 8 }),
+      requirement('r4', '8A', 'Matematik', { teacherId: TO, lessonsPerWeek: 9 }),
+    ],
+  });
+
+  /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
+  const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
+    const { fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
+    return {
+      ...rest,
+      notes: notes.filter((note) => !ofTheDate.includes(note.code)),
+      posts: posts.map(({ status: _status, ...post }) => post),
+      duties: duties.map(({ action: _action, conflicts: _conflicts, ...duty }) => duty),
+      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, ...shift }) => shift),
+    };
+  };
+
+  const answers = async (user: AuthenticatedUser, over: Partial<HandoverPreviewDto>, days: string[] = yearDays()): Promise<Set<string>> => {
+    const { service: handover } = service();
+    const seen = new Set<string>();
+    for (const fromDate of days) seen.add(JSON.stringify(beyondLessons(await handover.preview(dto({ ...over, fromDate }), user))));
+    return seen;
+  };
+  // The post r3 and the uppdrag d2 end on this day, and the reader sees that. What is over is not counted, so the answer may differ after it, and nowhere else.
+  const END = '2026-12-18';
+
+  beforeEach(() => {
+    loadOf(changing());
+    jest.mocked(readScopeVersions).mockResolvedValue([SCOPE]);
+    policyOf({ overAllocationMode: 'REFUSE', assignmentScopeMode: 'REFUSE' });
+    findConflicts.mockResolvedValue([]);
+  });
+
+  it.each([
+    ['everything', {}],
+    ['one post', { requirementIds: ['r1'] }],
+    ['the post that ends', { requirementIds: ['r3'] }],
+    ['a co-taught post, no uppdrag, no pass', { requirementIds: ['r2'], dutyIds: [], supervisionShiftIds: [] }],
+    ['uppdrag and passes only', { requirementIds: [] }],
+  ])('answers the same on every day up to an end the reader sees, and on every day after it: %s', async (_name, selection) => {
+    expect((await answers(planner, selection, yearDays().filter((date) => date <= END))).size).toBe(1);
+    expect((await answers(planner, selection, yearDays().filter((date) => date > END))).size).toBe(1);
+  });
+
+  it('answers the same all year when nothing chosen ends', async () => {
+    expect((await answers(planner, { requirementIds: ['r1', 'r2'], dutyIds: ['d1'], supervisionShiftIds: ['s1'] })).size).toBe(1);
+  });
+
+  it.each([
+    ['a post', { requirementIds: ['r3'], dutyIds: [], supervisionShiftIds: [] }, '2026-12-18', ['STAFF_TEACHER_NOT_QUALIFIED']],
+    ['an uppdrag', { requirementIds: [], dutyIds: ['d2'], supervisionShiftIds: [] }, '2026-12-18', []],
+    ['a pass', { requirementIds: [], dutyIds: [], supervisionShiftIds: ['s1'] }, '2026-12-14', []],
+  ])('counts for a reader without HR-läs nothing that is over before the date: %s', async (_name, selection, last, onTheLastDay) => {
+    loadOf(othersOnly(loadInput()));
+    policyOf({ qualificationMode: 'WARN' });
+    const { service: handover, tx } = service();
+    tx.teacherDuty.findMany.mockResolvedValue([{ id: 'd2', userId: FROM, kind: 'OTHER', label: 'Slut', minutesPerWeek: 30, countsAsTeaching: true, validFrom: null, validTo: day('2026-12-18'), slots: [] }] as never);
+    tx.supervisionShift.findMany.mockResolvedValue([{ id: 's1', userId: FROM, dayOfWeek: 1, startTime: time('15:45'), endTime: time('16:05'), validFrom: null, validTo: day('2026-12-14'), area: { name: 'Gården', countsAsTeaching: true } }] as never);
+    const told = async (fromDate: string, chosen: Partial<HandoverPreviewDto>) => (await handover.preview(dto({ ...chosen, fromDate }), planner)).load;
+    const without = await told('2027-01-11', { requirementIds: [], dutyIds: [], supervisionShiftIds: [] });
+    const over = await told('2027-01-11', selection);
+    expect(over.successor.year.minutes).toBe(without.successor.year.minutes);
+    expect(over.yearFindings).toEqual([]);
+    // On its last day it still goes over, and is counted whole.
+    const still = await told(last, selection);
+    expect(still.successor.year.minutes).toBeGreaterThan(without.successor.year.minutes);
+    expect(still.yearFindings.map((finding) => finding.code)).toEqual(onTheLastDay);
+  });
+
+  it('counts for nobody a post that stays because the database would refuse it', async () => {
+    loadOf({ ...loadInput(), requirements: [requirement('r1', '7A', 'Matematik', { teacherId: OTHER, coTeacherId: FROM, shares: [{ teacherId: TO, lessons: 1, minutes: 60 }] })] });
+    const { service: handover } = service();
+    const minutes = async (requirementIds: string[]) => (await handover.preview(dto({ requirementIds }), planner)).load.successor.year.minutes;
+    expect(await minutes(['r1'])).toBe(await minutes([]));
+  });
+
+  it('does not lay a no on the behörighet to the whole year', async () => {
+    loadOf(othersOnly(loadInput()));
+    policyOf({ qualificationMode: 'REFUSE' });
+    const preview = await service().service.preview(dto(), planner);
+    expect(preview.canRun).toBe(false);
+    expect(preview.notes.map((note) => note.code)).not.toContain('REFUSED_ON_WHOLE_YEAR');
+  });
+
+  it('answers a reader with HR-läs by the date, which is what the sweep would see', async () => {
+    expect((await answers(admin, {})).size).toBeGreaterThan(1);
+  });
+
+  it('says that a no on the load or the span may be another answer to somebody who sees the employments', async () => {
+    const note = { code: 'REFUSED_ON_WHOLE_YEAR', params: {} };
+    const { service: handover } = service();
+    const told = await handover.preview(dto(), planner);
+    expect(told.canRun).toBe(false);
+    expect(told.notes).toContainEqual(note);
+    // Not to the reader who sees them, and not beside a yes.
+    expect((await handover.preview(dto(), admin)).notes).not.toContainEqual(note);
+    policyOf({ overAllocationMode: 'WARN', assignmentScopeMode: 'WARN' });
+    const warned = await handover.preview(dto(), planner);
+    expect(warned.canRun).toBe(true);
+    expect(warned.notes).not.toContainEqual(note);
   });
 });
