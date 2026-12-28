@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { createdLessons, lunchesWritten, rastsWritten } from '../../test/utils/set-writes';
 import * as breather from '../common/breather';
+import * as timeUtils from '../common/utils/time';
 import {
   createPrismaMock,
   createTxMock,
@@ -276,6 +277,26 @@ describe('CalendarService', () => {
       expect(pauses).toBe(31);
       expect(notWaitedFor).toBe(false);
       spy.mockRestore();
+    });
+
+    it('converts each date\'s clock times once however many lessons share them, and gives every row a date of its own', async () => {
+      const convert = jest.spyOn(timeUtils, 'zonedTimeToUtc');
+      arrangePublish([template(), template({ id: 'another', studentGroupId: EXTRA_GROUP_ID })]);
+
+      await service.publish(dto({ toDate: '2026-08-17' }), testUser()); // two Mondays
+
+      const laid = createdLessons(tx);
+      expect(laid).toHaveLength(4);
+      // 09:00 and 10:00 of each of the two Mondays.
+      expect(convert).toHaveBeenCalledTimes(4);
+      expect(new Set(laid.map((lesson) => lesson.startsAt)).size).toBe(4);
+      expect(laid.map((lesson) => lesson.startsAt.toISOString()).sort()).toEqual([
+        '2026-08-10T09:00:00.000Z',
+        '2026-08-10T09:00:00.000Z',
+        '2026-08-17T09:00:00.000Z',
+        '2026-08-17T09:00:00.000Z',
+      ]);
+      convert.mockRestore();
     });
 
     describe('lessons that do not run every week', () => {
