@@ -49,6 +49,7 @@ const TRA = '77777777-7777-4777-8777-777777777777';
 const ANNA = '88888888-8888-4888-8888-888888888881';
 const BO = '88888888-8888-4888-8888-888888888882';
 const CECILIA = '88888888-8888-4888-8888-888888888883';
+const DAVID = '88888888-8888-4888-8888-888888888884';
 const AUTUMN = '99999999-9999-4999-8999-999999999991';
 const SPRING = '99999999-9999-4999-8999-999999999992';
 const HEMKUNSKAP = '55555555-5555-4555-8555-555555555556';
@@ -676,7 +677,7 @@ describe('TermHalvesService', () => {
       beforeTeacherId: CECILIA,
       beforeCoTeacherId: null,
       createdAt: new Date('2026-09-01T08:00:00.000Z'),
-      shares: [{ teacherId: BO, lessons: 1, minutes: 40 }],
+      shares: [{ teacherId: DAVID, lessons: 1, minutes: 40 }],
     };
     const handedOver = (overrides: Record<string, unknown> = {}) => source({ _count: { shares: 0, handoverPosts: 1 }, ...overrides });
     const written = () => tx.teacherHandoverPost.create.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
@@ -709,10 +710,33 @@ describe('TermHalvesService', () => {
       expect(written().map((data) => data.requirementId)).toEqual(madeFor(TRA));
     });
 
-    it('leaves the history behind when both subjects get new teachers: the school has said who has the whole year', async () => {
+    it('carries the history to one subject also when both get new teachers: the earlier weeks stay with whoever had them', async () => {
+      tx.teacherHandoverPost.findMany.mockResolvedValue([{ ...row, beforeTeacherId: ANNA, shares: [] }]);
+
       await service.split(POST, staffed(CECILIA, BO), admin);
 
-      expect(written()).toEqual([]);
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TEXTIL));
+      expect(written().map((data) => data.beforeTeacherId)).toEqual([ANNA, ANNA]);
+    });
+
+    it('leaves a person of the earlier version who is staffed on the other subject out of it', async () => {
+      // Cecilia had the post before the date and takes the wood half the whole year.
+      await service.split(POST, staffed(ANNA, CECILIA), admin);
+
+      expect(written().map((data) => [data.beforeTeacherId, data.shares])).toEqual([
+        [null, { create: row.shares }],
+        [null, { create: row.shares }],
+      ]);
+    });
+
+    it('keeps the share of a person who is staffed on the other subject, without their name, so that the lead does not get the lessons', async () => {
+      // David had one of the lessons before the date and takes the wood half the whole year.
+      await service.split(POST, staffed(ANNA, DAVID), admin);
+
+      expect(written().map((data) => [data.beforeTeacherId, data.shares])).toEqual([
+        [CECILIA, { create: [{ teacherId: null, lessons: 1, minutes: 40 }] }],
+        [CECILIA, { create: [{ teacherId: null, lessons: 1, minutes: 40 }] }],
+      ]);
     });
 
     it('a post without a teacher hands its history to one subject only: the first', async () => {

@@ -715,13 +715,28 @@ export class TermHalvesService {
         // In the planned order, by the (group, subject) the unique key makes one row.
         const byDemand = new Map(created.map((row) => [`${row.studentGroupId}:${row.subjectId}`, row]));
         const rows = planned.map((row) => byDemand.get(`${row.half.id}:${row.subjectId}`)!);
-        // The history follows the post's teacher: to the halves' posts in the one subject that teacher goes on with. Two
-        // subjects name the same teacher only when neither has one, and then it is the post's own subject, else the first.
-        // With new teachers in both, the school has said who has the whole year, and no half carries it.
+        // The history goes to the halves' posts in ONE subject, always: a teacher set on a post by hand applies from the handover's date, and a split that names
+        // new teachers is such a change, so the weeks before the date stay with whoever had them. The subject the post's teacher goes on leading, else the one
+        // they assist in, else either; among those the post's own subject, else the first. A person of the earlier version who is staffed on the OTHER subject
+        // has that half's whole year already, so their name is taken off the earlier version: nobody is charged for two halves at one time. A share of theirs
+        // STAYS, without a name: dropped, its lessons would be the lead's, who never had them. What has no name before the date is charged to nobody and is
+        // not a post that wants a teacher (teacher-load.ts lists none for an earlier part).
         if (history.length > 0) {
-          const following = pair.filter((_, index) => staff[index]!.teacherId === source.teacherId);
-          const heir = following.find((subject) => subject.subjectId === source.subjectId) ?? following[0];
-          if (heir) await writeCarriedHistory(tx, history, rows.filter((_, index) => planned[index]!.subjectId === heir.subjectId).map((row) => row.id));
+          const holds = (role: 'teacherId' | 'coTeacherId') => (source.teacherId === null ? [] : pair.filter((_, index) => staff[index]![role] === source.teacherId));
+          const pool = [holds('teacherId'), holds('coTeacherId'), [...pair]].find((subjects) => subjects.length > 0)!;
+          const heir = pool.find((subject) => subject.subjectId === source.subjectId) ?? pool[0]!;
+          const elsewhere = new Set(pair.flatMap((subject, index) => (subject.subjectId === heir.subjectId ? [] : [staff[index]!.teacherId, staff[index]!.coTeacherId])));
+          const kept = (id: string | null) => (id !== null && elsewhere.has(id) ? null : id);
+          await writeCarriedHistory(
+            tx,
+            history.map((entry) => ({
+              ...entry,
+              beforeTeacherId: kept(entry.beforeTeacherId),
+              beforeCoTeacherId: kept(entry.beforeCoTeacherId),
+              shares: entry.shares.map((share) => ({ ...share, teacherId: kept(share.teacherId) })),
+            })),
+            rows.filter((_, index) => planned[index]!.subjectId === heir.subjectId).map((row) => row.id),
+          );
         }
         // The class's post in the second subject, last: its block's trigger
         // (TB409) and its shares' (TS409) judge the week as the PATCH would.
