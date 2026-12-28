@@ -148,7 +148,8 @@ async function givenSchool(owner: Owner, suffix: string, date: string): Promise<
       },
     });
   // 7A matte twice, one of them from a week (some before the date, some after it); 7A svenska; 7B NO where the leaving teacher is the co-teacher; a lesson of theirs without a post.
-  await lesson(a.id, matte.id, leaving.id, null, 0, 1, '08:00');
+  const laid = await lesson(a.id, matte.id, leaving.id, null, 0, 1, '08:00');
+  await owner.masterLesson.update({ where: { id: laid.id }, data: { isGenerated: true } });
   await lesson(a.id, matte.id, leaving.id, null, 0, 3, '08:00', { startDate: MONDAYS[pick([1, 4])]! });
   await lesson(a.id, sv.id, leaving.id, null, 0, 2, '10:00', { recurrence: 'ODD_WEEKS' });
   await lesson(b.id, no.id, other.id, leaving.id, 1, 4, '10:00');
@@ -376,6 +377,12 @@ async function main(): Promise<void> {
       const expected = preview.calendar.takenOver + preview.calendar.becomesOrdinary + preview.calendar.cancelled + preview.calendar.manual;
       assert.equal(run.written.rows, expected, `the preview said ${expected} rows and the job wrote ${run.written.rows}: ${JSON.stringify(preview.calendar)}`);
       assert.ok(run.versionId, 'the run saved no version');
+      // A lesson the run cuts is the school's from then on, both halves, also where the machine had laid it: *Håll resten* holds and lets go only the machine's own, so it never judges a half.
+      const cut = await owner.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: 'LESSON', newRefId: { not: null } }, select: { refId: true, newRefId: true } });
+      assert.ok(cut.length > 0, 'the run cut no lesson');
+      const halves = await owner.masterLesson.findMany({ where: { id: { in: cut.flatMap((row) => [row.refId, row.newRefId!]) } }, select: { isGenerated: true } });
+      assert.equal(halves.length, cut.length * 2);
+      assert.ok(halves.every((half) => !half.isGenerated), 'a half of a cut lesson is still the machine\'s');
       const clashing = judge(s, moved, was, await rowsOf(s), '(oj-a)');
       assert.ok(clashing > 0, 'the school has no clashing row');
       const post = await owner.teachingRequirement.findMany({ where: { id: { in: s.posts } }, select: { teacherId: true, coTeacherId: true } });
