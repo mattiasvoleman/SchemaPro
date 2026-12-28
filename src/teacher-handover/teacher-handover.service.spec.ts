@@ -661,15 +661,25 @@ describe('pröva en överlämning', () => {
     expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ date: { gte: day('2027-01-11'), lte: day('2027-06-11') } }) }));
   });
 
-  it('counts a cancelled row for itself, and leaves the rows before the week a lesson is cut at', async () => {
+  it('counts a cancelled row for itself, and gives a row to whoever has the lesson on its own date, not on the week the lesson is cut at', async () => {
     findConflicts.mockResolvedValue([]);
     const data = world();
     data.lessons = [master('l1')];
-    // Asked from a Wednesday, the Monday lesson is cut at the next week: a row of that week's Monday is the old teacher's.
+    // Asked from a Wednesday, the Monday lesson is cut at the next week. A lesson moved to that Wednesday is dated on the date: the successor's.
     data.rows = [row({ date: day('2027-01-18') }), row({ date: day('2027-01-25'), status: 'CANCELLED' }), row({ date: day('2027-01-13') })];
     const preview = await service(data).service.preview(dto({ fromDate: '2027-01-13' }), admin);
     expect(preview.lessons[0]).toMatchObject({ cut: 'AT_WEEK', cutFrom: '2027-01-18' });
-    expect(preview.calendar).toMatchObject({ takenOver: 1, cancelled: 1, staying: 1 });
+    expect(preview.calendar).toMatchObject({ takenOver: 2, cancelled: 1, staying: 0 });
+  });
+
+  it('takes over a row, moved to the date or later, of a lesson that is over before it', async () => {
+    findConflicts.mockResolvedValue([]);
+    const data = world();
+    data.lessons = [master('l1', { endDate: day('2026-12-18') })];
+    data.rows = [row({ date: day('2027-01-18') })];
+    const preview = await service(data).service.preview(dto(), admin);
+    expect(preview.lessons[0]).toMatchObject({ status: 'ENDED' });
+    expect(preview.calendar).toMatchObject({ takenOver: 1, staying: 0 });
   });
 
   it('takes the lessons given by hand when the leaving teacher has no post left and no list is sent', async () => {

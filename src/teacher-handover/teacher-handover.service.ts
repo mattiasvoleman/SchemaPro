@@ -39,7 +39,6 @@ import { readHandoverHistory } from './handover-history.read';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { fromDateInput, handoverInput, splitYearInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverFinding, type HandoverShiftRow, type LoadFigure } from './handover-load';
 import {
-  classifyRow,
   cutOfLesson,
   datedAction,
   datesMeet,
@@ -51,6 +50,7 @@ import {
   type RowClass,
   handoverPost,
 } from './handover-plan';
+import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
 
 /*
  * PRÖVA EN ÖVERLÄMNING (V2a): a teacher leaves, a successor takes over from a date. The answer says everything that would change and what stands in the way, and writes nothing: the
@@ -544,6 +544,8 @@ export class TeacherHandoverService {
     const chosenLessons = chosen(dto.lessonIds, postlessIds);
     const lessons: HandoverLesson[] = [];
     const moving: { lesson: (typeof leavingLessons)[number]; entry: HandoverLesson }[] = [];
+    // Chosen and over before the date: nothing of the lesson changes, but a row of it moved to the date or later goes with the rest.
+    const overButChosen = new Set<string>();
     for (const lesson of leavingLessons) {
       const keys = keysOf(lesson);
       const postless = keys.every((key) => !postKeys.has(key));
@@ -581,6 +583,7 @@ export class TeacherHandoverService {
       };
       lessons.push(entry);
       if (selected && entry.status === 'GOES') moving.push({ lesson, entry });
+      if (selected && entry.status === 'ENDED') overButChosen.add(lesson.id);
     }
 
     // ------------------------------------------------------------------ what stands in the way: the teacher's questions, the same the write asks (teacher-change-judge.ts)
@@ -735,10 +738,9 @@ export class TeacherHandoverService {
 
     // ------------------------------------------------------------------ calendar
     // Every dated row from the date that concerns the two: the leaving teacher's lessons, and whatever they stand on. Each row is in one group, so the groups add up to the rows. Only what
-    // really goes moves: a lesson that clashes keeps its rows, and a lesson cut at a week keeps the ones before that week.
+    // really goes moves: a lesson that clashes keeps its rows. A row follows its own date, wherever its lesson is cut (teacher-handover.rows.ts, which the job writes by).
     const going = moving.filter(({ entry }) => entry.status === 'GOES');
-    const movingIds = new Set(going.map(({ lesson }) => lesson.id));
-    const cutFromOf = new Map(going.map(({ lesson, entry }) => [lesson.id, entry.cutFrom]));
+    const movingIds = new Set([...going.map(({ lesson }) => lesson.id), ...overButChosen]);
     const clashingIds = new Set(moving.filter(({ entry }) => entry.status === 'CLASH').map(({ lesson }) => lesson.id));
     const leavingIds = new Set(leavingLessons.map((lesson) => lesson.id));
     const datesAhead = { gte: new Date(`${fromDate}T00:00:00.000Z`), lte: year.endDate };
@@ -762,69 +764,38 @@ export class TeacherHandoverService {
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
     const counts: Record<RowClass, number> = { TAKEN_OVER: 0, BECOMES_ORDINARY: 0, OTHER_SUBSTITUTE: 0, PASSED: 0, MANUAL: 0, LEAVING_SUBSTITUTES: 0, CANCELLED: 0, UNTOUCHED: 0 };
-    let passedWithAttendance = 0;
-    let clashing = 0;
-    const now = new Date();
-    const classified: { row: (typeof datedRows)[number]; kind: RowClass }[] = [];
-    for (const row of datedRows) {
-      if (row.masterLessonId !== null && clashingIds.has(row.masterLessonId)) {
-        clashing += 1;
-        continue;
-      }
-      const cutFrom = row.masterLessonId === null ? undefined : cutFromOf.get(row.masterLessonId);
-      // A lesson of the teacher's that is not taken over (not chosen, or over), and the part of a cut one that lies before its week, keep what they have.
-      const keeps = (row.masterLessonId !== null && leavingIds.has(row.masterLessonId) && !movingIds.has(row.masterLessonId)) || (cutFrom != null && asDay(row.date) < cutFrom);
-      const hasAttendance = row._count.attendanceRecords > 0;
-      const kind = keeps
-        ? null
-        : classifyRow(
-            { startsAt: row.startsAt, masterLessonId: row.masterLessonId, hasAttendance, cancelled: row.status === 'CANCELLED', teachers: row.teachers },
-            { fromId: fromTeacher.id, toId: toTeacher.id, now, lessonsMoved: movingIds, everything },
-          );
-      classified.push({ row, kind: kind ?? 'UNTOUCHED' });
-      if (kind === 'PASSED' && hasAttendance) passedWithAttendance += 1;
-    }
+    const { classified, clashing: clashingRows, passedWithAttendance } = classifyDatedRows(datedRows, {
+      fromId: fromTeacher.id,
+      toId: toTeacher.id,
+      now: new Date(),
+      movingIds,
+      leavingIds,
+      clashingIds,
+      everything,
+    });
+    const clashing = clashingRows.length;
 
-    // A row that would put the successor on a lesson they are not on, and one they are to hold: only then is their own calendar asked.
-    const joins = ({ row, kind }: (typeof classified)[number]): boolean =>
-      (kind === 'TAKEN_OVER' || kind === 'MANUAL' || (kind === 'OTHER_SUBSTITUTE' && row.teachers.some((teacher) => teacher.teacherId === fromTeacher.id))) &&
-      !row.teachers.some((teacher) => teacher.teacherId === toTeacher.id);
-    const holds = ({ kind }: (typeof classified)[number]): boolean => kind === 'TAKEN_OVER' || kind === 'MANUAL' || kind === 'BECOMES_ORDINARY';
-    const asked = classified.some((entry) => joins(entry) || holds(entry));
+    // Only when a row would put the successor on a lesson, or one they are to hold: only then is their own calendar asked.
+    const asked = classified.some((entry) => joinsSuccessor(entry, fromTeacher.id, toTeacher.id) || holdsForSuccessor(entry));
     // What the successor already has, by date: the rows the vikarie rule asks of a substitute (CalendarLessonsService.teacherHasClash), and each row that goes over joins them.
-    type Booked = { id: string; date: Date; startsAt: Date; endsAt: Date; subjectId: string; studentGroupId: string };
-    const booked = new Map<string, Booked[]>();
-    const book = (row: Booked): void => {
-      const list = booked.get(asDay(row.date));
-      if (list) list.push(row);
-      else booked.set(asDay(row.date), [row]);
-    };
-    const theirRows = asked
+    const theirRows: Booked[] = asked
       ? await tx.calendarLesson.findMany({
           where: { date: datesAhead, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: toTeacher.id } } },
           select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
           orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
         })
       : [];
-    for (const row of theirRows) book(row);
     const successorAbsences = asked
       ? await tx.teacherAbsence.findMany({ where: { userId: toTeacher.id, status: 'ACTIVE', endsAt: { gt: datesAhead.gte } }, select: { startsAt: true, endsAt: true } })
       : [];
-    const left: { row: Booked; other: Booked }[] = [];
+    const settled = settleRows(classified, theirRows, fromTeacher.id, toTeacher.id);
+    const left = settled.busy;
     let absentRows = 0;
     let firstAbsent: string | null = null;
-    for (const entry of classified) {
+    for (const entry of settled.going) {
       const { row, kind } = entry;
-      if (joins(entry)) {
-        const other = booked.get(asDay(row.date))?.find((held) => held.id !== row.id && held.startsAt < row.endsAt && row.startsAt < held.endsAt);
-        if (other) {
-          left.push({ row, other });
-          continue;
-        }
-        book(row);
-      }
       // Their own absence takes nothing from the handover: the lesson is theirs, and the school needs a vikarie for it.
-      if (holds(entry) && successorAbsences.some((absence) => absence.startsAt < row.endsAt && row.startsAt < absence.endsAt)) {
+      if (holdsForSuccessor(entry) && successorAbsences.some((absence) => absence.startsAt < row.endsAt && row.startsAt < absence.endsAt)) {
         absentRows += 1;
         firstAbsent ??= asDay(row.date);
       }
