@@ -253,6 +253,18 @@ function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): Lu
   return lunch === null ? [] : lunchWarningsOf(context.lunchTakenOnBoard(moves).map((verdict) => ({ lunchTaken: lunchParamsOf(verdict, lunch.rule) })));
 }
 
+/** A write of moves (and of the brick they made room for) that a rule the schedule holds refuses. Nothing is written: the throw takes the transaction with it. */
+function breaksBoardRule(rule: HardCode): ConflictException {
+  return new ConflictException({
+    message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
+    code: SWAP_BREAKS_BOARD_RULE,
+    // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
+    // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
+    params: { rule },
+    rule,
+  });
+}
+
 /**
  * Byten och flyttar (G1): swap suggestions and chains of three on the
  * grundschema, and their apply.
@@ -274,18 +286,6 @@ function lunchTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): Lu
  * draft like any hand edit, and the publish gates read it when it is
  * published.
  */
-/** A write of moves (and of the brick they made room for) that a rule the schedule holds refuses. Nothing is written: the throw takes the transaction with it. */
-function breaksBoardRule(rule: HardCode): ConflictException {
-  return new ConflictException({
-    message: 'Bytet skulle lägga en lektion mot en regel som schemat håller. Inget ändrades.',
-    code: SWAP_BREAKS_BOARD_RULE,
-    // Beside the code and flat, which is all the filter forwards: `rule` at the top of the body never reached a client over HTTP (g557 L-6). It stays there one release, for
-    // what reads the exception itself (the specs, the lunch probe's `"rule":"LUNCH"`) and for a web that is deployed before it reads params.
-    params: { rule },
-    rule,
-  });
-}
-
 @Injectable()
 export class SwapsService {
   private readonly logger = new Logger(SwapsService.name);
