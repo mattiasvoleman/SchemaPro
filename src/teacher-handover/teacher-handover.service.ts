@@ -3,11 +3,10 @@ import type { LessonRecurrence, PrismaClient, TeacherDutyKind } from '@prisma/cl
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { lunchWarningsOf, type LessonRefusalParams } from '../calendar/lesson-judge';
-import type { LessonWindow, YearDays } from '../calendar/lesson-weeks';
+import type { LessonWindow } from '../calendar/lesson-weeks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { localMinutes } from '../class-teacher/dated-conflicts';
 import { judgeTeacherChanges, type TeacherChange, type TeacherObstacle } from '../calendar/teacher-change-judge';
-import { breakCoversGroup, breakDaysOf } from '../calendar/publish-days';
 import {
   ACADEMIC_YEAR_NOT_FOUND,
   DATE_INVALID,
@@ -37,7 +36,7 @@ import { HandoverPreviewDto } from './dto/handover-preview.dto';
 import { handoverViews } from './handover-history';
 import { readHandoverHistory } from './handover-history.read';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
-import { fromDateInput, handoverInput, splitYearInput, judgeHandover, loadFigureOf, type HandoverDutyRow, type HandoverFinding, type HandoverShiftRow, type LoadFigure } from './handover-load';
+import { fromDateInput, handoverDutyRow, handoverShiftRow, judgePostsOfHandover, loadFigureOf, yearDaysReader, type HandoverFinding, type LoadFigure } from './handover-load';
 import {
   cutOfLesson,
   datedAction,
@@ -49,6 +48,8 @@ import {
   type PostRole,
   type RowClass,
   handoverPost,
+  teachersAfter,
+  twiceOnPost,
 } from './handover-plan';
 import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
 
@@ -313,8 +314,6 @@ export interface HandoverPreview {
   load: HandoverLoad;
 }
 
-const twiceOnPost = (post: { coTeacherId: string | null; shares?: ReadonlyArray<{ teacherId: string | null }> }): boolean => post.coTeacherId !== null && (post.shares ?? []).some((share) => share.teacherId === post.coTeacherId);
-
 /** The preview reads a teacher's whole year and asks the clash rule once per lesson; a great tjänst is some hundred statements. */
 export const HANDOVER_PREVIEW_TIMEOUT_MS = 60_000;
 
@@ -518,16 +517,7 @@ export class TeacherHandoverService {
       where: { academicYearId: dto.academicYearId, startDate: { lte: year.endDate }, endDate: { gte: year.startDate } },
       select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true },
     });
-    const yearDaysByGrade = new Map<number | null, YearDays>();
-    const yearDaysOf = (grade: number | null): YearDays => {
-      let days = yearDaysByGrade.get(grade);
-      if (!days) {
-        const covering = breaks.filter((entry) => breakCoversGroup(entry, grade));
-        days = { startDate: yearStart, endDate: yearEnd, closed: new Set(breakDaysOf(covering, yearStart, yearEnd).keys()) };
-        yearDaysByGrade.set(grade, days);
-      }
-      return days;
-    };
+    const yearDaysOf = yearDaysReader(breaks, yearStart, yearEnd);
     const leavingLessons = bothLessons.filter((lesson) => lesson.teacherId === fromTeacher.id || lesson.coTeacherId === fromTeacher.id);
     const successorLessons = bothLessons.filter((lesson) => !lesson.isParked && (lesson.teacherId === toTeacher.id || lesson.coTeacherId === toTeacher.id));
 
@@ -833,68 +823,31 @@ export class TeacherHandoverService {
     };
 
     // ------------------------------------------------------------------ load: the whole year, and the year from the date
-    const loadArgs = {
+    const { after, yearFindings, fromDateFindings } = judgePostsOfHandover({
       input,
       fromId: fromTeacher.id,
       toId: toTeacher.id,
       requirementIds: movedPosts,
-      duties: bothDutyRows.map((duty): HandoverDutyRow => ({
-        id: duty.id,
-        userId: duty.userId,
-        kind: duty.kind,
-        minutesPerWeek: duty.minutesPerWeek,
-        countsAsTeaching: duty.countsAsTeaching,
-        validFrom: asDayOrNull(duty.validFrom),
-        validTo: asDayOrNull(duty.validTo),
-      })),
+      duties: bothDutyRows.map(handoverDutyRow),
       dutyIds: chosenDuties,
-      shifts: shiftRows.map((shift): HandoverShiftRow => ({
-        id: shift.id,
-        userId: shift.userId,
-        start: minutesOf(shift.startTime),
-        end: minutesOf(shift.endTime),
-        validFrom: asDayOrNull(shift.validFrom),
-        validTo: asDayOrNull(shift.validTo),
-        countsAsTeaching: shift.area.countsAsTeaching,
-      })),
+      shifts: shiftRows.map(handoverShiftRow),
       shiftIds: chosenShifts,
       inactiveFrom: new Map(
         people.filter((row) => !row.isActive && row.deactivatedAt !== null).map((row) => [row.id, asDay(todayInZone(timezone, row.deactivatedAt!))]),
       ),
       fromDate,
-    };
-    // Without HR-läs the load is the year's as a handover on its first day would leave it: the chosen posts, uppdrag and passes that change hands, whole on the successor. A figure that moved
-    // with the date would move a verdict where one of the tjänst's periods ends, and say when that is. What is over before the date changes hands to nobody and is not counted: its end is a
-    // date the reader sees, so leaving it out says nothing a choice by id would not. movedPosts has no post that is over. An uppdrag and a pass are judged by their end date alone: a pass
-    // with no weekday left before the year ends is still counted, as that would otherwise move the figure in the year's last week.
-    const stillOn = (end: string | null | undefined): boolean => !end || end >= fromDate;
-    const after = handoverInput(
-      showsPeriods
-        ? loadArgs
-        : {
-            ...loadArgs,
-            dutyIds: new Set(loadArgs.duties.filter((duty) => chosenDuties.has(duty.id) && stillOn(duty.validTo)).map((duty) => duty.id)),
-            shiftIds: new Set(loadArgs.shifts.filter((shift) => chosenShifts.has(shift.id) && stillOn(shift.validTo)).map((shift) => shift.id)),
-            fromDate: yearStart,
-          },
-    );
+      yearStart,
+      policy,
+      ...(scopeVersions ? { scopeVersions } : {}),
+      showsPeriods,
+    });
     const figuresOf = (userId: string): HandoverFigures => ({
       before: loadFigureOf(input, userId, showsPeriods),
       year: loadFigureOf(after, userId, showsPeriods),
       // Without HR-läs the figure from the date is the year's: its verdict would otherwise change where a period ends.
       fromDate: showsPeriods ? loadFigureOf(fromDateInput(after, fromDate), userId, showsPeriods) : loadFigureOf(after, userId, showsPeriods),
     });
-    const scoped = { toId: toTeacher.id, requirementIds: movedPosts, policy, ...(scopeVersions ? { scopeVersions } : {}) };
     const notQualified = (finding: { code: string }): boolean => finding.code.startsWith('STAFF_TEACHER_NOT_QUALIFIED');
-    const yearFindings = judgeHandover({ before: input, after, ...scoped });
-    const judged = judgeHandover({
-      before: fromDateInput(input, fromDate),
-      after: fromDateInput(after, fromDate),
-      ...scoped,
-      scopeYear: { before: input, after: splitYearInput(input, after, movedPosts, fromDate) },
-    });
-    // A reader who may not see the post's percentages gets load and span from the whole year: where a verdict appears as the date moves says the percentage (and when a period ends).
-    const fromDateFindings = showsPeriods ? judged : [...judged.filter(notQualified), ...yearFindings.filter((finding) => !notQualified(finding))];
     const load: HandoverLoad = {
       periodsHidden: !showsPeriods,
       successor: figuresOf(toTeacher.id),
@@ -1074,12 +1027,6 @@ async function examConflictsOf(
 }
 
 /** Who teaches a lesson after the handover: the successor in the leaving teacher's places, and in one place when they stand in both. */
-function teachersAfter(lesson: { teacherId: string | null; coTeacherId: string | null }, fromId: string, toId: string): { teacherId: string | null; coTeacherId: string | null } {
-  const teacherId = lesson.teacherId === fromId ? toId : lesson.teacherId;
-  const coTeacherId = lesson.coTeacherId === fromId ? toId : lesson.coTeacherId;
-  return { teacherId, coTeacherId: coTeacherId === teacherId ? null : coTeacherId };
-}
-
 function conflictOf(obstacle: TeacherObstacle): HandoverConflict {
   switch (obstacle.kind) {
     case 'LESSON':

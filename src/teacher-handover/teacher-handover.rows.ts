@@ -116,8 +116,10 @@ export function settleRows<R extends DatedRow>(
   return { going, busy };
 }
 
-/** The kinds of row the job writes; the rest keep what they have. */
-export const writesRow = (kind: RowClass): boolean => kind === 'TAKEN_OVER' || kind === 'BECOMES_ORDINARY' || kind === 'MANUAL' || kind === 'CANCELLED';
+/** The kinds of row the job writes, and no row somebody else holds as a vikarie (a cancelled one among them); the rest keep what they have. */
+export const writesRow = ({ row, kind }: Classified, toId: string): boolean =>
+  (kind === 'TAKEN_OVER' || kind === 'BECOMES_ORDINARY' || kind === 'MANUAL' || kind === 'CANCELLED') &&
+  !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== toId);
 
 /** The two people's places on a row: what the job remembers (no ids, the people are the run's) to put a row back. */
 export interface RowRoles {
@@ -134,16 +136,18 @@ export function rowRolesOf(teachers: ReadonlyArray<{ teacherId: string; role: Ro
 
 /**
  * Where the two stand once the successor has taken the leaving teacher's place. The leaving teacher leaves the row; the successor takes the stronger of the two places,
- * and a vikarie of theirs becomes their ordinary place. A successor who stands in for somebody else on the row (it has another lead) stays the vikarie they are: the
- * absent lead still needs one.
+ * and a vikarie of theirs becomes their ordinary place. A successor who stands in for somebody else on the row (the row has another lead, or the lesson's lead after the
+ * handover is not the successor and the leaving teacher was not the lead) stays the vikarie they are: the absent lead still needs one.
  */
-export function rowRolesAfter(before: RowRoles, otherLead: boolean): RowRoles {
-  if (before.to === 'SUBSTITUTE' && otherLead) return { from: null, to: 'SUBSTITUTE' };
+export function rowRolesAfter(before: RowRoles, row: { otherLead: boolean; successorLeads: boolean }): RowRoles {
+  if (before.to === 'SUBSTITUTE' && (row.otherLead || (!row.successorLeads && before.from !== 'LEAD'))) return { from: null, to: 'SUBSTITUTE' };
   if (before.from === 'LEAD' || before.to === 'LEAD') return { from: null, to: 'LEAD' };
   if (before.from === 'ASSISTANT') return { from: null, to: 'ASSISTANT' };
   if (before.to === 'SUBSTITUTE') return { from: null, to: 'LEAD' };
   return { from: null, to: before.to };
 }
+
+export const sameRoles = (a: RowRoles, b: RowRoles): boolean => a.from === b.from && a.to === b.to;
 
 export const hasOtherLead = (teachers: ReadonlyArray<{ teacherId: string; role: RowRole }>, fromId: string, toId: string): boolean =>
   teachers.some((teacher) => teacher.role === 'LEAD' && teacher.teacherId !== fromId && teacher.teacherId !== toId);

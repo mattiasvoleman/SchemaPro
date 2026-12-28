@@ -330,6 +330,11 @@ export interface LessonWriteOptions {
   proposal?: boolean;
   /** A change of many lessons counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts). */
   capByCaller?: boolean;
+  /**
+   * The caller has judged the change of teacher already and holds what that takes (the handover's job, teacher-change-judge.ts with forWrite): nothing is asked of the
+   * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
+   */
+  judged?: boolean;
 }
 
 /**
@@ -1021,7 +1026,7 @@ export class MasterLessonsService {
       if (candidate.startMinutes >= candidate.endMinutes) {
         throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
       }
-      if (lesson.fromPlacement) assertPlacedLessonStands(lesson, candidate);
+      if (lesson.fromPlacement && options?.judged !== true) assertPlacedLessonStands(lesson, candidate);
       // Undantag med flit: a lesson from a förläggning stands as the post says, and no exemption is given it here.
       if (lesson.fromPlacement && (dto.exempt?.length ?? 0) > 0) throw new BadRequestException({ message: EXEMPTION_NOT_FOR_PLACED, code: EXEMPT_NOT_FOR_PLACED });
       // Only for a lesson that stays on the tray. The request that parks a lesson may carry `exempt` (Gör om of a parking sends the snapshot of the
@@ -1115,7 +1120,7 @@ export class MasterLessonsService {
         (candidate.endDate?.getTime() ?? null) === (was.endDate?.getTime() ?? null);
       // A lesson of a block is moved by the block's rules and may become the school's (a split): it stays a lock here. The read is made only on this path, which is rare.
       const looseAfter = mayBeLoose && (!(await lessonMayHaveBlock(tx, lesson)) || (await readLessonBlock(tx, lesson)) === null);
-      if (!parking && (!changesNothingJudged || locksInPlace)) {
+      if (!parking && options?.judged !== true && (!changesNothingJudged || locksInPlace)) {
         // LÅT STÅ (lesson-judge.ts): the board's and the other schools' rules are asked of what the edit moves, so a
         // lesson that already stands against one of them may be given another room or lock. A lesson put back from
         // the tray stands nowhere, and is asked everything; one edited while it stays on the tray occupies nothing,
@@ -1171,10 +1176,10 @@ export class MasterLessonsService {
        * an assignment. REFUSE is a 409 here, before anything is written.
        */
       const assignees: { userId: string; role: StaffingRole }[] = [];
-      if (dto.teacherId && dto.teacherId !== lesson.teacherId) {
+      if (options?.judged !== true && dto.teacherId && dto.teacherId !== lesson.teacherId) {
         assignees.push({ userId: dto.teacherId, role: 'TEACHER' });
       }
-      if (dto.coTeacherId && dto.coTeacherId !== lesson.coTeacherId) {
+      if (options?.judged !== true && dto.coTeacherId && dto.coTeacherId !== lesson.coTeacherId) {
         assignees.push({ userId: dto.coTeacherId, role: 'CO_TEACHER' });
       }
       const warnings: LessonWarning[] =

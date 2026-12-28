@@ -164,27 +164,35 @@ const windowOf = (lesson: Pick<LessonRow, 'recurrence' | 'startDate' | 'endDate'
 const sameSet = (a: readonly string[], b: readonly string[]): boolean => new Set(a).size === new Set(b).size && a.every((id) => b.includes(id));
 
 /**
- * A cut and a publication of the same läsår do not run side by side (g566). A publication in Direkt reads the lessons' weeks, lays the rows out, and inserts them: a row
- * hangs on its lesson by a key that is checked FOR KEY SHARE, which a cut's row lock (FOR NO KEY UPDATE) does not conflict with, and a lesson's id does not change in a cut
- * or a merge. A publication that had read the lesson before the cut therefore inserted rows after it: under the first half beyond its new end (two lessons for the class on
- * every date from the cut), or, in a merge, under the half that goes (its rows let go by SET NULL: rows without a lesson, and the same dates laid out again). 20 of 20
- * trials with a publication of the year, 28 duplicated dates for one lesson. A cut that waited for the publication's rows was no better: it timed out after 15 s.
- *
- * The advisory lock a publication of the year holds for its whole transaction (claimYearPublication, publish-mode.ts: pg_try_advisory_xact_lock on this key) is taken
- * here SHARED: two cuts of one year go on beside each other (their row locks keep them apart), and a cut and a publication refuse each other at once, 409
- * PUBLISH_IN_PROGRESS, with nothing written. Tried and never waited for, so it can be no part of a deadlock, whatever order a road takes it and the others in.
+ * A cut or a merge made by a job that has asked what the hand edit asks: the handover, which cuts a lesson so that its teacher can change from a date, and puts it back.
+ * No class's break is asked, and a lesson from a förläggning is cut like any other.
  */
-async function claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
-  const rows = await tx.$queryRaw<Array<{ got: boolean | null }>>(
-    Prisma.sql`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
-  );
-  if (rows?.[0]?.got === null) throw new Error('claimYearBesidePublication: a school and a läsår are needed to name the lock.');
-  if (rows?.[0]?.got === false) throw publishInProgress();
+export interface CutOptions {
+  judged?: boolean;
 }
 
 @Injectable()
 export class LessonSplitService {
   private readonly logger = new Logger(LessonSplitService.name);
+
+  /**
+   * A cut and a publication of the same läsår do not run side by side (g566). A publication in Direkt reads the lessons' weeks, lays the rows out, and inserts them: a row
+   * hangs on its lesson by a key that is checked FOR KEY SHARE, which a cut's row lock (FOR NO KEY UPDATE) does not conflict with, and a lesson's id does not change in a cut
+   * or a merge. A publication that had read the lesson before the cut therefore inserted rows after it: under the first half beyond its new end (two lessons for the class on
+   * every date from the cut), or, in a merge, under the half that goes (its rows let go by SET NULL: rows without a lesson, and the same dates laid out again). 20 of 20
+   * trials with a publication of the year, 28 duplicated dates for one lesson. A cut that waited for the publication's rows was no better: it timed out after 15 s.
+   *
+   * The advisory lock a publication of the year holds for its whole transaction (claimYearPublication, publish-mode.ts: pg_try_advisory_xact_lock on this key) is taken
+   * here SHARED: two cuts of one year go on beside each other (their row locks keep them apart), and a cut and a publication refuse each other at once, 409
+   * PUBLISH_IN_PROGRESS, with nothing written. Tried and never waited for, so it can be no part of a deadlock, whatever order a road takes it and the others in.
+   */
+  static async claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+    const rows = await tx.$queryRaw<Array<{ got: boolean | null }>>(
+      Prisma.sql`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
+    );
+    if (rows?.[0]?.got === null) throw new Error('claimYearBesidePublication: a school and a läsår are needed to name the lock.');
+    if (rows?.[0]?.got === false) throw publishInProgress();
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -208,12 +216,12 @@ export class LessonSplitService {
    * The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. `asCard`:
    * the caller cuts every lesson of the block's card (E6-5, BlockCardSplitService), so a lesson of a block is cut like any other.
    */
-  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false, asCard = false): Promise<SplitResult> {
+  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false, asCard = false, options?: CutOptions): Promise<SplitResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     const first = await this.read(tx, id);
     if (!first) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
-    await claimYearBesidePublication(tx, schoolId, first.academicYearId);
+    await LessonSplitService.claimYearBesidePublication(tx, schoolId, first.academicYearId);
     // The year's share of the regeneration lock, then the lesson's row, then its rows: the order every writer of the grundschema takes them in (update, remove).
     await lockYearForGrundschemaEdit(tx, first.academicYearId);
     const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
@@ -221,7 +229,7 @@ export class LessonSplitService {
     // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
     const lesson = (await this.read(tx, id))!;
 
-    if (lesson.fromPlacement) throw lessonIsPlaced();
+    if (lesson.fromPlacement && options?.judged !== true) throw lessonIsPlaced();
     // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
     // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
     if (lesson.isParked) {
@@ -246,7 +254,7 @@ export class LessonSplitService {
     }
 
     // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
-    await this.askTheBreak(
+    if (options?.judged !== true) await this.askTheBreak(
       tx,
       user,
       lesson,
@@ -357,7 +365,7 @@ export class LessonSplitService {
   }
 
   /** The merge, in the caller's transaction (the Ångra of a mass change from a week puts each pair back together: MassEditService). */
-  async mergeIn(tx: PrismaClient, dto: MergeMasterLessonsDto, user: AuthenticatedUser): Promise<MergeResult> {
+  async mergeIn(tx: PrismaClient, dto: MergeMasterLessonsDto, user: AuthenticatedUser, options?: CutOptions): Promise<MergeResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     if (dto.firstId === dto.secondId) {
@@ -365,7 +373,7 @@ export class LessonSplitService {
     }
     const probe = await this.read(tx, dto.firstId);
     if (!probe) throw new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
-    await claimYearBesidePublication(tx, schoolId, probe.academicYearId);
+    await LessonSplitService.claimYearBesidePublication(tx, schoolId, probe.academicYearId);
     await lockYearForGrundschemaEdit(tx, probe.academicYearId);
     // Both rows in id order, as every writer that takes two lessons does.
     const ids = [dto.firstId, dto.secondId].sort();
@@ -377,7 +385,7 @@ export class LessonSplitService {
     if (a.academicYearId !== b.academicYearId) {
       throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME, params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } });
     }
-    if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
+    if ((a.fromPlacement || b.fromPlacement) && options?.judged !== true) throw lessonIsPlaced();
     const different = differences(a, b);
     if (different.length > 0) {
       const words = different.map((difference) => DIFFERENCE_WORDS[difference]).join(', ');
@@ -397,7 +405,7 @@ export class LessonSplitService {
     // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
     const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
     // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
-    await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
+    if (options?.judged !== true) await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
     await keepExemptions(tx);
     // In Utkast the rows stay where they are: the publication that carries the draft takes the dropped lesson's rows (recorded by the database when it is deleted) into the one that stays,
     // which now has its weeks (pending-rows.ts, adoption).

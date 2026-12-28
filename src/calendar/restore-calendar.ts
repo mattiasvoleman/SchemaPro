@@ -625,6 +625,8 @@ export async function tellFamilies(
   notifications: Pick<NotificationsService, 'recipientsPerLesson' | 'notifyUsers'>,
   schoolId: string,
   lessons: ReadonlyArray<ToldLesson>,
+  /** A caller that writes in pieces tells each person once over all of them: it hands each piece the people the earlier ones told. They are added to it. */
+  told: Set<string> = new Set<string>(),
 ): Promise<number> {
   if (lessons.length === 0) return 0;
   const ordered = [...lessons].sort(
@@ -643,7 +645,7 @@ export async function tellFamilies(
     select: { id: true, name: true },
   });
   const nameOf = new Map(subjects.map((subject) => [subject.id, subject.name]));
-  const told = new Set<string>();
+  const before = told.size;
   for (const [index, lesson] of ordered.entries()) {
     const untold = [...new Set(recipients[index] ?? [])].filter((userId) => !told.has(userId));
     if (untold.length === 0) continue;
@@ -655,7 +657,7 @@ export async function tellFamilies(
       meta: { subjectName: nameOf.get(lesson.subjectId) ?? '', dayOfWeek: lesson.dayOfWeek, startTime: lesson.startTime, endTime: lesson.endTime },
     });
   }
-  return told.size;
+  return told.size - before;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
