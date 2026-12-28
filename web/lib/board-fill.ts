@@ -41,7 +41,7 @@ export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
 /** The board rules `stoppedBy` names that the page has words for (the gateway's HardCode without CLASH; board-fill.contract.test.ts). */
-export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "OTHER_SCHOOL"] as const;
+export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "OTHER_SCHOOL", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS"] as const;
 export type FillStoppingRule = (typeof FILL_STOPPING_RULES)[number];
 
 /** The rules of a left brick the page has a word for: a newer gateway's rule is left out and not said as a key. */

@@ -1,4 +1,6 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import { blockPlacementsRefusal, requirementPlacementsRefusal, writeConflictState } from '../common/utils/prisma-errors';
+import { judgePlacementTeachersNow } from '../requirement-placements/placement-teachers';
 
 /*
  * A LESSON THAT WAS WRITTEN FROM A FÖRLÄGGNING, AND THAT THE RUN CUTS AT ITS DATE.
@@ -18,8 +20,11 @@ export type PlacementRecord = {
   minutes: number;
   roomId: string | null;
   recurrence: LessonRecurrence;
-  teacherId: string | null;
+  /** Whose row it was, as a role and never an id: a run's items name no person. `LEAD`: the lesson's own teacher, neither of the two. */
+  teacher: PlacementTeacher;
 };
+
+export type PlacementTeacher = 'FROM' | 'TO' | 'LEAD' | null;
 
 export type BlockPlacementRecord = {
   id: string;
@@ -31,6 +36,13 @@ export type BlockPlacementRecord = {
   recurrence: LessonRecurrence;
   rooms: { id: string; requirementId: string; roomId: string }[];
 };
+
+/**
+ * A förläggning means the post's teacher at its day and hour, so a placed lesson left with the leaving teacher, while its post goes over, means the successor at a time they
+ * do not have: Generera refuses the year (PLACEMENTS_REFUSED_SUMMARY) for as long as the lesson stands. These are the reasons for leaving it that the förläggning is judged
+ * by too; a rast duty or a behörighet is not.
+ */
+export const REFUSES_THE_PLACEMENT_TOO: ReadonlySet<string> = new Set(['LESSON', 'CHANGEOVER', 'UNAVAILABLE', 'OTHER_SCHOOL']);
 
 /** What a lesson's item keeps of the förläggningar the cut took away. */
 export type TakenPlacements = {
@@ -68,6 +80,7 @@ export async function takePlacements(
   const taken = new Map<string, TakenPlacements>();
   const written = lessons.filter((lesson) => lesson.fromPlacement);
   if (written.length === 0) return taken;
+  const whose = (teacherId: string | null): PlacementTeacher => (teacherId === null ? null : teacherId === run.fromId ? 'FROM' : teacherId === run.toId ? 'TO' : 'LEAD');
   const posts = await tx.teachingRequirement.findMany({
     where: { academicYearId: run.academicYearId, OR: written.map((lesson) => ({ studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId })) },
     select: { id: true, studentGroupId: true, subjectId: true, blockId: true },
@@ -116,7 +129,7 @@ export async function takePlacements(
           roomId: own.roomId,
           recurrence: own.recurrence,
           // A shared post's row moved with the post: the lesson had the leaving teacher, and so had its row.
-          teacherId: own.teacherId === run.toId && lesson.teacherId === run.fromId ? run.fromId : own.teacherId,
+          teacher: whose(own.teacherId === run.toId && lesson.teacherId === run.fromId ? run.fromId : own.teacherId),
         },
       ];
     }
@@ -144,17 +157,37 @@ export async function takePlacements(
   return taken;
 }
 
+/** A key that refused the row: there is one in its place already, or what it points at is gone. A check of the row itself, and an exclusion, are the same kind of answer. */
+const ROW_REFUSALS: ReadonlySet<string> = new Set(['23505', '23503', '23514', '23P01', 'P2002', 'P2003']);
+
+/**
+ * Whether the database said no to the förläggning itself. Anything else (a lock it did not get, a deadlock, a statement out of time, a lost connection) says nothing about
+ * the row and is thrown on: the step is tried again, and the förläggning is not lost because the server was busy.
+ */
+export function refusesThePlacement(error: unknown): boolean {
+  if (requirementPlacementsRefusal(error) !== null || blockPlacementsRefusal(error) !== null) return true;
+  const state = writeConflictState(error);
+  return state !== undefined && ROW_REFUSALS.has(state);
+}
+
 /**
  * Lays the förläggningar back. `items` are every lesson of a step that had one taken, with whether that lesson came out as the run found it: it is written from a förläggning
- * again, and a förläggning is laid back once every lesson that kept it has come out so (and, on a shared post, its teacher is on the post again). Answers the lessons whose
- * förläggning stays away.
+ * again, and a förläggning is laid back once every lesson that kept it has come out so (and, on a shared post, its teacher is on the post again). `leadId` is the teacher the
+ * lesson has now. Answers the lessons whose förläggning stays away.
  */
-export async function putBackPlacements(tx: PrismaClient, schoolId: string, items: ReadonlyArray<{ lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean }>): Promise<string[]> {
+export async function putBackPlacements(
+  tx: PrismaClient,
+  run: { schoolId: string; fromId: string; toId: string },
+  items: ReadonlyArray<{ lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean; leadId: string | null }>,
+): Promise<string[]> {
   const held = new Set<string>();
-  const rows = new Map<string, PlacementRecord>();
+  const rows = new Map<string, Omit<PlacementRecord, 'teacher'> & { teacherId: string | null }>();
   const cards = new Map<string, BlockPlacementRecord>();
   for (const item of items) {
-    for (const row of item.taken.pl ?? []) rows.set(row.id, row);
+    for (const { teacher, ...row } of item.taken.pl ?? []) {
+      const teacherId = teacher === null ? null : teacher === 'FROM' ? run.fromId : teacher === 'TO' ? run.toId : item.leadId;
+      rows.set(row.id, { ...row, teacherId });
+    }
     for (const card of item.taken.bpl ?? []) cards.set(card.id, card);
     if (!item.whole) for (const row of [...(item.taken.pl ?? []), ...(item.taken.bpl ?? [])]) held.add(row.id);
   }
@@ -171,17 +204,37 @@ export async function putBackPlacements(tx: PrismaClient, schoolId: string, item
     });
     for (const row of teachers) {
       const post = posts.find((entry) => entry.id === row.requirementId);
-      if (!post || ![post.teacherId, post.coTeacherId, ...post.shares.map((share) => share.teacherId)].includes(row.teacherId)) held.add(row.id);
+      if (!post || ![post.teacherId, post.coTeacherId, ...post.shares.map((share) => share.teacherId)].includes(row.teacherId!)) held.add(row.id);
     }
   }
+  // The database judges a förläggning against the post as it is now (its lessons, lengths, other förläggningar), which the school may have changed since the run. One it
+  // refuses stays away and is said; it must not take the whole step with it, or *Ångra allt* could never be done.
+  const lay = async (id: string, write: () => Promise<unknown>): Promise<void> => {
+    await tx.$executeRaw`SAVEPOINT handover_placement`;
+    try {
+      await write();
+      await judgePlacementTeachersNow(tx);
+    } catch (error) {
+      if (!refusesThePlacement(error)) throw error;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT handover_placement`;
+      held.add(id);
+      return;
+    }
+    await tx.$executeRaw`RELEASE SAVEPOINT handover_placement`;
+  };
   for (const row of rows.values()) {
     if (held.has(row.id)) continue;
-    await tx.teachingRequirementPlacement.create({ data: { ...row, schoolId, startTime: timeOf(row.startTime) }, select: { id: true } });
+    await lay(row.id, () => tx.teachingRequirementPlacement.create({ data: { ...row, schoolId: run.schoolId, startTime: timeOf(row.startTime) }, select: { id: true } }));
   }
   for (const { rooms, ...card } of cards.values()) {
     if (held.has(card.id)) continue;
-    await tx.teachingBlockPlacement.create({ data: { ...card, schoolId, startTime: timeOf(card.startTime) }, select: { id: true } });
-    if (rooms.length > 0) await tx.teachingBlockPlacementRoom.createMany({ data: rooms.map((room) => ({ ...room, schoolId, placementId: card.id })) });
+    await lay(card.id, async () => {
+      await tx.teachingBlockPlacement.create({ data: { ...card, schoolId: run.schoolId, startTime: timeOf(card.startTime) }, select: { id: true } });
+      if (rooms.length > 0) await tx.teachingBlockPlacementRoom.createMany({ data: rooms.map((room) => ({ ...room, schoolId: run.schoolId, placementId: card.id })) });
+    });
   }
-  return items.filter((item) => [...(item.taken.pl ?? []), ...(item.taken.bpl ?? [])].some((row) => held.has(row.id))).map((item) => item.lessonId);
+  const without = items.filter((item) => [...(item.taken.pl ?? []), ...(item.taken.bpl ?? [])].some((row) => held.has(row.id))).map((item) => item.lessonId);
+  // A lesson whose förläggning stayed away is not written from one.
+  if (without.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: without } }, data: { fromPlacement: false, isGenerated: false } });
+  return without;
 }

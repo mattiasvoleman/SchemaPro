@@ -29,7 +29,9 @@
  *   (mt-e) the same over a högstadium laid by scripts/fixtures/hogstadium-week.ts, which the small worlds are not: parallel blocks whose
  *          lessons move as one, halves and teaching groups that share pupils, the pupils' ombyte and dusch. The judge here is the public
  *          one, POST /judge, asked of the whole unit as the card's move, so that the query's own call into the judge is not the only
- *          witness. Prints how long an answer takes, with the load beside it.
+ *          witness. The school has an ämnesfördelning and teachers' limits, which the judge warns of and does not refuse (L2b): a start
+ *          the query closes for one of them is held against the rows themselves, and so is a start it calls free.
+ *          Prints how long an answer takes, with the load beside it.
  *
  * It works in schools of its own (slug `probe-mojliga-tider-<n>`) and drops them.
  */
@@ -418,8 +420,8 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
       const seeded = await seedHogstadium(owner, { slug: `${SLUG}-hogstadium`, letters: 'AB', pupils: 25 });
       const caller = { authId: seeded.adminAuth, userId: seeded.admin, schoolId: seeded.school, role: Role.SCHOOL_ADMIN, adminProfile: 'FULL', channel: 'WEB', hrRead: false } as unknown as AuthenticatedUser;
       const rows = (
-        await owner.query<{ id: string; day: number; start: number; minutes: number; kind: string }>(
-          `SELECT l.id, l."dayOfWeek" AS day,
+        await owner.query<{ id: string; day: number; start: number; minutes: number; kind: string; groupId: string; subjectId: string; teacherId: string | null }>(
+          `SELECT l.id, l."dayOfWeek" AS day, l."studentGroupId" AS "groupId", l."subjectId" AS "subjectId", l."teacherId" AS "teacherId",
                   extract(hour FROM l."startTime")::int * 60 + extract(minute FROM l."startTime")::int AS start,
                   (extract(epoch FROM l."endTime" - l."startTime") / 60)::int AS minutes,
                   g.kind
@@ -429,6 +431,25 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
         )
       ).rows;
       const byId = new Map(rows.map((row) => [row.id, row]));
+      // The rules of the fixture that the board holds and the judge only warns of: a subject once a day, and a teacher's minutes a day.
+      const once = new Set((await owner.query<{ id: string }>(`SELECT id FROM "Subjects" WHERE "schoolId" = $1 AND "maxLessonsPerDay" = 1`, [seeded.school])).rows.map((row) => row.id));
+      const limits = new Map((await owner.query<{ id: string; cap: number }>(`SELECT "userId" AS id, "maxTeachingMinutesPerDay" AS cap FROM "TeacherWorkRules" WHERE "schoolId" = $1 AND "maxTeachingMinutesPerDay" IS NOT NULL`, [seeded.school])).rows.map((row) => [row.id, row.cap]));
+      assert.ok(once.size > 0 && limits.size > 0, 'the fixture has an ämnesfördelning and teachers\u2019 limits');
+      const WEEK_RULES = new Set(['DISTRIBUTION', 'TEACHER_DAY_MINUTES']);
+      let ruled = 0;
+      // Whether the unit at (day, start) leaves a rule worse kept than now, with what stands in its way gone: every lesson of the fixture runs every week, and only a move to another weekday can.
+      const worseAt = (members: typeof rows, day: number, start: number): boolean => {
+        const ids = new Set(members.map((member) => member.id));
+        const inTheWay = (other: (typeof rows)[number]) =>
+          other.day === day && members.some((member) => other.start < start + member.minutes && start < other.start + other.minutes && (other.groupId === member.groupId || (member.teacherId !== null && other.teacherId === member.teacherId)));
+        const others = rows.filter((other) => !ids.has(other.id) && other.day === day && !inTheWay(other));
+        return members.some((member) => {
+          if (member.day === day) return false;
+          if (once.has(member.subjectId) && others.some((other) => other.groupId === member.groupId && other.subjectId === member.subjectId)) return true;
+          const cap = member.teacherId === null ? undefined : limits.get(member.teacherId);
+          return cap !== undefined && others.filter((other) => other.teacherId === member.teacherId).reduce((sum, other) => sum + other.minutes, 0) + member.minutes > cap;
+        });
+      };
       let asked = 0;
       let units = 0;
       let multi = 0;
@@ -457,8 +478,13 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
             asked += 1;
             const where = `${label}, day ${day} ${clockOf(start)}`;
             const reasons = asked_.moves.flatMap((move) => move.refusals.map((refusal) => refusal.reason));
-            if (asked_.ok) assert.equal(run.kind, 'FREE', `${where}: POST /judge lets the unit through and the query says ${run.kind}${run.code ? ` ${run.code}` : ''}`);
+            const worse = worseAt(members, day, start);
+            const forAWeekRule = run.kind === 'CLOSED' && WEEK_RULES.has(run.code!);
+            if (forAWeekRule) ruled += 1;
+            if (forAWeekRule) assert.ok(worse, `${where}: the query says CLOSED ${run.code}, and the rows break no rule more than they did`);
+            if (asked_.ok) assert.ok(run.kind === 'FREE' || (forAWeekRule && worse), `${where}: POST /judge lets the unit through and the query says ${run.kind}${run.code ? ` ${run.code}` : ''}`);
             if (run.kind === 'FREE') assert.ok(asked_.ok, `${where}: the query says FREE and POST /judge says ${reasons.join(',')}`);
+            if (run.kind === 'FREE' || run.kind === 'IN_THE_WAY' || run.kind === 'CROWDED') assert.ok(!worse, `${where}: the query says ${run.kind} and the rows say a rule is broken more`);
             if (run.kind === 'CLOSED' && !reasons.includes(run.code!) && process.env['MOJLIGA_DEBUG']) {
               const hit = await owner.query(
                 `SELECT c."resourceType", c."userId", c."roomId", c."studentGroupId", c.date, c.type, to_char(c."startTime",'HH24:MI') s, to_char(c."endTime",'HH24:MI') e
@@ -468,7 +494,7 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
               const lesson = await owner.query(`SELECT "teacherId", "coTeacherId", "roomId", "studentGroupId" FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [members.map((member) => member.id)]);
               console.log('DEBUG', JSON.stringify({ lesson: lesson.rows, rowsOfTheDay: hit.rows, refusals: asked_.moves.map((move) => move.refusals) }, null, 1));
             }
-            if (run.kind === 'CLOSED') assert.ok(reasons.includes(run.code!), `${where}: the query says CLOSED ${run.code}, POST /judge says ${reasons.join(',') || 'ok'}`);
+            if (run.kind === 'CLOSED' && !forAWeekRule) assert.ok(reasons.includes(run.code!), `${where}: the query says CLOSED ${run.code}, POST /judge says ${reasons.join(',') || 'ok'}`);
             if (run.kind === 'IN_THE_WAY' || run.kind === 'CROWDED') assert.ok(!asked_.ok, `${where}: the query says ${run.kind} and POST /judge lets the unit through`);
           }
         }
@@ -492,6 +518,7 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
         }
       }
       assert.ok(multi >= 1, `${multi} of ${units} units had more than one lesson`);
+      assert.ok(ruled >= 5, `the ämnesfördelning and the teachers\u2019 days close ${ruled} starts`);
       timings.sort((a, b) => a - b);
       const { rows: lessonCount } = await owner.query(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "academicYearId" = $1`, [seeded.year]);
       console.log(`     a school of ${lessonCount[0].n} lessons: ${units} units asked (${multi} of more than one lesson), ${asked} starts held against POST /judge; an answer took ${timings[0]}–${timings[timings.length - 1]} ms, median ${timings[Math.floor(timings.length / 2)]} ms, at load ${(await import('node:os')).loadavg().map((load) => load.toFixed(0)).join('/')}`);

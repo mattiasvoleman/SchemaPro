@@ -192,8 +192,8 @@ describe('start', () => {
     // The group, then the rows the leaving teacher was put on by hand: the whole tjänst goes.
     expect(writes.mock.calls.map((call) => call[3])).toEqual([0, 1]);
     expect(ended(tx)).toEqual([expect.objectContaining({ status: 'DONE' })]);
-    // One notice to the two teachers, keyed by the run and the direction.
-    expect(notify).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [FROM, TO], idempotencyKey: `teacher-handover:${RUN}:HANDOVER`, meta: expect.objectContaining({ subjectName: 'Matematik', direction: 'HANDOVER' }) }));
+    // One notice to the two teachers, keyed by the run, the direction and the attempt.
+    expect(notify).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [FROM, TO], idempotencyKey: `teacher-handover:${RUN}:HANDOVER:1`, meta: expect.objectContaining({ subjectName: 'Matematik', direction: 'HANDOVER' }) }));
   });
 
   it.each<[string, (b: Built) => void, string]>([
@@ -506,7 +506,24 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
     await settled(b.jobs);
     expect((undoStep as jest.Mock).mock.calls.map((call) => call[3])).toEqual([1, 0]);
     expect(ended(b.tx)).toEqual([expect.objectContaining({ status: 'UNDONE' })]);
-    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ idempotencyKey: `teacher-handover:${RUN}:UNDO` }));
+    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ idempotencyKey: `teacher-handover:${RUN}:UNDO:2` }));
+  });
+
+  it.each<[string, number | null, number]>([
+    ['nothing was written since the last notice', 1, 0],
+    ['more was written since the last notice, so they are told again', 0, 1],
+    ['nobody was told before', null, 1],
+  ])('a run that ends again: %s', async (_name, saidBefore, told) => {
+    const b = built({ status: 'DONE' });
+    b.tx['teacherHandoverItem']!['findMany']!.mockImplementation(itemsOf([{ kind: 'POST', refId: POST, newRefId: null, wrote: { g: 0, u: true } }]));
+    b.tx['teacherHandoverItem']!['findFirst']!.mockResolvedValue(saidBefore === null ? null : { id: 'told', wrote: { attempt: 1, n: saidBefore } });
+    b.tx['teacherHandoverItem']!['count']!.mockResolvedValue(1);
+    b.tx['user']!['findMany']!.mockResolvedValue([{ id: FROM }, { id: TO }]);
+    await b.jobs.undo(RUN, user);
+    await settled(b.jobs);
+    expect(b.notify).toHaveBeenCalledTimes(told);
+    const marked = b.tx['teacherHandoverItem']!['update']!.mock.calls.map((call) => call[0]);
+    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1 } } }] : []);
   });
 
   it.each<[string, Record<string, unknown>, (b: Built) => void, string, Record<string, unknown>?]>([
@@ -555,17 +572,23 @@ describe('the read of the latest run', () => {
     expect(await read(null)).toBeNull();
   });
 
+  /** What a run that moved some things, left two and then could not put one back has written. */
+  const ITEMS = [
+    { kind: 'POST', refId: POST, reason: null },
+    { kind: 'LESSON', refId: LESSON, reason: null },
+    { kind: 'CALENDAR_ROW', refId: 'row', reason: null },
+    { kind: 'LESSON_LEFT', refId: LESSON, reason: 'CLASH' },
+    { kind: 'CALENDAR_ROW_LEFT', refId: 'row2', reason: 'SUCCESSOR_BUSY' },
+    { kind: 'UNDO_LEFT', refId: 'unknown', reason: null },
+  ];
+  const listed = (b: Built): void => {
+    b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue(ITEMS);
+    b.tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'row2', date: day('2027-02-01'), subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
+  };
+
   it('counts what is written and left, names what was left and says whether it can be put back', async () => {
     const run = await read({ status: 'DONE' }, (b) => {
-      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([
-        { kind: 'POST', refId: POST, reason: null },
-        { kind: 'LESSON', refId: LESSON, reason: null },
-        { kind: 'CALENDAR_ROW', refId: 'row', reason: null },
-        { kind: 'LESSON_LEFT', refId: LESSON, reason: 'CLASH' },
-        { kind: 'CALENDAR_ROW_LEFT', refId: 'row2', reason: 'SUCCESSOR_BUSY' },
-        { kind: 'UNDO_LEFT', refId: 'unknown', reason: null },
-      ]);
-      b.tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'row2', date: day('2027-02-01'), subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
+      listed(b);
       b.tx['timetablePublication']!['count']!.mockResolvedValue(1);
     });
     expect(run).toMatchObject({
@@ -574,17 +597,64 @@ describe('the read of the latest run', () => {
       fromTeacher: { id: FROM, name: 'Fia Före' },
       toTeacher: null,
       written: { posts: 1, lessons: 1, rows: 1 },
-      leftCount: 3,
+      leftList: 'HANDOVER',
+      leftCount: 2,
       canContinue: false,
       canUndo: true,
+      undoRefused: null,
       mode: 'DIRECT',
       publishedSince: 'DIRECT',
     });
+    // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
-      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null },
-      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01' },
-      { kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null },
+      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, generateRefused: false },
+      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', generateRefused: false },
     ]);
+  });
+
+  it.each<[string, string, Record<string, unknown>, boolean]>([
+    ['a placed lesson left for a time the successor does not have', 'LESSON', { fromPlacement: true, teacherId: FROM, coTeacherId: null }, true],
+    ['one the leaving teacher is the medlärare of', 'UNAVAILABLE', { fromPlacement: true, teacherId: null, coTeacherId: FROM }, true],
+    ['one left for a reason the förläggning is not judged by', 'SUPERVISION', { fromPlacement: true, teacherId: FROM, coTeacherId: null }, false],
+    ['one the school has since given somebody else', 'LESSON', { fromPlacement: true, teacherId: TO, coTeacherId: null }, false],
+    ['one that is no förläggning\'s', 'LESSON', { fromPlacement: false, teacherId: FROM, coTeacherId: null }, false],
+  ])('says that Generera is refused while such a lesson stands: %s', async (_name, reason, lesson, refused) => {
+    const run = await read({ status: 'DONE' }, (b) => {
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON_LEFT', refId: LESSON, reason }]);
+      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
+    });
+    expect(run!.left[0]).toMatchObject({ generateRefused: refused });
+  });
+
+  it.each([
+    ['done', { status: 'UNDONE', undoStartedAt: new Date(), undoneAt: new Date() }],
+    ['going', { status: 'UNDOING', undoStartedAt: new Date(), finishedAt: new Date() }],
+    ['broken off', { status: 'FAILED', undoStartedAt: new Date(), errorCode: 'TEACHER_HANDOVER_INTERRUPTED' }],
+  ])('lists only what could not be put back once Ångra allt is %s: what never moved is as it was', async (_name, row) => {
+    const run = await read(row, listed);
+    expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1 });
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, generateRefused: false }]);
+  });
+
+  it('counts all that was left when the list is cut', async () => {
+    const run = await read({ status: 'DONE' }, (b) => {
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue(Array.from({ length: 201 }, (_unused, at) => ({ kind: 'LESSON_LEFT', refId: `l${at}`, reason: 'CLASH' })));
+    });
+    expect(run!.leftCount).toBe(201);
+    expect(run!.left).toHaveLength(200);
+  });
+
+  it('offers no Ångra allt while a later handover holds the posts, and says which', async () => {
+    const run = await read({ status: 'FAILED', undoStartedAt: new Date(), errorCode: 'TEACHER_HANDOVER_INTERRUPTED' }, (b) => {
+      b.tx['teacherHandoverPost']!['findMany']!
+        .mockResolvedValueOnce([{ requirementId: POST }])
+        .mockResolvedValueOnce([{ requirement: { subject: { name: 'Matematik' }, studentGroup: { name: '7A' } } }]);
+    });
+    expect(run).toMatchObject({
+      canUndo: false,
+      undoRefused: { code: 'TEACHER_HANDOVER_TAKEN_OVER_LATER', params: { posts: '7A Matematik' } },
+    });
+    expect(run!.undoRefused!.message).toContain('Ångra den först');
   });
 
   it('shows a run whose lease has run out as what the sweep will make of it', async () => {

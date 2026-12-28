@@ -2,6 +2,7 @@ import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from '../calendar/lesson-judge';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { madeWorse, ruled } from './__fixtures__/ruled-world';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from './__fixtures__/swap-world';
 import { POSSIBLE_SCORE } from '../calendar/possible-times';
 import { SwapContext } from './swap-context';
@@ -102,6 +103,7 @@ function txFor({ world, parked = new Set(), placed = new Set(), exempt = new Set
     isGenerated: true,
     fromPlacement: placed.has(lesson.id),
     exemptFrom: exempt.has(lesson.id) ? ['FRAME'] : [],
+    school: { timezone: 'Europe/Stockholm' },
     studentGroup: { name: lesson.groupName },
     extraGroups: [],
     participants: [],
@@ -825,5 +827,54 @@ describe('Gör plats offers a displaced lesson the school’s own start clocks, 
     }
     expect(asked).toBeGreaterThan(5);
     expect(elsewhere).toBeGreaterThan(0);
+  }, 120_000);
+});
+
+/*
+ * ÄMNESFÖRDELNINGEN AND LÄRARENS DAG over Byten and Gör plats (common/week-rules.ts), asked of the service: what it offers makes no week worse, by a count that knows nothing of it
+ * (__fixtures__/ruled-world.ts), and a school with no such rule is offered what it was.
+ */
+describe('POST /swaps/suggest under a school\u2019s rules for posts and teachers\u2019 days', () => {
+  const free = (world: World): World => ({ ...world, data: { ...world.data, posts: [], teacherRules: new Map() } });
+
+  it('offers exactly the swaps and chains that a school with no rules is offered, less those that make a week worse', async () => {
+    let offered = 0;
+    let shut = 0;
+    for (const seed of [2, 4, 9, 12]) {
+      const { world, rules } = ruled(seed);
+      for (const picked of world.data.lessons.filter((_, index) => index % 5 === 1)) {
+        const ask = { lessonId: picked.id, limit: 100000 };
+        const without = await service({ world: free(world) }).swaps.suggest(ask, user);
+        const answer = await service({ world }).swaps.suggest(ask, user);
+        expect([without.stats.truncated, answer.stats.truncated]).toEqual([false, false]);
+        const holds = without.proposals.filter((proposal) => madeWorse(rules, world.data.lessons, after(world, proposal.moves)).length === 0);
+        expect({ seed, lesson: picked.id, ids: answer.proposals.map((proposal) => proposal.id).sort() }).toEqual({ seed, lesson: picked.id, ids: holds.map((proposal) => proposal.id).sort() });
+        offered += answer.proposals.length;
+        shut += without.proposals.length - holds.length;
+      }
+    }
+    expect(offered).toBeGreaterThan(30);
+    expect(shut).toBeGreaterThan(30);
+  }, 120_000);
+
+  it('offers no way to make room that makes a week worse, though the same school with no rules is offered such ways', async () => {
+    let offered = 0;
+    let shut = 0;
+    for (const seed of [2, 4, 9, 12]) {
+      const { world, rules } = ruled(seed);
+      for (const picked of world.data.lessons.filter((_, index) => index % 7 === 2)) {
+        for (const [dayOfWeek, startMinutes] of [[1, 540], [3, 600], [5, 480]] as const) {
+          if (picked.dayOfWeek === dayOfWeek && picked.startMinutes === startMinutes) continue;
+          const ask = { lessonId: picked.id, makeRoom: { dayOfWeek, startTime: clock(startMinutes), depth: 2 }, limit: 30 };
+          const answer = await service({ world }).swaps.suggest(ask, user);
+          for (const proposal of answer.proposals) expect({ seed, moves: proposal.moves, worse: madeWorse(rules, world.data.lessons, after(world, proposal.moves)) }).toEqual({ seed, moves: proposal.moves, worse: [] });
+          offered += answer.proposals.length;
+          const without = await service({ world: free(world) }).swaps.suggest(ask, user);
+          shut += without.proposals.filter((proposal) => madeWorse(rules, world.data.lessons, after(world, proposal.moves)).length > 0).length;
+        }
+      }
+    }
+    expect(offered).toBeGreaterThan(10);
+    expect(shut).toBeGreaterThan(10);
   }, 120_000);
 });

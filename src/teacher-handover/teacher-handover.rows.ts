@@ -73,9 +73,8 @@ export function classifyDatedRows<R extends DatedRow>(
 }
 
 /** A row that would put the successor on a lesson they are not on. */
-export const joinsSuccessor = ({ row, kind }: Classified, fromId: string, toId: string): boolean =>
-  (kind === 'TAKEN_OVER' || kind === 'MANUAL' || (kind === 'OTHER_SUBSTITUTE' && row.teachers.some((teacher) => teacher.teacherId === fromId))) &&
-  !row.teachers.some((teacher) => teacher.teacherId === toId);
+export const joinsSuccessor = ({ row, kind }: Classified, toId: string): boolean =>
+  (kind === 'TAKEN_OVER' || kind === 'MANUAL') && !row.teachers.some((teacher) => teacher.teacherId === toId);
 
 /** A row the successor is to hold. */
 export const holdsForSuccessor = ({ kind }: Classified): boolean => kind === 'TAKEN_OVER' || kind === 'MANUAL' || kind === 'BECOMES_ORDINARY';
@@ -89,7 +88,6 @@ const dayOf = (value: Date): string => value.toISOString().slice(0, 10);
 export function settleRows<R extends DatedRow>(
   classified: readonly Classified<R>[],
   theirs: readonly Booked[],
-  fromId: string,
   toId: string,
 ): { going: Classified<R>[]; busy: { row: R; other: Booked }[] } {
   const booked = new Map<string, Booked[]>();
@@ -102,7 +100,7 @@ export function settleRows<R extends DatedRow>(
   const going: Classified<R>[] = [];
   const busy: { row: R; other: Booked }[] = [];
   for (const entry of classified) {
-    if (joinsSuccessor(entry, fromId, toId)) {
+    if (joinsSuccessor(entry, toId)) {
       const { row } = entry;
       const other = booked.get(dayOf(row.date))?.find((held) => held.id !== row.id && held.startsAt < row.endsAt && row.startsAt < held.endsAt);
       if (other) {
@@ -116,10 +114,14 @@ export function settleRows<R extends DatedRow>(
   return { going, busy };
 }
 
-/** The kinds of row the job writes, and no row somebody else holds as a vikarie (a cancelled one among them); the rest keep what they have. */
-export const writesRow = ({ row, kind }: Classified, toId: string): boolean =>
+/**
+ * The kinds of row the job writes; the rest keep what they have. A row somebody else stands in on is written only where the leaving teacher is on it too, in an ordinary
+ * place: then the vikarie is for somebody else (a cancelled row among them).
+ */
+export const writesRow = ({ row, kind }: Classified, fromId: string, toId: string): boolean =>
   (kind === 'TAKEN_OVER' || kind === 'BECOMES_ORDINARY' || kind === 'MANUAL' || kind === 'CANCELLED') &&
-  !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== toId);
+  (row.teachers.some((teacher) => teacher.teacherId === fromId && teacher.role !== 'SUBSTITUTE') ||
+    !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== toId));
 
 /** The two people's places on a row: what the job remembers (no ids, the people are the run's) to put a row back. */
 export interface RowRoles {

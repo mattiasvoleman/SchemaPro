@@ -10111,6 +10111,13 @@ BEGIN
   PERFORM pg_temp.vo_expect('619 authenticated runs the sweep: no', pg_temp.vo_as_role('authenticated', NULL, 'SELECT app.teacher_handover_sweep()'), '42501');
   PERFORM pg_temp.vo_expect('619 the API''s role runs the sweep with no login', pg_temp.vo_as_role('app_authenticated', NULL, 'SELECT app.teacher_handover_sweep()'), 'ok');
   PERFORM pg_temp.vo_expect('619 the API''s role is refused with a login on it', pg_temp.vo_as_role('app_authenticated', admin_sub, 'SELECT app.teacher_handover_sweep()'), 'TH403');
+  -- The second door (20270414090000), which writes the notices of the runs nobody was left to end.
+  FOREACH role_name IN ARRAY ARRAY['service_role', 'anon', 'authenticated'] LOOP
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name);
+    PERFORM pg_temp.vo_expect('619 ' || role_name || ' writes the notices: no', pg_temp.vo_as_role(role_name, NULL, 'SELECT count(*) FROM app.teacher_handover_notify()'), '42501');
+  END LOOP;
+  PERFORM pg_temp.vo_expect('619 the API''s role writes the notices with no login', pg_temp.vo_as_role('app_authenticated', NULL, 'SELECT count(*) FROM app.teacher_handover_notify()'), 'ok');
+  PERFORM pg_temp.vo_expect('619 the API''s role is refused the notices with a login on it', pg_temp.vo_as_role('app_authenticated', admin_sub, 'SELECT count(*) FROM app.teacher_handover_notify()'), 'TH403');
   PERFORM set_config('request.jwt.claims', '', true);
 
   -- A person removed: every key to Users is set NULL and the rows stay.

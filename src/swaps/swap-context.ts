@@ -1,6 +1,8 @@
 import { toNioarigSpan } from '../common/grade-numbering';
 import { placementKey } from '../common/placement-locks';
-import { hasDistributionRule } from '../common/subject-distribution';
+import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
+import type { TeacherDayRule, TeachingLesson } from '../common/teacher-day';
+import { distributionWorsened, holdsTeacherDay, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
 import { pupilCohortsOf, lockMarginOf } from '../optimization/pupil-cohorts';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
@@ -12,6 +14,7 @@ import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
 import type { GapConstraint, GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
+import type { PlacementLock } from '../common/placement-locks';
 import type { SwapData } from './swap-snapshot';
 import { buildUnits, weeksMeet } from './swap-units';
 import type {
@@ -60,6 +63,27 @@ export interface Landing {
   to: SwapSlot;
 }
 
+/** What the landings make worse of a post's ämnesfördelning or a teacher's day (common/week-rules.ts), by the board's code for it. */
+export type WeekRuleBreach =
+  | { code: 'DISTRIBUTION'; groupId: string; subjectId: string; worse: DistributionWorse }
+  | { code: 'TEACHER_DAY_MINUTES'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'DAILY_CAP' }> }
+  | { code: 'TEACHER_DAYS'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'WORK_DAYS' }> };
+
+/** The flat params a breach is said with. The days a week are a limit of the teacher's post (HR data): no figure of it, for any reader. */
+export const weekRuleParams = (breach: WeekRuleBreach): Record<string, number> => (breach.code === 'TEACHER_DAY_MINUTES' ? { cap: breach.worse.cap } : {});
+
+/** A lesson and where it goes, as much of it as the week's rules read: the board's landing, or a lesson a write has laid. */
+export interface WeekLanding {
+  lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
+  to: SwapSlot;
+}
+
+/** The posts with a distribution rule and the teachers with a hard limit of their day, and the lessons each of them has standing. */
+interface WeekFacts {
+  posts: Map<string, { rule: DistributionRule; lessons: TeachingLesson[] }>;
+  teachers: Map<string, { rule: TeacherDayRule; lessons: TeachingLesson[] }>;
+}
+
 /** A group whose day the landings bring past "Max lektioner per dag", and how many it would hold. */
 export interface DayCapBreach {
   groupId: string;
@@ -91,6 +115,8 @@ export class SwapContext {
   /** `group|weekday` -> the förläggningar not written in as lessons: the engine counts each as a lesson of the day, so the day cap does too. */
   private readonly rowsByGroupDay = new Map<string, CapLesson[]>();
   private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
+  /** Made when first asked; null at a school with no rule of either kind, which then pays nothing for them. */
+  private weekFactsOfTheWorld: WeekFacts | null | undefined;
   private readonly gapConstraints: GapConstraint[];
   /** The lessons the school plans that stand nowhere yet (the constructor's `unplaced`). */
   private readonly unplacedIds: ReadonlySet<string>;
@@ -178,16 +204,9 @@ export class SwapContext {
       }
     }
 
-    // A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts).
-    const written = new Set(
-      data.lessons
-        .filter((lesson) => lesson.placedOnly === true)
-        .map((lesson) => `${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`),
-    );
-    for (const row of data.maxLessonsPerDay == null ? [] : data.placementLocks) {
+    for (const row of data.maxLessonsPerDay == null ? [] : this.unwrittenPlacements()) {
       const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
       for (const groupId of row.groupIds) {
-        if (written.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, recurrence, row.window?.startDate, row.window?.endDate)}`)) continue;
         const key = `${groupId}|${row.dayOfWeek}`;
         const list = this.rowsByGroupDay.get(key) ?? [];
         list.push({ startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
@@ -540,8 +559,111 @@ export class SwapContext {
       // `countDay` false: the caller moves other lessons out of the way, or asks what stands there, and one landing alone cannot say how full the day is once they are gone. It counts the day itself,
       // over the whole move (boardVerdict, the judge, fill-move.ts) or with what stands there gone (probeAt, fill-blockers.ts).
       (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
-      (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null)
+      (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null) ??
+      // The post's ämnesfördelning and the teachers' days, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
+      (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null))
     );
+  }
+
+  /**
+   * The teachers whose limit of days a count of this world has stopped something at. The number is the post's (HR data), so whoever is told of it has read that much, and the service that
+   * answers records the read (week-rules-of-a-write.ts logDaysRefusal, swaps.service.ts). The minutes a day are a work rule every member of staff reads, and are not kept here.
+   */
+  readonly shutByDays = new Set<string>();
+
+  /**
+   * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
+   * class and subject; a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
+   */
+  weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
+    const facts = this.weekFacts();
+    if (facts === null || landings.length === 0) return null;
+    const posts = new Map<string, { groupId: string; subjectId: string; arriving: TeachingLesson[] }>();
+    const teachers = new Map<string, TeachingLesson[]>();
+    for (const { lesson, to } of landings) {
+      const arrival = teachingLessonOf(lesson, to);
+      const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+      if (facts.posts.has(key)) {
+        const entry = posts.get(key) ?? { groupId: lesson.studentGroupId, subjectId: lesson.subjectId, arriving: [] };
+        entry.arriving.push(arrival);
+        posts.set(key, entry);
+      }
+      for (const teacherId of new Set([lesson.teacherId, lesson.coTeacherId])) {
+        if (teacherId === null || !facts.teachers.has(teacherId)) continue;
+        const list = teachers.get(teacherId) ?? [];
+        list.push(arrival);
+        teachers.set(teacherId, list);
+      }
+    }
+    const year = this.data.year;
+    for (const [key, { groupId, subjectId, arriving }] of posts) {
+      const { rule, lessons } = facts.posts.get(key)!;
+      const worse = distributionWorsened(rule, lessons, [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving], year);
+      if (worse) return { code: 'DISTRIBUTION', groupId, subjectId, worse };
+    }
+    for (const [teacherId, arriving] of teachers) {
+      const { rule, lessons } = facts.teachers.get(teacherId)!;
+      const worse = teacherDayWorsened(rule, lessons, [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving], year);
+      if (worse?.kind === 'DAILY_CAP') return { code: 'TEACHER_DAY_MINUTES', teacherId, worse };
+      if (worse) {
+        this.shutByDays.add(teacherId);
+        return { code: 'TEACHER_DAYS', teacherId, worse };
+      }
+    }
+    return null;
+  }
+
+  private weekFacts(): WeekFacts | null {
+    if (this.weekFactsOfTheWorld !== undefined) return this.weekFactsOfTheWorld;
+    const { data } = this;
+    const posts = new Map(
+      data.posts.filter((post) => hasDistributionRule(post.distribution)).map((post) => [`${post.studentGroupId}:${post.subjectId}`, { rule: post.distribution, lessons: [] as TeachingLesson[] }]),
+    );
+    const teachers = new Map(
+      [...data.teacherRules]
+        .filter(([, rule]) => holdsTeacherDay(rule))
+        .map(([teacherId, rule]) => [teacherId, { rule, lessons: [] as TeachingLesson[] }]),
+    );
+    if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);
+    const hold = (entry: TeachingLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
+      posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
+      for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
+    };
+    for (const lesson of data.lessons) hold(teachingLessonOf(lesson, lesson), lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+    for (const row of this.unwrittenPlacements()) {
+      const entry: TeachingLesson = {
+        id: row.id,
+        dayOfWeek: row.dayOfWeek,
+        startMinutes: row.startMinutes,
+        endMinutes: row.endMinutes,
+        recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+        startDate: row.window?.startDate ?? null,
+        endDate: row.window?.endDate ?? null,
+      };
+      for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+    }
+    return (this.weekFactsOfTheWorld = { posts, teachers });
+  }
+
+  /** A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts). */
+  private unwrittenPlacements(): PlacementLock[] {
+    const written = new Set(
+      this.data.lessons
+        .filter((lesson) => lesson.placedOnly === true)
+        .map((lesson) => `${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`),
+    );
+    return this.data.placementLocks.flatMap((row) => {
+      const groupIds = row.groupIds.filter(
+        (groupId) => !written.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, row.window?.recurrence ?? 'ALL_WEEKS', row.window?.startDate, row.window?.endDate)}`),
+      );
+      return groupIds.length === 0 ? [] : [{ ...row, groupIds }];
+    });
+  }
+
+  /** Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning or a teacher's day. Null when they bring none past. */
+  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>): 'DAY_CAP' | WeekRuleBreach['code'] | null {
+    if (this.dayCapPassedBy(landings, leaving).length > 0) return 'DAY_CAP';
+    return this.weekRulesPassedBy(landings, leaving)?.code ?? null;
   }
 
   /** Whether the lesson stands at `to` already: a change that takes it nowhere (another room) lays it on nothing it did not lie on. */
@@ -725,15 +847,15 @@ export class SwapContext {
   }
 
   /**
-   * Whether the moves, as ONE move, bring no day past "Max lektioner per dag": every lesson they take is gone from where it stood and stands where it lands. A search that moves lessons out of the
-   * way asks this of a whole set, never of one landing (the day is often full until the set's other lessons have left it).
+   * Whether the moves, as ONE move, bring no day past "Max lektioner per dag" and make no post's or teacher's week worse: every lesson they take is gone from where it stood and stands where it
+   * lands. A search that moves lessons out of the way asks this of a whole set, never of one landing (the day is often full until the set's other lessons have left it).
    */
-  dayCapHolds(moves: readonly SwapMove[]): boolean {
+  wholeMoveHolds(moves: readonly SwapMove[]): boolean {
     const landings = moves.flatMap((move) => {
       const lesson = this.lessonById.get(move.lessonId);
       return lesson ? [{ lesson, to: move.to }] : [];
     });
-    return this.dayCapPassedBy(landings, new Set(moves.map((move) => move.lessonId))).length === 0;
+    return this.countedRefusal(landings, new Set(moves.map((move) => move.lessonId))) === null;
   }
 
   /** The first board rule any of the moves breaks, or null. */
@@ -748,11 +870,24 @@ export class SwapContext {
       if (refusal !== null) return refusal;
       landings.push({ lesson, to: move.to });
     }
-    // ...and the set as one: a class whose break two of the landings take between them, or whose day two of them fill past the cap, is refused by neither alone.
+    // ...and the set as one: a class whose break two of the landings take between them, or whose day two of them fill past the cap or a rule, is refused by neither alone.
     if (landings.length < 2) return null;
     if (this.lunchBreakBroken(landings, leaving, own)) return 'LUNCH';
-    return !own && this.dayCapPassedBy(landings, leaving).length > 0 ? 'DAY_CAP' : null;
+    return own ? null : this.countedRefusal(landings, leaving);
   }
+}
+
+/** A lesson where it stands or lands, as the breach functions read it. */
+function teachingLessonOf(lesson: WeekLanding['lesson'], at: SwapSlot): TeachingLesson {
+  return {
+    id: lesson.id,
+    dayOfWeek: at.dayOfWeek,
+    startMinutes: at.startMinutes,
+    endMinutes: at.endMinutes,
+    recurrence: lesson.recurrence,
+    startDate: lesson.startDate,
+    endDate: lesson.endDate,
+  };
 }
 
 /** The landings as the lunch rule asks them: who the lesson is for, where it comes to stand, and the weeks it runs in, which are the lesson's own (a move changes the hour and not the weeks). */

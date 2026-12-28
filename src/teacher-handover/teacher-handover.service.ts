@@ -53,6 +53,7 @@ import {
   twiceOnPost,
 } from './handover-plan';
 import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
+import { REFUSES_THE_PLACEMENT_TOO } from './teacher-handover.placements';
 
 /*
  * PRÖVA EN ÖVERLÄMNING (V2a): a teacher leaves, a successor takes over from a date. The answer says everything that would change and what stands in the way, and writes nothing: the
@@ -80,6 +81,8 @@ export type HandoverNoteCode =
   | 'PLANNED_LOAD_WHOLE_YEAR'
   /** Cut lessons are the school's own on both sides of the date: Generera keeps each part where it stands, with its teacher. */
   | 'CUT_LESSONS_KEPT'
+  /** Förlagda lessons the successor cannot take: their posts go over, so Generera refuses the year while they stand (the förläggning means the post's teacher). */
+  | 'PLACED_LESSON_REFUSES_GENERATE'
   /** Förlagda lessons are cut too; Generera or "Skriv in det" before the date would write them whole. */
   | 'PLACED_LESSONS'
   | 'BLOCK_LESSONS'
@@ -792,7 +795,7 @@ export class TeacherHandoverService {
     const clashing = clashingRows.length;
 
     // Only when a row would put the successor on a lesson, or one they are to hold: only then is their own calendar asked.
-    const asked = classified.some((entry) => joinsSuccessor(entry, fromTeacher.id, toTeacher.id) || holdsForSuccessor(entry));
+    const asked = classified.some((entry) => joinsSuccessor(entry, toTeacher.id) || holdsForSuccessor(entry));
     // What the successor already has, by date: the rows the vikarie rule asks of a substitute (CalendarLessonsService.teacherHasClash), and each row that goes over joins them.
     const theirRows: Booked[] = asked
       ? await tx.calendarLesson.findMany({
@@ -804,7 +807,7 @@ export class TeacherHandoverService {
     const successorAbsences = asked
       ? await tx.teacherAbsence.findMany({ where: { userId: toTeacher.id, status: 'ACTIVE', endsAt: { gt: datesAhead.gte } }, select: { startsAt: true, endsAt: true } })
       : [];
-    const settled = settleRows(classified, theirRows, fromTeacher.id, toTeacher.id);
+    const settled = settleRows(classified, theirRows, toTeacher.id);
     const left = settled.busy;
     // A row of a lesson that goes over is written by the publication in Utkast, whatever the successor holds then; a hand-made row and a vikarie's are the job's or nobody's.
     const leftIds = new Set(left.map(({ row }) => row.id));
@@ -922,6 +925,8 @@ export class TeacherHandoverService {
     if (cutLessons > 0) note('CUT_LESSONS_KEPT', { count: cutLessons });
     const placed = countOf((lesson) => lesson.isPlaced);
     if (placed > 0) note('PLACED_LESSONS', { count: placed });
+    const refusing = countOf((lesson) => lesson.isPlaced && !lesson.postless && lesson.status === 'CLASH' && lesson.conflicts.some((conflict) => REFUSES_THE_PLACEMENT_TOO.has(conflict.kind)));
+    if (refusing > 0) note('PLACED_LESSON_REFUSES_GENERATE', { count: refusing });
     const inBlock = countOf((lesson) => lesson.blockName !== null);
     if (inBlock > 0) note('BLOCK_LESSONS', { count: inBlock });
     const parked = countOf((lesson) => lesson.isParked);

@@ -1,4 +1,4 @@
-import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { sameSlot, readLessonBlock, type BlockSlot } from '../calendar/block-lessons';
 import { LessonSplitService } from '../calendar/lesson-split.service';
 import type { LessonWindow, YearDays } from '../calendar/lesson-weeks';
@@ -439,16 +439,39 @@ async function writeGroupLessons(
 
   // ---------------------------------------------------------------- the cuts, then the change of teacher
   const halves = new Map<string, { id: string; cutFrom: string; wasGenerated: boolean }>();
+  // The other lessons of a card that are not cut but must be the school's with it: a card with some lessons Generera's and some not is refused as partly locked.
+  const keptBeside = new Set<string>();
+  for (const { lesson } of going) {
+    if (!keptByTheWrite(lesson)) continue;
+    const block = await readLessonBlock(tx, lesson);
+    for (const sibling of block ? block.siblings.filter((entry) => sameSlot(entry, slotOf(lesson)) && entry.isGenerated) : []) keptBeside.add(sibling.id);
+  }
+  // The lessons cut at each week, with whether Generera laid them. Cut together, in statements that do not grow with the card (LessonSplitService.splitManyIn).
+  const toCut = new Map<string, Map<string, boolean>>();
+  const claimed = new Set<string>();
   for (const { lesson, cut } of going) {
-    if (cut?.kind !== 'CUT' || halves.has(lesson.id)) continue;
+    if (cut?.kind !== 'CUT' || claimed.has(lesson.id)) continue;
     // A block's card is cut whole: every lesson in the slot is cut at the same week, or the card would no longer be one card.
     const block = await readLessonBlock(tx, lesson);
     const card = block ? block.siblings.filter((sibling) => sameSlot(sibling, slotOf(lesson))) : [];
-    const wasGenerated = new Map<string, boolean>([[lesson.id, lesson.isGenerated], ...card.map((sibling): [string, boolean] => [sibling.id, sibling.isGenerated])]);
-    for (const id of [...wasGenerated.keys()].sort()) {
-      if (halves.has(id)) continue;
-      const split = await deps.splits.splitIn(tx, id, { from: cut.cutFrom }, run.user, true, true, { judged: true });
-      halves.set(id, { id: split.middle.id, cutFrom: cut.cutFrom, wasGenerated: wasGenerated.get(id)! });
+    let chosen = toCut.get(cut.cutFrom);
+    if (!chosen) toCut.set(cut.cutFrom, (chosen = new Map()));
+    for (const [id, wasGenerated] of [[lesson.id, lesson.isGenerated] as const, ...card.map((sibling) => [sibling.id, sibling.isGenerated] as const)]) {
+      if (claimed.has(id)) continue;
+      claimed.add(id);
+      chosen.set(id, wasGenerated);
+    }
+  }
+  for (const [cutFrom, chosen] of toCut) {
+    const middles = await deps.splits.splitManyIn(tx, [...chosen.keys()], cutFrom, run.user);
+    for (const [id, wasGenerated] of chosen) {
+      const middle = middles.get(id)!;
+      // Nothing before the week for this class (a lov of its årskurs): the lesson is not cut, and is kept whole beside the halves of the others.
+      if (middle === id) {
+        if (wasGenerated) keptBeside.add(id);
+        continue;
+      }
+      halves.set(id, { id: middle, cutFrom, wasGenerated });
     }
   }
   // A cut lesson that was written from a förläggning is the school's from here: its förläggning goes, or Generera would lay it beside the two halves (teacher-handover.placements.ts).
@@ -457,12 +480,12 @@ async function writeGroupLessons(
       ? []
       : await tx.masterLesson.findMany({
           where: { id: { in: [...halves.keys()] } },
-          select: { id: true, studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, fromPlacement: true },
+          select: { id: true, studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, fromPlacement: true, isLocked: true },
           orderBy: { id: 'asc' },
         });
   const taken = await takePlacements(tx, run, cutNow);
   const targetOf = (id: string): string => halves.get(id)?.id ?? id;
-  for (const { lesson, cut } of going) {
+  for (const { lesson } of going) {
     const target = targetOf(lesson.id);
     const next = teachersAfter(lesson, run.fromId, run.toId);
     await deps.lessons.updateIn(tx, target, { teacherId: next.teacherId, coTeacherId: next.coTeacherId, propagate: false }, run.user, undefined, { judged: true });
@@ -473,8 +496,9 @@ async function writeGroupLessons(
       newRefId: halves.get(lesson.id)?.id ?? null,
       wrote: {
         g,
-        cut: cut?.kind === 'CUT' ? cut.cutFrom : null,
+        cut: halves.get(lesson.id)?.cutFrom ?? null,
         gen: lesson.isGenerated,
+        lk: lesson.isLocked,
         at: placeOf(lesson),
         b: { from: lessonRole(lesson, run.fromId), to: lessonRole(lesson, run.toId) },
         a: { from: lessonRole(next, run.fromId), to: lessonRole(next, run.toId) },
@@ -483,17 +507,27 @@ async function writeGroupLessons(
     });
   }
   const goingIds = new Set(going.map(({ lesson }) => lesson.id));
+  // Of the other lessons of a card nothing changes but the owner. A locked one is the school's already; the leaving teacher's own are written above.
+  for (const { lesson } of going) keptBeside.delete(lesson.id);
+  if (keptBeside.size > 0) {
+    const where = { id: { in: [...keptBeside] }, isGenerated: true, isLocked: false };
+    const beside = await tx.masterLesson.findMany({ where, select: { id: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true }, orderBy: { id: 'asc' } });
+    await tx.masterLesson.updateMany({ where, data: { isGenerated: false } });
+    for (const row of beside) items.push({ kind: 'LESSON', refId: row.id, newRefId: null, wrote: { g, cut: null, gen: true, at: placeOf(row), b: null, a: null } });
+  }
   for (const [id, half] of halves) {
     if (goingIds.has(id)) continue;
     // A card's sibling only cut: where it stood, so that *Ångra allt* gives the machine's lesson back only where nobody has moved it since.
     const stood = cutNow.find((row) => row.id === id);
-    items.push({ kind: 'LESSON', refId: id, newRefId: half.id, wrote: { g, cut: half.cutFrom, gen: half.wasGenerated, at: stood ? placeOf(stood) : null, b: null, a: null, ...taken.get(id) } });
+    const owner = { gen: half.wasGenerated, lk: stood?.isLocked === true };
+    items.push({ kind: 'LESSON', refId: id, newRefId: half.id, wrote: { g, cut: half.cutFrom, ...owner, at: stood ? placeOf(stood) : null, b: null, a: null, ...taken.get(id) } });
   }
-  const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id)];
+  const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id), ...keptBeside];
   if (changed.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(changed)]);
 
-  // ---------------------------------------------------------------- the dated rows: in Utkast the publication writes them
-  if (mode !== 'DIRECT') return;
+  // ---------------------------------------------------------------- the dated rows
+  // In Utkast the publication writes them, but never the teachers of a row somebody stands in on (teacherFollow): those the job writes itself, or the one who leaves
+  // stays beside a colleague's vikarie for good. The families hear of the lesson from the publication.
   const successorLeads = new Map<string, boolean>();
   for (const { lesson } of [...going, ...over.map((lesson) => ({ lesson }))]) {
     const leads = teachersAfter(lesson, run.fromId, run.toId).teacherId === run.toId;
@@ -503,9 +537,11 @@ async function writeGroupLessons(
   }
   if (successorLeads.size === 0) return;
   const dated = { gte: asDate(run.fromDate), lte: year.endDate };
-  const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] } }, select: { id: true } });
+  const stoodInOn: Prisma.CalendarLessonWhereInput = mode === 'DIRECT' ? {} : { teachers: { some: { role: 'SUBSTITUTE' } } };
+  const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, ...stoodInOn }, select: { id: true } });
   const movingIds = new Set(successorLeads.keys());
   const written = await applyRows(tx, run, g, ids.map((row) => row.id), year, { movingIds, leavingIds: movingIds, everything: false, successorLeads }, items);
+  if (mode !== 'DIRECT') return;
 
   const reached = new Set(written.map((row) => row.masterLessonId));
   const toTell = going
@@ -563,9 +599,9 @@ async function applyRows(
     select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
-  const settled = settleRows(classified, theirs, run.fromId, run.toId);
+  const settled = settleRows(classified, theirs, run.toId);
   const written = settled.going
-    .filter((entry) => writesRow(entry, run.toId))
+    .filter((entry) => writesRow(entry, run.fromId, run.toId))
     .flatMap(({ row }): WrittenRow[] => {
       const before = rowRolesOf(row.teachers, run.fromId, run.toId);
       const after = rowRolesAfter(before, {

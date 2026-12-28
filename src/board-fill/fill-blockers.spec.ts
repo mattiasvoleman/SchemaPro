@@ -64,8 +64,9 @@ describe('what stands in the way of a brick that was left (E15)', () => {
   it('begins on no brick once its time is spent: the bricks it did not reach have no row, and the ones before have theirs', async () => {
     const world = worldWith([lessonOf('A', 'c1', 1, 480)], { constraints: [] });
     let clock = 0;
-    // The clock moves one tick each time it is read: the first brick is begun on, the second is not.
-    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 1, now: () => clock++ });
+    // The clock moves one tick each time it is read: the first brick is begun on, the second is not. A breather that waits for nobody: the real one counts what it waited in real
+    // milliseconds, and those taken from the made-up clock put the deadline off when the machine is busy.
+    const out = await whatStandsInTheWay(world, WINDOW, [brickOf('k1', 'c1', 'T'), brickOf('k2', 'c1', 'U')], new Set(), { stepMinutes: 60, deadline: 1, now: () => clock++, breathe: async () => {} });
     expect([...out.keys()]).toEqual(['k1']);
     expect(told(out.get('k1')!)).toEqual([[1, 480, [['A', 'CLASS', false]]]]);
   });

@@ -8,10 +8,11 @@
  * It is a copy of the web's `escapeField` / `neutralizeFormula` /
  * `serializeCsv` (the gateway cannot import web/lib: the API's image builds
  * from src/ alone), and the two are held byte for byte by one list of cases:
- * __fixtures__/csv-writer-cases.json, generated from the web's writer by
- * web/lib/csv-writer-cases.test.ts and replayed on both sides. A file the
- * whole-school export writes is therefore a file the school's own page would
- * have written, and reads back in through the same importer.
+ * __fixtures__/csv-files-cases.json, generated from the web's writers by
+ * web/lib/csv-files-cases.test.ts and replayed on both sides
+ * (csv-files.spec.ts here). A file the whole-school export writes is therefore
+ * a file the school's own page would have written, and reads back in through
+ * the same importer.
  *
  * Unlike src/schedule-exchange/csv.ts (the timetable table, with its own
  * guard that doubles a leading apostrophe), this is the dialect of the

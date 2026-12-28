@@ -140,7 +140,7 @@ describe('Gör plats on a full day', () => {
       days: [1, 2],
       world: roomWorld,
       soft: (moves) => possible.context.soft.evaluate(moves),
-      judge: async (sets) => sets.map((set) => possible.context.dayCapHolds(set)),
+      judge: async (sets) => sets.map((set) => possible.context.wholeMoveHolds(set)),
       limit: 5,
       budgetMs: 5_000,
       depth: 1,
@@ -165,7 +165,7 @@ describe('Gör plats on a full day', () => {
       days: [1, 2],
       world: roomWorld,
       soft: (moves) => possible.context.soft.evaluate(moves),
-      judge: async (sets) => sets.map((set) => possible.context.dayCapHolds(set)),
+      judge: async (sets) => sets.map((set) => possible.context.wholeMoveHolds(set)),
       limit: 5,
       budgetMs: 5_000,
       depth: 1,
@@ -178,18 +178,18 @@ describe('Gör plats on a full day', () => {
   });
 });
 
-describe('dayCapHolds: the moves as one', () => {
+describe('wholeMoveHolds: the moves as one', () => {
   const context = () => possibleOf(school()).possible.context;
   const to = (dayOfWeek: number, startMinutes: number) => ({ dayOfWeek, startMinutes, endMinutes: startMinutes + 60 });
   const moveOf = (lessonId: string, day: number, start: number): SwapMove => ({ lessonId, from: to(1, 480), to: to(day, start) });
 
   it('holds a set whose day ends with no more than it may hold', () => {
-    expect(context().dayCapHolds([moveOf('A', 2, 480), moveOf('fill:k1', 1, 480)])).toBe(true);
+    expect(context().wholeMoveHolds([moveOf('A', 2, 480), moveOf('fill:k1', 1, 480)])).toBe(true);
   });
 
   it('refuses a set that leaves the day with three, and a lay on the full day alone', () => {
-    expect(context().dayCapHolds([moveOf('A', 1, 600), moveOf('fill:k1', 1, 480)])).toBe(false);
-    expect(context().dayCapHolds([moveOf('fill:k1', 1, 600)])).toBe(false);
+    expect(context().wholeMoveHolds([moveOf('A', 1, 600), moveOf('fill:k1', 1, 480)])).toBe(false);
+    expect(context().wholeMoveHolds([moveOf('fill:k1', 1, 600)])).toBe(false);
   });
 
   it('counts the weeks a dated lesson leaves behind: one that takes its one week\'s place every week brings the day past the maximum', () => {
@@ -198,7 +198,7 @@ describe('dayCapHolds: the moves as one', () => {
       maxLessonsPerDay: 1,
       year: { startDate: '2026-08-17', endDate: '2027-06-11' },
     });
-    expect(possibleOf(world).possible.context.dayCapHolds([moveOf('A', 2, 480), moveOf('fill:k1', 1, 480)])).toBe(false);
+    expect(possibleOf(world).possible.context.wholeMoveHolds([moveOf('A', 2, 480), moveOf('fill:k1', 1, 480)])).toBe(false);
   });
 });
 

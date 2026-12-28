@@ -1,6 +1,7 @@
 import { placeOf, stepsOf } from './teacher-handover.run';
 import { stepRef } from './teacher-handover.step';
-import { teachersFromRoles } from './teacher-handover.undo';
+import { stepsToUndo, teachersFromRoles } from './teacher-handover.undo';
+import type { PrismaClient } from '@prisma/client';
 
 const FROM = 'from';
 const TO = 'to';
@@ -37,5 +38,14 @@ describe('what a step is remembered by', () => {
     const lesson = { dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), endTime: new Date('1970-01-01T09:00:00Z'), roomId: null };
     expect(placeOf(lesson)).toBe('2|08:00|09:00|');
     expect(placeOf({ ...lesson, roomId: 'r' })).toBe('2|08:00|09:00|r');
+  });
+});
+
+describe('the order of Ångra allt (V2b2, granskningen L5)', () => {
+  it('takes the steps that are written and not yet put back, the latest first', async () => {
+    const findMany = jest.fn().mockResolvedValue([{ wrote: { g: 0 } }, { wrote: { g: 2 } }, { wrote: { g: 3, u: true } }, { wrote: { g: 1 } }]);
+    const tx = { teacherHandoverItem: { findMany } } as unknown as PrismaClient;
+    await expect(stepsToUndo(tx, 'run')).resolves.toEqual([2, 1, 0]);
+    expect(findMany).toHaveBeenCalledWith({ where: { handoverId: 'run', kind: { in: ['GROUP', 'HAND'] } }, select: { wrote: true } });
   });
 });

@@ -137,7 +137,7 @@ export type RowClass =
   | 'TAKEN_OVER'
   /** The successor already stands in on it: the vikarie mark goes and they are its ordinary teacher. */
   | 'BECOMES_ORDINARY'
-  /** Somebody else stands in: they stay. */
+  /** Somebody stands in and the leaving teacher is not on the row, so it is for them: the row stays as it is. */
   | 'OTHER_SUBSTITUTE'
   /** A lesson already begun, or with attendance: nothing changes it. */
   | 'PASSED'
@@ -164,7 +164,8 @@ export function classifyRow(
   if (leaving?.role === 'SUBSTITUTE') return row.cancelled ? 'UNTOUCHED' : 'LEAVING_SUBSTITUTES';
   const changes = ((): RowClass => {
     if (successor?.role === 'SUBSTITUTE' && (mine || leaving)) return 'BECOMES_ORDINARY';
-    if (mine && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
+    // A vikarie with the leaving teacher gone from the row stands in for them. One beside them stands in for somebody else: the leaving teacher is swapped as on any row.
+    if (mine && !leaving && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
     if (!leaving) return 'UNTOUCHED';
     if (mine) return 'TAKEN_OVER';
     // A row the leaving teacher was added to for one date. With the whole tjänst it goes along; with a chosen part it belongs to the other handover.
