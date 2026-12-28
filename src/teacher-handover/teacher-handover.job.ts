@@ -790,16 +790,17 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
   }
 
   /**
-   * One notice to the two teachers per run and direction (beslut 6), when something was written. The TOLD item is what stops a second: the inbox row is deduplicated by its key,
-   * a push would not be.
+   * A notice to the two teachers each time a run ends having written something the last one did not cover (beslut 6, and the review's M3): a run that stopped and was continued
+   * says its rest. The TOLD item holds the attempt and how much was written when it spoke, and is what stops a second: the inbox row is deduplicated by its key, a push would
+   * not be. A run nobody was left to end is told of by the sweep, by the same count (app.teacher_handover_notify()).
    */
   private async tellTeachers(tx: PrismaClient, run: HandoverRun, direction: 'HANDOVER' | 'UNDO'): Promise<void> {
     const kind = direction === 'UNDO' ? 'TOLD_UNDO' : 'TOLD_HANDOVER';
-    if ((await tx.teacherHandoverItem.count({ where: { handoverId: run.runId, kind } })) > 0) return;
     const items = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: WRITTEN_KINDS } }, select: { kind: true, refId: true, newRefId: true, wrote: true } })).filter(
       (item) => direction === 'HANDOVER' || (item.wrote as { u?: boolean }).u === true,
     );
-    if (items.length === 0) return;
+    const before = await tx.teacherHandoverItem.findFirst({ where: { handoverId: run.runId, kind }, select: { id: true, wrote: true } });
+    if (items.length === 0 || items.length <= ((before?.wrote as { n?: number } | undefined)?.n ?? 0)) return;
     // A card's sibling that was only cut is neither of the two teachers': its subject is not in their notice.
     const idsOf = (wanted: string) =>
       items
@@ -819,9 +820,11 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       userIds: teachers.map((row) => row.id),
       type: 'SCHEDULE_CHANGED',
       meta: { subjectName: names.join(', ').slice(0, 200), handoverId: run.runId, direction, fromDate: run.fromDate },
-      idempotencyKey: `teacher-handover:${run.runId}:${direction}`,
+      idempotencyKey: `teacher-handover:${run.runId}:${direction}:${run.attempt}`,
     });
-    await writeItems(tx, run, [{ kind, refId: run.runId, wrote: {} }]);
+    const said = { attempt: run.attempt, n: items.length };
+    if (before) await tx.teacherHandoverItem.update({ where: { id: before.id }, data: { wrote: said } });
+    else await writeItems(tx, run, [{ kind, refId: run.runId, wrote: said }]);
   }
 
   private async renew(flight: Flight): Promise<void> {

@@ -687,6 +687,67 @@ async function main(): Promise<void> {
     assert.deepEqual([await toldFamilies(s.pupils[0]!), await toldFamilies(s.pupils[1]!)], [2, 0]);
   });
 
+  for (const how of ['avbröts av en omstart', 'sveptes bort'] as const) {
+    await check(`(gr-x) lärarna får veta av en körning som ${how}, när lånet har gått ut, och igen om den fortsätts`, async () => {
+      const { s } = await two('besked');
+      await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+      const sweeper = new TeacherHandoverSweep(api);
+      const told = async () => {
+        const rows = await owner.notification.findMany({ where: { userId: { in: [s.A, s.B] }, type: 'SCHEDULE_CHANGED' }, select: { meta: true } });
+        return rows.map((row) => (row.meta as { subjectName: string }).subjectName.replace(`${s.slug} `, '')).sort();
+      };
+      const expire = (id: string) => owner.teacherHandover.update({ where: { id }, data: { leaseUntil: new Date(Date.now() - 1000), heartbeatAt: new Date(Date.now() - 600_000) } });
+      // A process of its own, which the first case shuts down.
+      const leaving = new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, sweeper);
+      const inner = leaving as unknown as { step: (...args: unknown[]) => Promise<void> };
+      const step = inner.step.bind(leaving);
+      let runId = '';
+      // A shutdown empties `running` at once, while the step under it is still ending and holds the run's row, which the door skips: the steps are waited for themselves.
+      const steps: Promise<unknown>[] = [];
+      const hooked = async (...args: unknown[]) => {
+        const [flight, index] = args as [{ run: { runId: string } }, number];
+        if (index === 1) {
+          runId = flight.run.runId;
+          if (how === 'sveptes bort') {
+            await expire(runId);
+            await sweeper.sweep();
+          } else {
+            await leaving.onModuleDestroy();
+          }
+        }
+        await step(...args);
+      };
+      inner.step = (...args) => {
+        const call = hooked(...args);
+        steps.push(call);
+        return call;
+      };
+      const { body } = await preview(s, monday(10));
+      await leaving.start(body, s.admin);
+      while (!runId || leaving.running.length > 0) await new Promise((wait) => setTimeout(wait, 20));
+      await Promise.allSettled(steps);
+      const { run: failed } = await jobs.latest(s.yearId, s.admin);
+      assert.equal(failed!.status, 'FAILED');
+      assert.equal(failed!.errorCode, how === 'sveptes bort' ? 'TEACHER_HANDOVER_ABANDONED' : 'TEACHER_HANDOVER_INTERRUPTED');
+      assert.deepEqual(await told(), [], 'sagt före lånets utgång');
+      if (how === 'avbröts av en omstart') {
+        await sweeper.tell();
+        assert.deepEqual(await told(), [], 'sagt medan lånet löper');
+        await expire(runId);
+      }
+      await sweeper.tell();
+      // Both teachers, and only what the first step wrote: one of the two subjects, the same for both.
+      const first = await told();
+      assert.equal(first.length, 2, first.join());
+      assert.ok(first[0] === first[1] && !first[0]!.includes(','), first.join(' | '));
+      await sweeper.tell();
+      assert.equal((await told()).length, 2, 'sagt två gånger');
+      await jobs.continueRun(runId, s.admin);
+      assert.equal((await settled(s)).status, 'DONE');
+      assert.equal((await told()).length, 4, `resten sades inte: ${(await told()).join()}`);
+    });
+  }
+
   await cleanSchools();
   await done();
   if (failures > 0) process.exit(1);

@@ -192,8 +192,8 @@ describe('start', () => {
     // The group, then the rows the leaving teacher was put on by hand: the whole tjänst goes.
     expect(writes.mock.calls.map((call) => call[3])).toEqual([0, 1]);
     expect(ended(tx)).toEqual([expect.objectContaining({ status: 'DONE' })]);
-    // One notice to the two teachers, keyed by the run and the direction.
-    expect(notify).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [FROM, TO], idempotencyKey: `teacher-handover:${RUN}:HANDOVER`, meta: expect.objectContaining({ subjectName: 'Matematik', direction: 'HANDOVER' }) }));
+    // One notice to the two teachers, keyed by the run, the direction and the attempt.
+    expect(notify).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [FROM, TO], idempotencyKey: `teacher-handover:${RUN}:HANDOVER:1`, meta: expect.objectContaining({ subjectName: 'Matematik', direction: 'HANDOVER' }) }));
   });
 
   it.each<[string, (b: Built) => void, string]>([
@@ -506,7 +506,24 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
     await settled(b.jobs);
     expect((undoStep as jest.Mock).mock.calls.map((call) => call[3])).toEqual([1, 0]);
     expect(ended(b.tx)).toEqual([expect.objectContaining({ status: 'UNDONE' })]);
-    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ idempotencyKey: `teacher-handover:${RUN}:UNDO` }));
+    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ idempotencyKey: `teacher-handover:${RUN}:UNDO:2` }));
+  });
+
+  it.each<[string, number | null, number]>([
+    ['nothing was written since the last notice', 1, 0],
+    ['more was written since the last notice, so they are told again', 0, 1],
+    ['nobody was told before', null, 1],
+  ])('a run that ends again: %s', async (_name, saidBefore, told) => {
+    const b = built({ status: 'DONE' });
+    b.tx['teacherHandoverItem']!['findMany']!.mockImplementation(itemsOf([{ kind: 'POST', refId: POST, newRefId: null, wrote: { g: 0, u: true } }]));
+    b.tx['teacherHandoverItem']!['findFirst']!.mockResolvedValue(saidBefore === null ? null : { id: 'told', wrote: { attempt: 1, n: saidBefore } });
+    b.tx['teacherHandoverItem']!['count']!.mockResolvedValue(1);
+    b.tx['user']!['findMany']!.mockResolvedValue([{ id: FROM }, { id: TO }]);
+    await b.jobs.undo(RUN, user);
+    await settled(b.jobs);
+    expect(b.notify).toHaveBeenCalledTimes(told);
+    const marked = b.tx['teacherHandoverItem']!['update']!.mock.calls.map((call) => call[0]);
+    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1 } } }] : []);
   });
 
   it.each<[string, Record<string, unknown>, (b: Built) => void, string, Record<string, unknown>?]>([
