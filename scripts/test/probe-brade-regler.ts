@@ -20,6 +20,9 @@
  *   (br-8)  över slumpade veckor (extraklasser, datum, udda och jämna veckor, undanlagda lektioner och förläggningar med sal) och slumpade förslag räknar brädets minne samma dagar över taket som
  *           databasen gör om förslaget skrivs: det är därför domaren inte räknar taket i ett förslag (board-fill.service.ts, OF_A_PROPOSAL);
  *   (br-9)  Ta in med en flytt från en full dag: brickans enda tid ligger på en dag med två lektioner, förslaget flyttar den ena till en annan dag, och Ta in skriver båda utan att taket passeras.
+ *   (br-10) ämnesfördelningen och lärarens dag (L2b): Möjliga tider stänger tider som DISTRIBUTION, TEACHER_DAYS (med en förläggning med sal räknad som en undervisningsdag) och TEACHER_DAY_MINUTES,
+ *           byten dit nekas som SWAP_BREAKS_BOARD_RULE med regelns namn och ingenting skrivs, Lägg det som går lägger brickan på den enda dag reglerna lämnar, Ta in på en annan dag är inaktuell
+ *           (409) och skriver ingenting, och Ta in på den föreslagna skriver.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -327,6 +330,85 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const days = await all<{ day: number; n: number }>(`SELECT "dayOfWeek" AS day, count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "isParked" = false GROUP BY 1 ORDER BY 1`, [g7b]);
     assert.deepEqual(days.map((entry) => entry.n).sort(), [1, 2], JSON.stringify(days));
     assert.equal(days.find((entry) => entry.day === 1)!.n, 2, 'Monday holds two, as before: one left and the brick came');
+  });
+
+  await check('(br-10) a post’s distribution and a teacher’s day are held by what the board proposes: Möjliga tider, a swap, the fill and Ta in', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const g7c = await group('BR 7C');
+    const g7d = await group('BR 7D');
+    await person('pupil7c', 'STUDENT', undefined, g7c);
+    await person('pupil7d', 'STUDENT', undefined, g7d);
+    const t8 = await person('t8', 'TEACHER');
+    const slojd = await subject('BR Slöjd');
+    const bild = await subject('BR Bild');
+    // At most one lesson of slöjd a day; t8 teaches at most 150 minutes a day and on at most three days a week.
+    await owner.query(`UPDATE "Subjects" SET "maxLessonsPerDay" = 1 WHERE id = $1`, [slojd]);
+    await owner.query(`INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "maxTeachingMinutesPerDay", "updatedAt") VALUES ($1, $2, 150, now())`, [s, t8.id]);
+    await owner.query(`INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "maxTeachingDaysPerWeek", "updatedAt") VALUES ($1, $2, $3, 100, 3, now())`, [s, t8.id, year]);
+    const stands = async (subjectId: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, subjectId, groupId, t8.id, day, from, to],
+        )
+      ).id;
+    await stands(slojd, g7c, 1, '08:00', '09:00');
+    await stands(bild, g7c, 2, '08:00', '09:00');
+    const tuesday = await stands(slojd, g7c, 2, '10:00', '11:00');
+    const monday = await stands(bild, g7d, 1, '10:00', '11:00');
+    const postOf = async (subjectId: string, groupId: string, perWeek: number) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [s, year, subjectId, groupId, t8.id, perWeek],
+        )
+      ).id;
+    const slojdPost = await postOf(slojd, g7c, 3);
+    // A förläggning with a room on Thursday, written as no lesson: t8 teaches there too.
+    const bildPost = await postOf(bild, g7d, 2);
+    const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'BR-bildsal', now()) RETURNING id`, [s])).id;
+    await owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 4, '13:00', 60, $3, now())`, [s, bildPost, room]);
+
+    const kindAt = async (lessonId: string, day: number, at: number): Promise<string> => {
+      const times = await possible.possibleTimes({ lessonId, days: [day], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+      const found = times.days.find((entry) => entry.dayOfWeek === day)!.runs.find((entry) => entry.fromMinutes <= at && at <= entry.toMinutes);
+      return found ? `${found.kind}${found.code ? `:${found.code}` : ''}` : 'NOTHING';
+    };
+    assert.equal(await kindAt(tuesday, 1, 13 * 60), 'CLOSED:DISTRIBUTION', 'Monday has its slöjd');
+    assert.equal(await kindAt(tuesday, 3, 8 * 60), 'CLOSED:TEACHER_DAYS', 'Wednesday would be a fourth day, the förläggning’s Thursday counted');
+    assert.equal((await kindAt(tuesday, 4, 8 * 60)).startsWith('CLOSED'), false, 'Thursday is a day t8 teaches already');
+    assert.equal(await kindAt(monday, 2, 13 * 60), 'CLOSED:TEACHER_DAY_MINUTES', 'Tuesday would hold 180 minutes');
+
+    const swapTo = async (lessonId: string, to: { dayOfWeek: number; startTime: string; endTime: string }) => {
+      const from = await slotOf(lessonId);
+      return refusedFor(swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: from.day, startTime: from.start, endTime: from.end }, to }] } as never, admin));
+    };
+    for (const [lessonId, to, rule] of [
+      [tuesday, { dayOfWeek: 1, startTime: '13:00', endTime: '14:00' }, 'DISTRIBUTION'],
+      [tuesday, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }, 'TEACHER_DAYS'],
+      [monday, { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, 'TEACHER_DAY_MINUTES'],
+    ] as const) {
+      const stood = await slotOf(lessonId);
+      const refused = await swapTo(lessonId, to);
+      assert.equal(refused.code, 'SWAP_BREAKS_BOARD_RULE', `${rule}: ${refused.text || 'was let through'}`);
+      assert.match(refused.text, new RegExp(`"rule":"${rule}"`));
+      assert.deepEqual(await slotOf(lessonId), stood, 'nothing was written');
+    }
+
+    const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === slojdPost)!;
+    const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: slojdPost, teacherId: t8.id, minutes: 60, nth: brick.nth }] } as never, admin);
+    assert.equal(proposal.placed.length, 1, JSON.stringify(proposal.left));
+    assert.equal(proposal.placed[0]!.dayOfWeek, 4, 'Monday and Tuesday have their slöjd, Wednesday and Friday would be a fourth day');
+    const clockOf = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+    const lessonsOfPost = async () => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1 AND "subjectId" = $2`, [g7c, slojd])).n;
+    const item = (day: number, at: string) => ({ academicYearId: year, basis: proposal.basis, items: [{ key: proposal.placed[0]!.key, dayOfWeek: day, startTime: at, roomId: null }] }) as never;
+    const stale = await refusedFor(fill.apply(item(3, '08:00'), admin));
+    assert.equal(stale.code, 'BOARD_FILL_STALE', stale.text || 'was let through');
+    assert.equal(await lessonsOfPost(), 2, 'nothing was written');
+    await fill.apply(item(4, clockOf(proposal.placed[0]!.startMinutes)), admin);
+    assert.equal(await lessonsOfPost(), 3);
   });
 }
 
