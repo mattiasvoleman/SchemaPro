@@ -33,8 +33,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { locale: asked } = await params;
   const locale = (routing.locales as readonly string[]).includes(asked) ? asked : routing.defaultLocale;
   const query = request.nextUrl.searchParams;
-  const back = (reason: string) =>
-    NextResponse.redirect(new URL(`${localePath(locale, "/login")}?sso=${reason}`, request.url), 303);
+  const wanted = request.cookies.get(HANDBOOK_RETURN_COOKIE)?.value;
+  // A handbook that asked for the sign-in is still asked for after a refusal: the sign-in page reads ?handbok= again, and the #section.
+  const back = (reason: string) => {
+    const url = new URL(`${localePath(locale, "/login")}?sso=${reason}`, request.url);
+    const [path, section] = handbookReturn(wanted)?.split("#") ?? [];
+    if (path) url.searchParams.set("handbok", path.split("/").pop()!);
+    if (section) url.hash = section;
+    return NextResponse.redirect(url, 303);
+  };
 
   const code = query.get("code");
   if (!code) {
@@ -53,7 +60,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
   if (failure) return back(failure);
 
-  const wanted = request.cookies.get(HANDBOOK_RETURN_COOKIE)?.value;
   const response = NextResponse.redirect(new URL(localePath(locale, handbookReturn(wanted) ?? "/"), request.url), 303);
   if (wanted !== undefined) response.cookies.delete(HANDBOOK_RETURN_COOKIE);
   return response;

@@ -16,11 +16,25 @@ export const HANDBOOKS = {
 
 export type Handbook = keyof typeof HANDBOOKS;
 
-/** The handbook a role is linked to from the menu; a pupil has none. */
-export function handbookOfRole(role: UserRole): Handbook | null {
-  if (role === "SCHOOL_ADMIN") return "anvandare";
-  if (role === "TEACHER") return "larare";
-  return role === "GUARDIAN" ? "vardnadshavare" : null;
+/** A handbook the menu links to, and the message (handbook.*) that names the link. */
+export interface MenuHandbook {
+  handbook: Handbook;
+  label: "menu" | "menuAdmin" | "menuTeacher";
+}
+
+/**
+ * One per role, and none for a pupil. An administrator who also teaches
+ * (Users.teaches) has the administrator's and the teacher's, so each name says
+ * whose it is.
+ */
+export function handbooksOfMenu(role: UserRole, teaches: boolean): MenuHandbook[] {
+  if (role === "SCHOOL_ADMIN") {
+    return teaches
+      ? [{ handbook: "anvandare", label: "menuAdmin" }, { handbook: "larare", label: "menuTeacher" }]
+      : [{ handbook: "anvandare", label: "menu" }];
+  }
+  if (role === "TEACHER") return [{ handbook: "larare", label: "menu" }];
+  return role === "GUARDIAN" ? [{ handbook: "vardnadshavare", label: "menu" }] : [];
 }
 
 /** A section of the administrator's handbook a page points to: its anchor and the number the reader sees. lib/handbook.test.ts holds them to the file. */

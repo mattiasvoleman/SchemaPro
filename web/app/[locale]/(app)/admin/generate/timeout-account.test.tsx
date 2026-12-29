@@ -189,6 +189,19 @@ describe("TimeoutAccount", () => {
     expect(handbook).toHaveAttribute("target", "_blank");
   });
 
+  it("links to the handbook from the one advice that names it, and from no other", () => {
+    const short = report({ budgetSeconds: 94, configuredBudgetSeconds: 180 });
+    const next = () => screen.getByRole("heading", { name: `${NS}.nextTitle` }).parentElement as HTMLElement;
+
+    const { rerender } = render(<TimeoutAccount report={short} conflicts={[]} />);
+    expect(within(next()).getByText(`${NS}.next.SHORT_CLOCK`, { exact: false })).toBeInTheDocument();
+    expect(within(next()).queryByRole("link")).toBeNull();
+
+    rerender(<TimeoutAccount report={short} conflicts={[tight("7", 94)]} />);
+    expect(within(next()).getAllByRole("listitem").length).toBeGreaterThan(1);
+    expect(within(next()).getAllByRole("link")).toHaveLength(1);
+  });
+
   it("lists the tight years in grade order with 'at least', and says the figures are lower limits", () => {
     render(<TimeoutAccount report={report()} conflicts={[tight("9", 97), tight("7", 91), tight("any", 88)]} />);
 

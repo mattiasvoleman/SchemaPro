@@ -14477,6 +14477,8 @@
   },
   "handbook": {
     "menu": "Handbok",
+    "menuAdmin": "Handbok för administratörer",
+    "menuTeacher": "Handbok för lärare",
     "openSection": "Öppna avsnitt {section} i handboken"
   }
 }

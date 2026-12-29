@@ -322,5 +322,24 @@ describe("LoginForm", () => {
       await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalledTimes(2));
       expect(cookie()).toBeUndefined();
     });
+
+    // The jar gives back a name and a value only, so the lifetime and the path are read where they are written.
+    it("keeps the cookie for ten minutes and for every path, so /auth/callback gets it, and takes it away for that path", async () => {
+      fetchMock.mockImplementation(() => answer({ provider: "azure" }));
+      authMocks.signInWithOAuth.mockResolvedValue({ error: null });
+      const written = vi.spyOn(Document.prototype, "cookie", "set");
+      const ours = () => written.mock.calls.map(([line]) => line).filter((line) => line.startsWith("rastra-handbok="));
+
+      const first = renderForm({ withSchoolAccount: true, handbook });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalled());
+      first.unmount();
+      renderForm({ withSchoolAccount: true });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalledTimes(2));
+
+      expect(ours()).toEqual(["rastra-handbok=anvandare%23s39; Path=/; Max-Age=600; SameSite=Lax", "rastra-handbok=; Path=/; Max-Age=0; SameSite=Lax"]);
+      written.mockRestore();
+    });
   });
 });

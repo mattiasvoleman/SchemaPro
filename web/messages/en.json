@@ -14477,6 +14477,8 @@
   },
   "handbook": {
     "menu": "Handbook (in Swedish)",
+    "menuAdmin": "Administrator handbook (in Swedish)",
+    "menuTeacher": "Teacher handbook (in Swedish)",
     "openSection": "Open section {section} of the handbook (in Swedish)"
   }
 }

@@ -267,6 +267,9 @@ describe("proxy", () => {
 
   it("lets a signed-in reader to the handbook", async () => {
     updateSession.mockResolvedValue({ sub: "someone" });
-    expect((await proxy(new NextRequest("https://schema.example.se/sv/handbok/anvandare"))).headers.get("location")).toBeNull();
+    const response = await proxy(new NextRequest("https://schema.example.se/sv/handbok/anvandare"));
+    expect(response.headers.get("location")).toBeNull();
+    // The page is made at build time, which Next serves with s-maxage for a year; no shared cache may keep what stands behind a sign-in.
+    expect(response.headers.get("cache-control")).toBe("private, no-cache");
   });
 });
