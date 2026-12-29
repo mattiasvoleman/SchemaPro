@@ -27,7 +27,10 @@ import { pristine } from '../../test/utils/pristine-source';
 const ROOT = pristine(join(__dirname, '..', '..'));
 const SRC = join(ROOT, 'src');
 
-/** Places that may ask without the school, and why each is right: each starts from a handful of values handed in and reaches the lessons by one of their keys. */
+/**
+ * Places that may ask without the school, and why each is right: they start from values handed in, or from the groups of one year, and reach the lessons by one of their keys. A join is no key to this
+ * spec, so each is named here rather than let through.
+ */
 const EXCEPTIONS: Record<string, string> = {
   'src/calendar/schedule-versions.service.ts unlaidOf: SQL c': 'asks, for each lesson named by id, whether it has a row ahead (masterLessonId)',
   'src/calendar/shared-room-day.ts sharedRoomsTake: SQL l': 'the rows of the rooms asked about (roomId), at the times asked about',
@@ -41,6 +44,11 @@ const EXCEPTIONS: Record<string, string> = {
   'src/publication/room-taken.ts lessonsMeetingALesson: SQL l': 'the rows of the rooms asked about (roomId), at the times asked about',
   'src/publication/split-band.ts lessonsWithRowsOutsideTheirWeeks: SQL c': 'the rows of the lessons whose weeks are handed in (masterLessonId)',
   'src/publication/split-band.ts moveRowsByDays: SQL c': 'the rows of the donor lessons handed in (masterLessonId)',
+  // The timplan's figures of a year or a period: every group of one year, by each group's index (studentGroupId). A school held to the lesson makes the planner read a second index beside it, which made the
+  // horizon of a year of 45 000 rows twice as slow (measured 2026-12-29). The one statement narrowed to days asks by the school (bySchool, pinned in timplan-delivered.sql.spec.ts).
+  'src/timplan/timplan-delivered.sql.ts deliveredLessons: SQL cl': 'the lessons of the groups of one year, a year or a period of it (studentGroupId); datesStatement adds the school',
+  'src/timplan/timplan-delivered.sql.ts horizonStatement: SQL cl': 'the whole year of the groups of one year (studentGroupId)',
+  'src/timplan/timplan-delivered.sql.ts publishedHorizonStatement: SQL cl': 'the whole year of the groups of one year (studentGroupId)',
 };
 
 const TIMES = ['date', 'startsAt', 'endsAt'];

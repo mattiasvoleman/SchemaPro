@@ -79,7 +79,7 @@ import type {
  */
 
 export interface DeliveredWindow {
-  /** Whose calendar: the lessons are asked for by school and day, never by day alone. */
+  /** Whose calendar. Said on the lesson only where a statement narrows to days (DeliveredOptions.bySchool). */
   schoolId: string;
   academicYearId: string;
   yearStart: string;
@@ -107,6 +107,9 @@ export interface DeliveredWindow {
  *             lesson, without a subquery per lesson for its named pupils) or
  *             'none'.
  *   range     [from, to] inside the year instead of the whole year.
+ *   bySchool  true holds the lesson to the window's school as well. For a statement that narrows to a few days, which is otherwise looked for by (date) in every
+ *             school's rows. NOT for a year or a period: those are reached through the year's groups, and a school held to the lesson makes the planner read
+ *             a second index beside theirs, which made the horizon of a year twice as slow (measured 2026-12-29).
  *   movedOff  true adds the column "movedOffIds" (Elevens lektion för dagen):
  *             the pupils moved off the lesson for the day. Only the audience
  *             statements ask, so the rows they group differ with the pupils
@@ -130,6 +133,7 @@ export interface DeliveredOptions {
   subjects?: 'timplan' | 'all';
   audience?: 'full' | 'groups' | 'none';
   range?: { from: string; to: string };
+  bySchool?: boolean;
   movedOff?: boolean;
   away?: readonly AwayPeriodSql[];
 }
@@ -190,6 +194,7 @@ export function deliveredLessons(window: DeliveredWindow, options: DeliveredOpti
                               OR (g."gradeLevel" IS NOT NULL
                                   AND (b."minGradeLevel" IS NULL OR g."gradeLevel" >= b."minGradeLevel")
                                   AND (b."maxGradeLevel" IS NULL OR g."gradeLevel" <= b."maxGradeLevel"))))`;
+  const school = options.bySchool ? Prisma.sql`cl."schoolId" = ${window.schoolId}::uuid AND ` : Prisma.empty;
   return Prisma.sql`
     SELECT cl."id", cl."studentGroupId", cl."subjectId", cl."date", cl."masterLessonId",
            round(EXTRACT(EPOCH FROM (cl."endsAt" - cl."startsAt")) / 60)::int AS "minutes",
@@ -215,8 +220,7 @@ export function deliveredLessons(window: DeliveredWindow, options: DeliveredOpti
       FROM "CalendarLessons" cl
       JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
       JOIN "Subjects" s ON s."id" = cl."subjectId"
-     WHERE cl."schoolId" = ${window.schoolId}::uuid
-       AND g."academicYearId" = ${academicYearId}::uuid
+     WHERE ${school}g."academicYearId" = ${academicYearId}::uuid
        ${counted}
        AND cl."date" BETWEEN ${from}::date AND ${to}::date${away}
   `;
@@ -320,8 +324,7 @@ export function horizonStatement(window: DeliveredWindow, published: PublishedKe
            MAX(cl."date")::text AS "lastDate"
       FROM "CalendarLessons" cl
       JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
-     WHERE cl."schoolId" = ${window.schoolId}::uuid
-       AND g."academicYearId" = ${academicYearId}::uuid
+     WHERE g."academicYearId" = ${academicYearId}::uuid
        AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
      GROUP BY GROUPING SETS ((cl."masterLessonId"), (cl."date"), ())
   `;
@@ -353,8 +356,7 @@ function publishedHorizonStatement(window: DeliveredWindow): Prisma.Sql {
         FROM "CalendarLessons" cl
         JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
         LEFT JOIN "PublicationPendingRemovals" ppr ON ppr."calendarLessonId" = cl."id"
-       WHERE cl."schoolId" = ${window.schoolId}::uuid
-         AND g."academicYearId" = ${academicYearId}::uuid
+       WHERE g."academicYearId" = ${academicYearId}::uuid
          AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
     )
     SELECT k."masterLessonId",
@@ -375,7 +377,7 @@ function publishedHorizonStatement(window: DeliveredWindow): Prisma.Sql {
  */
 export function datesStatement(window: DeliveredWindow, dates: string[]): Prisma.Sql {
   return Prisma.sql`
-    WITH l AS (${deliveredLessons(window)})
+    WITH l AS (${deliveredLessons(window, { bySchool: true })})
     SELECT "studentGroupId", "date"::text AS "date", SUM("minutes")::int AS "minutes"
       FROM l
      WHERE "bucket" = 'DELIVERED' AND "date" = ANY(${dates}::date[])

@@ -16,12 +16,6 @@ import {
  * hashes below are of JSON.stringify({ sql, values }) taken from 8d2fb2e (the
  * branch's base, before the options existed) for this exact window, so the
  * coverage cannot change by the options existing.
- *
- * THE HASHES WERE TAKEN AGAIN 2026-12-29, when every statement began to name
- * the school (`cl."schoolId" = ?`, one bound value): the lessons of one school
- * are otherwise looked for by their day in every school's rows. Each new
- * statement less that condition and its value hashed to the old pin, to the
- * byte, for the five pinned here and the other two built from the same window.
  */
 const WINDOW = {
   schoolId: '88888888-8888-4888-8888-888888888888',
@@ -34,12 +28,24 @@ const hash = (statement: { sql: string; values: unknown[] }): string =>
   createHash('sha256').update(JSON.stringify({ sql: statement.sql, values: statement.values })).digest('hex');
 
 describe('P3’s statements are unchanged by the options', () => {
+  // datesStatement's pin was taken again 2026-12-29: it holds the lesson to the school as well (bySchool). Less that condition and its value the new
+  // statement hashed to the old pin, to the byte.
+  it('holds the lesson to the school where a statement narrows to days, and nowhere else: a year or a period is reached through the year’s groups', () => {
+    const held = /cl\."schoolId" = \?::uuid/;
+    const days = datesStatement(WINDOW, ['2026-09-25']);
+    expect(days.sql).toMatch(held);
+    expect(days.values).toContain(WINDOW.schoolId);
+    for (const statement of [deliveredLessons(WINDOW), horizonStatement(WINDOW), horizonStatement(WINDOW, { publicationId: null }), substituteHoursStatement(WINDOW, { from: '2026-09-01', to: '2026-09-30' }), staffingCreditStatement(WINDOW, { from: '2026-09-01', to: '2026-09-30' }, null)]) {
+      expect(statement.sql).not.toMatch(held);
+    }
+  });
+
   it.each([
-    ['deliveredLessons', () => deliveredLessons(WINDOW), '760d91a78dce2f7d981e0f362c27f79e3494a625156b1910db216e962fa3ae7e'],
-    ['deliveredLessons({})', () => deliveredLessons(WINDOW, {}), '760d91a78dce2f7d981e0f362c27f79e3494a625156b1910db216e962fa3ae7e'],
-    ['datesStatement', () => datesStatement(WINDOW, ['2026-09-25']), 'd9fae8e6fe122d422d84427687c28347b39e855ba09a65c15519ecb528303587'],
-    ['horizonStatement', () => horizonStatement(WINDOW), 'f4032622ce4a057eace204855b288f259e10e637125b27aa97c920aa1ce82d9f'],
-  ] as const)('%s is 8d2fb2e’s but for the school, to the byte', (_name, build, expected) => {
+    ['deliveredLessons', () => deliveredLessons(WINDOW), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
+    ['deliveredLessons({})', () => deliveredLessons(WINDOW, {}), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
+    ['datesStatement', () => datesStatement(WINDOW, ['2026-09-25']), '73cbbfc4b3fa8a46c576598ae83ae78064e1aee60ab038043bd29dfc814d14b4'],
+    ['horizonStatement', () => horizonStatement(WINDOW), 'ad3cc12f7ecee14fc6e7769193f22eb19a7bc52efc4d2c0f3a5a17564eb15e8d'],
+  ] as const)('%s is pinned: 8d2fb2e’s to the byte, and datesStatement’s but for the school', (_name, build, expected) => {
     expect(hash(build())).toBe(expected);
   });
 });
@@ -48,7 +54,7 @@ describe('P3’s statements are unchanged by the options', () => {
  * Elevens lektion för dagen added one column to the audience statements and to
  * no other: "movedOffIds", the pupils moved off a lesson for the day, which
  * the audience groups by. The classification under it (deliveredLessons with
- * the default options, above) is 8d2fb2e's but for the school; this is the
+ * the default options, above) is still 8d2fb2e's to the byte; this is the
  * audience statement as D7 wrote it, and a school with no move has the rows it
  * had. A later commit that changes it says so here.
  */
@@ -57,7 +63,7 @@ describe('the audience statement carries the pupils moved off a lesson (Elevens 
     const statement = audienceStatement(WINDOW);
     expect(statement.sql).toMatch(/"movedOffIds"/);
     expect(statement.sql).toMatch(/GROUP BY 1, 2, 3, 4, 5, 6\s*$/);
-    expect(hash(statement)).toBe('b690109683e07fde1f54da6b930ccd286e8f00012f6c3a377fca07975637e93e');
+    expect(hash(statement)).toBe('8a405048dfc6255557d83e183a4a256abe945356a3383db715ca2244f7ca809e');
   });
 
   it('is the only one: P3’s classification, the dates, the horizon, the credits and the hours are without it', () => {
@@ -247,11 +253,11 @@ describe('the published key (Publicering), read in a DRAFT school by somebody wh
 
   // Pinned as P3's are, so a change to a variant is a decision taken here.
   it.each([
-    ['horizonStatement(published)', () => horizonStatement(WINDOW, key), '4b68cd3509dbdc7a9eb30d996402d6bb44b1621c3e2464dae3c9eb0a62fc8c98'],
+    ['horizonStatement(published)', () => horizonStatement(WINDOW, key), '186464a356afa4dd51d0745ae39fd8bcecb2e0cd59442aceceda0c97ca796a99'],
     [
       'staffingCreditStatement(published)',
       () => staffingCreditStatement(WINDOW, range, 'me', key),
-      '4762c83f5ee2c6ae18d2e7270dc87f89e0b7a0ea040ec8732dc6d07d6a8eda64',
+      '9012dedced0dff85e750392bbfa3709335c183e29c5b48894ec1c5acbd0781ba',
     ],
   ] as const)('%s is pinned', (_name, build, expected) => {
     expect(hash(build())).toBe(expected);
@@ -263,7 +269,7 @@ describe('substituteHoursStatement (vikarietimmar)', () => {
 
   it('is pinned: the hour export changes only by a commit that says so', () => {
     expect(hash(substituteHoursStatement(WINDOW, range, null))).toBe(
-      '95d1e72ca968ac31789ec1745981ea47cf80603857c2b7cd24e15572afc97f52',
+      'cc31f423b09212610a43b146c84f50a831efb60ae13b3ce8f9f198cf906771ff',
     );
   });
 
