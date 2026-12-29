@@ -183,6 +183,8 @@
       - listitem:
         - link "Integrationer":
           - /url: /sv/admin/integrations
+  - link "Handbok":
+    - /url: /sv/handbok/anvandare
   - link "Tillgänglighetsredogörelse":
     - /url: /sv/tillganglighet
 - banner:
