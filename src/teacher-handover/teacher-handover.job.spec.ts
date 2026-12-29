@@ -118,7 +118,7 @@ function build(): Built {
   tx['teacherHandover']!['updateMany']!.mockResolvedValue({ count: 1 });
   tx['teachingRequirement']!['findMany']!.mockResolvedValue([{ id: POST, studentGroupId: 'g', subjectId: 's', subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
   tx['teachingRequirement']!['findUnique']!.mockResolvedValue({ subject: { name: 'Matematik' }, studentGroup: { name: '7A' } });
-  tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, studentGroupId: 'g', subjectId: 's', extraGroups: [], subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
+  tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, studentGroupId: 'g', subjectId: 's', extraGroups: [], dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
   tx['teacherHandoverPost']!['findFirst']!.mockResolvedValue(null);
   tx['user']!['findUnique']!.mockResolvedValue({ isActive: true });
   tx.$executeRaw = jest.fn().mockResolvedValue(1) as never;
@@ -562,8 +562,9 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
 describe('the read of the latest run', () => {
   const read = async (row: Record<string, unknown> | null, arrange: (b: Built) => void = () => undefined) => {
     const b = build();
-    b.tx['teacherHandover']!['findFirst']!.mockResolvedValue(row === null ? null : runRow(row));
+    b.tx['teacherHandover']!['findMany']!.mockResolvedValue(row === null ? [] : [runRow(row)]);
     b.tx['user']!['findMany']!.mockResolvedValue([{ id: FROM, firstName: 'Fia', lastName: 'Före' }]);
+    b.tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     arrange(b);
     return (await b.jobs.latest(YEAR, user)).run;
   };
@@ -609,8 +610,8 @@ describe('the read of the latest run', () => {
     });
     // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
-      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, generateRefused: false },
-      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', generateRefused: false },
+      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, dayOfWeek: 2, startTime: '08:00', generateRefused: false },
+      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', dayOfWeek: null, startTime: null, generateRefused: false },
     ]);
   });
 
@@ -623,7 +624,7 @@ describe('the read of the latest run', () => {
   ])('says that Generera is refused while such a lesson stands: %s', async (_name, reason, lesson, refused) => {
     const run = await read({ status: 'DONE' }, (b) => {
       b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON_LEFT', refId: LESSON, reason }]);
-      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
+      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
     });
     expect(run!.left[0]).toMatchObject({ generateRefused: refused });
   });
@@ -636,7 +637,7 @@ describe('the read of the latest run', () => {
     const run = await read(row, listed);
     // Ångra allt gives an open pass back to who had it, so it is not said once the undo has begun.
     expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1, openCount: 0 });
-    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, generateRefused: false }]);
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, dayOfWeek: null, startTime: null, generateRefused: false }]);
   });
 
   it('counts all that was left when the list is cut', async () => {
@@ -675,11 +676,144 @@ describe('the read of the latest run', () => {
     expect(run).toMatchObject({ undoing: true, canUndo: true });
   });
 
-  it('reads with the role’s own client', async () => {
+  it('reads the year’s runs with the role’s own client, the newest first', async () => {
     const b = build();
-    b.tx['teacherHandover']!['findFirst']!.mockResolvedValue(null);
-    await b.jobs.latest(YEAR, user);
-    expect(b.tx['teacherHandover']!['findFirst']).toHaveBeenCalledWith({ where: { academicYearId: YEAR }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    b.tx['teacherHandover']!['findMany']!.mockResolvedValue([]);
+    await expect(b.jobs.latest(YEAR, user)).resolves.toEqual({ run: null, earlier: [], earlierMore: false });
+    expect(b.tx['teacherHandover']!['findMany']).toHaveBeenCalledWith({ where: { academicYearId: YEAR }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 200 });
+  });
+
+  /** The year's runs as the database gives them, newest first, with what each has written. */
+  const year = (rows: Array<Record<string, unknown>>, wrote: string[] = rows.map((row) => row['id'] as string)) => {
+    const b = build();
+    b.tx['teacherHandover']!['findMany']!.mockResolvedValue(rows.map((row) => runRow(row)));
+    b.tx['teacherHandoverItem']!['groupBy']!.mockImplementation(async ({ where }: { where: { handoverId: { in: string[] } } }) =>
+      where.handoverId.in.filter((id) => wrote.includes(id)).map((handoverId) => ({ handoverId })),
+    );
+    b.tx['user']!['findMany']!.mockResolvedValue([
+      { id: FROM, firstName: 'Fia', lastName: 'Före' },
+      { id: TO, firstName: 'Tor', lastName: 'Efter' },
+    ]);
+    b.tx['school']!['findUnique']!.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    return b;
+  };
+  const at = (hour: number) => new Date(Date.UTC(2027, 0, 1, hour));
+  const made = (id: string, hour: number, over: Record<string, unknown> = {}) => ({ id, createdAt: at(hour), finishedAt: new Date(), status: 'DONE', ...over });
+
+  it('lists the earlier runs that can still be undone, and the older ones have no Fortsätt', async () => {
+    const b = year([made('b', 2), made('a', 1, { status: 'STOPPED' })]);
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.run!.id).toBe('b');
+    expect(read.earlier).toEqual([
+      expect.objectContaining({ id: 'a', status: 'STOPPED', canContinue: false, canUndo: true, fromTeacher: { id: FROM, name: 'Fia Före' }, toTeacher: { id: TO, name: 'Tor Efter' } }),
+    ]);
+    expect(read.earlierMore).toBe(false);
+  });
+
+  it('leaves out a run that is put back, and one that wrote nothing and cannot go on', async () => {
+    const b = year([made('d', 4), made('c', 3, { status: 'UNDONE', undoStartedAt: at(3) }), made('b', 2, { status: 'FAILED' }), made('a', 1)], ['d', 'a']);
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.earlier.map((other) => other.id)).toEqual(['a']);
+  });
+
+  it('keeps one whose posts a later run holds, and says why it is not put back', async () => {
+    const b = year([made('b', 2), made('a', 1)]);
+    b.tx['teacherHandoverPost']!['findMany']!.mockImplementation(async ({ where }: { where: { handoverId?: unknown } }) =>
+      where.handoverId === 'a' ? [{ requirementId: POST }] : where.handoverId === 'b' ? [] : [{ requirement: { subject: { name: 'Matematik' }, studentGroup: { name: '7A' } } }],
+    );
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.earlier[0]).toMatchObject({ id: 'a', canUndo: false, undoRefused: { code: 'TEACHER_HANDOVER_TAKEN_OVER_LATER', params: { posts: '7A Matematik' } } });
+  });
+
+  it('lists no more than twenty, and says that there are more', async () => {
+    const b = year(Array.from({ length: 23 }, (_unused, index) => made(`r${index}`, 23 - index)));
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.earlier).toHaveLength(20);
+    expect(read.earlier[0]!.id).toBe('r1');
+    expect(read.earlierMore).toBe(true);
+  });
+
+  it('reads the run that is being undone, though a later one has been made since', async () => {
+    const b = year([made('b', 2), made('a', 1, { status: 'UNDOING', undoStartedAt: at(1), leaseUntil: new Date(Date.now() + 60_000) })]);
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.run!.id).toBe('a');
+    expect(read.earlier.map((other) => other.id)).toEqual(['b']);
+  });
+
+  it('reads the run last put back once it is, and the newest keeps its Fortsätt in the list', async () => {
+    const b = year([made('b', 2, { status: 'STOPPED' }), made('a', 1, { status: 'UNDONE', undoStartedAt: at(3), undoneAt: at(3) })]);
+    const read = await b.jobs.latest(YEAR, user);
+    expect(read.run!.id).toBe('a');
+    expect(read.earlier).toEqual([expect.objectContaining({ id: 'b', canContinue: true })]);
+  });
+
+  it.each<[string, Date | null, string, string | null]>([
+    ['thirty days after the run finished', new Date('2027-01-05T13:05:00Z'), '2027-01-11', '2027-02-04T13:05:00.000Z'],
+    ['the start of its date, when that is later', new Date('2027-01-05T13:05:00Z'), '2027-04-12', '2027-04-11T22:00:00.000Z'],
+    ['nothing before the run has finished', null, '2027-01-11', null],
+  ])('says until when Ångra allt is offered: %s', async (_name, finishedAt, fromDate, until) => {
+    const run = await read({ status: 'DONE', finishedAt, fromDate: day(fromDate) });
+    expect(run!.undoUntil).toBe(until);
+  });
+
+  it('gives no limit once the run is being put back', async () => {
+    const run = await read({ status: 'FAILED', undoStartedAt: new Date(), finishedAt: new Date() });
+    expect(run!.undoUntil).toBeNull();
+  });
+
+  /** An undone run in Utkast, with a publication since it and a pass to come that still has the successor. */
+  const behind = (over: { mode?: string; status?: string; publishedSince?: number; published?: number; rows?: number } = {}) =>
+    read({ status: over.status ?? 'UNDONE', undoStartedAt: new Date(), undoneAt: new Date() }, (b) => {
+      (publishModeOf as jest.Mock).mockResolvedValue(over.mode ?? 'DRAFT');
+      b.tx['timetablePublication']!['count']!.mockResolvedValue(over.publishedSince ?? 1);
+      b.tx['timetablePublication']!['findFirst']!.mockResolvedValue({ id: 'publication' });
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON', refId: LESSON, newRefId: 'half', reason: null }]);
+      b.tx['publishedLesson']!['findMany']!.mockResolvedValue((over.published ?? 1) ? [{ masterLessonId: LESSON, subjectId: 's', studentGroupId: 'g' }] : []);
+      b.tx['calendarLesson']!['count']!.mockResolvedValue(over.rows ?? 3);
+    });
+
+  it('says that the calendar is behind after an undo in Utkast, while a pass to come has the successor', async () => {
+    expect((await behind())!.calendarBehind).toBe(true);
+  });
+
+  it.each([
+    ['in Direkt', { mode: 'DIRECT' }],
+    ['while the undo is not done', { status: 'FAILED' }],
+    ['when nothing has been published since the run', { publishedSince: 0 }],
+    ['once the last publication gave the successor none of the lessons', { published: 0 }],
+    ['when no pass to come has the successor', { rows: 0 }],
+  ])('does not say it %s', async (_name, over) => {
+    expect((await behind(over))!.calendarBehind).toBe(false);
+  });
+
+  it('asks about passes to come that the successor has: of a lesson that stands without them, and of a part that is put back together and gone', async () => {
+    let asked: Record<string, unknown> | undefined;
+    await read({ status: 'UNDONE', undoStartedAt: new Date(), undoneAt: new Date() }, (b) => {
+      (publishModeOf as jest.Mock).mockResolvedValue('DRAFT');
+      b.tx['timetablePublication']!['count']!.mockResolvedValue(1);
+      b.tx['timetablePublication']!['findFirst']!.mockResolvedValue({ id: 'publication' });
+      b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON', refId: LESSON, newRefId: 'half', reason: null }]);
+      b.tx['publishedLesson']!['findMany']!.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+        expect(where).toEqual({ publicationId: 'publication', masterLessonId: { in: [LESSON, 'half'] }, OR: [{ teacherId: TO }, { coTeacherId: TO }] });
+        return [
+          { masterLessonId: LESSON, subjectId: 's', studentGroupId: 'g' },
+          { masterLessonId: 'half', subjectId: 's2', studentGroupId: 'g2' },
+        ];
+      });
+      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON }]);
+      b.tx['calendarLesson']!['count']!.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+        asked = where;
+        return 1;
+      });
+    });
+    expect(asked).toEqual({
+      startsAt: { gte: expect.any(Date) },
+      teachers: { some: { teacherId: TO } },
+      OR: [
+        { masterLessonId: { in: [LESSON] }, masterLesson: { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: TO } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: TO } }] }] } },
+        { masterLessonId: null, subjectId: 's2', studentGroupId: 'g2' },
+      ],
+    });
   });
 
   it('refuses a caller without a school', async () => {

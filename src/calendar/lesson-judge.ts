@@ -84,6 +84,8 @@ export type LessonRefusalReason =
   /** A rast of the class's years, and "Max lektioner per dag": the machine's proposals are refused them, a person's own change is told (day-rules-judge.ts). */
   | 'RAST'
   | 'DAY_CAP'
+  /** A day left with no lesson before a rast that asks for one (board-rast-before.ts): the machine's proposals are refused it, a person's own change is warned. */
+  | 'RAST_BEFORE'
   /** The post's ämnesfördelning or a teacher's day made worse: the machine's proposals are refused it (common/week-rules.ts), a person's own change is warned. */
   | 'DISTRIBUTION'
   | 'TEACHER_DAY_MINUTES'

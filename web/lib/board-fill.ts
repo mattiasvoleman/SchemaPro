@@ -41,7 +41,7 @@ export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
 /** The board rules `stoppedBy` names that the page has words for (the gateway's HardCode without CLASH; board-fill.contract.test.ts). */
-export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "OTHER_SCHOOL", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS"] as const;
+export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "RAST_BEFORE", "OTHER_SCHOOL", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS"] as const;
 export type FillStoppingRule = (typeof FILL_STOPPING_RULES)[number];
 
 /** The rules of a left brick the page has a word for: a newer gateway's rule is left out and not said as a key. */
@@ -294,8 +294,8 @@ export const BOARD_ROOM_NOT_ALLOWED = "BOARD_ROOM_NOT_ALLOWED";
 
 /** What a refused "Ta in" is, for the dialog to say and to offer the way on. */
 export type FillFailure =
-  /** The grundschema is not the one the proposal was made on: ask again. */
-  | { kind: "STALE" }
+  /** The grundschema is not the one the proposal was made on: ask again. `rules`: the lessons are, and a rule, a rast or a class list is not. */
+  | { kind: "STALE"; rules?: true }
   /** The judge refused a time it let through when the proposal was made (somebody laid something since): ask again. */
   | { kind: "REFUSED" }
   /**
@@ -308,7 +308,7 @@ export type FillFailure =
 
 export function fillFailureOf(error: unknown): FillFailure {
   if (!(error instanceof ApiError)) return { kind: "OTHER" };
-  if (error.code === BOARD_FILL_STALE) return { kind: "STALE" };
+  if (error.code === BOARD_FILL_STALE) return error.params?.["reason"] === "RULES" ? { kind: "STALE", rules: true } : { kind: "STALE" };
   if (error.code === MASTER_LESSON_REFUSED || error.code === BOARD_ROOM_NOT_ALLOWED) return { kind: "REFUSED" };
   if (error.status === 0 || error.status === 502 || error.status === 504) return { kind: "UNKNOWN" };
   return { kind: "OTHER" };

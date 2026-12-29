@@ -762,6 +762,7 @@ describe('the words of a closed start', () => {
     GRADE_RULE: true,
     RAST: true,
     DAY_CAP: true,
+    RAST_BEFORE: true,
     OTHER_SCHOOL: true,
     DISTRIBUTION: true,
     TEACHER_DAY_MINUTES: true,

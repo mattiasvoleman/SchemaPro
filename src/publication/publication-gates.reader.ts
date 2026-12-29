@@ -3,12 +3,15 @@ import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { EXEMPTION_WORDS, exemptionsOf } from '../calendar/lesson-exemption';
 import { capWeeksFor, capWeeksOfYear, isDatedLesson, mostOnDay, type CapWeek } from '../calendar/board-day-cap';
+import { askedStretchesOf, asksALessonBefore, lessonBeforeLost } from '../calendar/board-rast-before';
 import { rastBlocksOf, rastHit } from '../calendar/board-rasts';
 import { gradeNumberingOf } from '../calendar/lesson-judge';
 import { runsBetween } from '../calendar/lesson-recurrence';
 import { readLunchBreakRule } from '../calendar/lunch-break-reads';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
+import { halfPairs, type GroupHalf } from '../common/class-halves';
+import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
 import { lessonsBesidePost, mostLessonsInAWeek, type SharedWeeks } from '../optimization/lessons-beside-post';
@@ -16,6 +19,8 @@ import { coveringGroups, lessonKindOf } from '../optimization/locked-coverage';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { readUnstaffedRequirements } from '../staffing/unstaffed-requirements';
 import { readBoardFacts } from '../swaps/board-rules';
+import { frameWindow } from '../swaps/swap-gaps';
+import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import { CURRENT, readHomeClassesOf, readHomePupils, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import type { GateEntry, GateFinding } from './publication-gates';
 
@@ -534,8 +539,9 @@ export async function lunchBreakFinding(
 }
 
 /**
- * PUB_RAST and PUB_DAY_CAP: the lessons of the week that is published that lie on a rast of their class's years, and the class-days that hold more lessons than the school's Max lektioner per
- * dag. Each lesson and each day is named with its group, so that the page can open that group's week. A locked lesson counts as any other: Generera does not move it, and says nothing of a rast.
+ * PUB_RAST, PUB_DAY_CAP and PUB_RAST_BEFORE: the lessons of the week that is published that lie on a rast of their class's years, the class-days that hold more lessons than the school's Max
+ * lektioner per dag, and those with a lesson after a rast that asks for one before it and none before it (board-rast-before.ts, as Generera holds it: a class's day holds the lessons of every
+ * group that shares a pupil with it). Each lesson and each day is named with its group, so that the page can open that group's week. A locked lesson counts as any other: Generera does not move it, and says nothing of a rast.
  * The board's reading of both rules (board-rasts.ts, board-day-cap.ts), of the lessons a publication writes and no förläggning, as the lunch break's check reads them. A school with no rast
  * and no maximum is asked nothing more than those two questions.
  */
@@ -546,7 +552,7 @@ export async function dayRulesFindings(
   schoolId: string,
   range: { from: string; to: string },
 ): Promise<GateFinding[]> {
-  const rasts = await tx.rast.findMany({ where: { schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true } });
+  const rasts = await tx.rast.findMany({ where: { schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, requiresLessonBefore: true } });
   const cap = (await tx.lunchSetting.findUnique({ where: { schoolId }, select: { maxLessonsPerDayPerGroup: true } }))?.maxLessonsPerDayPerGroup ?? null;
   if (rasts.length === 0 && cap === null) return [];
 
@@ -592,12 +598,19 @@ export async function dayRulesFindings(
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
     }
-    const { spans } = await readBoardFacts(tx, {
+    // The rule of a lesson before a rast is the CLASS's, as the generator asks it: every class of the year, whether or not a lesson names it. Its halves are read beside it, for who is in
+    // none of them is a question about all of them.
+    const yearGroups = asksALessonBefore(rasts) ? await tx.studentGroup.findMany({ where: { academicYearId }, select: { id: true, name: true, kind: true, halfOfId: true } }) : [];
+    const classes = yearGroups.filter((group) => group.kind === 'CLASS');
+    const groupIds = [
+      ...new Set([...lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)), ...classes.map((group) => group.id), ...yearGroups.filter((group) => group.halfOfId !== null).map((group) => group.id)]),
+    ];
+    const { spans, frames } = await readBoardFacts(tx, {
       academicYearId,
       schoolId,
       basis,
       gradeNumbering: await gradeNumberingOf(tx, academicYearId),
-      groupIds: [...new Set(lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)))],
+      groupIds,
       weekday: 1,
     });
     const entries: GateEntry[] = [];
@@ -611,6 +624,29 @@ export async function dayRulesFindings(
       }
     }
     findings.push({ code: 'PUB_RAST', count: entries.length, entries });
+
+    if (asksALessonBefore(rasts)) {
+      const sharers = await sharersOfGroups(tx, basis, groupIds, yearGroups);
+      const lunch = lunchRuleOfSetting(await tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }));
+      const servings = lunch === null ? [] : (await readLunchYear(tx, { academicYearId, schoolId })).servings.map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes }));
+      const missing: Array<{ groupId: string; name: string; day: number; rast: string }> = [];
+      for (const { id: groupId, name } of classes) {
+        const span = spans.get(groupId);
+        if (!span) continue;
+        const members = sharers.get(groupId) ?? new Set([groupId]);
+        for (const weekday of [1, 2, 3, 4, 5]) {
+          const stretches = askedStretchesOf({ rasts, years: { min: span[0], max: span[1] }, dayOfWeek: weekday, frame: frameWindow(frames, span, weekday), lunch, servings });
+          if (stretches.length === 0) continue;
+          const held = lessons
+            .filter((lesson) => lesson.day === weekday && lesson.groups.some((group) => members.has(group.id)))
+            .map((lesson) => ({ id: lesson.id, dayOfWeek: lesson.day, startMinutes: lesson.start, endMinutes: lesson.end, recurrence: lesson.recurrence, startDate: lesson.startDate, endDate: lesson.endDate }));
+          const lost = lessonBeforeLost(stretches, [], held, { startDate: range.from, endDate: range.to });
+          if (lost) missing.push({ groupId, name, day: weekday, rast: lost.rast });
+        }
+      }
+      const rows = missing.sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.day - b.day).map((found): GateEntry => ({ label: `${found.name}, ${WEEKDAY[found.day]}: ingen lektion före ${found.rast}`, groupId: found.groupId }));
+      findings.push({ code: 'PUB_RAST_BEFORE', count: rows.length, entries: rows });
+    }
   }
 
   if (cap !== null) {
@@ -642,6 +678,26 @@ export async function dayRulesFindings(
     findings.push({ code: 'PUB_DAY_CAP', count: entries.length, entries });
   }
   return findings;
+}
+
+/** group -> itself, every group of `groupIds` that holds a pupil of it, and what the halves of a class add before its pupils are placed (class-halves.ts). */
+async function sharersOfGroups(tx: PrismaClient, basis: RosterBasis, groupIds: readonly string[], groups: readonly GroupHalf[]): Promise<Map<string, Set<string>>> {
+  const { home, teaching } = await new ConflictReads().pupilsOf(tx, basis, groupIds);
+  const groupsOf = new Map<string, Set<string>>();
+  const membersOf = new Map<string, Set<string>>();
+  const hold = (studentId: string, groupId: string) => {
+    (groupsOf.get(studentId) ?? groupsOf.set(studentId, new Set()).get(studentId)!).add(groupId);
+    (membersOf.get(groupId) ?? membersOf.set(groupId, new Set()).get(groupId)!).add(studentId);
+  };
+  for (const row of home) if (row.studentGroupId) hold(row.id, row.studentGroupId);
+  for (const row of teaching) hold(row.studentId, row.studentGroupId);
+  const sharers = new Map<string, Set<string>>(groupIds.map((id) => [id, new Set([id])]));
+  for (const held of groupsOf.values()) for (const one of held) for (const other of held) sharers.get(one)?.add(other);
+  for (const [first, second] of halfPairs(groups, membersOf, groupsOf)) {
+    sharers.get(first)?.add(second);
+    sharers.get(second)?.add(first);
+  }
+  return sharers;
 }
 
 /** PUB_LUNCH_NOT_SET: the publish dialog's old warning, now a named check. */

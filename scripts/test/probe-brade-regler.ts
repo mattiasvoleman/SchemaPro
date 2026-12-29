@@ -26,6 +26,8 @@
  *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
  *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *   (br-12) en återställd version som lägger en lektion på rasten och för en dag över taket säger båda i svaret och nekas inte; en återställning som inte för in något nytt säger ingenting.
+ *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
+ *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -497,6 +499,109 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     }
     const reads = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [s, t9.id])).n;
     assert.ok(reads >= 1, 'no read of t9’s post was recorded');
+  });
+
+  await check('(br-13) a rast that asks for a lesson before it is held by what the board proposes, warned on a person’s own change, and listed by Kontroll', async () => {
+    // The last step: the tick stands on the rast for every class of the school from here on.
+    await owner.query(`UPDATE "Rasts" SET "requiresLessonBefore" = true WHERE "schoolId" = $1`, [s]);
+    const g7e = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7G', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    await person('pupil7g', 'STUDENT', undefined, g7e);
+    const [t9, t10] = [await person('t12', 'TEACHER'), await person('t13', 'TEACHER')];
+    const [hemkunskap, musik, teknik, media] = [await subject('BR Biologi'), await subject('BR Fysik'), await subject('BR Geografi'), await subject('BR Media')];
+    const stands = async (subjectId: string, teacherId: string, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, $6, $7, false, false, now()) RETURNING id`,
+          [s, year, subjectId, g7e, teacherId, from, to],
+        )
+      ).id;
+    // Monday: one lesson before the break and one after it. The other days are empty.
+    const before = await stands(hemkunskap, t9.id, '08:00', '09:00');
+    const after = await stands(musik, t10.id, '10:00', '11:00');
+
+    const kindAt = async (lessonId: string, day: number, at: number): Promise<string> => {
+      const times = await possible.possibleTimes({ lessonId, days: [day], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+      const found = times.days.find((entry) => entry.dayOfWeek === day)!.runs.find((entry) => entry.fromMinutes <= at && at <= entry.toMinutes);
+      return found ? `${found.kind}${found.code ? `:${found.code}` : ''}` : 'NOTHING';
+    };
+    assert.equal(await kindAt(after, 2, 13 * 60), 'CLOSED:RAST_BEFORE', 'Tuesday has no lesson before the break');
+    assert.equal((await kindAt(after, 2, 8 * 60)).startsWith('CLOSED'), false, 'before the break it is the lesson asked for');
+    assert.equal(await kindAt(before, 3, 8 * 60), 'CLOSED:RAST_BEFORE', 'Monday would keep the lesson after the break and none before it');
+
+    const stood = await slotOf(after);
+    const refused = await refusedFor(swaps.apply({ lessonId: after, moves: [{ lessonId: after, from: { dayOfWeek: stood.day, startTime: stood.start, endTime: stood.end }, to: { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' } }] } as never, admin));
+    assert.equal(refused.code, 'SWAP_BREAKS_BOARD_RULE', refused.text || 'was let through');
+    assert.match(refused.text, /"rule":"RAST_BEFORE"/);
+    assert.deepEqual(await slotOf(after), stood, 'nothing was written');
+
+    const warned = (warnings: ReadonlyArray<{ code?: string; params?: unknown }> | undefined) => paramsOf(warnings, 'NO_LESSON_BEFORE_RAST');
+    const dryRun = await massEdit.edit({ items: [{ lessonId: after, patch: { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' } }], dryRun: true } as never, admin);
+    assert.deepEqual(warned(dryRun.lessons[0]!.warnings), { className: 'BR 7G', day: 2, rast: 'Förmiddagsrast' });
+    const together = await massEdit.edit(
+      {
+        items: [
+          { lessonId: before, patch: { dayOfWeek: 2, startTime: '08:00', endTime: '09:00' } },
+          { lessonId: after, patch: { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' } },
+        ],
+        dryRun: true,
+      } as never,
+      admin,
+    );
+    assert.deepEqual(together.lessons.map((lesson) => warned(lesson.warnings)), [undefined, undefined], 'the finished week has a lesson before the break');
+
+    const moved = await masters.update(after, { dayOfWeek: 2, startTime: '13:00', endTime: '14:00' }, admin);
+    assert.deepEqual(warned(moved.warnings), { className: 'BR 7G', day: 2, rast: 'Förmiddagsrast' });
+    const preview = await publications.preview({ academicYearId: year } as never, admin);
+    const gate = preview.gates.find((entry) => entry.code === 'PUB_RAST_BEFORE');
+    assert.ok(gate, JSON.stringify(preview.gates.map((entry) => entry.code)));
+    const mine = gate!.items.filter((entry) => entry.groupId === g7e);
+    assert.equal(mine.length, 1, JSON.stringify(gate!.items));
+    assert.match(mine[0]!.label, /^BR 7G, .*: ingen lektion före Förmiddagsrast$/);
+    const back = await masters.update(after, { dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }, admin);
+    assert.equal(warned(back.warnings), undefined);
+
+    // Each post in a subject the class has no lesson of: a standing lesson would be counted as the post's own, and leave no brick.
+    const postOf = async (subjectId: string, teacherId: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now()) RETURNING id`,
+          [s, year, subjectId, g7e, teacherId],
+        )
+      ).id;
+    const brickOf = async (postId: string) => (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === postId)!;
+    // A teacher who can Wednesday from 10:00 and no other time: the brick has times after the break only, on a day with nothing before it.
+    const t11 = await person('t14', 'TEACHER');
+    for (const day of [1, 2, 3, 4, 5]) {
+      await owner.query(
+        `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "userId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'TEACHER', $2, $3, '00:00', $4, 'UNAVAILABLE', now())`,
+        [s, t11.id, day, day === 3 ? '10:00' : '23:00'],
+      );
+    }
+    const late = await postOf(teknik, t11.id);
+    const lateBrick = await brickOf(late);
+    const none = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: late, teacherId: t11.id, minutes: 60, nth: lateBrick.nth }] } as never, admin);
+    assert.equal(none.placed.length, 0, JSON.stringify(none.placed));
+    assert.ok(none.left[0]!.stoppedBy?.includes('RAST_BEFORE'), JSON.stringify(none.left[0]));
+    // By hand the same time goes, and says so. Taken away again, so that the class stands as it did.
+    const byHand = await tray.lay({ academicYearId: year, postId: late, teacherId: t11.id, minutes: 60, partKey: lateBrick.partKey, dayOfWeek: 3, startTime: '13:00', roomId: null } as never, admin);
+    assert.deepEqual(warned(byHand.lesson.warnings), { className: 'BR 7G', day: 3, rast: 'Förmiddagsrast' });
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [byHand.lesson.id]);
+
+    const free = await postOf(media, t9.id);
+    const freeBrick = await brickOf(free);
+    const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: free, teacherId: t9.id, minutes: 60, nth: freeBrick.nth }] } as never, admin);
+    assert.equal(proposal.placed.length, 1, JSON.stringify(proposal.left));
+    assert.ok(proposal.placed[0]!.startMinutes + 60 <= 9 * 60 + 40, `an empty day takes it before the break: ${JSON.stringify(proposal.placed[0])}`);
+    const clockOf = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+    const item = (day: number, at: string) => ({ academicYearId: year, basis: proposal.basis, items: [{ key: proposal.placed[0]!.key, dayOfWeek: day, startTime: at, roomId: null }] }) as never;
+    const count = async () => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "studentGroupId" = $1`, [g7e])).n;
+    const stale = await refusedFor(fill.apply(item(4, '13:00'), admin));
+    assert.equal(stale.code, 'BOARD_FILL_STALE', stale.text || 'was let through');
+    assert.equal(await count(), 2, 'nothing was written');
+    await fill.apply(item(proposal.placed[0]!.dayOfWeek, clockOf(proposal.placed[0]!.startMinutes)), admin);
+    assert.equal(await count(), 3);
   });
 }
 

@@ -1,4 +1,4 @@
-import type { RastRow } from '../calendar/rasts-for-span';
+import { asksALessonBefore, type AskingRast } from '../calendar/board-rast-before';
 import { readLunchYear } from '../common/lunch-year-reads';
 import type { PlacementLock } from '../common/placement-locks';
 import { NotFoundException } from '@nestjs/common';
@@ -118,7 +118,7 @@ export interface SwapData {
   /** The school's servings (lunchsittningar), read when the school has a lunch rule: with the classes' years, when each class eats (class-lunch.ts). */
   servings: SwapFrame[];
   /** The school's raster, which a proposal lays no lesson on (calendar/board-rasts.ts). Absent: none, as a world built by hand in a spec. */
-  rasts?: RastRow[];
+  rasts?: AskingRast[];
   /** "Max lektioner per dag" (LunchSettings), which a proposal brings no day past (calendar/board-day-cap.ts). Absent or null: no cap. */
   maxLessonsPerDay?: number | null;
   /** Only the teachers who have a rule of their day, caps and the post's limits. */
@@ -249,7 +249,7 @@ export async function readSwapData(
       }),
       tx.rast.findMany({
         where: { schoolId },
-        select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
+        select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, requiresLessonBefore: true },
       }),
     ]);
 
@@ -376,7 +376,7 @@ export async function readSwapData(
   // A post's ämnesfördelning and a teacher's day count a förläggning that is not written in yet, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
   // of either of these two and neither of those reads them here, and a school with none of the four reads nothing.
   const weekRules = hasWeekRules(snapshotPosts, teacherRules);
-  const placed = lunchYear === null && weekRules ? (await readLunchYear(tx, { academicYearId, schoolId })).placements : placementLocks;
+  const placed = lunchYear === null && (weekRules || asksALessonBefore(rastRows)) ? (await readLunchYear(tx, { academicYearId, schoolId })).placements : placementLocks;
 
   return {
     schoolId,

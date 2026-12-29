@@ -7,6 +7,7 @@ import { HttpExceptionFilter } from '../common/filters/http-exception.filter';
 import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_SENTENCE, MassEditService, massEditTimeoutMs } from './mass-edit.service';
 import { MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CO_CAP, MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
 import * as lunchReads from './lunch-break-reads';
+import * as weekRulesOfAWrite from '../swaps/week-rules-of-a-write';
 import { holdsTheYearExclusively } from '../optimization/regeneration-lock';
 
 /**
@@ -142,6 +143,30 @@ describe('MassEditService', () => {
     expect(calls).toEqual(['version', 'write']);
     expect(statements).toEqual(['SAVEPOINT mass_edit_1', 'RELEASE SAVEPOINT mass_edit_1']);
     expect(result).toMatchObject({ going: 1, clashing: 0, versionId: 'v-1', dryRun: false });
+  });
+
+  it('asks of the finished week whether a class is left with no lesson before a rast that asks for one: once, of every lesson written and where each stood (L2c)', async () => {
+    const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 4, rast: 'Rasten' } };
+    const spy = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+    try {
+      const { service, masters } = build([row(L1, 8), row(L2, 9, { isParked: true })], writes({}));
+      const result = await service.edit(dto([{ lessonId: L1, patch: { startTime: '13:00', endTime: '14:00' } }, { lessonId: L2, patch: { isParked: false, dayOfWeek: 4 } }]), user);
+      // No lesson's own write asks: the week between two of them says nothing of the finished one.
+      expect(masters.updateIn.mock.calls.map((call) => call[5])).toEqual([{ rastByCaller: true }, { rastByCaller: true }]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [, , yearId, written, stood] = spy.mock.calls[0]!;
+      expect(yearId).toBe(YEAR);
+      expect(written.map((lesson) => lesson.id).sort()).toEqual([L1, L2]);
+      // The lesson lifted off the tray stood nowhere.
+      expect(stood).toEqual(new Map([[L1, { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }]]));
+      // Said once, on the lesson that lands on the day it names.
+      expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.warnings ?? []]).sort()).toEqual([
+        [L1, []],
+        [L2, [warning]],
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   describe('the plans of the keys (E9, L-1, g580)', () => {
@@ -788,6 +813,28 @@ describe('MassEditService', () => {
         { lessonId: L1, status: 'APPLIED', card: true, warnings: [{ code: 'BLOCK_SPLIT' }], lockedByMove: true, lockedLessonIds: [L1, L2, OTHER], followedLessonIds: [FOLLOWED] },
         { lessonId: L2, status: 'APPLIED', card: true, lockedByMove: true },
       ]);
+    });
+
+    it('leaves the rast’s question to the request: the card’s move is told not to ask, and its lessons stood on the card’s one time (L2c)', async () => {
+      const spy = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([]);
+      try {
+        const move = jest.fn(async () => moved());
+        const { service } = cardWorld(move);
+        await service.edit(dto([hour(L1), hour(L2)]), user);
+        expect((move.mock.calls[0] as unknown[])[5]).toEqual({ rastByCaller: true });
+        const stood = { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 };
+        expect(spy.mock.calls.map((call) => [call[3].map((lesson) => lesson.id), call[4]])).toEqual([
+          [
+            [L1, L2],
+            new Map([
+              [L1, stood],
+              [L2, stood],
+            ]),
+          ],
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('puts a card back as a card: the lessons\' own patches, expecting what the move gave, and what it took along, let join and locked said on the first (the undo goes through the same road)', async () => {

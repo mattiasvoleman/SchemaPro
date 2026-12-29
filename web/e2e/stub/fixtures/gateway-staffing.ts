@@ -118,6 +118,10 @@ export const staffingRoutes: GatewayRoute[] = [
   }),
 
   // Rastvaktsschema (supervision.ts): the areas, and a year's schedule, the administrator's.
+  // Överlämna (/admin/staffing/handover): no run and nothing ahead, so the page shows its form.
+  route("GET", "/api/v1/teacher-handovers", ({ person }) => refusal(person, ADMIN_ONLY) ?? { run: null }),
+  route("GET", "/api/v1/teacher-handovers/upcoming", ({ person }) => refusal(person, ADMIN_ONLY) ?? { posts: [] }),
+  route("GET", "/api/v1/teacher-handovers/history", ({ person }) => refusal(person, ADMIN_ONLY) ?? { changes: [] }),
   route("GET", "/api/v1/supervision-areas", ({ person }) => refusal(person, ADMIN_ONLY) ?? SUPERVISION_AREAS),
   route("GET", "/api/v1/supervision-rota", ({ person, query }) => {
     const refused = refusal(person, ADMIN_ONLY);
