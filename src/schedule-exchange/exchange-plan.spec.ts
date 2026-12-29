@@ -419,7 +419,7 @@ describe('matchExisting and changesOf', () => {
 });
 
 describe('deriveRequirements', () => {
-  const fin = (over: Partial<FinalLesson> = {}): FinalLesson => ({ groupId: 'g-7a', subjectId: 's-ma', teacherId: 't-abe', coTeacherId: null, startMin: 490, endMin: 550, weeks: 'ALL', from: null, to: null, block: null, ...over });
+  const fin = (over: Partial<FinalLesson> = {}): FinalLesson => ({ groupId: 'g-7a', extraGroupIds: [], subjectId: 's-ma', teacherId: 't-abe', coTeacherId: null, startMin: 490, endMin: 550, weeks: 'ALL', from: null, to: null, block: null, ...over });
   const touched = new Set(['g-7a|s-ma', 'g-7a|s-sv', 'g-7b|s-ma']);
 
   it('derives a post from the lessons: how many, how long, who', () => {
@@ -427,6 +427,28 @@ describe('deriveRequirements', () => {
     expect(warnings).toEqual([]);
     expect(plans).toHaveLength(1);
     expect(plans[0]).toMatchObject({ action: 'CREATE', groupName: '7A', subjectName: 'Matematik', lessonsPerWeek: 3, minutesPerLesson: 60, lessonLengths: [60, 60, 40], teacherId: 't-abe', recurrence: 'ALL' });
+  });
+
+  it('counts a lesson read with another class in that class’s post too, the teacher from the class’s own lessons (samläsning)', () => {
+    // 7A's Monday lesson, which 7B is read with, and 7B's own.
+    const shared = fin({ extraGroupIds: ['g-7b'], teacherId: 't-abe' });
+    const own = fin({ groupId: 'g-7b', startMin: 600, endMin: 640, teacherId: 't-blu' });
+    const { plans, warnings } = deriveRequirements([shared, own], context(), touched);
+    expect(warnings).toEqual([]);
+    expect(plans.map((plan) => [plan.groupName, plan.lessonsPerWeek, plan.lessonLengths, plan.teacherId])).toEqual([
+      ['7A', 1, [], 't-abe'],
+      ['7B', 2, [60, 40], 't-blu'],
+    ]);
+  });
+
+  it('derives no post for a class that only sits another’s lesson, and leaves out one that runs other weeks than the class’s own (samläsning)', () => {
+    const alone = deriveRequirements([fin({ extraGroupIds: ['g-7b'] })], context(), touched);
+    expect(alone.plans.map((plan) => plan.groupName)).toEqual(['7A']);
+    const other = deriveRequirements([fin({ extraGroupIds: ['g-7b'], weeks: 'ODD' }), fin({ groupId: 'g-7b', startMin: 600, endMin: 660 })], context(), touched);
+    expect(other.plans.map((plan) => [plan.groupName, plan.action, plan.lessonsPerWeek])).toEqual([
+      ['7A', 'CREATE', 1],
+      ['7B', 'CREATE', 1],
+    ]);
   });
 
   it('leaves lengths empty when every lesson is as long as the next, and carries weeks and period', () => {
@@ -503,7 +525,7 @@ describe('planFingerprint', () => {
     expect(planFingerprint([row({ ref: 'rad 3' })], [])).not.toBe(base);
     expect(planFingerprint([row({ resolved: resolved({ room: 'Gymnastiksalen' }) })], [])).not.toBe(base);
     expect(planFingerprint([row({ resolved: null, action: 'REFUSED', refusals: [{ code: 'UNKNOWN_GROUP', params: {}, detail: '' }] })], [])).not.toBe(base);
-    const post = deriveRequirements([{ groupId: 'g-7a', subjectId: 's-ma', teacherId: null, coTeacherId: null, startMin: 490, endMin: 550, weeks: 'ALL', from: null, to: null, block: null }], context(), new Set(['g-7a|s-ma'])).plans;
+    const post = deriveRequirements([{ groupId: 'g-7a', extraGroupIds: [], subjectId: 's-ma', teacherId: null, coTeacherId: null, startMin: 490, endMin: 550, weeks: 'ALL', from: null, to: null, block: null }], context(), new Set(['g-7a|s-ma'])).plans;
     expect(planFingerprint([row()], post)).not.toBe(base);
   });
 });
