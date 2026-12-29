@@ -79,6 +79,7 @@ import { teacherWhere, teacherWhereAnd } from '../staffing/teaching-staff';
 import { IMPORT_TIMPLAN_TOO_LARGE, LOCAL_TIMPLAN_NOT_FOUND } from '../common/problems';
 import { IMPORT_ROW_NUMBERS_MISMATCH } from '../common/kept-sentences';
 import { createBreather } from '../common/breather';
+import { refuseWhileHandoverRuns } from '../teacher-handover/teacher-handover.running';
 
 /**
  * Everything a timplan row states about a requirement — that is, every column
@@ -1885,6 +1886,9 @@ export class ImportService {
         where: { academicYearId: dto.academicYearId },
         select: { id: true, name: true },
       });
+      // The file writes who teaches the year's posts: not between two steps of a handover. A year with classes is one the school can read, and only such a year is
+      // claimed; no post is written in one without.
+      if (groups.length > 0) await refuseWhileHandoverRuns(tx, dto.academicYearId);
       const groupByName = new Map(
         groups.map((group) => [this.normalizeName(group.name), group.id]),
       );

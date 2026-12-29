@@ -57,6 +57,7 @@ import {
 } from './exchange-plan';
 import { ACADEMIC_YEAR_NOT_FOUND, IMPORT_NO_ROW_FITS_THE_YEAR, IMPORT_UNREADABLE, UNKNOWN_FORMAT } from '../common/problems';
 import { insertInPieces } from '../common/insert-pieces';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 
 /** The problem `code` of an apply whose file or school moved since the preview. */
 export const IMPORT_PLAN_CHANGED = 'IMPORT_PLAN_CHANGED';
@@ -260,6 +261,8 @@ export class ScheduleExchangeService {
         // import takes longer than that. Taken before anything is read, so the plan is of the
         // year as it stays until commit.
         await lockYearForRegeneration(tx, dto.academicYearId);
+        // A handover writes this year's posts and lessons step by step.
+        if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
         const plan = await this.plan(tx, user, dto, true);
         if (plan.fingerprint !== dto.fingerprint) {
           throw new ConflictException({

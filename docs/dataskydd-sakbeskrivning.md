@@ -139,7 +139,7 @@ Schemat har nu **191 modeller**, sju fler än de 184 som avsnitt 3 och 6.2 byggd
 
 Koden håller en lista över varje tabell som kan ha en rad om en person: `SUBJECT_ACCESS` i `src/school-export/person-tables.ts`, en post för varje tabell i inventeringen över vad som följer med när en person tas bort, och ett prov (`person-tables.spec.ts`) faller när en tabell läggs till utan att någon bestämt vad som gäller. Den listan är det här dokumentets fullständiga svar på frågan vilka tabeller som bär uppgifter om en person; 3.1 och 3.2 beskriver innehållet bara för en del av dem. Tabellen nedan är gjord ur koden 2026-12-12 på `0ca2717a7`, med raden för `FixedCleaningDecisions` som P3b lade till och de tre raderna för överlämningen (20270413090000): **108 poster**, varav 8 har en egen fil i utdraget, 89 är rader som personen står i genom en kolumn eller en nyckel, 6 är avgjorda som utan person på raden (en), utan någon roll som kan läsa dem (tre) eller som redan har sina uppgifter i utdraget på annat håll (två: `OutboundNotices` och `PublishedLessons`), och 5 är personens eget konto, som namnges i README men inte tas med. Att en tabell står här säger att en rad i den kan handla om en person, inte att den håller en känslig uppgift: vad den håller står i schemat.
 
-Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet (utom i den här tabellen och i avsnitt 14, som bara säger vad som lästs om): ett streck betyder att tabellen inte är beskriven med innehåll här (K1), vilket gäller 62 av 108. Hållningen till vad som tas ur andras utdrag står i 10.1. Provet i `src/docs-say-what-the-code-does.spec.ts` håller tabellen mot `SUBJECT_ACCESS`: varje tabell i koden står här, ingen annan, och antalet stämmer.
+Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet (utom i den här tabellen och i avsnitt 14, som bara säger vad som lästs om): ett streck betyder att tabellen inte är beskriven med innehåll här (K1), vilket gäller 59 av 108. Hållningen till vad som tas ur andras utdrag står i 10.1. Provet i `src/docs-say-what-the-code-does.spec.ts` håller tabellen mot `SUBJECT_ACCESS`: varje tabell i koden står här, ingen annan, och antalet stämmer.
 
 | Tabell | Hur registerutdraget tar den | Beskriven i |
 |---|---|---|
@@ -235,9 +235,9 @@ Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet 
 | `TeacherEmploymentLogs` | rader: personen står i `userId`, `actorId` (delar av raden töms i andras utdrag) | 3.1, 7.4, 8.4, 10.1, 13.3 |
 | `TeacherEmploymentPeriods` | rader: personen står i `userId` | – |
 | `TeacherEmployments` | rader: personen står i `userId` | 3.2 |
-| `TeacherHandoverPosts` | rader: personen står i `fromTeacherId`, `toTeacherId`, `beforeTeacherId`, `beforeCoTeacherId` | – |
-| `TeacherHandoverPostShares` | rader: personen står i `teacherId` | – |
-| `TeacherHandovers` | rader: personen står i `fromTeacherId`, `toTeacherId`, eller i listan `drivenBy` över den som tryckt | – |
+| `TeacherHandoverPosts` | rader: personen står i `fromTeacherId`, `toTeacherId`, `beforeTeacherId`, `beforeCoTeacherId` | 7.4, 8.3, 8.5 |
+| `TeacherHandoverPostShares` | rader: personen står i `teacherId` | 7.4, 8.3, 8.5 |
+| `TeacherHandovers` | rader: personen står i `fromTeacherId`, `toTeacherId`, eller i listan `drivenBy` över den som tryckt | 7.4, 8.3, 8.5 |
 | `TeacherPublicLabels` | rader: personen står i `userId` | – |
 | `TeacherReportingDays` | rader: personen står i `teacherId` | – |
 | `TeacherSubjectQualifications` | rader: personen står i `userId` | 3.2 |
@@ -547,6 +547,9 @@ Tre saker som inte är avgjorda av läsningen:
 | `GuardianStudentHistory` | Varje avslutad länk mellan vårdnadshavare och barn (bara id:n) | `CHANGE_LOGS` | `prisma/schema.prisma:5806-5822` |
 | `RetentionDecisions`, `GallringRuns` | Skolans gallringsbeslut (append-only) och nattens räknare | Ingen radering funnen | `prisma/schema.prisma:6205-6215`, `:6294-6310` |
 | `AttendanceSharingDecisions`, `LeaveDelegationDecisions`, `HuvudmanSchoolEvents` | Beslut och händelser, append-only | Ingen radering funnen | `prisma/schema.prisma:6043`, `:6072`, `:6434` |
+| `TeacherHandovers` | En överlämning av en lärares tjänst till en annan: vem den gick från och till, från vilket datum, hur den gick, och i `drivenBy` id:t på dem som tryckt *Starta*, *Fortsätt* eller *Ångra allt* | Följer läsåret (`ON DELETE CASCADE`); `drivenBy` töms, se 8.3 | `prisma/schema.prisma` (modellen `TeacherHandover`), `prisma/migrations/20270413090000_ett_agarbyte_har_ett_datum_och_ett_jobb/migration.sql` |
+| `TeacherHandoverPosts`, `TeacherHandoverPostShares` | Vad varje post var före överlämningen: vem som var lärare och medlärare och lärarandelarna. Lasten och lektionernas lärare före datumet räknas ur dem | Följer läsåret och posten; en person som tas bort lämnar raden med tomt id | samma fil |
+| `TeacherHandoverItems` | Vad körningen skrev och vad den lämnade, per post, lektion och kalenderrad: id:n på dem, rollerna före och efter, och varför något lämnades. **Ingen person**, varken id eller namn | Följer körningen och läsåret | samma fil |
 | `JobRuns`, `JobClaims` | Antal per jobb och dag; felklass, aldrig ett felmeddelande | 90 och 35 dagar | `prisma/schema.prisma:5967-5994` |
 
 **Det finns ingen samlad revisionslogg** över alla administratörers ändringar. Driftboken listar en sådan som en framtida förbättring och konstaterar att den ofta är ett upphandlingskrav (`docs/DEPLOYMENT.md:3688-3689`). Det finns i stället ett antal särskilda historiker, ovan.
@@ -599,6 +602,7 @@ Dessa körs oavsett skolans gallringsperioder och rör teknisk data och spår, i
 |---|---|---|
 | Schemaförslag (privata kandidater) | Efter 7 dagar | `prisma/migrations/20270224090000_jobbens_ovriga_dorrar_svarar_inte_en_inloggning/migration.sql:1719` |
 | Sökningar efter lärarval | När de avslutats i mer än 24 timmar | `prisma/migrations/20270227090000_en_sokning_efter_lararval_ar_ett_jobb_med_lease/migration.sql:252` |
+| Överlämningens lista över vem som tryckt (`TeacherHandovers.drivenBy`); körningen själv står kvar | 30 dagar efter att körningen slutat (för en ångrad: efter att den ångrats), och när överlämningens datum har passerat. Trycker någon *Fortsätt* eller *Ångra allt* därefter börjar listan om med den personen | `app.teacher_handover_sweep()`, anropad var minut (`src/teacher-handover/teacher-handover.sweep.ts`) |
 | Hela skolans export (zip-bitarna) | 72 timmar efter att filen byggts; databasen tillåter högst 14 dagar | `src/school-export/school-export.ts:12-14`, `prisma/migrations/20270114090000_hela_skolans_data_hamtas_som_en_tidsbegransad_fil/migration.sql:161` |
 | Exportens beställningsrad ("vem som tog en kopia"), **pausbar** | 13 månader efter att den avslutats, utom för en skola som pausat städningarna | `src/school-export/school-export.ts:16-17` |
 | Push-kvitton | 24 timmar | `prisma/migrations/20270224090000_jobbens_ovriga_dorrar_svarar_inte_en_inloggning/migration.sql:1349` |
@@ -634,6 +638,7 @@ Följande har inte någon gallring i koden som hittats. Det kan vara avsikten, m
 | Vad | Varför det är intressant | Källa |
 |---|---|---|
 | **Schemalagret:** lektioner, vem som undervisar och vilka elever som står på dem, i kalendern, huvudlektioner och sparade versioner | Gallring av närvaro lämnar lektionerna. "Undervisningstiden räknas på lektionerna, inte på närvaron." En elev som står på en lektion står kvar så länge lektionen finns. | `docs/manual/anvandarmanual.html` (7.4), `src/access-log/access-log.ts:94-101` |
+| Överlämningarna (`TeacherHandovers`, `TeacherHandoverPosts`, `TeacherHandoverPostShares`, `TeacherHandoverItems`) | Vem som hade en tjänst före ett visst datum. Raderna behövs för lasten och historiken så länge läsåret finns, och går bort med det. Inget slag gallrar dem. | `prisma/migrations/20270413090000_ett_agarbyte_har_ett_datum_och_ett_jobb/migration.sql` |
 | Lektionsloggar och vikarieanteckningar | "Nor is it gallrad yet: it is no retention kind", en uttalad lucka | `src/access-log/access-log.ts:246-250` |
 | `UserRoleChanges`, `UserDeactivations` | Inget slag hittat; följer med personen | `prisma/schema.prisma:566-620` |
 | Genereringskörningar (`OptimizationJobs`) | Ingen raderingsregel hittad; körningar som tappat sin process markeras bara som misslyckade. Raden bär id:t på den administratör som startade körningen (`actorId`, utan främmande nyckel) och, i json-kolumnerna `conflicts`, `notes`, `suggestions`, `conflictSummaryParams`, `errorParams` och `answer`, lärares `Users`-id (`subjectIds`, `teacherIds` och en delad posts lärare), också de utan främmande nyckel. Inget namn sparas där. Ingen kod som hittats rensar ett sådant id när läraren tas bort eller pseudonymiseras; id:t pekar då på en rad utan innehåll. Motorns svar (`answer`) tas bort efter 24 timmar, resten ligger kvar. | `prisma/migrations/20270222090000_en_generera_korning_har_en_lease_och_ett_lasar_hogst_en_aktiv/migration.sql:177-215`, `prisma/schema.prisma` (modellen `OptimizationJob`, kommentarerna vid `notes`, `suggestions` och `answer`), `src/common/removal-inventory.ts` (nämner inte tabellen) |

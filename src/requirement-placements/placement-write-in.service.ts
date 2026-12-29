@@ -19,6 +19,7 @@ import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-w
 import { tooCloseVerdict } from './placement-judge';
 import { RequirementPlacementsService } from './requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 
 /** What Skriv in förläggningarna says: what it wrote (or would), what it replaced, and what it left and why. */
 export interface PlacementWriteInResult {
@@ -142,6 +143,8 @@ export class PlacementWriteInService {
         if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         mode = await enterGrundschemaWrite(tx, schoolId);
         await lockYearForRegeneration(tx, academicYearId);
+        // It takes lessons away and writes them again: not between two steps of a handover.
+        if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
         const { plan, existing } = await this.planOf(tx, user, academicYearId);
         if (plan.creates.length === 0 && plan.deleteIds.length === 0) {
           return this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved: 0, safetyVersionId: null });

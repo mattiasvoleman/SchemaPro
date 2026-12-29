@@ -90,6 +90,8 @@ export const GRUNDSKOLA_2024 = { schoolForm: 'GRUNDSKOLA', appliesFromCohortTerm
 export function defaultRolloverRows(): Record<string, Row[]> {
   const subject = (id: string, name: string) => ({ id, name });
   return {
+    // Asked before the copy: a year is not copied in the middle of a handover.
+    teacherHandover: [],
     academicYear: [
       {
         id: IDS.yearA,

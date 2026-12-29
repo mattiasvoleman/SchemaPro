@@ -70,6 +70,7 @@ import {
 import { OptimizationProxyService, requirementName, type AnonMaps } from './optimization-proxy.service';
 import { weekBasisOf, withWeekBasis } from './staffing-week';
 import { lockApplyYearKey } from './regeneration-lock';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { canonicalShares } from '../common/lesson-shares';
 import { carryPlacementTeachers } from '../requirement-placements/placement-teachers';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID, STAFFING_REQUIREMENT_OUTSIDE_YEAR, STAFFING_REQUIREMENT_TWICE, STAFFING_TEACHER_NOT_STAFF, STAFFING_TEACHER_NULL_OUTSIDE_UNDO, STAFFING_TEACHER_UNCHANGED } from '../common/problems';
@@ -621,6 +622,8 @@ export class StaffingProposalService {
     const result = await this.prisma.withRls(user, async (tx) => {
       // At most 5 s: a schemaförslag apply holds this key too (regeneration-lock.ts).
       await lockApplyYearKey(tx, 'staffing-proposal', dto.academicYearId);
+      // A handover between two teachers writes posts under the same key, one step at a time: the proposal is not written between two of them (V2b2).
+      if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
       const people = [
         ...new Set(
           dto.changes.flatMap((change) => [change.fromTeacherId, change.toTeacherId]).filter((id): id is string => id !== null),

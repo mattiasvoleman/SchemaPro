@@ -30,6 +30,7 @@ import { reapplyActiveBatches } from './cancellation-batches.service';
 import { readDraftMasters, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
 import { rearrangedLessons, scopeOfLaid, type LaidLesson } from './rearranged-lessons';
 import { claimYearPublication, enterGrundschemaWrite, enterPublication } from './publish-mode';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import {
   DEFAULT_GATE_POLICY,
   GATE_POLICY_KEYS,
@@ -552,6 +553,8 @@ export class PublicationsService {
   }> {
     // Before anything is read: whoever gets it reads what the publication before it committed (publish-mode.ts). The preview writes nothing that stays.
     if (!options.dryRun) await claimYearPublication(tx, schoolId, dto.academicYearId);
+    // A publication in the middle of a handover would give the families half of it (V2b2). The preview says nothing about it: it publishes nothing.
+    if (!options.dryRun && (await yearHasRunningHandover(tx, dto.academicYearId))) throw teacherHandoverRunning();
     const context = await this.contextOf(tx, schoolId, dto);
     if (options.expectedDigest && options.expectedDigest !== context.digest) {
       throw new ConflictException({
@@ -794,6 +797,7 @@ export class PublicationsService {
           // The first statement, as every grundschema writer's (publish-mode.ts). The mode read above was read before the lock: a switch committed while this waited for it stands.
           if ((await enterGrundschemaWrite(tx, schoolId)) === 'DRAFT') throw publishesThroughDraft();
           await claimYearPublication(tx, schoolId, dto.academicYearId);
+          if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
           const year = await this.requireYear(tx, dto.academicYearId);
           const window = publishWindow(year, dto);
           let gates: GateItem[] = [];

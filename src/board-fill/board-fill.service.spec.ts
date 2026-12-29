@@ -578,6 +578,17 @@ describe('BoardFillService', () => {
       expect(masters.updateIn).not.toHaveBeenCalled();
     });
 
+    it('refuses a Ta in while a handover of the year is going with 409 TEACHER_HANDOVER_ACTIVE, and writes and saves nothing', async () => {
+      const dto = { academicYearId: YEAR, basis: await basisNow(), items: items() };
+      tx['teacherHandover']!['count']!.mockResolvedValue(1);
+
+      const error = await service.apply(dto, asAdmin).catch((thrown: unknown) => thrown);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: 'TEACHER_HANDOVER_ACTIVE' });
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+      expect(tray.writeBrick).not.toHaveBeenCalled();
+    });
+
     describe('while a Generera of the year goes (g697)', () => {
       const run = (over: Record<string, unknown> = {}) => ({ status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), createdAt: new Date(), ...over });
 

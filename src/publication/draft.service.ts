@@ -28,6 +28,7 @@ import {
   type PublishedMaster,
 } from './published-grundschema';
 import { enterPublication, publishModeOf } from './publish-mode';
+import { schoolHasRunningHandover, teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { reapplyActiveBatches } from './cancellation-batches.service';
 import {
   PUBLISH_DRAFT_PENDING,
@@ -189,6 +190,8 @@ export class DraftService {
       async (tx): Promise<ModeSwitchResult> => {
         const current = await enterPublication(tx, schoolId);
         if (current === target) return { publishMode: current, baselines: [] };
+        // The mode decides what a handover's next step writes (the dated rows, or nothing until the publication): not changed under a run (V2b2).
+        if (await schoolHasRunningHandover(tx)) throw teacherHandoverRunning();
         const school = await tx.school.findUnique({ where: { id: schoolId }, select: { timezone: true } });
         const today = asDay(todayInZone(school?.timezone ?? 'Europe/Stockholm'));
         const years = await tx.academicYear.findMany({
@@ -312,6 +315,8 @@ export class DraftService {
       async (tx) => {
         const mode = await enterPublication(tx, schoolId);
         if (mode !== 'DRAFT') throw notDraft();
+        // A discard under a run would take back the steps already written and leave their posts with the successor (V2b2).
+        if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
         const { today } = await this.yearOf(tx, academicYearId);
         const publicationId = snapshotFor(effectiveSegments(await snapshotRanges(tx, academicYearId)), today);
         if (!publicationId) throw nothingPublished();

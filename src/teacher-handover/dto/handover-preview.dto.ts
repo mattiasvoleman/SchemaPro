@@ -65,3 +65,15 @@ export class HandoverPreviewDto {
   @IsUUID('4', { each: true })
   examIds?: string[];
 }
+
+/** Starta överlämningen (V2b2): the choice Pröva was asked about, and the hash of its answer, so that what starts is what was read. */
+export class HandoverStartDto extends HandoverPreviewDto {
+  /** `hash` of the answer of `POST /api/v1/teacher-handovers/preview`. */
+  @Matches(/^[0-9a-f]{64}$/, { message: 'hash: svaret från Pröva' })
+  hash!: string;
+}
+
+export class HandoverRunQuery {
+  @IsUUID('4')
+  academicYearId!: string;
+}

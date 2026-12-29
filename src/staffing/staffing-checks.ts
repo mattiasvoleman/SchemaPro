@@ -99,6 +99,16 @@ export const STAFF_TEACHER_OVER_SCOPE = 'STAFF_TEACHER_OVER_SCOPE' as const;
  * post, which gives the post's percentage back, so no hours and no limit.
  */
 export const STAFF_TEACHER_OVER_SCOPE_HIDDEN = 'STAFF_TEACHER_OVER_SCOPE_HIDDEN' as const;
+/**
+ * The verdict of a finding that says figures of a teacher's tjänst, without them: what is kept where others than the one who asked will read it (the row of a handover's
+ * run). The codes not listed say no figure.
+ */
+export const STAFF_WITHOUT_FIGURES: Readonly<Record<string, string>> = {
+  [STAFF_TEACHER_OVER_TARGET]: STAFF_TEACHER_OVER_TARGET_HIDDEN,
+  [STAFF_TEACHER_OVER_TARGET_IN_PERIOD]: STAFF_TEACHER_OVER_TARGET_HIDDEN,
+  [STAFF_TEACHER_OVER_SCOPE]: STAFF_TEACHER_OVER_SCOPE_HIDDEN,
+};
+
 /** The generate pre-flight's refusal; see OptimizationProxyService. */
 export const STAFF_UNSTAFFED_REQUIREMENTS = 'STAFF_UNSTAFFED_REQUIREMENTS' as const;
 

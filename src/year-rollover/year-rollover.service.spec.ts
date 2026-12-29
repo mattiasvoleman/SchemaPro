@@ -33,6 +33,7 @@ const BLOCK_ID = '00000000-0000-4000-8000-0000000000b1';
 
 /** The school's people lock, shared (src/common/lock-order.ts): the first statement of every write that holds a year's groups. */
 const PEOPLE_LOCK = 'SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))';
+const YEAR_CLAIM = 'SELECT app.lock_years_for_grundschema_edit(?::uuid[])';
 
 /**
  * A parallel block over two rows of åk 7 with the same lessons: Svenska for
@@ -431,6 +432,38 @@ describe('YearRolloverService — rollover preview', () => {
 });
 
 describe('YearRolloverService — rollover execute', () => {
+  const handover = (over: Row): Row => ({ id: 'h1', schoolId: IDS.school, academicYearId: IDS.yearA, status: 'RUNNING', leaseUntil: new Date(Date.now() + 60_000), ...over });
+
+  it.each(['PENDING', 'RUNNING', 'STOPPING', 'UNDOING'])('refuses while a handover of the year is %s, having written nothing', async (status) => {
+    const { world, service } = setup();
+    const preview = await service.previewRollover(IDS.yearA, OPTIONS, admin);
+    world.rows['teacherHandover'] = [handover({ status })];
+    world.calls.length = 0;
+
+    const refusal = await service.executeRollover(IDS.yearA, { ...OPTIONS, graduatingGradeLevel: 9, planHash: preview.planHash }, admin).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(ConflictException);
+    expect((refusal as ConflictException).getResponse()).toMatchObject({ code: 'TEACHER_HANDOVER_ACTIVE' });
+    expect(writesOf(world.calls)).toEqual([]);
+    // Asked under the year's claim: the claim is sent before the question, so that no run starts between the two.
+    const claimed = world.calls.findIndex((call) => call.sql === YEAR_CLAIM);
+    expect(claimed).toBeGreaterThanOrEqual(0);
+    expect(claimed).toBeLessThan(world.calls.findIndex((call) => call.model === 'teacherHandover'));
+  });
+
+  it.each([
+    ['stopped', { status: 'STOPPED' }],
+    ['failed', { status: 'FAILED' }],
+    ['done', { status: 'DONE' }],
+    ['one whose lease has run out', { leaseUntil: new Date(Date.now() - 1_000) }],
+    ['another year’s', { academicYearId: 'another' }],
+  ] as const)('copies the year beside a handover that is %s', async (_label, over) => {
+    const { world, service } = setup();
+    world.rows['teacherHandover'] = [handover(over)];
+    const { result } = await previewAndExecute(world, service, OPTIONS);
+    expect(result.academicYear.name).toBe('2027/28');
+  });
+
   it('writes the plan into a new year, inserts only, in one withRls call', async () => {
     const { world, prisma, service } = setup();
     // The rows as a world holds them (an uppdrag's one time as its link).
@@ -502,9 +535,12 @@ describe('YearRolloverService — rollover execute', () => {
 
     for (const call of world.calls) {
       if (call.model === '$executeRaw') {
-        // The one raw execute: the school's people lock, before the reads.
-        expect(call).toMatchObject({ sql: PEOPLE_LOCK, values: [`Users:${IDS.school}`] });
-        expect(call).toBe(world.calls[0]);
+        // The two raw executes, both advisory locks before the reads: the school's people, then the source year's claim.
+        if (call === world.calls[1]) expect(call).toMatchObject({ sql: YEAR_CLAIM, values: [[IDS.yearA]] });
+        else {
+          expect(call).toMatchObject({ sql: PEOPLE_LOCK, values: [`Users:${IDS.school}`] });
+          expect(call).toBe(world.calls[0]);
+        }
         continue;
       }
       if (call.model === '$queryRaw') {
@@ -1424,10 +1460,13 @@ describe('YearRolloverService — tjänster and uppdrag (carryStaffing)', () => 
       { ...OPTIONS, ...option, graduatingGradeLevel: 9, planHash: preview.planHash },
       admin,
     );
-    // fa4a3d6's names, the school's people lock first (lock-order.ts), the
+    // fa4a3d6's names, the school's people lock first (lock-order.ts), then the
+    // year's claim and the question about a running handover, and the
     // count of the times read through the links.
     expect(callNames(world.calls)).toEqual([
       PEOPLE_LOCK,
+      YEAR_CLAIM,
+      'teacherHandover.count',
       ...FA4A3D6_EXECUTE_CALLS.map((name, index) =>
         name === 'teacherDuty.count' && FA4A3D6_EXECUTE_CALLS.indexOf('teacherDuty.count') + 1 === index ? 'teacherDutySlot.count' : name,
       ),

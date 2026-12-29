@@ -108,6 +108,8 @@ const SENT: Record<string, Record<string, string | number>> = {
   STAFF_RECORD_NEEDS_TEACHER: { what: "EMPLOYMENT" },
   STUDENTS_NOT_ACTIVE: { count: 1 },
   TEACHER_HANDOVER_DATE_AFTER_YEAR: { end: "2027-06-11" },
+  TEACHER_HANDOVER_LATER_HANDOVER: { group: "7A", subject: "Matematik", date: "2027-01-11" },
+  TEACHER_HANDOVER_TAKEN_OVER_LATER: { posts: "7A Matematik" },
   TERM_ADJUSTED_POST_INVALID: { kind: "NOT_THE_CLASS", className: "9A", subjects: "Slöjd" },
   TIME_INVALID: { value: "25:99" },
   TIMPLAN_ENTRY_TWICE: { row: 3, grade: 7, first: 1 },
@@ -189,6 +191,8 @@ const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP
   "ROOM_SOLE_LOCK", "SHIFT_DATE_OUTSIDE_YEAR", "SHIFT_NO_SUCH_WEEKDAY", "STAFF_RECORD_NEEDS_TEACHER", "STUDENTS_NOT_ACTIVE", "TIMPLAN_VERSION_OTHER_SCHOOL_FORM",
   // F1c: every reason of *Ångra allt* in the same table.
   "FIRST_SCHEDULE_NOT_UNDOABLE",
+  // V2b2: the reasons of the handover's *Ångra allt*, and which of the two teachers is gone.
+  "TEACHER_HANDOVER_NOT_UNDOABLE", "TEACHER_HANDOVER_PERSON_GONE",
   // K2d, likewise.
   "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
 
@@ -700,6 +704,13 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "OTHERS_WROTE" }, "Schemat har ändrats sedan körningen, så Ångra allt går inte. Versionen Före första schemat finns i Versioner.", "The timetable has changed since the run, so Undo everything is not possible. The version Before the first timetable is under Versions."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "MOVED_ON" }, "Körningen har ändrats sedan du tryckte. Läs om och försök igen.", "The run has changed since you pressed. Reload and try again."],
     ["FIRST_SCHEDULE_NOT_UNDOABLE", { reason: "SOMETHING_NEW" }, "Ångra allt går inte för den här körningen.", "This run cannot be undone."],
+    ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "UNDONE" }, "Överlämningen är redan ångrad.", "The handover has already been undone."],
+    ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "ACTIVE" }, "Överlämningen pågår. Stoppa den först.", "The handover is running. Stop it first."],
+    ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "NOTHING_WRITTEN" }, "Överlämningen har inte skrivit något att ångra.", "The handover has written nothing to undo."],
+    ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "TOO_LATE" }, "Det har gått mer än 30 dagar sedan överlämningen blev klar, och datumet har passerat.", "More than 30 days have passed since the handover finished, and its date has passed."],
+    ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "MOVED_ON" }, "Överlämningen har ändrats sedan du tryckte. Läs om sidan och försök igen.", "The handover has changed since you pressed. Reload the page and try again."],
+    ["TEACHER_HANDOVER_PERSON_GONE", { who: "FROM" }, "Den lärare som slutar finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.", "The teacher who is leaving is no longer an active teacher, so the run cannot go on."],
+    ["TEACHER_HANDOVER_PERSON_GONE", { who: "TO" }, "Efterträdaren finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.", "The successor is no longer an active teacher, so the run cannot go on."],
   ];
 
   it.each(CASES)("%s %j", (code, params, sv, en) => {

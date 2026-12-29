@@ -18,6 +18,7 @@ import { DATABASE_BUSY, DATABASE_BUSY_RUN_DETAIL, isConnectionLost, isPoolBusy, 
 import { PrismaService } from '../database/prisma.service';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { errorName, JobRunner } from '../jobs/job-runner';
 import { enterGrundschemaWrite, isLockTimeout, publishModeOf, type PublishMode } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -931,6 +932,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       if (await this.generateRunning(tx, academicYearId)) throw generateRunning();
       // Nor beside the analysis of a refused run (G6, D2): it holds the engine's cores, and takes the same year start lock.
       if (await yearHasRunningSuggestions(tx, academicYearId)) throw suggestionsRunning();
+      if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
       const active = await tx.scheduleCandidateRun.findFirst({
         where: { academicYearId, status: { in: ACTIVE } },
         select: { id: true },
