@@ -29,17 +29,17 @@ export type DistributionWorse =
 export type TeacherDayWorse = { kind: 'DAILY_CAP'; dayOfWeek: number; minutes: number; cap: number } | { kind: 'WORK_DAYS'; days: number; max: number };
 
 /** The weekdays of the lessons of `after` that are not of `before` (the same object, or it has arrived). */
-function arrivingDays(before: readonly TeachingLesson[], after: readonly TeachingLesson[]): Set<number> {
+export function arrivingDays(before: readonly TeachingLesson[], after: readonly TeachingLesson[]): Set<number> {
   const stood = new Set(before);
   return new Set(after.filter((lesson) => !stood.has(lesson)).map((lesson) => lesson.dayOfWeek));
 }
 
 /** The first week of `before` and `after` together in which `worse` finds something. The weeks are those the two read together (teacher-day.ts weeksOf), inside the year when it is known. */
-export function firstWeek<T>(
-  before: readonly TeachingLesson[],
-  after: readonly TeachingLesson[],
+export function firstWeek<T, L extends TeachingLesson = TeachingLesson>(
+  before: readonly L[],
+  after: readonly L[],
   year: YearSpan | undefined,
-  worse: (was: TeachingLesson[], now: TeachingLesson[]) => T | null,
+  worse: (was: L[], now: L[]) => T | null,
 ): T | null {
   const sides = [...before.map((lesson) => ({ lesson, ...lesson, proposed: false })), ...after.map((lesson) => ({ lesson, ...lesson, proposed: true }))];
   for (const week of weeksOf(sides, year)) {

@@ -459,6 +459,9 @@ export class SwapsService {
     const theirs = lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).flatMap((id) => (id === null ? [] : (data.teacherRules.get(id) ?? [])));
     if (theirs.some((rule) => rule.maxTeachingMinutesPerDay !== null)) hard.push('TEACHER_DAY_MINUTES');
     if (theirs.some((rule) => rule.maxTeachingDaysPerWeek !== null)) hard.push('TEACHER_DAYS');
+    const owed = lessons.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).flatMap((id) => (id === null ? [] : (data.teacherTimes?.get(id) ?? [])));
+    if (owed.some((times) => times.lunch !== null)) hard.push('TEACHER_LUNCH');
+    if (owed.some((times) => times.restMinutes !== null)) hard.push('TEACHER_DAILY_REST');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
     return {
       id: proposalId(proposal.moves),

@@ -142,6 +142,8 @@ export type HardCode =
   | 'DISTRIBUTION' // the post's ämnesfördelning: a proposal makes no week worse
   | 'TEACHER_DAY_MINUTES' // a teacher's teaching minutes a day, as the work rule caps them
   | 'TEACHER_DAYS' // a teacher's teaching days a week, a limit of their post (HR)
+  | 'TEACHER_LUNCH' // a teacher's lunch inside its window, as the work rule owes it
+  | 'TEACHER_DAILY_REST' // the rest between a teacher's school days, as the work rule owes it
   | 'RAST_BEFORE' // a rast that asks for a lesson before it
   | 'OTHER_SCHOOL'; // a shared teacher's lessons, a lent or borrowed room
 

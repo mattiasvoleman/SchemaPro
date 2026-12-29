@@ -156,6 +156,15 @@ class TestATeachersDailyRest:
         payload = self._payload(960, fixedLessons=[_lock("08:00", "09:00", day=2, teacher=TOVE)])
         assert len(_rest_lines(payload, [_lesson(MATHS, "16:00", "17:00", 1)])) == 1
 
+    def test_a_night_the_locked_lessons_already_break_asks_what_they_leave(self) -> None:
+        # Locked until 18:00 and from 09:00: 900 minutes where 1020 are asked. A lesson may not make the night shorter than that.
+        locks = [_lock("17:00", "18:00", day=1, teacher=TOVE), _lock("09:00", "10:00", day=2, teacher=TOVE)]
+        payload = self._payload(1020, fixedLessons=locks)
+        assert _rest_lines(payload, [_lesson(MATHS, "08:00", "09:00", 1)]) == []
+        assert _rest_lines(payload, [_lesson(MATHS, "08:00", "09:00", 2)]) == [
+            f"teacher work rule {self.rule}: 840 minutes of rest between weekday 1 and weekday 2, its rule asks 1020, the two locked lessons leave 900"
+        ]
+
     def test_days_that_are_not_next_to_each_other_ask_nothing(self) -> None:
         assert _rest_lines(self._payload(960), [_lesson(MATHS, "16:00", "17:00", 1), _lesson(MATHS, "08:00", "09:00", 3)]) == []
 

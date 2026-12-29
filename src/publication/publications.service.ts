@@ -52,6 +52,7 @@ import {
   emptyHalfFinding,
   dayRulesFindings,
   weekRulesFindings,
+  weeklyClosedOfYear,
   lunchBreakFinding,
   lunchFinding,
   readGateLessons,
@@ -1010,8 +1011,9 @@ export class PublicationsService {
     user: AuthenticatedUser,
     context: PublishContext,
   ): Promise<GateFinding[]> {
+    const weekly = weeklyClosedOfYear(tx, context.year.id);
     const findings: GateFinding[] = [
-      await clashFinding(tx, user, context.year.id, context.lessons),
+      await clashFinding(tx, user, context.year.id, context.lessons, weekly),
       await otherSchoolFinding(tx, context.schoolId, context.lessons, {
         from: context.validFrom,
         to: context.validTo,
@@ -1027,7 +1029,7 @@ export class PublicationsService {
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       ...(await dayRulesFindings(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo })),
-      ...(await weekRulesFindings(tx, context.year.id, context.lessons, { from: context.validFrom, to: context.validTo })),
+      ...(await weekRulesFindings(tx, context.year.id, context.lessons, { from: context.validFrom, to: context.validTo }, weekly)),
       await blockSplitFinding(tx, context.year.id, context.lessons),
       await emptyHalfFinding(tx, context.year.id, context.lessons),
       await deviationsFinding(tx, context.year.id),

@@ -1,7 +1,8 @@
 import { toNioarigSpan } from '../common/grade-numbering';
 import { teachingLessonOfRow, unwrittenPlacements } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
-import type { TeacherDayRule, TeachingLesson } from '../common/teacher-day';
+import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
+import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
 import { distributionWorsened, holdsTeacherDay, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
 import { pupilCohortsOf, lockMarginOf } from '../optimization/pupil-cohorts';
 import { gradeSpanOf } from '../optimization/room-eligibility';
@@ -64,14 +65,20 @@ export interface Landing {
   to: SwapSlot;
 }
 
-/** What the landings make worse of a post's ämnesfördelning or a teacher's day (common/week-rules.ts), by the board's code for it. */
+/** What the landings make worse of a post's ämnesfördelning, a teacher's day (common/week-rules.ts) or their lunch and rest (common/teacher-times.ts), by the board's code for it. */
 export type WeekRuleBreach =
   | { code: 'DISTRIBUTION'; groupId: string; subjectId: string; worse: DistributionWorse }
   | { code: 'TEACHER_DAY_MINUTES'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'DAILY_CAP' }> }
-  | { code: 'TEACHER_DAYS'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'WORK_DAYS' }> };
+  | { code: 'TEACHER_DAYS'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'WORK_DAYS' }> }
+  | { code: 'TEACHER_LUNCH'; teacherId: string; worse: Extract<TeacherTimesWorse, { kind: 'LUNCH' }> }
+  | { code: 'TEACHER_DAILY_REST'; teacherId: string; worse: Extract<TeacherTimesWorse, { kind: 'REST' }> };
 
-/** The flat params a breach is said with. The days a week are a limit of the teacher's post (HR data): no figure of it, for any reader. */
-export const weekRuleParams = (breach: WeekRuleBreach): Record<string, number> => (breach.code === 'TEACHER_DAY_MINUTES' ? { cap: breach.worse.cap } : {});
+/** The flat params a breach is said with. The days a week are a limit of the teacher's post (HR data): no figure of it, for any reader. The others are the work rule's, which every member of staff reads. */
+export const weekRuleParams = (breach: WeekRuleBreach): Record<string, number> => {
+  if (breach.code === 'TEACHER_DAY_MINUTES') return { cap: breach.worse.cap };
+  if (breach.code === 'TEACHER_LUNCH') return { minutes: breach.worse.minutes };
+  return breach.code === 'TEACHER_DAILY_REST' ? { minutes: breach.worse.min } : {};
+};
 
 /** A group whose day the landings leave without a lesson before a rast that asks for one (board-rast-before.ts). */
 export interface RastBeforeBreach {
@@ -91,10 +98,10 @@ export interface WeekLanding {
   to: SwapSlot;
 }
 
-/** The posts with a distribution rule and the teachers with a hard limit of their day, and the lessons each of them has standing. */
+/** The posts with a distribution rule and the teachers with a hard limit of their day or a lunch or rest, and the lessons each of them has standing. */
 interface WeekFacts {
   posts: Map<string, { rule: DistributionRule; lessons: TeachingLesson[] }>;
-  teachers: Map<string, { rule: TeacherDayRule; lessons: TeachingLesson[] }>;
+  teachers: Map<string, { rule: TeacherDayRule; times: TeacherTimesRule | null; closed: ClosedTime[]; lessons: TeacherTimesLesson[] }>;
 }
 
 /** A group whose day the landings bring past "Max lektioner per dag", and how many it would hold. */
@@ -592,7 +599,7 @@ export class SwapContext {
       // over the whole move (boardVerdict, the judge, fill-move.ts) or with what stands there gone (probeAt, fill-blockers.ts).
       (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
       (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null) ??
-      // The post's ämnesfördelning and the teachers' days, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
+      // The post's ämnesfördelning and the teachers' days, lunches and rests, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
       (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null)) ??
       // The lesson a rast asks before it, asked of a landing only when it is the whole move. With others gone and not yet landed a day lacks what the next landing brings it: unlike the
       // counts above, taking lessons away breaks this one, so a longer move is asked it as one (countedRefusal).
@@ -614,9 +621,9 @@ export class SwapContext {
     const facts = this.weekFacts();
     if (facts === null || landings.length === 0) return null;
     const posts = new Map<string, { groupId: string; subjectId: string; arriving: TeachingLesson[] }>();
-    const teachers = new Map<string, TeachingLesson[]>();
+    const teachers = new Map<string, TeacherTimesLesson[]>();
     for (const { lesson, to } of landings) {
-      const arrival = teachingLessonOf(lesson, to);
+      const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
       if (facts.posts.has(key)) {
         const entry = posts.get(key) ?? { groupId: lesson.studentGroupId, subjectId: lesson.subjectId, arriving: [] };
@@ -637,13 +644,17 @@ export class SwapContext {
       if (worse) return { code: 'DISTRIBUTION', groupId, subjectId, worse };
     }
     for (const [teacherId, arriving] of teachers) {
-      const { rule, lessons } = facts.teachers.get(teacherId)!;
-      const worse = teacherDayWorsened(rule, lessons, [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving], year);
+      const { rule, times, closed, lessons } = facts.teachers.get(teacherId)!;
+      const after = [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving];
+      const worse = teacherDayWorsened(rule, lessons, after, year);
       if (worse?.kind === 'DAILY_CAP') return { code: 'TEACHER_DAY_MINUTES', teacherId, worse };
       if (worse) {
         this.shutByDays.add(teacherId);
         return { code: 'TEACHER_DAYS', teacherId, worse };
       }
+      const missed = times === null ? null : teacherTimesWorsened(times, lessons, after, closed, year);
+      if (missed?.kind === 'LUNCH') return { code: 'TEACHER_LUNCH', teacherId, worse: missed };
+      if (missed) return { code: 'TEACHER_DAILY_REST', teacherId, worse: missed };
     }
     return null;
   }
@@ -654,22 +665,39 @@ export class SwapContext {
     const posts = new Map(
       data.posts.filter((post) => hasDistributionRule(post.distribution)).map((post) => [`${post.studentGroupId}:${post.subjectId}`, { rule: post.distribution, lessons: [] as TeachingLesson[] }]),
     );
-    const teachers = new Map(
-      [...data.teacherRules]
-        .filter(([, rule]) => holdsTeacherDay(rule))
-        .map(([teacherId, rule]) => [teacherId, { rule, lessons: [] as TeachingLesson[] }]),
+    const held = new Set([...data.teacherRules].filter(([, rule]) => holdsTeacherDay(rule)).map(([teacherId]) => teacherId));
+    const teachers: WeekFacts['teachers'] = new Map(
+      [...new Set([...held, ...(data.teacherTimes?.keys() ?? [])])].map((teacherId) => {
+        const times = data.teacherTimes?.get(teacherId) ?? null;
+        return [teacherId, { rule: data.teacherRules.get(teacherId) ?? NO_TEACHER_DAY_RULE, times, closed: times === null ? [] : this.closedTimesOf(teacherId), lessons: [] }];
+      }),
     );
     if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);
-    const hold = (entry: TeachingLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
+    const hold = (entry: TeacherTimesLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
       posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
       for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
     };
-    for (const lesson of data.lessons) hold(teachingLessonOf(lesson, lesson), lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+    // A lesson takes its corridor after it, as the generator pads the lessons it places; a förläggning is sent as a lock, which it pads not.
+    for (const lesson of data.lessons) {
+      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+    }
     for (const row of this.unwrittenPlacements()) {
       const entry = teachingLessonOfRow(row);
       for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
     }
     return (this.weekFactsOfTheWorld = { posts, teachers });
+  }
+
+  /** When the teacher is not there, week by week: their reservations and the other schools' holds. */
+  private closedTimesOf(teacherId: string): ClosedTime[] {
+    const reserved = this.data.constraints.flatMap((row) =>
+      row.resourceType === 'TEACHER' && row.userId === teacherId && row.dayOfWeek !== null ? [{ dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
+    );
+    const held = this.data.holds.filter((hold) => hold.resourceKind === 'TEACHER' && hold.resourceId === teacherId);
+    return [
+      ...reserved,
+      ...held.map((hold) => ({ dayOfWeek: hold.dayOfWeek, startMinutes: holdMinutes(hold.startTime), endMinutes: holdMinutes(hold.endTime) })),
+    ];
   }
 
   /** A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts). */
