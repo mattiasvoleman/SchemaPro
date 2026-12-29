@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Printer } from "lucide-react";
+import { ArrowLeftRight, Printer } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { useFormatPercent } from "@/lib/staffing-view";
 import { useTeacherDuties } from "@/lib/staffing-queries";
@@ -156,6 +156,14 @@ export function TeacherDrawer({
           >
             <Printer aria-hidden="true" />
             {t("printUppdrag")}
+          </Link>
+        </Button>
+
+        {/* The whole tjänst to a successor from a date: the page asks and checks before anything is written. */}
+        <Button variant="outline" size="sm" asChild className="justify-self-start" data-writes="PLANERING SCHEMALAGGNING">
+          <Link href={`/admin/staffing/handover?teacher=${encodeURIComponent(teacher.id)}&year=${encodeURIComponent(academicYearId)}`}>
+            <ArrowLeftRight aria-hidden="true" />
+            {t("handover")}
           </Link>
         </Button>
 
