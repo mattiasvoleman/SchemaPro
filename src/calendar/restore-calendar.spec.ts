@@ -462,6 +462,11 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       expect(openOf(taken())).toEqual(['r1']);
     });
 
+    it('names the row whose lead and co-teacher both go', () => {
+      const both = taken({ teachers: [lead('teacher-1'), { teacherId: 'teacher-3', role: 'ASSISTANT' }] });
+      expect(openOf(both, moved({ teacherId: 'teacher-1', coTeacherId: 'teacher-3' }, { teacherId: 'teacher-2', coTeacherId: null }))).toEqual(['r1']);
+    });
+
     it.each([
       ['the day is to be studied without a teacher', taken({ studied: ['teacher-2'] }), back()],
       ['a vikarie holds it', taken({ teachers: [lead('teacher-1'), { teacherId: 'teacher-3', role: 'SUBSTITUTE' }] }), back()],
