@@ -9635,8 +9635,8 @@ Before: `prisma migrate status` lists it as pending after `20270408090000` (or a
 ### 61.1 What it is
 
 `POST /api/v1/first-schedule` (Schemaläggning's alone) answers 202 and the API process that took it goes on: the board's own way through an empty week, in the order
-of §35 (the rounds grade by grade with *Föreslå* and *Ta in*, then passes that may move lessons, then *Gör plats* for what is left, then the passes once more), as the
-administrator who pressed, every read and write under row-level security. The board has its button and panel (F1c; the manual's 3.9). `GET …?academicYearId=` reads the year's latest run,
+of §35 (the rounds grade by grade with *Föreslå* and *Ta in*, then passes that may move lessons, then *Gör plats* for what is left, then the passes once more, and last a
+room for the run's own lessons that stand without one), as the administrator who pressed, every read and write under row-level security. The board has its button and panel (F1c; the manual's 3.9). `GET …?academicYearId=` reads the year's latest run,
 `POST …/:id/stop`, `/continue` and `/undo`.
 
 - **The queue entry** is `FirstScheduleRuns` (migration `20270411090000_ett_forsta_schema_laggs_av_ett_jobb_med_lease`, sha256
@@ -9659,6 +9659,12 @@ administrator who pressed, every read and write under row-level security. The bo
   `BOARD_CHANGED` when the last write that would have placed the brick found the board changed; `NOT_TRIED` when the run was stopped before it asked. A round is up to a whole year, and one lesson the check says no to refuses its *Ta in* whole: the job then asks
   that round a class at a time (a parallel block's classes together), and for the rest of that phase goes straight to the classes and leaves what was refused alone.
   A locked lesson is never moved, whatever the box says.
+- **A room last** (phase `CLASSROOMS`). *Gör plats* lays a brick without a room where none was free then, and a later step may have freed one.
+  Each of the run's own lessons that stands without a room is offered the rank-1 free room of its own field
+  (*Välj sal*: free at its time, allowed by the subject's and the salsregler's rules), written as a hand edit of the room alone and judged as a proposal; a lesson that
+  has none stays without, and a lesson somebody has written since is the school's. The lesson keeps its time and counts as moved nowhere. Two minutes for the whole
+  step, a stop read between lessons and between the question and its write; one whose write finds the board changed is asked again three times. An error nobody answered with
+  (a transaction that timed out) leaves the rest of the rooms, is logged as "First schedule left the rooms", and the run ends as it would have without the step.
 - **A board that somebody works on.** Every save changes the basis of the proposals counted before it, so a write can find the board changed: nothing is written and
   nothing is concluded. A round that was missed is asked again at once, a class at a time (a proposal of one class takes about a second, a whole year's about twenty),
   and *Gör plats* asks the same time again. A publication holds the school's publication lock while it goes: a write, and the start, wait it out (`PUBLISH_IN_PROGRESS`,

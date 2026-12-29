@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BoardFillService, type FillProposal } from '../board-fill/board-fill.service';
@@ -11,20 +11,24 @@ import type { FillBlockedTime } from '../board-fill/fill-blockers';
 import { grundschemaDigests, type GrundschemaDigests } from '../calendar/grundschema-state';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { WhatFitsService } from '../calendar/what-fits.service';
+import { LESSON_NOT_FOUND } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
+import { errorName } from '../jobs/job-runner';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { abandonedAt } from '../optimization/generate-runs';
 import { enterGrundschemaWrite, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { SwapsService, type SwapProposalView } from '../swaps/swaps.service';
 import { recoverOf, refusalCodeOf } from './first-schedule.recover';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import type { BoardView, FirstScheduleDoors, MakeRoomAnswer, StepAt, StepWritten } from './first-schedule.steps';
+import type { BoardView, FirstScheduleDoors, MakeRoomAnswer, RoomlessLesson, StepAt, StepWritten } from './first-schedule.steps';
 
 /** The run's own time for a proposal: it is a job and no web request waits for it. The web's 20 s is not touched (M10, f1-steg0). */
 export const JOB_PROPOSAL_MS = 60_000;
 /** The lease a sign of life gives: well over the longest step (a *Ta in* of a whole round took 30 s at 20 ms a statement). */
 export const FIRST_SCHEDULE_LEASE_SECONDS = 180;
+/** A room written to one lesson: a hand edit's work, under the year's lock. */
+export const GIVE_ROOM_TIMEOUT_MS = 60_000;
 
 /** What a run carries from step to step. The row is what survives the process; this is what the steps between two writes of it need. */
 export interface RunState {
@@ -70,7 +74,7 @@ export function frozenOf(state: Pick<RunState, 'mayMoveStanding' | 'own' | 'froz
 
 /** Whether a lesson the write did not name is another than before it, or a new one stands: somebody else wrote while the write went (a writer that takes no lock on the year). */
 export function strangersBeside(before: GrundschemaDigests, after: GrundschemaDigests, written: RunWritten): boolean {
-  const named = new Set([...written.laid, ...written.moved]);
+  const named = new Set([...written.laid, ...written.moved, ...(written.roomed ?? [])]);
   for (const [id, lesson] of before.lessons) if (!named.has(id) && after.lessons.get(id)?.digest !== lesson.digest) return true;
   for (const id of after.lessons.keys()) if (!before.lessons.has(id) && !named.has(id)) return true;
   return false;
@@ -102,7 +106,8 @@ interface Pending {
 
 /**
  * THE DOORS OF A RUN (first-schedule.steps.ts), over the board's own services: a proposal and *Ta in* (BoardFillService), *Gör plats* (SwapsService), *Lägg*
- * (BoardTrayService), the field's room (WhatFitsService) and the hand-over (FillReleaseService). Everything runs as the administrator who pressed, under row-level security.
+ * (BoardTrayService), the field's room (WhatFitsService), a lesson's room (MasterLessonsService) and the hand-over (FillReleaseService). Everything runs as the administrator
+ * who pressed, under row-level security.
  *
  * EVERY WRITE IS ONE TRANSACTION: the lessons, the hand-over of what the run laid to the engine, the flags of what it moved, and the run's row. The row is written LAST,
  * conditioned on the attempt and on the run being active: a run given up, shut down or continued meanwhile takes the whole write back. The row is not held before that, so a
@@ -110,6 +115,8 @@ interface Pending {
  */
 @Injectable()
 export class FirstScheduleWriter {
+  private readonly logger = new Logger(FirstScheduleWriter.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly tray: BoardTrayService,
@@ -141,7 +148,10 @@ export class FirstScheduleWriter {
       take: (proposal) => waitedOutPublication(() => this.take(state, proposal), stopAsked),
       makeRoom: (brick, time) => this.makeRoom(state, brick, time),
       writeRoom: (brick, proposal) => waitedOutPublication(() => this.writeRoom(state, brick, proposal), stopAsked),
+      roomless: () => this.roomless(state),
+      giveRoom: (lesson) => waitedOutPublication(() => this.giveRoom(state, lesson, stopAsked), stopAsked),
       recover: recoverOf,
+      leaveRooms: (failure) => this.leaveRooms(state, failure),
       stopAsked,
       step: (at) => this.step(state, control, at),
       now: () => Date.now(),
@@ -254,6 +264,59 @@ export class FirstScheduleWriter {
     return { laid: 1, moved: proposal.moves.length };
   }
 
+  private async roomless(state: RunState): Promise<RoomlessLesson[]> {
+    if (state.own.size === 0) return [];
+    const rows = await this.prisma.withRls(state.user, (tx) =>
+      tx.masterLesson.findMany({
+        where: { id: { in: [...state.own.keys()] }, roomId: null, isParked: false },
+        select: { id: true, dayOfWeek: true, startTime: true },
+        orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id: 'asc' }],
+      }),
+    );
+    return rows.map((row) => ({ lessonId: row.id, dayOfWeek: row.dayOfWeek, startMinutes: row.startTime.getUTCHours() * 60 + row.startTime.getUTCMinutes() }));
+  }
+
+  /**
+   * The room the lesson's own field shows first (*Välj sal*: free at the time, allowed by the subject's and the salsregler's rules, the best fit), written as a person writes it,
+   * and judged as a machine's proposal. Chosen outside the write and judged inside it: a room taken meanwhile is refused.
+   */
+  private async giveRoom(state: RunState, lesson: RoomlessLesson, stopAsked: () => boolean): Promise<boolean> {
+    const question = { lessonId: lesson.lessonId, dayOfWeek: lesson.dayOfWeek, startTime: clockOf(lesson.startMinutes) };
+    const choices = await this.whatFits.roomChoices(question, state.user).catch((error: unknown) => {
+      // Taken away since the run read its own: nothing to give a room to, and no reason to end the run.
+      if (refusalCodeOf(error) === LESSON_NOT_FOUND) return null;
+      throw error;
+    });
+    const roomId = choices?.rooms.find((room) => room.state === 'FREE' && room.rank === 1)?.roomId;
+    // A stop that came while the field was asked writes nothing, as between every other question of the run and its write.
+    if (roomId === undefined || stopAsked()) return false;
+    const { write, commit } = this.writeOf(state);
+    const given = await this.prisma.withRls(
+      state.user,
+      async (tx) => {
+        await write.enter!(tx);
+        // Entering reads what stands: a lesson somebody has written since is the school's.
+        if (!state.own.has(lesson.lessonId)) return false;
+        await this.masters.updateIn(tx, lesson.lessonId, { roomId }, state.user, undefined, { proposal: true });
+        await write.record(tx, { laid: [], moved: [], roomed: [lesson.lessonId] });
+        return true;
+      },
+      { timeoutMs: GIVE_ROOM_TIMEOUT_MS },
+    );
+    commit();
+    return given;
+  }
+
+  /**
+   * A failure of the last step that no answer of the services stands behind (a transaction that timed out, a lost connection) leaves the rooms and is logged. A refusal still ends
+   * the run with its code, and so does a run that is no longer this attempt's.
+   */
+  private leaveRooms(state: RunState, failure: unknown): boolean {
+    if (failure instanceof RunGone || failure instanceof HttpException) return false;
+    this.logger.warn(`First schedule left the rooms [runId=${state.runId}, ${errorName(failure)}]`);
+    return true;
+  }
+
   /** The row's progress, and a sign of life; reads the school's stop off the row. A row that is not this attempt's any more ends the run. */
   private async step(state: RunState, control: RunControl, at: StepAt): Promise<void> {
     const rows = await this.prisma.withRls(state.user, (tx) =>
@@ -332,7 +395,7 @@ export class FirstScheduleWriter {
       const lesson = after.lessons.get(id);
       if (lesson) own.set(id, lesson.digest);
     }
-    for (const id of written.moved) {
+    for (const id of [...written.moved, ...(written.roomed ?? [])]) {
       const lesson = after.lessons.get(id);
       if (lesson && own.has(id)) own.set(id, lesson.digest);
     }

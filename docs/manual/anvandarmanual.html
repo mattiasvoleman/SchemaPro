@@ -2303,9 +2303,10 @@
     vidare på, lägger brädet det åt dig. <span class="ui">Lägg ett första
     schema</span> lägger timplanens lektioner i en körning i bakgrunden: först
     årskurs för årskurs, den högsta först, sedan det som blev över i nya varv,
-    sedan görs plats för det som inte fick plats genom att lektioner flyttas, och
-    till sist går den igenom det som ligger kvar en gång till. Du trycker inte omgång för omgång och sidan behöver
-    inte vara öppen.
+    sedan görs plats för det som inte fick plats genom att lektioner flyttas,
+    därefter går den igenom det som ligger kvar en gång till, och till sist söker
+    den sal åt de lektioner den har lagt utan. Du trycker inte omgång för omgång
+    och sidan behöver inte vara öppen.
   </p>
   <p>
     <strong>Det här ska vara klart innan.</strong> Körningen lägger det
@@ -2318,7 +2319,10 @@
     <li><strong>Tjänster</strong> (4.3): en lektion utan lärare läggs inte.</li>
     <li><strong>Salar</strong> med kapacitet, och salstyp på de salar som ämnen
       kräver (3.3). En lektion får den bästa lediga salen. Passar ingen sal
-      klassen alls läggs den utan sal.</li>
+      klassen alls läggs den utan sal. En lektion kan också hamna utan sal för
+      att ingen var ledig just då: sist i körningen får den en, om någon har
+      blivit ledig på dess tid. Lektionen flyttas inte för det, och lektioner
+      som du själv har lagt utan sal rörs inte.</li>
     <li><strong>Ramtider</strong> under
       <span class="path">Planering › Ramtider</span>. Körningen lägger lektioner
       på de dagar och tider de anger. Har skolan inga ramtider alls lägger den
@@ -2354,7 +2358,8 @@
   </ol>
   <p>
     <strong>Medan den går</strong> säger panelen var den är (omgång, årskurs,
-    varv eller att den gör plats) och hur många lektioner som ligger av hur många,
+    varv, att den gör plats eller att den söker sal) och hur många lektioner som
+    ligger av hur många,
     och brädet läses om medan den skriver. Du kan lämna sidan, stänga panelen
     eller öppna den på en annan dator: körningen går vidare i tjänsten. Står det
     att den väntar på sin tur så kör tjänsten redan två körningar, och din börjar
