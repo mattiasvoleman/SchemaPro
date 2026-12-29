@@ -291,7 +291,7 @@ export class CalendarService {
     const movedAway = await tx.$queryRaw<Array<{ masterLessonId: string; date: string }>>(Prisma.sql`
       SELECT "masterLessonId", "movedFromDate"::text AS "date"
         FROM "CalendarLessons"
-       WHERE "masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
+       WHERE "schoolId" = ${schoolId}::uuid AND "masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
          AND "movedFromDate" >= ${fromDate}::date AND "movedFromDate" <= ${toDate}::date AND "movedFromDate" <> "date"
     `);
     for (const move of movedAway) existingKeys.add(`${move.masterLessonId}:${move.date}`);
