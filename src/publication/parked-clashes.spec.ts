@@ -12,7 +12,7 @@ jest.mock('./publication-gates.reader', () => ({
   clashPeopleOf: jest.fn(async () => ({ studentGroupOf: [], memberships: [], halves: [] })),
 }));
 
-const RANGE: ParkedClashRange = { academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', timezone: 'Europe/Stockholm', now: new Date('2096-08-01T00:00:00.000Z') };
+const RANGE: ParkedClashRange = { schoolId: 'school', academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', timezone: 'Europe/Stockholm', now: new Date('2096-08-01T00:00:00.000Z') };
 const MONDAY = '2096-08-13';
 const NEXT_MONDAY = '2096-08-20';
 const TUESDAY = '2096-08-14';

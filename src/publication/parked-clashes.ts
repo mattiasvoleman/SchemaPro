@@ -49,6 +49,7 @@ export interface MeetingLine {
 }
 
 export interface ParkedClashRange {
+  schoolId: string;
   academicYearId: string;
   /** The publication's days. */
   from: string;
@@ -69,7 +70,7 @@ export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise
       SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt"
       FROM "CalendarLessons" c
       JOIN "MasterLessons" m ON m.id = c."masterLessonId"
-      WHERE m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
+      WHERE c."schoolId" = ${range.schoolId}::uuid AND m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
         AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
     ),
     met AS (
