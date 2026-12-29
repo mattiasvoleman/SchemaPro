@@ -23,6 +23,7 @@ import {
 import { coTeacherOf, keptTeachersOf } from '../calendar/lesson-teacher-rows';
 import { followReleasedPasses, forgetKeptTeachers, rememberLessonTeachers, setKeptTeachers } from '../publication/held-passes';
 import { planHeldUndo, type HeldUndoInput } from './held-undo';
+import { planUnkeptUndo } from './unkept-undo';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
@@ -688,12 +689,6 @@ export class CoverService {
     const staying = teachers.filter((t) => !(substituteLeaves && t.teacherId === decision.substituteId));
     const { now: nowTeach, kept } = await this.teachersNow(tx, requireSchoolId(user), lesson);
     const onLesson = new Set(staying.map((t) => t.teacherId));
-    const taken = new Set(staying.map((t) => t.role as string));
-    /** The rows to make: those put back, and those of who has the lesson now instead. */
-    const put: RemovedTeacher[] = [];
-    const restore: RemovedTeacher[] = [];
-    /** Whoever has the lesson now and already stands on the day as co-teacher is moved up to lead, so that the day is not left without one. */
-    const promoted: string[] = [];
     // Somebody another decision keeps off the day is not given it by this one's undo (teacherFollow's rule: nothing that follows the grundschema puts them on it).
     const awayElsewhere = new Set(decisions.filter((row) => row.id !== decision.id && !onLesson.has(row.absentTeacherId)).map((row) => row.absentTeacherId));
     const reinstates =
@@ -717,56 +712,17 @@ export class CoverService {
         },
       });
     }
-    for (const row of decision.removedTeachers) {
-      // A vikarie's row is no role of the lesson's: it comes back as it was.
-      const lessonRole = row.role === 'LEAD' || row.role === 'ASSISTANT';
-      const has = nowTeach && lessonRole ? (row.role === 'LEAD' ? nowTeach.teacherId : nowTeach.coTeacherId) : row.teacherId;
-      const current = has !== null && awayElsewhere.has(has) ? null : has;
-      // An exam's or an activity's lesson may hold several co-teachers; a lesson of the grundschema has one.
-      const roleTaken = (row.role === 'LEAD' || (row.role === 'ASSISTANT' && nowTeach !== null)) && taken.has(row.role);
-      // Said only when somebody has the day: a lesson that has no teacher any more gives it to nobody (`untaught`).
-      if ((current !== row.teacherId || (roleTaken && !onLesson.has(row.teacherId))) && (current !== null || roleTaken)) effects.reassigned.push(lesson.id);
-      if (row.role === 'LEAD' && current !== null && !taken.has('LEAD') && staying.some((t) => t.teacherId === current && t.role === 'ASSISTANT')) {
-        promoted.push(current);
-        put.push({ teacherId: current, role: 'LEAD' });
-        taken.add('LEAD');
-        continue;
-      }
-      if (current === null || onLesson.has(current) || roleTaken) continue;
-      put.push({ teacherId: current, role: row.role });
-      if (current === row.teacherId) restore.push(row);
-      onLesson.add(current);
-      taken.add(row.role);
-    }
-    // Who the decision took off may have another role on the lesson than the one they were taken out of (the teachers swapped since): nothing that followed the grundschema put them
-    // there while the decision stood (teacherFollow), so undoing it does.
-    const absentId = decision.absentTeacherId;
-    const otherRole =
-      nowTeach === null || onLesson.has(absentId) || !decision.removedTeachers.some((row) => row.teacherId === absentId)
-        ? null
-        : nowTeach.teacherId === absentId
-          ? ('LEAD' as const)
-          : nowTeach.coTeacherId === absentId
-            ? ('ASSISTANT' as const)
-            : null;
-    const putOtherRole = (role: 'LEAD' | 'ASSISTANT', leaving: readonly string[] = []) => {
-      if (put.some((row) => row.role === role) || staying.some((t) => t.role === role && !leaving.includes(t.teacherId))) return;
-      put.push({ teacherId: absentId, role });
-      restore.push({ teacherId: absentId, role });
-      onLesson.add(absentId);
-    };
-    if (otherRole === 'LEAD') putOtherRole('LEAD');
-    // A co-teacher who was dropped from the lesson while they held the day stayed on it (teacherFollow); they leave it when the decision that took its lead off is undone and the day
-    // has one (put back now, or the lesson's new one since), unless another decision still holds a lead off it.
-    const coHolds = decision.decision === 'CO_TEACHER' || decision.decision === 'SUPERVISED_STUDY';
-    const ledAgain =
-      decision.removedTeachers.some((row) => row.role === 'LEAD') &&
-      (staying.some((t) => t.role === 'LEAD') || put.some((row) => row.role === 'LEAD')) &&
-      !decisions.some((other) => other.id !== decision.id && other.removedTeachers.some((row) => row.role === 'LEAD'));
-    const stale =
-      coHolds && nowTeach !== null && ledAgain ? staying.filter((t) => t.role === 'ASSISTANT' && t.teacherId !== nowTeach.coTeacherId).map((t) => t.teacherId) : [];
-    const leaving = [...new Set([...promoted, ...stale])];
-    if (otherRole === 'ASSISTANT') putOtherRole('ASSISTANT', leaving);
+    const { put, restore, leaving, reassigned } = planUnkeptUndo({
+      staying: staying.map((t) => ({ teacherId: t.teacherId, role: t.role ?? 'LEAD' })),
+      removed: decision.removedTeachers,
+      absentTeacherId: decision.absentTeacherId,
+      awayElsewhere,
+      now: nowTeach,
+      substituteOut: substituteLeaves ? decision.substituteId : null,
+      heldByCo: decision.decision === 'CO_TEACHER' || decision.decision === 'SUPERVISED_STUDY',
+      leadHeldOff: decisions.some((other) => other.id !== decision.id && other.removedTeachers.some((row) => row.role === 'LEAD')),
+    });
+    if (reassigned) effects.reassigned.push(lesson.id);
     await lockTeachers(tx, restore.map((row) => row.teacherId));
     const restoring = new Set(restore.map((row) => row.teacherId));
     await this.refuseOrSayClashes(tx, lesson, put.map((row) => row.teacherId), restoring, effects);

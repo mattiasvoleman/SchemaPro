@@ -7,12 +7,11 @@ import {
   NOBODY_AWAY,
   teacherFollow,
   writeCollectedTeachers,
-  type LessonTeachers,
   type TeacherRow,
   type TeacherWrites,
 } from '../calendar/lesson-teacher-rows';
 import { keptOffRows } from '../cover/cover-decisions';
-import { publishedTemplates } from './published-templates';
+import { lessonTeachersNow } from './lesson-teachers-now';
 
 /**
  * A PASS THAT IS RELEASED FOLLOWS ITS LESSON.
@@ -51,25 +50,6 @@ function followingSql(lessonIds: readonly string[], only: Prisma.Sql = Prisma.em
 async function followingPasses(tx: PrismaClient, lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Promise<PassRow[]> {
   if (lessonIds.length === 0) return [];
   return (await tx.$queryRaw<PassRow[]>(followingSql(lessonIds, only))) ?? [];
-}
-
-/** The lesson's teachers now, as published for each row's date; null for a row that is no published lesson's. */
-async function lessonTeachersNow(tx: PrismaClient, rows: readonly PassRow[]): Promise<Map<string, LessonTeachers | null>> {
-  const byYear = new Map<string, PassRow[]>();
-  for (const row of rows) {
-    const of = byYear.get(row.academicYearId);
-    if (of) of.push(row);
-    else byYear.set(row.academicYearId, [row]);
-  }
-  const out = new Map<string, LessonTeachers | null>();
-  for (const [academicYearId, of] of byYear) {
-    const templates = await publishedTemplates(tx, of[0]!.schoolId, academicYearId, of);
-    for (const row of of) {
-      const template = templates.get(row.id);
-      out.set(row.id, template ? { teacherId: template.teacherId ?? null, coTeacherId: template.coTeacherId ?? null } : null);
-    }
-  }
-  return out;
 }
 
 /**
@@ -173,6 +153,9 @@ export interface KeptChange {
   id: string;
   lead?: string | null;
   co?: string | null;
+  /** Given: the part moves only where the pass keeps this for the role. A pass whose lesson changed while it was locked keeps what it has, and its release follows from it. */
+  wasLead?: string | null;
+  wasCo?: string | null;
 }
 
 /**
@@ -184,16 +167,20 @@ export async function setKeptTeachers(tx: PrismaClient, changes: readonly KeptCh
   const ids = changes.map((change) => change.id);
   await tx.$executeRaw(Prisma.sql`
     UPDATE "CalendarLessons" c SET "teachersWhenLeft" = c."teachersWhenLeft"
-             || CASE WHEN v."setLead" THEN jsonb_build_object('lead', v."lead") ELSE '{}'::jsonb END
-             || CASE WHEN v."setCo" THEN jsonb_build_object('co', v."co") ELSE '{}'::jsonb END,
+             || CASE WHEN v."setLead" AND (NOT v."ifLead" OR c."teachersWhenLeft"->>'lead' IS NOT DISTINCT FROM v."wasLead") THEN jsonb_build_object('lead', v."lead") ELSE '{}'::jsonb END
+             || CASE WHEN v."setCo" AND (NOT v."ifCo" OR c."teachersWhenLeft"->>'co' IS NOT DISTINCT FROM v."wasCo") THEN jsonb_build_object('co', v."co") ELSE '{}'::jsonb END,
            "updatedAt" = ${new Date().toISOString()}::timestamptz
       FROM unnest(
              ${ids}::uuid[],
              ${changes.map((change) => change.lead !== undefined)}::boolean[],
              ${changes.map((change) => change.lead ?? null)}::text[],
              ${changes.map((change) => change.co !== undefined)}::boolean[],
-             ${changes.map((change) => change.co ?? null)}::text[]
-           ) AS v("id", "setLead", "lead", "setCo", "co")
+             ${changes.map((change) => change.co ?? null)}::text[],
+             ${changes.map((change) => change.wasLead !== undefined)}::boolean[],
+             ${changes.map((change) => change.wasLead ?? null)}::text[],
+             ${changes.map((change) => change.wasCo !== undefined)}::boolean[],
+             ${changes.map((change) => change.wasCo ?? null)}::text[]
+           ) AS v("id", "setLead", "lead", "setCo", "co", "ifLead", "wasLead", "ifCo", "wasCo")
      WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id" AND c."teachersWhenLeft" IS NOT NULL ${only}
   `);
 }

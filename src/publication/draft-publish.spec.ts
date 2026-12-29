@@ -247,6 +247,10 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
     // Ids, then for each whether the lead is written and what, and the same for the co-teacher: a role that did not change is left as it is kept.
     expect(kept!.values).toEqual(expect.arrayContaining([['lead-changed', 'co-changed'], [true, false], ['d', null], [false, true], [null, 'c']]));
     expect(kept!.text).toContain('c."teachersWhenLeft" IS NOT NULL');
+    // And only where the pass keeps what the lesson had when it was published: whom it was published with.
+    expect(kept!.text).toContain(`c."teachersWhenLeft"->>'lead' IS NOT DISTINCT FROM v."wasLead"`);
+    expect(kept!.text).toContain(`c."teachersWhenLeft"->>'co' IS NOT DISTINCT FROM v."wasCo"`);
+    expect(kept!.values).toEqual(expect.arrayContaining([['a', 'lead'], [null, 'b']]));
     expect(kept!.text).toContain(`c."startsAt" > ?`);
     expect(kept!.text).toContain('FROM "AttendanceRecords"');
     expect(kept!.text).toContain(`s."role" = 'SUBSTITUTE'`);

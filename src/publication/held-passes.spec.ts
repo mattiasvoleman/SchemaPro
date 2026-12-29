@@ -94,6 +94,13 @@ describe('followReleasedPasses', () => {
     expect(sql.at(-1)).toContain('"teachersWhenLeft" = NULL');
   });
 
+  it('says of those it put on a pass only who was not on it already', async () => {
+    const world = tx([row('1', { kept: { lead: 'a', co: null } })], assigned(['1', 'a', 'LEAD']));
+    templates.mockResolvedValue(new Map([['1', lesson('c', 'a')]]));
+    const released = await followReleasedPasses(world.client, ['1']);
+    expect(released.arrived.get('1')).toEqual(['c']);
+  });
+
   it('leaves the teachers of a pass that has begun or has a register, and forgets what it kept all the same', async () => {
     const world = tx([row('1', { kept: { lead: 'a', co: null }, open: false })], assigned(['1', 'a', 'LEAD']));
     templates.mockResolvedValue(new Map([['1', lesson('c')]]));

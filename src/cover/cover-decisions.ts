@@ -1,5 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type CoverDecisionKind, type PrismaClient, type TeacherAssignmentRole } from '@prisma/client';
+import { coTeacherOf, keptTeachersOf, type LessonTeachers } from '../calendar/lesson-teacher-rows';
+import { lessonTeachersNow } from '../publication/lesson-teachers-now';
 
 /**
  * THE COVER DECISIONS, AS PLAIN FUNCTIONS OVER A TRANSACTION.
@@ -25,6 +27,15 @@ export const REPLACED_TEACHER_NOT_ON_LESSON = 'REPLACED_TEACHER_NOT_ON_LESSON';
 export interface RemovedTeacher {
   teacherId: string;
   role: TeacherAssignmentRole;
+  /** They stood in the role their lesson gave them: an undo gives that place to whoever has the role then (held-undo.ts). Left out: they were given for the day, or the decision is older than the mark. */
+  own?: true;
+}
+
+/** The entries of those who stood in the role their lesson gives them, marked. `lesson` is what the pass kept if it had stopped following, else the lesson as published for its date. */
+export function markOwn(removed: readonly RemovedTeacher[], lesson: LessonTeachers | null): RemovedTeacher[] {
+  if (!lesson) return [...removed];
+  const co = coTeacherOf(lesson) ?? null;
+  return removed.map((row) => ((row.role === 'LEAD' && row.teacherId === lesson.teacherId) || (row.role === 'ASSISTANT' && row.teacherId === co) ? { ...row, own: true } : row));
 }
 
 /** A notice to send once the transaction has committed (never inside it). */
@@ -52,9 +63,9 @@ const ROLES: readonly TeacherAssignmentRole[] = ['LEAD', 'ASSISTANT', 'SUBSTITUT
 export function parseRemoved(value: unknown): RemovedTeacher[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
-    const row = entry as { teacherId?: unknown; role?: unknown };
+    const row = entry as { teacherId?: unknown; role?: unknown; own?: unknown };
     return typeof row?.teacherId === 'string' && ROLES.includes(row.role as TeacherAssignmentRole)
-      ? [{ teacherId: row.teacherId, role: row.role as TeacherAssignmentRole }]
+      ? [{ teacherId: row.teacherId, role: row.role as TeacherAssignmentRole, ...(row.own === true ? { own: true as const } : {}) }]
       : [];
   });
 }
@@ -157,6 +168,27 @@ async function readKeptOff(tx: PrismaClient, lessonIds: readonly string[]): Prom
 }
 
 /**
+ * The lesson's teachers a decision's entries are judged by (markOwn): what the pass kept if it has stopped following its lesson (held-passes.ts), else the lesson as published for its
+ * date. Asked once the pass has kept them. The same statements for one pass as for a day's.
+ */
+export async function teachersToMarkBy(tx: PrismaClient, lessonIds: readonly string[]): Promise<ReadonlyMap<string, LessonTeachers | null>> {
+  if (lessonIds.length === 0) return new Map();
+  const rows =
+    (await tx.$queryRaw<
+      Array<{ id: string; schoolId: string; date: Date; masterLessonId: string | null; academicYearId: string; kept: unknown }>
+    >(Prisma.sql`
+      SELECT c."id", c."schoolId", c."date", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept"
+        FROM "CalendarLessons" c
+        JOIN "StudentGroups" g ON g."id" = c."studentGroupId"
+       WHERE c."id" = ANY(${[...lessonIds]}::uuid[])
+    `)) ?? [];
+  const out = new Map<string, LessonTeachers | null>(rows.map((row) => [row.id, keptTeachersOf(row.kept)]));
+  const unkept = rows.filter((row) => !out.get(row.id));
+  if (unkept.length > 0) for (const [id, lesson] of await lessonTeachersNow(tx, unkept)) out.set(id, lesson);
+  return out;
+}
+
+/**
  * Writes the decision for (absence, lesson): a new row, or the stale one
  * replaced in place (UNIQUE (absenceId, calendarLessonId)) with the rows it
  * already removed kept, so an undo still puts them back.
@@ -176,7 +208,8 @@ export async function writeDecision(
     existing: DecisionRow | undefined;
   },
 ): Promise<void> {
-  const removedTeachers = mergeRemoved(args.existing?.removedTeachers ?? [], args.removed) as unknown as Prisma.InputJsonValue;
+  const marked = args.removed.length === 0 ? args.removed : markOwn(args.removed, (await teachersToMarkBy(tx, [args.lessonId])).get(args.lessonId) ?? null);
+  const removedTeachers = mergeRemoved(args.existing?.removedTeachers ?? [], marked) as unknown as Prisma.InputJsonValue;
   if (args.existing) {
     await tx.teacherAbsenceCover.update({
       where: { id: args.existing.id },

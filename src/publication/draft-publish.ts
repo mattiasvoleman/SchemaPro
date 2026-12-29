@@ -856,6 +856,8 @@ export async function adoptedRowsFollowTheirLesson(
           id: item.id,
           lead: item.was.teacherId === item.now.teacherId ? undefined : item.now.teacherId,
           co: item.was.coTeacherId === item.now.coTeacherId ? undefined : item.now.coTeacherId,
+          wasLead: item.was.teacherId,
+          wasCo: item.was.coTeacherId,
         })),
         Prisma.sql`AND c."startsAt" > ${window.now}
           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")

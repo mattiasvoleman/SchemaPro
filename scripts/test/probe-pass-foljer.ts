@@ -32,6 +32,12 @@
 //   pf-å  en version återställs medan passet är inställt, och medan det har vikarie
 //   pf-ä  lektionen delas medan passet är inställt, och medan det har vikarie
 //   pf-ö  huvudläraren och medläraren har bytt plats medan passet är inställt: Ångra ger dem de nya platserna
+//   pf-T  varje väg märker platsen när den tar en lärare från sin lektion
+//   pf-T5 en bortplockad medlärare får inte passet tillbaka när lektionen har släppt hen (T5, T5b, T5c)
+//   pf-T7 en medlärare vars vikarie blivit sjuk får den plats lektionen har hen på, hur lektionen än ändrats (T7–T7d), också när passet ställs in efter släppet (T8)
+//
+// När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu, och den som gavs för dagen. Samma regel
+// prövas utan databas på slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-passfoljer-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -399,6 +405,93 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.teach(0, { teacher: 'C' });
     await s.undo(0, 1);
     assert.equal(await s.at(0, 1), 'C:L');
+  });
+
+  /** Whom each decision on the pass took off, by the probe's letters; a star where the decision marked the place as the lesson's (markOwn). */
+  const removedBy = async (s: Awaited<ReturnType<typeof smallSchool>>, week: number) => {
+    const covers = await owner.teacherAbsenceCover.findMany({ where: { calendarLessonId: (await s.rowAt(0, week)).id }, orderBy: [{ decidedAt: 'asc' }, { id: 'asc' }] });
+    return covers.map((c) => (c.removedTeachers as unknown as Array<{ teacherId: string; role: string; own?: true }>).map((t) => `${s.name(t.teacherId)}:${t.role.slice(0, 1)}${t.own ? '*' : ''}`).sort().join('+') || '-');
+  };
+
+  await check(`${mode} pf-T: varje väg som tar en lärare från sin lektionsplats märker den, också den som inte låser passet och Fördela dagen`, async () => {
+    const s = await smallSchool(services, 'tm', mode, [['A', 'B']]);
+    await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+    await s.decide(0, 2, 'B', 'CO_TEACHER');
+    await s.decide(0, 3, 'A', 'SUBSTITUTE', 'V');
+    // C was given for that day alone: not the lesson's place, so no mark.
+    await s.givenForTheDay(0, 4, 'C');
+    await s.decide(0, 4, 'C', 'SUBSTITUTE', 'W');
+    assert.deepEqual([await removedBy(s, 1), await removedBy(s, 2), await removedBy(s, 3), await removedBy(s, 4)], [['A:L*'], ['B:A*'], ['A:L*'], ['C:L']]);
+    const day = await smallSchool(services, 'tn', mode, [['A', null]]);
+    const date = dateOf(1, 1);
+    await day.absent('A', date);
+    const proposal = (await suggestions.proposal(date, [], day.admin)) as unknown as { basis: string; items: Array<{ lessonId: string; absenceId: string; userId: string | null }> };
+    await suggestions.apply(date, { basis: proposal.basis, items: proposal.items.filter((item) => item.userId !== null) } as never, day.admin);
+    assert.deepEqual(await removedBy(day, 1), ['A:L*']);
+  });
+
+  await check(`${mode} pf-T5: A har självstudier, D vikarie, lektionen släpper D: ångrandet ger D inget och A sin plats`, async () => {
+    const s = await smallSchool(services, 't5', mode, [['A', 'D']]);
+    await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+    await s.decide(0, 1, 'D', 'SUBSTITUTE', 'W');
+    await s.teach(0, { co: null });
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), '-');
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L', null]);
+  });
+
+  await check(`${mode} pf-T5b: samma, men A har vikarie`, async () => {
+    const s = await smallSchool(services, 't5b', mode, [['A', 'D']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.decide(0, 1, 'D', 'SUBSTITUTE', 'W');
+    await s.teach(0, { co: null });
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), 'V:S');
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L', null]);
+  });
+
+  await check(`${mode} pf-T5c: lektionen byter medlärare från D till C`, async () => {
+    const s = await smallSchool(services, 't5c', mode, [['A', 'D']]);
+    await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+    await s.decide(0, 1, 'D', 'SUBSTITUTE', 'W');
+    await s.teach(0, { co: 'C' });
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), 'C:A');
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L+C:A', null]);
+  });
+
+  // The lesson has B with A beside; a vikarie V for A falls ill, what the pass is left with releases it, and the lesson's teachers then change.
+  const ill: Array<[string, string, 'SUPERVISED_STUDY' | 'CO_TEACHER', { teacher?: string | null; co?: string | null }, string]> = [
+    ['t7', 'lektionen får bara A', 'SUPERVISED_STUDY', { teacher: 'A', co: null }, 'A:L'],
+    ['t7b', 'A och B byter plats', 'SUPERVISED_STUDY', { teacher: 'A', co: 'B' }, 'A:L+B:A'],
+    ['t7c', 'A tas bort ur lektionen', 'SUPERVISED_STUDY', { co: null }, 'B:L'],
+    ['t7d', 'medläraren håller dagen för vikarien', 'CO_TEACHER', { teacher: 'A', co: null }, 'A:L'],
+  ];
+  for (const [key, what, kind, change, expected] of ill) {
+    await check(`${mode} pf-T7 (${key}): ${what}, och ångrandet ger ${expected}`, async () => {
+      const s = await smallSchool(services, key, mode, [['B', 'A']]);
+      await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+      await s.decide(0, 1, 'V', kind);
+      await s.teach(0, change);
+      await s.undo(0, 1);
+      await s.undo(0, 1);
+      assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], [expected, null]);
+    });
+  }
+
+  await check(`${mode} pf-T8: passet ställs in efter släppet: ångrandet och Ta tillbaka ger lektionens lärare`, async () => {
+    const s = await smallSchool(services, 't8', mode, [['B', 'A']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.decide(0, 1, 'V', 'SUPERVISED_STUDY');
+    await s.teach(0, { teacher: 'A', co: null });
+    await s.cancel(0, 1);
+    await s.undo(0, 1);
+    await s.undo(0, 1);
+    await s.reinstate(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L', null]);
   });
 
   await check(`${mode} pf-n: lektionen byts ut medan passet är inställt, och passet följer den det står på`, async () => {

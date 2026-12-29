@@ -7,7 +7,7 @@ import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { keptOffRows } from '../cover/cover-decisions';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
-import { rememberLessonTeachers, setKeptTeachers } from '../publication/held-passes';
+import { rememberLessonTeachers, setKeptTeachers, type KeptChange } from '../publication/held-passes';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
 import { takeBackReleasesAfterHandChange } from '../staffing/engine-release-handover';
@@ -226,15 +226,17 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
   // A vikarie put back where the step made them ordinary locks the pass again: it keeps what its lesson has now, and that is then moved back with the rest (held-passes.ts).
   await rememberLessonTeachers(tx, back.filter((row) => row.roles.to === 'SUBSTITUTE').map((row) => row.id));
   await writeRowRoles(tx, run, back);
-  await setKeptTeachers(
-    tx,
-    back.flatMap(({ id, k }) => {
-      if (!k) return [];
-      const person = (place: 'LEAD' | 'CO') => (k.from === place ? run.fromId : k.to === place ? run.toId : undefined);
-      return [{ id, lead: person('LEAD'), co: person('CO') }];
-    }),
-  );
+  await setKeptTeachers(tx, keptPutBack(back, run));
   return reached;
+}
+
+/** What the locked passes among those put back keep again: the leaver and the successor where each stood in it before the step; a place neither stood in is left as it is. */
+export function keptPutBack(back: ReadonlyArray<{ id: string; k?: LessonRoles }>, run: Pick<HandoverRun, 'fromId' | 'toId'>): KeptChange[] {
+  return back.flatMap(({ id, k }) => {
+    if (!k) return [];
+    const person = (place: 'LEAD' | 'CO') => (k.from === place ? run.fromId : k.to === place ? run.toId : undefined);
+    return [{ id, lead: person('LEAD'), co: person('CO') }];
+  });
 }
 
 // --------------------------------------------------------------------------------------------------------------------- Direkt, after a publication

@@ -1,0 +1,518 @@
+import { coTeacherOf, rowsAfter, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
+import { markOwn, mergeRemoved, parseRemoved, type RemovedTeacher } from './cover-decisions';
+import { planHeldUndo } from './held-undo';
+import { planUnkeptUndo } from './unkept-undo';
+
+/**
+ * A PASS AND ITS TWIN. The twin gets no decisions: it follows its lesson as a publication writes it. The pass goes through the same changes of the lesson while it is given decisions,
+ * cancelled, reinstated and undone in a random order. With everything undone and reinstated at the end, the two have the same teachers.
+ *
+ * TWO THINGS STAND OUTSIDE THAT, both as before passes kept their teachers. They are told by what has happened to the pass, never by how the answer differs:
+ *
+ *   A  a vikarie was given a vikarie's place (the first one fell ill): undoing both pairs can leave the first on the pass;
+ *   B  the lesson dropped its co-teacher while they stood on a day whose lead a decision had taken off (they held it): they can stay.
+ *
+ * The same steps are therefore also taken on a pass under the rules from before (mainUndo below, and nothing kept), and where A or B has happened the pass is never wrong where that one
+ * is right. That pass follows nothing at a release, so it sometimes stands differently and cannot take a step: those few sequences are counted apart, under a ceiling of their own.
+ *
+ * What the services do around the pure parts (decideInTransaction, assignInTransaction, the avbokning, the undo) is played here, without a database.
+ */
+
+type Kind = 'SUBSTITUTE' | 'CANCELLED' | 'SUPERVISED_STUDY' | 'CO_TEACHER';
+type Lesson = { teacherId: string | null; coTeacherId: string | null };
+interface Decision {
+  absent: string;
+  kind: Kind;
+  /** As the column holds it. */
+  removed: RemovedTeacher[];
+  substitute: string | null;
+  at: number;
+}
+interface Pass {
+  /** 'before': no teachers kept, nothing followed at a release, and the undo as it was. */
+  rules: 'now' | 'before';
+  lesson: Lesson;
+  rows: TeacherRow[];
+  cancelled: 'TEACHER' | 'MANUAL' | null;
+  kept: Lesson | null;
+  decisions: Decision[];
+  clock: number;
+  chain: boolean;
+  heldOver: boolean;
+}
+
+/** One thing done to a pass, the same whoever it is done to. */
+type Step =
+  | { do: 'teach'; lesson: Lesson }
+  /** `from`: whose row the vikarie takes, or every row (the old page); `away`: who else is absent. */
+  | { do: 'substitute'; absent: string; standIn: string; from: string | 'all'; away: string[] }
+  | { do: 'leftTo'; absent: string; kind: 'SUPERVISED_STUDY' | 'CO_TEACHER' }
+  | { do: 'cancelFor'; absent: string }
+  | { do: 'cancel'; away: string[] }
+  | { do: 'reinstate' }
+  | { do: 'undo' };
+
+const PEOPLE = ['A', 'B', 'C', 'D', 'V', 'W'];
+
+function random(seed: number) {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    chance: (p: number) => next() < p,
+    below: (n: number) => Math.floor(next() * n),
+    of: <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!,
+  };
+}
+type Random = ReturnType<typeof random>;
+
+const follows = (pass: Pass) => pass.cancelled === null && !pass.rows.some((row) => row.role === 'SUBSTITUTE');
+const onRows = (pass: Pass, teacherId: string) => pass.rows.some((row) => row.teacherId === teacherId);
+const keptOff = (pass: Pass) => new Set(pass.decisions.filter((d) => !onRows(pass, d.absent)).map((d) => d.absent));
+const asKept = (lesson: LessonTeachers) => ({ teacherId: lesson.teacherId, coTeacherId: coTeacherOf(lesson) ?? null });
+const shown = (rows: readonly TeacherRow[]) => rows.map((row) => `${row.teacherId}:${row.role[0]}`).sort().join(' ') || '-';
+const entry = (row: TeacherRow): RemovedTeacher => ({ teacherId: row.teacherId, role: row.role as RemovedTeacher['role'] });
+
+function rowsOf(lesson: Lesson): TeacherRow[] {
+  const co = coTeacherOf(lesson);
+  return [...(lesson.teacherId ? [{ teacherId: lesson.teacherId, role: 'LEAD' }] : []), ...(co ? [{ teacherId: co, role: 'ASSISTANT' }] : [])];
+}
+
+function passOf(lesson: Lesson, rules: Pass['rules']): Pass {
+  return { rules, lesson, rows: rowsOf(lesson), cancelled: null, kept: null, decisions: [], clock: 0, chain: false, heldOver: false };
+}
+
+/** Asked once a change of the lesson has reached the pass, written on it or not (a locked pass): is the dropped co-teacher holding the day (B)? */
+function noteHeld(pass: Pass, before: LessonTeachers, after: LessonTeachers) {
+  const was = coTeacherOf(before);
+  if (was != null && was !== coTeacherOf(after) && !pass.rows.some((row) => row.role === 'LEAD') && pass.rows.some((row) => row.role === 'ASSISTANT' && row.teacherId === was)) {
+    pass.heldOver = true;
+  }
+}
+
+/** A following written on the pass. */
+function follow(pass: Pass, before: LessonTeachers, after: LessonTeachers) {
+  pass.rows = rowsAfter(pass.rows, teacherFollow(pass.rows, before, after, keptOff(pass)));
+  noteHeld(pass, before, after);
+}
+
+/** rememberLessonTeachers: asked before the pass is locked. */
+function remember(pass: Pass) {
+  if (pass.rules === 'now' && follows(pass)) pass.kept = asKept(pass.lesson);
+}
+
+/** followReleasedPasses. */
+function release(pass: Pass) {
+  if (!follows(pass) || !pass.kept) return;
+  follow(pass, pass.kept, pass.lesson);
+  pass.kept = null;
+}
+
+/** writeDecision: a decision of the same absence is replaced in place, keeping what it already removed. */
+function decide(pass: Pass, absent: string, kind: Kind, removed: RemovedTeacher[], substitute: string | null) {
+  const existing = pass.decisions.find((d) => d.absent === absent);
+  const merged = mergeRemoved(existing?.removed ?? [], markOwn(removed, pass.kept ?? pass.lesson));
+  const row: Decision = { absent, kind, removed: parseRemoved(JSON.parse(JSON.stringify(merged))), substitute, at: ++pass.clock };
+  if (existing) pass.decisions[pass.decisions.indexOf(existing)] = row;
+  else pass.decisions.push(row);
+}
+
+/** assignInTransaction and recordAssignment. */
+function giveSubstitute(pass: Pass, absent: string, substitute: string, leaving: TeacherRow[], alsoAway: readonly string[]) {
+  if (leaving.some((row) => row.role === 'SUBSTITUTE')) pass.chain = true;
+  remember(pass);
+  pass.rows = [...pass.rows.filter((row) => !leaving.includes(row)), { teacherId: substitute, role: 'SUBSTITUTE' }];
+  const away = new Set([absent, ...alsoAway]);
+  const leavers = leaving.filter((row) => away.has(row.teacherId)).map((row) => row.teacherId).sort();
+  if (!leavers.includes(absent)) leavers.unshift(absent);
+  for (const absentTeacher of leavers) {
+    const own = leaving.filter((row) => row.teacherId === absentTeacher);
+    const attributed = absentTeacher === leavers[0] ? leaving.filter((row) => !away.has(row.teacherId) && row.role !== 'SUBSTITUTE') : [];
+    decide(pass, absentTeacher, 'SUBSTITUTE', mergeRemoved(own.map(entry), attributed.map(entry)), substitute);
+  }
+  for (const gone of leaving.filter((row) => row.role === 'SUBSTITUTE')) {
+    for (const d of pass.decisions) if (d.substitute === gone.teacherId && !leavers.includes(d.absent)) d.substitute = substitute;
+  }
+}
+
+/** Whom the undo of a pass put on and took off before teachers were kept: the decisions of undoInTransaction on 56fd7e47e, its notices and clashes left out. */
+function mainUndo(staying: readonly TeacherRow[], decision: Decision, others: readonly Decision[], nowTeach: Lesson): { put: RemovedTeacher[]; leaving: string[] } {
+  const onLesson = new Set(staying.map((t) => t.teacherId));
+  const taken = new Set(staying.map((t) => t.role));
+  const put: RemovedTeacher[] = [];
+  const promoted: string[] = [];
+  const awayElsewhere = new Set(others.filter((d) => !onLesson.has(d.absent)).map((d) => d.absent));
+  for (const row of decision.removed) {
+    const lessonRole = row.role === 'LEAD' || row.role === 'ASSISTANT';
+    const has = lessonRole ? (row.role === 'LEAD' ? nowTeach.teacherId : nowTeach.coTeacherId) : row.teacherId;
+    const current = has !== null && awayElsewhere.has(has) ? null : has;
+    const roleTaken = (row.role === 'LEAD' || row.role === 'ASSISTANT') && taken.has(row.role);
+    if (row.role === 'LEAD' && current !== null && !taken.has('LEAD') && staying.some((t) => t.teacherId === current && t.role === 'ASSISTANT')) {
+      promoted.push(current);
+      put.push({ teacherId: current, role: 'LEAD' });
+      taken.add('LEAD');
+      continue;
+    }
+    if (current === null || onLesson.has(current) || roleTaken) continue;
+    put.push({ teacherId: current, role: row.role });
+    onLesson.add(current);
+    taken.add(row.role);
+  }
+  const absentId = decision.absent;
+  const otherRole =
+    onLesson.has(absentId) || !decision.removed.some((row) => row.teacherId === absentId)
+      ? null
+      : nowTeach.teacherId === absentId
+        ? ('LEAD' as const)
+        : nowTeach.coTeacherId === absentId
+          ? ('ASSISTANT' as const)
+          : null;
+  const putOtherRole = (role: 'LEAD' | 'ASSISTANT', leaving: readonly string[] = []) => {
+    if (put.some((row) => row.role === role) || staying.some((t) => t.role === role && !leaving.includes(t.teacherId))) return;
+    put.push({ teacherId: absentId, role });
+    onLesson.add(absentId);
+  };
+  if (otherRole === 'LEAD') putOtherRole('LEAD');
+  const coHolds = decision.kind === 'CO_TEACHER' || decision.kind === 'SUPERVISED_STUDY';
+  const ledAgain =
+    decision.removed.some((row) => row.role === 'LEAD') &&
+    (staying.some((t) => t.role === 'LEAD') || put.some((row) => row.role === 'LEAD')) &&
+    !others.some((d) => d.removed.some((row) => row.role === 'LEAD'));
+  const stale = coHolds && ledAgain ? staying.filter((t) => t.role === 'ASSISTANT' && t.teacherId !== nowTeach.coTeacherId).map((t) => t.teacherId) : [];
+  const leaving = [...new Set([...promoted, ...stale])];
+  if (otherRole === 'ASSISTANT') putOtherRole('ASSISTANT', leaving);
+  return { put, leaving };
+}
+
+/** "Ångra" of the newest decision: by what the pass kept (held-undo.ts), or else as a pass that keeps nothing (unkept-undo.ts, or before: mainUndo). */
+function undoNewest(pass: Pass) {
+  const decision = [...pass.decisions].sort((a, b) => b.at - a.at)[0]!;
+  const others = pass.decisions.filter((d) => d !== decision);
+  const substituteOut =
+    decision.kind === 'SUBSTITUTE' &&
+    pass.rows.some((row) => row.teacherId === decision.substitute && row.role === 'SUBSTITUTE') &&
+    !others.some((d) => d.substitute === decision.substitute)
+      ? decision.substitute
+      : null;
+  const staying = pass.rows.filter((row) => row.teacherId !== substituteOut);
+  const reinstates = decision.kind === 'CANCELLED' && pass.cancelled === 'TEACHER';
+  const holds = decision.kind === 'CO_TEACHER' || decision.kind === 'SUPERVISED_STUDY';
+  if (pass.kept) {
+    const plan = planHeldUndo({
+      teachers: pass.rows,
+      substituteOut,
+      removed: decision.removed,
+      absentTeacherId: decision.absent,
+      awayElsewhere: new Set(others.map((d) => d.absent)),
+      kept: pass.kept,
+      now: pass.lesson,
+      staysCancelled: pass.cancelled !== null && !reinstates,
+      gone: new Set(),
+      heldByCo: holds,
+      leadHeldOff: others.some((d) => d.removed.some((row) => row.role === 'LEAD')),
+    });
+    if (reinstates) pass.cancelled = null;
+    pass.rows = [...pass.rows.filter((row) => !plan.off.includes(row.teacherId)), ...plan.on];
+    if (plan.released) pass.kept = null;
+    else if (plan.kept) pass.kept = asKept(plan.kept);
+  } else {
+    const on = new Set(staying.map((row) => row.teacherId));
+    const plan =
+      pass.rules === 'before'
+        ? mainUndo(staying, decision, others, pass.lesson)
+        : planUnkeptUndo({
+            staying,
+            removed: decision.removed,
+            absentTeacherId: decision.absent,
+            awayElsewhere: new Set(others.filter((d) => !on.has(d.absent)).map((d) => d.absent)),
+            now: pass.lesson,
+            heldByCo: holds,
+            leadHeldOff: others.some((d) => d.removed.some((row) => row.role === 'LEAD')),
+            substituteOut,
+          });
+    const hadSubstitute = pass.rows.some((row) => row.role === 'SUBSTITUTE');
+    if (reinstates) pass.cancelled = null;
+    pass.rows = staying;
+    if (plan.put.some((row) => row.role === 'SUBSTITUTE') && !hadSubstitute) remember(pass);
+    pass.rows = [...pass.rows.filter((row) => !(row.role === 'ASSISTANT' && plan.leaving.includes(row.teacherId))), ...plan.put];
+  }
+  pass.decisions = others;
+}
+
+/** The pairs a decision can be taken on: on the pass with no decision, or with one whose cancellation has been reinstated. */
+const openRow = (pass: Pass, teacherId: string) =>
+  pass.cancelled === null ? pass.rows.find((row) => row.teacherId === teacherId && !pass.decisions.some((d) => d.absent === teacherId && d.kind !== 'CANCELLED')) : undefined;
+
+/** One step taken on a pass; false when this pass cannot take it (the two no longer look alike). */
+function take(pass: Pass, step: Step): boolean {
+  switch (step.do) {
+    case 'teach': {
+      const before = pass.lesson;
+      pass.lesson = step.lesson;
+      // A publication writes a pass that follows, never a locked one.
+      if (follows(pass)) follow(pass, before, step.lesson);
+      else noteHeld(pass, before, step.lesson);
+      return true;
+    }
+    case 'substitute': {
+      const leaving = step.from === 'all' ? [...pass.rows] : pass.rows.filter((row) => row.teacherId === step.from);
+      if (pass.cancelled !== null || leaving.length === 0 || onRows(pass, step.standIn)) return false;
+      giveSubstitute(pass, step.absent, step.standIn, leaving, step.away);
+      return true;
+    }
+    case 'leftTo': {
+      const row = openRow(pass, step.absent);
+      if (!row || (step.kind === 'CO_TEACHER' && pass.rows.length < 2)) return false;
+      pass.rows = pass.rows.filter((x) => x !== row);
+      decide(pass, step.absent, step.kind, [entry(row)], null);
+      if (row.role === 'SUBSTITUTE') release(pass);
+      return true;
+    }
+    case 'cancelFor': {
+      if (!openRow(pass, step.absent)) return false;
+      remember(pass);
+      pass.cancelled = 'TEACHER';
+      decide(pass, step.absent, 'CANCELLED', [], null);
+      return true;
+    }
+    case 'cancel': {
+      if (pass.cancelled !== null) return false;
+      remember(pass);
+      pass.cancelled = 'MANUAL';
+      for (const teacherId of step.away) if (onRows(pass, teacherId)) decide(pass, teacherId, 'CANCELLED', [], null);
+      return true;
+    }
+    case 'reinstate': {
+      if (pass.cancelled === null) return false;
+      pass.cancelled = null;
+      release(pass);
+      return true;
+    }
+    case 'undo': {
+      if (pass.decisions.length === 0) return false;
+      undoNewest(pass);
+      return true;
+    }
+  }
+}
+
+/** A step this pass can take now, drawn; null when the draw was not possible. */
+function draw(pass: Pass, r: Random): Step | null {
+  // Whom a decision names as absent is not asked to stand in.
+  const free = PEOPLE.filter((teacherId) => !onRows(pass, teacherId) && !pass.decisions.some((d) => d.absent === teacherId));
+  const open = pass.rows.filter((row) => openRow(pass, row.teacherId));
+  const vikarie = (absent: string, from: string | 'all', away: string[]): Step | null => {
+    const able = free.filter((teacherId) => teacherId !== absent);
+    return able.length === 0 ? null : { do: 'substitute', absent, standIn: r.of(able), from, away };
+  };
+  switch (r.below(9)) {
+    case 0: {
+      if (open.length === 0) return null;
+      const { teacherId } = r.of(open);
+      return vikarie(teacherId, teacherId, []);
+    }
+    case 1: {
+      // The vikarie is away themself, so the first pair is open again: the new one takes their row.
+      const stale = pass.decisions.filter((d) => d.kind === 'SUBSTITUTE' && !onRows(pass, d.absent) && pass.rows.some((row) => row.teacherId === d.substitute && row.role === 'SUBSTITUTE'));
+      if (pass.cancelled !== null || stale.length === 0) return null;
+      const d = r.of(stale);
+      return vikarie(d.absent, d.substitute!, [d.substitute!]);
+    }
+    case 2: {
+      if (open.length === 0 || !r.chance(0.4)) return null;
+      const { teacherId } = r.of(open);
+      // The old page puts one vikarie for everybody; whoever has a decision on the pass is away, and so gets their own of it.
+      return vikarie(teacherId, 'all', pass.decisions.map((d) => d.absent));
+    }
+    case 3:
+      return open.length === 0 ? null : { do: 'cancelFor', absent: r.of(open).teacherId };
+    case 4: {
+      if (open.length === 0) return null;
+      const { teacherId } = r.of(open);
+      return { do: 'leftTo', absent: teacherId, kind: pass.rows.length > 1 && r.chance(0.5) ? 'CO_TEACHER' : 'SUPERVISED_STUDY' };
+    }
+    case 5:
+      return pass.cancelled !== null ? null : { do: 'cancel', away: pass.rows.filter(() => r.chance(0.3)).map((row) => row.teacherId) };
+    case 6:
+      return pass.cancelled === null ? null : { do: 'reinstate' };
+    default:
+      return pass.decisions.length === 0 ? null : { do: 'undo' };
+  }
+}
+
+function changeOfLesson(r: Random, lesson: Lesson): Lesson {
+  const someone = () => r.of(PEOPLE.slice(0, 4));
+  if (r.chance(0.2) && lesson.coTeacherId !== null) return { teacherId: lesson.coTeacherId, coTeacherId: lesson.teacherId };
+  if (r.chance(0.4)) return { ...lesson, teacherId: r.chance(0.08) ? null : someone() };
+  return { ...lesson, coTeacherId: r.chance(0.4) ? null : someone() };
+}
+
+const said = (step: Step): string => {
+  switch (step.do) {
+    case 'teach':
+      return `lektionen ${shown(rowsOf(step.lesson))}`;
+    case 'substitute':
+      return `vikarie ${step.standIn} för ${step.absent}${step.from === 'all' ? ' (alla går)' : step.from === step.absent ? '' : ` (tar ${step.from}s plats)`}`;
+    case 'leftTo':
+      return `${step.kind === 'CO_TEACHER' ? 'medläraren håller' : 'självstudier'} för ${step.absent}`;
+    case 'cancelFor':
+      return `ställs in för ${step.absent}`;
+    case 'cancel':
+      return `avbokas${step.away.length ? ` (${step.away.join(', ')} borta)` : ''}`;
+    case 'reinstate':
+      return 'återställs';
+    case 'undo':
+      return 'ångra';
+  }
+};
+
+interface Played {
+  /** The pass under the rules of now, its twin, and the pass under the rules from before, once everything is undone and reinstated. */
+  now: string;
+  twin: string;
+  before: string;
+  /** A or B has happened. */
+  outside: boolean;
+  /** The pass under the rules from before could take every step: it has been through the same sequence. */
+  same: boolean;
+  log: string;
+}
+
+function play(seed: number): Played {
+  const r = random(seed);
+  const lesson: Lesson = { teacherId: r.of(PEOPLE.slice(0, 4)), coTeacherId: r.chance(0.5) ? r.of(PEOPLE.slice(0, 4)) : null };
+  if (coTeacherOf(lesson) === null) lesson.coTeacherId = null;
+  const pass = passOf(lesson, 'now');
+  const before = passOf(lesson, 'before');
+  let twin = rowsOf(lesson);
+  let same = true;
+  const log = [`  lektionen ${shown(pass.rows)}`];
+  const step = (next: Step) => {
+    if (next.do === 'teach') twin = rowsAfter(twin, teacherFollow(twin, pass.lesson, next.lesson, new Set<string>()));
+    expect(take(pass, next)).toBe(true);
+    if (!take(before, next)) same = false;
+    log.push(`  ${said(next)} -> ${shown(pass.rows)}${pass.cancelled ? ' (inställt)' : ''}`);
+  };
+  const steps = 2 + r.below(9);
+  for (let done = 0; done < steps; done++) {
+    if (r.chance(0.3)) step({ do: 'teach', lesson: changeOfLesson(r, pass.lesson) });
+    else {
+      const next = draw(pass, r);
+      if (next) step(next);
+    }
+  }
+  while (pass.decisions.length > 0) {
+    step({ do: 'undo' });
+    if (r.chance(0.2)) step({ do: 'teach', lesson: changeOfLesson(r, pass.lesson) });
+  }
+  if (pass.cancelled !== null) step({ do: 'reinstate' });
+  while (before.decisions.length > 0) take(before, { do: 'undo' });
+  if (before.cancelled !== null) take(before, { do: 'reinstate' });
+  return { now: shown(pass.rows), twin: shown(twin), before: shown(before.rows), outside: pass.chain || pass.heldOver, same, log: log.join('\n') };
+}
+
+const shortest = (found: Array<Played & { seed: number }>) =>
+  found
+    .sort((a, b) => a.log.length - b.log.length)
+    .slice(0, 3)
+    .map((d) => `seed ${d.seed}: passet ${d.now}, tvillingen ${d.twin}, förut ${d.before}\n${d.log}`);
+
+const SEQUENCES = 20_000;
+/** The share of the sequences A or B happens in (12.2 % with these seeds): were it to grow, the first expectation would be saying ever less. */
+const OUTSIDE_AT_MOST = 0.13;
+/** Sequences the pass from before could not take whole, where it ended right and this one did not: each has a vikarie in a vikarie's place (A). */
+const UNLIKE_AT_MOST = 4;
+
+describe('a pass with decisions and its twin without (held-undo.ts, unkept-undo.ts)', () => {
+  it('have the same teachers once every decision is undone and the pass reinstated, whatever the order', () => {
+    const differ: Array<Played & { seed: number }> = [];
+    const worse: Array<Played & { seed: number }> = [];
+    let outside = 0;
+    let unlike = 0;
+    for (let seed = 1; seed <= SEQUENCES; seed++) {
+      const played = play(seed);
+      if (played.outside) outside++;
+      if (played.now === played.twin) continue;
+      if (!played.outside) differ.push({ seed, ...played });
+      else if (played.before === played.twin) {
+        if (played.same) worse.push({ seed, ...played });
+        else unlike++;
+      }
+    }
+    console.log(`A or B in ${outside} of ${SEQUENCES} sequences (${((100 * outside) / SEQUENCES).toFixed(1)} %): there the twin is not required. Not comparable and worse: ${unlike}.`);
+    expect({ differ: differ.length, shortest: shortest(differ) }).toEqual({ differ: 0, shortest: [] });
+    expect({ worse: worse.length, shortest: shortest(worse) }).toEqual({ worse: 0, shortest: [] });
+    expect(outside / SEQUENCES).toBeLessThanOrEqual(OUTSIDE_AT_MOST);
+    expect(unlike).toBeLessThanOrEqual(UNLIKE_AT_MOST);
+  });
+
+  /** The pass of a lesson, and what is done to it. */
+  function start(teacherId: string, coTeacherId: string | null) {
+    const pass = passOf({ teacherId, coTeacherId }, 'now');
+    const done = (step: Step) => expect(take(pass, step)).toBe(true);
+    return {
+      substitute: (absent: string, standIn: string) => done({ do: 'substitute', absent, standIn, from: absent, away: [] }),
+      leftTo: (absent: string, kind: 'SUPERVISED_STUDY' | 'CO_TEACHER') => done({ do: 'leftTo', absent, kind }),
+      teach: (change: Partial<Lesson>) => done({ do: 'teach', lesson: { ...pass.lesson, ...change } }),
+      cancel: () => done({ do: 'cancel', away: [] }),
+      reinstate: () => done({ do: 'reinstate' }),
+      undo: () => done({ do: 'undo' }),
+      now: () => shown(pass.rows),
+    };
+  }
+
+  it('gives a co-teacher whose vikarie fell ill their place as the lesson has them, however the lesson changed (the second review, T7–T7d)', () => {
+    const cases: Array<[string, 'SUPERVISED_STUDY' | 'CO_TEACHER', Partial<Lesson>, string]> = [
+      ['the lesson becomes A alone', 'SUPERVISED_STUDY', { teacherId: 'A', coTeacherId: null }, 'A:L'],
+      ['the two swap', 'SUPERVISED_STUDY', { teacherId: 'A', coTeacherId: 'B' }, 'A:L B:A'],
+      ['A leaves the lesson', 'SUPERVISED_STUDY', { coTeacherId: null }, 'B:L'],
+      ['the co-teacher holds the day', 'CO_TEACHER', { teacherId: 'A', coTeacherId: null }, 'A:L'],
+    ];
+    const got = cases.map(([name, kind, change]) => {
+      const s = start('B', 'A');
+      s.substitute('A', 'V');
+      s.leftTo('V', kind);
+      s.teach(change);
+      s.undo();
+      s.undo();
+      return [name, s.now()];
+    });
+    expect(got).toEqual(cases.map(([name, , , expected]) => [name, expected]));
+  });
+
+  it('does so also when the pass is cancelled after the release (T8)', () => {
+    const s = start('B', 'A');
+    s.substitute('A', 'V');
+    s.leftTo('V', 'SUPERVISED_STUDY');
+    s.teach({ teacherId: 'A', coTeacherId: null });
+    s.cancel();
+    s.undo();
+    s.undo();
+    s.reinstate();
+    expect(s.now()).toBe('A:L');
+  });
+
+  it('gives nobody back a place the lesson has taken them out of (T5–T5c)', () => {
+    const got = (['self-study', 'vikarie', 'another co-teacher'] as const).map((of) => {
+      const s = start('A', 'D');
+      if (of === 'vikarie') s.substitute('A', 'V');
+      else s.leftTo('A', 'SUPERVISED_STUDY');
+      s.substitute('D', 'W');
+      s.teach({ coTeacherId: of === 'another co-teacher' ? 'C' : null });
+      s.undo();
+      const first = s.now();
+      s.undo();
+      return [of, first, s.now()];
+    });
+    expect(got).toEqual([
+      ['self-study', '-', 'A:L'],
+      ['vikarie', 'V:S', 'A:L'],
+      ['another co-teacher', 'C:A', 'A:L C:A'],
+    ]);
+  });
+});

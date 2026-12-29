@@ -7,7 +7,7 @@ import { LESSON_FOR_ACTION_SELECT, type LessonForAction } from '../calendar/cale
 import { readSiteMap, type SiteMap } from '../common/site-travel';
 import { batchedQualificationSource } from '../staffing/staffing-enforcement';
 import { asDay, readPersonDays, type DayRead } from './cover-context';
-import { decisionsOn, mergeRemoved, type DecisionRow, type writeDecision } from './cover-decisions';
+import { decisionsOn, markOwn, mergeRemoved, teachersToMarkBy, type DecisionRow, type writeDecision } from './cover-decisions';
 import { holdsTime, type PersonDay, type PersonLesson } from './cover-rules';
 import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
 import { rememberLessonTeachers } from '../publication/held-passes';
@@ -55,6 +55,8 @@ interface DecisionState extends DecisionRow {
   schoolId: string;
   /** 'NEW': inserted by the flush; 'WRITTEN': every column set again; 'RETARGETED': the vikarie alone. */
   write?: 'NEW' | 'WRITTEN' | 'RETARGETED';
+  /** Whose entries among those taken off this apply added: marked in the flush (markOwn), for all passes at once. */
+  unmarked?: Set<string>;
 }
 
 const HOLDING = ['SCHEDULED', 'COMPLETED'] as const;
@@ -344,6 +346,8 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
         };
         decisions.push(row);
       }
+      const added = args.removed.filter((entry) => !args.existing?.removedTeachers.some((before) => before.teacherId === entry.teacherId));
+      if (added.length > 0) row.unmarked = new Set([...(row.unmarked ?? []), ...added.map((entry) => entry.teacherId)]);
       closeOn(row.absenceId, row.calendarLessonId);
     },
     retargetDecision: async (decisionId, substituteId) => {
@@ -384,6 +388,12 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
         await tx.calendarLessonTeacher.createMany({
           data: on.map((row) => ({ schoolId: row.schoolId, calendarLessonId: row.lessonId, teacherId: row.teacherId, role: row.role })),
         });
+      }
+      // The marks, now that the passes have kept their lesson's teachers.
+      const unmarked = decisions.filter((row) => row.unmarked);
+      const lessonsBy = await teachersToMarkBy(tx, [...new Set(unmarked.map((row) => row.calendarLessonId))]);
+      for (const row of unmarked) {
+        row.removedTeachers = row.removedTeachers.map((entry) => (row.unmarked!.has(entry.teacherId) ? markOwn([entry], lessonsBy.get(row.calendarLessonId) ?? null)[0]! : entry));
       }
       const ordered = [...decisions].sort((a, b) => (a.calendarLessonId + a.absenceId < b.calendarLessonId + b.absenceId ? -1 : 1));
       const made = ordered.filter((row) => row.write === 'NEW');

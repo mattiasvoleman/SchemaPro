@@ -99,13 +99,26 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     expect(given.kept).toBeNull();
   });
 
+  it('gives the lesson’s teacher the place of a person who is no more on a pass that stays locked, on a decision older than the mark', () => {
+    // Deleting them emptied what the pass kept for the role, and nothing on the entry says it was the lesson's.
+    const plan = undo({ on: '', removed: 'A:L', kept: pair(null), now: pair('C'), gone: new Set(['A']), staysCancelled: true });
+    expect(shape(plan.after)).toBe('C:L');
+    expect(plan.kept).toEqual(pair('C'));
+  });
+
+  it('does not take off the day’s co-teacher for being the lesson’s lead, while another decision keeps them from that place', () => {
+    const plan = undo({ on: 'V:S+C:A', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true });
+    expect(shape(plan.after)).toBe('C:A');
+  });
+
   it('leaves a locked pass’s place empty when the lesson has nobody there, or somebody another decision keeps off', () => {
     const nobody = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', now: pair(null), staysCancelled: true });
     expect(shape(nobody.after)).toBe('');
     expect(nobody.kept).toEqual(pair(null));
     const away = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true });
     expect(shape(away.after)).toBe('');
-    expect(away.kept).toBeNull();
+    // A is not on the pass: kept for nobody, so that a release gives the place to whoever the lesson names then, A too.
+    expect(away.kept).toEqual(pair(null));
   });
 
   it('lists the new lead once when they stood beside, and gives the absent teacher the place the lesson has them in now', () => {
@@ -116,10 +129,10 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     expect(swapped.kept).toEqual(pair('C', 'A'));
   });
 
-  it('keeps what it kept when the lesson’s teacher of now stands in as vikarie there', () => {
+  it('keeps nobody for the place it leaves empty when the lesson’s teacher of now stands in as vikarie there', () => {
     const plan = undo({ on: 'V:S+C:S', removed: 'A:L', substituteOut: 'V', now: pair('C') });
     expect(shape(plan.after)).toBe('C:S');
-    expect(plan.kept).toBeNull();
+    expect(plan.kept).toEqual(pair(null));
   });
 
   it('gets back exactly whom it took off on a pass that has begun or has a register, released or not', () => {
