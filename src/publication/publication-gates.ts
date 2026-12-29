@@ -35,6 +35,8 @@ export const GATE_CODES = [
   'PUB_RAST',
   'PUB_DAY_CAP',
   'PUB_RAST_BEFORE',
+  'PUB_DISTRIBUTION',
+  'PUB_TEACHER_DAY',
   'PUB_RANGE_OVERLAP',
   'PUB_RANGE_GAP',
   'PUB_WEEK_SPLIT',
@@ -137,6 +139,9 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_RAST: 'gateLunchBreak',
   PUB_DAY_CAP: 'gateLunchBreak',
   PUB_RAST_BEFORE: 'gateLunchBreak',
+  // Ämnesfördelningen and lärarens dag (L2d): Generera holds both and a hand edit is warned, so a publication names what stands against them. Information: no column, and nothing is asked.
+  PUB_DISTRIBUTION: null,
+  PUB_TEACHER_DAY: null,
   PUB_RANGE_OVERLAP: 'gateOverlap',
   PUB_RANGE_GAP: 'gateGap',
   PUB_WEEK_SPLIT: 'gateWeekSplit',
@@ -160,6 +165,8 @@ export interface GateEntry {
   groupId?: string;
   requirementId?: string;
   teacherId?: string;
+  /** The entry is read from the teacher's post (TeacherEmployments, HR): showing it is a read of theirs, recorded as EMPLOYMENT. */
+  post?: true;
   calendarLessonId?: string;
   from?: string;
   to?: string;

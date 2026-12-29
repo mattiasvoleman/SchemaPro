@@ -26,6 +26,7 @@
  *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
  *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *   (br-12) en återställd version som lägger en lektion på rasten och för en dag över taket säger båda i svaret och nekas inte; en återställning som inte för in något nytt säger ingenting.
+ *   (br-10) (L2d) also: a hand edit's warning counts a förläggning no lesson stands for, and Kontroll has PUB_DISTRIBUTION and PUB_TEACHER_DAY with the read of the post recorded
  *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *
@@ -422,6 +423,11 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       assert.deepEqual(await slotOf(lessonId), stood, 'nothing was written');
     }
 
+    // A hand edit's warning counts the förläggning too (L2d): with its Thursday, Wednesday is a fourth day. Monday, Tuesday and Wednesday alone are three, within the post's.
+    const weekCodes = (warnings: ReadonlyArray<{ code?: string }> | undefined) => (warnings ?? []).map((warning) => warning.code ?? '').filter((code) => /^(TEACHER|DISTRIBUTION)_/.test(code));
+    assert.deepEqual(weekCodes((await masters.update(tuesday, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }, admin)).warnings), ['TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN']);
+    assert.deepEqual(weekCodes((await masters.update(tuesday, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' }, admin)).warnings), []);
+
     const brick = (await tray.trayOfYear(year, undefined, admin)).bricks.find((entry) => entry.postId === slojdPost)!;
     const proposal = await fill.propose({ academicYearId: year, scope: 'BRICKS', bricks: [{ postId: slojdPost, teacherId: t8.id, minutes: 60, nth: brick.nth }] } as never, admin);
     assert.equal(proposal.placed.length, 1, JSON.stringify(proposal.left));
@@ -434,6 +440,29 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.equal(await lessonsOfPost(), 2, 'nothing was written');
     await fill.apply(item(4, clockOf(proposal.placed[0]!.startMinutes)), admin);
     assert.equal(await lessonsOfPost(), 3);
+
+    // Kontroll (L2d): Monday gets the second slöjd and t8's third lesson of it, and a lesson on Wednesday makes four days. Both rows name them, without a figure of the post, and
+    // the read of the post is recorded though the dry run is rolled back.
+    await masters.update(tuesday, { dayOfWeek: 1, startTime: '13:00', endTime: '14:00' }, admin);
+    const wednesday = await stands(bild, g7d, 3, '08:00', '09:00');
+    // Another administrator previews: the log keeps one read of a kind about a person by the same reader in a quarter of an hour, and the edits above have made this one's.
+    const otherRow = await person('admin2', 'SCHOOL_ADMIN', 'SCHEMALAGGARE');
+    const other = { ...admin, authId: otherRow.authId, userId: otherRow.id } as AuthenticatedUser;
+    const reads = async () => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "actorId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [otherRow.id, t8.id])).n;
+    assert.equal(await reads(), 0);
+    const preview = await publications.preview({ academicYearId: year } as never, other);
+    const row = (code: string) => preview.gates.find((entry) => entry.code === code);
+    const distribution = row('PUB_DISTRIBUTION');
+    assert.equal(distribution?.severity, 'INFO', JSON.stringify(preview.gates.map((entry) => entry.code)));
+    assert.deepEqual(distribution!.items.filter((entry) => entry.groupId === g7c).map((entry) => entry.label), ['BR Slöjd · BR 7C, mån: 2 lektioner (högst 1)']);
+    const mine = row('PUB_TEACHER_DAY')?.items.filter((entry) => entry.teacherId === t8.id).map((entry) => [entry.label, entry.post ?? false]);
+    assert.deepEqual(mine, [
+      ['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false],
+      ['t8 Brade: fler undervisningsdagar i veckan än tjänsten tillåter', true],
+    ]);
+    assert.equal(await reads(), 1, 'the preview’s read of t8’s post was recorded, though the dry run is rolled back');
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [wednesday]);
+    await masters.update(tuesday, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' }, admin);
   });
 
   await check('(br-11) two proposals at the same moment cannot pass a teacher’s days together, a swap beside a swap and a run’s brick beside a swap, and the refusal is a recorded read', async () => {
