@@ -54,6 +54,7 @@ const prepared = (over: { requirements?: object[]; draft?: object[]; rows?: obje
     },
     freeDayWishes: [],
     consecutiveWishes: [],
+    lockedRestNights: [],
     demand: [],
     mirrors: [],
     requirementRows: over.rows ?? [

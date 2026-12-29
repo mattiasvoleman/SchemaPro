@@ -442,13 +442,15 @@ describe('MasterLessonsService', () => {
 
   /**
    * The rows a hand edit's warnings can come from, and the columns it reads of
-   * them. The work rule holds the cap alone (CAPPED); the post holds the other
-   * two limits, the days and the limit for teaching in a row (POST_LIMITED),
-   * HR data both. The gate counts the same filters inside the school's
-   * statement.
+   * them. The work rule limits a day by its cap, its lunch or its rest
+   * (LIMITS_A_DAY); the post holds two more limits, the days and the limit for
+   * teaching in a row (POST_LIMITED), HR data both. The gate counts the same
+   * filters inside the school's statement.
    */
-  const WORK_RULE_FILTER = { maxTeachingMinutesPerDay: { not: null } };
-  const WORK_RULE_SELECT = { userId: true, maxTeachingMinutesPerDay: true };
+  const WORK_RULE_FILTER = {
+    OR: [{ maxTeachingMinutesPerDay: { not: null } }, { lunchMinutes: { not: null } }, { minDailyRestMinutes: { not: null } }],
+  };
+  const WORK_RULE_SELECT = { userId: true, maxTeachingMinutesPerDay: true, lunchMinutes: true, lunchStartTime: true, lunchEndTime: true, minDailyRestMinutes: true };
   const POST_FILTER = {
     OR: [{ maxTeachingDaysPerWeek: { not: null } }, { maxConsecutiveTeachingMinutes: { not: null } }],
   };
@@ -4652,6 +4654,46 @@ describe('MasterLessonsService', () => {
         ]);
         // The cap is the work rule's, which all staff read: nothing to record.
         expect(recordedReads(tx)).toEqual([]);
+      });
+
+      it('a drag that leaves the teacher no lunch, or a night too short, saves and warns of each, from the work rule and no post', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeTeacherDay({
+          caps: [{ userId: TEACHER_ID, lunchMinutes: 30, lunchStartTime: t('11:00'), lunchEndTime: t('13:00'), minDailyRestMinutes: 960 }],
+          week: [
+            taught(OTHER_LESSON_ID, 1, '16:00', '17:00'),
+            taught(LESSON_ID, 2, '08:00', '12:40'),
+          ],
+        });
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'TEACHER_LUNCH_TAKEN', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 30 } },
+          { code: 'TEACHER_REST_TOO_SHORT', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 1, minutes: 960 } },
+        ]);
+        // The reservations of the teacher whose lunch the lesson stands in: one statement, and nothing recorded.
+        expect(tx.availabilityConstraint.findMany).toHaveBeenCalledWith({
+          where: { type: 'UNAVAILABLE', date: null, userId: { in: [TEACHER_ID] }, AND: [expect.anything()] },
+          select: { userId: true, dayOfWeek: true, startTime: true, endTime: true },
+        });
+        expect(recordedReads(tx)).toEqual([]);
+      });
+
+      it('a lesson outside every lunch asks no reservation, and a day the teacher is reserved across owes none', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        const rule = { userId: TEACHER_ID, lunchMinutes: 30, lunchStartTime: t('11:00'), lunchEndTime: t('13:00') };
+        arrangeTeacherDay({ caps: [rule], week: [taught(LESSON_ID, 2, '14:00', '15:00')] });
+        await expect(service.update(LESSON_ID, TUESDAY, testUser())).resolves.toMatchObject({ warnings: [] });
+        const asked = () => (tx.availabilityConstraint.findMany.mock.calls as Array<[Query]>).filter(([query]) => query.select?.userId === true && query.where?.userId !== undefined);
+        expect(asked()).toHaveLength(0);
+
+        arrangeTeacherDay({ caps: [rule], week: [taught(LESSON_ID, 2, '08:00', '12:40')] });
+        // The reservations answer the warnings' question alone: the judge's own reads of them are none of this test.
+        tx.availabilityConstraint.findMany.mockImplementation(((query: Query = {}) =>
+          Promise.resolve(query.where?.userId !== undefined ? [{ userId: TEACHER_ID, dayOfWeek: 2, startTime: t('10:00'), endTime: t('14:00') }] : [])) as never);
+        await expect(service.update(LESSON_ID, TUESDAY, testUser())).resolves.toMatchObject({ warnings: [] });
+        expect(asked()).toHaveLength(1);
       });
 
       it('counts the teacher’s förläggning that no lesson stands for, and reads the rows once for both rules', async () => {

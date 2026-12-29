@@ -15,6 +15,7 @@ import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
+import { teacherTimesBreaches, teacherTimesOf, type TeacherTimesRule } from '../common/teacher-times';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
 import { lessonsBesidePost, mostLessonsInAWeek, type SharedWeeks } from '../optimization/lessons-beside-post';
 import { coveringGroups, lessonKindOf } from '../optimization/locked-coverage';
@@ -38,6 +39,7 @@ import type { GateEntry, GateFinding } from './publication-gates';
 const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
 
 const clock = (value: Date): string => value.toISOString().slice(11, 16);
+const minutesOfClock = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
 const day = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
 const minutes = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
 const clockOfMinutes = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
@@ -208,6 +210,26 @@ export async function extraLessonsFinding(
   return { code: 'PUB_EXTRA_LESSONS', count: entries.length, entries };
 }
 
+/** The year's weekly UNAVAILABLE rules, read once for the checks that ask for them: the clashes, and the teachers' lunches (weekRulesFindings). */
+export function weeklyClosedOfYear(tx: PrismaClient, academicYearId: string) {
+  const read = () =>
+    tx.availabilityConstraint.findMany({
+      where: { type: 'UNAVAILABLE', date: null, AND: [constraintsOfYear(academicYearId)] },
+      select: {
+        type: true,
+        resourceType: true,
+        userId: true,
+        roomId: true,
+        studentGroupId: true,
+        dayOfWeek: true,
+        startTime: true,
+        endTime: true,
+      },
+    });
+  let held: ReturnType<typeof read> | null = null;
+  return () => (held ??= read());
+}
+
 const KIND_LABEL: Record<YearClashKind, string> = {
   TEACHER: 'Lärare dubbelbokad',
   ROOM: 'Sal dubbelbokad',
@@ -225,25 +247,14 @@ export async function clashFinding(
   user: AuthenticatedUser,
   academicYearId: string,
   lessons: readonly GateLesson[],
+  weekly = weeklyClosedOfYear(tx, academicYearId),
 ): Promise<GateFinding> {
   const placed = lessons.filter((lesson) => !lesson.isParked);
   if (placed.length === 0) return { code: 'PUB_CLASHES', count: 0 };
   const groupIds = [...new Set(placed.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]))];
   const participantIds = [...new Set(placed.flatMap((lesson) => lesson.studentIds))];
 
-  const constraints = await tx.availabilityConstraint.findMany({
-    where: { type: 'UNAVAILABLE', date: null, AND: [constraintsOfYear(academicYearId)] },
-    select: {
-      type: true,
-      resourceType: true,
-      userId: true,
-      roomId: true,
-      studentGroupId: true,
-      dayOfWeek: true,
-      startTime: true,
-      endTime: true,
-    },
-  });
+  const constraints = await weekly();
   const buffers = await tx.teachingRequirement.findMany({
     where: { academicYearId, OR: [{ minutesBefore: { gt: 0 } }, { minutesAfter: { gt: 0 } }] },
     select: { studentGroupId: true, subjectId: true, minutesBefore: true, minutesAfter: true },
@@ -701,6 +712,10 @@ interface TeacherRuleRow {
   maxTeachingDaysPerWeek: number | null;
   maxConsecutiveTeachingMinutes: number | null;
   consecutiveBreakMinutes: number | null;
+  lunchMinutes: number | null;
+  lunchStartTime: Date | null;
+  lunchEndTime: Date | null;
+  minDailyRestMinutes: number | null;
 }
 
 const IN_A_ROW = 'längre undervisning i följd än tjänsten tillåter';
@@ -711,8 +726,17 @@ const TOO_MANY_DAYS = 'fler undervisningsdagar i veckan än tjänsten tillåter'
  * writes. Week by week over the days of the range, by the two functions the warnings of a hand edit ask (distributionBreaches, teacherDayBreaches); a förläggning that no lesson stands for
  * is not written by a publication and is not counted, as the other checks of the list. No figure of a post is said, to any reader: the days and the stretch are HR's (the entry says `post`,
  * the service records the read, and gatesFor leaves the teacher out for a reader without HR-läs). The lessons are the publish's own, so the rules cost two statements.
+ *
+ * A lunch or a rest the teacher's work rule owes and the week does not give (common/teacher-times.ts) is a line of PUB_TEACHER_DAY too, named to every reader as the cap is: the work rule
+ * is read by all staff. The lunch counts the teacher's reservations (`weekly`, the statement the clashes send), not their lessons at another school.
  */
-export async function weekRulesFindings(tx: PrismaClient, academicYearId: string, lessons: readonly GateLesson[], range: { from: string; to: string }): Promise<GateFinding[]> {
+export async function weekRulesFindings(
+  tx: PrismaClient,
+  academicYearId: string,
+  lessons: readonly GateLesson[],
+  range: { from: string; to: string },
+  weekly = weeklyClosedOfYear(tx, academicYearId),
+): Promise<GateFinding[]> {
   const from = new Date(`${range.from}T00:00:00.000Z`);
   const to = new Date(`${range.to}T00:00:00.000Z`);
   const date = (value: string | null): Date | null => (value === null ? null : new Date(`${value}T00:00:00.000Z`));
@@ -744,9 +768,11 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
      WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)`;
   const teacherRows = await tx.$queryRaw<TeacherRuleRow[]>`
     SELECT u."id"::text AS "teacherId", u."firstName" || ' ' || u."lastName" AS "teacherName",
-           w."maxTeachingMinutesPerDay", e."maxTeachingDaysPerWeek", e."maxConsecutiveTeachingMinutes", e."consecutiveBreakMinutes"
+           w."maxTeachingMinutesPerDay", e."maxTeachingDaysPerWeek", e."maxConsecutiveTeachingMinutes", e."consecutiveBreakMinutes",
+           w."lunchMinutes", w."lunchStartTime", w."lunchEndTime", w."minDailyRestMinutes"
       FROM "Users" u
-      LEFT JOIN "TeacherWorkRules" w ON w."userId" = u."id" AND w."maxTeachingMinutesPerDay" IS NOT NULL
+      LEFT JOIN "TeacherWorkRules" w ON w."userId" = u."id"
+            AND (w."maxTeachingMinutesPerDay" IS NOT NULL OR w."lunchMinutes" IS NOT NULL OR w."minDailyRestMinutes" IS NOT NULL)
       LEFT JOIN "TeacherEmployments" e ON e."userId" = u."id" AND e."academicYearId" = ${academicYearId}::uuid
             AND (e."maxTeachingDaysPerWeek" IS NOT NULL OR e."maxConsecutiveTeachingMinutes" IS NOT NULL)
      WHERE u."id" = ANY(${teacherIds}::uuid[]) AND (w."id" IS NOT NULL OR e."id" IS NOT NULL)`;
@@ -757,6 +783,7 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
     if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
   }
   const teachers: Array<{ id: string; name: string; rule: TeacherDayRule }> = [];
+  const owed: Array<{ id: string; name: string; rule: TeacherTimesRule }> = [];
   for (const row of teacherRows ?? []) {
     const rule: TeacherDayRule = {
       maxTeachingMinutesPerDay: row.maxTeachingMinutesPerDay,
@@ -765,6 +792,13 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
       consecutiveBreakMinutes: row.consecutiveBreakMinutes,
     };
     if (hasTeacherDayRule(rule)) teachers.push({ id: row.teacherId, name: row.teacherName, rule });
+    const times = teacherTimesOf({
+      lunchMinutes: row.lunchMinutes ?? null,
+      lunchStart: row.lunchStartTime ? minutesOfClock(row.lunchStartTime) : null,
+      lunchEnd: row.lunchEndTime ? minutesOfClock(row.lunchEndTime) : null,
+      restMinutes: row.minDailyRestMinutes ?? null,
+    });
+    if (times !== null) owed.push({ id: row.teacherId, name: row.teacherName, rule: times });
   }
 
   const ofPost = new Map<string, typeof written>();
@@ -797,6 +831,24 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
             ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${IN_A_ROW}`, teacherId: id, post: true, unnamed: unnamed(IN_A_ROW) }
             : { label: `${name}: ${TOO_MANY_DAYS}`, teacherId: id, post: true, unnamed: unnamed(TOO_MANY_DAYS) };
       days.push({ name, entry });
+    }
+  }
+
+  const reserved = owed.some(({ rule }) => rule.lunch !== null) ? await weekly() : [];
+  for (const { id, name, rule } of owed) {
+    const theirs = written.filter(({ lesson }) => lesson.teacherId === id || lesson.coTeacherId === id).map((one) => one.held);
+    const closed = reserved.flatMap((row) =>
+      row.resourceType === 'TEACHER' && row.userId === id && row.dayOfWeek !== null
+        ? [{ dayOfWeek: row.dayOfWeek, startMinutes: minutesOfClock(row.startTime), endMinutes: minutesOfClock(row.endTime) }]
+        : [],
+    );
+    // Every lesson is one the publication writes, so each lunch and night they leave short is said once.
+    for (const breach of teacherTimesBreaches(rule, theirs, closed, new Set(theirs.map((lesson) => lesson.id)))) {
+      const label =
+        breach.kind === 'LUNCH'
+          ? `${name}, ${WEEKDAY[breach.dayOfWeek]}: ingen lunch på ${breach.minutes} minuter inom arbetstidsregelns fönster`
+          : `${name}: för kort vila mellan ${WEEKDAY[breach.firstDay]} och ${WEEKDAY[breach.secondDay]} (${breach.min} minuter krävs)`;
+      days.push({ name, entry: { label, teacherId: id } });
     }
   }
 

@@ -27,6 +27,7 @@
  *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *   (br-12) en återställd version som lägger en lektion på rasten och för en dag över taket säger båda i svaret och nekas inte; en återställning som inte för in något nytt säger ingenting.
  *   (br-10) (L2d) also: a hand edit's warning counts a förläggning no lesson stands for, and Kontroll has PUB_DISTRIBUTION and PUB_TEACHER_DAY, the read of the post recorded only for a reader with HR-läs
+ *   (br-14) lärarens lunch och dygnsvila (L2d): Möjliga tider och ett byte stänger tider som TEACHER_LUNCH och TEACHER_DAILY_REST, en egen ändring varnar och Kontroll listar dem.
  *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *
@@ -535,6 +536,59 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     }
     const reads = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PersonalDataAccess" WHERE "schoolId" = $1 AND kind = 'EMPLOYMENT' AND $2::uuid = ANY("subjectIds")`, [s, t9.id])).n;
     assert.ok(reads >= 1, 'no read of t9’s post was recorded');
+  });
+
+  await check('(br-14) a teacher’s lunch and daily rest (L2d) are held by what the board proposes, warned on a person’s own change, and listed by Kontroll', async () => {
+    const group = async (name: string) => (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 'CLASS', 7, now()) RETURNING id`, [s, year, name])).id;
+    const [g7h, g7i] = [await group('BR 7H'), await group('BR 7I')];
+    const t15 = await person('t15', 'TEACHER');
+    const [kemi, historia] = [await subject('BR Kemi'), await subject('BR Historia')];
+    // Half an hour of lunch between 11:00 and 13:00, and eighteen hours between two school days: after 15:00 the next day starts 09:00 at the earliest.
+    await owner.query(`INSERT INTO "TeacherWorkRules" ("schoolId", "userId", "lunchMinutes", "lunchStartTime", "lunchEndTime", "minDailyRestMinutes", "updatedAt") VALUES ($1, $2, 30, '11:00', '13:00', 1080, now())`, [s, t15.id]);
+    const stands = async (subjectId: string, groupId: string, day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, false, now()) RETURNING id`,
+          [s, year, subjectId, groupId, t15.id, day, from, to],
+        )
+      ).id;
+    await stands(kemi, g7h, 1, '11:00', '12:00');
+    const monday = await stands(historia, g7i, 1, '14:00', '15:00');
+    await stands(kemi, g7h, 2, '14:00', '15:00');
+    const wednesday = await stands(historia, g7i, 3, '10:00', '11:00');
+
+    const kindAt = async (lessonId: string, day: number, at: number): Promise<string> => {
+      const times = await possible.possibleTimes({ lessonId, days: [day], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+      const found = times.days.find((entry) => entry.dayOfWeek === day)!.runs.find((entry) => entry.fromMinutes <= at && at <= entry.toMinutes);
+      return found ? `${found.kind}${found.code ? `:${found.code}` : ''}` : 'NOTHING';
+    };
+    assert.equal(await kindAt(monday, 1, 12 * 60), 'CLOSED:TEACHER_LUNCH', 'the window would be taught through');
+    assert.equal((await kindAt(monday, 1, 13 * 60)).startsWith('CLOSED'), false, 'after the window');
+    assert.equal(await kindAt(wednesday, 3, 8 * 60), 'CLOSED:TEACHER_DAILY_REST', 'seventeen hours after Tuesday');
+
+    for (const [lessonId, to, rule] of [
+      [monday, { dayOfWeek: 1, startTime: '12:00', endTime: '13:00' }, 'TEACHER_LUNCH'],
+      [wednesday, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }, 'TEACHER_DAILY_REST'],
+    ] as const) {
+      const stood = await slotOf(lessonId);
+      const refused = await refusedFor(swaps.apply({ lessonId, moves: [{ lessonId, from: { dayOfWeek: stood.day, startTime: stood.start, endTime: stood.end }, to }] } as never, admin));
+      assert.equal(refused.code, 'SWAP_BREAKS_BOARD_RULE', `${rule}: ${refused.text || 'was let through'}`);
+      assert.match(refused.text, new RegExp(`"rule":"${rule}"`));
+      assert.deepEqual(await slotOf(lessonId), stood, 'nothing was written');
+    }
+
+    const lunch = paramsOf((await masters.update(monday, { dayOfWeek: 1, startTime: '12:00', endTime: '13:00' }, admin)).warnings, 'TEACHER_LUNCH_TAKEN') as { day: number; minutes: number } | undefined;
+    assert.deepEqual([lunch?.day, lunch?.minutes], [1, 30]);
+    const rest = paramsOf((await masters.update(wednesday, { dayOfWeek: 3, startTime: '08:00', endTime: '09:00' }, admin)).warnings, 'TEACHER_REST_TOO_SHORT') as { day: number; minutes: number } | undefined;
+    assert.deepEqual([rest?.day, rest?.minutes], [2, 1080]);
+
+    const preview = await publications.preview({ academicYearId: year } as never, admin);
+    const mine = preview.gates.find((entry) => entry.code === 'PUB_TEACHER_DAY')?.items.filter((entry) => entry.teacherId === t15.id).map((entry) => [entry.label, entry.post ?? false]);
+    assert.deepEqual(mine, [
+      ['t15 Brade, mån: ingen lunch på 30 minuter inom arbetstidsregelns fönster', false],
+      ['t15 Brade: för kort vila mellan tis och ons (1080 minuter krävs)', false],
+    ]);
   });
 
   await check('(br-13) a rast that asks for a lesson before it is held by what the board proposes, warned on a person’s own change, and listed by Kontroll', async () => {

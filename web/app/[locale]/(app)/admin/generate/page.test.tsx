@@ -1381,6 +1381,41 @@ describe("wishes a finished run could not keep", () => {
     expect(screen.getByText("The wish could not be kept.")).toBeInTheDocument();
   });
 
+  describe("nights the locked lessons already break", () => {
+    const NIGHT = {
+      category: "AVAILABILITY",
+      code: "TEACHER_REST_SHORT_BY_LOCKS",
+      params: { day: 1, weeks: "ALL", minutes: 660 },
+      message: "Locked lessons leave a teacher too little rest.",
+      resourceNames: ["Eva Ek"],
+    };
+    const nightSentence = "engineMessages.TEACHER_REST_SHORT_BY_LOCKS(1|ALL|660)";
+
+    it("are listed under their own heading with the teacher, apart from the wishes", () => {
+      state.job = laid({ notes: [WISH, NIGHT] });
+      render(<GeneratePage />);
+
+      const nights = screen.getByRole("region", { name: "generate.lockedNightsTitle" });
+      expect(within(nights).getByText(nightSentence).nextElementSibling).toHaveTextContent("Eva Ek");
+      expect(within(nights).getByText("generate.lockedNightsHint")).toBeInTheDocument();
+      expect(within(nights).queryByText(SENTENCE)).toBeNull();
+      expect(within(screen.getByRole("region", { name: "generate.notesTitle" })).queryByText(nightSentence)).toBeNull();
+    });
+
+    it("bring no heading of wishes when they are all there is, and are gone once a schemaförslag has been applied", () => {
+      state.job = laid({ notes: [NIGHT] });
+      const { unmount } = render(<GeneratePage />);
+      expect(screen.queryByText("generate.notesTitle")).toBeNull();
+      expect(screen.getByRole("region", { name: "generate.lockedNightsTitle" })).toBeInTheDocument();
+      unmount();
+
+      state.job = laid({ notes: [NIGHT], supersededBy: { appliedAt: "2026-10-17T10:05:00.000Z", ordinal: 2, variant: "TEACHER_GAPS", runId: "run-1" } });
+      render(<GeneratePage />);
+      expect(screen.queryByText("generate.lockedNightsTitle")).toBeNull();
+      expect(screen.queryByText("generate.notesTitle")).toBeNull();
+    });
+  });
+
   it("says nothing for a run that kept every wish, or a gateway that sends no notes", () => {
     state.job = laid({ notes: [] });
     const { unmount } = render(<GeneratePage />);
