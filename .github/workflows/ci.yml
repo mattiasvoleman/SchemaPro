@@ -1514,6 +1514,17 @@ jobs:
           AI_ENGINE_TIMEOUT_MS: '15000'
         run: npx ts-node --transpile-only scripts/test/probe-forlagda-poster.ts
 
+      # Samläsning: a lesson two classes sit answers each class's post, in what the engine is asked, in Att lägga, in the week of förläggningar, in Håll resten and in Lås upp,
+      # read as the API role through the application Nest builds. It drops its school. (With AI_ENGINE_URL and AI_ENGINE_API_KEY it runs Generera too, by hand.)
+      - name: Samläsning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+        run: npx ts-node --transpile-only scripts/test/probe-samlasning.ts
+
       # Håll resten (spår E:s rest, review of #669 M1, M3, M4): Generera asked to HOLD what is laid and lay only what the posts still lack, through the application Nest
       # builds, on this database as the API role, with the engine on a node:http stub of the probe's own (the real engine's is probe-hall-resten-motor.ts, by hand). A grundschema
       # with nothing to hold is a run from the start; a new post is laid around every lesson, which keeps its id and its place, and the engine is sent them as fixed lessons; the
