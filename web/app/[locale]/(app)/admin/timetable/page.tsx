@@ -521,9 +521,11 @@ export default function TimetablePage() {
   );
   // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
   const [beside, setBeside] = useState<string | null>(null);
-  // How many times the view has been asked for (B, the overview's B, the dialog's button) that it has not answered yet, which makes it take the page and the focus when it stands under the board; a lesson it follows is no
-  // ask. It answers once (onAnswered sets this back to 0), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again.
+  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask. It answers once
+  // (`answered` is the count it last answered), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again. The count is
+  // never set back: a 0 drawn together with the next ask left the count as it was, and the view never heard of that ask.
   const [asked, setAsked] = useState(0);
+  const [answered, setAnswered] = useState(0);
   // What the dialog's button says from 1536 px, where the view stands beside the board and nothing moves: no page and no focus, and a dialog that closes gives the focus back to the card. Under the board the focus goes to
   // the view's heading, which is read. A live region of the page's own (not role="status": the lunch notice is the page's status), present before it says anything.
   const [besideSaid, setBesideSaid] = useState("");
@@ -1944,8 +1946,8 @@ export default function TimetablePage() {
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,
             }}
-            asked={asked}
-            onAnswered={() => setAsked(0)}
+            asked={asked > answered ? asked : 0}
+            onAnswered={() => setAnswered(asked)}
             editingId={editing?.id}
             onFollow={setBeside}
             onClose={() => {
