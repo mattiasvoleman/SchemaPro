@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { Area } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -6,9 +6,10 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
-import { HandoverPreviewDto } from './dto/handover-preview.dto';
+import { HandoverPreviewDto, HandoverRunQuery, HandoverStartDto } from './dto/handover-preview.dto';
 import { UpcomingHandoversQuery } from './dto/upcoming-handovers.query.dto';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
+import { TeacherHandoverJobService, type HandoverRunView, type Staying } from './teacher-handover.job';
 import { TeacherHandoverService, type HandoverPreview } from './teacher-handover.service';
 
 /**
@@ -20,7 +21,10 @@ import { TeacherHandoverService, type HandoverPreview } from './teacher-handover
 @Roles(Role.SCHOOL_ADMIN)
 @Area('PLANERING', 'SCHEMALAGGNING')
 export class TeacherHandoverController {
-  constructor(private readonly handovers: TeacherHandoverService) {}
+  constructor(
+    private readonly handovers: TeacherHandoverService,
+    private readonly runs: TeacherHandoverJobService,
+  ) {}
 
   /**
    * `GET /api/v1/teacher-handovers/upcoming?academicYearId=` — the year's posts that change teacher ahead, by name: what a run that lays the whole year is asked
@@ -39,5 +43,42 @@ export class TeacherHandoverController {
   @HttpCode(200)
   preview(@Body() dto: HandoverPreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<HandoverPreview> {
     return this.handovers.preview(dto, user);
+  }
+
+  /**
+   * `POST /api/v1/teacher-handovers` — start the handover that was tried (`hash` of the preview's answer), as a job. 202 with the run's id and what of the leaving
+   * teacher's stays theirs; the run goes on after the answer. 409 TEACHER_HANDOVER_CHANGED, _CANNOT_RUN, _ACTIVE, _GENERATE_RUNNING or FIRST_SCHEDULE_RUNNING.
+   */
+  @Post()
+  @HttpCode(202)
+  start(@Body() dto: HandoverStartDto, @CurrentUser() user: AuthenticatedUser): Promise<{ runId: string; staying: Staying }> {
+    return this.runs.start(dto, user);
+  }
+
+  /** `GET /api/v1/teacher-handovers?academicYearId=` — the year's latest run, or `{ run: null }`: what is written, what was left, and whether it can be continued or undone. */
+  @Get()
+  latest(@Query() query: HandoverRunQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ run: HandoverRunView | null }> {
+    return this.runs.latest(query.academicYearId, user);
+  }
+
+  /** `POST /api/v1/teacher-handovers/:id/stop` — *Stoppa*: the step that is writing finishes, what is handed over stays. 204. */
+  @Post(':id/stop')
+  @HttpCode(204)
+  stop(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser): Promise<void> {
+    return this.runs.stop(id, user);
+  }
+
+  /** `POST /api/v1/teacher-handovers/:id/continue` — *Fortsätt*: a stopped or failed run goes on. 202. */
+  @Post(':id/continue')
+  @HttpCode(202)
+  continueRun(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser): Promise<{ runId: string }> {
+    return this.runs.continueRun(id, user);
+  }
+
+  /** `POST /api/v1/teacher-handovers/:id/undo` — *Ångra allt*: what the run wrote put back, step by step, as a job. 202. */
+  @Post(':id/undo')
+  @HttpCode(202)
+  undo(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser): Promise<{ runId: string }> {
+    return this.runs.undo(id, user);
   }
 }

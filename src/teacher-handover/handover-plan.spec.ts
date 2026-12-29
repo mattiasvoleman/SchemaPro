@@ -155,6 +155,15 @@ describe('a dated lesson from the date', () => {
     expect(classifyRow(row({ masterLessonId: null, teachers: [{ teacherId: 'from', role: 'ASSISTANT' }, { teacherId: 'to', role: 'SUBSTITUTE' }] }), args)).toBe('BECOMES_ORDINARY');
   });
 
+  it('swaps the leaving teacher who stays on the row beside a vikarie for somebody else, and leaves the row whose vikarie is for them (M1)', () => {
+    // The co-teacher of another's lesson, while somebody stands in for the lead: the co-teacher is on the row.
+    expect(classifyRow(row({ teachers: [{ teacherId: 'from', role: 'ASSISTANT' }, { teacherId: 'sub', role: 'SUBSTITUTE' }] }), args)).toBe('TAKEN_OVER');
+    expect(classifyRow(row({ teachers: [{ teacherId: 'from', role: 'LEAD' }, { teacherId: 'sub', role: 'SUBSTITUTE' }] }), args)).toBe('TAKEN_OVER');
+    expect(classifyRow(row({ cancelled: true, teachers: [{ teacherId: 'from', role: 'ASSISTANT' }, { teacherId: 'sub', role: 'SUBSTITUTE' }] }), args)).toBe('CANCELLED');
+    // The vikarie has taken the leaving teacher's place: they are not on the row.
+    expect(classifyRow(row({ teachers: [{ teacherId: 'x', role: 'LEAD' }, { teacherId: 'sub', role: 'SUBSTITUTE' }] }), args)).toBe('OTHER_SUBSTITUTE');
+  });
+
   it('says which rows the leaving teacher was put on by hand, and only for the whole tjänst', () => {
     expect(classifyRow(row({ masterLessonId: null }), args)).toBe('MANUAL');
     expect(classifyRow(row({ masterLessonId: null }), { ...args, everything: false })).toBe('UNTOUCHED');

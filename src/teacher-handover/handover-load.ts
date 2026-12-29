@@ -1,3 +1,5 @@
+import type { YearDays } from '../calendar/lesson-weeks';
+import { breakCoversGroup, breakDaysOf, type PublishBreak } from '../calendar/publish-days';
 import { scopeOfTeacher, type ScopeVersion } from '../staffing/assignment-scope';
 import { changesDuringYear } from '../staffing/employment-periods';
 import {
@@ -240,3 +242,107 @@ export function judgeHandover(args: {
 }
 
 const rolesOn = (row: LoadRequirement | undefined, userId: string): PostRole[] => (row ? postRoles(row, userId) : []);
+
+/** The mapping of the two teachers' stored uppdrag and passes to what the load is judged from: the write and Pröva read the same columns. */
+export const handoverDutyRow = (duty: {
+  id: string;
+  userId: string;
+  kind: KindedDuty['kind'];
+  minutesPerWeek: number;
+  countsAsTeaching: boolean;
+  validFrom: Date | null;
+  validTo: Date | null;
+}): HandoverDutyRow => ({
+  id: duty.id,
+  userId: duty.userId,
+  kind: duty.kind,
+  minutesPerWeek: duty.minutesPerWeek,
+  countsAsTeaching: duty.countsAsTeaching,
+  validFrom: duty.validFrom === null ? null : duty.validFrom.toISOString().slice(0, 10),
+  validTo: duty.validTo === null ? null : duty.validTo.toISOString().slice(0, 10),
+});
+
+export const handoverShiftRow = (shift: {
+  id: string;
+  userId: string;
+  startTime: Date;
+  endTime: Date;
+  validFrom: Date | null;
+  validTo: Date | null;
+  area: { countsAsTeaching: boolean };
+}): HandoverShiftRow => ({
+  id: shift.id,
+  userId: shift.userId,
+  start: shift.startTime.getUTCHours() * 60 + shift.startTime.getUTCMinutes(),
+  end: shift.endTime.getUTCHours() * 60 + shift.endTime.getUTCMinutes(),
+  validFrom: shift.validFrom === null ? null : shift.validFrom.toISOString().slice(0, 10),
+  validTo: shift.validTo === null ? null : shift.validTo.toISOString().slice(0, 10),
+  countsAsTeaching: shift.area.countsAsTeaching,
+});
+
+export interface PostsJudgement {
+  /** The year once the chosen are the successor's. */
+  after: LoadInput;
+  /** What a change of teacher on the posts is told over the whole year. */
+  yearFindings: HandoverFinding[];
+  /** The same questions over the year from the date: what the handover is judged by. */
+  fromDateFindings: HandoverFinding[];
+}
+
+/**
+ * The behörighet, the tjänst and the ordinance's span of a handover of posts, as Pröva says them and the write refuses them: the same function, so that what Pröva says goes
+ * is what is written. Without HR-läs (`showsPeriods` false) the load is the year's as a handover on its first day would leave it: a figure that moved with the date would move
+ * a verdict where one of the tjänst's periods ends, and say when that is.
+ */
+export function judgePostsOfHandover(
+  args: Omit<HandoverLoadArgs, 'dutyIds' | 'shiftIds'> & {
+    dutyIds: ReadonlySet<string>;
+    shiftIds: ReadonlySet<string>;
+    yearStart: string;
+    policy: CheckPolicy;
+    scopeVersions?: readonly ScopeVersion[];
+    showsPeriods: boolean;
+  },
+): PostsJudgement {
+  const { input, fromDate, yearStart, showsPeriods, toId, requirementIds, policy, scopeVersions } = args;
+  // What is over before the date changes hands to nobody and is not counted: its end is a date the reader sees, so leaving it out says nothing a choice by id would not. An
+  // uppdrag and a pass are judged by their end date alone: a pass with no weekday left before the year ends is still counted, as that would otherwise move the figure in the
+  // year's last week.
+  const stillOn = (end: string | null | undefined): boolean => !end || end >= fromDate;
+  const after = handoverInput(
+    showsPeriods
+      ? args
+      : {
+          ...args,
+          dutyIds: new Set(args.duties.filter((duty) => args.dutyIds.has(duty.id) && stillOn(duty.validTo)).map((duty) => duty.id)),
+          shiftIds: new Set(args.shifts.filter((shift) => args.shiftIds.has(shift.id) && stillOn(shift.validTo)).map((shift) => shift.id)),
+          fromDate: yearStart,
+        },
+  );
+  const scoped = { toId, requirementIds, policy, ...(scopeVersions ? { scopeVersions } : {}) };
+  const notQualified = (finding: { code: string }): boolean => finding.code.startsWith('STAFF_TEACHER_NOT_QUALIFIED');
+  const yearFindings = judgeHandover({ before: input, after, ...scoped });
+  const judged = judgeHandover({
+    before: fromDateInput(input, fromDate),
+    after: fromDateInput(after, fromDate),
+    ...scoped,
+    scopeYear: { before: input, after: splitYearInput(input, after, requirementIds, fromDate) },
+  });
+  // A reader who may not see the post's percentages gets load and span from the whole year: where a verdict appears as the date moves says the percentage (and when a period ends).
+  const fromDateFindings = showsPeriods ? judged : [...judged.filter(notQualified), ...yearFindings.filter((finding) => !notQualified(finding))];
+  return { after, yearFindings, fromDateFindings };
+}
+
+/** The year's school days as a class of each grade sees them: the lov that cover it closed. One object per grade, made when first asked. */
+export function yearDaysReader(breaks: readonly PublishBreak[], startDate: string, endDate: string): (grade: number | null) => YearDays {
+  const byGrade = new Map<number | null, YearDays>();
+  return (grade) => {
+    let days = byGrade.get(grade);
+    if (!days) {
+      const covering = breaks.filter((entry) => breakCoversGroup(entry, grade));
+      days = { startDate, endDate, closed: new Set(breakDaysOf(covering, startDate, endDate).keys()) };
+      byGrade.set(grade, days);
+    }
+    return days;
+  };
+}

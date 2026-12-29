@@ -112,6 +112,17 @@ export function handoverPost<T extends PostTeachers>(post: T, fromId: string, to
   return { ...post, teacherId, coTeacherId, ...(post.shares !== undefined ? { shares } : {}) };
 }
 
+/** The successor both co-teacher and holder of a share, which the database refuses (REQUIREMENT_SHARES_DO_NOT_FIT TEACHER_ON_POST): such a post is left as it is. */
+export const twiceOnPost = (post: { coTeacherId: string | null; shares?: ReadonlyArray<{ teacherId: string | null }> }): boolean =>
+  post.coTeacherId !== null && (post.shares ?? []).some((share) => share.teacherId === post.coTeacherId);
+
+/** A lesson's two teachers once the successor has taken the leaving teacher's place: one who was on it already is listed once, as the lead. */
+export function teachersAfter(lesson: { teacherId: string | null; coTeacherId: string | null }, fromId: string, toId: string): { teacherId: string | null; coTeacherId: string | null } {
+  const teacherId = lesson.teacherId === fromId ? toId : lesson.teacherId;
+  const coTeacherId = lesson.coTeacherId === fromId ? toId : lesson.coTeacherId;
+  return { teacherId, coTeacherId: coTeacherId === teacherId ? null : coTeacherId };
+}
+
 export interface HandoverRow {
   /** UTC instant the dated lesson starts. */
   startsAt: Date;
@@ -126,7 +137,7 @@ export type RowClass =
   | 'TAKEN_OVER'
   /** The successor already stands in on it: the vikarie mark goes and they are its ordinary teacher. */
   | 'BECOMES_ORDINARY'
-  /** Somebody else stands in: they stay. */
+  /** Somebody stands in and the leaving teacher is not on the row, so it is for them: the row stays as it is. */
   | 'OTHER_SUBSTITUTE'
   /** A lesson already begun, or with attendance: nothing changes it. */
   | 'PASSED'
@@ -153,7 +164,8 @@ export function classifyRow(
   if (leaving?.role === 'SUBSTITUTE') return row.cancelled ? 'UNTOUCHED' : 'LEAVING_SUBSTITUTES';
   const changes = ((): RowClass => {
     if (successor?.role === 'SUBSTITUTE' && (mine || leaving)) return 'BECOMES_ORDINARY';
-    if (mine && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
+    // A vikarie with the leaving teacher gone from the row stands in for them. One beside them stands in for somebody else: the leaving teacher is swapped as on any row.
+    if (mine && !leaving && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE' && teacher.teacherId !== args.toId)) return 'OTHER_SUBSTITUTE';
     if (!leaving) return 'UNTOUCHED';
     if (mine) return 'TAKEN_OVER';
     // A row the leaving teacher was added to for one date. With the whole tjänst it goes along; with a chosen part it belongs to the other handover.

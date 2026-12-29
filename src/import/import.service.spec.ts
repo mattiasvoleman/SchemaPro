@@ -2889,6 +2889,15 @@ describe('ImportService', () => {
       Object.assign(tx, { $queryRaw: queryRaw });
     });
 
+    it('refuses the whole file while a handover of the year is going, before any post is read or written', async () => {
+      tx.teacherHandover.count.mockResolvedValue(1);
+
+      await expect(run(row())).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+
+      expect(tx.teachingRequirement.findMany).not.toHaveBeenCalled();
+      expect(tx.teachingRequirement.createMany).not.toHaveBeenCalled();
+    });
+
     it('gives the loop back between rows, once for each, so that a long count lets other requests in', async () => {
       const breathe = jest.fn(async () => undefined);
       const made = jest.spyOn(breather, 'createBreather').mockReturnValue(breathe);

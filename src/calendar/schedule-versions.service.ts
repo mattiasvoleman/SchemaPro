@@ -11,6 +11,7 @@ import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { claimYearPublication, enterGrundschemaWrite, isLockTimeout, type PublishMode } from '../publication/publish-mode';
 import { grundschemaState } from './grundschema-state';
 import { firstScheduleRunning, versionHasRunningFirstSchedule, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
+import { teacherHandoverRunning, versionHasRunningHandover, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { lockYearForRegeneration, scheduleBusy, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { exemptionsOf, keepExemptions } from './lesson-exemption';
 import {
@@ -401,6 +402,7 @@ export class ScheduleVersionsService {
       // Not while Lägg ett första schema holds the year (asked under the year's lock, which its start takes too): the run would go on on top of a week it has not
       // reckoned with, and lay again what was just taken away. Its own *Ångra allt* comes here only once it has ended.
       if (await yearHasRunningFirstSchedule(tx, version.academicYearId)) throw firstScheduleRunning();
+      if (await yearHasRunningHandover(tx, version.academicYearId)) throw teacherHandoverRunning();
       // In Direkt the restore takes and moves rows of the calendar, and a publication of the year lays rows from a reading of the grundschema it made
       // before the restore: run side by side, the restore committed and the publication then laid a lesson's rows as it had been, under a lesson the restore had
       // put on the tray (S2b). The year's publication lock, tried: the one that runs is answered 409 PUBLISH_IN_PROGRESS to the other, and a publication that
@@ -844,6 +846,8 @@ export class ScheduleVersionsService {
         await lockYearForRegeneration(tx, version.academicYearId, SCHEDULE_BUSY);
         if (await versionHasRunningFirstSchedule(tx, versionId)) throw firstScheduleRunning();
       }
+      // Nor the one a handover saved, while it goes.
+      if (await versionHasRunningHandover(tx, versionId)) throw teacherHandoverRunning();
       await tx.scheduleVersion.delete({ where: { id: versionId } });
       return { id: versionId };
     });

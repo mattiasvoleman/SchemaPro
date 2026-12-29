@@ -42,6 +42,16 @@ const WRITERS: Record<string, { kind: Kind; sites: number; reason: string; calle
     caller: 'src/import/import.service.ts',
     reason: 'The set statements of the requirements import: one UPDATE for the rows a file changes, the lead among the columns. The import is the only caller and takes the releases back after it.',
   },
+  'src/teacher-handover/teacher-handover.step.ts': {
+    kind: 'TAKES_BACK',
+    sites: 1,
+    reason: 'A step of a handover: the school chose the successor for the post, from a date.',
+  },
+  'src/teacher-handover/teacher-handover.undo.ts': {
+    kind: 'TAKES_BACK',
+    sites: 1,
+    reason: 'A step of *Ångra allt*: the school chose to give the post back to who had it.',
+  },
   'src/optimization/staffing-proposal.service.ts': {
     kind: 'KEEPS',
     sites: 1,

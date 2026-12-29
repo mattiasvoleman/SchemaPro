@@ -1274,6 +1274,24 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-overlamning-mallen.ts
 
+      # The handover's job (V2b2): started with what the preview said, the same number of posts, lessons and rows written; Ångra allt puts every row back; a crash or Stoppa
+      # at any step, continued, comes to the same rows as a run without it; the other writers are refused while it runs; a teacher gone or another year's post stops the
+      # step. Real services as the API role under row security. It builds its own schools (slug probe-overlamning-jobbet-*) and drops them.
+      - name: Överlämningens jobb probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning-jobbet.ts
+
+      # What the review of the job found and what its mutants showed unguarded: a block's card stays whole for Generera, Ångra allt survives a changed förläggning, the run's
+      # row carries no HR figure, a card is written in as many statements whatever its size, the post's and the employment's row locks, which families hear, and the other
+      # writers' refusals. It builds its own schools (slug probe-overlamning-granskning-*) and drops them.
+      - name: Överlämningens jobb, granskningens probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning-granskning.ts
+
       # Radlåsen vid flera lektioner (g576 L-1): a swap, Flera på en gång, Ta bort av flera, a block card's move and cut and the publication of a draft hold the published rows of
       # all their lessons in id order before they write, so that a writer holding rows of two of them (a vikarie's decision, an absence) queues instead of a deadlock (40P01, 409).
       # Each is run against a holder of the lowest row that then asks for the rest; with the hold taken out it must deadlock. It builds its own schools (slug probe-radlas-*).
