@@ -662,15 +662,25 @@ describe('pröva en överlämning', () => {
     expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ date: { gte: day('2027-01-11'), lte: day('2027-06-11') } }) }));
   });
 
-  it('counts a cancelled row for itself, and leaves the rows before the week a lesson is cut at', async () => {
+  it('counts a cancelled row for itself, and gives a row to whoever has the lesson on its own date, not on the week the lesson is cut at', async () => {
     findConflicts.mockResolvedValue([]);
     const data = world();
     data.lessons = [master('l1')];
-    // Asked from a Wednesday, the Monday lesson is cut at the next week: a row of that week's Monday is the old teacher's.
+    // Asked from a Wednesday, the Monday lesson is cut at the next week. A lesson moved to that Wednesday is dated on the date: the successor's.
     data.rows = [row({ date: day('2027-01-18') }), row({ date: day('2027-01-25'), status: 'CANCELLED' }), row({ date: day('2027-01-13') })];
     const preview = await service(data).service.preview(dto({ fromDate: '2027-01-13' }), admin);
     expect(preview.lessons[0]).toMatchObject({ cut: 'AT_WEEK', cutFrom: '2027-01-18' });
-    expect(preview.calendar).toMatchObject({ takenOver: 1, cancelled: 1, staying: 1 });
+    expect(preview.calendar).toMatchObject({ takenOver: 2, cancelled: 1, staying: 0 });
+  });
+
+  it('takes over a row, moved to the date or later, of a lesson that is over before it', async () => {
+    findConflicts.mockResolvedValue([]);
+    const data = world();
+    data.lessons = [master('l1', { endDate: day('2026-12-18') })];
+    data.rows = [row({ date: day('2027-01-18') })];
+    const preview = await service(data).service.preview(dto(), admin);
+    expect(preview.lessons[0]).toMatchObject({ status: 'ENDED' });
+    expect(preview.calendar).toMatchObject({ takenOver: 1, staying: 0 });
   });
 
   it('takes the lessons given by hand when the leaving teacher has no post left and no list is sent', async () => {
@@ -871,6 +881,17 @@ describe('pröva en överlämning: nobody is put on two dated lessons at once', 
   it('gives the successor one of two rows of the leaving teacher at one time', async () => {
     const { preview } = await ask([lesson('c1'), lesson('c2', { masterLessonId: null })], []);
     expect(preview.calendar).toMatchObject({ takenOver: 1, manual: 0, busy: 1 });
+  });
+
+  it('says in Utkast that the publication puts the successor on a lesson’s busy row, and not on a hand-made one', async () => {
+    jest.mocked(publishModeOf).mockResolvedValue('DRAFT' as never);
+    const ofLesson = await ask([lesson('c1')], [theirs()]);
+    expect(ofLesson.preview.notes).toContainEqual({ code: 'DRAFT_BUSY_ROWS_FOLLOW_PUBLISH', params: { count: 1 } });
+    const byHand = await ask([lesson('c1', { masterLessonId: null })], [theirs()]);
+    expect(byHand.preview.notes.map((note) => note.code)).not.toContain('DRAFT_BUSY_ROWS_FOLLOW_PUBLISH');
+    jest.mocked(publishModeOf).mockResolvedValue('DIRECT' as never);
+    const direct = await ask([lesson('c1')], [theirs()]);
+    expect(direct.preview.notes.map((note) => note.code)).not.toContain('DRAFT_BUSY_ROWS_FOLLOW_PUBLISH');
   });
 
   it.each([
@@ -1096,7 +1117,8 @@ describe('pröva en överlämning: without HR-läs the date says nothing about t
 
   /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
   const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
-    const { fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    // The hash is of the answer with its date (handover-hash.ts): it differs from day to day and holds nothing of the tjänst.
+    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
     const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
     return {
       ...rest,

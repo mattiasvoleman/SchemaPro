@@ -38,6 +38,7 @@ import { HALF_CO_TEACHER_IS_TEACHER, SUBJECT_NOT_FOUND, TEACHING_POST_NOT_FOUND 
 import { BLOCK_NAMES_NOT_TWO, HALF_SUBJECTS_COUNT, HALVES_EXISTING_OR_NEW } from '../common/kept-sentences';
 import { TEACHER_TWICE_ON_POST } from '../common/problems';
 import { HALF_HAS_SUBJECT, TERM_ADJUSTED_POST_INVALID } from '../common/problems';
+import { refuseWhileHandoverRuns } from '../teacher-handover/teacher-handover.running';
 
 export { HALF_HAS_SUBJECT, TERM_ADJUSTED_POST_INVALID };
 
@@ -438,6 +439,8 @@ export class TermHalvesService {
           select: { studentGroupId: true, academicYearId: true },
         });
         if (!located) throw new NotFoundException({ message: 'Timplansposten finns inte.', code: TEACHING_POST_NOT_FOUND });
+        // It makes two posts of one, and the lessons follow them: not between two steps of a handover.
+        await refuseWhileHandoverRuns(tx, located.academicYearId);
         // The year before the class: see LOCK ORDER above. A post never
         // changes year, so the one read here is the post's.
         const year = await readYearBoundsForShare(tx, located.academicYearId);

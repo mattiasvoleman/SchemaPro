@@ -61144,6 +61144,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.teaching_requirement_placement_teachers_fit()', 'STAYS'),
     ('app.teaching_requirement_placements_fit()', 'STAYS'),
     ('app.teaching_requirement_shares_fit()', 'STAYS'),
+    ('app.teacher_handover_notify()', 'STAYS'),
     ('app.teacher_handover_sweep()', 'STAYS'),
     ('app.timetable_validity(p_from date, p_to date, p_year uuid)', 'ADMIN_TOO'),
     ('app.timetable_week_days(p_school uuid, p_kind "PublicScopeKind", p_target uuid, p_from date, p_tz text, p_display "TeacherDisplay", p_meals boolean, p_min_size integer)', 'STAYS'),
@@ -61172,6 +61173,7 @@ INSERT INTO tl_why VALUES
   ('F', 'app.public_timetable_embed(token_hash text)', 'TEACHER there is PublicScopeKind, the kind of public timetable, not a role'),
   ('F', 'app.push_targets(p_school uuid, p_users uuid[], p_type "NotificationType", p_required boolean)', 'TEACHER_ABSENCE_REPORTED is a notification type, not a role'),
   ('F', 'app.teacher_employment_logs_append_only()', 'TEACHER is in the text of the refusal, not in a test of the role'),
+  ('F', 'app.teacher_handover_notify()', 'TEACHER_HANDOVER_INTERRUPTED and TEACHER_HANDOVER_ABANDONED are error codes, not tests of the role'),
   ('F', 'app.teacher_handover_sweep()', 'TEACHER_HANDOVER_ABANDONED is an error code, not a test of the role'),
   ('F', 'app.teaching_requirement_placement_teachers_fit()', 'TEACHER there is a reason code of a refusal, not a role'),
   ('F', 'app.teaching_requirement_placements_fit()', 'NO_TEACHER is a reason code of a refusal, not a role'),
@@ -72513,6 +72515,21 @@ BEGIN
   PERFORM pg_temp.vo_expect('615 both statements of the sweep skip the rows another transaction holds',
     ((length(src) - length(replace(src, 'FOR UPDATE SKIP LOCKED', ''))) / length('FOR UPDATE SKIP LOCKED'))::text, '2');
   PERFORM pg_temp.vo_true('615 the sweep removes nothing', src !~* '\mDELETE\M|\mTRUNCATE\M');
+
+  -- The notices' door (20270414090000).
+  PERFORM pg_temp.vo_expect('615 one notice function of that name', (SELECT count(*) FROM pg_proc WHERE proname = 'teacher_handover_notify')::text, '1');
+  SELECT format('%s %s %s %s [%s] (%s)', p.prosecdef::text, l.lanname, pg_get_function_result(p.oid), p.provolatile, array_to_string(p.proconfig, ','), pg_get_function_arguments(p.oid))
+    INTO got FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = 'app.teacher_handover_notify()'::regprocedure;
+  PERFORM pg_temp.vo_expect('615 the notices: definer, plpgsql, the rows of the notices, volatile, its search path', got,
+    'true plpgsql TABLE(notification_id uuid, user_id uuid, school_id uuid, meta jsonb) v [search_path=public, pg_temp] ()');
+  SELECT string_agg(coalesce(ro.rolname, 'PUBLIC')::text || '=' || a.privilege_type || CASE WHEN a.is_grantable THEN '+' ELSE '' END, ';' ORDER BY coalesce(ro.rolname, 'PUBLIC')::text COLLATE "C")
+    INTO got FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+   WHERE p.oid = 'app.teacher_handover_notify()'::regprocedure AND a.grantee <> p.proowner;
+  PERFORM pg_temp.vo_expect('615 who holds EXECUTE on the notices (the owner aside)', got, 'app_authenticated=EXECUTE');
+  src := pg_temp.vo_src('app.teacher_handover_notify()');
+  PERFORM pg_temp.vo_true('615 the first statement of the notices is the door''s guard', substring(src FROM 'BEGIN (.*)$') ~ '^IF nullif\(current_setting\(''request\.jwt\.claims'', true\), ''''\) IS NOT NULL OR .* USING ERRCODE = ''TH403''; END IF;');
+  PERFORM pg_temp.vo_true('615 the notices skip the rows another transaction holds', src LIKE '%FOR UPDATE OF h SKIP LOCKED%');
+  PERFORM pg_temp.vo_true('615 the notices remove nothing', src !~* '\mDELETE\M|\mTRUNCATE\M');
   RAISE NOTICE 'th 615: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
@@ -72641,6 +72658,7 @@ BEGIN
     PERFORM pg_temp.vo_case('616 PostgREST''s role ' || t.name || ' DELETE', format('DELETE FROM %I', t.name), '42501');
   END LOOP;
   PERFORM pg_temp.vo_case('616 PostgREST''s role runs the sweep: no', 'SELECT app.teacher_handover_sweep()', '42501');
+  PERFORM pg_temp.vo_case('616 PostgREST''s role writes the notices: no', 'SELECT count(*) FROM app.teacher_handover_notify()', '42501');
   SET LOCAL ROLE app_authenticated;
   RAISE NOTICE 'th 616 (the matrix school): % checks', current_setting('vo.checks');
 END $$;
@@ -72775,6 +72793,7 @@ SELECT set_config('vo.checks', '0', true);
 DO $$
 BEGIN
   PERFORM pg_temp.vo_shapes('618', 'SELECT app.teacher_handover_sweep()::text', '{"door": "^[0-9]+$", "login": "^E:TH403$"}'::jsonb);
+  PERFORM pg_temp.vo_shapes('618 notices', 'SELECT count(*)::text FROM app.teacher_handover_notify()', '{"door": "^[0-9]+$", "login": "^E:TH403$"}'::jsonb);
   RAISE NOTICE 'th 618 (the guard): % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

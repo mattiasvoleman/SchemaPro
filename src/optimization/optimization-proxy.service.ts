@@ -25,6 +25,7 @@ import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
 import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { gradeSpanOf, loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { EngineTimingService } from './engine-timing.service';
 import {
@@ -2745,6 +2746,7 @@ export class OptimizationProxyService {
     try {
       // Both Tillämpa and *Skriv in det* replace the whole week: not while Lägg ett första schema holds the year (the caller holds the year's lock).
       if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
+      if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
       const version = await input.snapshot.versions.snapshotInTransaction(
         tx,
         academicYearId,
@@ -5961,6 +5963,8 @@ export class OptimizationProxyService {
       // A start of Generera is refused beside a run of Lägg ett första schema, and a run beside a Generera run; `POST /optimization/trigger` keeps no run row,
       // so the write asks again.
       if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
+      // And a handover between two teachers, which this run would write over (V2b2).
+      if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
 
       // The lost update the lock alone does not stop. The fetch was a minute
       // ago; if a lesson was locked, unlocked or deleted since, a candidate

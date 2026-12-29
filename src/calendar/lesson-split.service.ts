@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -174,12 +175,20 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => new Set
  * here SHARED: two cuts of one year go on beside each other (their row locks keep them apart), and a cut and a publication refuse each other at once, 409
  * PUBLISH_IN_PROGRESS, with nothing written. Tried and never waited for, so it can be no part of a deadlock, whatever order a road takes it and the others in.
  */
-async function claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
+export async function claimYearBesidePublication(tx: PrismaClient, schoolId: string, academicYearId: string): Promise<void> {
   const rows = await tx.$queryRaw<Array<{ got: boolean | null }>>(
     Prisma.sql`SELECT pg_try_advisory_xact_lock_shared(hashtextextended('publication-year:' || ${schoolId}::uuid::text || ':' || ${academicYearId}::uuid::text, 0)) AS "got"`,
   );
   if (rows?.[0]?.got === null) throw new Error('claimYearBesidePublication: a school and a läsår are needed to name the lock.');
   if (rows?.[0]?.got === false) throw publishInProgress();
+}
+
+/**
+ * A cut or a merge made by a job that has asked what the hand edit asks: the handover, which cuts a lesson so that its teacher can change from a date, and puts it back.
+ * No class's break is asked, and a lesson from a förläggning is cut like any other.
+ */
+export interface CutOptions {
+  judged?: boolean;
 }
 
 @Injectable()
@@ -208,7 +217,7 @@ export class LessonSplitService {
    * The cut, in the caller's transaction (a mass change from a week cuts each of its lessons in one: MassEditService). `quiet`: the caller says the cut itself, when it knows the cut stands. `asCard`:
    * the caller cuts every lesson of the block's card (E6-5, BlockCardSplitService), so a lesson of a block is cut like any other.
    */
-  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false, asCard = false): Promise<SplitResult> {
+  async splitIn(tx: PrismaClient, id: string, dto: SplitMasterLessonDto, user: AuthenticatedUser, quiet = false, asCard = false, options?: CutOptions): Promise<SplitResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     const first = await this.read(tx, id);
@@ -221,7 +230,7 @@ export class LessonSplitService {
     // Read again under the lock: the window is what the decision is made from, and somebody may have written it while this waited.
     const lesson = (await this.read(tx, id))!;
 
-    if (lesson.fromPlacement) throw lessonIsPlaced();
+    if (lesson.fromPlacement && options?.judged !== true) throw lessonIsPlaced();
     // A lesson on the tray occupies nothing and has no weeks on the board. Cut in two, its halves are no brick of the post (a brick is a lesson that runs all the post's
     // weeks, lockCoversDemand): the tray shows a brick for a lesson that is already made, and the two parked halves are found nowhere (g566).
     if (lesson.isParked) {
@@ -246,7 +255,7 @@ export class LessonSplitService {
     }
 
     // THE CLASS'S BREAK, asked of the cut (E7a, lunchdomaren och datum): see askTheBreak.
-    await this.askTheBreak(
+    if (options?.judged !== true) await this.askTheBreak(
       tx,
       user,
       lesson,
@@ -357,7 +366,7 @@ export class LessonSplitService {
   }
 
   /** The merge, in the caller's transaction (the Ångra of a mass change from a week puts each pair back together: MassEditService). */
-  async mergeIn(tx: PrismaClient, dto: MergeMasterLessonsDto, user: AuthenticatedUser): Promise<MergeResult> {
+  async mergeIn(tx: PrismaClient, dto: MergeMasterLessonsDto, user: AuthenticatedUser, options?: CutOptions): Promise<MergeResult> {
     const schoolId = requireSchoolId(user);
     const mode = await enterGrundschemaWrite(tx, schoolId);
     if (dto.firstId === dto.secondId) {
@@ -377,7 +386,7 @@ export class LessonSplitService {
     if (a.academicYearId !== b.academicYearId) {
       throw new BadRequestException({ message: 'De två lektionerna ligger i olika läsår.', code: MERGE_NOT_THE_SAME, params: { field: 'YEAR', second: 'NONE', more: 0, fields: '' } });
     }
-    if (a.fromPlacement || b.fromPlacement) throw lessonIsPlaced();
+    if ((a.fromPlacement || b.fromPlacement) && options?.judged !== true) throw lessonIsPlaced();
     const different = differences(a, b);
     if (different.length > 0) {
       const words = different.map((difference) => DIFFERENCE_WORDS[difference]).join(', ');
@@ -397,7 +406,7 @@ export class LessonSplitService {
     // The one that begins first stays (a split leaves the first half its id, so a cut and a merge give back the lesson one began with); the other goes up in it.
     const [keep, drop] = (windowOf(a).startDate ?? '') <= (windowOf(b).startDate ?? '') ? [a, b] : [b, a];
     // THE CLASS'S BREAK, asked of the merge (E7a, lunchdomaren och datum): see askTheBreak.
-    await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
+    if (options?.judged !== true) await this.askTheBreak(tx, user, keep, [{ id: keep.id, window: merged.window }], [keep.id, drop.id], ids, true);
     await keepExemptions(tx);
     // In Utkast the rows stay where they are: the publication that carries the draft takes the dropped lesson's rows (recorded by the database when it is deleted) into the one that stays,
     // which now has its weeks (pending-rows.ts, adoption).
@@ -459,6 +468,211 @@ export class LessonSplitService {
         candidates.push({ id: other.id, ...windowOf(other), merged: merged.window });
       }
       return candidates;
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Many lessons at once
+  // ---------------------------------------------------------------------
+
+  /**
+   * THE CUT OF MANY LESSONS AT ONE WEEK, in statements that do not grow with their number (V2b2, M2): what splitIn(id, { from }) does for each with `quiet`, `asCard` and
+   * `judged`, written set by set, so that a block's card of dozens of lessons holds the läsår for seconds and not half a minute. For a job that has asked what the hand
+   * edit asks and cuts a card whole: no break and no block is asked, a lesson from a förläggning is cut like any other, and nothing is announced (the caller does).
+   * Answers, by lesson id, the lesson that holds from the week: a new one, or the lesson itself when nothing stood before.
+   */
+  async splitManyIn(tx: PrismaClient, ids: readonly string[], from: string, user: AuthenticatedUser): Promise<Map<string, string>> {
+    const schoolId = requireSchoolId(user);
+    const mode = await enterGrundschemaWrite(tx, schoolId);
+    const lessons = await this.holdMany(tx, schoolId, ids);
+    if (lessons.some((lesson) => lesson.isParked)) {
+      throw new ConflictException({
+        message: 'Lektionen står på brickorna och har inga veckor på brädet att dela. Lägg tillbaka den på brädet först, och dela den sedan.',
+        code: SPLIT_PARKED,
+      });
+    }
+    const yearOf = await this.yearsOf(tx, lessons);
+    const plans = lessons.map((lesson) => {
+      const result = splitWindow(windowOf(lesson), yearOf(lesson), from, null, lesson.dayOfWeek);
+      if (!result.ok) throw new BadRequestException({ message: SPLIT_REFUSALS[result.reason], code: SPLIT_CODES[result.reason] });
+      const copied = result.before === null ? null : randomUUID();
+      // Nothing before the week: the lesson is the middle, and nothing of it is written unless its window says otherwise.
+      const moved = result.before === null && (result.middle.startDate !== dayOrNull(lesson.startDate) || result.middle.endDate !== dayOrNull(lesson.endDate));
+      return { lesson, result, copied, moved };
+    });
+    await keepExemptions(tx);
+
+    const copies = plans.filter((plan) => plan.copied !== null);
+    if (copies.length > 0) {
+      await tx.masterLesson.createMany({ data: copies.map((plan) => ({ id: plan.copied!, ...this.copyData(plan.lesson, plan.result.middle) })) });
+      const extraGroups = copies.flatMap((plan) => plan.lesson.extraGroups.map((entry) => ({ schoolId, masterLessonId: plan.copied!, studentGroupId: entry.studentGroupId })));
+      if (extraGroups.length > 0) await tx.masterLessonGroup.createMany({ data: extraGroups });
+      const participants = copies.flatMap((plan) => plan.lesson.participants.map((entry) => ({ schoolId, masterLessonId: plan.copied!, studentId: entry.studentId })));
+      if (participants.length > 0) await tx.masterLessonStudent.createMany({ data: participants });
+    }
+    // The originals end where the copies begin. One statement for each end, which there are a few of at most: one for each weekday and week the lessons run.
+    for (const [end, chosen] of groupBy(copies, (plan) => plan.result.before!.endDate!)) {
+      await tx.masterLesson.updateMany({ where: { id: { in: chosen.map((plan) => plan.lesson.id) } }, data: { endDate: asDate(end), isGenerated: false } });
+    }
+    for (const chosen of groupBy(plans.filter((plan) => plan.moved), (plan) => `${plan.result.middle.startDate}|${plan.result.middle.endDate}`).values()) {
+      const { startDate, endDate } = chosen[0]!.result.middle;
+      await tx.masterLesson.updateMany({
+        where: { id: { in: chosen.map((plan) => plan.lesson.id) } },
+        data: { startDate: startDate ? asDate(startDate) : null, endDate: endDate ? asDate(endDate) : null, isGenerated: false },
+      });
+    }
+    if (mode === 'DIRECT') await this.relinkMany(tx, copies.map((plan) => ({ from: plan.lesson.id, to: plan.copied! })), from);
+
+    const written = plans.flatMap((plan) => (plan.copied !== null ? [plan.copied, plan.lesson.id] : plan.moved ? [plan.lesson.id] : []));
+    if (written.length > 0) {
+      const now = new Map((await tx.masterLesson.findMany({ where: { id: { in: written } }, select: LESSON_SELECT })).map((row) => [row.id, toResult(row)]));
+      await this.logMany(
+        tx,
+        user,
+        plans.flatMap((plan) => {
+          const change = { lesson: plan.lesson, before: toResult(plan.lesson), after: now.get(plan.lesson.id)! };
+          if (plan.copied !== null) return [{ lesson: { ...plan.lesson, id: plan.copied }, before: null, after: now.get(plan.copied)! }, change];
+          return plan.moved ? [change] : [];
+        }),
+      );
+    }
+    this.logger.log(`Master lessons split [count=${plans.length}, from=${from}, copies=${copies.length}]`);
+    return new Map(plans.map((plan) => [plan.lesson.id, plan.copied ?? plan.lesson.id]));
+  }
+
+  /**
+   * PAIRS OF HALVES PUT BACK TOGETHER, in statements that do not grow with their number (V2b2, M2): what mergeIn does for each pair with `judged`. A pair that mergeIn
+   * would refuse (a half gone, halves that differ, weeks that do not follow on) is left as it is and answered; the rest are merged. No lesson may be in two pairs.
+   */
+  async mergeManyIn(tx: PrismaClient, pairs: ReadonlyArray<{ firstId: string; secondId: string }>, user: AuthenticatedUser): Promise<{ refused: ReadonlySet<string> }> {
+    const schoolId = requireSchoolId(user);
+    const mode = await enterGrundschemaWrite(tx, schoolId);
+    const lessons = new Map((await this.holdMany(tx, schoolId, pairs.flatMap((pair) => [pair.firstId, pair.secondId]), true)).map((lesson) => [lesson.id, lesson]));
+    const yearOf = await this.yearsOf(tx, [...lessons.values()]);
+    const refused = new Set<string>();
+    const plans: { keep: LessonRow; drop: LessonRow; window: LessonWindow }[] = [];
+    for (const pair of pairs) {
+      const a = lessons.get(pair.firstId);
+      const b = lessons.get(pair.secondId);
+      const merged = a && b && a.academicYearId === b.academicYearId && differences(a, b).length === 0 ? mergeWindows(windowOf(a), windowOf(b), yearOf(a), a.dayOfWeek) : null;
+      if (!merged?.ok) {
+        refused.add(pair.secondId);
+        continue;
+      }
+      const [keep, drop] = (windowOf(a!).startDate ?? '') <= (windowOf(b!).startDate ?? '') ? [a!, b!] : [b!, a!];
+      plans.push({ keep, drop, window: merged.window });
+    }
+    if (plans.length === 0) return { refused };
+
+    await keepExemptions(tx);
+    if (mode === 'DIRECT') await this.relinkMany(tx, plans.map((plan) => ({ from: plan.drop.id, to: plan.keep.id })), null);
+    // The band follows the lesson that stays, as in mergeIn: one statement for all pairs.
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "MasterLessons" m SET "splitOfId" = p."keep", "updatedAt" = ${new Date()}::timestamptz
+        FROM unnest(${plans.map((plan) => plan.drop.id)}::uuid[], ${plans.map((plan) => plan.keep.id)}::uuid[]) AS p("drop", "keep")
+       WHERE m."splitOfId" = p."drop" AND m."id" <> p."keep"
+    `);
+    for (const chosen of groupBy(plans, (plan) => `${plan.window.startDate}|${plan.window.endDate}|${plan.keep.splitOfId === plan.drop.id}`).values()) {
+      const { startDate, endDate } = chosen[0]!.window;
+      await tx.masterLesson.updateMany({
+        where: { id: { in: chosen.map((plan) => plan.keep.id) } },
+        data: {
+          startDate: startDate ? asDate(startDate) : null,
+          endDate: endDate ? asDate(endDate) : null,
+          ...(chosen[0]!.keep.splitOfId === chosen[0]!.drop.id ? { splitOfId: null } : {}),
+        },
+      });
+    }
+    const now = new Map((await tx.masterLesson.findMany({ where: { id: { in: plans.map((plan) => plan.keep.id) } }, select: LESSON_SELECT })).map((row) => [row.id, toResult(row)]));
+    await tx.masterLesson.deleteMany({ where: { id: { in: plans.map((plan) => plan.drop.id) } } });
+    await this.logMany(
+      tx,
+      user,
+      plans.flatMap((plan) => [
+        { lesson: plan.keep, before: toResult(plan.keep), after: now.get(plan.keep.id)! },
+        { lesson: plan.drop, before: toResult(plan.drop), after: null },
+      ]),
+    );
+    this.logger.log(`Master lessons merged [count=${plans.length}, refused=${refused.size}]`);
+    return { refused };
+  }
+
+  /**
+   * The lessons of a many-lesson write, held as splitIn and mergeIn hold one: the year beside a publication and its share of the regeneration lock, then the rows in id
+   * order, and read again under the lock. `some`: a lesson that is gone is left out instead of refusing the write.
+   */
+  private async holdMany(tx: PrismaClient, schoolId: string, ids: readonly string[], some = false): Promise<LessonRow[]> {
+    const wanted = [...new Set(ids)].sort();
+    const gone = () => new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND });
+    const first = await tx.masterLesson.findMany({ where: { id: { in: wanted } }, select: { academicYearId: true } });
+    for (const academicYearId of [...new Set(first.map((row) => row.academicYearId))].sort()) {
+      await claimYearBesidePublication(tx, schoolId, academicYearId);
+      await lockYearForGrundschemaEdit(tx, academicYearId);
+    }
+    const held = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "MasterLessons" WHERE "id" = ANY(${wanted}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+    const lessons = (await tx.masterLesson.findMany({ where: { id: { in: wanted } }, select: SELECT, orderBy: { id: 'asc' } })) as LessonRow[];
+    if (!some && (held.length !== wanted.length || lessons.length !== wanted.length)) throw gone();
+    return lessons;
+  }
+
+  /** yearOf for many lessons, the school's lov read once for each läsår. */
+  private async yearsOf(tx: PrismaClient, lessons: readonly LessonRow[]): Promise<(lesson: LessonRow) => YearDays> {
+    const byYear = new Map<string, (grade: number | null) => YearDays>();
+    for (const lesson of lessons) {
+      if (byYear.has(lesson.academicYearId)) continue;
+      const start = toDateString(lesson.academicYear.startDate);
+      const end = toDateString(lesson.academicYear.endDate);
+      const breaks = await tx.schoolBreak.findMany({
+        where: { academicYearId: lesson.academicYearId, startDate: { lte: lesson.academicYear.endDate }, endDate: { gte: lesson.academicYear.startDate } },
+        select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true },
+      });
+      const byGrade = new Map<number | null, YearDays>();
+      byYear.set(lesson.academicYearId, (grade) => {
+        let days = byGrade.get(grade);
+        if (!days) {
+          const covering = breaks.filter((entry) => breakCoversGroup(entry, grade));
+          days = { startDate: start, endDate: end, closed: new Set(breakDaysOf(covering, start, end).keys()) };
+          byGrade.set(grade, days);
+        }
+        return days;
+      });
+    }
+    return (lesson) => byYear.get(lesson.academicYearId)!(lesson.studentGroup.gradeLevel);
+  }
+
+  /** relink for many pairs at once: the rows from `from` (null: all of them) of each `from` lesson go to its `to`, held in id order first. */
+  private async relinkMany(tx: PrismaClient, pairs: ReadonlyArray<{ from: string; to: string }>, from: string | null): Promise<void> {
+    if (pairs.length === 0) return;
+    const sources = pairs.map((pair) => pair.from);
+    const targets = pairs.map((pair) => pair.to);
+    const lower = from ? Prisma.sql`AND c."date" >= ${from}::date` : Prisma.empty;
+    await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${sources}::uuid[]) ${lower} ORDER BY c."id" FOR UPDATE OF c`);
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c SET "masterLessonId" = p."to", "updatedAt" = ${new Date()}::timestamptz
+        FROM unnest(${sources}::uuid[], ${targets}::uuid[]) AS p("from", "to")
+       WHERE c."masterLessonId" = p."from" ${lower}
+    `);
+  }
+
+  /** The change log of a many-lesson write, the entries in the order one lesson's write would have made them. */
+  private async logMany(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    entries: ReadonlyArray<{ lesson: Pick<LessonRow, 'id' | 'schoolId' | 'academicYearId'>; before: MasterLessonResult | null; after: MasterLessonResult | null }>,
+  ): Promise<void> {
+    if (entries.length === 0) return;
+    const at = Date.now();
+    await tx.scheduleChangeLog.createMany({
+      data: entries.map((entry, index) => ({
+        schoolId: entry.lesson.schoolId,
+        academicYearId: entry.lesson.academicYearId,
+        masterLessonId: entry.lesson.id,
+        actorId: user.userId ?? null,
+        action: entry.before === null ? 'CREATE' : entry.after === null ? 'DELETE' : 'UPDATE',
+        before: (entry.before ?? undefined) as Prisma.InputJsonValue | undefined,
+        after: (entry.after ?? undefined) as Prisma.InputJsonValue | undefined,
+        createdAt: new Date(at + index),
+      })),
     });
   }
 
@@ -530,31 +744,38 @@ export class LessonSplitService {
     return { startDate: start, endDate: end, closed: new Set(breakDaysOf(covering, start, end).keys()) };
   }
 
+  /** The columns of a new lesson with the lesson's everything and another window. The classes and pupils named on it are copied beside (copy, splitManyIn). */
+  private copyData(lesson: LessonRow, window: LessonWindow) {
+    return {
+      schoolId: lesson.schoolId,
+      academicYearId: lesson.academicYearId,
+      subjectId: lesson.subjectId,
+      studentGroupId: lesson.studentGroupId,
+      teacherId: lesson.teacherId,
+      coTeacherId: lesson.coTeacherId,
+      roomId: lesson.roomId,
+      dayOfWeek: lesson.dayOfWeek,
+      startTime: lesson.startTime,
+      endTime: lesson.endTime,
+      isLocked: lesson.isLocked,
+      isParked: lesson.isParked,
+      // Never Generera's: a cut writes windows, which the engine cannot plan, so a half it replaced would stand again for the whole year beside the one it kept.
+      isGenerated: false,
+      fromPlacement: false,
+      exemptFrom: lesson.exemptFrom,
+      // The band to the lesson it is cut from (E6-2b), whatever the lesson was cut from itself: a publication follows it up to a lesson it has published.
+      splitOfId: lesson.id,
+      recurrence: window.recurrence,
+      startDate: window.startDate ? asDate(window.startDate) : null,
+      endDate: window.endDate ? asDate(window.endDate) : null,
+    };
+  }
+
   /** A new lesson with the lesson's everything and another window: the half that gets the change, or the part after the period. */
   private async copy(tx: PrismaClient, lesson: LessonRow, window: LessonWindow): Promise<LessonRow> {
     const created = await tx.masterLesson.create({
       data: {
-        schoolId: lesson.schoolId,
-        academicYearId: lesson.academicYearId,
-        subjectId: lesson.subjectId,
-        studentGroupId: lesson.studentGroupId,
-        teacherId: lesson.teacherId,
-        coTeacherId: lesson.coTeacherId,
-        roomId: lesson.roomId,
-        dayOfWeek: lesson.dayOfWeek,
-        startTime: lesson.startTime,
-        endTime: lesson.endTime,
-        isLocked: lesson.isLocked,
-        isParked: lesson.isParked,
-        // Never Generera's: a cut writes windows, which the engine cannot plan, so a half it replaced would stand again for the whole year beside the one it kept.
-        isGenerated: false,
-        fromPlacement: false,
-        exemptFrom: lesson.exemptFrom,
-        // The band to the lesson it is cut from (E6-2b), whatever the lesson was cut from itself: a publication follows it up to a lesson it has published.
-        splitOfId: lesson.id,
-        recurrence: window.recurrence,
-        startDate: window.startDate ? asDate(window.startDate) : null,
-        endDate: window.endDate ? asDate(window.endDate) : null,
+        ...this.copyData(lesson, window),
         extraGroups: { create: lesson.extraGroups.map((entry) => ({ studentGroupId: entry.studentGroupId })) },
         participants: { create: lesson.participants.map((entry) => ({ studentId: entry.studentId })) },
       },
@@ -584,6 +805,17 @@ export class LessonSplitService {
     if (!this.prisma.onCommit(tx, async () => say())) say();
   }
 }
+
+const groupBy = <T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> => {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const at = key(item);
+    const group = groups.get(at);
+    if (group) group.push(item);
+    else groups.set(at, [item]);
+  }
+  return groups;
+};
 
 /** What two halves of one lesson may not differ in, as the sentence words it (common.codes.MERGE_NOT_THE_SAME says the code). */
 type Difference = 'SUBJECT' | 'CLASS' | 'TIME' | 'TEACHER' | 'ROOM' | 'LOCK' | 'PARKED' | 'OWNER' | 'EXEMPT' | 'GROUPS' | 'PUPILS';

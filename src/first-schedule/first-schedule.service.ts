@@ -12,6 +12,7 @@ import { errorName, JobRunner } from '../jobs/job-runner';
 import { abandonedAt, INSTANCE_NAME, isUniqueViolation } from '../optimization/generate-runs';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { directReachUnanswered, mustAsk, readDirectReachFacts } from '../publication/direct-reach';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
 import {
   FIRST_SCHEDULE_ABANDONED,
@@ -599,6 +600,7 @@ export class FirstScheduleService implements OnModuleInit, OnModuleDestroy {
 
   private async refuseBesideRuns(tx: PrismaClient, academicYearId: string): Promise<void> {
     await this.refuseBesideGenerate(tx, academicYearId);
+    if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
     if ((await tx.firstScheduleRun.count({ where: { academicYearId, status: { in: ACTIVE } } })) > 0) throw alreadyRunning();
   }
 
