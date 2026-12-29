@@ -449,11 +449,14 @@ async function writeGroupLessons(
   // The lessons cut at each week, with whether Generera laid them. Cut together, in statements that do not grow with the card (LessonSplitService.splitManyIn).
   const toCut = new Map<string, Map<string, boolean>>();
   const claimed = new Set<string>();
+  /** The card each lesson of a card is on, named by one of its lessons. */
+  const cardOf = new Map<string, string>();
   for (const { lesson, cut } of going) {
     if (cut?.kind !== 'CUT' || claimed.has(lesson.id)) continue;
     // A block's card is cut whole: every lesson in the slot is cut at the same week, or the card would no longer be one card.
     const block = await readLessonBlock(tx, lesson);
     const card = block ? block.siblings.filter((sibling) => sameSlot(sibling, slotOf(lesson))) : [];
+    if (card.length > 0) for (const id of [lesson.id, ...card.map((sibling) => sibling.id)]) cardOf.set(id, lesson.id);
     let chosen = toCut.get(cut.cutFrom);
     if (!chosen) toCut.set(cut.cutFrom, (chosen = new Map()));
     for (const [id, wasGenerated] of [[lesson.id, lesson.isGenerated] as const, ...card.map((sibling) => [sibling.id, sibling.isGenerated] as const)]) {
@@ -475,15 +478,21 @@ async function writeGroupLessons(
     }
   }
   // A cut lesson that was written from a förläggning is the school's from here: its förläggning goes, or Generera would lay it beside the two halves (teacher-handover.placements.ts).
+  // A card's förläggning is one for all its lessons, so one that the cut passed over (a lov of its årskurs) is written from it no more either.
+  const cutCards = new Set([...halves.keys()].flatMap((id) => cardOf.get(id) ?? []));
+  const passedOver = new Set([...cardOf].filter(([id, card]) => !halves.has(id) && cutCards.has(card)).map(([id]) => id));
   const cutNow =
     halves.size === 0
       ? []
       : await tx.masterLesson.findMany({
-          where: { id: { in: [...halves.keys()] } },
-          select: { id: true, studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, fromPlacement: true, isLocked: true },
+          where: { id: { in: [...halves.keys(), ...passedOver] } },
+          select: { id: true, studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, fromPlacement: true, isLocked: true, isGenerated: true },
           orderBy: { id: 'asc' },
         });
   const taken = await takePlacements(tx, run, cutNow);
+  // Such a lesson is the school's with the rest of its card, or Generera would refuse the block as partly locked. It is locked, so the siblings' write below does not reach it.
+  const unplaced = cutNow.filter((row) => passedOver.has(row.id) && taken.has(row.id));
+  if (unplaced.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: unplaced.map((row) => row.id) } }, data: { isGenerated: false } });
   const targetOf = (id: string): string => halves.get(id)?.id ?? id;
   for (const { lesson } of going) {
     const target = targetOf(lesson.id);
@@ -509,9 +518,13 @@ async function writeGroupLessons(
   const goingIds = new Set(going.map(({ lesson }) => lesson.id));
   // Of the other lessons of a card nothing changes but the owner. A locked one is the school's already; the leaving teacher's own are written above.
   for (const { lesson } of going) keptBeside.delete(lesson.id);
+  for (const row of unplaced) {
+    keptBeside.delete(row.id);
+    if (!goingIds.has(row.id)) items.push({ kind: 'LESSON', refId: row.id, newRefId: null, wrote: { g, cut: null, gen: row.isGenerated, lk: row.isLocked, at: placeOf(row), b: null, a: null, ...taken.get(row.id) } });
+  }
   if (keptBeside.size > 0) {
     const where = { id: { in: [...keptBeside] }, isGenerated: true, isLocked: false };
-    const beside = await tx.masterLesson.findMany({ where, select: { id: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true }, orderBy: { id: 'asc' } });
+    const beside = await tx.masterLesson.findMany({ where, select: { id: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, recurrence: true }, orderBy: { id: 'asc' } });
     await tx.masterLesson.updateMany({ where, data: { isGenerated: false } });
     for (const row of beside) items.push({ kind: 'LESSON', refId: row.id, newRefId: null, wrote: { g, cut: null, gen: true, at: placeOf(row), b: null, a: null } });
   }
@@ -522,7 +535,7 @@ async function writeGroupLessons(
     const owner = { gen: half.wasGenerated, lk: stood?.isLocked === true };
     items.push({ kind: 'LESSON', refId: id, newRefId: half.id, wrote: { g, cut: half.cutFrom, ...owner, at: stood ? placeOf(stood) : null, b: null, a: null, ...taken.get(id) } });
   }
-  const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id), ...keptBeside];
+  const changed = [...going.map(({ lesson }) => targetOf(lesson.id)), ...goingIds, ...[...halves.values()].map((half) => half.id), ...keptBeside, ...unplaced.map((row) => row.id)];
   if (changed.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(changed)]);
 
   // ---------------------------------------------------------------- the dated rows

@@ -35,9 +35,10 @@ describe('what a step is remembered by', () => {
   });
 
   it('where a lesson stood, without who held it', () => {
-    const lesson = { dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), endTime: new Date('1970-01-01T09:00:00Z'), roomId: null };
-    expect(placeOf(lesson)).toBe('2|08:00|09:00|');
-    expect(placeOf({ ...lesson, roomId: 'r' })).toBe('2|08:00|09:00|r');
+    const lesson = { dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), endTime: new Date('1970-01-01T09:00:00Z'), roomId: null, recurrence: 'ALL_WEEKS' };
+    expect(placeOf(lesson)).toBe('2|08:00|09:00||ALL_WEEKS');
+    expect(placeOf({ ...lesson, roomId: 'r' })).toBe('2|08:00|09:00|r|ALL_WEEKS');
+    expect(placeOf({ ...lesson, recurrence: 'ODD_WEEKS' })).toBe('2|08:00|09:00||ODD_WEEKS');
   });
 });
 

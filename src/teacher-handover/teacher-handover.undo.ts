@@ -284,6 +284,39 @@ export function teachersFromRoles(
   };
 }
 
+/**
+ * A block's card is Generera's whole or the school's whole: Generera refuses a block with some of its lessons kept and some to place. Where one lesson of a card that the handover
+ * took from Generera is not given back (moved or given another room since, its förläggning kept away), the others of the card stay the school's with it. A card is named by its
+ * block and by where it stood when the run read it (`at`, without the room).
+ */
+async function keepCardsWhole(
+  tx: PrismaClient,
+  run: HandoverRun,
+  written: ReadonlyArray<{ id: string; wrote: LessonItemWrote }>,
+  rows: ReadonlyMap<string, { studentGroupId: string; subjectId: string }>,
+  given: ReadonlySet<string>,
+): Promise<void> {
+  if (given.size === 0) return;
+  // A lesson that is gone is on no card any more.
+  const kept = written.filter((item) => item.wrote.gen && !given.has(item.id) && rows.has(item.id));
+  if (kept.length === 0) return;
+  const posts = await tx.teachingRequirement.findMany({
+    where: { academicYearId: run.academicYearId, blockId: { not: null } },
+    select: { studentGroupId: true, subjectId: true, blockId: true },
+  });
+  const blockOf = new Map(posts.map((post) => [`${post.studentGroupId}|${post.subjectId}`, post.blockId!]));
+  const cardOf = (item: { id: string; wrote: LessonItemWrote }): string | null => {
+    const row = rows.get(item.id);
+    const block = row && blockOf.get(`${row.studentGroupId}|${row.subjectId}`);
+    if (!block || item.wrote.at === null) return null;
+    const [day, start, end, , recurrence] = item.wrote.at.split('|');
+    return [block, day, start, end, recurrence].join('|');
+  };
+  const held = new Set(kept.flatMap((item) => cardOf(item) ?? []));
+  const withdrawn = written.filter((item) => given.has(item.id) && held.has(cardOf(item) ?? '')).map((item) => item.id);
+  if (withdrawn.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: withdrawn } }, data: { isGenerated: false } });
+}
+
 const rolesNow = (lesson: { teacherId: string | null; coTeacherId: string | null }, fromId: string, toId: string): LessonRoles => ({
   from: lesson.teacherId === fromId ? 'LEAD' : lesson.coTeacherId === fromId ? 'CO' : null,
   to: lesson.teacherId === toId ? 'LEAD' : lesson.coTeacherId === toId ? 'CO' : null,
@@ -356,14 +389,14 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     (
       await tx.masterLesson.findMany({
         where: { id: { in: written.map((item) => item.id) } },
-        select: { id: true, dayOfWeek: true, startTime: true, endTime: true, roomId: true, teacherId: true, isLocked: true },
+        select: { id: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, roomId: true, teacherId: true, isLocked: true },
       })
     ).map((row) => [row.id, row]),
   );
   const restored: Restored[] = [];
   const announced: string[] = [...restoredTeachers];
   const placed: { lessonId: string; taken: TakenPlacements; whole: boolean; generated: boolean; leadId: string | null }[] = [];
-  /** What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room by hand since stays kept. */
+  /** What Generera laid is Generera's again, where the lesson stands as the handover found it: a lesson moved, locked or given another room or other weeks by hand since stays kept. */
   const laid: string[] = [];
   for (const item of written) {
     const target = item.halfId ?? item.id;
@@ -402,7 +435,10 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     }
   }
   if (laid.length > 0) await tx.masterLesson.updateMany({ where: { id: { in: laid } }, data: { isGenerated: true } });
-  for (const lessonId of await putBackPlacements(tx, run, placed)) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
+  const without = await putBackPlacements(tx, run, placed);
+  for (const lessonId of without) items.push(left(lessonId, 'PLACEMENT_KEPT_AWAY', g));
+  const givenBack = [...laid, ...placed.filter((lesson) => lesson.whole && lesson.generated).map((lesson) => lesson.lessonId)].filter((id) => !without.includes(id));
+  await keepCardsWhole(tx, run, written, rows, new Set(givenBack));
   if (announced.length > 0) deps.splits.announce(tx, run.schoolId, [...new Set(announced)]);
   return { restored, followed };
 }
