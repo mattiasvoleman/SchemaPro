@@ -14334,6 +14334,7 @@
       "leftMore": "och {count} till.",
       "leftPost": "{subject} i {group}",
       "leftDated": "{subject} i {group}, {date}",
+      "leftLesson": "{subject} i {group}, {day} {start}",
       "generateRefused": "Lektionen är förlagd: Generera nekas så länge den ligger kvar.",
       "stayingNote": "Byts för hand:",
       "staying": {

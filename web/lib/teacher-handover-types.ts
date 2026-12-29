@@ -189,6 +189,9 @@ export interface HandoverLeftRow {
   subjectName: string | null;
   groupName: string | null;
   date: string | null;
+  /** A lesson of the grundschema: its weekday and start. */
+  dayOfWeek: number | null;
+  startTime: string | null;
   /** A förlagd lesson left with the leaving teacher for a reason Generera refuses it on: the year is refused while it stands. */
   generateRefused: boolean;
 }

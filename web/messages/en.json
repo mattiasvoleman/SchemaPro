@@ -14334,6 +14334,7 @@
       "leftMore": "and {count} more.",
       "leftPost": "{subject} in {group}",
       "leftDated": "{subject} in {group}, {date}",
+      "leftLesson": "{subject} in {group}, {day} {start}",
       "generateRefused": "The lesson is placed: Generate is refused while it stands.",
       "stayingNote": "To change by hand:",
       "staying": {

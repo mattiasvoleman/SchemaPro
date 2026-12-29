@@ -96,7 +96,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "run1", academicYearId: "y1", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 2, lessons: 3, rows: 12 }, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
+  written: { posts: 2, lessons: 3, rows: 12 }, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
   createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, mode: "DRAFT", publishedSince: null,
   staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
@@ -219,7 +219,7 @@ describe("Överlämna", () => {
       canUndo: false,
       leftList: "UNDO",
       leftCount: 3,
-      left: [{ kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12", generateRefused: false }],
+      left: [{ kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12", dayOfWeek: null, startTime: null, generateRefused: false }],
     });
     show();
     expect(await screen.findByText("teacherHandover.run.notBackCount(3)")).toBeInTheDocument();
@@ -236,8 +236,16 @@ describe("Överlämna", () => {
     expect(screen.queryByText("teacherHandover.run.left")).not.toBeInTheDocument();
   });
 
+  it("tells two left lessons of one post apart by weekday and time", async () => {
+    const lesson = { kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: false };
+    state.run = run({ leftCount: 2, left: [{ ...lesson, dayOfWeek: 2, startTime: "08:00" }, { ...lesson, dayOfWeek: 4, startTime: "13:00" }] });
+    show();
+    expect(await screen.findByText("teacherHandover.run.leftLesson(Bild|9C|days.2|08:00): teacherHandover.reason.LESSON")).toBeInTheDocument();
+    expect(screen.getByText("teacherHandover.run.leftLesson(Bild|9C|days.4|13:00): teacherHandover.reason.LESSON")).toBeInTheDocument();
+  });
+
   it("says under a förlagd lesson that was left that Generera is refused", async () => {
-    state.run = run({ left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: true }] });
+    state.run = run({ left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: true }] });
     show();
     expect(await screen.findByText("teacherHandover.run.generateRefused")).toBeInTheDocument();
   });

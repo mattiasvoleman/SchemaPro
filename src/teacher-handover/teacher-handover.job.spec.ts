@@ -118,7 +118,7 @@ function build(): Built {
   tx['teacherHandover']!['updateMany']!.mockResolvedValue({ count: 1 });
   tx['teachingRequirement']!['findMany']!.mockResolvedValue([{ id: POST, studentGroupId: 'g', subjectId: 's', subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
   tx['teachingRequirement']!['findUnique']!.mockResolvedValue({ subject: { name: 'Matematik' }, studentGroup: { name: '7A' } });
-  tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, studentGroupId: 'g', subjectId: 's', extraGroups: [], subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
+  tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, studentGroupId: 'g', subjectId: 's', extraGroups: [], dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), subject: { name: 'Matematik' }, studentGroup: { name: '7A' } }]);
   tx['teacherHandoverPost']!['findFirst']!.mockResolvedValue(null);
   tx['user']!['findUnique']!.mockResolvedValue({ isActive: true });
   tx.$executeRaw = jest.fn().mockResolvedValue(1) as never;
@@ -607,8 +607,8 @@ describe('the read of the latest run', () => {
     });
     // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
-      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, generateRefused: false },
-      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', generateRefused: false },
+      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, dayOfWeek: 2, startTime: '08:00', generateRefused: false },
+      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', dayOfWeek: null, startTime: null, generateRefused: false },
     ]);
   });
 
@@ -621,7 +621,7 @@ describe('the read of the latest run', () => {
   ])('says that Generera is refused while such a lesson stands: %s', async (_name, reason, lesson, refused) => {
     const run = await read({ status: 'DONE' }, (b) => {
       b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([{ kind: 'LESSON_LEFT', refId: LESSON, reason }]);
-      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
+      b.tx['masterLesson']!['findMany']!.mockResolvedValue([{ id: LESSON, dayOfWeek: 2, startTime: new Date('1970-01-01T08:00:00Z'), subject: { name: 'Matematik' }, studentGroup: { name: '7A' }, ...lesson }]);
     });
     expect(run!.left[0]).toMatchObject({ generateRefused: refused });
   });
@@ -633,7 +633,7 @@ describe('the read of the latest run', () => {
   ])('lists only what could not be put back once Ångra allt is %s: what never moved is as it was', async (_name, row) => {
     const run = await read(row, listed);
     expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1 });
-    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, generateRefused: false }]);
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, dayOfWeek: null, startTime: null, generateRefused: false }]);
   });
 
   it('counts all that was left when the list is cut', async () => {

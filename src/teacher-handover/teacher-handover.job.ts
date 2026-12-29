@@ -90,6 +90,9 @@ export interface HandoverLeft {
   groupName: string | null;
   /** A dated lesson's day. */
   date: string | null;
+  /** A lesson of the grundschema: the weekday and the clock it starts, which tell a post's lessons apart. */
+  dayOfWeek: number | null;
+  startTime: string | null;
   /** A placed lesson left with the leaving teacher while its post went over: Generera refuses the year while it stands. Asked at the read, so it ends with the lesson. */
   generateRefused: boolean;
 }
@@ -417,18 +420,19 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
     if (items.length === 0) return [];
     const ids = items.map((item) => item.refId);
     const posts = await tx.teachingRequirement.findMany({ where: { id: { in: ids } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
-    const lessons = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, fromPlacement: true, teacherId: true, coTeacherId: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+    const lessons = await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, dayOfWeek: true, startTime: true, fromPlacement: true, teacherId: true, coTeacherId: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
     const stillPlaced = new Set(lessons.filter((lesson) => lesson.fromPlacement && fromId !== null && (lesson.teacherId === fromId || lesson.coTeacherId === fromId)).map((lesson) => lesson.id));
     const rows = await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: { id: true, date: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
-    const nameOf = (row: { subject: { name: string }; studentGroup: { name: string } }, date: string | null) => ({ subjectName: row.subject.name, groupName: row.studentGroup.name, date });
-    const found = new Map<string, Pick<HandoverLeft, 'subjectName' | 'groupName' | 'date'>>([
-      ...[...posts, ...lessons].map((row) => [row.id, nameOf(row, null)] as const),
+    const nameOf = (row: { subject: { name: string }; studentGroup: { name: string } }, date: string | null) => ({ subjectName: row.subject.name, groupName: row.studentGroup.name, date, dayOfWeek: null, startTime: null });
+    const found = new Map<string, Pick<HandoverLeft, 'subjectName' | 'groupName' | 'date' | 'dayOfWeek' | 'startTime'>>([
+      ...posts.map((row) => [row.id, nameOf(row, null)] as const),
+      ...lessons.map((row) => [row.id, { ...nameOf(row, null), dayOfWeek: row.dayOfWeek, startTime: row.startTime.toISOString().slice(11, 16) }] as const),
       ...rows.map((row) => [row.id, nameOf(row, row.date.toISOString().slice(0, 10))] as const),
     ]);
     return items.map((item) => ({
       kind: item.kind,
       reason: item.reason ?? 'UNKNOWN',
-      ...(found.get(item.refId) ?? { subjectName: null, groupName: null, date: null }),
+      ...(found.get(item.refId) ?? { subjectName: null, groupName: null, date: null, dayOfWeek: null, startTime: null }),
       generateRefused: item.kind === 'LESSON_LEFT' && stillPlaced.has(item.refId) && REFUSES_THE_PLACEMENT_TOO.has(item.reason ?? ''),
     }));
   }

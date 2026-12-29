@@ -36,6 +36,7 @@ const BY_HAND = [
 export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUndo }: HandoverRunPanelProps) {
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
+  const tDays = useTranslations("days");
   const locale = useLocale();
   const [confirming, setConfirming] = useState(false);
   const active = isActive(run);
@@ -49,9 +50,11 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
   const undo = run.leftList === "UNDO";
   const named = (row: HandoverRunData["left"][number]) => {
     if (!row.subjectName || !row.groupName) return null;
-    return row.date
-      ? t("run.leftDated", { subject: row.subjectName, group: row.groupName, date: periodDay(row.date, locale) })
-      : t("run.leftPost", { subject: row.subjectName, group: row.groupName });
+    const what = { subject: row.subjectName, group: row.groupName };
+    if (row.date) return t("run.leftDated", { ...what, date: periodDay(row.date, locale) });
+    // Two lessons of one post are told apart by when they are.
+    if (row.dayOfWeek && row.startTime) return t("run.leftLesson", { ...what, day: tDays(String(row.dayOfWeek)), start: row.startTime });
+    return t("run.leftPost", what);
   };
 
   return (
